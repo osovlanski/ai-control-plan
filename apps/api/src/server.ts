@@ -1153,13 +1153,31 @@ export function buildServer(deps: ServerDeps): BuiltServer {
    */
   const launch = async (taskId: string, chosen: AssistantId, routingDecisionId: number, extra: () => Record<string, unknown>, guard: StartGuard,
     composition?: StartBinding): Promise<StartOutcome> => {
+    let reserved: ReturnType<Scheduler["reserveDirect"]> = { outcome: "none" };
     try {
-      db.transaction(() => { tasks.transition(taskId, "ROUTING"); guard.record?.(); })();
+      db.transaction(() => {
+        tasks.transition(taskId, "ROUTING");
+        // qcq-04b part 2b (packet 2.4): the launch reservation of a direct start, in this transaction.
+        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), guard.confirm);
+        guard.record?.();
+      })();
       guard.recorded = guard.record !== undefined;
       guard.startedAt = now().toISOString();
     } catch (err) {
       const state = tasks.get(taskId)?.state;
       return { status: 409, body: { error: message(err), reason: "invalid_state", ...(state ? { currentState: state } : {}) } };
+    }
+    const r = reserved as ReturnType<Scheduler["reserveDirect"]>; // assigned inside the transaction callback
+    if (r.outcome === "refused") {
+      scheduler.publish(taskId);
+      return { status: 409, body: { error: `account ${r.account} is enforced and this start runs on the legacy execution path; nothing started`,
+        reason: "account_requires_harness", account: r.account, taskId, state: tasks.get(taskId)?.state } };
+    }
+    if (r.outcome === "waiting") {
+      // A capacity wait never reaches the catch below that marks the task FAILED (packet 2.4).
+      scheduler.directQueued(taskId);
+      return { status: 202, body: { queued: true, reason: "resource_wait", account: r.account, limit: r.limit, liveOwners: r.liveOwners,
+        detail: r.reason, assistantId: chosen, taskId, state: tasks.get(taskId)?.state ?? "WAITING_RESOURCE", ...webLinkFor(taskId), startedAt: guard.startedAt } };
     }
     try {
       const { runId } = await orchestrator.startTask(taskId, chosen, {

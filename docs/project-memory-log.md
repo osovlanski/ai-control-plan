@@ -1113,3 +1113,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - itay accepted the plan's section 9 defaults (2026-11-26). S2 adds `packages/core/src/parent-estimate.ts` (`parent-estimate/1`), pure, no route, no migration, no API change; `run-estimate/1` is untouched.
 - **Decision (clarifies Q7):** a part has a status. `no-evidence` nulls the totals and is named in `totals.missing`; planning under operator-authored decomposition is `not-applicable`, left out of the sum and named in `warnings`. Otherwise every stage A total would be null.
 - **Decision (clarifies 4.3):** a `failure` handoff row classifies a run as a retry even when Harness `origin.kind` is `handoff`.
+
+## qcq-04b part 2b direct start and re-resolve (2026-11-26)
+
+- With enforcement on, `POST /api/tasks/:id/start` reserves in its `CREATED -> ROUTING` transaction (`Scheduler.reserveDirect`): an account it cannot get answers 202 `{ queued: true, reason: "resource_wait", ... }` and the task waits `WAITING_RESOURCE`; the grant pass starts it later through a dispatch on the confirmed route. Legacy path: 409 `account_requires_harness`.
+- The provider-entry commit re-resolves the account (`configureAccounts` registry; refusal `account_changed`). An entry refusal still fails the session; parking by reason is 2c. Packet section 8.4.
+- Agent-lane tests need `options: { agentUser: true }` on the fake assistants plus `config.execution.agentUser`, or routing finds no candidate. `[FAKE:APPROVAL]` holds a live provider only with `config.policy.approvalMode = "prompt-on-escalation"`. Route calls need the bearer from `readCredential(credentialPath(config.dir))`.

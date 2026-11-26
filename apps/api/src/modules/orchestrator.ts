@@ -474,6 +474,11 @@ export class Orchestrator {
     private modelCatalog?: ModelCatalogService,
   ) {}
 
+  /** qcq-04b part 2b: the execution path a direct `/start` of this task takes (packet 2.2 Harness-only rule). */
+  directPath(taskId: string): "harness" | "legacy" {
+    return this.harnessRouting(taskId, {}) ? "harness" : "legacy";
+  }
+
   /** `harnessModes.single` routing applies to this start (non-parallel, non-compare/race). */
   private harnessRouting(taskId: string, options: StartOptions): boolean {
     if (options.dispatchId) {
