@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { MISSION_IDEA_STAGES, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
+import { MISSION_IDEA_STAGES, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface IdeasDeps {
@@ -15,6 +15,7 @@ export const USAGE = `usage: aos ideas <command> [options]
 
   ls [--stage <stage>]    list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
+  preview <id>            preview a mission from a saved idea without creating it
   add --title <text> --goal <text> [draft options]
   edit <id> [--revision <n>] [draft options]
 
@@ -72,15 +73,15 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   const { values, positionals: [command, id, ...extra] } = parsed;
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (!command) return usage();
-  if (command !== "ls" && command !== "show" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
+  if (command !== "ls" && command !== "show" && command !== "preview" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
   const writing = command === "add" || command === "edit";
-  const needsId = command === "show" || command === "edit";
+  const needsId = command === "show" || command === "preview" || command === "edit";
   if (needsId && !id) return usage(`aos ideas ${command} needs an idea ID`);
   if (!needsId && id !== undefined) return usage(`aos ideas ${command} takes no positional argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
   const stage = MISSION_IDEA_STAGES.find(candidate => candidate === values.stage);
   if (values.stage !== undefined && !stage) return usage(`Unknown stage: ${values.stage}`);
-  if (stage && command === "show") return usage("--stage goes with ls, add or edit");
+  if (stage && !writing && command !== "ls") return usage("--stage goes with ls, add or edit");
 
   const fields: Partial<MissionIdeaDraft> = {
     title: values.title, goal: values.goal, success: values.success, question: values.question,
@@ -132,7 +133,19 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
         printIdea(await client.request<MissionIdea>("PUT", `${PATH}/${encodeURIComponent(idea.id)}`, { body }));
         return 0;
       }
-      output = values.json ? JSON.stringify(idea, null, 2) : show(idea);
+      if (command === "preview") {
+        const preview = previewMissionIdea(idea);
+        output = values.json ? JSON.stringify(preview, null, 2) : [
+          `Mission preview: ${preview.title}`,
+          `Idea ${preview.ideaId} · Revision ${preview.revision} · Stage ${preview.stage}`,
+          `Goal: ${preview.goal}`,
+          `What success looks like: ${preview.success ?? "Missing"}`,
+          preview.question && `Open question: ${preview.question}`,
+          preview.referenceUrl && `Reference: ${preview.referenceUrl}`,
+        ].filter(Boolean).join("\n");
+      } else {
+        output = values.json ? JSON.stringify(idea, null, 2) : show(idea);
+      }
     } else {
       const list = values.stage === undefined ? ideas : ideas.filter(idea => idea.stage === values.stage);
       output = values.json ? JSON.stringify(list, null, 2)

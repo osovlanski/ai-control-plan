@@ -90,3 +90,12 @@
 }
 .mission-idea-editor textarea { resize: vertical; }
 .mission-idea-goal, .mission-idea dd { white-space: pre-wrap; }
+
+.mission-idea-preview {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.mission-idea-preview h3 { margin-block: 12px 4px; }
+.mission-idea-preview p { color: var(--text-2); font-size: 0.85rem; }

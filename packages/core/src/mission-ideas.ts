@@ -20,3 +20,17 @@ export interface MissionIdea extends MissionIdeaDraft {
 export interface SaveMissionIdea extends MissionIdeaDraft {
   expectedRevision: number;
 }
+
+/** Read-only projection of a saved idea. This does not allocate a mission ID. */
+export function previewMissionIdea(idea: MissionIdea) {
+  return {
+    ideaId: idea.id,
+    revision: idea.revision,
+    stage: idea.stage,
+    title: idea.title,
+    goal: idea.goal,
+    success: idea.success.trim() || null,
+    question: idea.question.trim() || null,
+    referenceUrl: idea.referenceUrl.trim() || null,
+  };
+}
