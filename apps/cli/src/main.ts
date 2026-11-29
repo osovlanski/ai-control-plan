@@ -2,11 +2,12 @@
 /**
  * `aos`: the operator CLI over the Control Plane's own routes. Run it as `pnpm exec aos …` (the
  * package's `bin`, which prints only the command's own output, so `--json` pipes cleanly) or
- * `pnpm -s aos …` from the repository root. Groups so far: `aos status` and `aos task`
- * (p1-3 slice 1, read-only, plus tlm-03's `provenance`) and `aos runtimes` (Agent Runtime
- * Registry PR 6). The act half of `p1-3-aos-cli` (new, start, approve, stop) is slice 2.
+ * `pnpm -s aos …` from the repository root. Groups: `aos status`, `aos task`
+ * (p1-3 slice 1, plus tlm-03's `provenance`), `aos ideas` (draft reads), and `aos runtimes`
+ * (Agent Runtime Registry PR 6). The act half of `p1-3-aos-cli` (new, start, approve, stop) is slice 2.
  */
 import { connect } from "./client.js";
+import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
 import { runStatus, USAGE as STATUS_USAGE } from "./status.js";
 import { runTask, USAGE as TASK_USAGE } from "./task.js";
@@ -16,6 +17,7 @@ export const USAGE = `usage: aos <group> [<command>] [options]
 Groups:
   status      one read-only health readout of the plane
   task        task reads: ls, show, events [--follow], verdict, provenance, estimate
+  ideas       planning drafts: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
@@ -24,10 +26,19 @@ ${STATUS_USAGE}
 
 ${TASK_USAGE}
 
+${IDEAS_USAGE}
+
 ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "ideas") {
+    return runIdeas(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
   if (group === "runtimes") {
     return runRuntimes(rest, {
       connect: (capability, options) => connect(capability, options),

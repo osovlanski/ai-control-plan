@@ -1,6 +1,6 @@
 # `aos` CLI parity inventory
 
-Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. Slice 1 (read-only) has shipped: `apps/cli` has three groups: `status` (`apps/cli/src/status.ts`), `task` with `ls`, `show`, `events [--follow]`, `verdict`, tlm-03's `provenance` and qcq-03's `estimate` (`apps/cli/src/task.ts`), and `runtimes` with nine commands (`apps/cli/src/runtimes.ts`); the entry point is `apps/cli/src/main.ts` and the package `bin` is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
+Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. Slice 1 (read-only) has shipped: `apps/cli` has four groups: `status` (`apps/cli/src/status.ts`), `task` with `ls`, `show`, `events [--follow]`, `verdict`, tlm-03's `provenance` and qcq-03's `estimate` (`apps/cli/src/task.ts`), `ideas` with `ls` and `show` (`apps/cli/src/ideas.ts`), and `runtimes` with nine commands (`apps/cli/src/runtimes.ts`); the entry point is `apps/cli/src/main.ts` and the package `bin` is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
 
 Source: the roadmap delta of 2026-11-20 (section A.2 drive against 170e627, matrix A.3, findings F1 to F7). It was not re-driven for this document. Where code and this file disagree, the code wins and this file needs a fix.
 
@@ -40,6 +40,8 @@ Columns:
 | Composition preview (`NewTask`) | `POST /api/tasks/:id/compose` | — | `aos task compose <id>` | P1 |
 | Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | — | `aos task start <id> [--assistant] [--digest]` | P0 |
 | Compare / race (`NewTask`) | `POST /api/tasks/:id/parallel` | — | `aos task compare\|race <id> <a> <b>` | P1 |
+| Saved planning drafts (Missions → Ideas) | `GET /api/mission-ideas` | **`aos ideas ls [--stage <stage>]`**, **`aos ideas show <id>`**; both support `--json` and use the workspace credential with `commands.write` | — | P1 |
+| Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | — | `aos ideas add\|edit` with a client UUID and expected revision | P1 |
 | Mission list / attention (`useBoard`, `Overview.tsx:29`) | `GET /api/tasks` | **`aos task ls [--attention] [--state] [--stage]`** (`--attention` = the plane's stage `needs-you`) | — | P0 |
 | Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id`, `/context`, `/wait` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | `/context` and `/wait` are not read yet | P0 |
 | Run and handoff provenance (`TaskProvenance`, `TaskDetail` Provenance tab, tlm-03) | `GET /api/tasks/:id/provenance` (API 2.12) | **`aos task provenance <id> [--json]`** (tlm-03); embedded by `aos task show` (same read, same `provenanceText`) | — | P1 |
@@ -64,7 +66,7 @@ Columns:
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
 | Models and refresh (`Agents.tsx`) | `GET /api/models[/:id]`, `POST /api/models/refresh` | — | `aos models ls\|show\|refresh` | P1 |
 | *(no web caller)* | `GET /api/scores`, `/api/decisions*`, `/api/composition/{shadow,asset-*}`, `/api/memory/proposals`, `/api/registry/*` | DB-reading bins | `aos telemetry …` read-only, over routes | C |
-| *(no plane web; Cockpit view is backlogged)* | `GET /api/autopilot`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | `scripts/morning-report.mjs` | `aos autopilot status\|report\|attempts\|publications` | C |
+| *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | `scripts/morning-report.mjs` | `aos autopilot status\|report\|attempts\|publications` | C |
 | *(no web caller)* | `POST /api/autopilot/{start,stop,dispatch,windows,attestations,release}`, `…/requeue`, `…/resolve` | — | Out of p1-3. They need the `autopilot.operate` secret, which only you hold. A later `aos autopilot` write group would prompt for it, never store it. | C, owner |
 | Orbital field, layout, Overview toggle, keyboard palette (`OrbitalField`, `CommandBar`) | reads above | — | none: visual by design | V |
 | About, Applications placeholders, Settings text (`About.tsx`, `ApplicationWorkspace.tsx`) | none | — | none | V |
@@ -84,6 +86,12 @@ Columns:
 - Slice 2, act: `task new|route|start|approve|deny|stop|restart|handoff`, `aos approvals`, and `--watch` with verdict exits.
 - Later: `schedule`, `models`, `inputs`, read-only `autopilot` and `telemetry`, absorbing `scripts/morning-report.mjs`.
 - `tlm-03` and `p1-3` both write `apps/cli/**`, so they must not run in parallel. tlm-03 shipped `aos task provenance` first; slice 1's `aos task show` should embed that same read (and `provenanceText`) as its provenance block rather than add another.
+
+## Priorities for a terminal mission workflow
+
+1. **Read-only inspection now.** Add `aos task routing` and `aos session ls|show` over the existing routing and session reads. Task provenance and verdict already have commands. Direct session inspection is the next useful building block for resuming a shell.
+2. **Mission actions after the p1-3 replacement drill.** Add task creation, route preview, start, approve/deny and stop first. Then add `aos session say` over the session-input endpoint, honoring its capability and delivery state. An interactive shell can reuse these commands and the existing event stream.
+3. **Independent operator reads.** Add Autopilot status and attempt acceptance reads over the state contract and acceptance route, then schedule list/show. Keep Autopilot controls under their existing operator authorization paths.
 
 ## Acceptance for the inventory (from the roadmap delta, A.6)
 
