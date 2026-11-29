@@ -33,7 +33,7 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
     await page.reload();
     await idea.press("Space");
-    await expect(main.getByText("What about weekends?")).toBeVisible();
+    await expect(idea.locator("..").locator(":scope > dl").getByText("What about weekends?")).toBeVisible();
     await expect(main.getByRole("link", { name: "Open reference" })).toHaveAttribute("href", "https://example.com/reference");
 
     await page.setViewportSize({ width: 390, height: 844 });
