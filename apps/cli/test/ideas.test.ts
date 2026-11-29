@@ -18,7 +18,7 @@ afterEach(async () => {
   await running?.close();
 });
 
-it("the real aos bin reads and filters a draft saved by the Web client", async () => {
+it("the real aos bin creates and edits Web drafts without overwriting a newer revision", async () => {
   const running = plane = await bootPlane();
   const id = randomUUID();
   const originalFetch = fetch;
@@ -30,13 +30,25 @@ it("the real aos bin reads and filters a draft saved by the Web client", async (
     title: "Plan an overnight run", goal: "Compare the two windows", success: "Both estimates are visible",
     question: "What about weekends?", referenceUrl: "https://example.com/reference",
   };
-  const created = await api.saveMissionIdea(id, { ...draft, stage: "idea", expectedRevision: 0 });
   const call = (args: string[]) => run(process.execPath, [bin, "ideas", ...args], {
     env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
   });
-  expect((await call(["ls"])).stdout).toContain(draft.title);
-  expect(JSON.parse((await call(["show", id, "--json"])).stdout)).toEqual(created);
-  const edited = await api.saveMissionIdea(id, { ...draft, stage: "ready_to_plan", expectedRevision: created.revision });
+  const add = ["add", "--id", id, "--title", draft.title, "--goal", draft.goal,
+    "--success", draft.success, "--question", draft.question, "--reference-url", draft.referenceUrl, "--json"];
+  const created = JSON.parse((await call(add)).stdout);
+  expect(created).toMatchObject({ ...draft, stage: "idea", id, revision: 1 });
+  expect(await api.missionIdeas()).toEqual([created]);
+  expect(JSON.parse((await call(add)).stdout)).toEqual(created);
+  const cliEdited = JSON.parse((await call(["edit", id, "--stage", "needs_clarification", "--question", "", "--json"])).stdout);
+  expect(cliEdited).toMatchObject({ ...draft, question: "", stage: "needs_clarification", revision: 2 });
+  expect(await api.missionIdeas()).toEqual([cliEdited]);
+    expect((await call(["ls"])).stdout).toContain(draft.title);
+  expect(JSON.parse((await call(["show", id, "--json"])).stdout)).toEqual(cliEdited);
+  const edited = await api.saveMissionIdea(id, { ...draft, stage: "ready_to_plan", expectedRevision: cliEdited.revision });
+  await expect(call(["edit", id, "--revision", "2", "--goal", "Stale edit"])).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining("The idea changed"),
+  });
+  expect(await api.missionIdeas()).toEqual([edited]);
   expect(JSON.parse((await call(["ls", "--stage", "idea", "--json"])).stdout)).toEqual([]);
   expect(JSON.parse((await call(["ls", "--stage", "ready_to_plan", "--json"])).stdout)).toEqual([edited]);
   await expect(call(["show", "missing"])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("No mission idea") });

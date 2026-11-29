@@ -7,11 +7,13 @@ import { redactSecrets } from "@agent-plane/core";
 import { readApiEndpoint } from "../../api/src/config.js";
 import { credentialPath, isActive, readCredential, type CredentialSecret } from "../../api/src/auth/credential-file.js";
 
-export type Method = "GET" | "POST";
+export type Method = "GET" | "POST" | "PUT";
+
+interface RequestOptions { signal?: AbortSignal; body?: unknown }
 
 export interface PlaneClient {
-  /** One request, no body. Resolves to the parsed JSON of a 2xx answer; throws `PlaneError` otherwise. */
-  request<T>(method: Method, path: string, signal?: AbortSignal): Promise<T>;
+  /** One request with an optional JSON body. Resolves to the parsed JSON of a 2xx answer; throws `PlaneError` otherwise. */
+  request<T>(method: Method, path: string, options?: RequestOptions): Promise<T>;
   /**
    * A GET of a server-sent-event route. `onFrame` gets each `data:` frame's parsed JSON; returning
    * `true` closes the stream, as does aborting `signal`. Resolves when either stops it or the
@@ -94,10 +96,14 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
         await reader.cancel().catch(() => undefined);
       }
     },
-    async request<T>(method: Method, path: string, signal?: AbortSignal): Promise<T> {
+    async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
       let res: Response;
       try {
-        res = await fetchImpl(`${base}${path}`, { method, signal, headers: { authorization: `Bearer ${secret}`, accept: "application/json" } });
+        res = await fetchImpl(`${base}${path}`, {
+          method, signal: options.signal,
+          headers: { authorization: `Bearer ${secret}`, accept: "application/json", ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        });
       } catch (e) {
         throw fail(method, path, e);
       }

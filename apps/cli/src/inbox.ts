@@ -25,8 +25,8 @@ Exit codes: 0 ok (including disabled session input), 1 failure or incomplete rea
 export async function readInbox(connect: InboxDeps["connect"], options: ConnectOptions, signal?: AbortSignal) {
   const client = connect("tasks.read", options);
   const [tasks, workspace] = await Promise.all([
-    client.request<TaskSummary[]>("GET", "/api/tasks", signal),
-    client.request<Workspace>("GET", "/api/workspace", signal).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
+    client.request<TaskSummary[]>("GET", "/api/tasks", { signal }),
+    client.request<Workspace>("GET", "/api/workspace", { signal }).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
   ]);
   if (!Array.isArray(tasks)) throw new PlaneError("The plane did not return a task list");
   const attention = tasks.filter(task => task.stage?.value === "needs-you");
@@ -40,7 +40,7 @@ export async function readInbox(connect: InboxDeps["connect"], options: ConnectO
     delivery = { status: "disabled" };
   } else {
     try {
-      const response = await connect("sessions.read", options).request<{ inputs: SessionInput[] }>("GET", "/api/inputs/unresolved", signal);
+      const response = await connect("sessions.read", options).request<{ inputs: SessionInput[] }>("GET", "/api/inputs/unresolved", { signal });
       if (!Array.isArray(response?.inputs)) throw new PlaneError("The plane did not return unresolved inputs");
       delivery = { status: "available", inputs: response.inputs.map(({ id, taskId, sessionId, state, reason, updatedAt }) => ({ id, taskId, sessionId, state, reason, updatedAt })) };
     } catch (error) {

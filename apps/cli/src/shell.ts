@@ -80,7 +80,7 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
         output(inboxText(inbox, true));
       } else {
         const tasks = await deps.connect("tasks.read", options)
-          .request<TaskSummary[]>("GET", "/api/tasks", closed.signal);
+          .request<TaskSummary[]>("GET", "/api/tasks", { signal: closed.signal });
         if (!Array.isArray(tasks)) throw new PlaneError("The plane did not return a task list");
         if (closed.signal.aborted) break;
         const recent = tasks.slice(0, 20);
