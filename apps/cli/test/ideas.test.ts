@@ -38,6 +38,9 @@ it("the real aos bin creates and edits Web drafts without overwriting a newer re
   const created = JSON.parse((await call(add)).stdout);
   expect(created).toMatchObject({ ...draft, stage: "idea", id, revision: 1 });
   expect(await api.missionIdeas()).toEqual([created]);
+  expect(JSON.parse((await call(["preview", id, "--json"])).stdout)).toEqual({
+    ideaId: id, revision: 1, stage: "idea", ...draft,
+  });
   expect(JSON.parse((await call(add)).stdout)).toEqual(created);
   const cliEdited = JSON.parse((await call(["edit", id, "--stage", "needs_clarification", "--question", "", "--json"])).stdout);
   expect(cliEdited).toMatchObject({ ...draft, question: "", stage: "needs_clarification", revision: 2 });

@@ -33,10 +33,17 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
     await page.reload();
     await idea.press("Space");
-    await expect(main.getByText("What about weekends?")).toBeVisible();
+    await expect(idea.locator("..").locator(":scope > dl").getByText("What about weekends?")).toBeVisible();
     await expect(main.getByRole("link", { name: "Open reference" })).toHaveAttribute("href", "https://example.com/reference");
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await main.getByText("Preview mission", { exact: true }).click();
+    const preview = main.getByRole("region", { name: "Mission preview" });
+    await expect(preview).toContainText("Revision 1");
+    await expect(preview).toContainText("Both estimates are visible");
+    await expect(preview).toContainText("What about weekends?");
+    expect(harness.built.tasks.list()).toHaveLength(0);
+
     await main.getByRole("button", { name: "Edit idea" }).click();
     const edit = main.getByRole("form", { name: "Edit idea" });
     await edit.getByLabel("Status").selectOption("ready_to_plan");

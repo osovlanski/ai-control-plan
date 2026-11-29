@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  MISSION_IDEA_STAGES, type MissionIdea, type MissionIdeaDraft,
+  MISSION_IDEA_STAGES, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
   type MissionIdeaStage, type SaveMissionIdea,
 } from "@agent-plane/core";
 import { ApiError, api } from "../api.js";
@@ -75,6 +75,25 @@ function IdeaEditor({ idea, onSaved, onClose, onReload }: {
   );
 }
 
+function IdeaPreview({ idea }: { idea: MissionIdea }) {
+  const preview = previewMissionIdea(idea);
+  return (
+    <details className="mission-idea-preview">
+      <summary>Preview mission</summary>
+      <section aria-label="Mission preview">
+        <h3>{preview.title}</h3>
+        <p>Idea {preview.ideaId} · Revision {preview.revision} · {labels[preview.stage]}</p>
+        <dl>
+          <dt>Goal</dt><dd>{preview.goal}</dd>
+          <dt>What success looks like</dt><dd>{preview.success ?? "Missing"}</dd>
+          {preview.question && <><dt>Open question</dt><dd>{preview.question}</dd></>}
+          {preview.referenceUrl && <><dt>Reference</dt><dd><a href={preview.referenceUrl}>{preview.referenceUrl}</a></dd></>}
+        </dl>
+      </section>
+    </details>
+  );
+}
+
 export function MissionIdeas() {
   const [ideas, setIdeas] = useState<MissionIdea[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,6 +149,7 @@ export function MissionIdeas() {
                   {idea.success && <><dt>What success looks like</dt><dd>{idea.success}</dd></>}
                   {idea.question && <><dt>Open question</dt><dd>{idea.question}</dd></>}
                 </dl>}
+                <IdeaPreview idea={idea} />
                 <div className="mission-idea-actions">
                   {idea.referenceUrl && <a href={idea.referenceUrl}>Open reference</a>}
                   <button type="button" className="btn" disabled={!!editor} onClick={() => { setNotice(""); setEditor(idea); }}>Edit idea</button>
