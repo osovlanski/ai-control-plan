@@ -11,12 +11,12 @@
  * plane serves them; the verdict label uses the web's own pure helper (`orbital.ts`), so the CLI
  * and the UI read one verification identically and neither recomputes it.
  */
-import { parseArgs } from "node:util";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationView } from "../../web/src/api.js";
+import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { PlaneError, type PlaneClient } from "./client.js";
@@ -52,6 +52,8 @@ Read (every command is read-only):
                                GET /api/sessions/:id for a Harness run or, for a legacy run, its
                                verification.result event from GET /api/tasks/:id/events;
                                tasks.read, sessions.read, events.read)
+  routing <id>                 recorded routing decisions and candidate eligibility
+                               (GET /api/tasks/:id/routing; routing.read)
   provenance <id>              where each run came from: routing decision, launch (operator,
                                scheduler dispatch, handoff, compare/race), the run it continues,
                                and every handoff, each join labelled with its source
@@ -85,6 +87,7 @@ was done), 2 usage. A read that succeeds exits 0 whatever the verdict says.`;
  */
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
+  routing: ["GET /api/tasks/:id/routing"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
@@ -273,6 +276,24 @@ export function verdictText(v: TaskVerdict): string {
   return [head, run, `Verification: ${v.verdict.label.toUpperCase()}${extra ? ` (${extra})` : ""}`, ...(checks.length ? [table(checks)] : ["  no checks"])].join("\n");
 }
 
+type RoutingDecision = { chosen: string | null; at: string; explanation: RoutingExplanation };
+
+function routingHistoryText(history: RoutingDecision[]): string {
+  if (!history.length) return "No routing decisions recorded.";
+  return history.map(({ chosen, at, explanation }) => {
+    const recommendation = explanation.modelRecommendation;
+    return [
+      `${at} · ${chosen ?? "no assistant chosen"} · ${explanation.ruleFired}`,
+      explanation.origin && `  Origin: ${explanation.origin}`,
+      explanation.userOverride && `  Override: ${explanation.userOverride}`,
+      explanation.tieBreaker && `  Tie-break: ${explanation.tieBreaker}`,
+      recommendation?.recommended && `  Recommended model: ${recommendation.recommended}`,
+      ...(explanation.candidates ?? []).map(candidate =>
+        `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`),
+    ].filter(Boolean).join("\n");
+  }).join("\n\n");
+}
+
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /** Runs `aos task <argv…>`. Returns the exit code: 0 ok, 1 failure, 2 usage. */
@@ -284,7 +305,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "events", "verdict", "provenance", "estimate"].includes(command);
+  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
@@ -356,6 +377,14 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         try { body = await client.request<unknown>("GET", `/api/tasks/${id}/estimate${q.size ? `?${q}` : ""}`); } catch (e) { throw missing(e, " (or the plane predates API 2.15, which added the estimate read)"); }
         const e = checkEstimate(body, arg!);
         print(values.json ? json(e) : estimateText(e));
+        return 0;
+      }
+      case "routing": {
+        let history: RoutingDecision[];
+        try { history = await deps.connect("routing.read", opts).request<RoutingDecision[]>("GET", `/api/tasks/${id}/routing`); }
+        catch (e) { throw missing(e); }
+        if (!Array.isArray(history)) throw new PlaneError("The plane did not return a routing history");
+        print(values.json ? json(history) : stripVTControlCharacters(routingHistoryText(history)));
         return 0;
       }
       case "provenance": {
