@@ -1,0 +1,59 @@
+.mission-views {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+.mission-views a {
+  padding: 10px 2px;
+  color: var(--text-2);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.mission-views a[aria-current="page"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.mission-ideas { padding-block: 16px 32px; }
+.mission-ideas-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.mission-ideas-column {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.mission-ideas-column h2 { font-size: 0.95rem; font-weight: 600; margin: 0; }
+.mission-idea {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  overflow-wrap: anywhere;
+  padding: 14px;
+}
+.mission-idea summary { cursor: pointer; }
+.mission-idea summary::marker { color: var(--accent); }
+.mission-idea-title { font-weight: 600; }
+.mission-idea-goal {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-2);
+}
+.mission-idea dl { margin: 14px 0 0; }
+.mission-idea dt { font-weight: 600; }
+.mission-idea dd { margin: 3px 0 12px; color: var(--text-2); }
+.mission-idea a { color: var(--accent); }
+.mission-views a:focus-visible,
+.mission-idea :is(summary, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (max-width: 900px) {
+  .mission-ideas-board { grid-template-columns: minmax(0, 1fr); }
+}
