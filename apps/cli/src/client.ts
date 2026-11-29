@@ -11,7 +11,7 @@ export type Method = "GET" | "POST";
 
 export interface PlaneClient {
   /** One request, no body. Resolves to the parsed JSON of a 2xx answer; throws `PlaneError` otherwise. */
-  request<T>(method: Method, path: string): Promise<T>;
+  request<T>(method: Method, path: string, signal?: AbortSignal): Promise<T>;
   /**
    * A GET of a server-sent-event route. `onFrame` gets each `data:` frame's parsed JSON; returning
    * `true` closes the stream, as does aborting `signal`. Resolves when either stops it or the
@@ -94,10 +94,10 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
         await reader.cancel().catch(() => undefined);
       }
     },
-    async request<T>(method: Method, path: string): Promise<T> {
+    async request<T>(method: Method, path: string, signal?: AbortSignal): Promise<T> {
       let res: Response;
       try {
-        res = await fetchImpl(`${base}${path}`, { method, headers: { authorization: `Bearer ${secret}`, accept: "application/json" } });
+        res = await fetchImpl(`${base}${path}`, { method, signal, headers: { authorization: `Bearer ${secret}`, accept: "application/json" } });
       } catch (e) {
         throw fail(method, path, e);
       }

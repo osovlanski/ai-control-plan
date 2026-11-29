@@ -27,6 +27,7 @@ export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "e
 export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
   connect(capability: TaskCapability, options: { api?: string; credential?: string }): PlaneClient;
+  signal?: AbortSignal;
   out(text: string): void;
   err(text: string): void;
 }
@@ -435,6 +436,7 @@ async function follow(taskId: string, id: string, asJson: boolean, deps: TaskDep
   };
   let streamError: unknown;
   const stop = new AbortController();
+  const signal = deps.signal ? AbortSignal.any([stop.signal, deps.signal]) : stop.signal;
   let subscribed: () => void = () => undefined;
   // The plane writes a state frame as soon as it has subscribed this stream to the task's bus.
   const firstFrame = new Promise<void>((r) => { subscribed = r; });
@@ -442,24 +444,36 @@ async function follow(taskId: string, id: string, asJson: boolean, deps: TaskDep
     subscribed();
     if (!ready) { held.push(frame); return false; }
     return handle(frame);
-  }, stop.signal).catch((e: unknown) => { streamError = e; return "ended" as const; }).finally(() => subscribed());
-  await firstFrame;
-  if (streamError) throw missing(streamError);
-  let rows: TaskEvent[];
-  try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`); } catch (e) { throw missing(e); }
-  for (const r of rows) {
-    seen.add(`${r.run_id}:${r.seq}`);
-    if (asJson) print(JSON.stringify(r));
-    else print(eventLine({ ts: r.ts, runId: r.run_id, assistantId: r.assistant_id, type: r.type, summary: r.summary }));
+  }, signal).catch((e: unknown) => { streamError = e; return "ended" as const; }).finally(() => subscribed());
+  try {
+    await firstFrame;
+    if (signal.aborted) return 0;
+    if (streamError) throw missing(streamError);
+    let rows: TaskEvent[];
+    try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`, signal); }
+    catch (e) {
+      if (signal.aborted) return 0;
+      throw missing(e);
+    }
+    if (signal.aborted) return 0;
+    for (const r of rows) {
+      seen.add(`${r.run_id}:${r.seq}`);
+      if (asJson) print(JSON.stringify(r));
+      else print(eventLine({ ts: r.ts, runId: r.run_id, assistantId: r.assistant_id, type: r.type, summary: r.summary }));
+    }
+    ready = true;
+    // Held frames may already say the task is done.
+    for (const frame of held.splice(0)) if (handle(frame)) break;
+    if (done) stop.abort();
+    await streaming;
+    if (signal.aborted) return 0;
+    if (streamError && !done) throw missing(streamError);
+    if (!done) throw new PlaneError(`the plane ended the stream before task ${taskId} was done`);
+    return 0;
+  } finally {
+    stop.abort();
+    await streaming;
   }
-  ready = true;
-  // Held frames may already say the task is done; the stream then has nothing left to say.
-  for (const frame of held.splice(0)) if (handle(frame)) break;
-  if (done) stop.abort();
-  await streaming;
-  if (streamError && !done) throw missing(streamError);
-  if (!done) throw new PlaneError(`the plane ended the stream before task ${taskId} was done`);
-  return 0;
 }
 
 /** The list's stage (task-stage v1). Planes before API 2.17 serve none on the detail, so the CLI reads the list. */

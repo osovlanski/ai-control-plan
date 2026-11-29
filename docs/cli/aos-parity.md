@@ -1,6 +1,6 @@
 # `aos` CLI parity inventory
 
-Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `status`, `task`, `session`, `ideas`, `autopilot`, `schedule` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
+Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
 
 Source: the roadmap delta of 2026-11-20 (section A.2 drive against 170e627, matrix A.3, findings F1 to F7). It was not re-driven for this document. Where code and this file disagree, the code wins and this file needs a fix.
 
@@ -89,8 +89,8 @@ Columns:
 
 ## Priorities for a terminal mission workflow
 
-1. **Read-only inspection available.** Use `aos task routing` and `aos session ls|show` alongside task provenance and verdict. Direct session inspection is a building block for resuming a shell.
-2. **Mission actions after the p1-3 replacement drill.** Add task creation, route preview, start, approve/deny and stop first. Then add `aos session say` over the session-input endpoint, honoring its capability and delivery state. An interactive shell can reuse these commands and the existing event stream.
+1. **Read-only inspection available.** Use `aos task routing` and `aos session ls|show` alongside task provenance and verdict. Use `aos shell` in a terminal to choose a recent mission, read its current state and Harness sessions, or follow its events. Ctrl+C returns from event follow, b returns to the mission list, and q exits.
+2. **Mission actions after the p1-3 replacement drill.** Add task creation, route preview, start, approve/deny and stop first. Then add `aos session say` over the session-input endpoint, honoring its capability and delivery state. The shell can reuse those commands as the interactive workflow grows.
 3. **Independent operator reads available.** Use Autopilot status and attempt acceptance, plus schedule list/show. Keep Autopilot controls under their existing operator authorization paths.
 
 ## Acceptance for the inventory (from the roadmap delta, A.6)

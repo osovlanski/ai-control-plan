@@ -10,12 +10,14 @@ import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
 import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
 import { runSession, USAGE as SESSION_USAGE } from "./session.js";
+import { runShell, USAGE as SHELL_USAGE } from "./shell.js";
 import { runStatus, USAGE as STATUS_USAGE } from "./status.js";
 import { runTask, USAGE as TASK_USAGE } from "./task.js";
 
 export const USAGE = `usage: aos <group> [<command>] [options]
 
 Groups:
+  shell       interactive mission browser
   status      one read-only health readout of the plane
   task        task reads: ls, show, events [--follow], verdict, routing, provenance, estimate
   session     Harness session reads: ls, show
@@ -25,6 +27,8 @@ Groups:
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
+
+${SHELL_USAGE}
 
 ${STATUS_USAGE}
 
@@ -42,6 +46,15 @@ ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "shell") {
+    return runShell(rest, {
+      connect,
+      input: process.stdin,
+      output: process.stdout,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
   if (group === "autopilot" || group === "schedule") {
     return runOperatorRead(group, rest, {
       connect,
