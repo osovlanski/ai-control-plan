@@ -1,6 +1,6 @@
 # `aos` CLI parity inventory
 
-Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
+Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `inbox`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
 
 Source: the roadmap delta of 2026-11-20 (section A.2 drive against 170e627, matrix A.3, findings F1 to F7). It was not re-driven for this document. Where code and this file disagree, the code wins and this file needs a fix.
 
@@ -60,7 +60,7 @@ Columns:
 | Hand off (`ShellView`), handoff history (`TaskDetail`) | `POST /api/tasks/:id/handoff`, `GET …/handoffs` | — | `aos task handoff <id> [--to]` | P0 (recovery) |
 | Resolve comparison (`TaskDetail`) | `GET/POST /api/tasks/:id/comparison[/resolve]` | — | `aos task compare resolve <id> <run>` | P1 |
 | Follow-up message (`FollowUpComposer.tsx:57`) | `POST /api/sessions/:id/inputs` | — | `aos session say <id> "<text>"` | P1 |
-| Delivery recovery (`DeliveryRecovery`, `delivery.tsx`) | `GET /api/inputs/unresolved`, `POST /api/inputs/:id/{retry,cancel}` | — | `aos inputs ls\|retry\|cancel` | P1 |
+| Delivery recovery (`DeliveryRecovery`, `delivery.tsx`) | `GET /api/inputs/unresolved`, `POST /api/inputs/:id/{retry,cancel}` | **`aos inbox`** lists delivery issues | `aos inputs retry\|cancel` | P1 |
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |
 | *(no web caller)* | `POST /api/schedules`, `DELETE /api/schedules/:id` | — | `aos schedule new\|rm` | C |
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
@@ -89,7 +89,7 @@ Columns:
 
 ## Priorities for a terminal mission workflow
 
-1. **Read-only inspection available.** Use `aos task routing` and `aos session ls|show` alongside task provenance and verdict. Use `aos shell` in a terminal to choose a recent mission, read its current state and Harness sessions, or follow its events. Ctrl+C returns from event follow, b returns to the mission list, and q exits.
+1. **Read-only inspection available.** Use `aos task routing` and `aos session ls|show` alongside task provenance and verdict. Use `aos shell` in a terminal to choose a recent mission, read its current state and Harness sessions, or follow its events. Ctrl+C returns from event follow, b goes back, and q exits. `aos inbox` or i in the shell shows missions marked needs-you and messages with unresolved delivery.
 2. **Mission actions after the p1-3 replacement drill.** Add task creation, route preview, start, approve/deny and stop first. Then add `aos session say` over the session-input endpoint, honoring its capability and delivery state. The shell can reuse those commands as the interactive workflow grows.
 3. **Independent operator reads available.** Use Autopilot status and attempt acceptance, plus schedule list/show. Keep Autopilot controls under their existing operator authorization paths.
 

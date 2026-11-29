@@ -6,6 +6,7 @@
  * tracked under the act half of `p1-3-aos-cli`.
  */
 import { connect } from "./client.js";
+import { runInbox, USAGE as INBOX_USAGE } from "./inbox.js";
 import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
 import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
@@ -18,6 +19,7 @@ export const USAGE = `usage: aos <group> [<command>] [options]
 
 Groups:
   shell       interactive mission browser
+  inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
   task        task reads: ls, show, events [--follow], verdict, routing, provenance, estimate
   session     Harness session reads: ls, show
@@ -29,6 +31,8 @@ Groups:
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
 
 ${SHELL_USAGE}
+
+${INBOX_USAGE}
 
 ${STATUS_USAGE}
 
@@ -46,6 +50,13 @@ ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "inbox") {
+    return runInbox(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
   if (group === "shell") {
     return runShell(rest, {
       connect,

@@ -2,8 +2,9 @@ import { PassThrough, Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
 import { connect } from "../src/client.js";
+import { runInbox } from "../src/inbox.js";
 import { runShell } from "../src/shell.js";
-import { bootPlane } from "./helpers.js";
+import { bootPlane, TWO_FAKES } from "./helpers.js";
 
 it("selects a mission, cancels live follow, returns to the list and exits", async () => {
   const plane = await bootPlane();
@@ -24,16 +25,23 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
     connect: (capability, options) => connect(capability, {
       ...options,
       env: { AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin },
-      fetchImpl: (url, init) => {
+      fetchImpl: async (url, init) => {
         requests.push(`${init?.method} ${new URL(String(url)).pathname}`);
-        return fetch(url, init);
+        const response = await fetch(url, init);
+        if (new URL(String(url)).pathname !== "/api/tasks") return response;
+        const tasks = await response.json() as Record<string, unknown>[];
+        return Response.json(tasks.map(task => ({ ...task, stage: { value: "needs-you", rule: "awaiting-approval" } })));
       },
     }),
   });
   const see = (text: string) => vi.waitFor(() => expect(stripVTControlCharacters(output)).toContain(text));
   try {
-    await see("Mission [number, r refresh, q quit]");
+    await see("Mission [number, i inbox, r refresh, q quit]");
     await see(taskId);
+    input.write("i\r");
+    await see("Session input is disabled.");
+    await see("Inbox [number, b back, r refresh, q quit]");
+    output = "";
     input.write("1\r");
     await see("No Harness sessions recorded");
     await see("Mission [w watch, r refresh, b back, q quit]");
@@ -43,7 +51,9 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
     input.write("\u0003");
     await see("Mission [w watch, r refresh, b back, q quit]");
     input.write("b\r");
-    await see("Mission [number, r refresh, q quit]");
+    await see("Inbox [number, b back, r refresh, q quit]");
+    input.write("b\r");
+    await see("Mission [number, i inbox, r refresh, q quit]");
     input.write("q\r");
     await expect(promise).resolves.toBe(0);
     expect(errors).toEqual([]);
@@ -53,6 +63,36 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
   } finally {
     input.end();
     await promise;
+    await plane.close();
+  }
+});
+
+it("keeps the attention list and reports a failed delivery read as incomplete", async () => {
+  const plane = await bootPlane(`${TWO_FAKES}sessionInput:\n  enabled: true\n`);
+  const task = plane.built.tasks.create({ goal: "Check the attachment" });
+  const out: string[] = [];
+  try {
+    const code = await runInbox(["--json"], {
+      out: text => out.push(text),
+      err: text => { throw new Error(text); },
+      connect: (capability, options) => connect(capability, {
+        ...options,
+        env: { AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin },
+        fetchImpl: async (url, init) => {
+          const path = new URL(String(url)).pathname;
+          if (path === "/api/inputs/unresolved") return Response.json({ error: "temporary failure" }, { status: 503 });
+          const response = await fetch(url, init);
+          if (path !== "/api/tasks") return response;
+          const tasks = await response.json() as Record<string, unknown>[];
+          return Response.json(tasks.map(row => ({ ...row, stage: { value: "needs-you", rule: "awaiting-approval" } })));
+        },
+      }),
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(out.join(""))).toMatchObject({
+      attention: [{ id: task.taskId }], delivery: { status: "unavailable", reason: expect.stringContaining("503") },
+    });
+  } finally {
     await plane.close();
   }
 });

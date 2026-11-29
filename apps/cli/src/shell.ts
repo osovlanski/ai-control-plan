@@ -3,6 +3,7 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type { TaskSummary } from "../../web/src/api.js";
 import { PlaneError } from "./client.js";
+import { inboxRows, inboxText, readInbox } from "./inbox.js";
 import { runSession } from "./session.js";
 import { runTask, type TaskDeps } from "./task.js";
 
@@ -10,7 +11,7 @@ export const USAGE = `usage: aos shell [--api <origin>] [--credential <path>]
 
 List recent missions and choose one by number. Inspect its details and Harness
 sessions, or follow events. Ctrl+C returns from event follow to the mission;
-b returns to the list and q exits. Requires an interactive terminal.
+i opens the inbox, b returns to the list and q exits. Requires an interactive terminal.
 
 Capabilities: tasks.read, sessions.read, events.read, events.stream.
 Exit codes: 0 ok, 1 failure, 2 usage.`;
@@ -68,40 +69,54 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
 
   try {
     output("Agentic OS · Mission shell");
+    let inboxMode = false;
     while (!closed.signal.aborted) {
-      const tasks = await deps.connect("tasks.read", options)
-        .request<TaskSummary[]>("GET", "/api/tasks", closed.signal);
-      if (!Array.isArray(tasks)) throw new PlaneError("The plane did not return a task list");
-      if (closed.signal.aborted) break;
-      const recent = tasks.slice(0, 20);
-      if (!recent.length) output("No missions yet.");
-      for (const [index, task] of recent.entries()) {
-        const goal = task.goal.replace(/\s+/g, " ").trim();
-        output(`${index + 1}. ${task.id} · ${task.stage?.value ?? task.state} · ${goal.length > 84 ? `${goal.slice(0, 83)}…` : goal}`);
+      let missionIds: string[];
+      if (inboxMode) {
+        const inbox = await readInbox(deps.connect, options, closed.signal);
+        if (closed.signal.aborted) break;
+        const { attention, deliveries } = inboxRows(inbox);
+        missionIds = [...attention, ...deliveries].map(row => row.taskId);
+        output(inboxText(inbox, true));
+      } else {
+        const tasks = await deps.connect("tasks.read", options)
+          .request<TaskSummary[]>("GET", "/api/tasks", closed.signal);
+        if (!Array.isArray(tasks)) throw new PlaneError("The plane did not return a task list");
+        if (closed.signal.aborted) break;
+        const recent = tasks.slice(0, 20);
+        missionIds = recent.map(task => task.id);
+        if (!recent.length) output("No missions yet.");
+        for (const [index, task] of recent.entries()) {
+          const goal = task.goal.replace(/\s+/g, " ").trim();
+          output(`${index + 1}. ${task.id} · ${task.stage?.value ?? task.state} · ${goal.length > 84 ? `${goal.slice(0, 83)}…` : goal}`);
+        }
       }
 
-      let choice = await read("Mission [number, r refresh, q quit] > ");
-      let task: TaskSummary | undefined;
-      while (choice !== "q" && choice !== "r") {
-        task = /^[1-9]\d*$/.test(choice) ? recent[Number(choice) - 1] : undefined;
-        if (task) break;
-        output("Choose a listed mission number, r or q.");
-        choice = await read("Mission > ");
+      const toggle = inboxMode ? "b back" : "i inbox";
+      const prompt = `${inboxMode ? "Inbox" : "Mission"} [number, ${toggle}, r refresh, q quit] > `;
+      const toggleKey = inboxMode ? "b" : "i";
+      let choice = await read(prompt);
+      let taskId: string | undefined;
+      while (choice !== "q" && choice !== "r" && choice !== toggleKey) {
+        taskId = /^[1-9]\d*$/.test(choice) ? missionIds[Number(choice) - 1] : undefined;
+        if (taskId) break;
+        choice = await read(prompt);
       }
       if (choice === "q") break;
-      if (!task) continue;
+      if (choice === toggleKey) inboxMode = !inboxMode;
+      if (!taskId) continue;
 
-      await inspect(task.id);
+      await inspect(taskId);
       while (!closed.signal.aborted) {
         const action = await read("Mission [w watch, r refresh, b back, q quit] > ");
         if (action === "q") return 0;
         if (action === "b") break;
-        if (action === "r") { await inspect(task.id); continue; }
+        if (action === "r") { await inspect(taskId); continue; }
         if (action !== "w") { output("Choose w, r, b or q."); continue; }
         watch = new AbortController();
         output("Following events. Press Ctrl+C to return to the mission.");
         try {
-          await runTask(["events", task.id, "--follow", ...flags], { ...child, signal: watch.signal });
+          await runTask(["events", taskId, "--follow", ...flags], { ...child, signal: watch.signal });
         } finally {
           watch = undefined;
         }
