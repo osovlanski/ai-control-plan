@@ -5,6 +5,7 @@ import type { TaskSummary } from "../../web/src/api.js";
 import { PlaneError } from "./client.js";
 import { inboxRows, inboxText, readInbox } from "./inbox.js";
 import { runSession } from "./session.js";
+import { shellBanner } from "./shell-banner.js";
 import { runTask, type TaskDeps } from "./task.js";
 
 export const USAGE = `usage: aos shell [--api <origin>] [--credential <path>]
@@ -68,7 +69,8 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
   }
 
   try {
-    output("Agentic OS · Mission shell");
+    const color = process.env.NO_COLOR === undefined && (deps.output.getColorDepth?.() ?? 1) >= 8;
+    deps.out(shellBanner(deps.output.columns ?? 80, color));
     let inboxMode = false;
     while (!closed.signal.aborted) {
       let missionIds: string[];
