@@ -57,3 +57,36 @@
 @media (max-width: 900px) {
   .mission-ideas-board { grid-template-columns: minmax(0, 1fr); }
 }
+.mission-ideas-heading, .mission-idea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.mission-ideas-heading { justify-content: space-between; }
+.mission-idea-actions { margin-top: 12px; }
+.mission-idea-editor {
+  max-width: 640px;
+  margin-bottom: 24px;
+}
+.mission-idea-editor fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.mission-idea-editor label { display: grid; gap: 4px; }
+.mission-idea-editor :is(input, textarea, select) {
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface-solid);
+  font: inherit;
+  min-width: 0;
+}
+.mission-idea-editor textarea { resize: vertical; }
+.mission-idea-goal, .mission-idea dd { white-space: pre-wrap; }
