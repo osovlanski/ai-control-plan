@@ -9,7 +9,9 @@ test("Mission Ideas are accessible from Shell and leave the draft and task list 
     const system = page.getByRole("navigation", { name: "System" });
     const main = page.getByRole("main");
     await system.getByRole("link", { name: "Missions", exact: true }).click();
-    await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Keep my unsent goal");
+    const goal = main.getByRole("region", { name: "Mission workspace" })
+      .getByRole("textbox", { name: "What should Agentic OS do?" });
+    await goal.fill("Keep my unsent goal");
     const views = main.getByRole("navigation", { name: "Mission views" });
     await views.getByRole("link", { name: "Ideas", exact: true }).press("Enter");
     await expect(main.getByRole("heading", { name: "Mission ideas" })).toBeVisible();
@@ -31,7 +33,7 @@ test("Mission Ideas are accessible from Shell and leave the draft and task list 
     await page.screenshot({ path: info.outputPath("missions-ideas-mobile.png"), fullPage: true });
 
     await views.getByRole("link", { name: "Shell", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toHaveValue("Keep my unsent goal");
+    await expect(goal).toHaveValue("Keep my unsent goal");
     expect(harness.built.tasks.list()).toHaveLength(0);
   } finally {
     await harness.close();
