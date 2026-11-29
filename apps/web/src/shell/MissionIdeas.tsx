@@ -1,86 +1,144 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  MISSION_IDEA_STAGES, type MissionIdea, type MissionIdeaDraft,
+  type MissionIdeaStage, type SaveMissionIdea,
+} from "@agent-plane/core";
+import { ApiError, api } from "../api.js";
 import "../styles/mission-ideas.css";
 
-type MissionIdea = {
-  title: string;
-  goal: string;
-  success: string;
-  question?: string;
-  reference?: { url: string; label: string };
+const labels: Record<MissionIdeaStage, string> = {
+  idea: "Ideas",
+  needs_clarification: "Needs clarification",
+  ready_to_plan: "Ready to plan",
+};
+const emptyDraft: MissionIdeaDraft = {
+  title: "", goal: "", success: "", question: "", referenceUrl: "", stage: "idea",
 };
 
-const sampleGroups: { name: string; cards: MissionIdea[] }[] = [
-  {
-    name: "Ideas",
-    cards: [
-      {
-        title: "Compare running now with running overnight",
-        goal: "Before I start a long mission, show me whether running it tonight would fit my remaining model quota better.",
-        success: "I can compare the estimated duration and usage for both windows before deciding.",
-        question: "Should weekends follow the same rules as weeknights?",
-      },
-      {
-        title: "See who is already working on an idea",
-        goal: "Before I hand off an idea, show me whether Claude or Codex is already working on it.",
-        success: "I can open the existing branch or pull request from the idea.",
-        question: "Which signal should count as a match when there is no backlog ID?",
-      },
-    ],
-  },
-  {
-    name: "Needs clarification",
-    cards: [
-      {
-        title: "Resume a mission from my phone",
-        goal: "When I reopen a mission on my phone, show me what changed and whether it needs my input.",
-        success: "After reconnecting, I can see the latest state and any pending approval.",
-        question: "Which approval details need to be visible before I make a decision on mobile?",
-      },
-    ],
-  },
-  {
-    name: "Ready to plan",
-    cards: [
-      {
-        title: "Show what verified a mission",
-        goal: "When a mission finishes, let me see which checks support the result.",
-        success: "I can trace the verdict to the checked revision and see any checks the operator ran by hand.",
-        reference: { url: "https://github.com/osovlanski/ai-control-plan/pull/270", label: "Example verification in PR #270" },
-      },
-    ],
-  },
-];
+function IdeaEditor({ idea, onSaved, onClose, onReload }: {
+  idea: MissionIdea | null;
+  onSaved: (idea: MissionIdea) => void;
+  onClose: () => void;
+  onReload: () => void;
+}) {
+  const [id] = useState(() => idea?.id ?? crypto.randomUUID());
+  const [draft, setDraft] = useState<MissionIdeaDraft>(() => idea ?? emptyDraft);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<{ message: string; conflict: boolean } | null>(null);
+
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => titleInput.current?.focus(), []);
+
+  function change<K extends keyof MissionIdeaDraft>(field: K, value: MissionIdeaDraft[K]) {
+    setDraft(current => ({ ...current, [field]: value }));
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || error?.conflict) return;
+    setSaving(true);
+    setError(null);
+    const body: SaveMissionIdea = {
+      title: draft.title, goal: draft.goal, success: draft.success,
+      question: draft.question, referenceUrl: draft.referenceUrl, stage: draft.stage,
+      expectedRevision: idea?.revision ?? 0,
+    };
+    try {
+      onSaved(await api.saveMissionIdea(id, body));
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : String(err), conflict: err instanceof ApiError && err.status === 409 });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="mission-idea-editor" aria-label={idea ? "Edit idea" : "New idea"} onSubmit={save}>
+      <fieldset disabled={saving}>
+        <legend>{idea ? "Edit idea" : "New idea"}</legend>
+        <label>Title<input ref={titleInput} required maxLength={160} value={draft.title} onChange={e => change("title", e.target.value)} /></label>
+        <label>Goal<textarea required maxLength={4000} value={draft.goal} onChange={e => change("goal", e.target.value)} /></label>
+        <label>What success looks like<textarea maxLength={4000} value={draft.success} onChange={e => change("success", e.target.value)} /></label>
+        <label>Open question<textarea maxLength={4000} value={draft.question} onChange={e => change("question", e.target.value)} /></label>
+        <label>Reference link<input type="url" maxLength={2048} value={draft.referenceUrl} onChange={e => change("referenceUrl", e.target.value)} /></label>
+        <label>Status<select value={draft.stage} onChange={e => change("stage", e.target.value as MissionIdeaStage)}>
+          {MISSION_IDEA_STAGES.map(stage => <option key={stage} value={stage}>{labels[stage]}</option>)}
+        </select></label>
+        {error && <p role="alert">{error.message}</p>}
+        <div className="mission-idea-actions">
+          <button type="submit" className="btn" disabled={error?.conflict}>{saving ? "Saving…" : "Save idea"}</button>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          {error?.conflict && <button type="button" className="btn" onClick={onReload}>Discard edits and reload</button>}
+        </div>
+      </fieldset>
+    </form>
+  );
+}
 
 export function MissionIdeas() {
+  const [ideas, setIdeas] = useState<MissionIdea[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<MissionIdea | "new" | null>(null);
+  const [reload, setReload] = useState(0);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let disposed = false;
+    api.missionIdeas().then(result => {
+      if (!disposed) setIdeas(result);
+    }).catch((err: unknown) => {
+      if (!disposed) setError(err instanceof Error ? err.message : String(err));
+    });
+    return () => { disposed = true; };
+  }, [reload]);
+
+  function reloadIdeas() {
+    setEditor(null);
+    setIdeas(null);
+    setError(null);
+    setNotice("");
+    setReload(current => current + 1);
+  }
+
   return (
     <div className="mission-ideas">
-      <header className="application-heading">
+      <header className="application-heading mission-ideas-heading">
         <h1>Mission ideas</h1>
-        <p>Sample ideas for work before it becomes a mission.</p>
+        <button type="button" className="btn" disabled={!ideas || !!editor} onClick={() => { setNotice(""); setEditor("new"); }}>New idea</button>
       </header>
-      <div className="mission-ideas-board">
-        {sampleGroups.map(group => (
-          <section className="mission-ideas-column" key={group.name} aria-label={group.name}>
-            <h2>{group.name}</h2>
-            {group.cards.map(card => (
-              <details className="mission-idea" key={card.title}>
+      {notice && <p role="status">{notice}</p>}
+      {error ? <p role="alert">Ideas unavailable: {error} <button type="button" className="btn" onClick={reloadIdeas}>Retry</button></p>
+        : !ideas && <p role="status">Loading ideas…</p>}
+      {editor && <IdeaEditor key={editor === "new" ? "new" : editor.id} idea={editor === "new" ? null : editor}
+        onSaved={saved => {
+          setIdeas(current => [saved, ...(current ?? []).filter(old => old.id !== saved.id)]);
+          setEditor(null);
+          setNotice("Idea saved.");
+        }} onClose={() => setEditor(null)} onReload={reloadIdeas} />}
+      {ideas && <div className="mission-ideas-board">
+        {MISSION_IDEA_STAGES.map(stage => (
+          <section className="mission-ideas-column" key={stage} aria-label={labels[stage]}>
+            <h2>{labels[stage]}</h2>
+            {!ideas.some(idea => idea.stage === stage) && <p className="mission-idea-goal">No ideas in this stage.</p>}
+            {ideas.filter(idea => idea.stage === stage).map(idea => (
+              <details className="mission-idea" key={idea.id}>
                 <summary>
-                  <span className="mission-idea-title">{card.title}</span>
-                  <span className="mission-idea-goal">{card.goal}</span>
+                  <span className="mission-idea-title">{idea.title}</span>
+                  <span className="mission-idea-goal">{idea.goal}</span>
                 </summary>
-                <dl>
-                  <dt>What success looks like</dt>
-                  <dd>{card.success}</dd>
-                  {card.question && <>
-                    <dt>Open question</dt>
-                    <dd>{card.question}</dd>
-                  </>}
-                </dl>
-                {card.reference && <a href={card.reference.url}>{card.reference.label}</a>}
+                {(idea.success || idea.question) && <dl>
+                  {idea.success && <><dt>What success looks like</dt><dd>{idea.success}</dd></>}
+                  {idea.question && <><dt>Open question</dt><dd>{idea.question}</dd></>}
+                </dl>}
+                <div className="mission-idea-actions">
+                  {idea.referenceUrl && <a href={idea.referenceUrl}>Open reference</a>}
+                  <button type="button" className="btn" disabled={!!editor} onClick={() => { setNotice(""); setEditor(idea); }}>Edit idea</button>
+                </div>
               </details>
             ))}
           </section>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

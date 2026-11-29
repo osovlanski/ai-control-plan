@@ -1,6 +1,6 @@
 import type {
   AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft,
-  ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode,
+  MissionIdea, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode,
   VerificationCheckStatus,
 } from "@agent-plane/core";
 export interface Workspace {
@@ -548,6 +548,10 @@ async function submitSessionInput(sessionId: string, body: { clientMessageId: st
 
 export const api = {
   workspace: () => req<Workspace>("/api/workspace"),
+  missionIdeas: () => req<MissionIdea[]>("/api/mission-ideas"),
+  saveMissionIdea: (id: string, draft: SaveMissionIdea) => req<MissionIdea>(`/api/mission-ideas/${encodeURIComponent(id)}`, {
+    method: "PUT", body: JSON.stringify(draft),
+  }),
   /** The client generates `clientMessageId` BEFORE the first attempt and reuses it. */
   sendSessionInput: submitSessionInput,
   // Explicit commands over the MESSAGE id. The plane answers 409 with a reason

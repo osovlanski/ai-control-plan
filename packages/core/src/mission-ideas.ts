@@ -1,0 +1,22 @@
+export const MISSION_IDEA_STAGES = ["idea", "needs_clarification", "ready_to_plan"] as const;
+export type MissionIdeaStage = typeof MISSION_IDEA_STAGES[number];
+
+export interface MissionIdeaDraft {
+  title: string;
+  goal: string;
+  success: string;
+  question: string;
+  referenceUrl: string;
+  stage: MissionIdeaStage;
+}
+
+export interface MissionIdea extends MissionIdeaDraft {
+  id: string;
+  revision: number;
+  updatedAt: string;
+}
+
+/** Revision 0 creates a draft at a client-generated UUID. Positive revisions edit it. */
+export interface SaveMissionIdea extends MissionIdeaDraft {
+  expectedRevision: number;
+}
