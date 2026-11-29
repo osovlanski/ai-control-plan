@@ -38,6 +38,8 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
   try {
     await see("Mission [number, i inbox, r refresh, q quit]");
     await see(taskId);
+    await see("Agentic OS v");
+    await see("Mission shell");
     input.write("i\r");
     await see("Session input is disabled.");
     await see("Inbox [number, b back, r refresh, q quit]");
