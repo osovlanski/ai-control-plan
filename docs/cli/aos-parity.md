@@ -41,7 +41,7 @@ Columns:
 | Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | — | `aos task start <id> [--assistant] [--digest]` | P0 |
 | Compare / race (`NewTask`) | `POST /api/tasks/:id/parallel` | — | `aos task compare\|race <id> <a> <b>` | P1 |
 | Saved planning drafts (Missions → Ideas) | `GET /api/mission-ideas` | **`aos ideas ls [--stage <stage>]`**, **`aos ideas show <id>`**; both support `--json` and use the workspace credential with `commands.write` | — | P1 |
-| Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | — | `aos ideas add\|edit` with a client UUID and expected revision | P1 |
+| Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | **`aos ideas add\|edit`** with a client UUID and expected revision | — | P1 |
 | Mission list / attention (`useBoard`, `Overview.tsx:29`) | `GET /api/tasks` | **`aos task ls [--attention] [--state] [--stage]`** (`--attention` = the plane's stage `needs-you`) | — | P0 |
 | Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id`, `/context`, `/wait` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | `/context` and `/wait` are not read yet | P0 |
 | Run and handoff provenance (`TaskProvenance`, `TaskDetail` Provenance tab, tlm-03) | `GET /api/tasks/:id/provenance` (API 2.12) | **`aos task provenance <id> [--json]`** (tlm-03); embedded by `aos task show` (same read, same `provenanceText`) | — | P1 |

@@ -450,7 +450,7 @@ async function follow(taskId: string, id: string, asJson: boolean, deps: TaskDep
     if (signal.aborted) return 0;
     if (streamError) throw missing(streamError);
     let rows: TaskEvent[];
-    try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`, signal); }
+    try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`, { signal }); }
     catch (e) {
       if (signal.aborted) return 0;
       throw missing(e);

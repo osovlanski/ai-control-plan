@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { MISSION_IDEA_STAGES, redactSecrets, type MissionIdea } from "@agent-plane/core";
+import { MISSION_IDEA_STAGES, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface IdeasDeps {
@@ -14,10 +15,17 @@ export const USAGE = `usage: aos ideas <command> [options]
 
   ls [--stage <stage>]    list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
+  add --title <text> --goal <text> [draft options]
+  edit <id> [--revision <n>] [draft options]
+
+Draft options: --title, --goal, --stage, --success, --question, --reference-url.
+Edit preserves omitted fields. Pass an empty string to clear an optional field.
+Use --revision from a prior show to reject changes made since that read.
+Add defaults to stage idea. Pass --id <v4-uuid> to replay an add with the same ID.
 
 Stages: ${MISSION_IDEA_STAGES.join(", ")}
 Options: --json, --api <origin>, --credential <path>, -h, --help
-Route: GET ${PATH} (requires an active workspace credential with commands.write).
+Routes: GET ${PATH}, PUT ${PATH}/:id (both require commands.write).
 Exit codes: 0 ok, 1 failure (including missing idea), 2 usage.`;
 
 function parse(argv: string[]) {
@@ -26,6 +34,13 @@ function parse(argv: string[]) {
     allowPositionals: true,
     options: {
       stage: { type: "string" },
+      title: { type: "string" },
+      goal: { type: "string" },
+      success: { type: "string" },
+      question: { type: "string" },
+      "reference-url": { type: "string" },
+      revision: { type: "string" },
+      id: { type: "string" },
       json: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },
@@ -57,23 +72,66 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   const { values, positionals: [command, id, ...extra] } = parsed;
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (!command) return usage();
-  if (command !== "ls" && command !== "show") return usage(`Unknown command: ${command}`);
-  if (command === "show" && !id) return usage("aos ideas show needs an idea ID");
-  if (command === "ls" && id !== undefined) return usage("aos ideas ls takes no argument");
+  if (command !== "ls" && command !== "show" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
+  const writing = command === "add" || command === "edit";
+  const needsId = command === "show" || command === "edit";
+  if (needsId && !id) return usage(`aos ideas ${command} needs an idea ID`);
+  if (!needsId && id !== undefined) return usage(`aos ideas ${command} takes no positional argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
-  if (values.stage !== undefined) {
-    if (command !== "ls") return usage("--stage goes with: aos ideas ls");
-    if (!MISSION_IDEA_STAGES.some(stage => stage === values.stage)) return usage(`Unknown stage: ${values.stage}`);
+  const stage = MISSION_IDEA_STAGES.find(candidate => candidate === values.stage);
+  if (values.stage !== undefined && !stage) return usage(`Unknown stage: ${values.stage}`);
+  if (stage && command === "show") return usage("--stage goes with ls, add or edit");
+
+  const fields: Partial<MissionIdeaDraft> = {
+    title: values.title, goal: values.goal, success: values.success, question: values.question,
+    referenceUrl: values["reference-url"], stage,
+  };
+  const hasFields = Object.values(fields).some(value => value !== undefined);
+  if (!writing && [values.title, values.goal, values.success, values.question, values["reference-url"]].some(value => value !== undefined)) {
+    return usage("Draft fields go with add or edit");
   }
+  if (command === "add" && (!fields.title?.trim() || !fields.goal?.trim())) return usage("Add requires a title and goal");
+  if (command === "edit" && !hasFields) return usage("Edit requires at least one draft option");
+  if (writing && (fields.title?.trim() === "" || fields.goal?.trim() === "")) return usage("Title and goal must be nonblank");
+  if (values.id !== undefined && (command !== "add" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(values.id))) {
+    return usage("--id accepts a lowercase v4 UUID and goes with add");
+  }
+  const revision = values.revision === undefined ? undefined : Number(values.revision);
+  if (revision !== undefined && (command !== "edit" || !/^[1-9]\d*$/.test(values.revision!) || !Number.isSafeInteger(revision) || revision >= Number.MAX_SAFE_INTEGER)) {
+    return usage("--revision accepts a positive revision number and goes with edit");
+  }
+
+  const printIdea = (idea: MissionIdea) => deps.out(redactSecrets(values.json ? JSON.stringify(idea, null, 2) : stripVTControlCharacters(show(idea))));
+  let createId: string | undefined;
 
   try {
     const client = deps.connect("commands.write", { api: values.api, credential: values.credential });
+    if (command === "add") {
+      createId = values.id ?? randomUUID();
+      const body: SaveMissionIdea = {
+        title: fields.title!, goal: fields.goal!, success: fields.success ?? "", question: fields.question ?? "",
+        referenceUrl: fields.referenceUrl ?? "", stage: stage ?? "idea", expectedRevision: 0,
+      };
+      printIdea(await client.request<MissionIdea>("PUT", `${PATH}/${createId}`, { body }));
+      return 0;
+    }
+
     const ideas = await client.request<MissionIdea[]>("GET", PATH);
     if (!Array.isArray(ideas)) throw new PlaneError(`GET ${PATH} did not answer with a list`);
     let output: string;
-    if (command === "show") {
+    if (needsId) {
       const idea = ideas.find(row => row.id === id);
       if (!idea) throw new PlaneError(`No mission idea with ID ${JSON.stringify(id)}. Use aos ideas ls to list IDs.`);
+      if (command === "edit") {
+        if (revision !== undefined && revision !== idea.revision) throw new PlaneError("The idea changed. Read it again before editing.", 409);
+        const body: SaveMissionIdea = {
+          title: fields.title ?? idea.title, goal: fields.goal ?? idea.goal, success: fields.success ?? idea.success,
+          question: fields.question ?? idea.question, referenceUrl: fields.referenceUrl ?? idea.referenceUrl,
+          stage: stage ?? idea.stage, expectedRevision: idea.revision,
+        };
+        printIdea(await client.request<MissionIdea>("PUT", `${PATH}/${encodeURIComponent(idea.id)}`, { body }));
+        return 0;
+      }
       output = values.json ? JSON.stringify(idea, null, 2) : show(idea);
     } else {
       const list = values.stage === undefined ? ideas : ideas.filter(idea => idea.stage === values.stage);
@@ -87,7 +145,12 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
     const message = err instanceof PlaneError && err.status === 404
       ? "This plane does not expose mission ideas. Check that it includes PR #278."
       : err instanceof Error ? err.message : String(err);
-    deps.err(redactSecrets(stripVTControlCharacters(`aos ideas ${command}: ${message}`)));
+    const detail = err instanceof PlaneError && err.status === 409
+      ? command === "edit" ? "The idea changed. Read it again with aos ideas show before editing." : "That idea ID is already in use with different content."
+      : message;
+    const retry = createId && err instanceof PlaneError && err.status === undefined
+      ? ` Retry with the same arguments and --id ${createId}.` : "";
+    deps.err(redactSecrets(stripVTControlCharacters(`aos ideas ${command}: ${detail}${retry}`)));
     return 1;
   }
 }
