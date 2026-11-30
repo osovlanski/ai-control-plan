@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { A, boot } from "./harness.js";
 
 test("Mission Ideas save, edit and move durable drafts without creating tasks", async ({ context, request }) => {
@@ -187,6 +190,61 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
 
   } finally {
     await api.dispose();
+    await harness.close();
+  }
+});
+
+test("aos creates an unstarted linked mission from the saved idea revision", async ({ context }) => {
+  const harness = await boot(4298, "mission-ideas-cli", { [A]: { provider: "fake" } });
+  const bin = fileURLToPath(new URL("../../cli/bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const aos = async (...args: string[]) => (await run(process.execPath, [bin, ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: harness.home, AGENT_PLANE_WORKSPACE: "personal",
+      AOS_API_URL: harness.origin, AOS_CREDENTIAL_FILE: undefined },
+  })).stdout.trim();
+  try {
+    const ideaId = randomUUID();
+    const goal = "Compare running now and overnight.";
+    await aos("ideas", "add", "--id", ideaId, "--stage", "ready_to_plan", "--title", "Compare schedules",
+      "--goal", goal, "--success", "Both estimates are visible.\n\n  Include the cost.",
+      "--question", "What about weekends?", "--reference-url", "https://example.com/reference");
+    const key = randomUUID();
+    const create = ["ideas", "create-task", ideaId, "--idempotency-key", key];
+    const { taskId } = JSON.parse(await aos(...create, "--json"));
+    expect(await aos(...create)).toBe(taskId);
+    const sourceIdea = { ideaId, revision: 1 };
+    expect(JSON.parse(await aos("ideas", "tasks", ideaId, "--json"))).toEqual([{ taskId, goal, ...sourceIdea }]);
+
+    const page = await harness.openApp(context);
+    const main = page.getByRole("main");
+    await page.goto(`${harness.origin}/#/missions/board/ideas/${ideaId}`);
+    const linked = main.getByRole("region", { name: "Linked missions" });
+    await expect(linked.getByRole("link", { name: goal, exact: true })).toHaveAttribute("href", `#/missions/${taskId}`);
+
+    const revised = JSON.parse(await aos("ideas", "edit", ideaId, "--goal", "Compare different schedules.", "--json"));
+    expect(revised.revision).toBe(2);
+    await expect(aos(...create, "--json")).rejects.toMatchObject({
+      code: 1, stdout: "", stderr: expect.stringContaining("HTTP 409: this idempotencyKey was used with different input"),
+    });
+    const detail = JSON.parse(await aos("task", "show", taskId, "--json"));
+    expect(detail).toMatchObject({
+      goal, sourceIdea, state: "CREATED", runs: [],
+      envelope: { constraints: [
+        "What success looks like: Both estimates are visible.",
+        "Include the cost.",
+        "Open question: What about weekends?",
+        "Reference: https://example.com/reference",
+      ] },
+    });
+    expect(await aos("task", "show", taskId)).toContain(`Source idea: ${ideaId} · Revision 1`);
+    expect(JSON.parse(await aos("task", "routing", taskId, "--json"))).toEqual([]);
+    expect(harness.built.tasks.list()).toHaveLength(1);
+
+    await page.reload();
+    await expect(linked.getByRole("link")).toHaveCount(1);
+    await linked.getByRole("link", { name: goal, exact: true }).click();
+    await expect(main.getByRole("link", { name: "Source idea" }).locator("..")).toContainText("Revision 1");
+  } finally {
     await harness.close();
   }
 });
