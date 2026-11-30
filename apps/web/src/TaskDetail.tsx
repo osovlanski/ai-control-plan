@@ -99,7 +99,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("activity");
   const restartOffered = useRestartOffered(readError ? null : taskId, state, sessions);
-  const restartControl = restartOffered && <Restart key={taskId} taskId={taskId} busy={busy} onRestart={() => {
+  const restartControl = restartOffered && <Restart key={restartOffered.key} taskId={taskId} busy={busy || restartOffered.checking} onRestart={() => {
     setBusy(true);
     void api.restart(taskId).then(refresh).catch((e: Error) => setSessionActionError(e.message)).finally(() => setBusy(false));
   }} />;
