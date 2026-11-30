@@ -78,8 +78,8 @@
   border-radius: 12px;
   background: var(--surface);
 }
-.mission-idea-editor label { display: grid; gap: 4px; }
-.mission-idea-editor :is(input, textarea, select) {
+.mission-idea-editor label, .mission-ideas-filters label { display: grid; gap: 4px; }
+.mission-idea-editor :is(input, textarea, select), .mission-ideas-filters :is(input, select) {
   padding: 8px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
@@ -99,3 +99,12 @@
 }
 .mission-idea-preview h3 { margin-block: 12px 4px; }
 .mission-idea-preview p { color: var(--text-2); font-size: 0.85rem; }
+
+.mission-ideas-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.mission-ideas-filters p { margin: 0; align-self: center; }

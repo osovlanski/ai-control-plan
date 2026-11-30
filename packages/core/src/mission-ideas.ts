@@ -34,3 +34,16 @@ export function previewMissionIdea(idea: MissionIdea) {
     referenceUrl: idea.referenceUrl.trim() || null,
   };
 }
+
+export function filterMissionIdeas(
+  ideas: readonly MissionIdea[],
+  { stage, query }: { stage?: MissionIdeaStage; query?: string },
+): MissionIdea[] {
+  const search = query?.trim().normalize("NFC").toLowerCase();
+  return ideas.filter(idea => {
+    if (stage && idea.stage !== stage) return false;
+    if (!search) return true;
+    return [idea.title, idea.goal, idea.success, idea.question]
+      .some(field => field.normalize("NFC").toLowerCase().includes(search));
+  });
+}
