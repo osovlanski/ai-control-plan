@@ -256,6 +256,7 @@ const openShell = async (page: Page) => {
 };
 
 test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({ context }) => {
+  test.setTimeout(test.info().timeout + DWELL * EXPECTED_MASKED.length);
   // Every configured assistant is the fake provider before the first scene.
   const api = await h.privileged();
   const assistants = await (await api.get("/api/assistants")).json() as Array<{ id: string; provider: string }>;
@@ -472,6 +473,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   expect(idea).toMatchObject({ revision: 1, stage: "ready_to_plan" });
 
   await page.evaluate(() => document.getElementById("demo-scene")?.remove());
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await nav.getByRole("link", { name: "Missions", exact: true }).click();
   const main = page.getByRole("main");
   await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Ideas", exact: true }).click();
@@ -491,7 +493,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await ideaCard.getByText("Preview mission", { exact: true }).click();
   const ideaPreview = ideaCard.getByRole("region", { name: "Mission preview" });
 
-  const { stdout: previewJson, transcript: previewTranscript } = await aos("10-ideas-preview", "ideas", "preview", idea.id, "--json");
+  const { stdout: previewJson } = await aos("10-ideas-preview", "ideas", "preview", idea.id, "--json");
   const cliPreview = JSON.parse(previewJson) as ReturnType<typeof previewMissionIdea>;
   expect(cliPreview).toEqual({
     ideaId: idea.id, revision: idea.revision, stage: idea.stage, title: idea.title,
@@ -507,13 +509,14 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   expect(after).toEqual(before);
   const ideasScene = caption("10-mission-ideas");
   await label(page, ideasScene.label, ideasScene.caption, {
-    terminal: `${previewTranscript}Tasks: ${before.tasks} → ${after.tasks} · Provider runs: ${before.runs} → ${after.runs}`,
+    terminal: `$ aos ideas preview ${idea.id} --json\n${previewJson}Tasks: ${before.tasks} → ${after.tasks} · Provider runs: ${before.runs} → ${after.runs}`,
   });
   await capture(page, {
     ...ideasScene, ideaId: idea.id, revision: idea.revision,
     behind: ideasScene.behind.map(command => command.replaceAll("<idea>", idea.id)),
   });
   expect(executionCounts()).toEqual(before);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // 11 · ROADMAP — what is not built.
   await label(page, "ROADMAP", caption("11-not-built").caption, { card: [

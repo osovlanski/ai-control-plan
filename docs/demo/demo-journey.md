@@ -3,8 +3,8 @@
 Status: **recorded (D1–D3).** `pnpm demo:journey` runs this script as
 `apps/web/e2e/demo-journey.spec.ts` (Playwright project `demo-journey`) and writes
 `demo-out/`. D2 added the phone scene (7) and turned the CLI halves of scenes 4 and 9
-into real read-only `aos task` commands on the same task id. D3 added the Mission Ideas scene (10). The `aos task new`
-and `aos approvals` cards and scene 11 stay `ROADMAP`.
+into real read-only `aos task` commands on the same task id. D3 added Mission Ideas
+(scene 10). The `aos task new` and `aos approvals` cards and scene 11 stay `ROADMAP`.
 
 The journey runs about 4–5 minutes in 11 scenes. It uses the real Web UI, the real
 `aos` CLI and a real control plane, with deterministic fake providers and
@@ -53,8 +53,8 @@ Scenes that mix labels show both (for example `REAL + SIM-PROVIDER`, or `REAL + 
 | 11 | `ROADMAP` | Closing card listing what is not built: chat-publish ("Draft PR #N opened · PASS"), subtasks (vNext 10–13), approving from Claude on the phone through MCP (`apps/mcp` is a draft) and creating or approving a task from the CLI. | "What is not built yet." |
 
 Pace: scenes 1–7 take about 30 seconds each, scene 8 about 25 seconds, scene 9
-about 25 seconds, scene 10 about 25 seconds and scene 11 about 15 seconds. Narration is optional. The captions carry the
-message so the recording is understandable muted.
+about 25 seconds, scene 10 about 25 seconds and scene 11 about 15 seconds.
+The captions carry the message when the recording is muted.
 
 ## 4. What is simulated
 
@@ -106,7 +106,6 @@ it to the expected script with task and idea IDs masked.
 7. This page uses the same words as the on-screen labels.
 8. Scene 7 asserts the recovery: the events shown after the return equal the plane's durable events one for one, and exactly one approval request leaves for a doubled tap.
 9. The gate passes (`pnpm typecheck && pnpm lint && pnpm test`) with the observed `pnpm demo:journey` output attached.
-
 10. Scene 10 verifies that a nonmatching search and the wrong status both hide the draft. The matching search and Ready to plan reveal it, and the Web preview matches the CLI projection for the saved ID and revision. SQLite task and provider-run counts stay equal to their pre-scene values.
 
 ## 7. Roadmap
