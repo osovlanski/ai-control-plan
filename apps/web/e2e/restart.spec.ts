@@ -57,16 +57,18 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
   await detail.getByRole("button", { name: "Confirm restart" }).click();
   await expect(detail.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   expect(calls).toBe(1);
-  // Refresh an open confirmation with the audit held in flight. The same
-  // decision keeps it open; a new decision for the same session invalidates it.
+  // Hold the session list or audit in flight. Confirmation stays blocked during both reads.
+  // The same decision keeps it open; a new decision for the same session invalidates it.
   const toolbar = detail.locator(".task-detail-toolbar");
   const confirm = toolbar.getByRole("button", { name: "Confirm restart" });
   await toolbar.getByRole("button", { name: "Restart", exact: true }).click();
+  const sessionsPath = `**/api/tasks/${taskId}/sessions`;
   const auditPath = `**/api/sessions/${session.sessionId}`;
-  for (const replaceOffer of [false, true]) {
+  for (const heldPath of [sessionsPath, auditPath]) {
+    const replaceOffer = heldPath === auditPath;
     let releaseAudit!: () => void;
     const auditReleased = new Promise<void>(resolve => { releaseAudit = resolve; });
-    await page.route(auditPath, async route => {
+    await page.route(heldPath, async route => {
       await auditReleased;
       await route.continue();
     });
@@ -83,7 +85,7 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
     } else {
       await expect(confirm).toBeEnabled();
     }
-    await page.unroute(auditPath);
+    await page.unroute(heldPath);
     expect(calls).toBe(1);
   }
   await page.goto(`${h.origin}/#/overview`);
