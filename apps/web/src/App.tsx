@@ -4,6 +4,7 @@ import { TaskDetail } from "./TaskDetail.jsx";
 import { OrbitalBoard } from "./OrbitalBoard.js";
 import { onAuthExpired } from "./auth.js";
 import { StandaloneShell } from "./shell/StandaloneShell.js";
+import type { NewTaskDraftHandle } from "./NewTask.js";
 import { MissionIdeas } from "./shell/MissionIdeas.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
@@ -61,6 +62,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const shellDraft = useRef<NewTaskDraftHandle>(null);
+  const focusShellDraft = useRef(false);
   const previousRoute = useRef(readRoute().key);
   const current = navigationScreen(route);
   const label = [...NAVIGATION.primary, ...NAVIGATION.system].find(n => n.screen === current)?.label ?? "Page unavailable";
@@ -88,6 +91,10 @@ export function App() {
       main.current?.focus();
       window.scrollTo(0, 0);
       previousRoute.current = route.key;
+    }
+    if (focusShellDraft.current && route.key === "shell") {
+      focusShellDraft.current = false;
+      shellDraft.current?.focusGoal();
     }
   }, [route.key, label]);
 
@@ -142,8 +149,15 @@ export function App() {
             <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Shell</a>
             <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
           </nav>}
-        {route.screen === "ideas" && <MissionIdeas />}
-        <div hidden={route.screen !== "shell"}><StandaloneShell active={route.screen === "shell"}
+        {route.screen === "ideas" && <MissionIdeas onOpenInShell={(goal, constraints) => {
+          const result = shellDraft.current?.loadDraft(goal, constraints) ?? "busy";
+          if (result === "opened") {
+            focusShellDraft.current = true;
+            window.location.hash = "/shell";
+          }
+          return result;
+        }} />}
+        <div hidden={route.screen !== "shell"}><StandaloneShell draftHandle={shellDraft} active={route.screen === "shell"}
           taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
         {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId}
           onBack={() => { window.location.hash = "/overview"; }} />}

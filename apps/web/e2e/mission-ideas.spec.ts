@@ -89,3 +89,70 @@ test("Mission Ideas reject stale edits and make repeated saves safe", async () =
     await harness.close();
   }
 });
+
+test("a ready idea fills the Shell draft and protects existing edits", async ({ context }) => {
+  const harness = await boot(4298, "mission-ideas-open-in-shell", { [A]: { provider: "fake" } });
+  const api = await harness.privileged();
+  try {
+    const draft = {
+      title: "Review overnight estimates",
+      goal: "Compare running now and overnight.",
+      success: "Both estimates are visible.",
+      question: "What about weekends?",
+      referenceUrl: "https://example.com/reference",
+      expectedRevision: 0,
+    };
+    const id = randomUUID();
+    const path = `/api/mission-ideas/${id}`;
+    const ready = await api.put(path, { data: { ...draft, stage: "ready_to_plan" } });
+    expect(ready.ok()).toBe(true);
+    const saved = await ready.json();
+    const early = await api.put(`/api/mission-ideas/${randomUUID()}`, {
+      data: { ...draft, title: "Unplanned idea", stage: "idea" },
+    });
+    expect(early.ok()).toBe(true);
+
+    const page = await harness.openApp(context);
+    await page.goto(`${page.url().split("#")[0]}#/shell`);
+    const main = page.getByRole("main");
+    const shell = main.getByRole("region", { name: "Mission workspace" });
+    const views = main.getByRole("navigation", { name: "Mission views" });
+    const goal = shell.getByRole("textbox", { name: "What should Agentic OS do?" });
+    const openIdea = async (stage: string, title: string) => {
+      const lane = main.getByRole("region", { name: stage, exact: true });
+      const card = lane.locator(".mission-idea").filter({ hasText: title });
+      await card.locator(":scope > summary").click();
+      await card.getByText("Preview mission", { exact: true }).click();
+      return card.getByRole("region", { name: "Mission preview" }).getByRole("button", { name: "Open in Shell" });
+    };
+
+    await views.getByRole("link", { name: "Ideas", exact: true }).click();
+    await expect(await openIdea("Ideas", "Unplanned idea")).toHaveCount(0);
+    await (await openIdea("Ready to plan", draft.title)).click();
+    await expect(goal).toBeFocused();
+    await expect(goal).toHaveValue(draft.goal);
+    const constraints = shell.getByRole("textbox", { name: "Constraints (one per line)" });
+    await expect(constraints).toHaveValue(`What success looks like: ${draft.success}\nOpen question: ${draft.question}\nReference: ${draft.referenceUrl}`);
+    await goal.fill("Keep this change");
+
+    await views.getByRole("link", { name: "Ideas", exact: true }).click();
+    const open = await openIdea("Ready to plan", draft.title);
+    page.once("dialog", dialog => dialog.dismiss());
+    await open.click();
+    await expect(open).toBeVisible();
+    await views.getByRole("link", { name: "Shell", exact: true }).click();
+    await expect(goal).toHaveValue("Keep this change");
+
+    await views.getByRole("link", { name: "Ideas", exact: true }).click();
+    const replace = await openIdea("Ready to plan", draft.title);
+    page.once("dialog", dialog => dialog.accept());
+    await replace.click();
+    await expect(goal).toHaveValue(draft.goal);
+    await expect(shell.getByRole("button", { name: "Preview routing" })).toBeEnabled();
+    expect(harness.built.tasks.list()).toHaveLength(0);
+    expect(await (await api.get("/api/mission-ideas")).json()).toContainEqual(saved);
+  } finally {
+    await api.dispose();
+    await harness.close();
+  }
+});
