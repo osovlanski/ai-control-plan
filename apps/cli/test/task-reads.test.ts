@@ -160,8 +160,9 @@ describe("aos task reads against a real plane", () => {
     expect((JSON.parse(working.out) as Array<{ id: string }>).map((t) => t.id)).toEqual(served.filter((t) => t.stage?.value === "working").map((t) => t.id));
 
     // A needs-you row as the plane would serve it (a Harness session awaiting approval).
-    const row = { ...served[0]!, id: "AG-needs", stage: { value: "needs-you", rule: "awaiting-approval" } };
-    const canned: typeof fetch = async () => new Response(JSON.stringify([row, served[1]]), { status: 200 });
+    const quietRow = served.find((t) => t.id === quiet)!;
+    const row = { ...quietRow, id: "AG-needs", stage: { value: "needs-you", rule: "awaiting-approval" } };
+    const canned: typeof fetch = async () => new Response(JSON.stringify([row, quietRow]), { status: 200 });
     const picked = await task(["ls", "--attention"], { fetchImpl: canned });
     expect(picked.out).toContain("AG-needs");
     expect(picked.out.split("\n")).toHaveLength(2);
