@@ -342,7 +342,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           spec={preview.composed.preview.specDraft} digest={preview.composed.preview.compositionDigest} resynced={preview.composed.preview.resynced} />
       </section>}
     </div>}
-    <div className="sv-status" role="status">{confirmText || status} {restartOffered && current && <Restart key={current.pid} taskId={current.pid} busy={busy} onRestart={() => { void act(`restart ${current.pid}`, () => api.restart(current.pid)); }} />}</div>
+    <div className="sv-status" role="status">{confirmText || status} {restartOffered && current && snapshot?.detail.id === current.pid && <Restart key={restartOffered.key} taskId={current.pid} busy={busy || restartOffered.checking} onRestart={() => { void act(`restart ${current.pid}`, () => api.restart(current.pid)); }} />}</div>
 
     {help && <div className="sv-help" role="dialog" aria-label="Keys">
       <p><b>keys</b> <span className="sv-muted">· Esc closes</span></p>

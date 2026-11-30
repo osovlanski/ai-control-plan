@@ -1,20 +1,48 @@
 import { useEffect, useState } from "react";
 import { api, type SessionSummary } from "./api.js";
 
+type RestartOffer = { sessionId: string; decisionSeq: number };
+type RestartAudit = { taskId: string; sessions: SessionSummary[]; offer: RestartOffer | null };
+
 /** Recovery decisions are session audit facts, never inferred from a pause or approval. */
 export function useRestartOffered(taskId: string | null, state: string, sessions: SessionSummary[]) {
-  const [offered, setOffered] = useState<string | null>(null);
+  const eligibleTaskId = state === "WAITING_INPUT" ? taskId : null;
+  const [audit, setAudit] = useState<RestartAudit | null>(null);
+
   useEffect(() => {
+    if (!eligibleTaskId) {
+      setAudit(null);
+      return;
+    }
     let active = true;
-    setOffered(null);
-    if (!taskId || state !== "WAITING_INPUT") return;
-    void Promise.all(sessions.filter(s => !s.endedAt).map(s => api.session(s.sessionId))).then(rows => {
-      if (active && rows.some(s => !s.endedAt && s.taskId === taskId && s.audit.some(e =>
-        e.type === "recovery.decision" && (e.payload as { action?: string } | null)?.action === "resume_offered"))) setOffered(taskId);
-    }).catch(() => undefined);
+    const read = async () => {
+      let offer: RestartOffer | null = null;
+      try {
+        const rows = await Promise.all(sessions.filter(s => !s.endedAt).map(s => api.session(s.sessionId)));
+        for (const session of rows) {
+          if (session.endedAt || session.taskId !== eligibleTaskId) continue;
+          const decision = session.audit.filter(event =>
+            event.type === "recovery.decision" && (event.payload as { action?: string } | null)?.action === "resume_offered"
+          ).at(-1);
+          if (decision) {
+            offer = { sessionId: session.sessionId, decisionSeq: decision.seq };
+            break;
+          }
+        }
+      } catch {
+        // Failed audit reads cannot enable a restart.
+      }
+      if (active) setAudit({ taskId: eligibleTaskId, sessions, offer });
+    };
+    void read();
     return () => { active = false; };
-  }, [taskId, state, sessions]);
-  return state === "WAITING_INPUT" && offered === taskId;
+  }, [eligibleTaskId, sessions]);
+
+  if (!audit?.offer || audit.taskId !== eligibleTaskId) return null;
+  const { sessionId, decisionSeq } = audit.offer;
+  if (!sessions.some(session => session.sessionId === sessionId && !session.endedAt)) return null;
+  // Keep the confirmation mounted during rereads, but block submission until the audit matches.
+  return { key: JSON.stringify([eligibleTaskId, sessionId, decisionSeq]), checking: audit.sessions !== sessions };
 }
 
 /** An error earns a Restart beside it only when it names the restart route; notices never do. */
