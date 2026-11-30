@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
+import { credentialPath, rotateCredential } from "../../api/src/auth/credential-file.js";
 import { api } from "../../web/src/api.js";
 import { runIdeas } from "../src/ideas.js";
 import { bearer, bootPlane, type Plane } from "./helpers.js";
@@ -64,7 +66,53 @@ it("rejects invalid options before connecting and shows help without a credentia
   expect(await runIdeas(["ls", "--stage", "missing"], deps)).toBe(2);
   expect(await runIdeas(["show", "id", "--stage", "idea"], deps)).toBe(2);
   expect(await runIdeas(["show", "id", "--search", "weekends"], deps)).toBe(2);
+  expect(await runIdeas(["tasks"], deps)).toBe(2);
   expect(await runIdeas(["--help"], deps)).toBe(0);
+  expect(deps.out).toHaveBeenCalledWith(expect.stringContaining("tasks <idea-id> [--json]"));
   expect(deps.out).toHaveBeenCalledWith(expect.stringContaining("commands.write"));
   expect(deps.connect).not.toHaveBeenCalled();
 });
+
+it("the real aos bin lists only the exact idea's task links with their saved revisions", async () => {
+  const running = plane = await bootPlane();
+  const ideaId = randomUUID();
+  const otherId = randomUUID();
+  const headers = { authorization: `Bearer ${bearer(running)}` };
+  const { app } = running.built;
+  const save = (id: string, expectedRevision: number, goal: string) => app.inject({
+    method: "PUT", url: `/api/mission-ideas/${id}`, headers,
+    payload: { title: "Plan a task", goal, stage: "idea", success: "", question: "", referenceUrl: "", expectedRevision },
+  });
+  const createTask = async (id: string, goal: string): Promise<string> => {
+    const created = await app.inject({
+      method: "POST", url: "/api/tasks", headers, payload: { goal, sourceIdea: { ideaId: id, revision: 1 } },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    return created.json().taskId;
+  };
+  const call = (...args: string[]) => run(process.execPath, [bin, "ideas", "tasks", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const goal = "Document the original plan";
+  expect((await save(ideaId, 0, goal)).statusCode).toBe(200);
+  expect((await save(otherId, 0, "Other plan")).statusCode).toBe(200);
+  const taskId = await createTask(ideaId, goal);
+  const otherTaskId = await createTask(otherId, "Other plan");
+  const edited = await save(ideaId, 1, "Document the revised plan");
+  expect(edited.statusCode, edited.body).toBe(200);
+  expect(edited.json()).toMatchObject({ revision: 2 });
+
+  const human = (await call(ideaId)).stdout;
+  expect(human).toContain(`${taskId} · Revision 1 · ${goal}`);
+  expect(human).not.toContain(otherTaskId);
+  expect(JSON.parse((await call(ideaId, "--json")).stdout)).toEqual([{ taskId, goal, ideaId, revision: 1 }]);
+
+  const prefix = ideaId.slice(0, -1);
+  expect((await call(prefix)).stdout).toContain("No linked tasks");
+  expect(JSON.parse((await call(prefix, "--json")).stdout)).toEqual([]);
+
+  rotateCredential(credentialPath(join(running.home, "personal")), 60, ["commands.write"]);
+  await expect(call(ideaId, "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("HTTP 403: tasks.read required"),
+  });
+}, 30_000);
