@@ -3,6 +3,7 @@
  * database, FakeAdapter). Each command reaches only its COMMAND_ROUTES; --json is the served body
  * (or the served reads under named keys); `--follow` streams a task from approval to done.
  */
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, verdictText, type TaskVerdict } from "../src/task.js";
@@ -98,9 +99,42 @@ describe("aos task reads against a real plane", () => {
     expect(text.out).toContain("goal: Ship the feature [FAKE:LIMIT]");
     expect(text.out).toContain("stage done (terminal)");
     expect(text.out).toContain("Runs (2):");
+    expect(text.out).not.toContain("Source idea:");
     expect(text.out).toContain("Provenance:");
     expect(text.out).toContain(`  Task ${id} · mode single · owner operator`);
     expect(text.out).toContain("[via handoff_record]");
+  });
+
+  it("show reads the recorded idea revision from the task detail", async () => {
+    plane = await bootPlane();
+    const { app } = plane.built;
+    const ideaId = randomUUID();
+    const url = `/api/mission-ideas/${ideaId}`;
+    const draft = {
+      title: "Source draft", goal: "Document the parser", stage: "ready_to_plan",
+      success: "", question: "", referenceUrl: "",
+    };
+    const saved = await app.inject({ method: "PUT", url, headers: auth(), payload: { ...draft, expectedRevision: 0 } });
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    const sourceIdea = { ideaId, revision: 1 };
+    const created = await app.inject({
+      method: "POST", url: "/api/tasks", headers: auth(), payload: { goal: draft.goal, sourceIdea },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { taskId } = created.json();
+    const updated = await app.inject({ method: "PUT", url, headers: auth(), payload: { ...draft, title: "Updated draft", expectedRevision: 1 } });
+    expect(updated.json()).toMatchObject({ revision: 2 });
+
+    const { seen, fetchImpl } = recorder([taskId]);
+    const text = await task(["show", taskId], { fetchImpl });
+    expect(text.code, text.err).toBe(0);
+    expect(text.out).toContain(`Source idea: ${ideaId} · Revision 1`);
+    expect([...seen].sort()).toEqual([...COMMAND_ROUTES.show!].sort());
+
+    const machine = await task(["show", taskId, "--json"]);
+    expect(machine.code, machine.err).toBe(0);
+    expect(JSON.parse(machine.out)).toMatchObject({ sourceIdea });
   });
 
   it("events prints the served rows; --follow streams an approval to done and exits 0", async () => {
