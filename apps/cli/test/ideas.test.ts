@@ -157,7 +157,7 @@ it("prints the generated key when the task committed but its response was lost",
   const committed = running.built.tasks.list();
   expect(committed).toHaveLength(1);
   expect(await runIdeas(["create-task", id, "--json", "--idempotency-key", key!], deps)).toBe(0);
-  expect(JSON.parse(deps.out.mock.calls[0][0])).toEqual({ taskId: committed[0].id });
+  expect(JSON.parse(deps.out.mock.lastCall?.[0])).toEqual({ taskId: committed[0]?.id });
   expect(running.built.tasks.list()).toHaveLength(1);
 
   rotateCredential(credentialPath(join(running.home, "personal")), 60, ["commands.write"]);
