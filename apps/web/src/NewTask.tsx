@@ -1,3 +1,4 @@
+import type { MissionIdeaSource } from "@agent-plane/core";
 import { useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation } from "./api.js";
 import { DecisionView } from "./Composition.js";
@@ -25,7 +26,7 @@ export const composeFor = async (taskId: string, assistantId?: string): Promise<
 };
 
 export interface NewTaskDraftHandle {
-  loadDraft(goal: string, constraints: string): "opened" | "cancelled" | "busy";
+  loadDraft(goal: string, constraints: string, sourceIdea: MissionIdeaSource): "opened" | "cancelled" | "busy";
   focusGoal(): void;
 }
 
@@ -42,6 +43,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
   const [constraints, setConstraints] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [profile, setProfile] = useState("auto");
+  const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
+  const createKey = useRef<string | undefined>(undefined);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<RoutingExplanation | null>(null);
   const [composition, setComposition] = useState<Composition>({ state: "none" });
@@ -51,22 +54,24 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const invalidatePreview = () => {
+    createKey.current = undefined;
     setTaskId(null);
     setExplanation(null);
     setComposition({ state: "none" });
     setTarget(undefined);
     setNotice(null);
   };
-  const reset = () => { setGoal(""); invalidatePreview(); };
+  const reset = () => { setGoal(""); setSourceIdea(undefined); invalidatePreview(); };
 
   useImperativeHandle(draftHandle, () => ({
-    loadDraft(nextGoal, nextConstraints) {
+    loadDraft(nextGoal, nextConstraints, nextSourceIdea) {
       if (busy) return "busy";
       const hasDraft = goal.trim() || constraints.trim() || repoPath.trim() || profile !== "auto" || taskId;
       if (hasDraft && !window.confirm("Replace the current Shell draft with this idea?")) return "cancelled";
       invalidatePreview();
       setError(null);
       setGoal(nextGoal);
+      setSourceIdea(nextSourceIdea);
       setConstraints(nextConstraints);
       setRepoPath("");
       setProfile("auto");
@@ -90,6 +95,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
               .filter(Boolean),
             repoPath: repoPath.trim() || undefined,
             profile,
+            ...(sourceIdea ? { sourceIdea, idempotencyKey: createKey.current ??= crypto.randomUUID() } : {}),
           });
       setTaskId(created.taskId);
       setTarget(undefined);

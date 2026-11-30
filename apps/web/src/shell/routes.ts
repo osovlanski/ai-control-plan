@@ -23,7 +23,7 @@ export const NAVIGATION = {
 export const MISSION_IDEAS_PATH = "missions/board/ideas";
 
 export type NavScreen = Application | "shell";
-export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "ideas" | "unavailable"; key: string } | { screen: "mission"; taskId: string; key: string };
+export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "mission"; taskId: string; key: string };
 
 export function readRoute(hash = window.location.hash): Route {
   if (!hash.startsWith("#/")) return { screen: "overview", key: "overview" };
@@ -31,6 +31,10 @@ export function readRoute(hash = window.location.hash): Route {
   if (APPLICATIONS.some(a => a.screen === path)) return { screen: path as Application, key: path };
   if (path === "shell") return { screen: "shell", key: path };
   if (path === MISSION_IDEAS_PATH) return { screen: "ideas", key: path };
+  if (path.startsWith(`${MISSION_IDEAS_PATH}/`)) {
+    const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
+    if (/^[a-f0-9-]{36}$/.test(ideaId)) return { screen: "ideas", ideaId, key: path };
+  }
   const match = /^(missions|shell)\/([^/]+)$/.exec(path);
   if (match) {
     try {

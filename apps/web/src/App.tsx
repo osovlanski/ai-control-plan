@@ -149,8 +149,8 @@ export function App() {
             <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Shell</a>
             <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
           </nav>}
-        {route.screen === "ideas" && <MissionIdeas onOpenInShell={(goal, constraints) => {
-          const result = shellDraft.current?.loadDraft(goal, constraints) ?? "busy";
+        {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onOpenInShell={(goal, constraints, sourceIdea) => {
+          const result = shellDraft.current?.loadDraft(goal, constraints, sourceIdea) ?? "busy";
           if (result === "opened") {
             focusShellDraft.current = true;
             window.location.hash = "/shell";

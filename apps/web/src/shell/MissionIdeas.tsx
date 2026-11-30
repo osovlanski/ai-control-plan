@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
-  type MissionIdeaStage, type SaveMissionIdea,
+  type MissionIdeaStage, type MissionIdeaTaskLink, type SaveMissionIdea,
 } from "@agent-plane/core";
 import type { NewTaskDraftHandle } from "../NewTask.js";
 import { ApiError, api } from "../api.js";
@@ -89,7 +89,7 @@ function IdeaPreview({ idea, onOpenInShell }: {
       preview.question && `Open question: ${preview.question}`,
       preview.referenceUrl && `Reference: ${preview.referenceUrl}`,
     ].filter(Boolean).join("\n");
-    setBusy(onOpenInShell(preview.goal, constraints) === "busy");
+    setBusy(onOpenInShell(preview.goal, constraints, { ideaId: preview.ideaId, revision: preview.revision }) === "busy");
   }
   return (
     <details className="mission-idea-preview">
@@ -110,14 +110,26 @@ function IdeaPreview({ idea, onOpenInShell }: {
   );
 }
 
-export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHandle["loadDraft"] }) {
+export function MissionIdeas({ ideaId, onOpenInShell }: {
+  ideaId?: string;
+  onOpenInShell: NewTaskDraftHandle["loadDraft"];
+}) {
   const [ideas, setIdeas] = useState<MissionIdea[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [links, setLinks] = useState<MissionIdeaTaskLink[]>([]);
+  const [linksError, setLinksError] = useState(false);
+  const linkedCard = useRef<HTMLDetailsElement>(null);
   const [editor, setEditor] = useState<MissionIdea | "new" | null>(null);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [stageFilter, setStageFilter] = useState<MissionIdeaStage | "">("");
+  const linksByIdea = new Map<string, MissionIdeaTaskLink[]>();
+  for (const link of links) {
+    const siblings = linksByIdea.get(link.ideaId);
+    if (siblings) siblings.push(link);
+    else linksByIdea.set(link.ideaId, [link]);
+  }
   const visibleIdeas = filterMissionIdeas(ideas ?? [], { stage: stageFilter || undefined, query });
   const visibleStages = stageFilter ? [stageFilter] : MISSION_IDEA_STAGES;
   const filtered = Boolean(query.trim() || stageFilter);
@@ -129,13 +141,24 @@ export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHan
     }).catch((err: unknown) => {
       if (!disposed) setError(err instanceof Error ? err.message : String(err));
     });
+    api.missionIdeaTaskLinks().then(result => {
+      if (!disposed) setLinks(result);
+    }).catch((err: unknown) => {
+      if (!disposed && !(err instanceof ApiError && err.status === 404)) setLinksError(true);
+    });
     return () => { disposed = true; };
   }, [reload]);
+
+  useEffect(() => {
+    if (ideaId && ideas) linkedCard.current?.scrollIntoView({ block: "nearest" });
+  }, [ideaId, ideas]);
 
   function reloadIdeas() {
     setEditor(null);
     setIdeas(null);
     setError(null);
+    setLinks([]);
+    setLinksError(false);
     setNotice("");
     setReload(current => current + 1);
   }
@@ -147,6 +170,8 @@ export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHan
         <button type="button" className="btn" disabled={!ideas || !!editor} onClick={() => { setNotice(""); setEditor("new"); }}>New idea</button>
       </header>
       {notice && <p role="status">{notice}</p>}
+      {ideaId && ideas && !ideas.some(idea => idea.id === ideaId) && <p role="status">Source idea unavailable.</p>}
+      {linksError && <p role="status">Linked missions unavailable. <button type="button" className="btn" onClick={reloadIdeas}>Retry</button></p>}
       {error ? <p role="alert">Ideas unavailable: {error} <button type="button" className="btn" onClick={reloadIdeas}>Retry</button></p>
         : !ideas && <p role="status">Loading ideas…</p>}
       {editor && <IdeaEditor key={editor === "new" ? "new" : editor.id} idea={editor === "new" ? null : editor}
@@ -173,7 +198,8 @@ export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHan
             <h2>{labels[stage]}</h2>
             {!filtered && !visibleIdeas.some(idea => idea.stage === stage) && <p className="mission-idea-goal">No ideas in this stage.</p>}
             {visibleIdeas.filter(idea => idea.stage === stage).map(idea => (
-              <details className="mission-idea" key={idea.id}>
+              <details className="mission-idea" key={idea.id} open={idea.id === ideaId || undefined}
+                ref={idea.id === ideaId ? linkedCard : undefined}>
                 <summary>
                   <span className="mission-idea-title">{idea.title}</span>
                   <span className="mission-idea-goal">{idea.goal}</span>
@@ -183,6 +209,15 @@ export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHan
                   {idea.question && <><dt>Open question</dt><dd>{idea.question}</dd></>}
                 </dl>}
                 <IdeaPreview idea={idea} onOpenInShell={onOpenInShell} />
+                {linksByIdea.has(idea.id) && <section aria-label="Linked missions">
+                  <h3>Linked missions</h3>
+                  <ul>{linksByIdea.get(idea.id)?.map(link => (
+                    <li key={link.taskId}>
+                      <a href={`#/missions/${encodeURIComponent(link.taskId)}`}>{link.goal}</a>
+                      {" · Idea revision "}{link.revision}
+                    </li>
+                  ))}</ul>
+                </section>}
                 <div className="mission-idea-actions">
                   {idea.referenceUrl && <a href={idea.referenceUrl}>Open reference</a>}
                   <button type="button" className="btn" disabled={!!editor} onClick={() => { setNotice(""); setEditor(idea); }}>Edit idea</button>

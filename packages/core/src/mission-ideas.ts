@@ -16,6 +16,17 @@ export interface MissionIdea extends MissionIdeaDraft {
   updatedAt: string;
 }
 
+/** The idea revision loaded into the composer, even if the draft was edited before creation. */
+export interface MissionIdeaSource {
+  ideaId: string;
+  revision: number;
+}
+
+export interface MissionIdeaTaskLink extends MissionIdeaSource {
+  taskId: string;
+  goal: string;
+}
+
 /** Revision 0 creates a draft at a client-generated UUID. Positive revisions edit it. */
 export interface SaveMissionIdea extends MissionIdeaDraft {
   expectedRevision: number;
