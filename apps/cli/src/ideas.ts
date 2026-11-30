@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
+import { MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type MissionIdeaTaskLink, type SaveMissionIdea } from "@agent-plane/core";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface IdeasDeps {
@@ -10,11 +10,13 @@ interface IdeasDeps {
 }
 
 const PATH = "/api/mission-ideas";
+const TASK_LINKS_PATH = `${PATH}/task-links`;
 
 export const USAGE = `usage: aos ideas <command> [options]
 
   ls [--stage <stage>] [--search <text>]  list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
+  tasks <idea-id> [--json]  list linked tasks and their recorded idea revisions
   preview <id>            preview a mission from a saved idea without creating it
   add --title <text> --goal <text> [draft options]
   edit <id> [--revision <n>] [draft options]
@@ -27,6 +29,7 @@ Add defaults to stage idea. Pass --id <v4-uuid> to replay an add with the same I
 Stages: ${MISSION_IDEA_STAGES.join(", ")}
 Options: --json, --api <origin>, --credential <path>, -h, --help
 Routes: GET ${PATH}, PUT ${PATH}/:id (both require commands.write).
+GET ${TASK_LINKS_PATH} requires commands.write and tasks.read.
 Exit codes: 0 ok, 1 failure (including missing idea), 2 usage.`;
 
 function parse(argv: string[]) {
@@ -74,9 +77,9 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   const { values, positionals: [command, id, ...extra] } = parsed;
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (!command) return usage();
-  if (command !== "ls" && command !== "show" && command !== "preview" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
+  if (command !== "ls" && command !== "show" && command !== "tasks" && command !== "preview" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
   const writing = command === "add" || command === "edit";
-  const needsId = command === "show" || command === "preview" || command === "edit";
+  const needsId = command === "show" || command === "tasks" || command === "preview" || command === "edit";
   if (needsId && !id) return usage(`aos ideas ${command} needs an idea ID`);
   if (!needsId && id !== undefined) return usage(`aos ideas ${command} takes no positional argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
@@ -120,6 +123,18 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
       return 0;
     }
 
+    if (command === "tasks") {
+      const links = await client.request<MissionIdeaTaskLink[]>("GET", TASK_LINKS_PATH);
+      if (!Array.isArray(links)) throw new PlaneError(`GET ${TASK_LINKS_PATH} did not answer with a list`);
+      const records = links.filter(link => link.ideaId === id)
+        .map(({ taskId, goal, ideaId, revision }) => ({ taskId, goal, ideaId, revision }));
+      const output = values.json ? JSON.stringify(records, null, 2) : records.length
+        ? records.map(({ taskId, goal, revision }) => `${taskId} · Revision ${revision} · ${goal.replace(/\s+/g, " ")}`).join("\n")
+        : `No linked tasks for idea ${JSON.stringify(id)}.`;
+      deps.out(redactSecrets(stripVTControlCharacters(output)));
+      return 0;
+    }
+
     const ideas = await client.request<MissionIdea[]>("GET", PATH);
     if (!Array.isArray(ideas)) throw new PlaneError(`GET ${PATH} did not answer with a list`);
     let output: string;
@@ -159,9 +174,11 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
     return 0;
   } catch (err) {
     const message = err instanceof PlaneError && err.status === 404
-      ? "This plane does not expose mission ideas. Check that it includes PR #278."
+      ? command === "tasks"
+        ? "This plane does not expose mission idea task links. Check that it includes PR #290."
+        : "This plane does not expose mission ideas. Check that it includes PR #278."
       : err instanceof Error ? err.message : String(err);
-    const detail = err instanceof PlaneError && err.status === 409
+    const detail = err instanceof PlaneError && err.status === 409 && writing
       ? command === "edit" ? "The idea changed. Read it again with aos ideas show before editing." : "That idea ID is already in use with different content."
       : message;
     const retry = createId && err instanceof PlaneError && err.status === undefined
