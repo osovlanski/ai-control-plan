@@ -13,6 +13,59 @@ Scope rules:
 
 How to run it: `pnpm -s aos …` from the repository root, or `apps/cli/bin/aos.mjs …` (the package `bin`). Both print only the command's output, so `--json` pipes into `jq`. Plain `pnpm aos …` also prints pnpm's script banner on stdout, which breaks a JSON parser (F1).
 
+## Quickstart: from a saved idea to a verdict
+
+With dependencies installed, run this setup from the repository root in a
+terminal. Use a free loopback port (44176 in this example). The temporary
+workspace uses only fake assistants and runs in Harness single mode.
+
+```sh
+demo_home=$(mktemp -d)
+mkdir -p "$demo_home/personal"
+cat > "$demo_home/personal/config.yaml" <<'YAML'
+api:
+  host: 127.0.0.1
+  port: 44176
+assistants:
+  fake-a:
+    provider: fake
+  fake-b:
+    provider: fake
+YAML
+printf 'Demo workspace: %s\n' "$demo_home"
+AGENT_PLANE_HOME="$demo_home" AGENT_PLANE_WORKSPACE=personal \
+  AGENT_PLANE_HARNESS_SINGLE_MODE=1 pnpm --filter @agent-plane/api start
+```
+
+Once the API is listening, open a second terminal at the repository root.
+Substitute the printed workspace path, then use the `id` and `taskId` from
+the JSON responses for the next commands.
+
+```sh
+unset AOS_API_URL AOS_CREDENTIAL_FILE
+export AGENT_PLANE_HOME='<demo-workspace-path>'
+export AGENT_PLANE_WORKSPACE=personal
+
+node apps/cli/bin/aos.mjs ideas add --title 'Parser documentation' \
+  --goal 'Document the parser entry points' --stage ready_to_plan \
+  --success 'List the public entry points' --json
+node apps/cli/bin/aos.mjs ideas create-task '<idea-id>' --json
+node apps/cli/bin/aos.mjs task route '<task-id>' --assistant fake-b
+node apps/cli/bin/aos.mjs task start '<task-id>'
+node apps/cli/bin/aos.mjs task events '<task-id>' --follow
+node apps/cli/bin/aos.mjs task verdict '<task-id>'
+node apps/cli/bin/aos.mjs task show '<task-id>'
+```
+
+`task route` records a routing decision without starting a run. `task start`
+selects an assistant again by default and prints the actual choice. To
+request the assistant from the preview, pass `--assistant fake-b` to
+`task start`.
+
+The fake run reaches `COMPLETED`, `task verdict` reports
+`Verification: PASSED` for the demo fixture, and `task show` lists the
+source idea at revision 1. Stop the API with Ctrl-C when finished.
+
 ## Findings F1 to F7
 
 - **F1** (fixed in slice 1): the documented `pnpm aos … --json` is not machine-readable, because pnpm prints its script banner on stdout. `apps/cli/package.json` now has `bin: { aos: ./bin/aos.mjs }`, and this file documents `pnpm -s aos`. `test/cli-hygiene.test.ts` runs the bin in a child process and pipes `--json` into a JSON parser. `pnpm exec aos` from the root still needs the root to depend on the package, which slice 1 does not change (root `package.json` is outside `apps/cli/**`).
