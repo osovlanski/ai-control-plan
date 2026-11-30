@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { NewTask } from "../NewTask.js";
+import { useEffect, useState, type Ref } from "react";
+import { NewTask, type NewTaskDraftHandle } from "../NewTask.js";
 import { useBoard } from "../board/useBoard.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
@@ -14,7 +14,11 @@ import { api, type SessionInput } from "../api.js";
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
 /** A second presentation of kernel records, not a second conversation store. */
-export function StandaloneShell({ active, taskId }: { active: boolean; taskId?: string }) {
+export function StandaloneShell({ active, taskId, draftHandle }: {
+  active: boolean;
+  taskId?: string;
+  draftHandle?: Ref<NewTaskDraftHandle>;
+}) {
   const [revision, setRevision] = useState(0);
   const { tasks, error, loading } = useBoard(revision, active);
   const refresh = () => setRevision(n => n + 1);
@@ -44,7 +48,7 @@ export function StandaloneShell({ active, taskId }: { active: boolean; taskId?: 
       <div hidden={!!taskId} className="shell-new-mission">
         <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>
           <p>Set a goal. Inspect the route. Follow the work here.</p></div>
-        <div className="shell-dock"><NewTask onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
+        <div className="shell-dock"><NewTask draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
       {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}
     </section>

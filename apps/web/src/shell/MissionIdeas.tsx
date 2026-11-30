@@ -3,6 +3,7 @@ import {
   MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
   type MissionIdeaStage, type SaveMissionIdea,
 } from "@agent-plane/core";
+import type { NewTaskDraftHandle } from "../NewTask.js";
 import { ApiError, api } from "../api.js";
 import "../styles/mission-ideas.css";
 
@@ -75,8 +76,21 @@ function IdeaEditor({ idea, onSaved, onClose, onReload }: {
   );
 }
 
-function IdeaPreview({ idea }: { idea: MissionIdea }) {
+function IdeaPreview({ idea, onOpenInShell }: {
+  idea: MissionIdea;
+  onOpenInShell: NewTaskDraftHandle["loadDraft"];
+}) {
   const preview = previewMissionIdea(idea);
+  const [busy, setBusy] = useState(false);
+
+  function openInShell() {
+    const constraints = [
+      preview.success && `What success looks like: ${preview.success}`,
+      preview.question && `Open question: ${preview.question}`,
+      preview.referenceUrl && `Reference: ${preview.referenceUrl}`,
+    ].filter(Boolean).join("\n");
+    setBusy(onOpenInShell(preview.goal, constraints) === "busy");
+  }
   return (
     <details className="mission-idea-preview">
       <summary>Preview mission</summary>
@@ -89,12 +103,14 @@ function IdeaPreview({ idea }: { idea: MissionIdea }) {
           {preview.question && <><dt>Open question</dt><dd>{preview.question}</dd></>}
           {preview.referenceUrl && <><dt>Reference</dt><dd><a href={preview.referenceUrl}>{preview.referenceUrl}</a></dd></>}
         </dl>
+        {preview.stage === "ready_to_plan" && <button type="button" className="btn" onClick={openInShell}>Open in Shell</button>}
+        {busy && <p role="status">Shell is finishing an operation. Try again in a moment.</p>}
       </section>
     </details>
   );
 }
 
-export function MissionIdeas() {
+export function MissionIdeas({ onOpenInShell }: { onOpenInShell: NewTaskDraftHandle["loadDraft"] }) {
   const [ideas, setIdeas] = useState<MissionIdea[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<MissionIdea | "new" | null>(null);
@@ -166,7 +182,7 @@ export function MissionIdeas() {
                   {idea.success && <><dt>What success looks like</dt><dd>{idea.success}</dd></>}
                   {idea.question && <><dt>Open question</dt><dd>{idea.question}</dd></>}
                 </dl>}
-                <IdeaPreview idea={idea} />
+                <IdeaPreview idea={idea} onOpenInShell={onOpenInShell} />
                 <div className="mission-idea-actions">
                   {idea.referenceUrl && <a href={idea.referenceUrl}>Open reference</a>}
                   <button type="button" className="btn" disabled={!!editor} onClick={() => { setNotice(""); setEditor(idea); }}>Edit idea</button>
