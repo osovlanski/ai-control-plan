@@ -17,6 +17,7 @@ export const USAGE = `usage: aos ideas <command> [options]
   ls [--stage <stage>] [--search <text>]  list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
   tasks <idea-id> [--json]  list linked tasks and their recorded idea revisions
+  create-task <idea-id> [--json] [--idempotency-key <key>]  create an unstarted task from a ready idea
   preview <id>            preview a mission from a saved idea without creating it
   add --title <text> --goal <text> [draft options]
   edit <id> [--revision <n>] [draft options]
@@ -30,6 +31,11 @@ Stages: ${MISSION_IDEA_STAGES.join(", ")}
 Options: --json, --api <origin>, --credential <path>, -h, --help
 Routes: GET ${PATH}, PUT ${PATH}/:id (both require commands.write).
 GET ${TASK_LINKS_PATH} requires commands.write and tasks.read.
+POST /api/tasks requires tasks.create on the credential used to read the idea.
+Create-task generates a key unless you pass --idempotency-key. For an ambiguous
+failure, retry with the same key on the same plane and credential. A changed
+idea revision conflicts if the original request committed. The plane retains
+keys for seven days.
 Exit codes: 0 ok, 1 failure (including missing idea), 2 usage.`;
 
 function parse(argv: string[]) {
@@ -46,6 +52,7 @@ function parse(argv: string[]) {
       "reference-url": { type: "string" },
       revision: { type: "string" },
       id: { type: "string" },
+      "idempotency-key": { type: "string" },
       json: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },
@@ -77,9 +84,10 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   const { values, positionals: [command, id, ...extra] } = parsed;
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (!command) return usage();
-  if (command !== "ls" && command !== "show" && command !== "tasks" && command !== "preview" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
+  const creatingTask = command === "create-task";
+  if (!creatingTask && command !== "ls" && command !== "show" && command !== "tasks" && command !== "preview" && command !== "add" && command !== "edit") return usage(`Unknown command: ${command}`);
   const writing = command === "add" || command === "edit";
-  const needsId = command === "show" || command === "tasks" || command === "preview" || command === "edit";
+  const needsId = creatingTask || command === "show" || command === "tasks" || command === "preview" || command === "edit";
   if (needsId && !id) return usage(`aos ideas ${command} needs an idea ID`);
   if (!needsId && id !== undefined) return usage(`aos ideas ${command} takes no positional argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
@@ -103,6 +111,10 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   if (values.id !== undefined && (command !== "add" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(values.id))) {
     return usage("--id accepts a lowercase v4 UUID and goes with add");
   }
+  const suppliedKey = values["idempotency-key"];
+  if (suppliedKey !== undefined && (!creatingTask || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
+    return usage("--idempotency-key goes with create-task and accepts 16–128 letters, digits or ._:-");
+  }
   const revision = values.revision === undefined ? undefined : Number(values.revision);
   if (revision !== undefined && (command !== "edit" || !/^[1-9]\d*$/.test(values.revision!) || !Number.isSafeInteger(revision) || revision >= Number.MAX_SAFE_INTEGER)) {
     return usage("--revision accepts a positive revision number and goes with edit");
@@ -110,6 +122,7 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
 
   const printIdea = (idea: MissionIdea) => deps.out(redactSecrets(values.json ? JSON.stringify(idea, null, 2) : stripVTControlCharacters(show(idea))));
   let createId: string | undefined;
+  let taskKey: string | undefined;
 
   try {
     const client = deps.connect("commands.write", { api: values.api, credential: values.credential });
@@ -141,6 +154,34 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
     if (needsId) {
       const idea = ideas.find(row => row.id === id);
       if (!idea) throw new PlaneError(`No mission idea with ID ${JSON.stringify(id)}. Use aos ideas ls to list IDs.`);
+      if (creatingTask) {
+        const preview = previewMissionIdea(idea);
+        if (preview.stage !== "ready_to_plan") {
+          throw new PlaneError(`Idea ${JSON.stringify(id)} is ${preview.stage}. Create-task requires ready_to_plan.`);
+        }
+        // Match the Shell draft and its one-constraint-per-line submission.
+        const constraints = [
+          preview.success && `What success looks like: ${preview.success}`,
+          preview.question && `Open question: ${preview.question}`,
+          preview.referenceUrl && `Reference: ${preview.referenceUrl}`,
+        ].filter(Boolean).join("\n").split("\n").map(line => line.trim()).filter(Boolean);
+        taskKey = suppliedKey ?? randomUUID();
+        const created = await client.request<{ taskId?: unknown } | null>("POST", "/api/tasks", {
+          body: {
+            goal: preview.goal,
+            constraints,
+            profile: "auto",
+            sourceIdea: { ideaId: preview.ideaId, revision: preview.revision },
+            idempotencyKey: taskKey,
+          },
+        });
+        if (typeof created?.taskId !== "string" || !created.taskId.trim()) {
+          throw new PlaneError("POST /api/tasks did not answer with a task ID");
+        }
+        const output = values.json ? JSON.stringify({ taskId: created.taskId }, null, 2) : created.taskId;
+        deps.out(redactSecrets(stripVTControlCharacters(output)));
+        return 0;
+      }
       if (command === "edit") {
         if (revision !== undefined && revision !== idea.revision) throw new PlaneError("The idea changed. Read it again before editing.", 409);
         const body: SaveMissionIdea = {
@@ -173,7 +214,7 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
     deps.out(redactSecrets(stripVTControlCharacters(output)));
     return 0;
   } catch (err) {
-    const message = err instanceof PlaneError && err.status === 404
+    const message = !taskKey && err instanceof PlaneError && err.status === 404
       ? command === "tasks"
         ? "This plane does not expose mission idea task links. Check that it includes PR #290."
         : "This plane does not expose mission ideas. Check that it includes PR #278."
@@ -183,7 +224,11 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
       : message;
     const retry = createId && err instanceof PlaneError && err.status === undefined
       ? ` Retry with the same arguments and --id ${createId}.` : "";
-    deps.err(redactSecrets(stripVTControlCharacters(`aos ideas ${command}: ${detail}${retry}`)));
+    const status = err instanceof PlaneError ? err.status : undefined;
+    const taskRetry = taskKey && (status === undefined || status < 300 || status >= 500 || status === 409)
+      ? ` To retry, use --idempotency-key ${taskKey} with the same idea, plane and credential. If input changed, check aos ideas tasks before creating again.`
+      : "";
+    deps.err(redactSecrets(stripVTControlCharacters(`aos ideas ${command}: ${detail}${retry}${taskRetry}`)));
     return 1;
   }
 }

@@ -23,7 +23,7 @@ Groups:
   status      one read-only health readout of the plane
   task        task reads: ls, show, events [--follow], verdict, routing, provenance, estimate
   session     Harness session reads: ls, show
-  ideas       planning drafts: ls, show, tasks, preview, add, edit
+  ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
   autopilot   state and attempt acceptance reads
   schedule    recurring schedule reads: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
