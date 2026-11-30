@@ -38,10 +38,11 @@ Read (every command is read-only):
   ls [--attention] [--state <S>] [--stage <S>]
                                tasks, newest first, with the plane's state and stage; --attention
                                keeps stage needs-you (GET /api/tasks; tasks.read)
-  show <id>                    one task: goal, state, stage, wait, runs and their models, then the
-                               provenance block (GET /api/tasks/:id, GET /api/tasks/:id/provenance,
-                               GET /api/tasks for the stage; tasks.read, sessions.read). --json
-                               adds "stage" and "provenance" to the served detail.
+  show <id>                    one task: goal, state, stage, wait, optional source idea, runs and
+                               their models, then the provenance block (GET /api/tasks/:id,
+                               GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
+                               tasks.read, sessions.read). --json adds "stage" and "provenance"
+                               to the served detail, including sourceIdea when available.
   events <id> [--follow]       the task's activity, oldest first (GET /api/tasks/:id/events;
                                events.read). --follow then streams new activity and exits when the
                                task reaches stage done (GET /api/tasks/:id/events/stream;
@@ -231,6 +232,9 @@ export function taskShowText(t: TaskDetail, stage: TaskSummary["stage"] | undefi
     `  state ${t.state}${t.activity_phase ? ` · phase ${t.activity_phase}` : ""} · stage ${stageText({ stage })} · profile ${t.profile}`,
     `  repo ${or2(t.repo_path)}${t.branch ? ` · branch ${t.branch}` : ""} · wait ${waitText(t.wait)}`,
   ];
+  if (t.sourceIdea) {
+    lines.push(`  Source idea: ${stripVTControlCharacters(t.sourceIdea.ideaId)} · Revision ${t.sourceIdea.revision}`);
+  }
   const constraints = t.envelope?.constraints ?? [];
   if (constraints.length) lines.push(`  constraints: ${constraints.join("; ")}`);
   lines.push("", t.runs.length ? `Runs (${t.runs.length}):` : "Runs: none");
