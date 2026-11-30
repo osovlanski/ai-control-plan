@@ -31,7 +31,7 @@ Stages: ${MISSION_IDEA_STAGES.join(", ")}
 Options: --json, --api <origin>, --credential <path>, -h, --help
 Routes: GET ${PATH}, PUT ${PATH}/:id (both require commands.write).
 GET ${TASK_LINKS_PATH} requires commands.write and tasks.read.
-POST /api/tasks requires tasks.create on the credential used to read the idea.
+The commands.write credential also authorizes POST /api/tasks.
 Create-task generates a key unless you pass --idempotency-key. For an ambiguous
 failure, retry with the same key on the same plane and credential. A changed
 idea revision conflicts if the original request committed. The plane retains

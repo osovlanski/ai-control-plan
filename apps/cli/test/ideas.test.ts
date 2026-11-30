@@ -160,9 +160,9 @@ it("prints the generated key when the task committed but its response was lost",
   expect(JSON.parse(deps.out.mock.lastCall?.[0])).toEqual({ taskId: committed[0]?.id });
   expect(running.built.tasks.list()).toHaveLength(1);
 
-  rotateCredential(credentialPath(join(running.home, "personal")), 60, ["commands.write"]);
+  rotateCredential(credentialPath(join(running.home, "personal")), 60, ["tasks.create"]);
   deps.connect.mockReturnValue(httpClient(running.origin, bearer(running)));
   expect(await runIdeas(["create-task", id], deps)).toBe(1);
-  expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("HTTP 403: tasks.create required"));
+  expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("HTTP 403: commands.write required"));
   expect(running.built.tasks.list()).toHaveLength(1);
 });
