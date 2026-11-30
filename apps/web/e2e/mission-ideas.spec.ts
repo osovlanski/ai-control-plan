@@ -151,6 +151,40 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     await expect(shell.getByRole("button", { name: "Preview routing" })).toBeEnabled();
     expect(harness.built.tasks.list()).toHaveLength(0);
     expect(await (await api.get("/api/mission-ideas")).json()).toContainEqual(saved);
+
+    const changedIdea = await api.put(path, { data: { ...draft, goal: "New source goal", stage: "ready_to_plan", expectedRevision: 1 } });
+    expect(await changedIdea.json()).toMatchObject({ revision: 2 });
+    await goal.fill("Edited mission goal");
+    const created = page.waitForResponse(response => response.url().endsWith("/api/tasks") &&
+      response.request().method() === "POST" && response.status() === 201);
+    await shell.getByRole("button", { name: "Preview routing" }).click();
+    const { taskId } = await (await created).json();
+    const sourceIdea = { ideaId: id, revision: 1 };
+    expect(await (await api.get(`/api/tasks/${taskId}`)).json()).toMatchObject({
+      goal: "Edited mission goal", sourceIdea, runs: [],
+    });
+
+    const data = { goal: "Another linked mission", sourceIdea, idempotencyKey: randomUUID() };
+    const second = await api.post("/api/tasks", { data });
+    expect(second.status()).toBe(201);
+    const secondTask = await second.json();
+    const replay = await api.post("/api/tasks", { data });
+    expect(await replay.json()).toMatchObject({ taskId: secondTask.taskId, replayed: true });
+    const invalid = await api.post("/api/tasks", { data: { goal: "Impossible source", sourceIdea: { ideaId: id, revision: 3 } } });
+    expect(invalid.status()).toBe(400);
+    expect(harness.built.tasks.list()).toHaveLength(2);
+
+    await page.goto(`${harness.origin}/#/missions/${taskId}`);
+    const source = main.getByRole("link", { name: "Source idea" });
+    await expect(source.locator("..")).toContainText("Revision 1");
+    await source.click();
+    const currentIdea = main.locator(".mission-idea").filter({ hasText: draft.title });
+    await expect(currentIdea).toContainText("New source goal");
+    const linkedMissions = currentIdea.getByRole("region", { name: "Linked missions" });
+    await expect(linkedMissions.getByRole("link")).toHaveCount(2);
+    await linkedMissions.getByRole("link", { name: "Edited mission goal" }).click();
+    await expect(source).toBeVisible();
+
   } finally {
     await api.dispose();
     await harness.close();

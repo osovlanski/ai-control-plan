@@ -1,3 +1,4 @@
+import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
@@ -342,6 +343,10 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
         </span>
       </div>
       <p style={{ marginTop: 0, color: tokens.muted }}>{detail.goal}</p>
+      {detail.sourceIdea && <p>
+        <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
+        {" · Revision "}{detail.sourceIdea.revision}
+      </p>}
       {state === "WAITING_RESOURCE" && detail?.wait && (
         <WaitingSummary wait={detail.wait} enabled={detail.schedulerEnabled !== false} />
       )}
