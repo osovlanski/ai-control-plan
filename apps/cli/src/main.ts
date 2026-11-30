@@ -2,7 +2,7 @@
 /**
  * `aos`: the operator CLI over the Control Plane's own routes. Run it as `pnpm exec aos …` (the
  * package's `bin`, which prints only the command's own output, so `--json` pipes cleanly) or
- * `pnpm -s aos …` from the repository root. See the groups below. Mission actions (new, start, approve, stop) are
+ * `pnpm -s aos …` from the repository root. See the groups below. Additional mission actions (new, approve, stop) are
  * tracked under the act half of `p1-3-aos-cli`.
  */
 import { connect } from "./client.js";
@@ -21,7 +21,7 @@ Groups:
   shell       interactive mission browser
   inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
-  task        task inspection and routing: ls, show, events, verdict, routing, provenance, estimate, route
+  task        task inspection and actions: ls, show, events, verdict, routing, provenance, estimate, route, start
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
   autopilot   state and attempt acceptance reads

@@ -3,7 +3,7 @@
  * file Cockpit reads. The CLI never opens the database, writes config or calls an adapter
  * (design §E: "Neither client reads the DB, writes config or calls an adapter").
  */
-import { redactSecrets } from "@agent-plane/core";
+import { capabilityGranted, redactSecrets } from "@agent-plane/core";
 import { readApiEndpoint } from "../../api/src/config.js";
 import { credentialPath, isActive, readCredential, type CredentialSecret } from "../../api/src/auth/credential-file.js";
 
@@ -23,7 +23,7 @@ export interface PlaneClient {
 }
 
 export class PlaneError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); this.name = "PlaneError"; }
+  constructor(message: string, readonly status?: number, readonly reason?: string) { super(message); this.name = "PlaneError"; }
 }
 
 /** The plane refuses a non-loopback bind (remote mode is not built), so a bearer never leaves this host. */
@@ -42,7 +42,7 @@ export function assertLoopbackOrigin(origin: string): URL {
 
 /** The newest active secret that holds `capability`, as `open-web` selects one. */
 export function selectSecret(secrets: readonly CredentialSecret[], capability: string, now = new Date()): CredentialSecret | undefined {
-  return secrets.filter((s) => isActive(s, now) && s.capabilities.includes(capability)).at(-1);
+  return secrets.filter((s) => isActive(s, now) && capabilityGranted(s.capabilities, capability)).at(-1);
 }
 
 export function httpClient(origin: string, secret: string, fetchImpl: typeof fetch = fetch): PlaneClient {
@@ -50,9 +50,11 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
   const fail = (method: string, path: string, e: unknown) =>
     new PlaneError(`${method} ${path}: no answer from ${base} (${redactSecrets(e instanceof Error ? e.message : String(e))}). Is the plane running?`);
   const httpError = (method: string, path: string, res: Response, text: string) => {
-    let detail: unknown;
-    try { detail = (JSON.parse(text) as { error?: unknown } | undefined)?.error; } catch { detail = undefined; }
-    return new PlaneError(`${method} ${path}: HTTP ${res.status}${typeof detail === "string" ? `: ${redactSecrets(detail)}` : ""}`, res.status);
+    let body: { error?: unknown; reason?: unknown } | undefined;
+    try { body = JSON.parse(text); } catch { /* keep the HTTP status */ }
+    const detail = typeof body?.error === "string" ? `: ${redactSecrets(body.error)}` : "";
+    const reason = typeof body?.reason === "string" ? body.reason : undefined;
+    return new PlaneError(`${method} ${path}: HTTP ${res.status}${detail}`, res.status, reason);
   };
   return {
     async stream(path, onFrame, signal) {

@@ -1,5 +1,5 @@
 /**
- * `aos task`: task reads and routing previews over the plane's own routes. `provenance` (tlm-03) is the CLI side of
+ * `aos task`: task reads, routing previews and starts over the plane's own routes. `provenance` (tlm-03) is the CLI side of
  * tlm-02a's `GET /api/tasks/:id/provenance` (API 2.12); `ls`, `show`, `events` and `verdict` are
  * p1-3 slice 1 (docs/cli/aos-parity.md).
  *
@@ -11,6 +11,7 @@
  * plane serves them; the verdict label uses the web's own pure helper (`orbital.ts`), so the CLI
  * and the UI read one verification identically and neither recomputes it.
  */
+import { createHash } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type {
@@ -22,7 +23,7 @@ import { verificationCheckView, verificationFromEvent, verificationVerdict } fro
 import { PlaneError, type PlaneClient } from "./client.js";
 import { checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
-export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write";
+export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start";
 
 export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
@@ -70,10 +71,15 @@ Read:
                                recorded (GET /api/tasks/:id/estimates/recorded, API 2.16;
                                routing.read)
 
-Write (commands.write):
+Write:
   route <id> [--assistant <id>]
-                               preview routing for an existing task (POST /api/tasks/:id/route).
+                               preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
+  start <id> [--assistant <id>] [--digest <sha256:…>]
+                               start an existing CREATED task (POST /api/tasks/:id/start; tasks.start).
+                               The plane routes at start. --assistant requests an override and
+                               --digest confirms a reviewed composition. Retry with the same
+                               arguments, plane and credential to reuse the start key.
 
 Options:
   --json                       print the plane's response body as served (show and verdict: the
@@ -96,6 +102,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   ls: ["GET /api/tasks"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
+  start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
@@ -319,7 +326,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing", "route"].includes(command);
+  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
@@ -327,8 +334,11 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
   if ((values.deadline || values["approval-required"] || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required and --recorded go with: aos task estimate <id>");
-  if (values.assistant !== undefined && command !== "estimate" && command !== "route") return usage("--assistant goes with: aos task estimate <id> or aos task route <id>");
-  if (command === "route" && values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
+  if (values.assistant !== undefined && !["estimate", "route", "start"].includes(command)) return usage("--assistant goes with task estimate, route or start");
+  if ((command === "route" || command === "start") && values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
+  if (values.digest !== undefined && (command !== "start" || !/^sha256:[0-9a-f]{64}$/.test(values.digest))) {
+    return usage("--digest goes with task start and needs sha256:<64 lowercase hex>");
+  }
   if (values.recorded && (values.deadline || values["approval-required"] || values.assistant)) return usage("--recorded shows what was stored; it takes no --deadline, --approval-required or --assistant");
   const print = (text: string) => deps.out(redactSecrets(text));
   const opts = { api: values.api, credential: values.credential };
@@ -419,6 +429,41 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         ].join("\n")));
         return 0;
       }
+      case "start": {
+        const client = deps.connect("tasks.start", opts);
+        // An initial start is one logical operation per task. The plane scopes its key to the
+        // credential and fingerprints the body, so revised options cannot replay another start.
+        const idempotencyKey = `aos-start:${createHash("sha256").update(arg!).digest("hex")}`;
+        let result: { taskId?: unknown; runId?: unknown; assistantId?: unknown; replayed?: unknown } | null;
+        try {
+          result = await client.request("POST", `/api/tasks/${id}/start`, {
+            body: {
+              idempotencyKey,
+              assistantId: values.assistant,
+              ...(values.digest === undefined ? {} : { confirm: { compositionDigest: values.digest } }),
+            },
+          });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === undefined || (status >= 200 && status < 300) || status >= 500) {
+            throw ambiguousStart(detail);
+          }
+          if (e instanceof PlaneError && e.reason) {
+            const retry = e.reason === "idempotency_in_progress" ? " Retry with the same arguments, plane and credential." : "";
+            throw new PlaneError(`${e.reason} (${detail}).${retry}`, status);
+          }
+          throw missing(e);
+        }
+        if (!result || result.taskId !== arg || typeof result.runId !== "string" || !result.runId.trim() ||
+            typeof result.assistantId !== "string" || !result.assistantId.trim()) {
+          throw ambiguousStart("the plane did not return a run ID and assistant for this task");
+        }
+        print(values.json ? json(result) : stripVTControlCharacters(
+          `${result.replayed === true ? "Previously started" : "Started"} run ${result.runId} on ${result.assistantId}`,
+        ));
+        return 0;
+      }
       case "provenance": {
         let body: unknown;
         try { body = await deps.connect("sessions.read", opts).request<unknown>("GET", `/api/tasks/${id}/provenance`); } catch (e) { throw missing(e, " (or the plane predates API 2.12, which added this read)"); }
@@ -429,9 +474,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
     }
     return 2;
   } catch (e) {
-    deps.err(redactSecrets(`aos task ${command}: ${e instanceof Error ? e.message : String(e)}`));
+    deps.err(redactSecrets(stripVTControlCharacters(`aos task ${command}: ${e instanceof Error ? e.message : String(e)}`)));
     return 1;
   }
+}
+
+function ambiguousStart(detail: string): PlaneError {
+  return new PlaneError(`Start outcome is ambiguous: ${detail}. Check aos task show or retry with the same arguments, plane and credential.`);
 }
 
 type Opts = { api?: string; credential?: string };
@@ -557,6 +606,7 @@ function parse(argv: string[]) {
       deadline: { type: "string" },
       "approval-required": { type: "boolean" },
       assistant: { type: "string" },
+      digest: { type: "string" },
       recorded: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },

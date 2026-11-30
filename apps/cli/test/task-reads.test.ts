@@ -73,6 +73,66 @@ it("previews routing through the plane, records the decision, and leaves the tas
   expect((await task(["route", "missing"])).err).toContain("no task missing");
 });
 
+it("starts through the plane and recovers a lost response with the same run", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const runs = () => plane!.db.prepare("SELECT id, assistant_id FROM runs WHERE task_id = ?").all(id);
+  const preview = await task(["route", id, "--assistant", "fake-b", "--json"]);
+  expect(preview.code, preview.err).toBe(0);
+  expect(JSON.parse(preview.out).chosen).toBe("fake-b");
+  expect(runs()).toEqual([]);
+
+  const { seen, fetchImpl } = recorder([id]);
+  const lost = await task(["start", id, "--json"], {
+    async fetchImpl(input, init) {
+      const response = await fetchImpl(input, init);
+      expect(response.status).toBe(200);
+      await response.text();
+      throw new Error("Simulated response loss");
+    },
+  });
+  expect(lost).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Start outcome is ambiguous") });
+  expect([...seen]).toEqual(COMMAND_ROUTES.start);
+  expect(runs()).toEqual([{ id: expect.any(String), assistant_id: "fake-a" }]);
+
+  const retry = await task(["start", id, "--json"]);
+  expect(retry.code, retry.err).toBe(0);
+  const response = JSON.parse(retry.out);
+  expect(response).toMatchObject({ taskId: id, runId: expect.any(String), assistantId: "fake-a", replayed: true });
+  expect(runs()).toEqual([{ id: response.runId, assistant_id: response.assistantId }]);
+  expect((await task(["start", id])).out).toBe(`Previously started run ${response.runId} on fake-a`);
+});
+
+it("respects start confirmation and reports state conflicts and incomplete receipts", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const digest = `sha256:${"a".repeat(64)}`;
+  const drift = await task(["start", id, "--digest", digest]);
+  expect(drift).toMatchObject({ code: 1, out: "", err: expect.stringContaining("route_changed") });
+  expect(plane.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(id)).toEqual([]);
+
+  const { seen, fetchImpl } = recorder([id]);
+  const incomplete = await task(["start", id, "--assistant", "fake-b", "--json"], {
+    async fetchImpl(input, init) {
+      const response = await fetchImpl(input, init);
+      expect(response.status).toBe(200);
+      await response.text();
+      return Response.json({ taskId: id, runId: null, assistantId: null, replayed: true });
+    },
+  });
+  expect(incomplete).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Start outcome is ambiguous") });
+  expect([...seen]).toEqual(COMMAND_ROUTES.start);
+  const retry = await task(["start", id, "--assistant", "fake-b"]);
+  expect(retry).toMatchObject({ code: 0, out: expect.stringMatching(/^Previously started run .+ on fake-b$/) });
+  const conflict = await task(["start", id]);
+  expect(conflict).toMatchObject({ code: 1, out: "", err: expect.stringContaining("idempotency_conflict") });
+
+  const alreadyStarted = plane.built.tasks.create({ goal: "Document a different module" }).taskId;
+  await start(alreadyStarted);
+  const invalidState = await task(["start", alreadyStarted]);
+  expect(invalidState).toMatchObject({ code: 1, out: "", err: expect.stringMatching(/invalid_state.*only CREATED tasks can start/) });
+});
+
 describe("aos task reads against a real plane", () => {
   it("ls lists tasks as served; --attention and --state filter the served list, never re-derive it", async () => {
     plane = await bootPlane();
