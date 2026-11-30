@@ -49,6 +49,15 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
     await edit.getByLabel("Status").selectOption("ready_to_plan");
     await edit.getByRole("button", { name: "Save idea" }).click();
     await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
+    const search = main.getByRole("searchbox", { name: "Search ideas" });
+    const statusFilter = main.getByRole("combobox", { name: "Filter by status" });
+    await search.fill("  WEEKENDS  ");
+    await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
+    await statusFilter.selectOption("idea");
+    await expect(main.getByRole("status").filter({ hasText: "No matching ideas." })).toBeVisible();
+    await expect(main.getByRole("region", { name: "Ready to plan" })).toHaveCount(0);
+    await statusFilter.selectOption("ready_to_plan");
+    await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.reload();
     await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");

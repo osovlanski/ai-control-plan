@@ -45,7 +45,7 @@ it("the real aos bin creates and edits Web drafts without overwriting a newer re
   const cliEdited = JSON.parse((await call(["edit", id, "--stage", "needs_clarification", "--question", "", "--json"])).stdout);
   expect(cliEdited).toMatchObject({ ...draft, question: "", stage: "needs_clarification", revision: 2 });
   expect(await api.missionIdeas()).toEqual([cliEdited]);
-    expect((await call(["ls"])).stdout).toContain(draft.title);
+  expect((await call(["ls"])).stdout).toContain(draft.title);
   expect(JSON.parse((await call(["show", id, "--json"])).stdout)).toEqual(cliEdited);
   const edited = await api.saveMissionIdea(id, { ...draft, stage: "ready_to_plan", expectedRevision: cliEdited.revision });
   await expect(call(["edit", id, "--revision", "2", "--goal", "Stale edit"])).rejects.toMatchObject({
@@ -53,7 +53,8 @@ it("the real aos bin creates and edits Web drafts without overwriting a newer re
   });
   expect(await api.missionIdeas()).toEqual([edited]);
   expect(JSON.parse((await call(["ls", "--stage", "idea", "--json"])).stdout)).toEqual([]);
-  expect(JSON.parse((await call(["ls", "--stage", "ready_to_plan", "--json"])).stdout)).toEqual([edited]);
+  expect(JSON.parse((await call(["ls", "--stage", "ready_to_plan", "--search", "  WEEKENDS  ", "--json"])).stdout)).toEqual([edited]);
+  expect(JSON.parse((await call(["ls", "--search", "No matching idea", "--json"])).stdout)).toEqual([]);
   await expect(call(["show", "missing"])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("No mission idea") });
   expect(running.built.tasks.list()).toHaveLength(0);
 }, 30_000);
@@ -62,6 +63,7 @@ it("rejects invalid options before connecting and shows help without a credentia
   const deps = { connect: vi.fn(), out: vi.fn(), err: vi.fn() };
   expect(await runIdeas(["ls", "--stage", "missing"], deps)).toBe(2);
   expect(await runIdeas(["show", "id", "--stage", "idea"], deps)).toBe(2);
+  expect(await runIdeas(["show", "id", "--search", "weekends"], deps)).toBe(2);
   expect(await runIdeas(["--help"], deps)).toBe(0);
   expect(deps.out).toHaveBeenCalledWith(expect.stringContaining("commands.write"));
   expect(deps.connect).not.toHaveBeenCalled();

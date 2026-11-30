@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { MISSION_IDEA_STAGES, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
+import { MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type SaveMissionIdea } from "@agent-plane/core";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface IdeasDeps {
@@ -13,7 +13,7 @@ const PATH = "/api/mission-ideas";
 
 export const USAGE = `usage: aos ideas <command> [options]
 
-  ls [--stage <stage>]    list saved ideas, newest first
+  ls [--stage <stage>] [--search <text>]  list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
   preview <id>            preview a mission from a saved idea without creating it
   add --title <text> --goal <text> [draft options]
@@ -35,6 +35,7 @@ function parse(argv: string[]) {
     allowPositionals: true,
     options: {
       stage: { type: "string" },
+      search: { type: "string" },
       title: { type: "string" },
       goal: { type: "string" },
       success: { type: "string" },
@@ -82,6 +83,8 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   const stage = MISSION_IDEA_STAGES.find(candidate => candidate === values.stage);
   if (values.stage !== undefined && !stage) return usage(`Unknown stage: ${values.stage}`);
   if (stage && !writing && command !== "ls") return usage("--stage goes with ls, add or edit");
+
+  if (values.search !== undefined && command !== "ls") return usage("--search goes with ls");
 
   const fields: Partial<MissionIdeaDraft> = {
     title: values.title, goal: values.goal, success: values.success, question: values.question,
@@ -147,7 +150,7 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
         output = values.json ? JSON.stringify(idea, null, 2) : show(idea);
       }
     } else {
-      const list = values.stage === undefined ? ideas : ideas.filter(idea => idea.stage === values.stage);
+      const list = filterMissionIdeas(ideas, { stage, query: values.search });
       output = values.json ? JSON.stringify(list, null, 2)
         : list.length ? ["ID  STAGE  TITLE", ...list.map(idea => `${idea.id}  ${idea.stage}  ${idea.title.replace(/\s+/g, " ")}`)].join("\n")
         : "No matching mission ideas.";

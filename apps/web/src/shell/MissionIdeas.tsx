@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  MISSION_IDEA_STAGES, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
+  MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
   type MissionIdeaStage, type SaveMissionIdea,
 } from "@agent-plane/core";
 import { ApiError, api } from "../api.js";
@@ -100,6 +100,11 @@ export function MissionIdeas() {
   const [editor, setEditor] = useState<MissionIdea | "new" | null>(null);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [stageFilter, setStageFilter] = useState<MissionIdeaStage | "">("");
+  const visibleIdeas = filterMissionIdeas(ideas ?? [], { stage: stageFilter || undefined, query });
+  const visibleStages = stageFilter ? [stageFilter] : MISSION_IDEA_STAGES;
+  const filtered = Boolean(query.trim() || stageFilter);
 
   useEffect(() => {
     let disposed = false;
@@ -134,12 +139,24 @@ export function MissionIdeas() {
           setEditor(null);
           setNotice("Idea saved.");
         }} onClose={() => setEditor(null)} onReload={reloadIdeas} />}
+      {ideas && <div className="mission-ideas-filters">
+        <label>Search ideas<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label>Filter by status<select value={stageFilter} onChange={event => {
+          const selected = event.target.value;
+          setStageFilter(MISSION_IDEA_STAGES.find(stage => stage === selected) ?? "");
+        }}>
+          <option value="">All statuses</option>
+          {MISSION_IDEA_STAGES.map(stage => <option key={stage} value={stage}>{labels[stage]}</option>)}
+        </select></label>
+        {filtered && <p role="status">{visibleIdeas.length === 0 ? "No matching ideas." :
+          `${visibleIdeas.length} matching ${visibleIdeas.length === 1 ? "idea" : "ideas"}.`}</p>}
+      </div>}
       {ideas && <div className="mission-ideas-board">
-        {MISSION_IDEA_STAGES.map(stage => (
+        {visibleStages.map(stage => (
           <section className="mission-ideas-column" key={stage} aria-label={labels[stage]}>
             <h2>{labels[stage]}</h2>
-            {!ideas.some(idea => idea.stage === stage) && <p className="mission-idea-goal">No ideas in this stage.</p>}
-            {ideas.filter(idea => idea.stage === stage).map(idea => (
+            {!filtered && !visibleIdeas.some(idea => idea.stage === stage) && <p className="mission-idea-goal">No ideas in this stage.</p>}
+            {visibleIdeas.filter(idea => idea.stage === stage).map(idea => (
               <details className="mission-idea" key={idea.id}>
                 <summary>
                   <span className="mission-idea-title">{idea.title}</span>
