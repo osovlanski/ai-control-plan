@@ -1,5 +1,5 @@
 /**
- * Demo journey (backlog `demo-journey`, slices D1 and D2): goal to verified outcome in the Web UI and the
+ * Demo journey (backlog `demo-journey`, slices D1–D3): goal to verified outcome in the Web UI and the
  * `aos` CLI, against a real in-process plane with deterministic fake providers and synthetic data.
  * No provider credentials, no model calls, no GitHub call. Every scene carries one on-screen label
  * (`REAL`, `SIM-PROVIDER`, `SIM-PR`, `ROADMAP`) in the words of docs/demo/demo-journey.md.
@@ -23,6 +23,7 @@ import { boot, A, B, type Harness } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 import { GitHubRestClient } from "../../api/src/modules/publications.js";
 import { credentialPath, readCredential } from "../../api/src/auth/credential-file.js";
+import type { MissionIdea, previewMissionIdea } from "@agent-plane/core";
 import { loadConfig } from "../../api/src/config.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -34,10 +35,18 @@ const DWELL = Number(process.env.DEMO_DWELL_MS ?? 0);
 const FAKE_GH_TOKEN = "FAKE-demo-github-token-not-real";
 
 export type Label = "REAL" | "SIM-PROVIDER" | "SIM-PR" | "ROADMAP";
-interface Scene { id: string; label: string; caption: string; taskId: string | null; behind: string[] }
+interface Scene {
+  id: string;
+  label: string;
+  caption: string;
+  taskId: string | null;
+  ideaId?: string;
+  revision?: number;
+  behind: string[];
+}
 
 /** The masked scenes.json every run must produce (acceptance 5): ids and timestamps replaced. */
-const EXPECTED_MASKED: Array<Omit<Scene, "taskId"> & { taskId: string | null }> = [
+const EXPECTED_MASKED: Scene[] = [
   { id: "1-agents", label: "REAL", caption: "Two agents are ready.", taskId: null, behind: ["GET /api/assistants", "aos runtimes ls"] },
   { id: "2-route-preview", label: "REAL", caption: "The route is explained before anything runs.", taskId: "<task-1>", behind: ["POST /api/tasks", "POST /api/tasks/<task-1>/route", "POST /api/tasks/<task-1>/compose"] },
   { id: "3-run", label: "REAL + SIM-PROVIDER", caption: "Agent output is scripted by the fake provider.", taskId: "<task-1>", behind: ["POST /api/tasks/<task-1>/start", "GET /api/tasks/<task-1>/events"] },
@@ -47,7 +56,8 @@ const EXPECTED_MASKED: Array<Omit<Scene, "taskId"> & { taskId: string | null }> 
   { id: "7-phone-reconnect", label: "REAL + SIM-PROVIDER", caption: "Lock the phone and come back: the events and the approval are still there. One tap approves once.", taskId: "<task-3>", behind: ["GET /api/tasks/<task-3>/events (after reconnect)", "POST /api/tasks/<task-3>/input (approval, sent once)"] },
   { id: "8-publication", label: "SIM-PR", caption: "Autopilot publication against a fake GitHub. Interactive tasks don't open PRs yet.", taskId: null, behind: ["publications.publish (autopilot lane)", "GET /api/autopilot/publications"] },
   { id: "9-cli-task", label: "REAL + ROADMAP", caption: "The same task from the terminal. Creating and approving from the CLI is not built yet.", taskId: "<task-1>", behind: ["aos task ls", "aos task events <task-1>", "aos task verdict <task-1>", "ROADMAP: aos task new --watch", "ROADMAP: aos approvals"] },
-  { id: "10-not-built", label: "ROADMAP", caption: "What is not built yet.", taskId: null, behind: ["none: text card"] },
+  { id: "10-mission-ideas", label: "REAL", caption: "Save an idea in the CLI, then find and preview it in the Web. Task and run counts stay the same.", taskId: null, ideaId: "<idea>", revision: 1, behind: ["aos ideas add --json", "GET /api/mission-ideas", "aos ideas preview <idea> --json"] },
+  { id: "11-not-built", label: "ROADMAP", caption: "What is not built yet.", taskId: null, behind: ["none: text card"] },
 ];
 
 const scenes: Scene[] = [];
@@ -101,7 +111,7 @@ async function fakeGitHub(bare: string): Promise<string> {
  * Runs the real `aos` CLI against the demo plane and keeps the transcript. Provider env is stripped.
  * Asynchronous on purpose: the plane answering it runs in this process.
  */
-async function aos(name: string, ...args: string[]): Promise<string> {
+async function aos(name: string, ...args: string[]): Promise<{ stdout: string; transcript: string }> {
   const env: NodeJS.ProcessEnv = { ...process.env, AOS_API_URL: h.origin, AOS_CREDENTIAL_FILE: credentialPath(loadConfig({ AGENT_PLANE_HOME: h.home }).dir) };
   for (const k of Object.keys(env)) if (/^(ANTHROPIC|OPENAI|OPENROUTER)_/.test(k)) delete env[k];
   const r = await promisify(execFile)(join(CLI_DIR, "node_modules", ".bin", "tsx"), ["src/main.ts", ...args], { cwd: CLI_DIR, env, encoding: "utf8" })
@@ -110,7 +120,7 @@ async function aos(name: string, ...args: string[]): Promise<string> {
   expect(r.status, transcript).toBe(0);
   mkdirSync(join(OUT, "cli"), { recursive: true });
   writeFileSync(join(OUT, "cli", `${name}.txt`), transcript);
-  return transcript;
+  return { stdout: r.stdout, transcript };
 }
 
 /** The first `n` lines of a transcript, for the on-screen terminal. The full text is kept in demo-out/cli. */
@@ -260,7 +270,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page.getByRole("region", { name: `Assistant ${A}` })).toBeVisible();
   await expect(page.getByRole("region", { name: `Assistant ${B}` })).toBeVisible();
-  const ls = await aos("1-runtimes-ls", "runtimes", "ls");
+  const { transcript: ls } = await aos("1-runtimes-ls", "runtimes", "ls");
   expect(ls).toContain(A);
   expect(ls).toContain(B);
   await label(page, "REAL", caption("1-agents").caption, { terminal: ls });
@@ -298,11 +308,11 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   // 4 · REAL + SIM-PROVIDER — the inline approval, then approve it in the Web.
   const approval = shell.getByRole("group", { name: "Focused approval" });
   await expect(approval).toBeVisible();
-  const show = await aos("4-runtimes-show-fake-a", "runtimes", "show", A);
+  const { transcript: show } = await aos("4-runtimes-show-fake-a", "runtimes", "show", A);
   expect(show).toContain(A);
   const pid = shell.getByRole("region", { name: "Process list" }).locator('[aria-selected="true"]');
   await expect(pid).toContainText(task1);
-  const taskShow = await aos("4-task-show", "task", "show", task1);
+  const { transcript: taskShow } = await aos("4-task-show", "task", "show", task1);
   expect(taskShow).toContain(task1);
   await label(page, "REAL + SIM-PROVIDER", caption("4-approval").caption, {
     terminal: `${top(show, 8)}\n${top(taskShow, 14)}`,
@@ -342,7 +352,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await row2.click();
   await expect(row2).toContainText(B);
   await expect(row2).toContainText("COMPLETED");
-  const cooldown = await aos("6-runtimes-show-fake-a", "runtimes", "show", A);
+  const { transcript: cooldown } = await aos("6-runtimes-show-fake-a", "runtimes", "show", A);
   expect(cooldown.toLowerCase()).toContain("cooldown");
   await label(page, "REAL + SIM-PROVIDER", caption("6-recovery").caption, { terminal: cooldown });
   await capture(page, scene("6-recovery", task2, caption("6-recovery").behind.map(b => b.replaceAll("<task-2>", task2))));
@@ -430,11 +440,11 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await capture(page, scene("8-publication", null, caption("8-publication").behind));
 
   // 9 · REAL + ROADMAP — the same task 1 in the terminal: read-only today. `task new` and `approvals` are not built.
-  const list = await aos("9-task-ls", "task", "ls");
+  const { transcript: list } = await aos("9-task-ls", "task", "ls");
   expect(list).toContain(task1);
-  const events = await aos("9-task-events", "task", "events", task1);
+  const { transcript: events } = await aos("9-task-events", "task", "events", task1);
   expect(events).toContain("approval.requested");
-  const verdict = await aos("9-task-verdict", "task", "verdict", task1);
+  const { transcript: verdict } = await aos("9-task-verdict", "task", "verdict", task1);
   expect(verdict).toContain(task1);
   await label(page, "REAL + ROADMAP", caption("9-cli-task").caption, {
     terminal: `${top(list, 8)}\n${top(verdict, 14)}`,
@@ -446,22 +456,81 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   });
   await capture(page, scene("9-cli-task", task1, caption("9-cli-task").behind.map(b => b.replaceAll("<task-1>", task1))));
 
-  // 10 · ROADMAP — what is not built.
-  await label(page, "ROADMAP", caption("10-not-built").caption, { card: [
+  // 10 · REAL — create through aos, then review the same saved revision in the Web.
+  const executionCounts = () => h.db.prepare(
+    "SELECT (SELECT COUNT(*) FROM tasks) AS tasks, (SELECT COUNT(*) FROM runs) AS runs",
+  ).get() as { tasks: number; runs: number };
+  const before = executionCounts();
+  const { stdout: added } = await aos("10-ideas-add", "ideas", "add", "--json",
+    "--title", "Plan a release rollback",
+    "--goal", "Draft the steps for reversing a release.",
+    "--stage", "ready_to_plan",
+    "--success", "A maintainer can follow each step.",
+    "--question", "Who owns the rollback window?",
+    "--reference-url", "https://example.invalid/release-guide");
+  const idea = JSON.parse(added) as MissionIdea;
+  expect(idea).toMatchObject({ revision: 1, stage: "ready_to_plan" });
+
+  await page.evaluate(() => document.getElementById("demo-scene")?.remove());
+  await nav.getByRole("link", { name: "Missions", exact: true }).click();
+  const main = page.getByRole("main");
+  await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Ideas", exact: true }).click();
+  const search = main.getByRole("searchbox", { name: "Search ideas" });
+  const filter = main.getByRole("combobox", { name: "Filter by status" });
+  const matches = main.getByRole("status").filter({ hasText: /matching idea/ });
+  await search.fill("missing phrase");
+  await expect(matches).toHaveText("No matching ideas.");
+  await search.fill("  ROLLBACK WINDOW  "); // The phrase occurs only in the open question.
+  await filter.selectOption("idea");
+  await expect(matches).toHaveText("No matching ideas.");
+  await filter.selectOption("ready_to_plan");
+  await expect(matches).toHaveText("1 matching idea.");
+  const summary = main.getByRole("region", { name: "Ready to plan" }).locator("summary").filter({ hasText: idea.title });
+  await summary.click();
+  const ideaCard = summary.locator("..");
+  await ideaCard.getByText("Preview mission", { exact: true }).click();
+  const ideaPreview = ideaCard.getByRole("region", { name: "Mission preview" });
+
+  const { stdout: previewJson, transcript: previewTranscript } = await aos("10-ideas-preview", "ideas", "preview", idea.id, "--json");
+  const cliPreview = JSON.parse(previewJson) as ReturnType<typeof previewMissionIdea>;
+  expect(cliPreview).toEqual({
+    ideaId: idea.id, revision: idea.revision, stage: idea.stage, title: idea.title,
+    goal: idea.goal, success: idea.success, question: idea.question, referenceUrl: idea.referenceUrl,
+  });
+  await expect(ideaPreview.getByRole("heading")).toHaveText(cliPreview.title);
+  await expect(ideaPreview.locator("p")).toHaveText(`Idea ${cliPreview.ideaId} · Revision ${cliPreview.revision} · Ready to plan`);
+  await expect(ideaPreview.locator("dd")).toHaveText([
+    cliPreview.goal, cliPreview.success ?? "Missing", cliPreview.question!, cliPreview.referenceUrl!,
+  ]);
+  await expect(ideaPreview.getByRole("link")).toHaveAttribute("href", cliPreview.referenceUrl!);
+  const after = executionCounts();
+  expect(after).toEqual(before);
+  const ideasScene = caption("10-mission-ideas");
+  await label(page, ideasScene.label, ideasScene.caption, {
+    terminal: `${previewTranscript}Tasks: ${before.tasks} → ${after.tasks} · Provider runs: ${before.runs} → ${after.runs}`,
+  });
+  await capture(page, {
+    ...ideasScene, ideaId: idea.id, revision: idea.revision,
+    behind: ideasScene.behind.map(command => command.replaceAll("<idea>", idea.id)),
+  });
+  expect(executionCounts()).toEqual(before);
+
+  // 11 · ROADMAP — what is not built.
+  await label(page, "ROADMAP", caption("11-not-built").caption, { card: [
     "Chat-publish: \"Draft PR #N opened · PASS\" from an interactive task.",
     "Subtasks (vNext 10–13).",
     "Approving from Claude on the phone through MCP (apps/mcp is a draft; the phone Web page in scene 7 is real).",
     "Creating and approving a task from the CLI (aos task new, aos approvals).",
   ] });
-  await capture(page, scene("10-not-built", null, caption("10-not-built").behind));
+  await capture(page, scene("11-not-built", null, caption("11-not-built").behind));
   await api.dispose();
 
   // scenes.json, and the masked form every run must match (acceptance 2 and 5).
   writeFileSync(join(OUT, "scenes.json"), `${JSON.stringify(scenes, null, 2)}\n`);
-  expect(mask(scenes, { [task1]: "<task-1>", [task2]: "<task-2>", [task3]: "<task-3>" })).toEqual(EXPECTED_MASKED);
+  expect(mask(scenes, { [task1]: "<task-1>", [task2]: "<task-2>", [task3]: "<task-3>", [idea.id]: "<idea>" })).toEqual(EXPECTED_MASKED);
 });
 
-/** Replaces task ids by role, then any remaining id or timestamp, so two runs compare equal. */
+/** Replaces task and idea ids by role, then any remaining id or timestamp, so two runs compare equal. */
 function mask(list: Scene[], ids: Record<string, string>): unknown {
   let text = JSON.stringify(list);
   for (const [id, role] of Object.entries(ids)) text = text.replaceAll(id, role);
@@ -555,7 +624,7 @@ test("demo journey: demo-out holds only FAKE-*-not-real tokens", async () => {
   const files = walk(OUT);
   expect(files.some(f => f.endsWith("scenes.json"))).toBe(true);
   expect(files.filter(f => f.startsWith(join(OUT, "scenes")) && f.endsWith(".png"))).toHaveLength(EXPECTED_MASKED.length);
-  expect(files.filter(f => f.startsWith(join(OUT, "cli")))).toHaveLength(7);
+  expect(files.filter(f => f.startsWith(join(OUT, "cli")))).toHaveLength(9);
   const traces = files.filter(f => f.endsWith("trace.zip"));
   expect(traces.length).toBeGreaterThanOrEqual(1);
   expect(files.some(f => f.endsWith(".webm"))).toBe(true);
