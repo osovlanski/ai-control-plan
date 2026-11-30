@@ -1,7 +1,7 @@
 /**
- * `aos task`: task reads over the plane's own routes. `provenance` (tlm-03) is the CLI side of
+ * `aos task`: task reads and routing previews over the plane's own routes. `provenance` (tlm-03) is the CLI side of
  * tlm-02a's `GET /api/tasks/:id/provenance` (API 2.12); `ls`, `show`, `events` and `verdict` are
- * p1-3 slice 1 (docs/cli/aos-parity.md). Every command is read-only.
+ * p1-3 slice 1 (docs/cli/aos-parity.md).
  *
  * The plane makes every cross-record join (run → routing decision, dispatch, checkpoint, handoff
  * record, Harness envelope) and names the source of each one. This file only prints what it is
@@ -22,7 +22,7 @@ import { verificationCheckView, verificationFromEvent, verificationVerdict } fro
 import { PlaneError, type PlaneClient } from "./client.js";
 import { checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
-export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read";
+export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write";
 
 export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
@@ -34,7 +34,7 @@ export interface TaskDeps {
 
 export const USAGE = `usage: aos task <command> [options]
 
-Read (every command is read-only):
+Read:
   ls [--attention] [--state <S>] [--stage <S>]
                                tasks, newest first, with the plane's state and stage; --attention
                                keeps stage needs-you (GET /api/tasks; tasks.read)
@@ -70,6 +70,11 @@ Read (every command is read-only):
                                recorded (GET /api/tasks/:id/estimates/recorded, API 2.16;
                                routing.read)
 
+Write (commands.write):
+  route <id> [--assistant <id>]
+                               preview routing for an existing task (POST /api/tasks/:id/route).
+                               Each successful preview records one routing decision. No run starts.
+
 Options:
   --json                       print the plane's response body as served (show and verdict: the
                                served reads, combined under named keys)
@@ -81,7 +86,7 @@ checkpoint), "inferred" (no key exists, so the plane followed the stated rule pr
 runs), or "unrecorded" (nothing names it; never back-filled).
 
 Exit codes: 0 ok, 1 failure (including an unknown task, or a stream that ended before the task
-was done), 2 usage. A read that succeeds exits 0 whatever the verdict says.`;
+was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.`;
 
 /**
  * The routes each command can reach, for `--help` and the parity test. `verdict` reaches the
@@ -90,6 +95,7 @@ was done), 2 usage. A read that succeeds exits 0 whatever the verdict says.`;
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
   routing: ["GET /api/tasks/:id/routing"],
+  route: ["POST /api/tasks/:id/route"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
@@ -283,20 +289,23 @@ export function verdictText(v: TaskVerdict): string {
 
 type RoutingDecision = { chosen: string | null; at: string; explanation: RoutingExplanation };
 
+function routingExplanationText(chosen: string | null | undefined, explanation: RoutingExplanation): string {
+  const recommendation = explanation.modelRecommendation;
+  return [
+    `${chosen ?? "no assistant chosen"} · ${explanation.ruleFired}`,
+    explanation.origin && `  Origin: ${explanation.origin}`,
+    explanation.userOverride && `  Override: ${explanation.userOverride}`,
+    explanation.tieBreaker && `  Tie-break: ${explanation.tieBreaker}`,
+    recommendation?.recommended && `  Recommended model: ${recommendation.recommended}`,
+    ...(explanation.candidates ?? []).map(candidate =>
+      `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`),
+  ].filter(Boolean).join("\n");
+}
+
 function routingHistoryText(history: RoutingDecision[]): string {
   if (!history.length) return "No routing decisions recorded.";
-  return history.map(({ chosen, at, explanation }) => {
-    const recommendation = explanation.modelRecommendation;
-    return [
-      `${at} · ${chosen ?? "no assistant chosen"} · ${explanation.ruleFired}`,
-      explanation.origin && `  Origin: ${explanation.origin}`,
-      explanation.userOverride && `  Override: ${explanation.userOverride}`,
-      explanation.tieBreaker && `  Tie-break: ${explanation.tieBreaker}`,
-      recommendation?.recommended && `  Recommended model: ${recommendation.recommended}`,
-      ...(explanation.candidates ?? []).map(candidate =>
-        `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`),
-    ].filter(Boolean).join("\n");
-  }).join("\n\n");
+  return history.map(({ chosen, at, explanation }) =>
+    `${at} · ${routingExplanationText(chosen, explanation)}`).join("\n\n");
 }
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -310,14 +319,16 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing"].includes(command);
+  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing", "route"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
-  if ((values.deadline || values["approval-required"] || values.assistant || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required, --assistant and --recorded go with: aos task estimate <id>");
+  if ((values.deadline || values["approval-required"] || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required and --recorded go with: aos task estimate <id>");
+  if (values.assistant !== undefined && command !== "estimate" && command !== "route") return usage("--assistant goes with: aos task estimate <id> or aos task route <id>");
+  if (command === "route" && values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
   if (values.recorded && (values.deadline || values["approval-required"] || values.assistant)) return usage("--recorded shows what was stored; it takes no --deadline, --approval-required or --assistant");
   const print = (text: string) => deps.out(redactSecrets(text));
   const opts = { api: values.api, credential: values.credential };
@@ -390,6 +401,22 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         catch (e) { throw missing(e); }
         if (!Array.isArray(history)) throw new PlaneError("The plane did not return a routing history");
         print(values.json ? json(history) : stripVTControlCharacters(routingHistoryText(history)));
+        return 0;
+      }
+      case "route": {
+        let explanation: RoutingExplanation;
+        try {
+          explanation = await deps.connect("commands.write", opts).request<RoutingExplanation>("POST", `/api/tasks/${id}/route`, {
+            body: { assistantId: values.assistant },
+          });
+        } catch (e) { throw missing(e); }
+        if (typeof explanation?.ruleFired !== "string" || !Array.isArray(explanation.candidates)) {
+          throw new PlaneError("The plane did not return a routing explanation");
+        }
+        print(values.json ? json(explanation) : stripVTControlCharacters([
+          `Task ${arg} · ${routingExplanationText(explanation.chosen, explanation)}`,
+          "Routing decision recorded. No run started.",
+        ].join("\n")));
         return 0;
       }
       case "provenance": {

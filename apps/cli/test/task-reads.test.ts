@@ -38,6 +38,41 @@ function awaitEvent(id: string, type: string): Promise<void> {
   });
 }
 
+it("previews routing through the plane, records the decision, and leaves the task unstarted", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const detail = async () => (await plane!.built.app.inject({
+    method: "GET", url: `/api/tasks/${id}`, headers: auth(),
+  })).json();
+  const before = await detail();
+  const calls: string[] = [];
+  let served: unknown;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+    expect(JSON.parse(init?.body as string)).toEqual({ assistantId: "fake-b" });
+    const response = await fetch(input, init);
+    served = await response.clone().json();
+    return response;
+  };
+
+  const preview = await task(["route", id, "--assistant", "fake-b", "--json"], { fetchImpl });
+  expect(preview.code, preview.err).toBe(0);
+  expect(calls).toEqual([`POST /api/tasks/${id}/route`]);
+  expect(JSON.parse(preview.out)).toEqual(served);
+  expect(served).toMatchObject({ chosen: "fake-b", origin: "intake", ruleFired: "user-override" });
+  const history = await task(["routing", id, "--json"]);
+  expect(JSON.parse(history.out)).toEqual([{ chosen: "fake-b", at: expect.any(String), explanation: served }]);
+
+  const text = await task(["route", id, "--assistant", "unknown"]);
+  expect(text.code, text.err).toBe(0);
+  expect(text.out).toContain("no assistant chosen");
+  expect(text.out).toContain("override target failed hard filters");
+  expect(text.out).toContain("Routing decision recorded. No run started.");
+  expect(await detail()).toEqual(before);
+  expect(plane.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+  expect((await task(["route", "missing"])).err).toContain("no task missing");
+});
+
 describe("aos task reads against a real plane", () => {
   it("ls lists tasks as served; --attention and --state filter the served list, never re-derive it", async () => {
     plane = await bootPlane();
