@@ -9,6 +9,7 @@ import { connect } from "./client.js";
 import { runInbox, USAGE as INBOX_USAGE } from "./inbox.js";
 import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
 import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
+import { runRetro } from "./retro.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
 import { runSession, USAGE as SESSION_USAGE } from "./session.js";
 import { runShell, USAGE as SHELL_USAGE } from "./shell.js";
@@ -24,7 +25,7 @@ Groups:
   task        task inspection and actions: ls, show, events, verdict, routing, provenance, estimate, route, start
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
-  autopilot   state and attempt acceptance reads
+  autopilot   state, attempt acceptance and cited retro reads
   schedule    recurring schedule reads: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
@@ -62,6 +63,13 @@ export async function main(argv: string[]): Promise<number> {
       connect,
       input: process.stdin,
       output: process.stdout,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "autopilot" && rest[0] === "retro") {
+    return runRetro(rest.slice(1), {
+      connect,
       out: (text) => process.stdout.write(`${text}\n`),
       err: (text) => process.stderr.write(`${text}\n`),
     });
