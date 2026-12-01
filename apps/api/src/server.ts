@@ -42,6 +42,7 @@ import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { routingHistory } from "./modules/router.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
+import { registerAcceptanceCriteriaRoute } from "./modules/acceptance-criteria.js";
 import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
 import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
@@ -660,6 +661,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   };
   app.get("/api/autopilot", read.tasks, () => ({ ...autopilot.status(), windows: autopilot.windows(), attempts: autopilot.attempts(20), dispatcher: dispatcher.status(), restore: restore.status() }));
   registerAutopilotStateRoute(app, read.tasks, { autopilot, dispatcher, restore, now }); // autopilot state v1, API 2.21
+  registerAcceptanceCriteriaRoute(app, read.tasks, db); // ver-02 criteria per SHA, API 2.23
   // P0-7b (§C.5): restore state (a summary, never the report), the reconciliation, and the
   // operator's read-back of the report, which a start after a restore requires.
   app.get("/api/autopilot/restore", read.tasks, () => restore.status());

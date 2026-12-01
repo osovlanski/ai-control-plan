@@ -18,6 +18,7 @@ import {
   AcceptanceRunner, agentAcceptanceExecutor, parseBacklogAcceptance, type AcceptanceExecutor, type AcceptanceDeps,
   pnpmStorePrefetch,
 } from "../src/modules/acceptance-run.js";
+import { criteriaAtSha, criteriaShas } from "../src/modules/acceptance-criteria.js";
 
 const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -127,6 +128,15 @@ describe("acceptance spec (trusted source)", () => {
     expect(parseBacklogAcceptance(y("      commands:\n        - run: x\n      writable: [{file: ../x}]\n"), "a")).toHaveProperty("problem");
   });
 
+  it("ver-02: a command may carry criterion text; it is trimmed, kept with the command, and validated", () => {
+    const y = (extra: string) => `items:\n  - id: a\n    acceptance:\n      commands:\n        - run: x\n${extra}      writable: [dist]\n`;
+    expect(parseBacklogAcceptance(y("          criterion: \"  greeting file exists \"\n"), "a"))
+      .toEqual({ spec: { commands: [{ run: "x", replaySafe: false, criterion: "greeting file exists" }], writable: ["dist"], writableFiles: [] } });
+    expect(parseBacklogAcceptance(y("          criterion: \"\"\n"), "a")).toHaveProperty("problem");
+    expect(parseBacklogAcceptance(y("          criterion: 7\n"), "a")).toHaveProperty("problem");
+    expect(parseBacklogAcceptance(y(`          criterion: "${"x".repeat(501)}"\n`), "a")).toHaveProperty("problem");
+  });
+
   it("refuses an executor that does not declare itself offline", () => {
     const w = setup(cmds(["true", true]));
     expect(() => new AcceptanceRunner({ db: w.db, bounds: { minSliceMs: 1, graceMs: 0 }, executor: localExecutor(), backlog: { repoPath: w.repo }, snapshotsRoot: w.root }))
@@ -145,6 +155,28 @@ describe("G10 acceptance outcomes", () => {
     const out2 = await runner(w2).accept(w2.attemptId);
     expect(out2.started && out2.run.state).toBe("blocked");
     expect(attemptState(w2).reason).toBe("acceptance: item item-1 has no acceptance");
+  });
+
+  it("ver-02: three criteria, one passes, one fails, one never reached: verified, failed, unverified at the run's SHA", async () => {
+    const acc = "      commands:\n" +
+      "        - { run: \"./check.sh\", replaySafe: true, criterion: \"src.txt names the feature\" }\n" +
+      "        - { run: \"exit 3\", replaySafe: true, criterion: \"the second gate passes\" }\n" +
+      "        - { run: \"true\", replaySafe: true, criterion: \"the third gate passes\" }\n" +
+      "      writable: [dist]\n";
+    const w = setup(acc);
+    const out = await runner(w).accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(out.run.state).toBe("failed");
+    expect(out.run.commands.map((c) => c.criterion)).toEqual(["src.txt names the feature", "the second gate passes", "the third gate passes"]);
+    const at = criteriaAtSha(w.db, "item-1", out.run.sha!.slice(0, 12));
+    if (at.kind !== "ok") throw new Error(at.kind);
+    expect(at.value.sha).toBe(out.run.sha);
+    expect(at.value.criteria.map((c) => [c.criterion, c.status])).toEqual([
+      ["src.txt names the feature", "verified"], ["the second gate passes", "failed"], ["the third gate passes", "unverified"],
+    ]);
+    expect(at.value.criteria[2]!.reason).toBe("not reached in this run");
+    expect(at.value.counts).toEqual({ verified: 1, failed: 1, unverified: 1 });
+    expect(criteriaShas(w.db, "item-1")).toEqual([expect.objectContaining({ sha: out.run.sha, counts: { verified: 1, failed: 1, unverified: 1 } })]);
   });
 
   it("a failing command fails the attempt", async () => {

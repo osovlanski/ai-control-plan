@@ -1,5 +1,5 @@
 /**
- * start_task against a stub plane that answers the API 2.23 start shapes (qcq-04b part 2b, PR #300
+ * start_task against a stub plane that answers the API 2.24 start shapes (qcq-04b part 2b, PR #300
  * review): a 202 `resource_wait` is an accepted, queued start, and 409 `account_requires_harness` and
  * `scheduler_disabled` are named refusals, not "the plane refused this service's credential".
  */
@@ -29,7 +29,7 @@ function toolsFor(start: PlaneResponse) {
 const start = (t: Tools) => t.call("start_task", { taskId: TASK, idempotencyKey: "FAKE-start-0001-not-real" }, { grantId: "g1" });
 const errorOf = (r: { content: Array<{ text?: string }> }) => JSON.parse(r.content[1]!.text!) as Record<string, unknown>;
 
-describe("start_task with an account-limited assistant (API 2.23)", () => {
+describe("start_task with an account-limited assistant (API 2.24)", () => {
   it("returns a queued start as success: WAITING_RESOURCE, no run yet, queued true", async () => {
     const t = toolsFor({ status: 202, body: { queued: true, reason: "resource_wait", account: "claude:plane", limit: 1, liveOwners: 1, detail: "x", assistantId: "claude-code",
       taskId: TASK, state: "WAITING_RESOURCE", startedAt: "2026-12-01T10:00:00.000Z", replayed: false } });

@@ -133,7 +133,7 @@ it("respects start confirmation and reports state conflicts and incomplete recei
   expect(invalidState).toMatchObject({ code: 1, out: "", err: expect.stringMatching(/invalid_state.*only CREATED tasks can start/) });
 });
 
-it("reports a queued start (202 resource_wait, API 2.23) as accepted, not as an ambiguous outcome", async () => {
+it("reports a queued start (202 resource_wait, API 2.24) as accepted, not as an ambiguous outcome", async () => {
   plane = await bootPlane();
   const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
   const queued = { queued: true, reason: "resource_wait", account: "claude:plane", limit: 1, liveOwners: 1, assistantId: "fake-a", taskId: id, state: "WAITING_RESOURCE", replayed: false };
