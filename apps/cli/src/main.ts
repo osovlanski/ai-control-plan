@@ -2,32 +2,91 @@
 /**
  * `aos`: the operator CLI over the Control Plane's own routes. Run it as `pnpm exec aos …` (the
  * package's `bin`, which prints only the command's own output, so `--json` pipes cleanly) or
- * `pnpm -s aos …` from the repository root. Groups so far: `aos status` and `aos task`
- * (p1-3 slice 1, read-only, plus tlm-03's `provenance`) and `aos runtimes` (Agent Runtime
- * Registry PR 6). The act half of `p1-3-aos-cli` (new, start, approve, stop) is slice 2.
+ * `pnpm -s aos …` from the repository root. See the groups below. Additional mission actions (new, approve, stop) are
+ * tracked under the act half of `p1-3-aos-cli`.
  */
 import { connect } from "./client.js";
+import { runInbox, USAGE as INBOX_USAGE } from "./inbox.js";
+import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
+import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
+import { runSession, USAGE as SESSION_USAGE } from "./session.js";
+import { runShell, USAGE as SHELL_USAGE } from "./shell.js";
 import { runStatus, USAGE as STATUS_USAGE } from "./status.js";
 import { runTask, USAGE as TASK_USAGE } from "./task.js";
 
 export const USAGE = `usage: aos <group> [<command>] [options]
 
 Groups:
+  shell       interactive mission browser
+  inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
-  task        task reads: ls, show, events [--follow], verdict, provenance, estimate
+  task        task inspection and actions: ls, show, events, verdict, routing, provenance, estimate, route, start
+  session     Harness session reads: ls, show
+  ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
+  autopilot   state and attempt acceptance reads
+  schedule    recurring schedule reads: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
+
+${SHELL_USAGE}
+
+${INBOX_USAGE}
 
 ${STATUS_USAGE}
 
 ${TASK_USAGE}
 
+${SESSION_USAGE}
+
+${IDEAS_USAGE}
+
+${AUTOPILOT_USAGE}
+
+${SCHEDULE_USAGE}
+
 ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "inbox") {
+    return runInbox(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "shell") {
+    return runShell(rest, {
+      connect,
+      input: process.stdin,
+      output: process.stdout,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "autopilot" || group === "schedule") {
+    return runOperatorRead(group, rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "session") {
+    return runSession(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "ideas") {
+    return runIdeas(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
   if (group === "runtimes") {
     return runRuntimes(rest, {
       connect: (capability, options) => connect(capability, options),

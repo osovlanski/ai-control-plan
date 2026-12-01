@@ -1,6 +1,6 @@
 import type {
   AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft,
-  ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode,
+  MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode,
   VerificationCheckStatus,
 } from "@agent-plane/core";
 export interface Workspace {
@@ -285,6 +285,7 @@ export interface TaskEvent {
 }
 
 export interface TaskDetail {
+  sourceIdea?: MissionIdeaSource;
   schedulerEvents?: Array<{ id: number; at: string; type: string; payload: Record<string, unknown> }>;
   dispatches?: Dispatch[];
   wait?: TaskWait;
@@ -548,6 +549,11 @@ async function submitSessionInput(sessionId: string, body: { clientMessageId: st
 
 export const api = {
   workspace: () => req<Workspace>("/api/workspace"),
+  missionIdeas: () => req<MissionIdea[]>("/api/mission-ideas"),
+  missionIdeaTaskLinks: () => req<MissionIdeaTaskLink[]>("/api/mission-ideas/task-links"),
+  saveMissionIdea: (id: string, draft: SaveMissionIdea) => req<MissionIdea>(`/api/mission-ideas/${encodeURIComponent(id)}`, {
+    method: "PUT", body: JSON.stringify(draft),
+  }),
   /** The client generates `clientMessageId` BEFORE the first attempt and reuses it. */
   sendSessionInput: submitSessionInput,
   // Explicit commands over the MESSAGE id. The plane answers 409 with a reason
@@ -587,7 +593,7 @@ export const api = {
     req<TaskWait>(`/api/tasks/${id}/wait`, { method: "POST", body: JSON.stringify(wait) }),
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
-  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string } }) =>
+  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string }) =>
     req<{ taskId: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
   route: (id: string, assistantId?: string) =>
     req<RoutingExplanation>(`/api/tasks/${id}/route`, {

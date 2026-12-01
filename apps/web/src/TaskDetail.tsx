@@ -1,3 +1,4 @@
+import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
@@ -83,6 +84,8 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   // Bumped by every stream approval frame, so a durable read that started earlier cannot clear it.
   const streamApprovals = useRef(0);
   const resyncs = useRef(0);
+  const refreshGeneration = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [routing, setRouting] = useState<Awaited<ReturnType<typeof api.routing>>>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [handoffs, setHandoffs] = useState<
@@ -99,7 +102,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("activity");
   const restartOffered = useRestartOffered(readError ? null : taskId, state, sessions);
-  const restartControl = restartOffered && <Restart key={taskId} taskId={taskId} busy={busy} onRestart={() => {
+  const restartControl = restartOffered && <Restart key={restartOffered.key} taskId={taskId} busy={busy || answering !== null || refreshing || restartOffered.checking} onRestart={() => {
     setBusy(true);
     void api.restart(taskId).then(refresh).catch((e: Error) => setSessionActionError(e.message)).finally(() => setBusy(false));
   }} />;
@@ -136,9 +139,13 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   };
 
   const refresh = () => {
+    const generation = ++refreshGeneration.current;
+    // Block restart from the start of the refresh, before the new session list reaches the audit reader.
+    setRefreshing(true);
     reconcile();
     void Promise.allSettled([api.task(taskId), api.routing(taskId), api.handoffs(taskId),
       api.checkpoints(taskId), api.comparison(taskId), api.sessions(taskId)]).then(([task, routes, transfers, points, compared, runs]) => {
+      if (generation !== refreshGeneration.current) return;
       if (task.status === "fulfilled") { setDetail(task.value); setState(task.value.state); setReadError(null); }
       else setReadError(task.reason instanceof Error ? task.reason.message : String(task.reason));
       setRouting(routes.status === "fulfilled" ? routes.value : []);
@@ -146,6 +153,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
       setCheckpoints(points.status === "fulfilled" ? points.value : []);
       setComparison(compared.status === "fulfilled" ? compared.value : null);
       setSessions(runs.status === "fulfilled" ? runs.value : []);
+      setRefreshing(false);
       setUnavailable([routes.status === "rejected" ? "Routing" : "", transfers.status === "rejected" ? "Handoffs" : "",
         points.status === "rejected" ? "Checkpoints" : "", runs.status === "rejected" ? "Sessions" : ""].filter(Boolean));
     });
@@ -342,6 +350,10 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
         </span>
       </div>
       <p style={{ marginTop: 0, color: tokens.muted }}>{detail.goal}</p>
+      {detail.sourceIdea && <p>
+        <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
+        {" · Revision "}{detail.sourceIdea.revision}
+      </p>}
       {state === "WAITING_RESOURCE" && detail?.wait && (
         <WaitingSummary wait={detail.wait} enabled={detail.schedulerEnabled !== false} />
       )}

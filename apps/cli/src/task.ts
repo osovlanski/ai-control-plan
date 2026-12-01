@@ -1,7 +1,7 @@
 /**
- * `aos task`: task reads over the plane's own routes. `provenance` (tlm-03) is the CLI side of
+ * `aos task`: task reads, routing previews and starts over the plane's own routes. `provenance` (tlm-03) is the CLI side of
  * tlm-02a's `GET /api/tasks/:id/provenance` (API 2.12); `ls`, `show`, `events` and `verdict` are
- * p1-3 slice 1 (docs/cli/aos-parity.md). Every command is read-only.
+ * p1-3 slice 1 (docs/cli/aos-parity.md).
  *
  * The plane makes every cross-record join (run → routing decision, dispatch, checkpoint, handoff
  * record, Harness envelope) and names the source of each one. This file only prints what it is
@@ -11,36 +11,39 @@
  * plane serves them; the verdict label uses the web's own pure helper (`orbital.ts`), so the CLI
  * and the UI read one verification identically and neither recomputes it.
  */
-import { parseArgs } from "node:util";
+import { createHash } from "node:crypto";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationView } from "../../web/src/api.js";
+import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
-export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read";
+export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start";
 
 export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
   connect(capability: TaskCapability, options: { api?: string; credential?: string }): PlaneClient;
+  signal?: AbortSignal;
   out(text: string): void;
   err(text: string): void;
 }
 
 export const USAGE = `usage: aos task <command> [options]
 
-Read (every command is read-only):
+Read:
   ls [--attention] [--state <S>] [--stage <S>]
                                tasks, newest first, with the plane's state and stage; --attention
                                keeps stage needs-you (GET /api/tasks; tasks.read)
-  show <id>                    one task: goal, state, stage, wait, runs and their models, then the
-                               provenance block (GET /api/tasks/:id, GET /api/tasks/:id/provenance,
-                               GET /api/tasks for the stage; tasks.read, sessions.read). --json
-                               adds "stage" and "provenance" to the served detail.
+  show <id>                    one task: goal, state, stage, wait, optional source idea, runs and
+                               their models, then the provenance block (GET /api/tasks/:id,
+                               GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
+                               tasks.read, sessions.read). --json adds "stage" and "provenance"
+                               to the served detail, including sourceIdea when available.
   events <id> [--follow]       the task's activity, oldest first (GET /api/tasks/:id/events;
                                events.read). --follow then streams new activity and exits when the
                                task reaches stage done (GET /api/tasks/:id/events/stream;
@@ -52,6 +55,8 @@ Read (every command is read-only):
                                GET /api/sessions/:id for a Harness run or, for a legacy run, its
                                verification.result event from GET /api/tasks/:id/events;
                                tasks.read, sessions.read, events.read)
+  routing <id>                 recorded routing decisions and candidate eligibility
+                               (GET /api/tasks/:id/routing; routing.read)
   provenance <id>              where each run came from: routing decision, launch (operator,
                                scheduler dispatch, handoff, compare/race), the run it continues,
                                and every handoff, each join labelled with its source
@@ -66,6 +71,16 @@ Read (every command is read-only):
                                recorded (GET /api/tasks/:id/estimates/recorded, API 2.16;
                                routing.read)
 
+Write:
+  route <id> [--assistant <id>]
+                               preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
+                               Each successful preview records one routing decision. No run starts.
+  start <id> [--assistant <id>] [--digest <sha256:…>]
+                               start an existing CREATED task (POST /api/tasks/:id/start; tasks.start).
+                               The plane routes at start. --assistant requests an override and
+                               --digest confirms a reviewed composition. Retry with the same
+                               arguments, plane and credential to reuse the start key.
+
 Options:
   --json                       print the plane's response body as served (show and verdict: the
                                served reads, combined under named keys)
@@ -77,7 +92,7 @@ checkpoint), "inferred" (no key exists, so the plane followed the stated rule pr
 runs), or "unrecorded" (nothing names it; never back-filled).
 
 Exit codes: 0 ok, 1 failure (including an unknown task, or a stream that ended before the task
-was done), 2 usage. A read that succeeds exits 0 whatever the verdict says.`;
+was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.`;
 
 /**
  * The routes each command can reach, for `--help` and the parity test. `verdict` reaches the
@@ -85,6 +100,9 @@ was done), 2 usage. A read that succeeds exits 0 whatever the verdict says.`;
  */
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
+  routing: ["GET /api/tasks/:id/routing"],
+  route: ["POST /api/tasks/:id/route"],
+  start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
@@ -227,6 +245,9 @@ export function taskShowText(t: TaskDetail, stage: TaskSummary["stage"] | undefi
     `  state ${t.state}${t.activity_phase ? ` · phase ${t.activity_phase}` : ""} · stage ${stageText({ stage })} · profile ${t.profile}`,
     `  repo ${or2(t.repo_path)}${t.branch ? ` · branch ${t.branch}` : ""} · wait ${waitText(t.wait)}`,
   ];
+  if (t.sourceIdea) {
+    lines.push(`  Source idea: ${stripVTControlCharacters(t.sourceIdea.ideaId)} · Revision ${t.sourceIdea.revision}`);
+  }
   const constraints = t.envelope?.constraints ?? [];
   if (constraints.length) lines.push(`  constraints: ${constraints.join("; ")}`);
   lines.push("", t.runs.length ? `Runs (${t.runs.length}):` : "Runs: none");
@@ -273,6 +294,27 @@ export function verdictText(v: TaskVerdict): string {
   return [head, run, `Verification: ${v.verdict.label.toUpperCase()}${extra ? ` (${extra})` : ""}`, ...(checks.length ? [table(checks)] : ["  no checks"])].join("\n");
 }
 
+type RoutingDecision = { chosen: string | null; at: string; explanation: RoutingExplanation };
+
+function routingExplanationText(chosen: string | null | undefined, explanation: RoutingExplanation): string {
+  const recommendation = explanation.modelRecommendation;
+  return [
+    `${chosen ?? "no assistant chosen"} · ${explanation.ruleFired}`,
+    explanation.origin && `  Origin: ${explanation.origin}`,
+    explanation.userOverride && `  Override: ${explanation.userOverride}`,
+    explanation.tieBreaker && `  Tie-break: ${explanation.tieBreaker}`,
+    recommendation?.recommended && `  Recommended model: ${recommendation.recommended}`,
+    ...(explanation.candidates ?? []).map(candidate =>
+      `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`),
+  ].filter(Boolean).join("\n");
+}
+
+function routingHistoryText(history: RoutingDecision[]): string {
+  if (!history.length) return "No routing decisions recorded.";
+  return history.map(({ chosen, at, explanation }) =>
+    `${at} · ${routingExplanationText(chosen, explanation)}`).join("\n\n");
+}
+
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /** Runs `aos task <argv…>`. Returns the exit code: 0 ok, 1 failure, 2 usage. */
@@ -284,14 +326,19 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "events", "verdict", "provenance", "estimate"].includes(command);
+  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
-  if ((values.deadline || values["approval-required"] || values.assistant || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required, --assistant and --recorded go with: aos task estimate <id>");
+  if ((values.deadline || values["approval-required"] || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required and --recorded go with: aos task estimate <id>");
+  if (values.assistant !== undefined && !["estimate", "route", "start"].includes(command)) return usage("--assistant goes with task estimate, route or start");
+  if ((command === "route" || command === "start") && values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
+  if (values.digest !== undefined && (command !== "start" || !/^sha256:[0-9a-f]{64}$/.test(values.digest))) {
+    return usage("--digest goes with task start and needs sha256:<64 lowercase hex>");
+  }
   if (values.recorded && (values.deadline || values["approval-required"] || values.assistant)) return usage("--recorded shows what was stored; it takes no --deadline, --approval-required or --assistant");
   const print = (text: string) => deps.out(redactSecrets(text));
   const opts = { api: values.api, credential: values.credential };
@@ -358,6 +405,65 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json(e) : estimateText(e));
         return 0;
       }
+      case "routing": {
+        let history: RoutingDecision[];
+        try { history = await deps.connect("routing.read", opts).request<RoutingDecision[]>("GET", `/api/tasks/${id}/routing`); }
+        catch (e) { throw missing(e); }
+        if (!Array.isArray(history)) throw new PlaneError("The plane did not return a routing history");
+        print(values.json ? json(history) : stripVTControlCharacters(routingHistoryText(history)));
+        return 0;
+      }
+      case "route": {
+        let explanation: RoutingExplanation;
+        try {
+          explanation = await deps.connect("commands.write", opts).request<RoutingExplanation>("POST", `/api/tasks/${id}/route`, {
+            body: { assistantId: values.assistant },
+          });
+        } catch (e) { throw missing(e); }
+        if (typeof explanation?.ruleFired !== "string" || !Array.isArray(explanation.candidates)) {
+          throw new PlaneError("The plane did not return a routing explanation");
+        }
+        print(values.json ? json(explanation) : stripVTControlCharacters([
+          `Task ${arg} · ${routingExplanationText(explanation.chosen, explanation)}`,
+          "Routing decision recorded. No run started.",
+        ].join("\n")));
+        return 0;
+      }
+      case "start": {
+        const client = deps.connect("tasks.start", opts);
+        // An initial start is one logical operation per task. The plane scopes its key to the
+        // credential and fingerprints the body, so revised options cannot replay another start.
+        const idempotencyKey = `aos-start:${createHash("sha256").update(arg!).digest("hex")}`;
+        let result: { taskId?: unknown; runId?: unknown; assistantId?: unknown; replayed?: unknown } | null;
+        try {
+          result = await client.request("POST", `/api/tasks/${id}/start`, {
+            body: {
+              idempotencyKey,
+              assistantId: values.assistant,
+              ...(values.digest === undefined ? {} : { confirm: { compositionDigest: values.digest } }),
+            },
+          });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === undefined || (status >= 200 && status < 300) || status >= 500) {
+            throw ambiguousStart(detail);
+          }
+          if (e instanceof PlaneError && e.reason) {
+            const retry = e.reason === "idempotency_in_progress" ? " Retry with the same arguments, plane and credential." : "";
+            throw new PlaneError(`${e.reason} (${detail}).${retry}`, status);
+          }
+          throw missing(e);
+        }
+        if (!result || result.taskId !== arg || typeof result.runId !== "string" || !result.runId.trim() ||
+            typeof result.assistantId !== "string" || !result.assistantId.trim()) {
+          throw ambiguousStart("the plane did not return a run ID and assistant for this task");
+        }
+        print(values.json ? json(result) : stripVTControlCharacters(
+          `${result.replayed === true ? "Previously started" : "Started"} run ${result.runId} on ${result.assistantId}`,
+        ));
+        return 0;
+      }
       case "provenance": {
         let body: unknown;
         try { body = await deps.connect("sessions.read", opts).request<unknown>("GET", `/api/tasks/${id}/provenance`); } catch (e) { throw missing(e, " (or the plane predates API 2.12, which added this read)"); }
@@ -368,9 +474,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
     }
     return 2;
   } catch (e) {
-    deps.err(redactSecrets(`aos task ${command}: ${e instanceof Error ? e.message : String(e)}`));
+    deps.err(redactSecrets(stripVTControlCharacters(`aos task ${command}: ${e instanceof Error ? e.message : String(e)}`)));
     return 1;
   }
+}
+
+function ambiguousStart(detail: string): PlaneError {
+  return new PlaneError(`Start outcome is ambiguous: ${detail}. Check aos task show or retry with the same arguments, plane and credential.`);
 }
 
 type Opts = { api?: string; credential?: string };
@@ -406,6 +516,7 @@ async function follow(taskId: string, id: string, asJson: boolean, deps: TaskDep
   };
   let streamError: unknown;
   const stop = new AbortController();
+  const signal = deps.signal ? AbortSignal.any([stop.signal, deps.signal]) : stop.signal;
   let subscribed: () => void = () => undefined;
   // The plane writes a state frame as soon as it has subscribed this stream to the task's bus.
   const firstFrame = new Promise<void>((r) => { subscribed = r; });
@@ -413,24 +524,36 @@ async function follow(taskId: string, id: string, asJson: boolean, deps: TaskDep
     subscribed();
     if (!ready) { held.push(frame); return false; }
     return handle(frame);
-  }, stop.signal).catch((e: unknown) => { streamError = e; return "ended" as const; }).finally(() => subscribed());
-  await firstFrame;
-  if (streamError) throw missing(streamError);
-  let rows: TaskEvent[];
-  try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`); } catch (e) { throw missing(e); }
-  for (const r of rows) {
-    seen.add(`${r.run_id}:${r.seq}`);
-    if (asJson) print(JSON.stringify(r));
-    else print(eventLine({ ts: r.ts, runId: r.run_id, assistantId: r.assistant_id, type: r.type, summary: r.summary }));
+  }, signal).catch((e: unknown) => { streamError = e; return "ended" as const; }).finally(() => subscribed());
+  try {
+    await firstFrame;
+    if (signal.aborted) return 0;
+    if (streamError) throw missing(streamError);
+    let rows: TaskEvent[];
+    try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`, { signal }); }
+    catch (e) {
+      if (signal.aborted) return 0;
+      throw missing(e);
+    }
+    if (signal.aborted) return 0;
+    for (const r of rows) {
+      seen.add(`${r.run_id}:${r.seq}`);
+      if (asJson) print(JSON.stringify(r));
+      else print(eventLine({ ts: r.ts, runId: r.run_id, assistantId: r.assistant_id, type: r.type, summary: r.summary }));
+    }
+    ready = true;
+    // Held frames may already say the task is done.
+    for (const frame of held.splice(0)) if (handle(frame)) break;
+    if (done) stop.abort();
+    await streaming;
+    if (signal.aborted) return 0;
+    if (streamError && !done) throw missing(streamError);
+    if (!done) throw new PlaneError(`the plane ended the stream before task ${taskId} was done`);
+    return 0;
+  } finally {
+    stop.abort();
+    await streaming;
   }
-  ready = true;
-  // Held frames may already say the task is done; the stream then has nothing left to say.
-  for (const frame of held.splice(0)) if (handle(frame)) break;
-  if (done) stop.abort();
-  await streaming;
-  if (streamError && !done) throw missing(streamError);
-  if (!done) throw new PlaneError(`the plane ended the stream before task ${taskId} was done`);
-  return 0;
 }
 
 /** The list's stage (task-stage v1). Planes before API 2.17 serve none on the detail, so the CLI reads the list. */
@@ -483,6 +606,7 @@ function parse(argv: string[]) {
       deadline: { type: "string" },
       "approval-required": { type: "boolean" },
       assistant: { type: "string" },
+      digest: { type: "string" },
       recorded: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },

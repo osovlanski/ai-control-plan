@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import type { MissionIdeaSource } from "@agent-plane/core";
+import { useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation } from "./api.js";
 import { DecisionView } from "./Composition.js";
 import { Button, Field, inputStyle, QuotaBar, tokens } from "./ui.jsx";
@@ -24,13 +25,26 @@ export const composeFor = async (taskId: string, assistantId?: string): Promise<
   }
 };
 
-export function NewTask({ onStarted, onPreviewed }: { onStarted: (taskId: string) => void; onPreviewed: () => void }) {
+export interface NewTaskDraftHandle {
+  loadDraft(goal: string, constraints: string, sourceIdea: MissionIdeaSource): "opened" | "cancelled" | "busy";
+  focusGoal(): void;
+}
+
+export function NewTask({ onStarted, onPreviewed, draftHandle }: {
+  onStarted: (taskId: string) => void;
+  onPreviewed: () => void;
+  draftHandle?: Ref<NewTaskDraftHandle>;
+}) {
   const inputId = useId();
   const helpId = useId();
+  const goalInput = useRef<HTMLTextAreaElement>(null);
+  const contextDetails = useRef<HTMLDetailsElement>(null);
   const [goal, setGoal] = useState("");
   const [constraints, setConstraints] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [profile, setProfile] = useState("auto");
+  const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
+  const createKey = useRef<string | undefined>(undefined);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<RoutingExplanation | null>(null);
   const [composition, setComposition] = useState<Composition>({ state: "none" });
@@ -40,13 +54,32 @@ export function NewTask({ onStarted, onPreviewed }: { onStarted: (taskId: string
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const invalidatePreview = () => {
+    createKey.current = undefined;
     setTaskId(null);
     setExplanation(null);
     setComposition({ state: "none" });
     setTarget(undefined);
     setNotice(null);
   };
-  const reset = () => { setGoal(""); invalidatePreview(); };
+  const reset = () => { setGoal(""); setSourceIdea(undefined); invalidatePreview(); };
+
+  useImperativeHandle(draftHandle, () => ({
+    loadDraft(nextGoal, nextConstraints, nextSourceIdea) {
+      if (busy) return "busy";
+      const hasDraft = goal.trim() || constraints.trim() || repoPath.trim() || profile !== "auto" || taskId;
+      if (hasDraft && !window.confirm("Replace the current Shell draft with this idea?")) return "cancelled";
+      invalidatePreview();
+      setError(null);
+      setGoal(nextGoal);
+      setSourceIdea(nextSourceIdea);
+      setConstraints(nextConstraints);
+      setRepoPath("");
+      setProfile("auto");
+      if (contextDetails.current) contextDetails.current.open = Boolean(nextConstraints);
+      return "opened";
+    },
+    focusGoal() { goalInput.current?.focus(); },
+  }));
 
   const previewRoute = async () => {
     setError(null);
@@ -62,6 +95,7 @@ export function NewTask({ onStarted, onPreviewed }: { onStarted: (taskId: string
               .filter(Boolean),
             repoPath: repoPath.trim() || undefined,
             profile,
+            ...(sourceIdea ? { sourceIdea, idempotencyKey: createKey.current ??= crypto.randomUUID() } : {}),
           });
       setTaskId(created.taskId);
       setTarget(undefined);
@@ -143,7 +177,7 @@ export function NewTask({ onStarted, onPreviewed }: { onStarted: (taskId: string
     <div className="shell-intake">
       <form className="shell-composer" aria-label="Command" onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}>
         <label className="shell-goal-label" htmlFor={inputId}>What should Agentic OS do?</label>
-        <textarea id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
+        <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
           onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
           placeholder="What do you want Agentic OS to do?"
           onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); } }} />
@@ -153,7 +187,7 @@ export function NewTask({ onStarted, onPreviewed }: { onStarted: (taskId: string
             {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
           </button>
         </div>
-        <details className="shell-context">
+        <details ref={contextDetails} className="shell-context">
           <summary>Context & constraints</summary>
           <div className="shell-context-fields">
             <Field label="Repository path (must be in the workspace allowlist)">

@@ -83,6 +83,7 @@ import { CodexAdapter } from "@agent-plane/adapters";
 import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
+import { isMissionIdeaSource, registerMissionIdeas } from "./modules/mission-ideas.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
 import { MemoryProposals, parseMemoryFeedQuery, readMemoryProposalPage } from "./modules/memory-proposals.js";
@@ -220,6 +221,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const credentials = new CredentialStore(credentialPath(config.dir), now, config.dir);
   const authSessions: SessionMap = new Map();
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
+  const missionIdeas = registerMissionIdeas(app, db, now);
   for (const warning of config.warnings ?? []) app.log.warn(warning);
   const read = {
     tasks: { config: { auth: { require: "tasks.read" } } }, events: { config: { auth: { require: "events.read" } } },
@@ -772,10 +774,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   };
 
   app.post<{
-    Body: { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean };
+    Body: { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown };
   }>("/api/tasks", taskCreate, async (req, reply) => {
     const body = req.body ?? {};
-    const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose } = body;
+    const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea } = body;
     let { repoPath, runAs } = body;
     const narrow = isNarrow(req);
     if (narrow) {
@@ -783,6 +785,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       if (extra.length > 0) return refuse(reply, 403, "narrow_credential", `this credential may not send ${extra.join(", ")}`);
       if (idempotencyKey === undefined) return refuse(reply, 400, "invalid_input", "idempotencyKey is required for this credential");
       if (body.repo === undefined) return refuse(reply, 400, "invalid_input", "repo (an mcp.repos alias) is required for this credential");
+    }
+    if (sourceIdea !== undefined && !isMissionIdeaSource(sourceIdea)) {
+      return refuse(reply, 400, "invalid_input", "sourceIdea must contain an ideaId and positive integer revision");
     }
     if (typeof goal !== "string" || !goal.trim()) return reply.status(400).send({ error: "goal is required" });
     if (badKey(idempotencyKey)) return refuse(reply, 400, "invalid_input", "idempotencyKey must match ^[A-Za-z0-9._:-]{16,128}$");
@@ -802,7 +807,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     if (narrow && config.mcp.runAs) runAs = config.mcp.runAs;
     const extras = () => ({ ...(aliasFor(repoPath) ? { repo: aliasFor(repoPath) } : {}), ...(idempotencyKey !== undefined ? { replayed: false } : {}) });
     const kid = req.cred?.kid ?? "anonymous";
-    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true });
+    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea });
     const release = idempotencyKey !== undefined ? idempotency.claim(kid, "task.create", idempotencyKey) : () => {};
     if (!release) return refuse(reply, 409, "idempotency_in_progress", "a request with this idempotencyKey is still being handled", { retryable: true });
     try {
@@ -840,7 +845,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         }
         // The key record and the task row commit together: never a key without its task, or a task without its key.
         envelope = db.transaction(() => {
+          if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
           const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}) }));
+          if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
           return tasks.envelope(task.taskId);
@@ -897,6 +904,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       .all(req.params.id) as Array<Record<string, unknown> & { usage: string | null }>;
     return {
       ...row,
+      ...(isNarrow(req) ? {} : { sourceIdea: missionIdeas.sourceFor(row.id) }),
       envelope: JSON.parse(row.envelope) as unknown,
       runs: runs.map(({ model_requested, model_resolved, model_resolved_source, effort_reported, effort_reported_source, serving_provider, composition_revision_id, ...r }) => ({
         ...r,

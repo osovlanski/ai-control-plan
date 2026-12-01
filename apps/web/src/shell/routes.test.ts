@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPLICATIONS, NAVIGATION, navigationScreen, readRoute } from "./routes.js";
+import { APPLICATIONS, MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute } from "./routes.js";
 
 describe("application routes", () => {
   it("defaults to Overview and round-trips all eight applications", () => {
@@ -17,6 +17,12 @@ describe("application routes", () => {
     for (const hash of ["#/unknown", "#/missions/%", "#/missions/a%2Fb", "#/missions/.."]) {
       expect(readRoute(hash).screen).toBe("unavailable");
     }
+  });
+  it("puts Ideas under Missions without reserving an existing mission ID", () => {
+    const ideas = readRoute(`#/${MISSION_IDEAS_PATH}`);
+    expect(ideas.screen).toBe("ideas");
+    expect(navigationScreen(ideas)).toBe("shell");
+    expect(readRoute("#/missions/ideas")).toMatchObject({ screen: "mission", taskId: "ideas" });
   });
   it("groups every application exactly once and files missions under Missions", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system].map(n => n.screen);

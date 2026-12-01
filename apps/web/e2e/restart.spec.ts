@@ -24,8 +24,9 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
   h.db.prepare("UPDATE tasks SET state = 'WAITING_INPUT', pause_kind = 'harness_error' WHERE id = ?").run(taskId);
   await page.reload();
   await expect(detail.getByRole("button", { name: "Restart", exact: true })).toHaveCount(0);
-  h.db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) SELECT ?, COALESCE(MAX(seq), 0)+1, ?, 'recovery.decision', 'recovery: resume_offered', ? FROM events WHERE run_id = ?")
+  const offerRestart = () => h.db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) SELECT ?, COALESCE(MAX(seq), 0)+1, ?, 'recovery.decision', 'recovery: resume_offered', ? FROM events WHERE run_id = ?")
     .run(session.sessionId, h.clock.now().toISOString(), JSON.stringify({ action: "resume_offered" }), session.sessionId);
+  offerRestart();
   await page.reload();
   await expect(detail.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
   const conflict = await api.post(`/api/tasks/${taskId}/handoff`, { data: { to: A } });
@@ -56,6 +57,37 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
   await detail.getByRole("button", { name: "Confirm restart" }).click();
   await expect(detail.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   expect(calls).toBe(1);
+  // Hold the session list or audit in flight. Confirmation stays blocked during both reads.
+  // The same decision keeps it open; a new decision for the same session invalidates it.
+  const toolbar = detail.locator(".task-detail-toolbar");
+  const confirm = toolbar.getByRole("button", { name: "Confirm restart" });
+  await toolbar.getByRole("button", { name: "Restart", exact: true }).click();
+  const sessionsPath = `**/api/tasks/${taskId}/sessions`;
+  const auditPath = `**/api/sessions/${session.sessionId}`;
+  for (const heldPath of [sessionsPath, auditPath]) {
+    const replaceOffer = heldPath === auditPath;
+    let releaseAudit!: () => void;
+    const auditReleased = new Promise<void>(resolve => { releaseAudit = resolve; });
+    await page.route(heldPath, async route => {
+      await auditReleased;
+      await route.continue();
+    });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(confirm).toBeDisabled();
+      if (replaceOffer) offerRestart();
+    } finally {
+      releaseAudit();
+    }
+    if (replaceOffer) {
+      await expect(confirm).toHaveCount(0);
+      await expect(toolbar.getByRole("button", { name: "Restart", exact: true })).toBeEnabled();
+    } else {
+      await expect(confirm).toBeEnabled();
+    }
+    await page.unroute(heldPath);
+    expect(calls).toBe(1);
+  }
   await page.goto(`${h.origin}/#/overview`);
   await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Shell", exact: true }).click();
   const shell = page.getByRole("region", { name: "Shell view", exact: true });

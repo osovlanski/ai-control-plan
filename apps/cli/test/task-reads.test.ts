@@ -3,6 +3,7 @@
  * database, FakeAdapter). Each command reaches only its COMMAND_ROUTES; --json is the served body
  * (or the served reads under named keys); `--follow` streams a task from approval to done.
  */
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, verdictText, type TaskVerdict } from "../src/task.js";
@@ -37,6 +38,101 @@ function awaitEvent(id: string, type: string): Promise<void> {
   });
 }
 
+it("previews routing through the plane, records the decision, and leaves the task unstarted", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const detail = async () => (await plane!.built.app.inject({
+    method: "GET", url: `/api/tasks/${id}`, headers: auth(),
+  })).json();
+  const before = await detail();
+  const calls: string[] = [];
+  let served: unknown;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+    expect(JSON.parse(init?.body as string)).toEqual({ assistantId: "fake-b" });
+    const response = await fetch(input, init);
+    served = await response.clone().json();
+    return response;
+  };
+
+  const preview = await task(["route", id, "--assistant", "fake-b", "--json"], { fetchImpl });
+  expect(preview.code, preview.err).toBe(0);
+  expect(calls).toEqual([`POST /api/tasks/${id}/route`]);
+  expect(JSON.parse(preview.out)).toEqual(served);
+  expect(served).toMatchObject({ chosen: "fake-b", origin: "intake", ruleFired: "user-override" });
+  const history = await task(["routing", id, "--json"]);
+  expect(JSON.parse(history.out)).toEqual([{ chosen: "fake-b", at: expect.any(String), explanation: served }]);
+
+  const text = await task(["route", id, "--assistant", "unknown"]);
+  expect(text.code, text.err).toBe(0);
+  expect(text.out).toContain("no assistant chosen");
+  expect(text.out).toContain("override target failed hard filters");
+  expect(text.out).toContain("Routing decision recorded. No run started.");
+  expect(await detail()).toEqual(before);
+  expect(plane.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+  expect((await task(["route", "missing"])).err).toContain("no task missing");
+});
+
+it("starts through the plane and recovers a lost response with the same run", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const runs = () => plane!.db.prepare("SELECT id, assistant_id FROM runs WHERE task_id = ?").all(id);
+  const preview = await task(["route", id, "--assistant", "fake-b", "--json"]);
+  expect(preview.code, preview.err).toBe(0);
+  expect(JSON.parse(preview.out).chosen).toBe("fake-b");
+  expect(runs()).toEqual([]);
+
+  const { seen, fetchImpl } = recorder([id]);
+  const lost = await task(["start", id, "--json"], {
+    async fetchImpl(input, init) {
+      const response = await fetchImpl(input, init);
+      expect(response.status).toBe(200);
+      await response.text();
+      throw new Error("Simulated response loss");
+    },
+  });
+  expect(lost).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Start outcome is ambiguous") });
+  expect([...seen]).toEqual(COMMAND_ROUTES.start);
+  expect(runs()).toEqual([{ id: expect.any(String), assistant_id: "fake-a" }]);
+
+  const retry = await task(["start", id, "--json"]);
+  expect(retry.code, retry.err).toBe(0);
+  const response = JSON.parse(retry.out);
+  expect(response).toMatchObject({ taskId: id, runId: expect.any(String), assistantId: "fake-a", replayed: true });
+  expect(runs()).toEqual([{ id: response.runId, assistant_id: response.assistantId }]);
+  expect((await task(["start", id])).out).toBe(`Previously started run ${response.runId} on fake-a`);
+});
+
+it("respects start confirmation and reports state conflicts and incomplete receipts", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const digest = `sha256:${"a".repeat(64)}`;
+  const drift = await task(["start", id, "--digest", digest]);
+  expect(drift).toMatchObject({ code: 1, out: "", err: expect.stringContaining("route_changed") });
+  expect(plane.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(id)).toEqual([]);
+
+  const { seen, fetchImpl } = recorder([id]);
+  const incomplete = await task(["start", id, "--assistant", "fake-b", "--json"], {
+    async fetchImpl(input, init) {
+      const response = await fetchImpl(input, init);
+      expect(response.status).toBe(200);
+      await response.text();
+      return Response.json({ taskId: id, runId: null, assistantId: null, replayed: true });
+    },
+  });
+  expect(incomplete).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Start outcome is ambiguous") });
+  expect([...seen]).toEqual(COMMAND_ROUTES.start);
+  const retry = await task(["start", id, "--assistant", "fake-b"]);
+  expect(retry).toMatchObject({ code: 0, out: expect.stringMatching(/^Previously started run .+ on fake-b$/) });
+  const conflict = await task(["start", id]);
+  expect(conflict).toMatchObject({ code: 1, out: "", err: expect.stringContaining("idempotency_conflict") });
+
+  const alreadyStarted = plane.built.tasks.create({ goal: "Document a different module" }).taskId;
+  await start(alreadyStarted);
+  const invalidState = await task(["start", alreadyStarted]);
+  expect(invalidState).toMatchObject({ code: 1, out: "", err: expect.stringMatching(/invalid_state.*only CREATED tasks can start/) });
+});
+
 describe("aos task reads against a real plane", () => {
   it("ls lists tasks as served; --attention and --state filter the served list, never re-derive it", async () => {
     plane = await bootPlane();
@@ -64,8 +160,9 @@ describe("aos task reads against a real plane", () => {
     expect((JSON.parse(working.out) as Array<{ id: string }>).map((t) => t.id)).toEqual(served.filter((t) => t.stage?.value === "working").map((t) => t.id));
 
     // A needs-you row as the plane would serve it (a Harness session awaiting approval).
-    const row = { ...served[0]!, id: "AG-needs", stage: { value: "needs-you", rule: "awaiting-approval" } };
-    const canned: typeof fetch = async () => new Response(JSON.stringify([row, served[1]]), { status: 200 });
+    const quietRow = served.find((t) => t.id === quiet)!;
+    const row = { ...quietRow, id: "AG-needs", stage: { value: "needs-you", rule: "awaiting-approval" } };
+    const canned: typeof fetch = async () => new Response(JSON.stringify([row, quietRow]), { status: 200 });
     const picked = await task(["ls", "--attention"], { fetchImpl: canned });
     expect(picked.out).toContain("AG-needs");
     expect(picked.out.split("\n")).toHaveLength(2);
@@ -98,9 +195,42 @@ describe("aos task reads against a real plane", () => {
     expect(text.out).toContain("goal: Ship the feature [FAKE:LIMIT]");
     expect(text.out).toContain("stage done (terminal)");
     expect(text.out).toContain("Runs (2):");
+    expect(text.out).not.toContain("Source idea:");
     expect(text.out).toContain("Provenance:");
     expect(text.out).toContain(`  Task ${id} · mode single · owner operator`);
     expect(text.out).toContain("[via handoff_record]");
+  });
+
+  it("show reads the recorded idea revision from the task detail", async () => {
+    plane = await bootPlane();
+    const { app } = plane.built;
+    const ideaId = randomUUID();
+    const url = `/api/mission-ideas/${ideaId}`;
+    const draft = {
+      title: "Source draft", goal: "Document the parser", stage: "ready_to_plan",
+      success: "", question: "", referenceUrl: "",
+    };
+    const saved = await app.inject({ method: "PUT", url, headers: auth(), payload: { ...draft, expectedRevision: 0 } });
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    const sourceIdea = { ideaId, revision: 1 };
+    const created = await app.inject({
+      method: "POST", url: "/api/tasks", headers: auth(), payload: { goal: draft.goal, sourceIdea },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { taskId } = created.json();
+    const updated = await app.inject({ method: "PUT", url, headers: auth(), payload: { ...draft, title: "Updated draft", expectedRevision: 1 } });
+    expect(updated.json()).toMatchObject({ revision: 2 });
+
+    const { seen, fetchImpl } = recorder([taskId]);
+    const text = await task(["show", taskId], { fetchImpl });
+    expect(text.code, text.err).toBe(0);
+    expect(text.out).toContain(`Source idea: ${ideaId} · Revision 1`);
+    expect([...seen].sort()).toEqual([...COMMAND_ROUTES.show!].sort());
+
+    const machine = await task(["show", taskId, "--json"]);
+    expect(machine.code, machine.err).toBe(0);
+    expect(JSON.parse(machine.out)).toMatchObject({ sourceIdea });
   });
 
   it("events prints the served rows; --follow streams an approval to done and exits 0", async () => {

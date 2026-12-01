@@ -4,9 +4,11 @@ import { TaskDetail } from "./TaskDetail.jsx";
 import { OrbitalBoard } from "./OrbitalBoard.js";
 import { onAuthExpired } from "./auth.js";
 import { StandaloneShell } from "./shell/StandaloneShell.js";
+import type { NewTaskDraftHandle } from "./NewTask.js";
+import { MissionIdeas } from "./shell/MissionIdeas.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
-import { NAVIGATION, navigationScreen, readRoute, useShellRoute } from "./shell/routes.js";
+import { MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewView } from "./shell-view/viewMode.js";
 import { About } from "./shell/About.js";
@@ -60,6 +62,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const shellDraft = useRef<NewTaskDraftHandle>(null);
+  const focusShellDraft = useRef(false);
   const previousRoute = useRef(readRoute().key);
   const current = navigationScreen(route);
   const label = [...NAVIGATION.primary, ...NAVIGATION.system].find(n => n.screen === current)?.label ?? "Page unavailable";
@@ -87,6 +91,10 @@ export function App() {
       main.current?.focus();
       window.scrollTo(0, 0);
       previousRoute.current = route.key;
+    }
+    if (focusShellDraft.current && route.key === "shell") {
+      focusShellDraft.current = false;
+      shellDraft.current?.focusGoal();
     }
   }, [route.key, label]);
 
@@ -136,14 +144,27 @@ export function App() {
         </div>
         {route.screen === "overview" && view === "shell" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
           onOpen={taskId => { window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
-        <div hidden={route.screen !== "shell"}><StandaloneShell active={route.screen === "shell"}
+        {((route.screen === "shell" && !route.taskId) || route.screen === "ideas") &&
+          <nav className="mission-views" aria-label="Mission views">
+            <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Shell</a>
+            <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
+          </nav>}
+        {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onOpenInShell={(goal, constraints, sourceIdea) => {
+          const result = shellDraft.current?.loadDraft(goal, constraints, sourceIdea) ?? "busy";
+          if (result === "opened") {
+            focusShellDraft.current = true;
+            window.location.hash = "/shell";
+          }
+          return result;
+        }} />}
+        <div hidden={route.screen !== "shell"}><StandaloneShell draftHandle={shellDraft} active={route.screen === "shell"}
           taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
         {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId}
           onBack={() => { window.location.hash = "/overview"; }} />}
         {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
           <p>Configured environments and their observed capabilities. Missions route automatically.</p></div><Catalog /></>}
         {route.screen === "about" && <About />}
-        {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" &&
+        {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" &&
           <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
       </main>
     </div>

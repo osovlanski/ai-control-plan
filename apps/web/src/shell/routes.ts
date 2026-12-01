@@ -20,14 +20,21 @@ export const NAVIGATION = {
   primary: [app("overview"), MISSIONS, app("agents")],
   system: [app("memory"), app("routing"), app("traces"), app("tools"), app("settings"), app("about")],
 } as const;
+export const MISSION_IDEAS_PATH = "missions/board/ideas";
+
 export type NavScreen = Application | "shell";
-export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "mission"; taskId: string; key: string };
+export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "mission"; taskId: string; key: string };
 
 export function readRoute(hash = window.location.hash): Route {
   if (!hash.startsWith("#/")) return { screen: "overview", key: "overview" };
   const path = hash.slice(2).replace(/\/$/, "");
   if (APPLICATIONS.some(a => a.screen === path)) return { screen: path as Application, key: path };
   if (path === "shell") return { screen: "shell", key: path };
+  if (path === MISSION_IDEAS_PATH) return { screen: "ideas", key: path };
+  if (path.startsWith(`${MISSION_IDEAS_PATH}/`)) {
+    const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
+    if (/^[a-f0-9-]{36}$/.test(ideaId)) return { screen: "ideas", ideaId, key: path };
+  }
   const match = /^(missions|shell)\/([^/]+)$/.exec(path);
   if (match) {
     try {
@@ -41,7 +48,7 @@ export function readRoute(hash = window.location.hash): Route {
 
 /** The rail destination a route belongs to; a mission's detail and its shell conversation are Missions. */
 export function navigationScreen(route: Route): NavScreen | undefined {
-  if (route.screen === "shell" || route.screen === "mission") return "shell";
+  if (route.screen === "shell" || route.screen === "mission" || route.screen === "ideas") return "shell";
   return route.screen === "unavailable" ? undefined : route.screen;
 }
 
