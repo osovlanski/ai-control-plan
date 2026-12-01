@@ -153,6 +153,25 @@ export function accountLimit(cfg: ResolvedAccountsConfig, key: string): number |
 export function accountConfigHash(cfg: ResolvedAccountsConfig, identity: AccountIdentity): string | null {
   if (!identity.key) return null;
   const rest = identity.key.slice("account:".length);
-  const def = identity.source === "fallback" ? { fallback: cfg.defaultLimit } : cfg.groups[rest] ?? null;
-  return createHash("sha256").update(JSON.stringify({ key: identity.key, def })).digest("hex").slice(0, 16);
+  // The shape (provider and members) is hashed; the limit rides beside it, so a later reading can
+  // tell a raised limit (compatible) from a regrouped account (not). 2c, PR #300 review finding 3.
+  const g = cfg.groups[rest];
+  const shape = identity.source === "fallback" ? { fallback: true } : g ? { provider: g.provider, members: g.members } : null;
+  const digest = createHash("sha256").update(JSON.stringify({ key: identity.key, shape })).digest("hex").slice(0, 16);
+  return `${digest}:${identity.limit ?? ""}`;
+}
+
+/**
+ * Whether an attempt granted under `stored` may still enter under `current` (packet 2.4.1 step 2,
+ * 2c): the same account shape, and a limit no lower than the one it was granted under. A raised
+ * limit loosens what the attempt was promised; a lowered one or a regroup does not.
+ */
+export function accountHashCompatible(stored: string | null, current: string | null): boolean {
+  if (stored === current) return true;
+  if (!stored || !current) return false;
+  const [sd, sl] = stored.split(":");
+  const [cd, cl] = current.split(":");
+  if (sd !== cd) return false;
+  const was = Number(sl), now = Number(cl);
+  return sl !== "" && cl !== "" && Number.isFinite(was) && Number.isFinite(now) && now >= was;
 }

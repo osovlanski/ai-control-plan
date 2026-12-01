@@ -23,6 +23,7 @@
         "no_eligible_assistant",
         "account_requires_harness",
         "scheduler_disabled",
+        "launch_expired",
         "rate_limited",
         "plane_unavailable",
         "internal"

@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { isTerminal, redactText, redactValue, type TaskState } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { attemptUnit, exitEvidence, type UnitLane, type UnitOwner, type UnitState } from "./exit-evidence.js";
-import { DEFAULT_ACCOUNTS, accountConfigHash, accountKey, type ResolvedAccountsConfig } from "./accounts.js";
+import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, type ResolvedAccountsConfig } from "./accounts.js";
 
 export type AttemptState = "queued" | "held" | "starting" | "live" | "stopping" | "ambiguous" | "settled" | "dropped";
 export type AttemptKind = "dispatch" | "direct" | "candidate";
@@ -74,6 +74,7 @@ export interface AttemptRow {
   occupies_account: string | null;
   predecessor_id: string | null;
   deadline_at: string | null;
+  launch_plan_json: string | null;
   created_at: string;
   updated_at: string;
   final_at: string | null;
@@ -117,6 +118,13 @@ export interface EntryContext {
    */
   providerUnit?: string;
 }
+
+/**
+ * How long a granted direct start may take to reach the provider-entry commit or bind its session
+ * (worktree, repository identity, composition). Past it the attempt is no longer owned: the sweep
+ * drops it `never_entered` and the commit refuses `deadline_expired`.
+ */
+export const HELD_LAUNCH_MS = 600_000;
 
 let cachedBootId: string | undefined;
 /** `/proc/sys/kernel/random/boot_id`: changes exactly at boot (packet 2.6.1). */
@@ -483,6 +491,11 @@ export class AttemptStore {
     const moved = this.db.prepare("UPDATE execution_attempts SET state = 'held', dispatch_id = COALESCE(?, dispatch_id), updated_at = ? WHERE attempt_id = ? AND state = 'queued'")
       .run(dispatchId, at, attemptId).changes;
     if (!moved) throw new Error(`attempt ${attemptId} is not queued`);
+    // A direct start's own process owns it until its session binds: bound that ownership (2c, PR #300
+    // review finding 6), so a start that hangs before the provider cannot hold the claim for ever.
+    if (!dispatchId && this.get(attemptId)!.kind === "direct") {
+      this.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(this.now().getTime() + HELD_LAUNCH_MS).toISOString(), attemptId);
+    }
     const a = this.get(attemptId)!;
     for (const r of this.requirements(attemptId)) {
       this.db.prepare("INSERT INTO resource_claims (attempt_id, task_id, dispatch_id, generation, resource, units, account_source, claimed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -513,6 +526,12 @@ export class AttemptStore {
   queuedInOrder(): AttemptRow[] {
     return this.db.prepare(`SELECT * FROM execution_attempts WHERE state = 'queued' AND kind IN ('dispatch','direct')
       ORDER BY queue_key, task_id, candidate_slot`).all() as AttemptRow[];
+  }
+
+  /** Held direct attempts with no session whose launch deadline has passed: nothing owns them any more. */
+  expiredLaunches(taskId: string): string[] {
+    return (this.db.prepare(`SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND state = 'held' AND kind = 'direct'
+      AND dispatch_id IS NULL AND session_id IS NULL AND deadline_at IS NOT NULL AND deadline_at <= ?`).all(taskId, this.iso()) as { attempt_id: string }[]).map(r => r.attempt_id);
   }
 
   /** Binds the session or run row that carries this attempt. A legacy run row is the provider's handle: `starting` becomes `live`. */
@@ -871,7 +890,8 @@ export class AttemptStore {
       if (d.phase === "reserved" || d.phase === "start_attempted") return true;
       return d.session_id ? this.runOwns(d.session_id, mode) : false;
     }
-    if (a.state === "held") return mode === "runtime";
+    // A held direct start with no session is owned by the start in this process, until its launch deadline.
+    if (a.state === "held") return mode === "runtime" && !(a.deadline_at && a.deadline_at <= this.iso());
     // An entered direct or candidate start with no run row yet is owned only while this
     // incarnation still holds its provider stream (#272 review: an abandoned start whose drain
     // ended after the bounded wait must settle, not stay owned by a start that is long gone).
@@ -939,11 +959,17 @@ export class AttemptStore {
     }
     // Step 2: the account is resolved again; a regrouped or re-limited account is not the one the
     // attempt was granted under. With enforcement off the expected key is none.
+    // Two changes are compatible (2c, PR #300 review finding 3): enforcement turned off, which only
+    // loosens what the attempt was granted under, and a raised limit on the same account shape.
+    // Everything else (a regroup, a removed member, a lowered limit, a newly declared account) refuses.
     const accounts = accountsOf(this.db);
     const identity = accounts.enforce && a.assistant_id ? accountKey(accounts, a.assistant_id, a.run_as === "agent" ? "agent" : "plane") : { key: null, source: "none" as const, limit: null };
-    if ((identity.key ?? null) !== (a.account_key ?? null) || (identity.key && accountConfigHash(accounts, identity) !== a.account_config_hash)) {
-      return refuse("account_changed");
-    }
+    const accountChanged = !accounts.enforce ? false
+      : (identity.key ?? null) !== (a.account_key ?? null) || (!!identity.key && !accountHashCompatible(a.account_config_hash, accountConfigHash(accounts, identity)));
+    if (accountChanged) return refuse("account_changed");
+    // The launch deadline (packet 2.4.1 step 5): a held attempt past it is refused, not entered.
+    // A bound session is owned by its run (a long wait for the provider-start slot is not a hang).
+    if (a.deadline_at && !a.session_id && !ctx.sessionId && a.deadline_at <= nowIso) return refuse("deadline_expired");
     const held = new Map(this.claimsOf(a.attempt_id).map((c) => [c.resource, c.units]));
     for (const r of this.requirements(a.attempt_id)) {
       if ((held.get(r.resource) ?? 0) < r.units) return refuse(`claim_missing:${r.resource}`);

@@ -30,7 +30,7 @@ import { listDecisions, toolGatePromptRates } from "./modules/decision.js";
 import type { HarnessBridge } from "./modules/harness/control-plane-bridge.js";
 import { buildHarnessComposition } from "./modules/harness/composition.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./modules/harness/state-vocab.js";
-import { Orchestrator } from "./modules/orchestrator.js";
+import { DirectStartLostError, Orchestrator } from "./modules/orchestrator.js";
 import type { planProjectVerification } from "./modules/project-verification.js";
 import { Registry } from "./modules/registry.js";
 import { sessionInputResolver } from "./modules/runtime-catalog.js";
@@ -1190,11 +1190,16 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     try {
       const { runId } = await orchestrator.startTask(taskId, chosen, {
         routingDecisionRef: String(routingDecisionId),
+        ...(r.outcome === "held" ? { reservedAttemptId: r.attemptId } : {}),
         ...(composition ? { composition } : {}),
       });
       // `extra` is read after the start: a composed binding records its attempt while the run starts.
       return { status: 200, body: { runId, assistantId: chosen, ...extra() } };
     } catch (err) {
+      // The start hung past its launch deadline: the sweep dropped its reservation and holds the task. Leave it held.
+      if (err instanceof DirectStartLostError) {
+        return { status: 409, body: { error: message(err), reason: err.reason, taskId, state: tasks.get(taskId)?.state } };
+      }
       // Worktree/adapter startup failure: park the task as FAILED with the reason.
       const current = tasks.get(taskId);
       if (current && current.state !== "FAILED") {

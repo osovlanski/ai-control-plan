@@ -213,28 +213,75 @@ describe("an account attempt without a unit (packet 2.6.1)", () => {
   });
 });
 
-describe("the provider-entry commit re-resolves the account (packet 2.4.1 step 2, part 2b)", () => {
-  it("refuses an attempt whose account was regrouped or re-limited after its grant: no provider call, the claim released", async () => {
-    await boot({ harness: true });
+describe("the provider-entry commit re-resolves the account (packet 2.4.1 step 2, parts 2b and 2c)", () => {
+  /** Grants R, holds before provider entry, lets the caller change the configuration, then opens the gate. */
+  async function changedBetweenGrantAndEntry(opts: { limit?: number }, change: () => void) {
+    await boot({ harness: true, ...opts });
     const g = gate(); const s = scheduler(g.boundary);
-    const start = vi.spyOn(built.registry.adapter(A), "start");
-    const startB = vi.spyOn(built.registry.adapter(B), "start");
     const id = waiting(s);
     g.hold(id);
     await s.tick(); await drain();
     await until(() => attemptsOf(id)[0]?.state === "held", "R to grant");
     const granted = attemptsOf(id)[0]!;
-    // The operator re-limits the account between the grant and provider entry: its definition hash changes.
-    config.accounts!.groups.acct!.limit = 2;
+    change();
     g.open(id);
+    return { id, s, granted };
+  }
+
+  it("refuses a regrouped account, spends one wake on a re-route park, and routes again under the live configuration", async () => {
+    const startA = () => vi.spyOn(built.registry.adapter(A), "start");
+    let spy!: ReturnType<typeof startA>;
+    const { id, s, granted } = await changedBetweenGrantAndEntry({}, () => {
+      spy = startA();
+      config.accounts!.groups.acct!.members = [{ assistant: B, runAs: "plane" }]; // A leaves its group; enforcement stays on
+    });
     await until(() => attemptsOf(id)[0]?.state === "dropped", "the commit to refuse");
     expect(attemptsOf(id)[0]).toMatchObject({ attempt_id: granted.attempt_id, exit_proof: "never_entered" });
     expect(attemptsOf(id)[0]!.reason).toMatch(/account_changed/);
-    expect(start).not.toHaveBeenCalled(); expect(startB).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
     expect(live("account:acct")).toEqual([]);
-    // Part 2b: an entry refusal still fails the session, as every refusal does today. Parking the
-    // task by the refusal's reason (a re-route for account_changed) is part 2c (packet 8.4 note 6).
-    await until(() => built.tasks.get(id)?.state === "FAILED", "the session to fail");
+    // 2c: the task is parked by the refusal's reason, not failed. A time wait owes a re-route and spends one wake.
+    await until(() => built.tasks.get(id)?.state === "WAITING_RESOURCE", "the re-route park");
+    expect(s.condition(id)).toMatchObject({ state: "active", kind: "time", autoWakes: 1, reason: "entry_refused: account_changed" });
+    // The next wake routes and reserves again: A has no account now, so it runs unaccounted to completion.
+    instant += 1000; await s.tick(); await drain();
+    await until(() => built.tasks.get(id)?.state === "COMPLETED", "the re-routed start to run");
+    expect(attemptsOf(id).map((a) => a.state)).toEqual(["dropped", expect.stringMatching(/settled|dropped/)]);
+  });
+
+  it("lets a raised limit enter: the attempt keeps its grant and runs", async () => {
+    const { id, granted } = await changedBetweenGrantAndEntry({}, () => { config.accounts!.groups.acct!.limit = 2; });
+    await until(() => built.tasks.get(id)?.state === "COMPLETED" && live("account:acct").length === 0, "the run to finish");
+    expect(attemptsOf(id)[0]).toMatchObject({ attempt_id: granted.attempt_id, state: "settled", exit_proof: "unscoped_exit" });
+  });
+
+  it("refuses a lowered limit (the attempt was granted under more than the account now allows)", async () => {
+    const { id } = await changedBetweenGrantAndEntry({ limit: 2 }, () => { config.accounts!.groups.acct!.limit = 1; });
+    await until(() => attemptsOf(id)[0]?.state === "dropped", "the commit to refuse");
+    expect(attemptsOf(id)[0]!.reason).toMatch(/account_changed/);
+    await until(() => built.tasks.get(id)?.state === "WAITING_RESOURCE", "the re-route park");
+  });
+
+  it("lets a start enter when enforcement was turned off after its grant (a rollback loosens, never strands)", async () => {
+    const { id, granted } = await changedBetweenGrantAndEntry({}, () => { config.accounts!.enforce = false; });
+    await until(() => built.tasks.get(id)?.state === "COMPLETED", "the run to finish");
+    expect(attemptsOf(id)[0]).toMatchObject({ attempt_id: granted.attempt_id, account_key: "account:acct" });
+    expect(attemptsOf(id)[0]!.state).not.toBe("dropped");
+    await until(() => live("account:acct").length === 0, "the claim to be released by its proof");
+  });
+
+  it("holds for an operator, not another wake, when the wake budget is spent", async () => {
+    await boot({ harness: true });
+    const g = gate(); const s = scheduler(g.boundary);
+    const id = waiting(s);
+    db.prepare("UPDATE wait_conditions SET auto_wakes = ? WHERE task_id = ?").run((config.scheduler?.maxAutoWakes ?? 5) - 1, id);
+    g.hold(id);
+    await s.tick(); await drain();
+    await until(() => attemptsOf(id)[0]?.state === "held", "R to grant");
+    config.accounts!.groups.acct!.members = [{ assistant: B, runAs: "plane" }];
+    g.open(id);
+    await until(() => built.tasks.get(id)?.state === "WAITING_INPUT", "the hold");
+    expect(built.tasks.get(id)).toMatchObject({ pause_kind: "intervention_required" });
   });
 });
 

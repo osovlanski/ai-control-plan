@@ -62,6 +62,15 @@ describe("start_task with an account-limited assistant (API 2.24)", () => {
   });
 });
 
+describe("a start that lost its reservation (PR #307 review B1, API 2.28)", () => {
+  it("names launch_expired and carries the held state, not the plane's free text", async () => {
+    const r = await start(toolsFor({ status: 409, body: { reason: "launch_expired", error: "no longer owns /srv/path", taskId: "T1", state: "WAITING_INPUT" } }));
+    const e = errorOf(r as never);
+    expect(e).toMatchObject({ code: "launch_expired", retryable: false, currentState: "WAITING_INPUT" });
+    expect(JSON.stringify(e)).not.toContain("/srv/path");
+  });
+});
+
 describe("mcp-tools v1 fixtures for the queued start", () => {
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   const compile = (f: string) => ajv.compile(JSON.parse(readFileSync(join(CONTRACT_DIR, f), "utf8")) as Record<string, unknown>);

@@ -136,7 +136,12 @@
 // conflict/external) by (source, state, stored reason), each outcome citing taskId/attemptId/runNo,
 // with the largest group as `topReason`. Below 3 attempts it serves `sufficient: false` and no
 // groups. Window at most 366 days. Read-time only; no migration, no new capability.
-export const CONTROL_PLANE_API_VERSION = "2.27";
+// 2.28 (additive, qcq-04b part 2c-1): with account enforcement on, `POST /api/tasks/:id/start` can answer
+// 409 `launch_expired` `{ error, reason, taskId, state }` (a granted direct start did not reach the
+// provider before its launch deadline, so its reservation was dropped and the task stays held in
+// WAITING_INPUT `harness_error`; nothing ran). Enforcement is still refused at config load, so it is
+// not reachable yet.
+export const CONTROL_PLANE_API_VERSION = "2.28";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -233,6 +233,9 @@ export class SessionFencedError extends Error {
  * called. `not_owner`: this runner is not the attempt's owner (a stale lease or a duplicate caller);
  * nothing changed. `refused`: the owner was refused; the attempt is `dropped` `never_entered`.
  */
+/** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit. */
+export const PARKED_ENTRY_REFUSALS = ["account_changed"] as const;
+
 export class ProviderEntryRefused extends Error {
   constructor(readonly kind: "not_owner" | "refused", readonly reason: string) {
     super(`provider entry ${kind === "not_owner" ? "not owned" : "refused"}: ${reason}`);
@@ -513,7 +516,9 @@ class RunContext {
         this.releaseStartSlot();
         // A stale lease: recovery owns this session now and its `terminalize` drops the attempt.
         if (err.kind === "not_owner") throw new SessionFencedError(this.sessionId, err.reason);
-        if (["cancel_requested", "task_cancelled", "stop_requested"].includes(err.reason)) {
+        // A refusal the plane parks by its reason (2c): no provider ran, the session ends as the plane's own
+        // cancel, and the orchestrator reads the dropped attempt's reason to re-route or hold the task.
+        if (["cancel_requested", "task_cancelled", "stop_requested", ...PARKED_ENTRY_REFUSALS].includes(err.reason)) {
           return this.finalize("STARTING", "CANCELLED", { cancellation: { requestedBy: "plane", at: this.iso() }, checkpoint: await this.attemptCheckpoint("cancel") });
         }
         return this.finalizeFailure("FAILED", { kind: "internal", retryable: false, message: err.message }, "STARTING");
