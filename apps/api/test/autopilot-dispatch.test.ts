@@ -573,6 +573,40 @@ describe("retries", () => {
     expect(await done).toBe("COMPLETED");
   });
 
+  it("a wake that lands before the provider's reset waits again instead of dead-ending, however often (G15 attempt 15)", async () => {
+    // Live: the re-route ran 0.17 s before Claude's quota reset, saw 100%, and parked the task in
+    // WAITING_INPUT/no_candidate for good (nothing re-routes that). The wait must not spend the budget.
+    await boot([{ id: "item-a", notes: "Write item-a.txt. [FAKE:LIMIT]" }]);
+    open();
+    await dispatcher().tick();
+    const a = ap().currentAttempt()!;
+    await rig!.built.scheduler.tick();
+    const deadline = Date.now() + 10_000;
+    while (!rig!.db.prepare("SELECT 1 FROM cooldowns WHERE assistant_id = 'fake-claude'").get() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    while (["RUNNING", "LIMIT_PAUSED"].includes((rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId) as { state: string }).state) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    expect(rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId)).toMatchObject({ state: "WAITING_RESOURCE" });
+    let wake = Date.parse(rig!.built.scheduler.condition(a.taskId!)!.notBefore!);
+    for (let i = 0; i < 4; i++) {
+      // The provider is still limited when the wake lands: its reset moves an hour out.
+      instant = wake + 1000;
+      const later = new Date(instant + 3_600_000).toISOString();
+      rig!.db.prepare("UPDATE cooldowns SET until = ? WHERE assistant_id = 'fake-claude'").run(later);
+      await rig!.built.scheduler.tick();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(rig!.db.prepare("SELECT state, pause_kind FROM tasks WHERE id = ?").get(a.taskId)).toMatchObject({ state: "WAITING_RESOURCE" });
+      const cond = rig!.built.scheduler.condition(a.taskId!)!;
+      expect(Date.parse(cond.notBefore!)).toBe(Date.parse(later) + 5_000);
+      expect(cond.autoWakes).toBeLessThanOrEqual(1);
+      wake = Date.parse(cond.notBefore!);
+    }
+    // The reset passes: the same assistant resumes and completes.
+    rig!.db.prepare("DELETE FROM cooldowns WHERE assistant_id = 'fake-claude'").run();
+    instant = wake + 1000;
+    const done = reaches(rig!.built, a.taskId!, ["COMPLETED", "WAITING_INPUT", "FAILED", "CANCELLED"]);
+    await rig!.built.scheduler.tick();
+    expect(await done).toBe("COMPLETED");
+  });
+
   it("a task that fails before any session started ends its attempt instead of holding the slot (first live run)", async () => {
     // Live, the launch was refused ("requires an adapter that can launch as the agent user"): the
     // task went FAILED with no session, so nothing settled and the attempt stayed `admitted`.

@@ -17,6 +17,8 @@ import { DEFAULT_ACCOUNTS, accountConfigHash, accountKey, accountLimit, type Res
 type Reservation = { outcome: 'held' } | { outcome: 'waiting'; reason: string } | { outcome: 'refused' };
 
 const RECHECK_MS = 60_000;
+/** Past a provider's stated reset, so a wake never lands before the quota evidence has cleared. */
+const QUOTA_RESET_MARGIN_MS = 5_000;
 const RECOVERY_WINDOW_MS = 60_000;
 const DEFAULT_MAX_AUTO_WAKES = 3;
 /** `created_by` of the condition a stopped manual handoff parks its task on. */
@@ -1359,17 +1361,24 @@ export class Scheduler {
       this.d.db.prepare('UPDATE execution_requests SET superseded = 1 WHERE id = ?').run(dispatch.dispatch_id);
       this.phase(dispatch.dispatch_id, reason === 'start_ambiguous' ? 'aborted' : 'reparked', reason);
       const old = this.condition(dispatch.task_id)!;
-      const count = old.autoWakes + 1;
-      const plan = this.d.orchestrator.quotaPlan(dispatch.task_id, count);
+      const plan0 = this.d.orchestrator.quotaPlan(dispatch.task_id, old.autoWakes + 1);
+      // An unattended autopilot task whose every candidate is quota-blocked waits for the reset
+      // however many times the wake lands early (G15: a wake 0.17 s before the provider's reset
+      // saw 100% and dead-ended in WAITING_INPUT/no_candidate). That wait is evidence-bound, not
+      // a guess, so it does not spend the auto-wake budget; the next wake is the reset plus a margin.
+      const quotaWait = reason === 'no_candidate' && !!this.d.autopilot?.owns(dispatch.task_id) && plan0.quotaBlocked && !!plan0.notBefore;
+      const count = quotaWait ? old.autoWakes : old.autoWakes + 1;
+      const plan = plan0;
       const history = [...old.history, { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason }].slice(-10);
-      if (count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES) || plan.interventionRequired || (old.kind === 'quota' && !plan.notBefore && reason !== 'start_ambiguous')) {
+      if ((!quotaWait && count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) || plan.interventionRequired || (old.kind === 'quota' && !plan.notBefore && reason !== 'start_ambiguous')) {
         this.d.db.prepare("UPDATE wait_conditions SET state = 'expired', auto_wakes = ?, history = ? WHERE task_id = ? AND generation = ?").run(count, JSON.stringify(history), old.taskId, old.generation);
         this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', plan.interventionRequired ? 'intervention_required' : 'no_candidate');
       } else {
         // A consumed dependency condition had all its subjects terminal; what failed
         // is the dispatch, so the re-park is a bounded time retry, not a second
         // dependency wait (which would re-decide an already settled dependency set).
-        const retry = plan.notBefore ?? new Date(this.now().getTime() + RECHECK_MS).toISOString();
+        const retry = quotaWait ? new Date(Date.parse(plan.notBefore!) + QUOTA_RESET_MARGIN_MS).toISOString()
+          : plan.notBefore ?? new Date(this.now().getTime() + RECHECK_MS).toISOString();
         // A resource re-park stays a resource wait and must RE-acquire: the claim this
         // dispatch held is released below, so the successor re-enters the pool queue
         // rather than inheriting a slot its dispatch no longer owns.

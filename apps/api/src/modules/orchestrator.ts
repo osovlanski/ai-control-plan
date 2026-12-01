@@ -1455,7 +1455,7 @@ export class Orchestrator {
     // yield must not fail over (the source is excluded and nothing else can launch): it waits for
     // the source's own cooldown and relaunches from the checkpoint inside the window.
     if (trigger === "quota" && this.unattended(taskId)) {
-      const until = this.cooldowns.list().find((c) => c.assistantId === assistantId)?.until;
+      const until = this.cooldowns.list().find((c) => c.assistantId === assistantId)?.until ?? this.quotaPlan(taskId).notBefore;
       if (until && this.scheduler?.parkSameAssistant(taskId, checkpoint.id, until, `${reasonText}; resuming on ${assistantId} after its cooldown`)) {
         this.notice(taskId, "warn", `${reasonText}. Waiting for ${assistantId}'s cooldown (until ${until}), then resuming from the checkpoint.`);
         return;
