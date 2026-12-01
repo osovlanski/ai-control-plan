@@ -146,7 +146,14 @@ export class Tools {
       repo: alias, webLink: detail.webLink ?? this.link(detail.id), createdAt: detail.created_at, updatedAt: detail.updated_at,
       pendingApprovals: detail.pendingApprovals,
       latestRun: run ? { runId: run.id, assistantId: run.assistant_id, state: run.state, startedAt: run.started_at, endedAt: run.ended_at } : null,
-      verification: v ? { runState: v.runState, checks: { passed: v.checks.passed, failed: v.checks.failed, skipped: v.checks.skipped, blocked: v.checks.blocked } } : null,
+      verification: v ? {
+        runState: v.runState, checks: { passed: v.checks.passed, failed: v.checks.failed, skipped: v.checks.skipped, blocked: v.checks.blocked },
+        // API 2.22: passed through as the plane published it, never recomputed here.
+        ...(v.evidence ? { evidence: {
+          testedSha: v.evidence.testedSha, source: v.evidence.source, freshness: v.evidence.freshness,
+          staleReasons: [...v.evidence.staleReasons], verifier: v.evidence.verifier, basis: v.evidence.basis,
+        } } : {}),
+      } : null,
     };
   }
 
@@ -213,10 +220,14 @@ function summarize(tool: ToolName, out: Record<string, unknown>): string {
     case "get_task": {
       const s = out.stage as { value: string };
       const n = out.pendingApprovals as number;
-      const v = out.verification as { runState: string; checks: Record<string, number> } | null;
+      const v = out.verification as { runState: string; checks: Record<string, number>; evidence?: { testedSha: string | null; freshness: string; staleReasons: string[] } } | null;
       const approvals = n > 0 ? ` ${n} approval${n === 1 ? "" : "s"} waiting.` : "";
       const checks = v ? ` Verification ${v.runState}: ${v.checks.passed} passed, ${v.checks.failed} failed, ${v.checks.skipped} skipped, ${v.checks.blocked} blocked.` : "";
-      return `${String(out.taskId)} is ${String(out.state)} (${s.value}).${approvals}${checks} Open ${String(out.webLink)} to follow it or answer approvals.`;
+      const e = v?.evidence;
+      const tested = !e ? "" : e.testedSha
+        ? ` Tested ${e.testedSha.slice(0, 12)}, ${e.freshness}${e.staleReasons.length > 0 ? `: ${e.staleReasons.join(", ").replaceAll("_", " ")}` : ""}.`
+        : " Tested revision unrecorded.";
+      return `${String(out.taskId)} is ${String(out.state)} (${s.value}).${approvals}${checks}${tested} Open ${String(out.webLink)} to follow it or answer approvals.`;
     }
     case "create_task": {
       const p = out.proposal as { eligible: boolean; summary: string };

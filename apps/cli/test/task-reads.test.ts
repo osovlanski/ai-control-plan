@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
-import { COMMAND_ROUTES, verdictText, type TaskVerdict } from "../src/task.js";
+import { COMMAND_ROUTES, evidenceText, verdictText, type TaskVerdict } from "../src/task.js";
 import { aos, bearer, bootPlane, type Plane } from "./helpers.js";
 
 let plane: Plane | undefined;
@@ -330,6 +330,18 @@ describe("verdictText", () => {
     expect(text).toContain("Verification: BLOCKED (1 skipped)");
     expect(text).toMatch(/blocked\s+pnpm test\s+required\s+pnpm is not installed/);
     expect(text).toMatch(/skipped\s+lint\s+not required/);
+  });
+
+  it("prints the plane's tested revision and freshness under the verdict (API 2.22), and nothing when absent", () => {
+    const verification = { passed: true, checks: [{ name: "project test", required: true, passed: true, summary: "ok", status: "passed" as const }] };
+    const verdict = { label: "passed" as const, skipped: 0, blocked: 0 };
+    const stale = verdictText({ ...base, verification, verdict, evidence: {
+      testedSha: "0123456789abcdef0123456789abcdef01234567", source: "checkpoint", freshness: "stale",
+      staleReasons: ["head_moved", "superseded_by_acceptance"], verifier: "worktree-scripts", basis: "plane-records" } });
+    expect(stale).toContain("Evidence: tested 0123456789ab (stale: head moved, superseded by acceptance); checks from the worktree's own scripts; as of plane records, worktree not probed");
+    expect(evidenceText({ testedSha: null, source: "unrecorded", freshness: "unknown", staleReasons: [], verifier: "none", basis: "plane-records" }))
+      .toBe("Evidence: tested revision unrecorded (unknown); as of plane records, worktree not probed");
+    expect(verdictText({ ...base, verification, verdict })).not.toContain("Evidence:");
   });
 
   it("names a run with no verification and a run that has not ended", () => {

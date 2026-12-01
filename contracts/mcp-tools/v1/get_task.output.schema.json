@@ -157,7 +157,7 @@
         "runState",
         "checks"
       ],
-      "description": "The latest verification run of the latest Harness session, as the plane stores it; null when none exists.",
+      "description": "The latest verification run of the latest Harness session, as the plane stores it; null when none exists. From plane API 2.22 it may carry `evidence`.",
       "properties": {
         "runState": {
           "enum": [
@@ -194,6 +194,120 @@
               "minimum": 0
             }
           }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "testedSha",
+            "source",
+            "freshness",
+            "staleReasons",
+            "verifier",
+            "basis"
+          ],
+          "description": "Plane API 2.22 and later: the commit this verification tested (the session's pre-verification checkpoint) and whether later plane records left it stale. Read from plane records only; the worktree is not probed. Absent when the plane is older than 2.22.",
+          "properties": {
+            "testedSha": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "source": {
+              "enum": [
+                "checkpoint",
+                "unrecorded"
+              ]
+            },
+            "freshness": {
+              "enum": [
+                "current",
+                "stale",
+                "unknown"
+              ]
+            },
+            "staleReasons": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 2,
+              "items": {
+                "enum": [
+                  "head_moved",
+                  "superseded_by_acceptance"
+                ]
+              }
+            },
+            "verifier": {
+              "enum": [
+                "worktree-scripts",
+                "none"
+              ]
+            },
+            "basis": {
+              "const": "plane-records"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "testedSha": {
+                    "type": "null"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "source": {
+                    "const": "unrecorded"
+                  },
+                  "freshness": {
+                    "const": "unknown"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "source": {
+                    "const": "checkpoint"
+                  },
+                  "freshness": {
+                    "enum": [
+                      "current",
+                      "stale"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "freshness": {
+                    "const": "stale"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "staleReasons": {
+                    "type": "array",
+                    "minItems": 1
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "staleReasons": {
+                    "type": "array",
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     }

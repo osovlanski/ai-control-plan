@@ -284,8 +284,30 @@ export interface TaskEvent {
   assistant_id: string;
 }
 
+/** API 2.22 (ver-01): the revision a Harness verification tested and whether it still holds. */
+export interface VerificationEvidence {
+  testedSha: string | null;
+  source: "checkpoint" | "unrecorded";
+  freshness: "current" | "stale" | "unknown";
+  staleReasons: Array<"head_moved" | "superseded_by_acceptance">;
+  verifier: "worktree-scripts" | "none";
+  basis: "plane-records";
+}
+
+/** API 2.17: the latest verification of the task's latest Harness session; 2.22 adds `evidence`. */
+export interface TaskVerificationSummary {
+  sessionId: string;
+  verificationRunId: string;
+  runState: "ready" | "claimed" | "completed" | "interrupted";
+  passed: boolean | null;
+  checks: { passed: number; failed: number; skipped: number; blocked: number };
+  evidence?: VerificationEvidence;
+}
+
 export interface TaskDetail {
   sourceIdea?: MissionIdeaSource;
+  /** API 2.17; absent on an older plane, null when the task has no Harness verification. */
+  verification?: TaskVerificationSummary | null;
   schedulerEvents?: Array<{ id: number; at: string; type: string; payload: Record<string, unknown> }>;
   dispatches?: Dispatch[];
   wait?: TaskWait;

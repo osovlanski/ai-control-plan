@@ -18,6 +18,31 @@ export interface TaskVerificationSummary {
   passed: boolean | null;
   /** Per-check labels as the Web reads them (`status`, else `passed`); all zero until completed. */
   checks: VerificationCheckCounts;
+  /** API 2.22: which revision this verification tested, and whether the task has moved on since. */
+  evidence: VerificationEvidence;
+}
+
+export type StaleReason = "head_moved" | "superseded_by_acceptance";
+
+/**
+ * API 2.22 (ver-01): the revision a Harness verification tested and whether it still holds.
+ *
+ * The tested revision is the commit of the session's `pre_verification` checkpoint, which the
+ * verification coordinator writes (checkpoint.ts, commitCheckpoint) before it plans and runs the
+ * checks. Freshness is read from plane rows only (`basis: "plane-records"`); the worktree is not
+ * probed, so an edit that no checkpoint recorded is not seen. Without a tested revision the
+ * evidence is `unknown`, never `current`.
+ */
+export interface VerificationEvidence {
+  testedSha: string | null;
+  /** `checkpoint`: the session's pre-verification checkpoint commit. `unrecorded`: none was stored. */
+  source: "checkpoint" | "unrecorded";
+  freshness: "current" | "stale" | "unknown";
+  /** Why the evidence is stale; empty unless `freshness` is `stale`. */
+  staleReasons: StaleReason[];
+  /** `worktree-scripts`: project checks were read from the candidate worktree's own package.json. */
+  verifier: "worktree-scripts" | "none";
+  basis: "plane-records";
 }
 
 /**
@@ -41,7 +66,7 @@ export function pendingApprovalCount(db: Db, taskId: string): number {
 export function latestVerification(db: Db, taskId: string): TaskVerificationSummary | null {
   const row = db
     .prepare(
-      `SELECT vr.id, vr.session_id, vr.state, vr.evaluation
+      `SELECT vr.id, vr.session_id, vr.state, vr.evaluation, vr.claimed_at, p.plan
          FROM verification_runs vr
          JOIN verification_plan_revisions p ON p.id = vr.plan_revision_id
         WHERE vr.session_id = (
@@ -51,7 +76,10 @@ export function latestVerification(db: Db, taskId: string): TaskVerificationSumm
         ORDER BY p.revision DESC, vr.created_at DESC, vr.id DESC
         LIMIT 1`,
     )
-    .get(taskId) as { id: string; session_id: string; state: TaskVerificationSummary["runState"]; evaluation: string | null } | undefined;
+    .get(taskId) as {
+      id: string; session_id: string; state: TaskVerificationSummary["runState"]; evaluation: string | null;
+      claimed_at: string | null; plan: string;
+    } | undefined;
   if (!row) return null;
   const checks: VerificationCheckCounts = { passed: 0, failed: 0, skipped: 0, blocked: 0 };
   let passed: boolean | null = null;
@@ -62,7 +90,64 @@ export function latestVerification(db: Db, taskId: string): TaskVerificationSumm
       for (const c of evaluation.checks) checks[c.status ?? (c.passed ? "passed" : "failed")] += 1;
     }
   }
-  return { sessionId: row.session_id, verificationRunId: row.id, runState: row.state, passed, checks };
+  const evidence = verificationEvidence(db, taskId, row.session_id, row.claimed_at, row.plan);
+  return { sessionId: row.session_id, verificationRunId: row.id, runState: row.state, passed, checks, evidence };
+}
+
+/** The tested revision of one verification run and its freshness against later plane records. */
+export function verificationEvidence(
+  db: Db, taskId: string, sessionId: string, claimedAt: string | null, planJson: string,
+): VerificationEvidence {
+  const verifier = planUsesWorktreeScripts(planJson) ? "worktree-scripts" : "none";
+  // The newest pre-verification checkpoint of the session written no later than the run's claim.
+  const tested = db
+    .prepare(
+      `SELECT rowid AS seq, git_ref, at FROM checkpoints
+        WHERE session_id = ? AND reason = 'pre_verification' AND (? IS NULL OR at <= ?)
+        ORDER BY at DESC, rowid DESC LIMIT 1`,
+    )
+    .get(sessionId, claimedAt, claimedAt) as { seq: number; git_ref: string | null; at: string } | undefined;
+  const testedSha = tested?.git_ref ?? null;
+  if (!tested || testedSha === null) {
+    return { testedSha: null, source: "unrecorded", freshness: "unknown", staleReasons: [], verifier, basis: "plane-records" };
+  }
+  const staleReasons: StaleReason[] = [];
+  // A later checkpoint anywhere on the task that committed a different revision.
+  const moved = db
+    .prepare(
+      `SELECT 1 FROM checkpoints
+        WHERE task_id = ? AND git_ref IS NOT NULL AND git_ref <> ?
+          AND (at > ? OR (at = ? AND rowid > ?)) LIMIT 1`,
+    )
+    .get(taskId, testedSha, tested.at, tested.at, tested.seq);
+  if (moved) staleReasons.push("head_moved");
+  // Autopilot acceptance or publication of the task's attempts at another revision.
+  const superseded = db
+    .prepare(
+      `SELECT 1 FROM acceptance_runs ar JOIN autopilot_attempts a ON a.id = ar.attempt_id
+        WHERE a.task_id = ? AND ar.sha IS NOT NULL AND ar.sha <> ? AND ar.state IN ('passed','failed')
+       UNION ALL
+       SELECT 1 FROM autopilot_publications pub JOIN autopilot_attempts a ON a.id = pub.attempt_id
+        WHERE a.task_id = ? AND pub.verified_sha <> ?
+       LIMIT 1`,
+    )
+    .get(taskId, testedSha, taskId, testedSha);
+  if (superseded) staleReasons.push("superseded_by_acceptance");
+  return {
+    testedSha, source: "checkpoint", freshness: staleReasons.length > 0 ? "stale" : "current",
+    staleReasons, verifier, basis: "plane-records",
+  };
+}
+
+/** True when the run's plan holds a project check (`project:<script>` from the worktree package.json). */
+function planUsesWorktreeScripts(planJson: string): boolean {
+  try {
+    const plan = JSON.parse(planJson) as { checks?: unknown };
+    return Array.isArray(plan.checks) &&
+      plan.checks.some((c) => typeof (c as { checkId?: unknown })?.checkId === "string" && (c as { checkId: string }).checkId.startsWith("project:"));
+  } catch {
+    return false;
+  }
 }
 
 type StoredCheck = { status?: keyof VerificationCheckCounts; passed?: boolean };
