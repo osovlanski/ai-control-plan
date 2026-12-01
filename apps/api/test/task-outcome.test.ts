@@ -105,6 +105,8 @@ describe("task read, API 2.17", () => {
     expect(t.verification).toEqual({
       sessionId: session.id, verificationRunId: stored.id, runState: "completed", passed: evaluation.passed,
       checks: { passed: evaluation.checks.length, failed: 0, skipped: 0, blocked: 0 },
+      // No repository, so the pre-verification checkpoint committed nothing (API 2.22).
+      evidence: { testedSha: null, source: "unrecorded", freshness: "unknown", staleReasons: [], verifier: "none", basis: "plane-records" },
     });
   });
 
@@ -157,5 +159,105 @@ describe("task read, API 2.17", () => {
     for (const k of ["id", "goal", "state", "envelope", "runs", "active", "resourceWait", "resourceClaim", "dispatches", "schedulerEvents", "schedulerEnabled", "intent"]) {
       expect(t).toHaveProperty(k);
     }
+  });
+});
+
+/**
+ * API 2.22 (ver-01): the verification names the commit it tested (the session's pre-verification
+ * checkpoint) and turns stale when later plane records show another commit. Rows are seeded on a
+ * real completed fake run; the read must never call a pass on an unknown revision `current`.
+ */
+describe("verification evidence, API 2.22", () => {
+  const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
+
+  async function verified(): Promise<{ taskId: string; sessionId: string }> {
+    await boot({ harness: true });
+    const taskId = built!.tasks.create({ goal: "verify a revision" }).taskId;
+    const done = reaches(built!, taskId, ["COMPLETED", "FAILED"]);
+    await start(taskId);
+    await done;
+    await until(() => detail(taskId, main()), (x) => (x.verification as { runState?: string } | null)?.runState === "completed");
+    const sessionId = (db!.prepare("SELECT id FROM runs WHERE task_id = ? AND execution_request_id IS NOT NULL").get(taskId) as { id: string }).id;
+    return { taskId, sessionId };
+  }
+  /** The tested revision: the session's pre-verification checkpoint, as the coordinator wrote it. */
+  function testedAt(sessionId: string, sha: string | null): void {
+    const n = db!.prepare("UPDATE checkpoints SET git_ref = ? WHERE session_id = ? AND reason = 'pre_verification'").run(sha, sessionId).changes;
+    expect(n).toBe(1);
+  }
+  let seq = 0;
+  function laterCheckpoint(taskId: string, sessionId: string | null, sha: string | null, reason = "periodic"): void {
+    db!.prepare(`INSERT INTO checkpoints (id, task_id, run_id, session_id, envelope_snapshot, git_ref, diff_stat, reason, at)
+      VALUES (?, ?, ?, ?, '{}', ?, NULL, ?, ?)`).run(`cp_later_${++seq}`, taskId, sessionId, sessionId, sha, reason, "2999-01-01T00:00:00.000Z");
+  }
+  const evidence = async (taskId: string) =>
+    ((await detail(taskId, narrow())).verification as { evidence: Record<string, unknown> }).evidence;
+
+  it("a pass at checkpoint A names A and is current", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    expect(await evidence(taskId)).toEqual({
+      testedSha: A, source: "checkpoint", freshness: "current", staleReasons: [], verifier: "none", basis: "plane-records",
+    });
+  });
+
+  it("a later checkpoint at another commit makes it stale (head_moved)", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    laterCheckpoint(taskId, null, B, "manual");
+    expect(await evidence(taskId)).toMatchObject({ testedSha: A, freshness: "stale", staleReasons: ["head_moved"] });
+  });
+
+  it("a later checkpoint at the same commit, or one with no commit, keeps it current", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    laterCheckpoint(taskId, sessionId, A, "completion");
+    laterCheckpoint(taskId, null, null, "manual");
+    expect(await evidence(taskId)).toMatchObject({ testedSha: A, freshness: "current", staleReasons: [] });
+  });
+
+  it("a checkpoint written after the run was claimed is not the tested revision", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    // A second pre-verification checkpoint dated after the claim must not replace the tested commit.
+    laterCheckpoint(taskId, sessionId, B, "pre_verification");
+    expect(await evidence(taskId)).toMatchObject({ testedSha: A, freshness: "stale", staleReasons: ["head_moved"] });
+  });
+
+  it("no tested commit reads unrecorded and unknown, never current, even when later commits exist", async () => {
+    const { taskId } = await verified();
+    laterCheckpoint(taskId, null, B, "manual");
+    expect(await evidence(taskId)).toEqual({
+      testedSha: null, source: "unrecorded", freshness: "unknown", staleReasons: [], verifier: "none", basis: "plane-records",
+    });
+  });
+
+  it("an autopilot acceptance or publication at another commit supersedes it", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    const at = "2999-01-01T00:00:00.000Z";
+    db!.prepare(`INSERT INTO autopilot_attempts (id, item_id, attempt_no, reservation_id, reservation_sha, task_id, state, runtime_budget_ms, created_at, updated_at)
+      VALUES ('att_1', 'ver-01-fixture', 1, 'res_1', ?, ?, 'closed', 60000, ?, ?)`).run(A, taskId, at, at);
+    db!.prepare(`INSERT INTO acceptance_runs (id, attempt_id, run_no, sha, source_ref, state, started_at, ended_at)
+      VALUES ('acc_1', 'att_1', 1, ?, 'origin/main', 'passed', ?, ?)`).run(A, at, at);
+    // Acceptance at the tested commit does not supersede it.
+    expect(await evidence(taskId)).toMatchObject({ freshness: "current", staleReasons: [] });
+    db!.prepare(`INSERT INTO acceptance_runs (id, attempt_id, run_no, sha, source_ref, state, started_at, ended_at)
+      VALUES ('acc_2', 'att_1', 2, ?, 'origin/main', 'failed', ?, ?)`).run(C, at, at);
+    expect(await evidence(taskId)).toMatchObject({ freshness: "stale", staleReasons: ["superseded_by_acceptance"] });
+    laterCheckpoint(taskId, null, B);
+    expect(await evidence(taskId)).toMatchObject({ freshness: "stale", staleReasons: ["head_moved", "superseded_by_acceptance"] });
+  });
+
+  it("names worktree scripts as the verifier when the run's plan holds a project check", async () => {
+    const { taskId, sessionId } = await verified();
+    testedAt(sessionId, A);
+    // Plan revisions are immutable, so read the plan the read sees and check the classifier on it.
+    const plan = (db!.prepare(`SELECT p.plan FROM verification_runs vr JOIN verification_plan_revisions p ON p.id = vr.plan_revision_id
+      WHERE vr.session_id = ?`).get(sessionId) as { plan: string }).plan;
+    const { verificationEvidence } = await import("../src/modules/task-outcome.js");
+    const withProject = JSON.stringify({ ...JSON.parse(plan), checks: [{ checkId: "project:test" }] });
+    expect(verificationEvidence(db!, taskId, sessionId, null, withProject)).toMatchObject({ verifier: "worktree-scripts", testedSha: A });
+    expect(verificationEvidence(db!, taskId, sessionId, null, "not json")).toMatchObject({ verifier: "none" });
   });
 });

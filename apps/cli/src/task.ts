@@ -17,7 +17,7 @@ import { redactSecrets } from "@agent-plane/core";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationView } from "../../web/src/api.js";
+import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { PlaneError, type PlaneClient } from "./client.js";
@@ -250,6 +250,7 @@ export function taskShowText(t: TaskDetail, stage: TaskSummary["stage"] | undefi
   }
   const constraints = t.envelope?.constraints ?? [];
   if (constraints.length) lines.push(`  constraints: ${constraints.join("; ")}`);
+  if (t.verification?.evidence) lines.push(`  ${evidenceText(t.verification.evidence)}`);
   lines.push("", t.runs.length ? `Runs (${t.runs.length}):` : "Runs: none");
   for (const r of t.runs) {
     const m = r.modelIdentity;
@@ -277,6 +278,16 @@ export interface TaskVerdict {
   verification: VerificationView | null;
   /** The web's `verificationVerdict` of `verification`; null when there is none. */
   verdict: ReturnType<typeof verificationVerdict> | null;
+  /** API 2.22: the tested revision of this run's verification, when the task read serves it for this run. */
+  evidence?: VerificationEvidence;
+}
+
+/** One line for the tested revision and its freshness, exactly as the plane published them. */
+export function evidenceText(e: VerificationEvidence): string {
+  const freshness = e.freshness === "stale" ? `stale: ${e.staleReasons.join(", ").replaceAll("_", " ")}` : e.freshness;
+  const tested = e.testedSha ? `tested ${e.testedSha.slice(0, 12)} (${freshness})` : `tested revision unrecorded (${freshness})`;
+  const verifier = e.verifier === "worktree-scripts" ? "; checks from the worktree's own scripts" : "";
+  return `Evidence: ${tested}${verifier}; as of plane records, worktree not probed`;
 }
 
 /** Text for `aos task verdict`. */
@@ -291,7 +302,8 @@ export function verdictText(v: TaskVerdict): string {
     const view = verificationCheckView(c);
     return [`  ${view.label}`, c.name, view.required ? "required" : "not required", oneLine(view.detail, 100)];
   });
-  return [head, run, `Verification: ${v.verdict.label.toUpperCase()}${extra ? ` (${extra})` : ""}`, ...(checks.length ? [table(checks)] : ["  no checks"])].join("\n");
+  return [head, run, `Verification: ${v.verdict.label.toUpperCase()}${extra ? ` (${extra})` : ""}`,
+    ...(v.evidence ? [evidenceText(v.evidence)] : []), ...(checks.length ? [table(checks)] : ["  no checks"])].join("\n");
 }
 
 type RoutingDecision = { chosen: string | null; at: string; explanation: RoutingExplanation };
@@ -583,6 +595,8 @@ async function readVerdict(taskId: string, id: string, deps: TaskDeps, opts: Opt
     v.source = "session";
     v.outcome = session.result?.outcome ?? null;
     v.verification = session.result?.verification ?? null;
+    // The task read's evidence belongs to the task's latest Harness session; show it only for that run.
+    if (detail.verification?.evidence && detail.verification.sessionId === last.id) v.evidence = detail.verification.evidence;
   } else {
     v.source = "event";
     const rows = await deps.connect("events.read", opts).request<TaskEvent[]>("GET", `/api/tasks/${id}/events`);
