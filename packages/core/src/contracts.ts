@@ -112,7 +112,12 @@
 // (`tasks.read`) lists the SHAs the item's acceptance ran on with verified/failed/unverified
 // counts; `&sha=` (a prefix of 7+ hex) lists each criterion's status at that SHA from the latest
 // run there, with every run at that SHA as history. 404 no run at the SHA, 409 ambiguous prefix.
-// 2.25 (additive, G3/G6 provenance evidence edges; 2.24 is the opt-in effort change in its own PR):
+// 2.24 (additive, P1-5 follow-up, apply planned effort): `modelIdentity.
+// reportedEffortSource` gains `applied`: with `models.selection.applyEffort: true` (default off) the
+// Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
+// and records it as the run's effort with source `applied`. A provider's own `run.started` report
+// replaces an applied value. Codex is never handed one. No migration, no new capability.
+// 2.25 (additive, G3/G6 provenance evidence edges):
 // `GET /api/tasks/:id/provenance` runs gain `verification` { verificationRunId, state, passed,
 // testedSha, freshness, staleReasons }, `executionAttempt` { attemptId, kind, state, exitProof } and
 // `usage` { inputTokens, outputTokens, cacheReadTokens, cacheReadShare }; the task gains `autopilot`

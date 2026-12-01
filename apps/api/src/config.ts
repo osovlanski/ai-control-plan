@@ -179,6 +179,13 @@ export interface WorkspaceConfig {
        * It never touches the activation gate or any hard filter.
        */
       baseConfigAttestedAt?: string;
+      /**
+       * P1-5 follow-up: hand the routing decision's planned effort (`effortPlan`, `effort-choice-v1`)
+       * to an assistant whose harness is Claude Code, as `--effort <level>`, and record it as the
+       * run's applied effort. Default FALSE: anything but an explicit `true` leaves every launch
+       * exactly as before. Independent of `enabled` (model selection); Codex is never handed one.
+       */
+      applyEffort?: boolean;
     };
   };
   /**
@@ -557,7 +564,7 @@ export interface ResolvedExecutionConfig {
 
 /** The resolved model block — always present, always fail-closed by default. */
 export interface ResolvedModelsConfig {
-  selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string };
+  selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
 
 /** The resolved decisions block — always present, always fail-closed to "rules". */
@@ -984,6 +991,7 @@ function resolveModels(file: WorkspaceConfig["models"], configPath: string): Res
       ...(selection?.shadowReviewedAt !== undefined ? { shadowReviewedAt: selection.shadowReviewedAt } : {}),
       ...(selection?.egressVerifiedAt !== undefined ? { egressVerifiedAt: selection.egressVerifiedAt } : {}),
       ...(selection?.baseConfigAttestedAt !== undefined ? { baseConfigAttestedAt: selection.baseConfigAttestedAt } : {}),
+      ...(selection?.applyEffort === true ? { applyEffort: true as const } : {}),
     },
   };
 }

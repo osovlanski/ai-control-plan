@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EFFORT_LADDERS, EFFORT_UNKNOWN, chooseEffort, effortLevelFor, normalizeReportedEffort } from "../src/index.js";
+import { EFFORT_LADDERS, EFFORT_UNKNOWN, chooseEffort, effortLevelFor, isClaudeEffort, normalizeReportedEffort, plannedClaudeEffort } from "../src/index.js";
 
 // P1-5: effort is identity per harness ladder, never a scale shared across vendors.
 describe("effort (P1-5)", () => {
@@ -36,5 +36,26 @@ describe("effort (P1-5)", () => {
     const none = chooseEffort({ assistantId: "cursor", level: "high" });
     expect(none.basis).toBe("no-ladder");
     expect(none.effort).toBeUndefined();
+  });
+});
+
+describe("plannedClaudeEffort (P1-5 follow-up)", () => {
+  const plan = {
+    choices: [
+      chooseEffort({ assistantId: "claude", ladder: "claude-code", level: "medium" }),
+      chooseEffort({ assistantId: "codex", ladder: "codex", level: "high" }),
+      chooseEffort({ assistantId: "or", ladder: "codex", level: "low", pinned: "high" }),
+      chooseEffort({ assistantId: "cursor", level: "high" }),
+      { assistantId: "bad", ladder: "claude-code" as const, effort: "turbo", basis: "profile-rule" as const, reason: "x" },
+    ],
+  };
+  it("hands only a profile-rule level on the Claude Code ladder", () => {
+    expect(plannedClaudeEffort(plan, "claude")).toBe("medium");
+    for (const id of ["codex", "or", "cursor", "bad", "missing"]) expect(plannedClaudeEffort(plan, id)).toBeUndefined();
+    expect(plannedClaudeEffort(undefined, "claude")).toBeUndefined();
+  });
+  it("isClaudeEffort is exactly the Claude Code ladder", () => {
+    for (const v of EFFORT_LADDERS["claude-code"]) expect(isClaudeEffort(v)).toBe(true);
+    for (const v of ["minimal", "HIGH", "", undefined, 3, "ultra"]) expect(isClaudeEffort(v)).toBe(false);
   });
 });
