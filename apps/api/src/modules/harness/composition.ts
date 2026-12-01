@@ -47,6 +47,7 @@ import {
 } from "@agent-plane/core";
 import { DecisionService, decisionProviders, insertDecisionRecord } from "../decision.js";
 import { mcpLaunchAt } from "../registry-federation.js";
+import { plannedEffortForRequest } from "../model-selection.js";
 
 /** Legacy `applyEvent` snapshots quota on exactly these event types. */
 const QUOTA_EVENT_TYPES = new Set(["usage.updated", "limit.approaching", "limit.hit"]);
@@ -339,6 +340,8 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     log: deps.onInfo,
     ...(config.execution.agentUser ? { agentUser: { profilesRoot: config.execution.agentUser.profilesRoot } } : {}),
     taskRunAs: (taskId) => (tasks.get(taskId)?.run_as === "agent" ? "agent" : undefined),
+    // P1-5 follow-up: opt-in only. Without `models.selection.applyEffort` no effort reaches an adapter.
+    ...(config.models.selection.applyEffort ? { plannedEffort: (request) => plannedEffortForRequest(db, request) } : {}),
     ...(deps.beforeProviderStart ? { beforeProviderStart: deps.beforeProviderStart } : {}),
     ...(deps.onApprovalRefused ? { onApprovalRefused: deps.onApprovalRefused } : {}),
     provisioning: {

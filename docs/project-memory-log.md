@@ -1121,3 +1121,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - A new Harness session hides the earlier verification entirely (the read follows the latest session), so there is no `later_session` reason.
 - `verifier: "worktree-scripts"` marks a plan with a `project:` check (scripts read from the candidate's own package.json); Autopilot acceptance remains the trusted-ref verifier.
 - MCP `get_task` output schema (mcp-tools v1) gains the optional closed `evidence` object; `aos task show` and `aos task verdict` print one `Evidence:` line.
+
+## 2026-12-01 Apply planned effort to Claude (P1-5 follow-up) — SHIPPED (API 2.24, no migration)
+
+- Opt-in `models.selection.applyEffort: true` (default off; anything but an explicit `true` is off). With it, the Harness reads the request's own routing decision (`modelRecommendation.effortPlan`, `plannedEffortForRequest`) and, for a `profile-rule` choice on the `claude-code` ladder, sets `RunSpec.effort` at provider entry (`effectiveRunSpec`; never in the persisted request or fingerprint). `ClaudeAdapter` passes it as the Agent SDK `effort` option (argv `--effort <level>`) and refuses a value off the ladder before any process exists.
+- After the adapter accepts the launch, `runs.effort_reported` gets the value with source `applied` (empty column only). A provider `run.started` report replaces an `applied` value, never another report. API 2.24 adds `applied` to `modelIdentity.reportedEffortSource`; it assumes ver-02 (2.23) lands first.
+- Not wired: Codex (`-c model_reasoning_effort`, accepted values unconfirmed), OpenRouter (already pinned by its own `reasoningEffort`), the legacy orchestrator path. `AgentAdapter` / `HarnessBridge` unchanged (qcq-04a allowlist); the runner gets an optional `plannedEffort` dep.

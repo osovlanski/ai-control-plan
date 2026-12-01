@@ -17,6 +17,7 @@ import type {
   NormalizedEvent,
   RunHandle,
   RunId,
+  RunSpec,
   TaskId,
   ToolGateVerdict,
 } from "@agent-plane/core";
@@ -1535,6 +1536,78 @@ describe("the provider-reported effort on the run row (P1-5)", () => {
     );
     expect(withMarker.terminalState).toBe("COMPLETED");
     expect(effortOf()).toEqual({ v: "xhigh", s: "run.started" });
+  });
+});
+
+describe("the planned effort applied at launch (P1-5 follow-up, models.selection.applyEffort)", () => {
+  const effortOf = () =>
+    db.prepare("SELECT effort_reported AS v, effort_reported_source AS s FROM runs WHERE id = ?").get(sessionOf()) as {
+      v: string | null;
+      s: string | null;
+    };
+
+  function capturing(payload?: Record<string, unknown>): { adapter: AgentAdapter; specs: RunSpec[] } {
+    const specs: RunSpec[] = [];
+    const adapter: AgentAdapter = {
+      id: "a1" as AssistantId,
+      describe: async () => MANIFEST,
+      start: async (spec) => { specs.push({ ...spec }); return { runId: "h6", assistantId: "a1" as AssistantId }; },
+      resume: async (_ref, spec) => { specs.push({ ...spec }); return { runId: "h6", assistantId: "a1" as AssistantId }; },
+      events: async function* () {
+        yield { runId: "h6" as RunId, ts: new Date().toISOString(), type: "run.started", summary: "started", payload };
+        yield { runId: "h6" as RunId, ts: new Date().toISOString(), type: "run.ended", summary: "done", payload: { ok: true } };
+      },
+      cancel: async () => {},
+    };
+    return { adapter, specs };
+  }
+
+  it("flag off (no plannedEffort dep): the spec carries no effort and the column stays NULL", async () => {
+    const { adapter, specs } = capturing();
+    await new SessionRunner(deps(adapter)).run(request());
+    expect(specs[0]).not.toHaveProperty("effort");
+    expect(effortOf()).toEqual({ v: null, s: null });
+  });
+
+  it("flag on: the adapter receives the planned effort and the run records it as applied", async () => {
+    const { adapter, specs } = capturing();
+    const seen: string[] = [];
+    await new SessionRunner(deps(adapter, { plannedEffort: (r) => { seen.push(r.routingDecisionRef); return "high"; } })).run(request());
+    expect(seen).toEqual(["rd_1"]);
+    expect(specs[0]!.effort).toBe("high");
+    expect(effortOf()).toEqual({ v: "high", s: "applied" });
+  });
+
+  it("the effort is applied at entry only: the persisted request's runSpec never carries it", async () => {
+    const { adapter } = capturing();
+    await new SessionRunner(deps(adapter, { plannedEffort: () => "low" })).run(request());
+    const row = db.prepare("SELECT request_json, canonical_projection FROM execution_requests WHERE id = ?").get("erq_1") as
+      { request_json: string | null; canonical_projection: string };
+    expect(row.canonical_projection).not.toContain('"effort"');
+    expect(row.request_json ?? "").not.toContain('"effort"');
+  });
+
+  it("a provider report replaces the applied value (the CLI may downgrade)", async () => {
+    const { adapter } = capturing({ effort: "medium" });
+    await new SessionRunner(deps(adapter, { plannedEffort: () => "max" })).run(request());
+    expect(effortOf()).toEqual({ v: "medium", s: "run.started" });
+  });
+
+  it("a plan that names nothing hands no effort", async () => {
+    const { adapter, specs } = capturing();
+    await new SessionRunner(deps(adapter, { plannedEffort: () => undefined })).run(request());
+    expect(specs[0]).not.toHaveProperty("effort");
+    expect(effortOf()).toEqual({ v: null, s: null });
+  });
+
+  it("an adapter that refuses the effort records nothing as applied", async () => {
+    const adapter: AgentAdapter = {
+      ...capturing().adapter,
+      start: async () => { throw new Error("effort \"turbo\" is not a Claude Code effort"); },
+    };
+    const result = await new SessionRunner(deps(adapter, { plannedEffort: () => "turbo" })).run(request());
+    expect(result.terminalState).not.toBe("COMPLETED");
+    expect(effortOf()).toEqual({ v: null, s: null });
   });
 });
 

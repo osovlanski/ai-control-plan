@@ -107,7 +107,12 @@
 // session's pre-verification checkpoint and whether later plane records (a checkpoint at another
 // commit, an autopilot acceptance or publication at another commit) left it stale. Read-time only;
 // no migration, no new capability. The MCP `get_task` output carries the same object.
-export const CONTROL_PLANE_API_VERSION = "2.22";
+// 2.24 (additive, P1-5 follow-up, apply planned effort; 2.23 is ver-02): `modelIdentity.
+// reportedEffortSource` gains `applied`: with `models.selection.applyEffort: true` (default off) the
+// Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
+// and records it as the run's effort with source `applied`. A provider's own `run.started` report
+// replaces an applied value. Codex is never handed one. No migration, no new capability.
+export const CONTROL_PLANE_API_VERSION = "2.24";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
