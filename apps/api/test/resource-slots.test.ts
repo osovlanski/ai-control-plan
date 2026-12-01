@@ -257,7 +257,7 @@ describe('K4b resource slots', () => {
   });
 
   /* Failed start / recovery — a re-park gives the slot back and re-acquires. */
-  it('releases on a start-ambiguous repark and re-parks as a resource wait', async () => {
+  it('releases at boot a start that never entered a provider and re-parks it as a resource wait, no wake spent', async () => {
     await boot(); config.execution.harnessModes.single = true;
     const s = scheduler(async phase => { if (phase === 'start_attempted') throw new Error('crash'); });
     const id = rtask(s);
@@ -265,10 +265,9 @@ describe('K4b resource slots', () => {
     expect(claims().map(c => c.task_id)).toEqual([id]);
     await built.orchestrator.reconcileOnBoot();
     const recovered = scheduler(); await recovered.reconcileOnBoot();
-    // Inside the recovery window the ambiguity is held, claim included.
-    expect(claims()).toHaveLength(1);
-    instant += 60_001; await recovered.reconcileOnBoot(); await drain();
-    expect(recovered.condition(id)).toMatchObject({ generation: 2, kind: 'resource', resource: 'gpu', units: 1, autoWakes: 1, reason: 'start_ambiguous' });
+    await drain();
+    expect(recovered.condition(id)).toMatchObject({ generation: 2, kind: 'resource', resource: 'gpu', units: 1, autoWakes: 0 });
+    expect(recovered.condition(id)!.reason).toMatch(/^start_not_entered/);
     expect(claimRows(id)[0]).toMatchObject({ released_at: expect.any(String) });
   });
 

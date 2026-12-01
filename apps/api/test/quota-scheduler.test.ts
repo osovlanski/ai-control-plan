@@ -220,14 +220,17 @@ it.each(['materialized','start_attempted'] as const)('checkpoint successor crash
     expect(db.prepare('SELECT state FROM handoff_envelopes WHERE id = ?').get(request.origin_envelope_id)).toEqual({ state: 'consumed' });
     expect(db.prepare('SELECT * FROM execution_requests WHERE origin_envelope_id = ?').all(request.origin_envelope_id)).toHaveLength(1);
   } else {
+    // Packet 2.8.2: a held attempt at start_attempted never ran the commit, so no provider was called.
+    // The dispatch re-parks at once (no recovery window, no wake spent), its claim on the envelope is
+    // released and its request superseded; the same boot's tick starts the successor, once.
     const recovery = new Scheduler({ db, config, tasks: built.tasks, orchestrator: built.orchestrator, bus: built.bus,
       now: () => new Date(Date.now()+61_000) });
-    await recovery.reconcileOnBoot();
-    expect(start).not.toHaveBeenCalled();
-    expect(db.prepare('SELECT state FROM handoff_envelopes WHERE id = ?').get(request.origin_envelope_id)).toEqual({ state: 'released' });
+    await recovery.reconcileOnBoot(); await state(id, 'COMPLETED');
+    expect(recovery.dispatch(dispatch.dispatch_id)).toMatchObject({ phase: 'reparked', reason: 'start_not_entered' });
     expect(db.prepare('SELECT superseded FROM execution_requests WHERE id = ?').get(dispatch.dispatch_id)).toEqual({ superseded: 1 });
-    expect(recovery.dispatch(dispatch.dispatch_id).phase).toBe('aborted');
-    expect(initial.condition(id)?.autoWakes).toBe(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(db.prepare('SELECT state FROM handoff_envelopes WHERE id = ?').get(request.origin_envelope_id)).toEqual({ state: 'consumed' });
+    expect(initial.condition(id)?.autoWakes).toBe(0);
   }
 });
 

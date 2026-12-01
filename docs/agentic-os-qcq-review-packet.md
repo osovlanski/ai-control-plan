@@ -2111,3 +2111,48 @@ refused at config load; the tests use the 2.12 seam. Where part 2c-1 and the sec
    Tests: `qcq-04b-grant.test.ts` (account-change cases: regroup, raised, lowered, enforcement off,
    wake budget) and `qcq-04b-direct.test.ts` (launch deadline, digest at the grant); each fails when
    its guard is removed.
+
+### 8.6 qcq-04b part 2c-2 as built (the boot side)
+
+Part 2c-2 is the boot half of 2c: the launch barrier (2.8.1) and the boot classification of 2.8.2
+for the rows an enforced account can leave behind. The autopilot final check inside the commit and
+the window and runtime-bound sources of `D` move to **2c-3**; first-enable reconciliation by unit
+(`occupies_account`) stays with 04d. Enforcement is still refused at config load; tests use the
+2.12 seam. Where part 2c-2 and the sections above differ:
+
+1. **A held attempt at `start_attempted` never ran the commit.** Boot (`Scheduler.reconcileOnBoot`)
+   finds a `start_attempted` dispatch with no session and a `held` attempt bound to it. The commit
+   is the only way to `starting`, so no provider was called, **on both paths**: there is no recovery
+   window and no operator reconciliation. The dispatch re-parks `start_not_entered` at once and
+   **spends no wake**. An attempt with a requirement goes back to `queued` (`requeueNotEntered`)
+   keeping its route and `queue_key`, unbound from the dispatch, its claims released, and a
+   `resource` wait names it so the grant pass binds it to a new dispatch. An attempt with no
+   requirement is dropped `never_entered` and the wait is a plain time wait. The old
+   `start_ambiguous` re-park (one wake after the recovery window) stays for a `start_attempted`
+   dispatch whose attempt is not `held` (a legacy row from before 04a, or none).
+2. **Queued attempts resolve their account again at boot** (`reconcileQueuedAccounts`, before any
+   dispatch is continued). The same key with a compatible hash is kept; a changed limit only
+   refreshes the stored `account_config_hash`. A different key (regroup, removed member, enforcement
+   turned off, newly declared account) drops the attempt: a legacy-path attempt that now needs an
+   account holds the task `WAITING_INPUT` `intervention_required` (`account_requires_harness`);
+   otherwise the task is re-parked to route again under the live declaration with no wake spent,
+   keeping a pool requirement and its age (a wait that named only the account becomes a time wait).
+3. **The launch barrier.** `Scheduler.bootHeld` is registered with the attempt store
+   (`configureBarrier`). While it is closed the provider-entry commit refuses `boot_barrier`, after
+   ownership and before the account re-resolve. Nothing becomes `held` behind the barrier, so this
+   is a second line of defence that must never fire in a normal boot. The barrier now opens after
+   the boot sweep (`releaseIdleClaims('boot')`) and **before** reserved dispatches are continued: a
+   `reserved` dispatch is collected in the dispatch loop and continued after the barrier opens, so
+   recovery's own start enters its provider instead of being refused by the barrier it is part of.
+4. **Left as it was.** A direct start that crashed with no session is still failed by the legacy
+   blanket fail in `Orchestrator.reconcileOnBoot` (step 3), which runs before the scheduler's boot;
+   its held attempt is then settled by that fail, not re-parked. Reconciling it needs the 2c-3 work
+   on direct starts.
+5. **Left for 2c-3:** the autopilot final check inside the commit, typed autopilot park for
+   `account_changed`, the autopilot-window and runtime-bound sources of `D`, and refusing a
+   candidate that needs an account at group open (8.3 note 7).
+   Tests: `qcq-04b-boot.test.ts` (the re-park with and without a requirement, queued-account cases:
+   unchanged, raised limit, regroup, pool age kept, enforcement off, legacy needing an account;
+   the barrier refusal, and the barrier opening before reserved dispatches), `scheduler.test.ts`
+   K1 and `resource-slots.test.ts` (the old `start_ambiguous` expectations became `start_not_entered`);
+   each fails when its guard is removed.
