@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type {
-  Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, TaskProvenance,
+  Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
 import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
@@ -163,6 +163,30 @@ function continuationText(c: Continuation | null): string {
   return `continues: ${run(c.runId, c.assistantId)} [${via(c.source)}]${refs.length ? ` · ${refs.join(" · ")}` : ""}`;
 }
 
+const pct = (share: number | null) => (share === null ? "share unknown" : `${Math.round(share * 1000) / 10}% of input read from cache`);
+/** API 2.25 tokens; a field the run did not report prints as "-", never 0. */
+function usageText(u: RunUsage | null): string {
+  if (!u) return "tokens: not reported";
+  return `tokens: in ${or(u.inputTokens)} · out ${or(u.outputTokens)} · cache reads ${or(u.cacheReadTokens)} (${pct(u.cacheReadShare)})`;
+}
+
+/** API 2.25 evidence lines; absent on an older plane, so nothing is printed for them. */
+function evidenceLines(r: RunProvenance): string[] {
+  const lines: string[] = [];
+  if (r.verification !== undefined) {
+    const v = r.verification;
+    lines.push(v
+      ? `verification: ${v.verificationRunId} ${v.state}${v.passed === null ? "" : v.passed ? " PASSED" : " FAILED"} · ${v.testedSha ? `tested ${v.testedSha.slice(0, 12)}, ${v.freshness}${v.staleReasons.length ? ` (${v.staleReasons.join(", ")})` : ""}` : "tested revision unrecorded"}`
+      : "verification: none");
+  }
+  if (r.executionAttempt !== undefined) {
+    const a = r.executionAttempt;
+    lines.push(a ? `attempt: ${a.attemptId} (${a.kind}, ${a.state}${a.exitProof ? `, exit ${a.exitProof}` : ""})` : "attempt: none recorded");
+  }
+  if (r.usage !== undefined) lines.push(usageText(r.usage));
+  return lines.map((l) => `     ${l}`);
+}
+
 function runLines(r: RunProvenance, n: number): string[] {
   const path = r.executionPath === "harness"
     ? `harness (request ${or(r.executionRequestId)}, attempt ${or(r.attempt)})`
@@ -173,6 +197,7 @@ function runLines(r: RunProvenance, n: number): string[] {
     `     ${launchText(r)} · prompt ${or(r.promptSource, "not recorded")}${r.compositionRevisionId ? ` · composition ${r.compositionRevisionId}` : ""}`,
     `     ${routingText(r.routingDecision)}`,
     `     ${continuationText(r.continuedFrom)}`,
+    ...evidenceLines(r),
   ];
 }
 
@@ -201,6 +226,17 @@ export function provenanceText(p: TaskProvenance): string {
     p.handoffs.length ? `Handoffs (${p.handoffs.length}):` : "Handoffs: none",
     ...p.handoffs.flatMap(handoffLines),
   ];
+  if (p.usage) lines.push("", `Task ${usageText(p.usage.runsReporting ? p.usage : null)} · from ${p.usage.runsReporting} of ${p.usage.runsTotal} runs`);
+  if (p.autopilot) {
+    const a = p.autopilot;
+    lines.push("", `Autopilot attempt ${a.attemptId}:`);
+    if (a.acceptance.length === 0) lines.push("  acceptance: no run yet");
+    for (const x of a.acceptance) lines.push(`  acceptance run ${x.runNo} · ${x.state} at ${x.sha ? x.sha.slice(0, 12) : "no SHA"}${x.reason ? ` · ${x.reason}` : ""}`);
+    const pub = a.publication;
+    lines.push(pub
+      ? `  publication ${pub.publicationId} · ${pub.state} · verified ${pub.verifiedSha.slice(0, 12)} on ${pub.head}${pub.prNumber !== null ? ` · PR #${pub.prNumber}` : ""}`
+      : "  publication: none yet");
+  }
   const sources = [
     ...p.runs.flatMap((r) => [r.routingDecision.source, r.continuedFrom?.source]),
     ...p.handoffs.map((h) => h.from.source),

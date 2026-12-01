@@ -117,7 +117,14 @@
 // Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
 // and records it as the run's effort with source `applied`. A provider's own `run.started` report
 // replaces an applied value. Codex is never handed one. No migration, no new capability.
-export const CONTROL_PLANE_API_VERSION = "2.24";
+// 2.25 (additive, G3/G6 provenance evidence edges):
+// `GET /api/tasks/:id/provenance` runs gain `verification` { verificationRunId, state, passed,
+// testedSha, freshness, staleReasons }, `executionAttempt` { attemptId, kind, state, exitProof } and
+// `usage` { inputTokens, outputTokens, cacheReadTokens, cacheReadShare }; the task gains `autopilot`
+// { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
+// edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
+// Read-time only; no migration, no new capability.
+export const CONTROL_PLANE_API_VERSION = "2.25";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
