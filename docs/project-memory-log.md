@@ -1169,3 +1169,8 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - `topReasonTiedWith` counts other groups as large as the top one; the CLI then says there is no single top reason yet.
 - **Decision:** below 3 attempts the plane serves `sufficient: false` with no groups and no top reason; `aos autopilot retro` then prints exactly `insufficient evidence`. Reasons are grouped verbatim, never paraphrased or merged.
 - `aos autopilot retro [--since 7d]` lints its own text: every indented outcome line must carry `[taskId/attemptId/runNo]` (`-` for no task or an attempt-level outcome), and failing output is refused with exit 1, not printed.
+
+## 2026-12-01 — G5 retro counts an acceptance failure once (fix)
+
+- First real run on the box (30 days, 23 attempts) showed each failed acceptance twice: once as the run, once as the attempt whose reason the acceptance runner wrote (`acceptance failed: <run reason>` and the other verdict-table reasons). The attempt-level row is now dropped when it is exactly that derived reason of a non-pass last run. Response shape unchanged; no API bump.
+- Real-data finding for the manual retro: the same offline install failure splits into three verbatim reasons by exit code (127, 243, 255); grouping stays verbatim by design, so a reader clusters them.
