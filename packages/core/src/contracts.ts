@@ -130,7 +130,13 @@
 // `account_requires_harness` (the start would run on the legacy path; the task moves to WAITING_INPUT) and
 // 409 `scheduler_disabled` (the account is full and nothing could grant a queued start; the task stays
 // CREATED). Enforcement is still refused at config load, so none of these is reachable yet.
-export const CONTROL_PLANE_API_VERSION = "2.26";
+// 2.27 (additive, G5 cited retro): `GET /api/autopilot/retro?since=<UTC date|timestamp>[&until=]`
+// (`tasks.read`) lists the attempts created in the window and, from 3 attempts up, groups their
+// non-pass outcomes (acceptance runs failed/blocked/cut/crashed, attempts failed/blocked/cancelled/
+// conflict/external) by (source, state, stored reason), each outcome citing taskId/attemptId/runNo,
+// with the largest group as `topReason`. Below 3 attempts it serves `sufficient: false` and no
+// groups. Window at most 366 days. Read-time only; no migration, no new capability.
+export const CONTROL_PLANE_API_VERSION = "2.27";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
