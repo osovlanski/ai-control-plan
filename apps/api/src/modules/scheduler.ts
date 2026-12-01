@@ -4,7 +4,7 @@ import { canTransition, isTerminal, type AssistantId, redactValue, type Continua
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
-import type { Orchestrator, RecomposeOrigin } from './orchestrator.js';
+import type { DispatchComposition, Orchestrator, RecomposeOrigin } from './orchestrator.js';
 import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
@@ -458,7 +458,16 @@ export class Scheduler {
    * that missed its event.
    */
   releaseIfIdle(taskId: string, reason: string, mode: 'runtime' | 'boot' = 'runtime'): void {
-    const released = this.d.db.transaction((): Released[] => this.attempts.settleIdle(taskId, mode, reason))();
+    const released = this.d.db.transaction((): Released[] => {
+      // A granted direct start that never reached its session or the provider before its launch
+      // deadline (2c, PR #300 review finding 6): the sweep drops it, and the task needs the operator.
+      const expired = mode === 'runtime' ? this.attempts.expiredLaunches(taskId) : [];
+      const freed = this.attempts.settleIdle(taskId, mode, reason);
+      if (expired.some(id => this.attempts.get(id)?.state === 'dropped') && this.d.tasks.get(taskId)?.state === 'ROUTING') {
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error'); // the drop is on the record as `attempt.dropped`
+      }
+      return freed;
+    })();
     this.afterRelease(released);
   }
 
@@ -1125,6 +1134,9 @@ export class Scheduler {
       else this.block(dispatch, recomposed.reason, recomposed.pauseKind);
       return;
     }
+    // 2c (packet 8.4 note 4): a start the operator confirmed against a composition digest runs only
+    // that composition. A queued start recomposes at its grant, and a different result is not what was confirmed.
+    if (this.compositionChangedSinceConfirm(id, recomposed)) { this.block(dispatch, 'composition_changed', 'intervention_required'); return; }
     try {
       const { runId } = await this.d.orchestrator.startTask(taskId, routed.explanation.chosen, {
         continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' }, dispatchId: id, routingDecisionRef: String(routed.routingDecisionId),
@@ -1165,6 +1177,18 @@ export class Scheduler {
       throw error;
     }
   }
+  /** The digest the operator confirmed (stored on the attempt at R) against what the grant recomposed. */
+  private compositionChangedSinceConfirm(dispatchId: string, recomposed: DispatchComposition | undefined): boolean {
+    // Undefined: no composer, or a committed request replayed, whose composition is already fixed.
+    if (recomposed === undefined) return false;
+    const plan = this.attempts.forDispatch(dispatchId)?.launch_plan_json;
+    if (!plan) return false;
+    const confirm = (JSON.parse(plan) as { confirm?: { compositionDigest?: string | null } }).confirm;
+    if (!confirm || !Object.hasOwn(confirm, 'compositionDigest')) return false;
+    const actual = recomposed.kind === 'compose' ? recomposed.composition.compositionDigest ?? null : null;
+    return (confirm.compositionDigest ?? null) !== actual;
+  }
+
   /**
    * R, the launch reservation (qcq-04b, packet 2.4 steps 2 to 5), inside the route transaction. The
    * dispatch's `queued` attempt gets its route and account; then either every requirement is granted
@@ -1498,6 +1522,30 @@ export class Scheduler {
     })();
     this.publish(taskId);
     if (released) this.notifyResource(released);
+    this.arm();
+  }
+
+  /**
+   * 2c: a session ended because the provider-entry commit refused its attempt (nothing ran, the
+   * attempt is already `dropped` with its claims released). The task parks by the refusal's reason:
+   * `account_changed` re-routes, which writes a time wait that spends one wake (a recorded intent,
+   * the next wake routes and reserves under the live configuration) and holds for an operator when
+   * the wake budget is spent; `deadline_expired` holds for an operator.
+   */
+  parkEntryRefused(taskId: string, reason: 'account_changed' | 'deadline_expired'): void {
+    this.d.db.transaction(() => {
+      if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
+      const old = this.condition(taskId);
+      const count = (old?.autoWakes ?? 0) + 1;
+      if (reason === 'deadline_expired' || count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) {
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', reason === 'deadline_expired' ? 'harness_error' : 'intervention_required');
+        return;
+      }
+      const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: `entry_refused: ${reason}` }].slice(-10);
+      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason: `entry_refused: ${reason}` }, 'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin);
+      this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
+    })();
+    this.publish(taskId);
     this.arm();
   }
 

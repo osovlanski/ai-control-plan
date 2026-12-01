@@ -1121,6 +1121,14 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - Agent-lane tests need `options: { agentUser: true }` on the fake assistants plus `config.execution.agentUser`, or routing finds no candidate. `[FAKE:APPROVAL]` holds a live provider only with `config.policy.approvalMode = "prompt-on-escalation"`. Route calls need the bearer from `readCredential(credentialPath(config.dir))`.
 - PR #300 review (API 2.26): a full account with the scheduler disabled refuses the start 409 `scheduler_disabled` (rolled back, task stays CREATED); MCP `start_task` returns the 202 as a queued success and names `account_requires_harness` / `scheduler_disabled`; CLI and shell view show a queued start. Packet 8.4 note 8. Still 2c: `account_changed` on a raised limit or enforcement turned off, deadline D for a held direct attempt.
 
+## qcq-04b part 2c-1 commit side (2026-12-01)
+
+- 2c is split: 2c-1 is the commit and grant side (this entry), 2c-2 the launch barrier, boot order and classification (2.8), the autopilot check inside the commit and the window and runtime-bound sources of `D`. Packet section 8.5.
+- `account_config_hash` is `<shape>:<limit>` (`accountHashCompatible`): the provider-entry commit refuses `account_changed` for a regroup, a removed member or a lowered limit, and lets a raised limit and enforcement turned off enter.
+- R stamps `deadline_at` (`HELD_LAUNCH_MS`, 10 min) on a direct attempt; unbound past it, the sweep drops it and the task holds `harness_error`; the commit refuses `deadline_expired`. A bound session is owned by its run.
+- `account_changed` and `deadline_expired` entry refusals park instead of failing the Harness session (`PARKED_ENTRY_REFUSALS`, `Scheduler.parkEntryRefused`): a time wait that spends one wake, or a hold when the wake budget is spent. Legacy paths still fail.
+- A confirmed digest is stored on the attempt and compared when the grant recomposes (`composition_changed` holds the task). Tests that raise or lower a limit mid-flight now see a re-route or a run, not FAILED.
+
 ## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)
 
 - `GET /api/tasks/:id` `verification` gains `evidence` (`task-outcome.ts` `verificationEvidence`): `testedSha` is the `git_ref` of the session's newest `pre_verification` checkpoint written at or before the run's `claimed_at`; `verification_runs` still stores no SHA, and nothing was migrated.

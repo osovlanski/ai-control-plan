@@ -58,6 +58,7 @@ import { renderTaskPrompt } from "../render/prompt.js";
 import { ensureScratch, removeScratch, sweepScratch } from "../repo/scratch.js";
 import type { Checkpoint, CheckpointReason, CheckpointService } from "./checkpoint.js";
 import type { HarnessBridge } from "./harness/control-plane-bridge.js";
+import { PARKED_ENTRY_REFUSALS } from "./harness/session-runner.js";
 import type { AutopilotRefusalReason, AutopilotService } from "./autopilot.js";
 import { deriveEnvelopeUpdate } from "./harness/envelope-derivation.js";
 import { quotaOf, snapshotQuota } from "./harness/quota-snapshot.js";
@@ -190,6 +191,8 @@ export interface StartComposition {
   readonly baseCommit?: string;
   /** `composer.requireRevision`: a start that cannot persist the revision fails instead of running route-only. */
   readonly required: boolean;
+  /** The digest of the composition a fresh compose produced; a reused revision has none. */
+  readonly compositionDigest?: string | null;
   bind(workspace: CompositionWorkspace | undefined):
     | { ok: true; compositionRevisionId: string; policy: AgentSpec["policy"] }
     | { ok: false; reason: string };
@@ -1604,6 +1607,19 @@ export class Orchestrator {
       if (this.autopilot.cutByWindow(taskId, sessionId, result)) { this.autopilotPark(taskId, "window_closed", "session cut at the window deadline"); return; }
     }
 
+    // 2c: the provider-entry commit refused this session's attempt for a reason the plane parks by
+    // (a changed account re-routes, an expired launch holds). No provider ran.
+    const entryRefusal = this.entryRefusalOf(sessionId);
+    if (entryRefusal) {
+      try { this.scheduler?.parkEntryRefused(taskId, entryRefusal); }
+      catch (err) {
+        this.notice(taskId, "warn", `entry refusal park (${entryRefusal}) failed: ${message(err)}`);
+        if (this.tasks.get(taskId)?.state === "RUNNING") this.tasks.transition(taskId, "WAITING_INPUT", "harness_error");
+      }
+      this.publishState(taskId, this.tasks.envelope(taskId));
+      return;
+    }
+
     const detailReason = (result.yield?.detail as { reason?: string } | undefined)?.reason;
 
     switch (result.outcome) {
@@ -1671,6 +1687,13 @@ export class Orchestrator {
         return;
       }
     }
+  }
+
+  /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */
+  private entryRefusalOf(sessionId: string): (typeof PARKED_ENTRY_REFUSALS)[number] | undefined {
+    const a = new AttemptStore(this.db).forSession(sessionId);
+    if (a?.state !== "dropped") return undefined;
+    return PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
   }
 
   /** A settled session's typed park. If the wait cannot be written, the task holds for an operator rather than staying RUNNING with nothing behind it. */

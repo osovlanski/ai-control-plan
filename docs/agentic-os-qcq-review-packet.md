@@ -2057,3 +2057,48 @@ config load and tested through the 2.12 seam. Where part 2b and the sections abo
    4. *Left for 2c:* a queued or held start fails `account_changed` when its limit is raised or
       enforcement is turned off. 2c should treat both as compatible (the review's finding 3), and the
       deadline `D` bounds a held direct attempt with no session (finding 6).
+
+### 8.5 qcq-04b part 2c-1 as built (the commit side)
+
+Part 2c is split in two. Part 2c-1 (this section) finishes what the provider-entry commit and the
+grant decide: which account changes are compatible, the launch deadline of a held direct start,
+parking by the refusal's reason, and the composition digest at the grant. Part 2c-2 is the launch
+barrier, boot order and classification (2.8), the autopilot check inside the commit (2.4.1 step 3),
+and the deadline from the autopilot window and the request's runtime bound. Enforcement is still
+refused at config load; the tests use the 2.12 seam. Where part 2c-1 and the sections above differ:
+
+1. **Compatible account changes (step 2).** `account_config_hash` is now `<shape>:<limit>`: the shape
+   is a hash of the key, provider and members, and the limit rides beside it. The commit refuses
+   `account_changed` for a regroup, a removed member, a newly declared account, or a **lowered**
+   limit. A **raised** limit and **enforcement turned off** are compatible: the attempt keeps the
+   grant it already holds and enters (with enforcement off its account claim is released by its own
+   proof, as any claim is). This is PR #300 review finding 3.
+2. **The launch deadline of a held direct start.** R stamps `deadline_at = grant + HELD_LAUNCH_MS`
+   (10 minutes) on a direct attempt. While it has no session and no dispatch, nothing owns it but
+   the start in this process; past the deadline the sweep (`releaseIfIdle`) drops it `never_entered`,
+   frees its claims, and the task goes `WAITING_INPUT` `harness_error`. The commit also refuses
+   `deadline_expired` for an unbound attempt past it. A bound session is owned by its run, so a long
+   wait for the provider-start slot is not a hang. This is finding 6, and only the **hold** bound of
+   `D`: the autopilot window end and the runtime bound (2.4.1, deadline contract) are 2c-2.
+3. **Parking by the refusal's reason (Harness).** `account_changed` and `deadline_expired` end the
+   session as the plane's own cancel instead of failing it (`PARKED_ENTRY_REFUSALS`). The
+   orchestrator reads the session's dropped attempt (`provider entry refused: <reason>`, durable) and
+   `Scheduler.parkEntryRefused` parks the task: `account_changed` writes a `time` wait for now that
+   spends one wake (the next wake routes and reserves under the live configuration), and holds for
+   an operator (`intervention_required`) when the wake budget is spent; `deadline_expired` holds
+   (`harness_error`). Other refusals (`stop_requested`, `task_cancelled`, `cancel_requested`,
+   `dispatch_*`, `claim_missing`) are unchanged. **Legacy paths** still fail on an entry refusal; with
+   enforcement on they never carry an account key (note 7 of 8.3).
+4. **The composition digest at the grant.** A confirmed start (`confirm.compositionDigest` present,
+   `null` included) stores the digest on its attempt. When the grant recomposes, a different digest
+   (or none where one was confirmed) aborts the dispatch `composition_changed`, drops the held
+   attempt, frees the account and holds the task `WAITING_INPUT` `intervention_required`; no provider
+   is called. A replayed committed request (no recomposition) is not compared: its composition is
+   already fixed. `StartComposition` gains an optional `compositionDigest`.
+5. **Left for 2c-2:** the launch barrier, boot order and the classification table of 2.8.2 (a held
+   direct attempt at boot, queued attempts, group recovery), the autopilot final check inside the
+   commit, the window and runtime-bound sources of `D`, and refusing a candidate that needs an account
+   at group open (8.3 note 7).
+   Tests: `qcq-04b-grant.test.ts` (account-change cases: regroup, raised, lowered, enforcement off,
+   wake budget) and `qcq-04b-direct.test.ts` (launch deadline, digest at the grant); each fails when
+   its guard is removed.

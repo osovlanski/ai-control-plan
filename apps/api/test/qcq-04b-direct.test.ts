@@ -12,7 +12,7 @@ import type { AssistantId } from "@agent-plane/core";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
-import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
+import { AttemptStore, HELD_LAUNCH_MS, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 
@@ -261,5 +261,91 @@ describe("the provider-entry commit's checks on a direct attempt (PR #300 review
     const held = store.createHeld({ taskId: id, kind: "direct", path: "legacy", slot: 0, dispatchId, runAs: "plane", queueKey: new Date().toISOString(), reason: "test" });
     const entry = db.transaction(() => store.enterInTransaction({ attemptId: held.attempt_id, path: "legacy" }))();
     expect(entry).toMatchObject({ ok: false, kind: "refused", reason: "dispatch_reparked" });
+  });
+});
+
+describe("a held direct start is bounded by its launch deadline (PR #300 review finding 6, part 2c)", () => {
+  /** A direct start whose `startTask` hangs before it creates a session, holding the granted claim. */
+  async function hungStart() {
+    await boot({ harness: true });
+    const orig = built.orchestrator.startTask.bind(built.orchestrator);
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    vi.spyOn(built.orchestrator, "startTask").mockImplementationOnce(async (...args: Parameters<typeof orig>) => { await gate; return orig(...args); });
+    const spy = vi.spyOn(built.registry.adapter(A), "start");
+    const id = task("do the work");
+    const pending = start(id, { assistantId: A });
+    await until(() => live().length === 1, "R to hold the account");
+    return { id, open, pending, spy };
+  }
+
+  it("R stamps the deadline, and a sweep past it drops the attempt, frees the account and holds the task", async () => {
+    const { id, open, pending, spy } = await hungStart();
+    const [held] = attemptsOf(id);
+    const deadline = (db.prepare("SELECT deadline_at FROM execution_attempts WHERE attempt_id = ?").get(held!.attempt_id) as { deadline_at: string }).deadline_at;
+    expect(Date.parse(deadline) - Date.now()).toBeGreaterThan(HELD_LAUNCH_MS - 5_000);
+    // Before the deadline the sweep leaves it alone: the start in this process owns it.
+    built.scheduler.releaseIfIdle(id, "sweep: test");
+    expect(attemptsOf(id)[0]!.state).toBe("held");
+    db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(Date.now() - 1000).toISOString(), held!.attempt_id);
+    built.scheduler.releaseIfIdle(id, "sweep: test");
+    expect(attemptsOf(id)[0]).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
+    expect(live()).toEqual([]);
+    expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
+    // The hung start finally wakes: it is no longer the owner, so no provider is ever called.
+    open(); await pending;
+    expect(spy).not.toHaveBeenCalled();
+    expect(live()).toEqual([]);
+  });
+
+  it("does not bound a start whose session is bound: the run owns it, however long it waits", async () => {
+    await boot({ harness: true });
+    const first = await holdFirst();
+    const [a] = attemptsOf(first);
+    db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(Date.now() - 1000).toISOString(), a!.attempt_id);
+    expect(new AttemptStore(db).expiredLaunches(first)).toEqual([]);
+    built.scheduler.releaseIfIdle(first, "sweep: test");
+    expect(attemptsOf(first)[0]!.state).not.toBe("dropped");
+    expect(live().map((c) => c.task_id)).toEqual([first]);
+  });
+
+  it("the commit refuses an unbound held attempt past its deadline (deadline_expired) and releases its claims", async () => {
+    await boot({ harness: false, enforce: false });
+    const id = task("do the work");
+    const store = new AttemptStore(db);
+    const held = store.createHeld({ taskId: id, kind: "direct", path: "legacy", slot: 0, runAs: "plane", queueKey: new Date().toISOString(), reason: "test" });
+    db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(Date.now() - 1000).toISOString(), held.attempt_id);
+    const entry = db.transaction(() => store.enterInTransaction({ attemptId: held.attempt_id, path: "legacy" }))();
+    expect(entry).toMatchObject({ ok: false, kind: "refused", reason: "deadline_expired" });
+    expect(store.get(held.attempt_id)).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
+  });
+});
+
+describe("a confirmed composition digest is checked at the grant (packet 8.4 note 4, part 2c)", () => {
+  /** A queued, confirmed start that the grant recomposes: `recomposed` stands in for the composer. */
+  async function queuedConfirmed(recomposed: unknown) {
+    await boot({ harness: true });
+    const first = await holdFirst();
+    const second = task("do the work");
+    const res = await start(second, { assistantId: B, confirm: { assistantId: B, compositionDigest: null } });
+    expect(res.statusCode, res.body).toBe(202);
+    vi.spyOn(built.orchestrator, "recompose").mockResolvedValue(recomposed as never);
+    const spy = vi.spyOn(built.registry.adapter(B), "start");
+    await releaseFirst(first);
+    return { second, spy };
+  }
+
+  it("refuses a grant whose recomposition is not the confirmed one: the task holds, no provider is called", async () => {
+    const digest = `sha256:${"b".repeat(64)}`;
+    const { second, spy } = await queuedConfirmed({ kind: "compose", composition: { required: false, compositionDigest: digest, bind: () => ({ ok: false, reason: "never bound" }), attachRun: () => undefined } });
+    await until(() => built.tasks.get(second)?.state === "WAITING_INPUT", "the task to hold");
+    expect(built.tasks.get(second)).toMatchObject({ pause_kind: "intervention_required" });
+    expect(spy).not.toHaveBeenCalled();
+    await until(() => attemptsOf(second)[0]?.state === "dropped" && live().length === 0, "the attempt to drop and the account to free");
+    expect(built.scheduler.dispatches(second)).toEqual([expect.objectContaining({ phase: "aborted" })]);
+  });
+
+  it("runs a grant whose recomposition matches the confirmed digest", async () => {
+    const { second } = await queuedConfirmed({ kind: "route_only" });
+    await until(() => built.tasks.get(second)?.state === "COMPLETED", "the confirmed start to run");
   });
 });
