@@ -101,7 +101,12 @@
 // docs/contracts/autopilot-state-v1.md): `GET /api/autopilot/state` (`tasks.read`), the versioned,
 // redacted, schema-validated snapshot of the autopilot that Cockpit vendors SHA-pinned. It projects
 // the readers behind `GET /api/autopilot`, which keeps its own shape. No new capability.
-export const CONTROL_PLANE_API_VERSION = "2.21";
+// 2.22 (additive, ver-01 revision-bound verification): `GET /api/tasks/:id` `verification` gains
+// `evidence` { testedSha, source, freshness, staleReasons, verifier, basis }: the commit of the
+// session's pre-verification checkpoint and whether later plane records (a checkpoint at another
+// commit, an autopilot acceptance or publication at another commit) left it stale. Read-time only;
+// no migration, no new capability. The MCP `get_task` output carries the same object.
+export const CONTROL_PLANE_API_VERSION = "2.22";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -20,8 +20,19 @@ export interface PlaneTaskDetail {
   verification: {
     runState: "ready" | "claimed" | "completed" | "interrupted";
     checks: { passed: number; failed: number; skipped: number; blocked: number };
+    /** API 2.22: the tested commit and its freshness; absent on an older plane. */
+    evidence?: VerificationEvidence;
   } | null;
   webLink?: string;
+}
+
+export interface VerificationEvidence {
+  testedSha: string | null;
+  source: "checkpoint" | "unrecorded";
+  freshness: "current" | "stale" | "unknown";
+  staleReasons: Array<"head_moved" | "superseded_by_acceptance">;
+  verifier: "worktree-scripts" | "none";
+  basis: "plane-records";
 }
 
 /** 2.17 is the first plane whose task read carries stage, pendingApprovals, verification and webLink. */

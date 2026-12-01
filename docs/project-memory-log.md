@@ -1101,3 +1101,11 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - itay accepted the plan's section 9 defaults (2026-11-26). S2 adds `packages/core/src/parent-estimate.ts` (`parent-estimate/1`), pure, no route, no migration, no API change; `run-estimate/1` is untouched.
 - **Decision (clarifies Q7):** a part has a status. `no-evidence` nulls the totals and is named in `totals.missing`; planning under operator-authored decomposition is `not-applicable`, left out of the sum and named in `warnings`. Otherwise every stage A total would be null.
 - **Decision (clarifies 4.3):** a `failure` handoff row classifies a run as a retry even when Harness `origin.kind` is `handoff`.
+
+## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)
+
+- `GET /api/tasks/:id` `verification` gains `evidence` (`task-outcome.ts` `verificationEvidence`): `testedSha` is the `git_ref` of the session's newest `pre_verification` checkpoint written at or before the run's `claimed_at`; `verification_runs` still stores no SHA, and nothing was migrated.
+- Freshness reads plane rows only (`basis: "plane-records"`): `head_moved` when any later checkpoint on the task has a different non-null `git_ref`, `superseded_by_acceptance` when an autopilot acceptance (passed or failed) or publication of the task has another SHA. No tested SHA is always `unrecorded`/`unknown`, never `current`. The worktree is not probed, so an edit no checkpoint recorded stays invisible.
+- A new Harness session hides the earlier verification entirely (the read follows the latest session), so there is no `later_session` reason.
+- `verifier: "worktree-scripts"` marks a plan with a `project:` check (scripts read from the candidate's own package.json); Autopilot acceptance remains the trusted-ref verifier.
+- MCP `get_task` output schema (mcp-tools v1) gains the optional closed `evidence` object; `aos task show` and `aos task verdict` print one `Evidence:` line.

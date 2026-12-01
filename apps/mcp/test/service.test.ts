@@ -358,6 +358,13 @@ describe("tools against the plane (C2 5, 6, 7)", () => {
     expect(out.get_task(settled), JSON.stringify(out.get_task.errors)).toBe(true);
     expect(settled.pendingApprovals).toBe(0);
     expect(settled.verification).toMatchObject({ runState: "completed" });
+    // API 2.22: the evidence is the plane's, passed through: the task ran in a git worktree, so the
+    // pre-verification checkpoint names a commit, and nothing has moved since.
+    const ev = (settled.verification as { evidence: { testedSha: string | null; freshness: string } }).evidence;
+    expect(ev).toMatchObject({ source: "checkpoint", freshness: "current", staleReasons: [], basis: "plane-records" });
+    expect(ev.testedSha).toMatch(/^[0-9a-f]{40}$/);
+    const text = (await call("get_task", { taskId: c.taskId })) as { content: Array<{ text: string }> };
+    expect(text.content[0]!.text).toContain(`Tested ${ev.testedSha!.slice(0, 12)}, current.`);
 
     const listed = await call("list_tasks", {});
     expect(out.list_tasks(sc(listed)), JSON.stringify(out.list_tasks.errors)).toBe(true);
