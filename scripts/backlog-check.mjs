@@ -32,6 +32,7 @@ const REPOS = defs.item.properties.repo.enum;
 const SIZES = defs.item.properties.size.enum;
 const LANES = defs.item.properties.lane.enum;
 const TIMEOUT_MAX = defs.command.properties.timeoutSec.maximum;
+const CRITERION_MAX = defs.command.properties.criterion.maxLength;
 const SIZE_POINTS = { S: 1, M: 3, L: 8 };
 // A dependency install inside an offline snapshot must not reach a registry (§C.2.7 step 4).
 const INSTALL_RE = /\b(pnpm|npm|yarn)\s+(install|i|ci|add)\b/;
@@ -66,6 +67,8 @@ function checkAcceptance(acc, where, errors) {
       if (typeof c.replaySafe !== "boolean") errors.push(`${w}.replaySafe: must be set explicitly to true or false`);
       if (c.timeoutSec !== undefined && !(Number.isInteger(c.timeoutSec) && c.timeoutSec >= 1 && c.timeoutSec <= TIMEOUT_MAX))
         errors.push(`${w}.timeoutSec: must be an integer from 1 to ${TIMEOUT_MAX}`);
+      if (c.criterion !== undefined && !(isStr(c.criterion) && c.criterion.length <= CRITERION_MAX))
+        errors.push(`${w}.criterion: must be non-empty text of at most ${CRITERION_MAX} characters`);
       if (isStr(c.run) && INSTALL_RE.test(c.run) && !/--offline\b/.test(c.run))
         errors.push(`${w}.run: a dependency install must pass --offline (acceptance has no network)`);
     });
