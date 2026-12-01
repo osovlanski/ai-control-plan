@@ -158,6 +158,10 @@ export interface ServerDeps {
 }
 
 export interface BuiltServer {
+  /** Entry only: called right after `buildServer`, before anything reconciles. Background sweeps and event-driven starts wait until `releaseBoot`. */
+  holdBoot(): void;
+  /** Entry only: once every boot reconciliation has run (the scheduler lifts its own hold in its `reconcileOnBoot`). */
+  releaseBoot(): void;
   app: FastifyInstance;
   registry: Registry;
   orchestrator: Orchestrator;
@@ -1846,13 +1850,17 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   // Lease sweeper (execution-harness §9): a periodic tick hands any session whose
   // fencing lease has expired to recovery. ponytail: fixed 60s = the lease TTL;
   // make it config if a deployment ever needs a different cadence.
+  // The entry holds boot (`holdBoot`) until it has reconciled everything: a sweep that ran meanwhile would recover sessions boot started.
+  let bootHeld = false;
   const leaseSweep = setInterval(() => {
+    if (bootHeld) return;
     void harnessRecovery.sweepExpiredLeases().catch((err) => app.log.error(err, "lease sweep failed"));
   }, 60_000);
   leaseSweep.unref();
   // P0-5: publications reconcile on the same cadence (uncertain creates, interrupted publishes,
   // late duplicates). A no-op while no GitHub client is configured.
   const publicationSweep = setInterval(() => {
+    if (bootHeld) return;
     void publications.sweep().catch((err) => app.log.error(err, "publication sweep failed"));
   }, 60_000);
   publicationSweep.unref();
@@ -2057,7 +2065,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     });
   }
 
-  return { app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
+  const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
+  const releaseBoot = (): void => { bootHeld = false; };
+  return { holdBoot, releaseBoot, app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
 }
 
 function sseHeaders(reply: FastifyReply): void {

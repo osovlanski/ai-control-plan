@@ -5,15 +5,29 @@ import { EventRetention } from "./modules/retention.js";
 import { scheduleDailyJobs } from "./modules/jobs.js";
 import { setExitEvidence, SystemExitEvidence } from "./modules/exit-evidence.js";
 import { stopExitWatches } from "./modules/attempts.js";
+import { PlaneLockHeldError, acquirePlaneLock, waitForPre060Planes } from "./plane-lock.js";
 
 const config = loadConfig();
+// One live plane per workspace database: boot recovery presumes every lease it finds is a dead plane's.
+try {
+  acquirePlaneLock(config.dir); // held until this process exits
+} catch (err) {
+  if (!(err instanceof PlaneLockHeldError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 const db = openDb(config.dbPath);
+await waitForPre060Planes(db);
 // qcq-04b (packet 2.6.1): this host's exit evidence, installed before anything reconciles, so the
 // boot sweep reads the real boot id and units. Only the real entry installs it: buildServer (tests)
 // keeps NO_EXIT_EVIDENCE, where every attempt is released at the end of its stream.
 const exitEvidence = new SystemExitEvidence({ agentUser: config.execution.agentUser, disabled: process.env.AGENT_PLANE_PROVIDER_SCOPES === "off" });
 setExitEvidence(db, exitEvidence);
-const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore } = buildServer({ config, db });
+const built = buildServer({ config, db });
+const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore } = built;
+// Boot recovery decides every unfinished session on the premise that nothing is running: until it is
+// done, no sweep and no event starts anything (#272 round 6).
+built.holdBoot();
 
 registry.init();
 const reconciled = await orchestrator.reconcileOnBoot();
@@ -25,6 +39,7 @@ await memoryFederation.sync();
 // P0-4/P0-6: an acceptance run a crash interrupted is `crashed` (replay or blocked) before anything dispatches.
 await acceptance?.reconcileOnBoot();
 await scheduler.reconcileOnBoot();
+built.releaseBoot();
 // P0-7b (§C.5): a restored database gets its one reconciliation now, off the boot path. It reads
 // GitHub and the disk and launches nothing; a start stays refused until its report is read back.
 void restore.reconcileIfPending();
