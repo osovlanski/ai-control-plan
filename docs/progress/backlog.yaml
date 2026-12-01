@@ -313,25 +313,3 @@ items:
     night: false
     source: "itay 2026-11-21 spec item 4"
     notes: "Paid verification runs stay pending budget approval. Compare verified pass rate and total usage against the current workflow on the same acceptance checks (with p1-6-scorecard)."
-
-  # ── From the G5 retro (2026-12-01, 30 days, 23 attempts) ────────────────────────────
-  - id: autopilot-failure-cause
-    title: "A failed autopilot attempt stores why its task failed, not just 'task failed'"
-    phase: "auto-copilot stage 3 (G5 retro follow-up)"
-    repo: ai-control-plan
-    size: S
-    depends_on: []
-    files: ["apps/api/src/modules/autopilot.ts", "apps/api/test/autopilot-failure-cause.test.ts"]
-    lane: manual-cloud
-    profile: auto
-    night: false
-    source: "G5 retro 2026-12-01: 4 attempts ended with the reason 'task failed' and the retro could not say why"
-    notes: "afterSettle and taskEndedBeforeStart finalize an attempt with the fixed reason 'task failed', so the retro groups unrelated failures together. Store the cause the plane already has (the last session's execution outcome and its failure event, or the task's failure reason) in the attempt reason, bounded and secret-redacted. Pass: a failed task whose session ended with a known cause finalizes the attempt with that cause in the reason; a task with no recorded cause keeps 'task failed' unchanged. Existing reasons that other code matches (acceptance-run, autopilot-retro) must not change."
-    acceptance:
-      commands:
-        - run: "pnpm --filter @agent-plane/api exec vitest run test/autopilot-failure-cause.test.ts"
-          replaySafe: true
-          timeoutSec: 600
-          criterion: "A failed task's attempt reason carries the stored cause; without a cause it stays 'task failed'."
-      writable:
-        - "node_modules"

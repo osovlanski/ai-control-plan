@@ -15,7 +15,7 @@
  * GitHub or the network.
  */
 import { randomUUID } from "node:crypto";
-import { isTerminal, type ExecutionRequest, type ExecutionResult, type TaskState, type WaitCondition, type WaitInput } from "@agent-plane/core";
+import { isTerminal, redactSecrets, type ExecutionRequest, type ExecutionResult, type TaskState, type WaitCondition, type WaitInput } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { CreateTaskInput, TaskStore } from "./tasks.js";
@@ -764,12 +764,35 @@ export class AutopilotService {
       if (attempt.state !== "running" || this.liveSession(attempt.id)) return;
       const state = this.d.tasks.get(taskId)?.state as TaskState | undefined;
       if (state === "COMPLETED") { this.setState(attempt.id, "settled"); settled = true; }
-      else if (state === "FAILED") this.finalize(attempt, "failed", "task failed");
+      else if (state === "FAILED") this.finalize(attempt, "failed", this.failureCause(taskId));
       else if (state === "CANCELLED") this.finalize(attempt, "cancelled", "task cancelled");
       // More work is needed (a quota re-park, a context continuation, a failover) or a person is.
       else if (state && !isTerminal(state)) this.setState(attempt.id, "admitted", attempt.reason);
     })();
     if (settled) try { this.onSettled?.(); } catch { /* a trigger; the dispatcher's timer covers a lost one */ }
+  }
+
+  /**
+   * Why a task that had a session failed, for the attempt's reason (G5 retro: four attempts ended
+   * as a bare `task failed`). It is what the plane already stored, never a guess: the latest
+   * session result's failure kind and message, or, for a session that completed, that the task's
+   * checks did not pass. Redacted and capped; with no session result the reason stays `task failed`.
+   */
+  private failureCause(taskId: string): string {
+    const row = this.db.prepare(
+      `SELECT e.outcome, e.result FROM execution_results e JOIN runs r ON r.id = e.session_id
+        WHERE r.task_id = ? ORDER BY e.at DESC, e.rowid DESC LIMIT 1`,
+    ).get(taskId) as { outcome: string; result: string } | undefined;
+    if (!row) return "task failed";
+    let detail: string;
+    try {
+      const failure = (JSON.parse(row.result) as ExecutionResult).failure;
+      detail = failure ? `${failure.kind}: ${failure.message}` : row.outcome === "completed" ? "session completed, verification did not pass" : `session ${row.outcome}`;
+    } catch {
+      detail = `session ${row.outcome}`;
+    }
+    const text = redactSecrets(detail.replace(/\s+/g, " ").trim());
+    return `task failed: ${text.length > 200 ? `${text.slice(0, 199)}…` : text}`;
   }
 
   /**

@@ -1174,3 +1174,8 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 
 - First real run on the box (30 days, 23 attempts) showed each failed acceptance twice: once as the run, once as the attempt whose reason the acceptance runner wrote (`acceptance failed: <run reason>` and the other verdict-table reasons). The attempt-level row is now dropped when it is exactly that derived reason of a non-pass last run. Response shape unchanged; no API bump.
 - Real-data finding for the manual retro: the same offline install failure splits into three verbatim reasons by exit code (127, 243, 255); grouping stays verbatim by design, so a reader clusters them.
+
+## 2026-12-01 — A failed autopilot attempt stores why its task failed
+
+- The G5 retro showed 4 attempts ended as a bare `task failed`. `Autopilot.afterSettle` now writes `task failed: <failure kind>: <message>` from the latest stored session result (`execution_results`), or `task failed: session completed, verification did not pass` when the session completed; redacted, whitespace-collapsed, capped at 200 characters. With no stored result the reason stays exactly `task failed`. No API, schema or migration change; `task failed before a session started` is unchanged.
+- Test: apps/api/test/autopilot-failure-cause.test.ts (fails on the old code, passes now). The backlog item `autopilot-failure-cause` was removed as shipped.
