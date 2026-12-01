@@ -1127,6 +1127,7 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - `account_config_hash` is `<shape>:<limit>` (`accountHashCompatible`): the provider-entry commit refuses `account_changed` for a regroup, a removed member or a lowered limit, and lets a raised limit and enforcement turned off enter.
 - R stamps `deadline_at` (`HELD_LAUNCH_MS`, 10 min) on a direct attempt; unbound past it, the sweep drops it and the task holds `harness_error`; the commit refuses `deadline_expired`. A bound session is owned by its run.
 - `account_changed` and `deadline_expired` entry refusals park instead of failing the Harness session (`PARKED_ENTRY_REFUSALS`, `Scheduler.parkEntryRefused`): a time wait that spends one wake, or a hold when the wake budget is spent. Legacy paths still fail.
+- PR #307 review B1 (API 2.28): a hung direct start that wakes after the sweep got a compat attempt and undid the hold. `launch` now passes `reservedAttemptId`; `startTask` refuses (`DirectStartLostError`, 409 `launch_expired`, MCP code `launch_expired`) unless the attempt is still `held` and the task `ROUTING`. `deadline_expired` is not a parked reason (unreachable on the Harness).
 - A confirmed digest is stored on the attempt and compared when the grant recomposes (`composition_changed` holds the task). Tests that raise or lower a limit mid-flight now see a re-route or a run, not FAILED.
 
 ## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)

@@ -1,0 +1,6 @@
+{
+  "code": "launch_expired",
+  "message": "the start took too long to reach the provider and was stopped; the task is held for the operator, nothing ran",
+  "retryable": false,
+  "currentState": "WAITING_INPUT"
+}

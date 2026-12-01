@@ -2099,7 +2099,8 @@ refused at config load; the tests use the 2.12 seam. Where part 2c-1 and the sec
    moves to `RUNNING` and the session row is inserted, that the attempt is still `held` and the task
    still `ROUTING`. A hung start that wakes after the launch-deadline sweep gets `DirectStartLostError`:
    409 `launch_expired`, the task stays held `harness_error`, no compat attempt is minted and no
-   provider is called, whatever enforcement says by then. Only the sweep bounds a Harness start:
+   provider is called, whatever enforcement says by then. API 2.28 records the answer; the MCP
+   `start_task` names it (`launch_expired`, in the tool-error schema and a fixture). Only the sweep bounds a Harness start:
    `deadline_expired` at the commit is reachable only for an unbound (legacy-path) attempt, which
    fails as any legacy entry refusal does, so it is not a parked reason. An autopilot task refused
    `account_changed` gets the same generic re-route, not a typed `autopilotPark` (2c-2).

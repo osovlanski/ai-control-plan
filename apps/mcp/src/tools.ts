@@ -10,7 +10,7 @@ import type { RateLimiter } from "./ratelimit.js";
  */
 type ErrorCode =
   | "invalid_input" | "repo_not_allowed" | "not_found" | "idempotency_conflict" | "idempotency_in_progress"
-  | "invalid_state" | "route_changed" | "no_eligible_assistant" | "account_requires_harness" | "scheduler_disabled"
+  | "invalid_state" | "route_changed" | "no_eligible_assistant" | "account_requires_harness" | "scheduler_disabled" | "launch_expired"
   | "rate_limited" | "plane_unavailable" | "internal";
 
 export class ToolError extends Error {
@@ -207,6 +207,8 @@ export function fromPlane(res: PlaneResponse): ToolError {
     case "route_changed": return new ToolError("route_changed", "the route changed since it was proposed; nothing started. Review the new proposal.", false, { proposal: res.body.proposal });
     case "account_requires_harness": return new ToolError("account_requires_harness", "this assistant's account is limited and the task would run on the legacy path, which cannot hold a limit; the task is waiting for the operator");
     case "scheduler_disabled": return new ToolError("scheduler_disabled", "this assistant's account is full and the host's scheduler is off, so the start cannot queue; nothing started");
+    case "launch_expired": return new ToolError("launch_expired", "the start took too long to reach the provider and was stopped; the task is held for the operator, nothing ran",
+      false, typeof res.body.state === "string" ? { currentState: res.body.state } : {});
     case "no_eligible_assistant": return new ToolError("no_eligible_assistant", "no assistant is eligible for this task right now", true);
     case "repo_not_allowed": return new ToolError("repo_not_allowed", "repo is not an exposed repository alias");
     case "invalid_input": return new ToolError("invalid_input", "the plane refused the arguments");
