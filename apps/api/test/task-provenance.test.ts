@@ -5,7 +5,7 @@
  * join is `inferred` by the stated rule; the Harness and scheduler paths are exact.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { INFERENCE_RULES, type TaskProvenance } from "../src/modules/provenance.js";
+import { INFERENCE_RULES, runUsage, type TaskProvenance } from "../src/modules/provenance.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
 let rig: Rig | undefined;
@@ -36,6 +36,15 @@ async function start(taskId: string, assistantId?: string) {
   expect(res.statusCode, res.body).toBe(200);
   return res.json() as { runId: string };
 }
+async function until<T>(read: () => T, ok: (v: T) => boolean, ms = 5_000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = read();
+    if (ok(v)) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 const decisions = (taskId: string) => rig!.db.prepare("SELECT id, chosen_assistant_id FROM routing_decisions WHERE task_id = ? ORDER BY id").all(taskId) as Array<{ id: number; chosen_assistant_id: string }>;
 
 describe("GET /api/tasks/:id/provenance", () => {
@@ -55,6 +64,8 @@ describe("GET /api/tasks/:id/provenance", () => {
     const id = task("Plan the parser module", false);
     expect(await provenance(id)).toEqual({
       taskId: id, owner: { kind: "operator", runAs: null }, mode: "single", runs: [], handoffs: [], inferenceRules: INFERENCE_RULES,
+      autopilot: null,
+      usage: { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheReadShare: null, runsReporting: 0, runsTotal: 0 },
     });
   });
 
@@ -253,5 +264,106 @@ describe("GET /api/tasks/:id/provenance", () => {
        VALUES ('AA-FAKE-1', 'tlm-02a', 2, 'R-FAKE-not-real', ?, 'admitted', 60000, ?, ?)`,
     ).run(id, at, at);
     expect((await provenance(id)).owner).toEqual({ kind: "autopilot", runAs: null, attemptId: "AA-FAKE-1", itemId: "tlm-02a", attemptNo: 2, state: "admitted" });
+    // API 2.25: an attempt with no acceptance run and no publication yet has empty evidence, not none.
+    expect((await provenance(id)).autopilot).toEqual({ attemptId: "AA-FAKE-1", acceptance: [], publication: null });
+  });
+});
+
+describe("provenance evidence edges (API 2.25)", () => {
+  it("a Harness run joins its execution attempt, its verification with the tested revision, and its reported tokens", async () => {
+    await boot();
+    const id = task("Add a typed helper to the parser module");
+    const { runId } = await start(id, "fake-a");
+    expect(await settled(id)).toBe("COMPLETED");
+    const attempt = rig!.db.prepare("SELECT attempt_id, kind, state, exit_proof FROM execution_attempts WHERE session_id = ?").get(runId) as
+      { attempt_id: string; kind: string; state: string; exit_proof: string | null };
+    expect((await provenance(id)).runs[0]!.executionAttempt).toEqual({ attemptId: attempt.attempt_id, kind: attempt.kind, state: attempt.state, exitProof: attempt.exit_proof });
+    // The session's verification, with the commit its pre-verification checkpoint tested.
+    const vr = await until(() => rig!.db.prepare("SELECT id, state FROM verification_runs WHERE session_id = ?").get(runId) as { id: string; state: string } | undefined, (v) => v?.state === "completed");
+    const A = "a".repeat(40), B = "b".repeat(40);
+    expect(rig!.db.prepare("UPDATE checkpoints SET git_ref = ? WHERE session_id = ? AND reason = 'pre_verification'").run(A, runId).changes).toBe(1);
+    // The run's own later checkpoints committed the same tree in this fixture.
+    rig!.db.prepare("UPDATE checkpoints SET git_ref = ? WHERE task_id = ? AND git_ref IS NOT NULL").run(A, id);
+    const verification = (await provenance(id)).runs[0]!.verification;
+    expect(verification).toMatchObject({ verificationRunId: vr!.id, state: "completed", testedSha: A, freshness: "current", staleReasons: [] });
+    expect(typeof verification!.passed).toBe("boolean");
+    // A later commit on the task leaves this run's verification visible, and stale.
+    rig!.db.prepare(`INSERT INTO checkpoints (id, task_id, run_id, session_id, envelope_snapshot, git_ref, diff_stat, reason, at)
+      VALUES ('cp_FAKE_later', ?, NULL, NULL, '{}', ?, NULL, 'manual', '2999-01-01T00:00:00.000Z')`).run(id, B);
+    const p = await provenance(id);
+    expect(p.runs[0]!.verification).toMatchObject({ testedSha: A, freshness: "stale", staleReasons: ["head_moved"] });
+    // The fake adapter reports input and output but no cache reads: those stay null, never 0.
+    expect(p.runs[0]!.usage).toEqual({ inputTokens: 1200, outputTokens: 450, cacheReadTokens: null, cacheReadShare: null });
+    expect(p.usage).toEqual({ inputTokens: 1200, outputTokens: 450, cacheReadTokens: null, cacheReadShare: null, runsReporting: 1, runsTotal: 1 });
+  });
+
+  it("a legacy run has no verification, and the cache-read share comes from either adapter's key", async () => {
+    await boot({ legacy: true });
+    const report = (runId: string, payload: unknown) => {
+      const { n } = rig!.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM events WHERE run_id = ?").get(runId) as { n: number };
+      rig!.db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES (?, ?, ?, 'usage.updated', 'tokens', ?)")
+        .run(runId, n, new Date().toISOString(), JSON.stringify(payload));
+    };
+    // Claude shape: inputTokens already excludes cache reads. The fake manifest is cumulative, so
+    // a later, larger report wins per field rather than adding to the fake's own 1200/450.
+    const claude = task("Add a typed helper to the parser module");
+    const one = await start(claude, "fake-a");
+    expect(await settled(claude)).toBe("COMPLETED");
+    report(one.runId, { inputTokens: 1300, outputTokens: 500, cacheReadInputTokens: 3900, costUsd: 0.01 });
+    const p = await provenance(claude);
+    expect(p.runs[0]!.verification).toBeNull();
+    expect(p.runs[0]!.usage).toEqual({ inputTokens: 1300, outputTokens: 500, cacheReadTokens: 3900, cacheReadShare: 0.75 });
+    expect(p.usage).toEqual({ inputTokens: 1300, outputTokens: 500, cacheReadTokens: 3900, cacheReadShare: 0.75, runsReporting: 1, runsTotal: 1 });
+
+    // Codex shape: cachedInputTokens.
+    const codex = task("Add another typed helper to the parser module");
+    const two = await start(codex, "fake-b");
+    expect(await settled(codex)).toBe("COMPLETED");
+    report(two.runId, { scope: "run", inputTokens: 1200, outputTokens: 450, cachedInputTokens: 1200 });
+    expect((await provenance(codex)).runs[0]!.usage).toEqual({ inputTokens: 1200, outputTokens: 450, cacheReadTokens: 1200, cacheReadShare: 0.5 });
+  });
+
+  it("runUsage folds reports by accounting mode and never invents a count", () => {
+    const r = (v: unknown) => JSON.stringify(v);
+    expect(runUsage([], "cumulative")).toBeNull();
+    expect(runUsage([null, "not json", "[1,2]"], "cumulative")).toBeNull();
+    // A Codex resumed thread without a baseline reports a thread total only: no run usage.
+    expect(runUsage([r({ scope: "thread", threadTotal: { inputTokens: 9, cachedInputTokens: 9, outputTokens: 9 } })], "cumulative")).toBeNull();
+    const reports = [r({ inputTokens: 10, outputTokens: 5, cachedInputTokens: 30 }), r({ inputTokens: 20, outputTokens: 5, cachedInputTokens: 60 })];
+    expect(runUsage(reports, "cumulative")).toEqual({ inputTokens: 20, outputTokens: 5, cacheReadTokens: 60, cacheReadShare: 0.75 });
+    expect(runUsage(reports, "delta")).toEqual({ inputTokens: 30, outputTokens: 10, cacheReadTokens: 90, cacheReadShare: 0.75 });
+    expect(runUsage(reports, "none")).toBeNull();
+    expect(runUsage([r({ inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0 })], "cumulative"))
+      .toEqual({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheReadShare: null });
+    expect(runUsage([r({ inputTokens: -1, outputTokens: 5 })], "cumulative")).toEqual({ inputTokens: null, outputTokens: 5, cacheReadTokens: null, cacheReadShare: null });
+  });
+
+  it("an autopilot task lists every acceptance run of its attempt and its publication", async () => {
+    await boot();
+    const id = task("Plan the parser module", false);
+    const at = new Date().toISOString();
+    const A = "a1".repeat(20), B = "b2".repeat(20);
+    rig!.db.prepare(
+      `INSERT INTO autopilot_attempts (id, item_id, attempt_no, reservation_id, reservation_sha, task_id, state, runtime_budget_ms, created_at, updated_at)
+       VALUES ('AA-FAKE-2', 'ver-03', 1, 'R-FAKE-not-real', ?, ?, 'admitted', 60000, ?, ?)`,
+    ).run(A, id, at, at);
+    const acc = rig!.db.prepare(
+      `INSERT INTO acceptance_runs(id, attempt_id, run_no, sha, source_ref, state, reason, commands_json, started_at, ended_at)
+       VALUES(?, 'AA-FAKE-2', ?, ?, 'origin/main', ?, ?, '[]', ?, ?)`,
+    );
+    acc.run("acc_1", 1, A, "failed", "a command failed", at, at);
+    acc.run("acc_2", 2, B, "passed", null, at, at);
+    rig!.db.prepare(
+      `INSERT INTO autopilot_publications(id, attempt_id, repo, base, head, repo_path, remote, reservation_sha, verified_sha, title, body, state, pr_number, pr_url, created_at, updated_at)
+       VALUES('pub_FAKE', 'AA-FAKE-2', 'o/r', 'main', 'os/ver-03', '/tmp/x', 'origin', ?, ?, 't', 'b', 'published', 7, 'https://example.invalid/pr/7', ?, ?)`,
+    ).run(A, B, at, at);
+    expect((await provenance(id)).autopilot).toEqual({
+      attemptId: "AA-FAKE-2",
+      acceptance: [
+        { acceptanceRunId: "acc_1", runNo: 1, sha: A, state: "failed", reason: "a command failed", endedAt: at },
+        { acceptanceRunId: "acc_2", runNo: 2, sha: B, state: "passed", reason: null, endedAt: at },
+      ],
+      publication: { publicationId: "pub_FAKE", state: "published", verifiedSha: B, head: "os/ver-03", prNumber: 7, prUrl: "https://example.invalid/pr/7" },
+    });
   });
 });

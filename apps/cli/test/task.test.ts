@@ -94,13 +94,15 @@ const baseRun = (over: Partial<RunProvenance>): RunProvenance => ({
   launch: { kind: "operator", dispatch: null, handoffTrigger: null },
   routingDecision: { id: null, source: "unrecorded", chosenAssistantId: null, at: null },
   continuedFrom: null,
+  verification: null, executionAttempt: null, usage: null,
   ...over,
 });
+const NO_USAGE = { inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheReadShare: null, runsReporting: 0, runsTotal: 0 };
 
 describe("provenanceText", () => {
   it("labels inferred and unrecorded joins and prints the plane's inference rules", () => {
     const p: TaskProvenance = {
-      taskId: "t-1", mode: "single", owner: { kind: "operator", runAs: null }, inferenceRules: INFERENCE_RULES,
+      taskId: "t-1", mode: "single", owner: { kind: "operator", runAs: null }, inferenceRules: INFERENCE_RULES, autopilot: null, usage: NO_USAGE,
       runs: [
         baseRun({ routingDecision: { id: 7, source: "inferred", chosenAssistantId: "fake-a", at: "2026-11-21T09:59:00.000Z" } }),
         baseRun({ runId: "run-2", assistantId: "fake-b", continuedFrom: { runId: "run-1", assistantId: "fake-a", source: "inferred", checkpointId: "cp-1", handoffId: null, envelopeId: null } }),
@@ -119,7 +121,7 @@ describe("provenanceText", () => {
 
   it("prints no rules when every join is a stored key, and shows an autopilot owner, a dispatch and an open envelope", () => {
     const p: TaskProvenance = {
-      taskId: "t-2", mode: "single", inferenceRules: INFERENCE_RULES,
+      taskId: "t-2", mode: "single", inferenceRules: INFERENCE_RULES, autopilot: null, usage: NO_USAGE,
       owner: { kind: "autopilot", runAs: "aos-agent", attemptId: "att-1", itemId: "tlm-03", attemptNo: 2, state: "running" },
       runs: [baseRun({
         executionPath: "harness", executionRequestId: "disp-1", attempt: 1, promptSource: "fresh",
@@ -145,8 +147,50 @@ describe("provenanceText", () => {
   });
 
   it("a task that never started says so", () => {
-    const text = provenanceText({ taskId: "t-3", mode: "single", owner: { kind: "operator", runAs: null }, runs: [], handoffs: [], inferenceRules: INFERENCE_RULES });
+    const text = provenanceText({ taskId: "t-3", mode: "single", owner: { kind: "operator", runAs: null }, runs: [], handoffs: [], inferenceRules: INFERENCE_RULES, autopilot: null, usage: NO_USAGE });
     expect(text).toContain("Runs: none (the task has not started)");
     expect(text).toContain("Handoffs: none");
+    expect(text).toContain("Task tokens: not reported · from 0 of 0 runs");
+  });
+
+  it("API 2.25: prints each run's verification, attempt and tokens, and the task's autopilot records", () => {
+    const A = "a1".repeat(20), B = "b2".repeat(20);
+    const p: TaskProvenance = {
+      taskId: "t-4", mode: "single", inferenceRules: INFERENCE_RULES,
+      owner: { kind: "autopilot", runAs: "aos-agent", attemptId: "att-1", itemId: "ver-03", attemptNo: 1, state: "closed" },
+      runs: [
+        baseRun({
+          executionPath: "harness", executionRequestId: "req-1", attempt: 1,
+          verification: { verificationRunId: "vr-1", state: "completed", passed: true, testedSha: A, freshness: "stale", staleReasons: ["superseded_by_acceptance"] },
+          executionAttempt: { attemptId: "ea-1", kind: "direct", state: "settled", exitProof: "unscoped_exit" },
+          usage: { inputTokens: 1300, outputTokens: 500, cacheReadTokens: 3900, cacheReadShare: 0.75 },
+        }),
+        baseRun({ runId: "run-2", usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: null, cacheReadShare: null } }),
+      ],
+      handoffs: [],
+      autopilot: {
+        attemptId: "att-1",
+        acceptance: [{ acceptanceRunId: "acc-1", runNo: 1, sha: B, state: "failed", reason: "a command failed", endedAt: null }],
+        publication: { publicationId: "pub-1", state: "published", verifiedSha: B, head: "os/ver-03", prNumber: 7, prUrl: null },
+      },
+      usage: { inputTokens: 1310, outputTokens: 502, cacheReadTokens: null, cacheReadShare: null, runsReporting: 2, runsTotal: 2 },
+    };
+    const text = provenanceText(checkProvenance(p, "t-4"));
+    expect(text).toContain(`verification: vr-1 completed PASSED · tested ${A.slice(0, 12)}, stale (superseded_by_acceptance)`);
+    expect(text).toContain("attempt: ea-1 (direct, settled, exit unscoped_exit)");
+    expect(text).toContain("tokens: in 1300 · out 500 · cache reads 3900 (75% of input read from cache)");
+    expect(text).toContain("tokens: in 10 · out 2 · cache reads - (share unknown)");
+    expect(text).toContain("verification: none");
+    expect(text).toContain("Task tokens: in 1310 · out 502 · cache reads - (share unknown) · from 2 of 2 runs");
+    expect(text).toContain(`acceptance run 1 · failed at ${B.slice(0, 12)} · a command failed`);
+    expect(text).toContain(`publication pub-1 · published · verified ${B.slice(0, 12)} on os/ver-03 · PR #7`);
+  });
+
+  it("a plane older than API 2.25 serves no evidence edges, and none are printed", () => {
+    const run = baseRun({}) as Partial<RunProvenance>;
+    delete run.verification; delete run.executionAttempt; delete run.usage;
+    const old = { taskId: "t-5", mode: "single", owner: { kind: "operator", runAs: null }, runs: [run], handoffs: [], inferenceRules: INFERENCE_RULES };
+    const text = provenanceText(checkProvenance(old, "t-5"));
+    expect(text).not.toMatch(/verification:|attempt:|tokens:|Autopilot attempt/);
   });
 });

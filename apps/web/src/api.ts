@@ -738,7 +738,16 @@ export interface RunProvenance {
   };
   routingDecision: { id: number | null; source: ProvenanceJoinSource; chosenAssistantId: string | null; at: string | null };
   continuedFrom: ProvenanceContinuation | null;
+  /** API 2.25 evidence edges; absent on an older plane, null when no record holds them. */
+  verification?: {
+    verificationRunId: string; state: "ready" | "claimed" | "completed" | "interrupted"; passed: boolean | null;
+    testedSha: string | null; freshness: "current" | "stale" | "unknown"; staleReasons: Array<"head_moved" | "superseded_by_acceptance">;
+  } | null;
+  executionAttempt?: { attemptId: string; kind: string; state: string; exitProof: string | null } | null;
+  usage?: ProvenanceUsage | null;
 }
+/** API 2.25: tokens as the adapter reported them; an unreported field is null, never 0. */
+export interface ProvenanceUsage { inputTokens: number | null; outputTokens: number | null; cacheReadTokens: number | null; cacheReadShare: number | null }
 export interface HandoffProvenance {
   id: string;
   record: "handoff" | "envelope_only";
@@ -761,6 +770,14 @@ export interface TaskProvenance {
   handoffs: HandoffProvenance[];
   /** The plane's `INFERENCE_RULES`: the stated rule each `inferred` join follows. */
   inferenceRules: { routingDecision: string; predecessor: string };
+  /** API 2.25: the Autopilot records of the task's attempt; null for an operator task. */
+  autopilot?: {
+    attemptId: string;
+    acceptance: Array<{ acceptanceRunId: string; runNo: number; sha: string | null; state: string; reason: string | null; endedAt: string | null }>;
+    publication: { publicationId: string; state: string; verifiedSha: string; head: string; prNumber: number | null; prUrl: string | null } | null;
+  } | null;
+  /** API 2.25: the task's tokens over the runs that reported usage. */
+  usage?: ProvenanceUsage & { runsReporting: number; runsTotal: number };
 }
 
 /**

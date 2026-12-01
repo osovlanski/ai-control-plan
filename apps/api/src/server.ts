@@ -1455,7 +1455,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   // handoff records and Harness envelopes, made once here so no client recomputes them. Each
   // join names its source; `inferred` ones follow the stated rule in `inferenceRules`.
   app.get<{ Params: { id: string } }>("/api/tasks/:id/provenance", read.sessions, (req, reply) => {
-    const provenance = taskProvenance(db, req.params.id);
+    const provenance = taskProvenance(db, req.params.id, {
+      accountingOf: (assistantId) => registry.get(assistantId)?.manifestParsed?.harness?.usageAccounting,
+    });
     if (!provenance) return reply.status(404).send({ error: "not found" });
     return provenance;
   });

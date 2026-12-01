@@ -117,13 +117,20 @@
 // Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
 // and records it as the run's effort with source `applied`. A provider's own `run.started` report
 // replaces an applied value. Codex is never handed one. No migration, no new capability.
-// 2.25 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
+// 2.25 (additive, G3/G6 provenance evidence edges):
+// `GET /api/tasks/:id/provenance` runs gain `verification` { verificationRunId, state, passed,
+// testedSha, freshness, staleReasons }, `executionAttempt` { attemptId, kind, state, exitProof } and
+// `usage` { inputTokens, outputTokens, cacheReadTokens, cacheReadShare }; the task gains `autopilot`
+// { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
+// edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
+// Read-time only; no migration, no new capability.
+// 2.26 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
 // 202 `{ queued: true, reason: "resource_wait", account, limit, liveOwners, detail, assistantId, taskId,
 // state: "WAITING_RESOURCE", startedAt }` (the account is full; a later grant launches the run), 409
 // `account_requires_harness` (the start would run on the legacy path; the task moves to WAITING_INPUT) and
 // 409 `scheduler_disabled` (the account is full and nothing could grant a queued start; the task stays
 // CREATED). Enforcement is still refused at config load, so none of these is reachable yet.
-export const CONTROL_PLANE_API_VERSION = "2.25";
+export const CONTROL_PLANE_API_VERSION = "2.26";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
