@@ -1121,3 +1121,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - A new Harness session hides the earlier verification entirely (the read follows the latest session), so there is no `later_session` reason.
 - `verifier: "worktree-scripts"` marks a plan with a `project:` check (scripts read from the candidate's own package.json); Autopilot acceptance remains the trusted-ref verifier.
 - MCP `get_task` output schema (mcp-tools v1) gains the optional closed `evidence` object; `aos task show` and `aos task verdict` print one `Evidence:` line.
+
+## 2026-12-01 — ver-02 criterion ledger for Autopilot acceptance, API 2.23 (SHIPPED)
+
+- A backlog acceptance command may carry `criterion` (non-empty, at most 500 characters; schema, `scripts/backlog-check.mjs` and `parseBacklogAcceptance` agree). It rides in `acceptance_runs.commands_json` with the command's result; no migration.
+- `GET /api/autopilot/criteria?item=<id>` (`tasks.read`) lists the SHAs the item's acceptance ran on, newest first, with counts; `&sha=<7+ hex prefix>` gives each criterion's status from the latest run at that SHA plus every run there as history (404 no run, 409 ambiguous prefix). Module `apps/api/src/modules/acceptance-criteria.ts`.
+- **Decision:** a passed command is `verified` only when the run's verdict stands for it (run `passed`, or `failed` because a command failed). Passed commands in a run that failed on the tree hash, or was cut, crashed or blocked, are `unverified`. A command never reached is `unverified`, never a pass.

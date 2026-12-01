@@ -42,7 +42,7 @@ describe("autopilot state v1 contract", () => {
       }
     }
     expect(readdirSync(join(AUTOPILOT_STATE_CONTRACT_DIR, "fixtures", "valid")).length).toBeGreaterThanOrEqual(3);
-    expect(CONTROL_PLANE_API_VERSION).toBe("2.22");
+    expect(CONTROL_PLANE_API_VERSION).toBe("2.23");
   });
 });
 
