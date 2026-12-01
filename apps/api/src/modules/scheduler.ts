@@ -9,9 +9,9 @@ import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
-import { AttemptStore, announceReleased, attemptStatuses, configureAccounts, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
+import { AttemptStore, announceReleased, attemptStatuses, configureAccounts, configureBarrier, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
-import { DEFAULT_ACCOUNTS, accountConfigHash, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
+import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
 
 /** R's outcome (qcq-04b, packet 2.4). */
 type Reservation = { outcome: 'held' } | { outcome: 'waiting'; reason: string } | { outcome: 'refused' };
@@ -85,6 +85,7 @@ export class Scheduler {
     // still hands the freed units to the next FIFO waiter, after its transaction committed.
     this.unlisten = onClaimsReleased(d.db, released => this.afterRelease(released));
     configureAccounts(d.db, () => this.accounts);
+    configureBarrier(d.db, () => this.bootHeld);
     d.orchestrator.scheduler = this;
     d.tasks.onTerminal = taskId => this.taskTerminal(taskId);
     this.schedules = new ScheduleService({
@@ -1308,19 +1309,19 @@ export class Scheduler {
    * without spending a wake, the attempt stays `queued` with its route and `queue_key`, and a new
    * `resource` wait names it. G binds it to a fresh dispatch later.
    */
-  private resourceWaitInTx(dispatch: Dispatch, attemptId: string, reason: string): void {
+  private resourceWaitInTx(dispatch: Dispatch, attemptId: string, reason: string, code: 'resource_wait' | 'start_not_entered' = 'resource_wait'): void {
     const taskId = dispatch.task_id;
-    this.releaseDispatchInTx(dispatch, 'resource_wait');
+    this.releaseDispatchInTx(dispatch, code);
     this.attempts.unbindQueued(attemptId);
     const old = this.condition(taskId)!;
     const reqs = this.attempts.requirements(attemptId);
     const pool = reqs.find(r => !r.resource.startsWith('account:')) ?? reqs[0]!;
-    const history = [...old.history, { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: `resource_wait: ${reason}` }].slice(-10);
-    this.insert(taskId, { kind: 'resource', notBefore: this.iso(), reason: `resource_wait: ${reason}`, resource: pool.resource, units: pool.units },
+    const history = [...old.history, { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: `${code}: ${reason}` }].slice(-10);
+    this.insert(taskId, { kind: 'resource', notBefore: this.iso(), reason: `${code}: ${reason}`, resource: pool.resource, units: pool.units },
       'scheduler', old.autoWakes, history, old.checkpointId, [], old.origin,
       { resource: pool.resource, units: pool.units, continuation: old.continuation, attemptId, queuedAt: pool.queuedAt });
     this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
-    this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'resource_wait', detail: reason, autoWakes: old.autoWakes, attemptId });
+    this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: code, detail: reason, autoWakes: old.autoWakes, attemptId });
   }
 
   /**
@@ -1623,6 +1624,9 @@ export class Scheduler {
 
   /** Called after Harness and legacy execution recovery, before arming the timer. */
   async reconcileOnBoot(): Promise<void> {
+    // Packet 2.8.2 step 3: attempts first, so no continuation below sees a stale route or account.
+    this.reconcileQueuedAccounts();
+    const reserved: Dispatch[] = [];
     for (const dispatch of this.d.db.prepare("SELECT * FROM dispatches WHERE phase IN ('reserved','start_attempted')").all() as Dispatch[]) {
       try {
         if (this.d.tasks.get(dispatch.task_id)?.state === 'CANCELLED') { this.phase(dispatch.dispatch_id, 'cancelled'); continue; }
@@ -1631,7 +1635,12 @@ export class Scheduler {
           this.d.db.prepare("UPDATE dispatches SET phase = 'started', session_id = ?, updated_at = ? WHERE dispatch_id = ?").run(session.id, this.iso(), dispatch.dispatch_id);
           this.record(dispatch.task_id, 'dispatch.started', dispatch.condition_generation, dispatch.dispatch_id, { sessionId: session.id, recovered: true });
         } else if (dispatch.phase === 'reserved') {
-          await this.continueDispatch(dispatch.dispatch_id);
+          reserved.push(dispatch); // continued once the barrier is open (packet 2.8.2 step 5)
+          continue;
+        } else if (this.attempts.forDispatch(dispatch.dispatch_id)?.state === 'held') {
+          // The entry invariant (packet 2.4.1): a `held` attempt never ran the commit, so the provider
+          // was never called, on either path. The dispatch re-parks at once without spending a wake.
+          this.notEntered(dispatch);
         } else {
           // Fresh Harness starts always persist a session BEFORE calling the provider.
           // No session proves no call on that path. Legacy has no such evidence.
@@ -1648,16 +1657,89 @@ export class Scheduler {
     // A claim only ever means "this task's dispatch or session owns execution". A
     // restart that ended either one leaves the claim with nothing behind it, and the
     // sweep is the same ownership test every other release path uses.
-    // Every recovery has run: from here a release may wake the next waiter, and the tick and the grant pass pick up what the hold deferred.
-    this.bootHeld = false;
     this.releaseIdleClaims('boot');
+    // Every recovery has run: the barrier opens (packet 2.8.1). From here a release may wake the next
+    // waiter, and the reserved dispatches, the grant pass and the tick pick up what the hold deferred.
+    this.bootHeld = false;
+    for (const dispatch of reserved) {
+      try { await this.continueDispatch(dispatch.dispatch_id); this.publish(dispatch.task_id); } catch (error) { this.d.onError?.(error); }
+    }
     this.schedulePass();
     if (this.enabled) await this.tick();
     // A disabled boot still has to leave the durable mark the next enable reads.
     else this.schedules.observeEnabled(false);
   }
+
+  /**
+   * Boot (packet 2.8.2): a `start_attempted` dispatch whose attempt never entered. The dispatch
+   * re-parks `start_not_entered` (no wake spent). An attempt with a requirement goes back to
+   * `queued` with its route and `queue_key` and is granted again by a pass; one with none is dropped
+   * and the wait is a plain time wait, so a wake creates its successor.
+   */
+  private notEntered(dispatch: Dispatch): void {
+    const released = this.d.db.transaction((): Released[] => {
+      if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || this.dispatch(dispatch.dispatch_id).phase !== 'start_attempted') return [];
+      const attempt = this.attempts.forDispatch(dispatch.dispatch_id);
+      if (!attempt || attempt.state !== 'held') return [];
+      const freed = this.attempts.requeueNotEntered(attempt.attempt_id, 'boot: start never entered a provider');
+      if (this.attempts.requirements(attempt.attempt_id).length > 0) {
+        this.resourceWaitInTx(this.dispatch(dispatch.dispatch_id), attempt.attempt_id, 'the start never entered a provider', 'start_not_entered');
+      } else {
+        this.attempts.dropQueued(attempt.attempt_id, 'boot: start never entered a provider');
+        this.releaseDispatchInTx(this.dispatch(dispatch.dispatch_id), 'start_not_entered');
+        const old = this.condition(dispatch.task_id);
+        this.insert(dispatch.task_id, { kind: 'time', notBefore: this.iso(), reason: 'start_not_entered' }, 'scheduler', old?.autoWakes ?? 0,
+          [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'start_not_entered' }].slice(-10), old?.checkpointId, [], old?.origin);
+        this.d.tasks.transition(dispatch.task_id, 'WAITING_RESOURCE');
+        this.record(dispatch.task_id, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', autoWakes: old?.autoWakes ?? 0 });
+      }
+      return freed;
+    })();
+    this.afterRelease(released);
+  }
+
+  /**
+   * Boot (packet 2.8.2 step 3, `queued` rows): the account of a queued attempt is resolved again
+   * from the current declaration. An unchanged account (a changed limit only refreshes the stored
+   * hash) is kept. A changed one drops the attempt: on the legacy path that is the Harness-only
+   * refusal (the task waits for the operator); otherwise the task is parked to route again under the
+   * live declaration, keeping its pool requirement and age, with no wake spent.
+   */
+  private reconcileQueuedAccounts(): void {
+    const changed: string[] = [];
+    this.d.db.transaction(() => {
+      for (const a of this.attempts.queuedInOrder()) {
+        if (a.routing_decision_id === null || !a.assistant_id || a.account_source === 'pending') continue;
+        const identity = this.accounts.enforce ? accountKey(this.accounts, a.assistant_id, a.run_as) : { key: null, source: 'none' as const, limit: null };
+        const hash = accountConfigHash(this.accounts, identity);
+        if ((identity.key ?? null) === (a.account_key ?? null) && accountHashCompatible(a.account_config_hash, hash)) {
+          if (hash !== a.account_config_hash) this.attempts.setRoute(a.attempt_id, { routingDecisionId: a.routing_decision_id, assistantId: a.assistant_id, account: { key: identity.key, source: identity.source, hash } });
+          continue;
+        }
+        const taskId = a.task_id;
+        const c = this.condition(taskId);
+        const legacyRefused = !!identity.key && a.execution_path === 'legacy';
+        this.attempts.dropQueued(a.attempt_id, legacyRefused ? `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path` : `account_changed: ${a.account_key ?? 'none'} is now ${identity.key ?? 'none'}`);
+        if (!c || c.state !== 'active' || this.conditionAttempt(taskId, c.generation) !== a.attempt_id) continue;
+        this.d.db.prepare("UPDATE wait_conditions SET state = 'expired' WHERE task_id = ? AND generation = ?").run(taskId, c.generation);
+        if (legacyRefused) {
+          this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+        } else {
+          // A pool wait keeps its requirement and age; a direct start's own wait named the account, so it re-routes on time.
+          const pool = c.resource && !c.resource.startsWith('account:') ? { resource: c.resource, units: c.units ?? 1 } : undefined;
+          const history = [...c.history, { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'boot: account_changed' }].slice(-10);
+          this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: 'boot: account_changed', ...pool } : { kind: 'time', notBefore: this.iso(), reason: 'boot: account_changed' },
+            'scheduler', c.autoWakes, history, c.checkpointId, [], c.origin, pool ? { ...pool, continuation: c.continuation, queuedAt: c.resourceQueuedAt } : { continuation: c.continuation });
+        }
+        changed.push(taskId);
+      }
+    })();
+    for (const taskId of new Set(changed)) this.publish(taskId);
+  }
+
   startTimer(): void { this.stopped = false; this.arm(); }
   stop(): void { this.stopped = true; this.unlisten(); if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
+
   /**
    * Absolute deadline of the bounded fallback sweep. It advances because a TICK
    * happened, never because `arm` was called: `arm` runs on attach, publish,

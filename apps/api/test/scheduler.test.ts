@@ -90,16 +90,20 @@ describe.each([false, true])('K1 durable dispatch (Harness=%s)', harness => {
     const recovered = scheduler(); const done = terminal(id); await recovered.reconcileOnBoot(); await done;
     await recovered.reconcileOnBoot(); expect(a).toHaveBeenCalledTimes(1); expect(recovered.dispatches(id)[0]!.phase).toBe('started');
   });
-  it('holds an attempted start without a session; only proven fresh Harness absence can repark', async () => {
+  it('re-parks an attempted start whose attempt never entered a provider at once, on either path, without spending a wake (packet 2.8.2)', async () => {
     await boot(harness); const s = scheduler(async phase => { if (phase === 'start_attempted') throw new Error('crash'); });
-    const id = task(s); const a = vi.spyOn(built.registry.adapter(A), 'start');
+    const id = task(s); const a = vi.spyOn(built.registry.adapter(A), 'start'); const done = terminal(id);
     await expect(s.runNow(id)).rejects.toThrow('crash');
-    await built.orchestrator.reconcileOnBoot(); const recovered = scheduler(); await recovered.reconcileOnBoot();
-    expect(built.tasks.get(id)?.state).toBe('ROUTING'); expect(a).not.toHaveBeenCalled();
-    instant += 60_001; await recovered.reconcileOnBoot();
     expect(a).not.toHaveBeenCalled();
-    if (harness) { expect(recovered.condition(id)).toMatchObject({ generation: 2, autoWakes: 1, reason: 'start_ambiguous' }); }
-    else { expect(built.tasks.get(id)?.state).toBe('ROUTING'); expect(recovered.dispatches(id)[0]!.phase).toBe('start_attempted'); }
+    await built.orchestrator.reconcileOnBoot(); const recovered = scheduler(); await recovered.reconcileOnBoot();
+    // The commit never ran, so no provider was called: no recovery window, no operator reconciliation.
+    // The re-park is on the record with no wake spent, and the next wake starts the task once.
+    const reparks = db.prepare("SELECT payload FROM scheduler_events WHERE task_id = ? AND type = 'dispatch.reparked'").all(id).map(r => JSON.parse((r as { payload: string }).payload));
+    expect(reparks).toEqual([expect.objectContaining({ reason: 'start_not_entered', autoWakes: 0 })]);
+    expect(recovered.dispatches(id)[0]).toMatchObject({ phase: 'reparked' });
+    await done;
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(built.tasks.get(id)?.state).toBe('COMPLETED');
   });
   it('recovers the run/session committed before the started phase update without replay', async () => {
     await boot(harness); const s = scheduler(async phase => { if (phase === 'session_created') throw new Error('crash'); });

@@ -1130,6 +1130,13 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - PR #307 review B1 (API 2.28): a hung direct start that wakes after the sweep got a compat attempt and undid the hold. `launch` now passes `reservedAttemptId`; `startTask` refuses (`DirectStartLostError`, 409 `launch_expired`, MCP code `launch_expired`) unless the attempt is still `held` and the task `ROUTING`. `deadline_expired` is not a parked reason (unreachable on the Harness).
 - A confirmed digest is stored on the attempt and compared when the grant recomposes (`composition_changed` holds the task). Tests that raise or lower a limit mid-flight now see a re-route or a run, not FAILED.
 
+## qcq-04b part 2c-2 boot side (2026-12-01)
+
+- Boot re-parks a `held` attempt bound to a `start_attempted` dispatch with no session as `start_not_entered`, on both paths, no wake spent (the commit never ran, so no provider call): requeued with route and `queue_key` kept and claims released, or dropped with a time wait when it has no requirement. The old `start_ambiguous` path remains for non-held rows. Packet section 8.6.
+- Queued attempts resolve their account again at boot (`reconcileQueuedAccounts`): unchanged keeps the attempt (a changed limit only refreshes the hash); a changed key drops it and re-parks to route again (pool requirement and age kept), or holds a legacy attempt for the operator.
+- Launch barrier: `Scheduler.bootHeld` is registered via `configureBarrier`; the commit refuses `boot_barrier` while it is closed. It opens before reserved dispatches continue. Tests: `qcq-04b-boot.test.ts`; a gated first start needs a `routed` stub (the old runner meets "Dispatch no longer owns task" when released).
+- A direct start that crashed with no session is still failed by the orchestrator's legacy boot fail (it runs before the scheduler's boot). 2c-3: autopilot final check in the commit, typed autopilot park, `D` from the autopilot window and runtime bound. 04d: first-enable reconciliation by unit.
+
 ## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)
 
 - `GET /api/tasks/:id` `verification` gains `evidence` (`task-outcome.ts` `verificationEvidence`): `testedSha` is the `git_ref` of the session's newest `pre_verification` checkpoint written at or before the run's `claimed_at`; `verification_runs` still stores no SHA, and nothing was migrated.

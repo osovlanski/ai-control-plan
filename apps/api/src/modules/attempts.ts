@@ -230,6 +230,15 @@ export function configureAccounts(db: Db, read: () => ResolvedAccountsConfig): v
 }
 function accountsOf(db: Db): ResolvedAccountsConfig { return accountConfigs.get(db)?.() ?? DEFAULT_ACCOUNTS; }
 
+const launchBarriers = new WeakMap<Db, () => boolean>();
+/**
+ * The launch barrier (packet 2.8.1): closed from process start until the end of boot recovery. The
+ * scheduler registers its boot hold. Nothing becomes `held` behind it, so the commit's refusal is
+ * a second line of defence that should never fire.
+ */
+export function configureBarrier(db: Db, closed: () => boolean): void { launchBarriers.set(db, closed); }
+function barrierClosed(db: Db): boolean { return launchBarriers.get(db)?.() ?? false; }
+
 /**
  * The runner registers its adapter's spawn-closed report as soon as the provider call settled, so
  * an absent, never-registered unit can be read as `unscoped_exit` once the spawn path is closed.
@@ -507,6 +516,20 @@ export class AttemptStore {
   /** R's no-grant branch (packet 2.5.3): the attempt keeps its route and `queue_key`, unbound from the re-parked dispatch. */
   unbindQueued(attemptId: string): void {
     this.db.prepare("UPDATE execution_attempts SET dispatch_id = NULL, updated_at = ? WHERE attempt_id = ? AND state = 'queued'").run(this.iso(), attemptId);
+  }
+
+  /**
+   * Boot (packet 2.8.2, `held` bound to a `start_attempted` dispatch with no session): the commit
+   * never happened, so no provider was called. The attempt goes back to `queued`, keeping its route
+   * and `queue_key`, unbound from the dispatch, with its claims released. Inside the caller's transaction.
+   */
+  requeueNotEntered(attemptId: string, reason: string): Released[] {
+    const a = this.get(attemptId);
+    if (a?.state !== "held") return [];
+    const released = this.releaseClaims(a, reason);
+    this.db.prepare("UPDATE execution_attempts SET state = 'queued', dispatch_id = NULL, session_id = NULL, deadline_at = NULL, updated_at = ?, reason = ? WHERE attempt_id = ? AND state = 'held'")
+      .run(this.iso(), redactText(reason), attemptId);
+    return released;
   }
 
   /** A `queued` attempt that will never be granted (a cancel, a refusal, a re-park that replaced it). It held nothing. */
@@ -959,6 +982,7 @@ export class AttemptStore {
     }
     // Step 2: the account is resolved again; a regrouped or re-limited account is not the one the
     // attempt was granted under. With enforcement off the expected key is none.
+    if (barrierClosed(this.db)) return refuse("boot_barrier");
     // Two changes are compatible (2c, PR #300 review finding 3): enforcement turned off, which only
     // loosens what the attempt was granted under, and a raised limit on the same account shape.
     // Everything else (a regroup, a removed member, a lowered limit, a newly declared account) refuses.
