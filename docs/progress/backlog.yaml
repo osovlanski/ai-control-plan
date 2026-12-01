@@ -10,7 +10,7 @@
 # - lane owner: only itay can do it (a host step, a secret, a login or a decision).
 # - Acceptance commands come from this file at origin/main, never from the task worktree.
 #
-# Reconciled ai-control-plan on 2026-11-26 at b4fae0a74e586957294492ac7611595ded36b6d5.
+# Reconciled ai-control-plan on 2026-12-01 at cc9438360b3f29f7341c9551c0967aa5329932c4.
 version: 1
 items:
   # ── Stage 3: the first autonomous loop ──────────────────────────────────────────────
@@ -38,7 +38,7 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 3 P0-3; thread started 2026-11-13"
-    notes: "P0-3 implementation shipped. Record G8 and G20 against the deployed host; the earlier timer check was isolated."
+    notes: "Shipped in code (#172). Recorded 2026-11-13 on an isolated scratch plane: G20 PASS, G8 at the gate with real probes PASS; G8 through an autopilot task was BLOCKED then because no route created an attempt. That blocker is gone: the dispatcher shipped (P0-6) and attempt 17 launched on the deployed box, which shows the gate admitted an idle host. Still unrecorded against the deployed host: the refusal path (a task refused with host_busy and autopilot.parked while the agent slice is busy, launching again once it is clear) and the close timer ending a live scope at the window end. Smallest remaining step: one owner-operated refusal check and one window close on the deployed plane; both need itay's approval for a live window, so they stay pending the operator decision."
 
   - id: p0-4-acceptance-runner
     title: "Verify the shipped acceptance runner on OCI"
@@ -51,7 +51,7 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 3 P0-4; PROJECT_MEMORY 2026-11-12 finding (uncommitted checkpoint)"
-    notes: "Implementation shipped. Capture live acceptance on the isolated snapshot with the deployed wrapper during G15. Existing tests cover G10, G25 and G28."
+    notes: "Shipped (#175). Live evidence now exists: attempt 17 (draft PR #270) ran acceptance on the box and recorded PASSED for install, typecheck, lint and test on d82790e, with commands from origin/main at c5eca71. Existing tests cover G10, G25 and G28. Not shown by the PR body: that the run used the deployed accept-as-agent wrapper on the isolated snapshot with the offline writable set. Smallest remaining step, read-only: copy the attempt-17 acceptance run record (wrapper, snapshot path, writable set, exit codes) into the G15 audit doc, then close this item with G15."
 
   - id: g15-first-loop-live
     title: "G15: one real item end to end on OCI to a draft PR with no human step"
@@ -64,7 +64,7 @@ items:
     profile: auto
     night: false
     source: "plan §F stage 3 exit (G15, then G3, G12, G29)"
-    notes: "Verified 2026-11-21: attempt 10 passed offline install, typecheck and lint, then failed the Codex probe with EACCES (test fixed by #227, merged). Attempt 11 ran a six-day-old reused reservation tree, so #227 never applied (fixed by #234, migration 053, merged 2026-11-21). All 11 attempts per item are used. Next: deploy main with #234 to the box, set autopilot.attemptsPerItem to 12 and run attempt 12 in an owner-operated window (live Autopilot window needs itay's approval). Acceptance: completed verification (P0-4 acceptance evidence) and one linked draft PR. Exclude the retired D3/D5 reservation items from the window."
+    notes: "Evidence 2026-11-26: attempt 17 for legacy-run-cli-version produced draft PR #270 (aos-publication pub_09d37aea-fa72-4a3b-abfb-86cda2843e1a, reservation df490fff-268e-4374-bd64-81ec10c81f00). Its body records acceptance PASSED on d82790e (install, typecheck, lint, test) with commands taken from origin/main at c5eca71, and #270 merged as b4fae0a. That supports the exit criterion 'verified acceptance and one linked draft PR'. The earlier attempt-12 plan (deploy #234, raise attemptsPerItem to 12) is obsolete; no further attempts are needed. Not supported by retained evidence: that no human step sat between the window start and the draft PR, and the final task and publication states. Smallest remaining step, read-only on the box (no live change): save the attempt-17 audit (task, attempt, publication and acceptance rows; window start and who started it) into docs/autopilot/g15-first-loop.md, then close this item and start G3, G12 and G29. Until that audit is in the repo, this item stays open."
 
   # ── Owner steps and decisions carried from P0-A ─────────────────────────────────────
   - id: p0-a2-host-drive
@@ -105,7 +105,7 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 4, §C.5; decisions D-11, D-14"
-    notes: "Fail-closed restore, reconciliation, heartbeat code, local backup and runbook shipped. Remaining work is external heartbeat setup, nightly backup timer and D-11 off-host copy. The replacement-host drill is tracked separately."
+    notes: "Fail-closed restore, reconciliation, heartbeat code, local backup and runbook shipped. Remaining work is external heartbeat setup, nightly backup timer and D-11 off-host copy. The replacement-host drill is tracked separately. Open owner decision D-11 (off-host backup destination; the plan default is an OCI Object Storage bucket in the same tenancy, client-side encrypted, 7-day retention, key kept out of the repo, a small storage cost, and a restore needs the key). Until itay chooses a destination the nightly timer can only write the local copy, so the off-host copy that G18 restores from does not exist. That blocks p0-7-replacement-drill (restore onto a fresh host, report matches GitHub, recovery time recorded, old token revoked) and, through it, p1-0-codex-fallback, p1-3-aos-cli and p1-6-scorecard."
 
   - id: p0-7-replacement-drill
     title: "Replacement-host restore drill with token rotation (G18), then all of G0-G29"
@@ -197,19 +197,6 @@ items:
     source: "plan §F stage 5; decision D-7 open"
 
   # ── Cockpit ─────────────────────────────────────────────────────────────────────────
-  - id: cockpit-autopilot-view
-    title: "Cockpit shows the plane's autopilot state read-only (after the plane publishes it as a contract)"
-    phase: "auto-copilot stage 5"
-    repo: cockpit
-    size: M
-    depends_on: []
-    files: ["controlPlane.ts", "public/**"]
-    lane: manual-cloud
-    profile: auto
-    night: false
-    source: "plan §E.6 Cockpit as the first installed app; cockpit AGENTS.md contract rule"
-    notes: "Contract lands in ai-control-plan first, then Cockpit vendors it SHA-pinned."
-
   # Runtime correctness, traceability, and UX
 
   # tlm-03 (task provenance) shipped and was removed 2026-11-25: CLI half #231, Web half #255.
@@ -312,7 +299,7 @@ items:
     profile: best-quality
     night: false
     source: "itay 2026-11-21 spec item 4; vNext 10–13 subtasks (parent_task_id has no producer)"
-    notes: "An estimate of a parent is the sum over its subtasks plus measured overhead, each with its own evidence. Design: docs/agentic-os-qcq-06-plan.md (PROPOSED 2026-11-26): operator-created subtasks first, advisory breakdown read, slices S1-S7; no code before itay answers its section 9 questions."
+    notes: "An estimate of a parent is the sum over its subtasks plus measured overhead, each with its own evidence. Design: docs/agentic-os-qcq-06-plan.md (PROPOSED 2026-11-26): operator-created subtasks first, advisory breakdown read, slices S1-S7; no code before itay answers its section 9 questions. S2 (pure parent estimate in core, parent-estimate/1) merged as #276."
 
   - id: qcq-07-provider-qualification
     title: "Qualify a new provider: conformance, fake acceptance suite, then one budgeted paid run"
