@@ -93,13 +93,15 @@ describe("GET /api/autopilot/retro (API 2.27)", () => {
   it("the most frequent stored reason is the top reason", async () => {
     await boot();
     for (const [i, item] of ["x", "y", "z"].entries()) {
-      const a = attempt(`item-${item}`, "failed", "acceptance failed", 20 + i);
+      // The reason the acceptance runner writes when it fails an attempt: counted once, under the run.
+      const a = attempt(`item-${item}`, "failed", "acceptance failed: a command failed", 20 + i);
       acceptance(a.id, 1, "failed", "a command failed", 20 + i);
     }
     const r = await get("/api/autopilot/retro?since=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z");
     if (!r.body.sufficient) throw new Error("expected sufficient evidence");
     expect(r.body.topReason).toMatchObject({ source: "acceptance", state: "failed", reason: "a command failed", count: 3 });
-    expect(r.body.topReasonTiedWith).toBe(1); // the three attempts' own "acceptance failed" reason
+    expect(r.body.topReasonTiedWith).toBe(0);
+    expect(r.body.groups).toHaveLength(1);
     expect(r.body.passedAttempts).toBe(0);
   });
 

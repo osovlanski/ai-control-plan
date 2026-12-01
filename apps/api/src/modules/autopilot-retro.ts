@@ -7,6 +7,9 @@
  *   its own reason. A later passing run of the same attempt does not erase it.
  * - `attempt`: an attempt that ended `failed`, `blocked`, `cancelled`, `conflict` or `external`,
  *   with the attempt's reason.
+ * An attempt that ended because its last acceptance run did not pass (its reason is the one the
+ * acceptance runner wrote, see ACCEPTANCE_ATTEMPT_REASONS) is listed once, under that run: the
+ * attempt-level row would count the same failure twice.
  * A group is (source, state, reason) exactly as stored: no text is paraphrased, merged or guessed.
  * Each outcome cites `taskId/attemptId/runNo` (`-` for a task the attempt never got or an
  * attempt-level outcome). Fewer than RETRO_MIN_ATTEMPTS attempts is `insufficient evidence`: no
@@ -56,6 +59,15 @@ export type AutopilotRetro =
 interface AttemptRow { id: string; item_id: string; attempt_no: number; task_id: string | null; state: string; reason: string | null; created_at: string; updated_at: string; final_at: string | null }
 interface RunRow { attempt_id: string; run_no: number; state: string; reason: string | null; started_at: string; ended_at: string | null }
 
+/** The attempt reasons the acceptance runner writes (acceptance-run.ts, the verdict table). */
+const ACCEPTANCE_ATTEMPT_REASONS = new Set([
+  "stop: acceptance stopped", "acceptance: tracked tree changed", "budget_exhausted: acceptance cut at the deadline",
+  "acceptance cut during a command that is not replay-safe", "acceptance could not run",
+]);
+const endedByRun = (attemptReason: string | null, last: RunRow | undefined): boolean =>
+  !!last && last.state !== "passed" && attemptReason !== null &&
+  (attemptReason === `acceptance failed: ${last.reason}` || ACCEPTANCE_ATTEMPT_REASONS.has(attemptReason));
+
 const tableExists = (db: Db, name: string) =>
   !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 
@@ -89,7 +101,7 @@ export function autopilotRetro(db: Db, since: string, until: string): AutopilotR
         at: r.ended_at ?? r.started_at, cite: { taskId: a.task_id, attemptId: a.id, runNo: r.run_no },
       });
     }
-    if ((ATTEMPT_NON_PASS as readonly string[]).includes(a.state)) {
+    if ((ATTEMPT_NON_PASS as readonly string[]).includes(a.state) && !endedByRun(a.reason, runs.at(-1))) {
       outcomes.push({
         source: "attempt", state: a.state, reason: a.reason, itemId: a.item_id, attemptNo: a.attempt_no,
         at: a.final_at ?? a.updated_at, cite: { taskId: a.task_id, attemptId: a.id, runNo: null },
