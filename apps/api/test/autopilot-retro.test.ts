@@ -1,5 +1,5 @@
 /**
- * G5 (API 2.26): `GET /api/autopilot/retro` over seeded attempts and acceptance runs on a real
+ * G5 (API 2.27): `GET /api/autopilot/retro` over seeded attempts and acceptance runs on a real
  * plane. Rows are seeded because the runners that write them are covered elsewhere
  * (autopilot*.test.ts, acceptance-run.test.ts); this file covers the grouping, the citations, the
  * evidence floor and the route's refusals.
@@ -56,7 +56,7 @@ function acceptance(attemptId: string, runNo: number, state: string, reason: str
     VALUES(?,?,?,?,'origin/main',?,?,'[]',?,?)`).run(`acc_${attemptId}_${runNo}`, attemptId, runNo, "b2".repeat(20), state, reason, at(day, 6 + runNo), at(day, 6 + runNo));
 }
 
-describe("GET /api/autopilot/retro (API 2.26)", () => {
+describe("GET /api/autopilot/retro (API 2.27)", () => {
   it("groups blocked, crashed-then-passed and cut attempts by stored reason, every outcome cited", async () => {
     await boot();
     const blocked = attempt("item-a", "blocked", "approval denied", 20);

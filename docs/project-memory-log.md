@@ -1114,6 +1114,13 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Decision (clarifies Q7):** a part has a status. `no-evidence` nulls the totals and is named in `totals.missing`; planning under operator-authored decomposition is `not-applicable`, left out of the sum and named in `warnings`. Otherwise every stage A total would be null.
 - **Decision (clarifies 4.3):** a `failure` handoff row classifies a run as a retry even when Harness `origin.kind` is `handoff`.
 
+## qcq-04b part 2b direct start and re-resolve (2026-11-26)
+
+- With enforcement on, `POST /api/tasks/:id/start` reserves in its `CREATED -> ROUTING` transaction (`Scheduler.reserveDirect`): an account it cannot get answers 202 `{ queued: true, reason: "resource_wait", ... }` and the task waits `WAITING_RESOURCE`; the grant pass starts it later through a dispatch on the confirmed route. Legacy path: 409 `account_requires_harness`.
+- The provider-entry commit re-resolves the account (`configureAccounts` registry; refusal `account_changed`). An entry refusal still fails the session; parking by reason is 2c. Packet section 8.4.
+- Agent-lane tests need `options: { agentUser: true }` on the fake assistants plus `config.execution.agentUser`, or routing finds no candidate. `[FAKE:APPROVAL]` holds a live provider only with `config.policy.approvalMode = "prompt-on-escalation"`. Route calls need the bearer from `readCredential(credentialPath(config.dir))`.
+- PR #300 review (API 2.26): a full account with the scheduler disabled refuses the start 409 `scheduler_disabled` (rolled back, task stays CREATED); MCP `start_task` returns the 202 as a queued success and names `account_requires_harness` / `scheduler_disabled`; CLI and shell view show a queued start. Packet 8.4 note 8. Still 2c: `account_changed` on a raised limit or enforcement turned off, deadline D for a held direct attempt.
+
 ## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)
 
 - `GET /api/tasks/:id` `verification` gains `evidence` (`task-outcome.ts` `verificationEvidence`): `testedSha` is the `git_ref` of the session's newest `pre_verification` checkpoint written at or before the run's `claimed_at`; `verification_runs` still stores no SHA, and nothing was migrated.
@@ -1140,7 +1147,7 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - Unlike `GET /api/tasks/:id` `verification` (latest session only), provenance keeps each run's verification, so an earlier session's tested revision stays visible after a new session starts.
 - **Decision:** run tokens come from the run's `usage.updated` events folded under the assistant manifest's `usageAccounting` (`cumulative` max per field, `delta` sum, `none` null), not `runs.usage`: the Harness path never writes `runs.usage`. Cache reads are `cacheReadInputTokens` (Claude) or `cachedInputTokens` (Codex); `inputTokens` excludes cache reads on both, so `cacheReadShare = cacheRead / (input + cacheRead)`. An unreported field is null, never 0; a task total is null when any reporting run lacks the field.
 
-## 2026-12-01 — G5 cited Autopilot retro, API 2.26 (SHIPPED)
+## 2026-12-01 — G5 cited Autopilot retro, API 2.27 (SHIPPED)
 
 - `GET /api/autopilot/retro?since=<UTC date|timestamp>[&until=]` (`tasks.read`, module `autopilot-retro.ts`) takes the attempts created in the window and groups their non-pass outcomes by (source, state, stored reason): acceptance runs `failed`/`blocked`/`cut`/`crashed`, and attempts ending `failed`/`blocked`/`cancelled`/`conflict`/`external`. A later passing run does not erase an earlier non-pass run. Each outcome cites `taskId/attemptId/runNo`; `topReason` is the largest group.
 - `topReasonTiedWith` counts other groups as large as the top one; the CLI then says there is no single top reason yet.

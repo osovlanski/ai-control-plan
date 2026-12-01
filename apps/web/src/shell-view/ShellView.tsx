@@ -175,7 +175,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
       p = await runPreview(goal);
       if (!p.chosen) { setStatus(`${p.taskId}: no eligible assistant, nothing started`); return; }
       const started = await api.start(p.taskId, undefined, p.digest ?? undefined);
-      setStatus(`started ${p.taskId} on ${started.assistantId}`);
+      setStatus(started.queued ? `queued ${p.taskId} on ${started.assistantId}: its account is full, it starts when a slot frees` : `started ${p.taskId} on ${started.assistantId}`);
       setLine("");
       setPreview(null);
       setSelectedId(p.taskId);

@@ -9,7 +9,7 @@ import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
-import { AttemptStore, announceReleased, attemptStatuses, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
+import { AttemptStore, announceReleased, attemptStatuses, configureAccounts, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
 
@@ -53,6 +53,17 @@ export interface SchedulerDeps {
 }
 
 /** One process, one SQLite owner, one re-armed timer. No provider execution exactly-once claim. */
+/**
+ * A direct start that would have to wait for its account cannot queue while the scheduler is disabled:
+ * nothing would ever grant it. `reserveDirect` throws this inside the start's transaction, so the
+ * task stays CREATED and nothing is written.
+ */
+export class DirectQueueUnavailableError extends Error {
+  constructor(readonly account: string, readonly detail: string) {
+    super(`account ${account} is full and the scheduler is disabled, so this start cannot queue; nothing started`);
+  }
+}
+
 export class Scheduler {
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = true;
@@ -73,6 +84,7 @@ export class Scheduler {
     // A release made outside the scheduler (the session-terminal rule in `SessionStore.terminalize`)
     // still hands the freed units to the next FIFO waiter, after its transaction committed.
     this.unlisten = onClaimsReleased(d.db, released => this.afterRelease(released));
+    configureAccounts(d.db, () => this.accounts);
     d.orchestrator.scheduler = this;
     d.tasks.onTerminal = taskId => this.taskTerminal(taskId);
     this.schedules = new ScheduleService({
@@ -1177,6 +1189,56 @@ export class Scheduler {
     this.grantInTx(attempt.attempt_id, dispatch.dispatch_id, dispatch.condition_generation, dispatch.task_id);
     return { outcome: 'held' };
   }
+
+  /**
+   * R for a direct `/start` (qcq-04b part 2b, packet 2.4 table row 2), inside the caller's
+   * `CREATED -> ROUTING` transaction. Only an account requirement makes a direct start wait: with
+   * enforcement off, or no account for (chosen, runAs), it is `none` and the start runs as today.
+   * Otherwise the direct attempt is created with its route and account and either granted (`held`,
+   * claims without a dispatch; the session binds to it) or queued: the task goes `WAITING_RESOURCE`
+   * on a wait naming the attempt, and the grant pass launches it later on this route. On the legacy
+   * path an account is refused (`account_requires_harness`).
+   */
+  reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', confirm?: { assistantId?: string; compositionDigest?: string | null }):
+    { outcome: 'none' } | { outcome: 'held'; attemptId: string } | { outcome: 'refused'; account: string } |
+    { outcome: 'waiting'; attemptId: string; account: string; limit: number | null; reason: string; liveOwners: number } {
+    if (!this.accounts.enforce) return { outcome: 'none' };
+    const task = this.d.tasks.get(taskId);
+    if (!task || task.mode !== 'single') return { outcome: 'none' };
+    const runAs = task.run_as === 'agent' ? 'agent' : 'plane';
+    const identity = accountKey(this.accounts, chosen, runAs);
+    if (!identity.key) return { outcome: 'none' };
+    const at = this.iso();
+    const attempt = this.attempts.createQueued({ taskId, kind: 'direct', dispatchId: null, path, runAs, queueKey: at, requirements: [], reason: 'direct start' });
+    this.attempts.setRoute(attempt.attempt_id, { routingDecisionId, assistantId: chosen,
+      account: { key: identity.key, source: identity.source, hash: accountConfigHash(this.accounts, identity) } });
+    if (confirm) this.d.db.prepare('UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?').run(JSON.stringify({ confirm }), attempt.attempt_id);
+    if (path === 'legacy') {
+      this.attempts.dropQueued(attempt.attempt_id, `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path`);
+      // The refusal is on the record as the attempt's `attempt.dropped`, with this reason.
+      this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+      return { outcome: 'refused', account: identity.key };
+    }
+    const blocked = this.grantBlocker(attempt.attempt_id);
+    if (!blocked) {
+      for (const claim of this.attempts.grant(attempt.attempt_id, null, null)) {
+        this.record(taskId, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
+          capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: attempt.attempt_id });
+      }
+      return { outcome: 'held', attemptId: attempt.attempt_id };
+    }
+    // Nothing grants a queued attempt while the scheduler is disabled: refuse, rolling the whole start back.
+    if (!this.enabled) throw new DirectQueueUnavailableError(identity.key, blocked);
+    this.insert(taskId, { kind: 'resource', notBefore: at, reason: `resource_wait: ${blocked}`, resource: identity.key, units: 1 }, 'scheduler', 0,
+      [{ at, actor: 'scheduler', outcome: 'reparked', reason: `resource_wait: ${blocked}` }], undefined, [], 'intake',
+      { resource: identity.key, units: 1, attemptId: attempt.attempt_id, queuedAt: at });
+    this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
+    this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { reason: 'resource_wait', detail: blocked, account: identity.key, attemptId: attempt.attempt_id, start: 'direct' });
+    return { outcome: 'waiting', attemptId: attempt.attempt_id, account: identity.key, limit: identity.limit, reason: blocked, liveOwners: this.claimed(identity.key) };
+  }
+
+  /** After a direct start's transaction committed: a queued one may already be grantable (packet 2.5.1). */
+  directQueued(taskId: string): void { this.publish(taskId); this.schedulePass(); }
 
   /**
    * Why this attempt cannot be granted now, or undefined when it can (packet 2.5.1): a requirement

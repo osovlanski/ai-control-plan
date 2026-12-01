@@ -124,13 +124,19 @@
 // { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
 // edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
 // Read-time only; no migration, no new capability.
-// 2.26 (additive, G5 cited retro): `GET /api/autopilot/retro?since=<UTC date|timestamp>[&until=]`
+// 2.26 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
+// 202 `{ queued: true, reason: "resource_wait", account, limit, liveOwners, detail, assistantId, taskId,
+// state: "WAITING_RESOURCE", startedAt }` (the account is full; a later grant launches the run), 409
+// `account_requires_harness` (the start would run on the legacy path; the task moves to WAITING_INPUT) and
+// 409 `scheduler_disabled` (the account is full and nothing could grant a queued start; the task stays
+// CREATED). Enforcement is still refused at config load, so none of these is reachable yet.
+// 2.27 (additive, G5 cited retro): `GET /api/autopilot/retro?since=<UTC date|timestamp>[&until=]`
 // (`tasks.read`) lists the attempts created in the window and, from 3 attempts up, groups their
 // non-pass outcomes (acceptance runs failed/blocked/cut/crashed, attempts failed/blocked/cancelled/
 // conflict/external) by (source, state, stored reason), each outcome citing taskId/attemptId/runNo,
 // with the largest group as `topReason`. Below 3 attempts it serves `sufficient: false` and no
 // groups. Window at most 366 days. Read-time only; no migration, no new capability.
-export const CONTROL_PLANE_API_VERSION = "2.26";
+export const CONTROL_PLANE_API_VERSION = "2.27";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

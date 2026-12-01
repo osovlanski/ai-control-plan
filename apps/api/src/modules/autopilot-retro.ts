@@ -1,5 +1,5 @@
 /**
- * G5 (API 2.26): a retro of Autopilot attempts from plane records, every line cited.
+ * G5 (API 2.27): a retro of Autopilot attempts from plane records, every line cited.
  *
  * Read-only and derived at read time. It takes the attempts created in a window and groups their
  * non-pass outcomes by what the plane stored about them:

@@ -482,7 +482,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         // An initial start is one logical operation per task. The plane scopes its key to the
         // credential and fingerprints the body, so revised options cannot replay another start.
         const idempotencyKey = `aos-start:${createHash("sha256").update(arg!).digest("hex")}`;
-        let result: { taskId?: unknown; runId?: unknown; assistantId?: unknown; replayed?: unknown } | null;
+        let result: { taskId?: unknown; runId?: unknown; assistantId?: unknown; replayed?: unknown; queued?: unknown; reason?: unknown; state?: unknown } | null;
         try {
           result = await client.request("POST", `/api/tasks/${id}/start`, {
             body: {
@@ -502,6 +502,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
             throw new PlaneError(`${e.reason} (${detail}).${retry}`, status);
           }
           throw missing(e);
+        }
+        // API 2.26: 202 `resource_wait` is an accepted start whose run begins when the assistant's account frees.
+        if (result && result.taskId === arg && result.queued === true && result.reason === "resource_wait" && typeof result.assistantId === "string" && result.assistantId.trim()) {
+          print(values.json ? json(result) : stripVTControlCharacters(
+            `${result.replayed === true ? "Previously queued" : "Queued"} ${arg} on ${result.assistantId}: its account is full, so it starts by itself when a slot frees`,
+          ));
+          return 0;
         }
         if (!result || result.taskId !== arg || typeof result.runId !== "string" || !result.runId.trim() ||
             typeof result.assistantId !== "string" || !result.assistantId.trim()) {

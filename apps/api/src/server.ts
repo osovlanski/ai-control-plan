@@ -45,7 +45,7 @@ import { TaskStageReader } from "./modules/task-stage.js";
 import { registerAcceptanceCriteriaRoute } from "./modules/acceptance-criteria.js";
 import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
 import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
-import { Scheduler } from "./modules/scheduler.js";
+import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
 import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
@@ -663,7 +663,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.get("/api/autopilot", read.tasks, () => ({ ...autopilot.status(), windows: autopilot.windows(), attempts: autopilot.attempts(20), dispatcher: dispatcher.status(), restore: restore.status() }));
   registerAutopilotStateRoute(app, read.tasks, { autopilot, dispatcher, restore, now }); // autopilot state v1, API 2.21
   registerAcceptanceCriteriaRoute(app, read.tasks, db); // ver-02 criteria per SHA, API 2.23
-  registerAutopilotRetroRoute(app, read.tasks, db, now); // G5 cited retro, API 2.26
+  registerAutopilotRetroRoute(app, read.tasks, db, now); // G5 cited retro, API 2.27
   // P0-7b (§C.5): restore state (a summary, never the report), the reconciliation, and the
   // operator's read-back of the report, which a start after a restore requires.
   app.get("/api/autopilot/restore", read.tasks, () => restore.status());
@@ -1157,13 +1157,35 @@ export function buildServer(deps: ServerDeps): BuiltServer {
    */
   const launch = async (taskId: string, chosen: AssistantId, routingDecisionId: number, extra: () => Record<string, unknown>, guard: StartGuard,
     composition?: StartBinding): Promise<StartOutcome> => {
+    let reserved: ReturnType<Scheduler["reserveDirect"]> = { outcome: "none" };
     try {
-      db.transaction(() => { tasks.transition(taskId, "ROUTING"); guard.record?.(); })();
+      db.transaction(() => {
+        tasks.transition(taskId, "ROUTING");
+        // qcq-04b part 2b (packet 2.4): the launch reservation of a direct start, in this transaction.
+        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), guard.confirm);
+        guard.record?.();
+      })();
       guard.recorded = guard.record !== undefined;
       guard.startedAt = now().toISOString();
     } catch (err) {
       const state = tasks.get(taskId)?.state;
+      // The reservation rolled back with the transaction: the task is still CREATED and may be started later.
+      if (err instanceof DirectQueueUnavailableError) {
+        return { status: 409, body: { error: message(err), reason: "scheduler_disabled", account: err.account, detail: err.detail, ...(state ? { currentState: state } : {}) } };
+      }
       return { status: 409, body: { error: message(err), reason: "invalid_state", ...(state ? { currentState: state } : {}) } };
+    }
+    const r = reserved as ReturnType<Scheduler["reserveDirect"]>; // assigned inside the transaction callback
+    if (r.outcome === "refused") {
+      scheduler.publish(taskId);
+      return { status: 409, body: { error: `account ${r.account} is enforced and this start runs on the legacy execution path; nothing started`,
+        reason: "account_requires_harness", account: r.account, taskId, state: tasks.get(taskId)?.state } };
+    }
+    if (r.outcome === "waiting") {
+      // A capacity wait never reaches the catch below that marks the task FAILED (packet 2.4).
+      scheduler.directQueued(taskId);
+      return { status: 202, body: { queued: true, reason: "resource_wait", account: r.account, limit: r.limit, liveOwners: r.liveOwners,
+        detail: r.reason, assistantId: chosen, taskId, state: tasks.get(taskId)?.state ?? "WAITING_RESOURCE", ...webLinkFor(taskId), startedAt: guard.startedAt } };
     }
     try {
       const { runId } = await orchestrator.startTask(taskId, chosen, {
@@ -1235,7 +1257,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
           out.body = { ...out.body, taskId, state: tasks.get(taskId)?.state ?? "ROUTING", ...webLinkFor(taskId),
             startedAt: guard.startedAt, ...(key !== undefined ? { replayed: false } : {}) };
         }
-        // Only a start that took effect is recorded; a refusal changed nothing and may be retried with the key.
+        if (out.status === 202 && key !== undefined) out.body = { ...out.body, replayed: false };
+        // Only a start that took effect (or queued, or moved the task to WAITING_INPUT) is recorded; a refusal that changed nothing may be retried with the key.
         if (guard.recorded && key !== undefined) idempotency.complete(kid, "task.start", key, out.status, out.body);
         return reply.status(out.status).send(out.body);
       } finally { release(); }

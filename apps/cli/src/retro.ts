@@ -1,5 +1,5 @@
 /**
- * `aos autopilot retro` (G5): the plane's cited retro (`GET /api/autopilot/retro`, API 2.26),
+ * `aos autopilot retro` (G5): the plane's cited retro (`GET /api/autopilot/retro`, API 2.27),
  * printed. The plane does the grouping; this prints it and lints it: every outcome line must cite
  * `[taskId/attemptId/runNo]`, and output that fails the lint is refused, not printed. Below the
  * plane's evidence floor the text is exactly `insufficient evidence`.
@@ -19,7 +19,7 @@ export interface RetroDeps {
 export const RETRO_USAGE = `usage: aos autopilot retro [--since <date|Nd>] [--until <date>] [options]
 
   Non-pass outcomes of the Autopilot attempts created in the window, grouped by the reason the
-  plane stored, each cited as [taskId/attemptId/runNo] (GET /api/autopilot/retro, API 2.26).
+  plane stored, each cited as [taskId/attemptId/runNo] (GET /api/autopilot/retro, API 2.27).
   --since defaults to 7d (seven days ago). Fewer than 3 attempts prints "insufficient evidence".
 
 Capability: tasks.read.
@@ -84,7 +84,7 @@ export async function runRetro(argv: string[], deps: RetroDeps): Promise<number>
     const r = await deps.connect("tasks.read", { api: values.api, credential: values.credential })
       .request<AutopilotRetro>("GET", `/api/autopilot/retro?${query}`);
     if (typeof r?.sufficient !== "boolean" || !Array.isArray(r.attempts) || (r.sufficient && !Array.isArray(r.groups))) {
-      throw new PlaneError("The plane did not return the API 2.26 retro shape");
+      throw new PlaneError("The plane did not return the API 2.27 retro shape");
     }
     if (values.json) { deps.out(redactSecrets(JSON.stringify(r, null, 2))); return 0; }
     const text = stripVTControlCharacters(retroText(r));
@@ -94,7 +94,7 @@ export async function runRetro(argv: string[], deps: RetroDeps): Promise<number>
     return 0;
   } catch (e) {
     const message = e instanceof PlaneError && e.status === 404
-      ? "This route is unavailable on the connected plane (it predates API 2.26)."
+      ? "This route is unavailable on the connected plane (it predates API 2.27)."
       : e instanceof Error ? e.message : String(e);
     deps.err(redactSecrets(stripVTControlCharacters(`aos autopilot retro: ${message}`)));
     return 1;
