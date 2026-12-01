@@ -1,0 +1,14 @@
+[Unit]
+Description=aos: back up the plane database, then run the optional off-host hook (P0-7)
+
+[Service]
+Type=oneshot
+# The only setting this needs is the repo path: AOS_REPO_DIR=/abs/path in the operator-owned file
+# below (no destination, host or credential belongs in it). The hook is looked up separately, see
+# setup/aos-backup. A missing file is fine; the script then uses its own checkout.
+EnvironmentFile=-%h/.config/aos/backup.env
+ExecStart=/usr/bin/env bash -c 'exec "$${AOS_REPO_DIR:-%h/ai-control-plan}/setup/aos-backup"'
+# Backups hold the whole plane database.
+UMask=0077
+TimeoutStartSec=3h
+Nice=10
