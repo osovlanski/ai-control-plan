@@ -124,7 +124,13 @@
 // { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
 // edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
 // Read-time only; no migration, no new capability.
-export const CONTROL_PLANE_API_VERSION = "2.25";
+// 2.26 (additive, G5 cited retro): `GET /api/autopilot/retro?since=<UTC date|timestamp>[&until=]`
+// (`tasks.read`) lists the attempts created in the window and, from 3 attempts up, groups their
+// non-pass outcomes (acceptance runs failed/blocked/cut/crashed, attempts failed/blocked/cancelled/
+// conflict/external) by (source, state, stored reason), each outcome citing taskId/attemptId/runNo,
+// with the largest group as `topReason`. Below 3 attempts it serves `sufficient: false` and no
+// groups. Window at most 366 days. Read-time only; no migration, no new capability.
+export const CONTROL_PLANE_API_VERSION = "2.26";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

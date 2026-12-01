@@ -20,6 +20,8 @@ export const AUTOPILOT_USAGE = `usage: aos autopilot <command> [options]
 
   status                  current state and recent attempt IDs (GET /api/autopilot/state)
   acceptance <attemptId>  recorded acceptance runs (GET /api/autopilot/attempts/:id/acceptance)
+  retro [--since <date|Nd>] non-pass outcomes grouped by stored reason, each cited
+                          (GET /api/autopilot/retro, API 2.26; aos autopilot retro --help)
 
 Capability: tasks.read.
 ${optionsHelp}`;
