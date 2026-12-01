@@ -10,7 +10,8 @@ import type { RateLimiter } from "./ratelimit.js";
  */
 type ErrorCode =
   | "invalid_input" | "repo_not_allowed" | "not_found" | "idempotency_conflict" | "idempotency_in_progress"
-  | "invalid_state" | "route_changed" | "no_eligible_assistant" | "rate_limited" | "plane_unavailable" | "internal";
+  | "invalid_state" | "route_changed" | "no_eligible_assistant" | "account_requires_harness" | "scheduler_disabled"
+  | "rate_limited" | "plane_unavailable" | "internal";
 
 export class ToolError extends Error {
   constructor(readonly code: ErrorCode, message: string, readonly retryable = false, readonly extra: Record<string, unknown> = {}) { super(message); }
@@ -182,11 +183,15 @@ export class Tools {
     const body: Record<string, unknown> = { idempotencyKey: input.idempotencyKey };
     if (input.confirm !== undefined) body.confirm = input.confirm;
     const res = await this.deps.plane.startTask(taskId, body);
-    if (res.status !== 200) throw new PlaneError(res);
+    // 202 (API 2.26): the assistant's account is full, so the start is queued and runs when it frees.
+    // That is an accepted start with no run yet, not a refusal.
+    const queued = res.status === 202 && res.body.queued === true && res.body.reason === "resource_wait";
+    if (res.status !== 200 && !queued) throw new PlaneError(res);
     const b = res.body;
     return {
       taskId, state: b.state, runId: b.runId ?? null, assistantId: b.assistantId, webLink: b.webLink ?? this.link(taskId),
       replayed: b.replayed === true, startedAt: b.startedAt,
+      ...(queued ? { queued: true, queuedReason: "resource_wait" } : {}),
     };
   }
 }
@@ -200,6 +205,8 @@ export function fromPlane(res: PlaneResponse): ToolError {
     case "invalid_state": return new ToolError("invalid_state", "only a CREATED task can start", false,
       typeof res.body.currentState === "string" ? { currentState: res.body.currentState } : {});
     case "route_changed": return new ToolError("route_changed", "the route changed since it was proposed; nothing started. Review the new proposal.", false, { proposal: res.body.proposal });
+    case "account_requires_harness": return new ToolError("account_requires_harness", "this assistant's account is limited and the task would run on the legacy path, which cannot hold a limit; the task is waiting for the operator");
+    case "scheduler_disabled": return new ToolError("scheduler_disabled", "this assistant's account is full and the host's scheduler is off, so the start cannot queue; nothing started");
     case "no_eligible_assistant": return new ToolError("no_eligible_assistant", "no assistant is eligible for this task right now", true);
     case "repo_not_allowed": return new ToolError("repo_not_allowed", "repo is not an exposed repository alias");
     case "invalid_input": return new ToolError("invalid_input", "the plane refused the arguments");
@@ -234,6 +241,7 @@ function summarize(tool: ToolName, out: Record<string, unknown>): string {
       return `Created ${String(out.taskId)} in ${String(out.repo)} (not started${out.replayed ? ", replayed" : ""}). ${p.summary} Web: ${String(out.webLink)}`;
     }
     case "start_task":
+      if (out.queued === true) return `Queued ${String(out.taskId)} on ${String(out.assistantId)}: its account is full, so it starts by itself when a slot frees${out.replayed ? " (replayed)" : ""}. Follow it at ${String(out.webLink)}`;
       return `Started ${String(out.taskId)} on ${String(out.assistantId)}${out.replayed ? " (replayed)" : ""}. Follow it at ${String(out.webLink)}`;
   }
 }

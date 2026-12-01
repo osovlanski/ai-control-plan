@@ -344,6 +344,10 @@ export class SessionStore {
       return;
     }
     const single = task.mode === "single";
+    // qcq-04b part 2b: a direct start R already granted (an account claim) is carried by that attempt.
+    const reserved = single ? this.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND kind = 'direct' AND state = 'held' AND session_id IS NULL AND dispatch_id IS NULL ORDER BY created_at DESC LIMIT 1")
+      .get(taskId) as { attempt_id: string } | undefined : undefined;
+    if (reserved) { attempts.bindSession(reserved.attempt_id, sessionId, false); return; }
     // A finished predecessor in the slot is settled first, by the same ownership test K4b releases by.
     if (single) announceReleased(this.db, attempts.settleIdle(taskId, "runtime", "session: no execution owner"));
     attempts.createHeld({ taskId, kind: single ? "direct" : "candidate", path: "harness", slot: single ? 0 : attempts.nextCandidateSlot(taskId),

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent-plane.local/contracts/mcp-tools/v1/start_task.output.schema.json",
   "title": "StartTaskOutput",
-  "description": "start_task structuredContent. Returned once the plane has accepted the start; execution continues on the host.",
+  "description": "start_task structuredContent. Returned once the plane has accepted the start; execution continues on the host. With `queued: true` the plane accepted it but the assistant's account is full: the task waits (state WAITING_RESOURCE, runId null) and starts by itself when the account frees.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -58,6 +58,13 @@
     "startedAt": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "queued": {
+      "const": true,
+      "description": "Present only when the start is queued behind a full account (plane 202 `resource_wait`)."
+    },
+    "queuedReason": {
+      "const": "resource_wait"
     }
   }
 }

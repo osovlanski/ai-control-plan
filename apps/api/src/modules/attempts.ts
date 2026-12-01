@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { isTerminal, redactText, redactValue, type TaskState } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { attemptUnit, exitEvidence, type UnitLane, type UnitOwner, type UnitState } from "./exit-evidence.js";
+import { DEFAULT_ACCOUNTS, accountConfigHash, accountKey, type ResolvedAccountsConfig } from "./accounts.js";
 
 export type AttemptState = "queued" | "held" | "starting" | "live" | "stopping" | "ambiguous" | "settled" | "dropped";
 export type AttemptKind = "dispatch" | "direct" | "candidate";
@@ -54,6 +55,8 @@ export interface AttemptRow {
   run_as: "plane" | "agent";
   account_key: string | null;
   account_source: string;
+  /** The account declaration's hash when R resolved it; the entry commit re-resolves against it. */
+  account_config_hash: string | null;
   queue_key: string;
   state: AttemptState;
   session_id: string | null;
@@ -209,6 +212,16 @@ export function configureExitProofs(db: Db, opts: { stopEvidenceMs?: number; wat
   if (opts.stopEvidenceMs !== undefined) inc.stopEvidenceMs = opts.stopEvidenceMs;
   if (opts.watchMs !== undefined) inc.watchMs = opts.watchMs;
 }
+const accountConfigs = new WeakMap<Db, () => ResolvedAccountsConfig>();
+/**
+ * The account declaration the provider-entry commit re-resolves against (packet 2.4.1 step 2). The
+ * scheduler registers its live config, so a test that sets `config.accounts` (the 2.12 seam) is seen.
+ */
+export function configureAccounts(db: Db, read: () => ResolvedAccountsConfig): void {
+  accountConfigs.set(db, read);
+}
+function accountsOf(db: Db): ResolvedAccountsConfig { return accountConfigs.get(db)?.() ?? DEFAULT_ACCOUNTS; }
+
 /**
  * The runner registers its adapter's spawn-closed report as soon as the provider call settled, so
  * an absent, never-registered unit can be read as `unscoped_exit` once the spawn path is closed.
@@ -419,13 +432,13 @@ export class AttemptStore {
    * dispatch, its route in flight (`account_source = 'pending'`). It holds nothing; its known
    * requirements (the wait's pool) count as in use until the reservation grants or re-parks it.
    */
-  createQueued(input: { taskId: string; dispatchId: string; path: ExecutionPath; runAs: "plane" | "agent"; queueKey: string; requirements: Requirement[]; reason?: string }): AttemptRow {
+  createQueued(input: { taskId: string; kind?: "dispatch" | "direct"; dispatchId: string | null; path: ExecutionPath; runAs: "plane" | "agent"; queueKey: string; requirements: Requirement[]; reason?: string }): AttemptRow {
     const id = `att_${randomUUID()}`;
     const at = this.iso();
     this.db.prepare(`INSERT INTO execution_attempts (attempt_id, task_id, kind, execution_path, dispatch_id, candidate_slot, run_as,
         account_source, queue_key, state, created_at, updated_at, reason)
-      VALUES (?, ?, 'dispatch', ?, ?, 0, ?, 'pending', ?, 'queued', ?, ?, ?)`)
-      .run(id, input.taskId, input.path, input.dispatchId, input.runAs, input.queueKey, at, at, redactText(input.reason ?? "wake"));
+      VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', ?, 'queued', ?, ?, ?)`)
+      .run(id, input.taskId, input.kind ?? "dispatch", input.path, input.dispatchId, input.runAs, input.queueKey, at, at, redactText(input.reason ?? "wake"));
     for (const r of input.requirements) {
       this.db.prepare("INSERT INTO attempt_requirements (attempt_id, resource, units, queued_at) VALUES (?, ?, ?, ?)").run(id, r.resource, r.units, r.queuedAt);
     }
@@ -465,9 +478,9 @@ export class AttemptStore {
    * attempt moves to `held` first, so `trg_claim_account_harness` sees its owner, then each claim is
    * inserted with that dispatch. Inside the caller's transaction.
    */
-  grant(attemptId: string, dispatchId: string, generation: number | null): LiveClaim[] {
+  grant(attemptId: string, dispatchId: string | null, generation: number | null): LiveClaim[] {
     const at = this.iso();
-    const moved = this.db.prepare("UPDATE execution_attempts SET state = 'held', dispatch_id = ?, updated_at = ? WHERE attempt_id = ? AND state = 'queued'")
+    const moved = this.db.prepare("UPDATE execution_attempts SET state = 'held', dispatch_id = COALESCE(?, dispatch_id), updated_at = ? WHERE attempt_id = ? AND state = 'queued'")
       .run(dispatchId, at, attemptId).changes;
     if (!moved) throw new Error(`attempt ${attemptId} is not queued`);
     const a = this.get(attemptId)!;
@@ -498,7 +511,7 @@ export class AttemptStore {
    * wait on a condition naming them; pending ones are in the W to R gap.
    */
   queuedInOrder(): AttemptRow[] {
-    return this.db.prepare(`SELECT * FROM execution_attempts WHERE state = 'queued' AND kind = 'dispatch'
+    return this.db.prepare(`SELECT * FROM execution_attempts WHERE state = 'queued' AND kind IN ('dispatch','direct')
       ORDER BY queue_key, task_id, candidate_slot`).all() as AttemptRow[];
   }
 
@@ -910,7 +923,8 @@ export class AttemptStore {
       if (!run) return notOwner(`the lease of session ${ctx.sessionId} is not current`);
     }
     let dispatch: { phase: string; session_id: string | null } | undefined;
-    if (a.kind === "dispatch") {
+    // A dispatch attempt, or a direct one the grant pass bound to a dispatch (packet 2.5.2).
+    if (a.dispatch_id) {
       dispatch = this.db.prepare("SELECT phase, session_id FROM dispatches WHERE dispatch_id = ?").get(a.dispatch_id) as typeof dispatch;
       if (dispatch?.session_id && ctx.sessionId && dispatch.session_id !== ctx.sessionId) return notOwner(`dispatch ${a.dispatch_id} is bound to session ${dispatch.session_id}`);
     }
@@ -920,8 +934,15 @@ export class AttemptStore {
     const task = this.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.task_id) as { state: string } | undefined;
     if (!task || task.state === "CANCELLED") return refuse("task_cancelled");
     if (run?.cancel_requested) return refuse("cancel_requested");
-    if (a.kind === "dispatch" && (!dispatch || !["start_attempted", "started"].includes(dispatch.phase))) {
+    if (a.dispatch_id && (!dispatch || !["start_attempted", "started"].includes(dispatch.phase))) {
       return refuse(`dispatch_${dispatch?.phase ?? "missing"}`);
+    }
+    // Step 2: the account is resolved again; a regrouped or re-limited account is not the one the
+    // attempt was granted under. With enforcement off the expected key is none.
+    const accounts = accountsOf(this.db);
+    const identity = accounts.enforce && a.assistant_id ? accountKey(accounts, a.assistant_id, a.run_as === "agent" ? "agent" : "plane") : { key: null, source: "none" as const, limit: null };
+    if ((identity.key ?? null) !== (a.account_key ?? null) || (identity.key && accountConfigHash(accounts, identity) !== a.account_config_hash)) {
+      return refuse("account_changed");
     }
     const held = new Map(this.claimsOf(a.attempt_id).map((c) => [c.resource, c.units]));
     for (const r of this.requirements(a.attempt_id)) {

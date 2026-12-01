@@ -124,7 +124,13 @@
 // { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
 // edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
 // Read-time only; no migration, no new capability.
-export const CONTROL_PLANE_API_VERSION = "2.25";
+// 2.26 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
+// 202 `{ queued: true, reason: "resource_wait", account, limit, liveOwners, detail, assistantId, taskId,
+// state: "WAITING_RESOURCE", startedAt }` (the account is full; a later grant launches the run), 409
+// `account_requires_harness` (the start would run on the legacy path; the task moves to WAITING_INPUT) and
+// 409 `scheduler_disabled` (the account is full and nothing could grant a queued start; the task stays
+// CREATED). Enforcement is still refused at config load, so none of these is reachable yet.
+export const CONTROL_PLANE_API_VERSION = "2.26";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -21,6 +21,8 @@
         "invalid_state",
         "route_changed",
         "no_eligible_assistant",
+        "account_requires_harness",
+        "scheduler_disabled",
         "rate_limited",
         "plane_unavailable",
         "internal"

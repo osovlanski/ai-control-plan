@@ -1940,9 +1940,10 @@ trigger tests. Where part 1 and the sections above differ:
 ### 8.3 qcq-04b part 2a as built
 
 Part 2 ships in three PRs. Part 2a is W, R and G with the grant pass (2.5) and the Harness-only
-refusal (2.2) on the scheduler's single-path dispatch (a wake, then `Scheduler.start`). Part 2b brings
-direct `/start` and autopilot through R and adds the full commit (account re-resolve, autopilot
-check, deadline `D`, 2.4.1). Part 2c is the launch barrier, boot order and classification (2.8).
+refusal (2.2) on the scheduler's single-path dispatch (a wake, then `Scheduler.start`). Part 2b
+(section 8.4) brings direct `/start` and the agent lane through R and adds the account re-resolve to
+the commit. Part 2c is the rest of the commit (autopilot check, deadline `D`, parking by refusal
+reason), the launch barrier, boot order and classification (2.8).
 Account enforcement stays refused at config load (`ACCOUNT_ENFORCEMENT_READY` false). The tests turn
 it on by setting `config.accounts` directly, the seam of 2.12. Where part 2a and the sections above
 differ:
@@ -1993,3 +1994,66 @@ differ:
    their attempt is created `held` at the start and is pool-only. The wake budget's re-route
    compare-and-set (2.5.3), the full commit, the boot-time re-resolve and first-enable
    reconciliation are 2b and 2c.
+
+### 8.4 qcq-04b part 2b as built
+
+Part 2b is the direct `/start` reservation (2.4 table row 2), the agent lane's account (2.2), and
+step 2 of the provider-entry commit (2.4.1, account re-resolve). Enforcement is still refused at
+config load and tested through the 2.12 seam. Where part 2b and the sections above differ:
+
+1. **Only an account makes a direct start wait.** K4b gives a direct start no host pool, so with
+   enforcement off, or no account for (chosen assistant, `runAs`), `Scheduler.reserveDirect`
+   returns `none` and the start runs as it does today. It still gets its 04a compat attempt when its
+   session or run row is written.
+2. **R for a direct start** runs in the `CREATED -> ROUTING` transaction of `launch`, with the
+   idempotency record. It creates a `direct` attempt with its route and account, then:
+   - **Free:** it grants: the attempt is `held`, with claims and no dispatch. The Harness session binds
+     to that attempt instead of creating one.
+   - **Full:** the task goes `WAITING_RESOURCE` on a `resource` wait (resource = the account key)
+     naming the attempt, the route answers 202
+     `{ queued: true, reason: "resource_wait", account, limit, liveOwners, detail, assistantId,
+     taskId, state }`, and the idempotency record stores that 202. A queued start never reaches the
+     `catch` that marks a task `FAILED`.
+   - **Legacy path:** 409 `account_requires_harness`, the attempt `dropped` (`never_entered`, with
+     that reason on `attempt.dropped`), and the task `WAITING_INPUT` `intervention_required`.
+3. **G for a direct attempt** is G for a dispatch attempt. It inserts a `reserved` dispatch (origin
+   `intake`) carrying the attempt's `routing_decision_id` and binds the attempt to it. The launch
+   then goes through `start`'s replay branch, so the run starts on the confirmed assistant. The entry
+   commit checks the dispatch phase for any attempt bound to a dispatch, not only `dispatch`-kind
+   ones.
+4. **Composition while queued.** The confirm (`assistantId`, `compositionDigest`) is stored on the
+   attempt (`launch_plan_json.confirm`). At the grant the dispatch recomposes as any dispatch does,
+   and the stored digest is **not yet compared** with the new composition. That check is owed (2c).
+5. **The agent lane.** R resolves (chosen, the task's `run_as`), so an autopilot or other agent-lane
+   task is keyed by its `runAs: agent` membership. A plane member's group is not the agent's.
+   Autopilot's own launch checks inside the commit are 2c.
+6. **Re-resolve (step 2).** The commit resolves `accountKey(attempt.assistant_id, run_as)` again
+   from the live declaration (`configureAccounts`, which the scheduler registers). It refuses with
+   `account_changed` when the key or `account_config_hash` differs from the attempt's: dropped
+   `never_entered`, claims released, no provider call. With enforcement off the expected key is
+   none. The runner turns any entry refusal into a failed session today, so the task ends `FAILED`.
+   Parking by the refusal's reason (a re-route for `account_changed`) comes with the other refusal
+   reasons in 2c.
+7. **Paths that still take the 04a compat attempt** fail closed with enforcement on: a compare/race
+   candidate or a pre-upgrade dispatch has no `account_key`, so a declared member's commit refuses
+   `account_changed`. 2.7 refuses such candidates at group open (2c or later).
+8. **Review fixes (PR #300 review, API 2.26).**
+   1. *A full account with the scheduler disabled* cannot queue a direct start: nothing would grant it.
+      `reserveDirect` throws `DirectQueueUnavailableError` inside the start's transaction, so the whole
+      reservation rolls back and the route answers 409 `scheduler_disabled` (`account`, `detail`,
+      `currentState: CREATED`). The task stays CREATED and may be started again. A free account still
+      grants and starts as before.
+   2. *The consumers of the start contract.* API 2.26 records the new answers: 202 `resource_wait`
+      (body also carries `replayed` when the request had a key), 409 `account_requires_harness`, 409
+      `scheduler_disabled`. The MCP `start_task` returns the 202 as a success
+      (`state: WAITING_RESOURCE`, `runId: null`, `queued: true`, `queuedReason: "resource_wait"`; the
+      account key and limit stay on the plane), names both 409s (`tool-error` codes
+      `account_requires_harness`, `scheduler_disabled`), and the output schema and fixtures say so.
+      `aos task start` prints a queued start as accepted; the shell view says "queued".
+   3. *Tests for the guards the review removed one at a time:* the member-removed key check, the
+      dispatch-phase check of a direct attempt, queueing behind an older ready waiter with a unit free.
+      The review's probes (cancel while queued, replay of a 202, concurrent starts, a launch that
+      throws, a cancel between R and the session) are in `qcq-04b-direct.test.ts`.
+   4. *Left for 2c:* a queued or held start fails `account_changed` when its limit is raised or
+      enforcement is turned off. 2c should treat both as compatible (the review's finding 3), and the
+      deadline `D` bounds a held direct attempt with no session (finding 6).

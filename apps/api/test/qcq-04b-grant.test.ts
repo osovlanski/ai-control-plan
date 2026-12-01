@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId } from "@agent-plane/core";
-import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { AGENT_USER_DEFAULTS, loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
@@ -25,10 +25,12 @@ const now = () => new Date(instant);
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
 const WORK = "do the work";
 
-async function boot(opts: { harness: boolean; limit?: number; resources?: Record<string, number>; unscoped?: boolean }) {
+async function boot(opts: { harness: boolean; limit?: number; resources?: Record<string, number>; unscoped?: boolean; agentLane?: boolean }) {
   home = mkdtempSync(join(tmpdir(), "qcq-04b-grant-"));
   config = loadConfig({ AGENT_PLANE_HOME: home });
-  config.assistants = { [A]: { provider: "fake" }, [B]: { provider: "fake" } };
+  const options = opts.agentLane ? { agentUser: true } : undefined;
+  config.assistants = { [A]: { provider: "fake", ...(options ? { options } : {}) }, [B]: { provider: "fake", ...(options ? { options } : {}) } };
+  if (opts.agentLane) config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(home, "aos", "profiles"), worktreesRoot: join(home, "aos", "worktrees") };
   config.scheduler = { ...config.scheduler, enabled: true, resources: opts.resources ?? {} };
   config.execution.harnessModes.single = opts.harness;
   // The packet 2.12 seam: enforcement through the policy object, never through config load.
@@ -63,7 +65,7 @@ function waiting(s: Scheduler, resource?: string, goal = WORK) {
   return t;
 }
 const live = (resource: string) => db.prepare("SELECT task_id, attempt_id, dispatch_id FROM resource_claims WHERE resource = ? AND released_at IS NULL ORDER BY claim_id").all(resource) as { task_id: string; attempt_id: string; dispatch_id: string }[];
-type Attempt = { attempt_id: string; state: string; routing_decision_id: number | null; dispatch_id: string | null; account_key: string | null; account_source: string; queue_key: string; exit_proof: string | null };
+type Attempt = { attempt_id: string; state: string; routing_decision_id: number | null; dispatch_id: string | null; account_key: string | null; account_source: string; queue_key: string; exit_proof: string | null; reason: string | null };
 const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY created_at, rowid").all(taskId) as Attempt[];
 async function drain() { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); }
 async function until(what: () => boolean, label: string) {
@@ -208,5 +210,50 @@ describe("an account attempt without a unit (packet 2.6.1)", () => {
     // The session settled normally: the terminal transaction did not trip trg_attempt_weak_proof.
     await until(() => built.tasks.get(id)?.state === "COMPLETED", "the task to complete");
     expect(db.prepare("SELECT type FROM scheduler_events WHERE task_id = ? AND type = 'attempt.stop_unconfirmed'").all(id)).toHaveLength(1);
+  });
+});
+
+describe("the provider-entry commit re-resolves the account (packet 2.4.1 step 2, part 2b)", () => {
+  it("refuses an attempt whose account was regrouped or re-limited after its grant: no provider call, the claim released", async () => {
+    await boot({ harness: true });
+    const g = gate(); const s = scheduler(g.boundary);
+    const start = vi.spyOn(built.registry.adapter(A), "start");
+    const startB = vi.spyOn(built.registry.adapter(B), "start");
+    const id = waiting(s);
+    g.hold(id);
+    await s.tick(); await drain();
+    await until(() => attemptsOf(id)[0]?.state === "held", "R to grant");
+    const granted = attemptsOf(id)[0]!;
+    // The operator re-limits the account between the grant and provider entry: its definition hash changes.
+    config.accounts!.groups.acct!.limit = 2;
+    g.open(id);
+    await until(() => attemptsOf(id)[0]?.state === "dropped", "the commit to refuse");
+    expect(attemptsOf(id)[0]).toMatchObject({ attempt_id: granted.attempt_id, exit_proof: "never_entered" });
+    expect(attemptsOf(id)[0]!.reason).toMatch(/account_changed/);
+    expect(start).not.toHaveBeenCalled(); expect(startB).not.toHaveBeenCalled();
+    expect(live("account:acct")).toEqual([]);
+    // Part 2b: an entry refusal still fails the session, as every refusal does today. Parking the
+    // task by the refusal's reason (a re-route for account_changed) is part 2c (packet 8.4 note 6).
+    await until(() => built.tasks.get(id)?.state === "FAILED", "the session to fail");
+  });
+});
+
+describe("the agent lane resolves its own account (packet 2.2, autopilot's lane, part 2b)", () => {
+  it("R keys an agent-lane attempt by (assistant, agent): a plane member's group is not the agent's", async () => {
+    await boot({ harness: true, agentLane: true });
+    config.accounts!.groups = { acct: config.accounts!.groups.acct!, agentacct: { provider: "fake", limit: 1, members: [{ assistant: A, runAs: "agent" }, { assistant: B, runAs: "agent" }] } };
+    const g = gate(); const s = scheduler(g.boundary);
+    const plane = waiting(s); const agent = waiting(s);
+    db.prepare("UPDATE tasks SET run_as = 'agent' WHERE id = ?").run(agent);
+    g.hold(plane); g.hold(agent);
+    await s.tick(); await drain();
+    await until(() => attemptsOf(plane)[0]?.state === "held" && attemptsOf(agent)[0]?.state === "held", "both granted");
+    // Two accounts of limit 1, one per lane: both start, each on its own key.
+    expect(attemptsOf(plane)[0]).toMatchObject({ account_key: "account:acct", account_source: "declared" });
+    expect(attemptsOf(agent)[0]).toMatchObject({ account_key: "account:agentacct", account_source: "declared" });
+    expect(live("account:agentacct").map((c) => c.task_id)).toEqual([agent]);
+    for (const id of [plane, agent]) await s.cancel(id);
+    await drain();
+    expect([...live("account:acct"), ...live("account:agentacct")]).toEqual([]);
   });
 });
