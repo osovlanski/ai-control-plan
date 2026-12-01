@@ -112,7 +112,14 @@
 // (`tasks.read`) lists the SHAs the item's acceptance ran on with verified/failed/unverified
 // counts; `&sha=` (a prefix of 7+ hex) lists each criterion's status at that SHA from the latest
 // run there, with every run at that SHA as history. 404 no run at the SHA, 409 ambiguous prefix.
-export const CONTROL_PLANE_API_VERSION = "2.23";
+// 2.25 (additive, G3/G6 provenance evidence edges; 2.24 is the opt-in effort change in its own PR):
+// `GET /api/tasks/:id/provenance` runs gain `verification` { verificationRunId, state, passed,
+// testedSha, freshness, staleReasons }, `executionAttempt` { attemptId, kind, state, exitProof } and
+// `usage` { inputTokens, outputTokens, cacheReadTokens, cacheReadShare }; the task gains `autopilot`
+// { attemptId, acceptance[], publication } and `usage` totals with runsReporting/runsTotal. Every
+// edge is a stored key, null when no record holds it; unreported tokens are null, never 0.
+// Read-time only; no migration, no new capability.
+export const CONTROL_PLANE_API_VERSION = "2.25";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

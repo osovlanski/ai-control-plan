@@ -13,9 +13,18 @@
  *   fixed, stated rule. A client may show it, but must label it as inferred.
  * - `unrecorded`: neither a key nor the rule finds one. An honest unknown, never back-filled.
  *
+ * API 2.25 (G3/G6) adds evidence edges, each optional to a client of 2.12 and each null when no
+ * record holds it: per run, the verification of that session with the revision it tested, the
+ * execution attempt that owned it and the tokens its `usage.updated` events reported under the
+ * manifest's accounting mode (with the cache-read share); per
+ * task, the Autopilot acceptance runs and publication of its attempt, and the task's token totals.
+ * Every edge is a stored key (`verification_runs.session_id`, `execution_attempts.session_id`,
+ * `events.run_id`, `acceptance_runs.attempt_id`, `autopilot_publications.attempt_id`); none is inferred.
+ *
  * Nothing here writes, and every earlier response keeps its shape.
  */
 import type { Db } from "../db/index.js";
+import { sessionVerification, type StaleReason } from "./task-outcome.js";
 
 export type JoinSource =
   | "execution_request"
@@ -71,6 +80,58 @@ export interface RunProvenance {
   routingDecision: RoutingDecisionRef;
   /** The run this one continues, or null for a fresh start. */
   continuedFrom: Continuation | null;
+  /** API 2.25: the session's verification (newest plan revision); null when it has none. */
+  verification: RunVerification | null;
+  /** API 2.25: the execution attempt whose session this run is; null when none names it. */
+  executionAttempt: RunExecutionAttempt | null;
+  /** API 2.25: the tokens the run's usage reports gave; null when it reported none. */
+  usage: RunUsage | null;
+}
+
+export interface RunVerification {
+  verificationRunId: string;
+  state: "ready" | "claimed" | "completed" | "interrupted";
+  /** The stored verdict; null until completed. */
+  passed: boolean | null;
+  /** The commit of the session's pre-verification checkpoint; null when none was stored. */
+  testedSha: string | null;
+  freshness: "current" | "stale" | "unknown";
+  staleReasons: StaleReason[];
+}
+
+export interface RunExecutionAttempt {
+  attemptId: string;
+  kind: string;
+  state: string;
+  /** How the plane knows the process ended; null while it has not. */
+  exitProof: string | null;
+}
+
+/**
+ * Tokens as the adapter reported them, never estimated. `inputTokens` excludes cache reads on
+ * every adapter (Claude: uncached plus cache creation; Codex: input minus cached), so the prompt
+ * was `inputTokens + cacheReadTokens`. A field the adapter did not report is null, never 0.
+ */
+export interface RunUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  /** cacheReadTokens / (inputTokens + cacheReadTokens); null when either is unreported or both are 0. */
+  cacheReadShare: number | null;
+}
+
+export interface UsageTotals extends RunUsage {
+  /** Runs with a usage report; the totals sum only these. */
+  runsReporting: number;
+  runsTotal: number;
+}
+
+export interface AutopilotEvidence {
+  attemptId: string;
+  /** Every acceptance run of the attempt, oldest first (rows are never reset). */
+  acceptance: Array<{ acceptanceRunId: string; runNo: number; sha: string | null; state: string; reason: string | null; endedAt: string | null }>;
+  /** The attempt's publication; null until one is recorded. */
+  publication: { publicationId: string; state: string; verifiedSha: string; head: string; prNumber: number | null; prUrl: string | null } | null;
 }
 
 export interface HandoffProvenance {
@@ -97,6 +158,10 @@ export interface TaskProvenance {
   runs: RunProvenance[];
   handoffs: HandoffProvenance[];
   inferenceRules: typeof INFERENCE_RULES;
+  /** API 2.25: the Autopilot records of the task's attempt; null for an operator task. */
+  autopilot: AutopilotEvidence | null;
+  /** API 2.25: the task's tokens summed over the runs that reported usage. */
+  usage: UsageTotals;
 }
 
 interface RunRow {
@@ -116,8 +181,61 @@ interface CheckpointRow { id: string; run_id: string | null; session_id: string 
 const tableExists = (db: Db, name: string) =>
   !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 
+const count = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+const share = (input: number | null, cacheRead: number | null): number | null =>
+  input === null || cacheRead === null || input + cacheRead === 0 ? null : cacheRead / (input + cacheRead);
+
+export type UsageAccounting = "delta" | "cumulative" | "none";
+
+/**
+ * A run's tokens from its `usage.updated` events (both execution paths keep them), under the
+ * assistant manifest's accounting mode: `cumulative` takes the largest value per field, `delta`
+ * sums, `none` counts nothing. Claude names cache reads `cacheReadInputTokens`, Codex
+ * `cachedInputTokens`. A report without a field leaves it out; a run with no report is null.
+ */
+export function runUsage(payloads: ReadonlyArray<string | null>, mode: UsageAccounting): RunUsage | null {
+  if (mode === "none") return null;
+  const fields = { inputTokens: [] as number[], outputTokens: [] as number[], cacheReadTokens: [] as number[] };
+  for (const raw of payloads) {
+    let u: Record<string, unknown>;
+    try {
+      const v = raw ? (JSON.parse(raw) as unknown) : null;
+      if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+      u = v as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const input = count(u.inputTokens), output = count(u.outputTokens), cacheRead = count(u.cacheReadInputTokens) ?? count(u.cachedInputTokens);
+    if (input !== null) fields.inputTokens.push(input);
+    if (output !== null) fields.outputTokens.push(output);
+    if (cacheRead !== null) fields.cacheReadTokens.push(cacheRead);
+  }
+  const fold = (xs: number[]) => (xs.length === 0 ? null : mode === "cumulative" ? Math.max(...xs) : xs.reduce((n, x) => n + x, 0));
+  const inputTokens = fold(fields.inputTokens), outputTokens = fold(fields.outputTokens), cacheReadTokens = fold(fields.cacheReadTokens);
+  // No report carried any of the three (a Codex resumed thread without a baseline reports a thread total only).
+  if (inputTokens === null && outputTokens === null && cacheReadTokens === null) return null;
+  return { inputTokens, outputTokens, cacheReadTokens, cacheReadShare: share(inputTokens, cacheReadTokens) };
+}
+
+function usageTotals(runs: Array<RunUsage | null>): UsageTotals {
+  const reporting = runs.filter((u): u is RunUsage => u !== null);
+  const sum = (key: "inputTokens" | "outputTokens" | "cacheReadTokens") =>
+    reporting.length === 0 || reporting.some((u) => u[key] === null) ? null : reporting.reduce((n, u) => n + u[key]!, 0);
+  const inputTokens = sum("inputTokens");
+  const cacheReadTokens = sum("cacheReadTokens");
+  return {
+    inputTokens, outputTokens: sum("outputTokens"), cacheReadTokens,
+    cacheReadShare: share(inputTokens, cacheReadTokens), runsReporting: reporting.length, runsTotal: runs.length,
+  };
+}
+
+export interface ProvenanceOptions {
+  /** The assistant manifest's usage accounting mode; an unknown assistant counts as `none`. Default: every assistant `cumulative`. */
+  accountingOf?: (assistantId: string) => UsageAccounting | undefined;
+}
+
 /** Undefined when the task does not exist. */
-export function taskProvenance(db: Db, taskId: string): TaskProvenance | undefined {
+export function taskProvenance(db: Db, taskId: string, options: ProvenanceOptions = {}): TaskProvenance | undefined {
   const task = db.prepare("SELECT id, mode, run_as FROM tasks WHERE id = ?").get(taskId) as
     | { id: string; mode: string | null; run_as: string | null }
     | undefined;
@@ -246,6 +364,28 @@ export function taskProvenance(db: Db, taskId: string): TaskProvenance | undefin
   handoffProvenance.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const handoffById = new Map(handoffProvenance.map((h) => [h.id, h]));
 
+  // ---- Evidence edges (API 2.25): stored keys only.
+  const attemptBySession = new Map<string, RunExecutionAttempt>();
+  if (tableExists(db, "execution_attempts")) {
+    for (const a of db.prepare(
+      "SELECT attempt_id, kind, state, exit_proof, session_id FROM execution_attempts WHERE task_id = ? AND session_id IS NOT NULL",
+    ).all(taskId) as Array<{ attempt_id: string; kind: string; state: string; exit_proof: string | null; session_id: string }>) {
+      attemptBySession.set(a.session_id, { attemptId: a.attempt_id, kind: a.kind, state: a.state, exitProof: a.exit_proof });
+    }
+  }
+  const usageReports = db.prepare("SELECT payload FROM events WHERE run_id = ? AND type = 'usage.updated' ORDER BY seq");
+  const usageOf = (r: RunRow): RunUsage | null => {
+    const mode = options.accountingOf ? options.accountingOf(r.assistant_id) ?? "none" : "cumulative";
+    return runUsage((usageReports.all(r.id) as Array<{ payload: string | null }>).map((e) => e.payload), mode);
+  };
+  const verificationOf = (r: RunRow): RunVerification | null => {
+    if (!r.execution_request_id) return null;
+    const v = sessionVerification(db, taskId, r.id);
+    return v
+      ? { verificationRunId: v.verificationRunId, state: v.runState, passed: v.passed, testedSha: v.evidence.testedSha, freshness: v.evidence.freshness, staleReasons: v.evidence.staleReasons }
+      : null;
+  };
+
   // ---- Runs.
   const parallel = task.mode === "compare" || task.mode === "race";
   const runProvenance: RunProvenance[] = runs.map((r, index) => {
@@ -288,6 +428,9 @@ export function taskProvenance(db: Db, taskId: string): TaskProvenance | undefin
       launch,
       routingDecision: routingOf.get(r.id)!,
       continuedFrom,
+      verification: verificationOf(r),
+      executionAttempt: attemptBySession.get(r.id) ?? null,
+      usage: usageOf(r),
     };
   });
 
@@ -306,5 +449,26 @@ export function taskProvenance(db: Db, taskId: string): TaskProvenance | undefin
     runs: runProvenance,
     handoffs: handoffProvenance,
     inferenceRules: INFERENCE_RULES,
+    autopilot: attempt ? autopilotEvidence(db, attempt.id) : null,
+    usage: usageTotals(runProvenance.map((r) => r.usage)),
+  };
+}
+
+function autopilotEvidence(db: Db, attemptId: string): AutopilotEvidence {
+  const acceptance = tableExists(db, "acceptance_runs")
+    ? (db.prepare(
+      "SELECT id, run_no, sha, state, reason, ended_at FROM acceptance_runs WHERE attempt_id = ? ORDER BY run_no, rowid",
+    ).all(attemptId) as Array<{ id: string; run_no: number; sha: string | null; state: string; reason: string | null; ended_at: string | null }>)
+      .map((a) => ({ acceptanceRunId: a.id, runNo: a.run_no, sha: a.sha, state: a.state, reason: a.reason, endedAt: a.ended_at }))
+    : [];
+  const p = tableExists(db, "autopilot_publications")
+    ? db.prepare(
+      "SELECT id, state, verified_sha, head, pr_number, pr_url FROM autopilot_publications WHERE attempt_id = ?",
+    ).get(attemptId) as { id: string; state: string; verified_sha: string; head: string; pr_number: number | null; pr_url: string | null } | undefined
+    : undefined;
+  return {
+    attemptId,
+    acceptance,
+    publication: p ? { publicationId: p.id, state: p.state, verifiedSha: p.verified_sha, head: p.head, prNumber: p.pr_number, prUrl: p.pr_url } : null,
   };
 }

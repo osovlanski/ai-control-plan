@@ -64,19 +64,31 @@ export function pendingApprovalCount(db: Db, taskId: string): number {
 
 /** The latest verification run of the task's latest Harness session, or null when there is none. */
 export function latestVerification(db: Db, taskId: string): TaskVerificationSummary | null {
+  const latest = db
+    .prepare(
+      `SELECT r.id FROM runs r
+        WHERE r.task_id = ? AND r.execution_request_id IS NOT NULL
+        ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`,
+    )
+    .get(taskId) as { id: string } | undefined;
+  return latest ? sessionVerification(db, taskId, latest.id) : null;
+}
+
+/**
+ * The verification of one Harness session: its run for the newest plan revision, or null when the
+ * session has none (a legacy run never has one). API 2.25 provenance reads it for every run.
+ */
+export function sessionVerification(db: Db, taskId: string, sessionId: string): TaskVerificationSummary | null {
   const row = db
     .prepare(
       `SELECT vr.id, vr.session_id, vr.state, vr.evaluation, vr.claimed_at, p.plan
          FROM verification_runs vr
          JOIN verification_plan_revisions p ON p.id = vr.plan_revision_id
-        WHERE vr.session_id = (
-          SELECT r.id FROM runs r
-           WHERE r.task_id = ? AND r.execution_request_id IS NOT NULL
-           ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1)
+        WHERE vr.session_id = ?
         ORDER BY p.revision DESC, vr.created_at DESC, vr.id DESC
         LIMIT 1`,
     )
-    .get(taskId) as {
+    .get(sessionId) as {
       id: string; session_id: string; state: TaskVerificationSummary["runState"]; evaluation: string | null;
       claimed_at: string | null; plan: string;
     } | undefined;
