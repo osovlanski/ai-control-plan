@@ -12,22 +12,22 @@ import type { AssistantId } from "@agent-plane/core";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
-import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
+import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
 
-async function boot(opts: { harness: boolean; enforce?: boolean }) {
+async function boot(opts: { harness: boolean; enforce?: boolean; sched?: boolean; limit?: number }) {
   home = mkdtempSync(join(tmpdir(), "qcq-04b-direct-"));
   config = loadConfig({ AGENT_PLANE_HOME: home });
   config.assistants = { [A]: { provider: "fake" }, [B]: { provider: "fake" } };
-  config.scheduler = { ...config.scheduler, enabled: true, resources: {} };
+  config.scheduler = { ...config.scheduler, enabled: opts.sched ?? true, resources: {} };
   config.execution.harnessModes.single = opts.harness;
   config.policy.approvalMode = "prompt-on-escalation"; // `[FAKE:APPROVAL]` holds a live provider until answered
   config.accounts = { enforce: opts.enforce ?? true, defaultLimit: null, maxInheritedKeys: 3,
-    groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: A, runAs: "plane" }, { assistant: B, runAs: "plane" }] } } };
+    groups: { acct: { provider: "fake", limit: opts.limit ?? 1, members: [{ assistant: A, runAs: "plane" }, { assistant: B, runAs: "plane" }] } } };
   db = openDb(config.dbPath); built = buildServer({ config, db });
   built.registry.init(); await built.registry.syncAll();
   for (const id of [A, B]) Object.defineProperty(built.registry.adapter(id), "scopedSpawn", { value: true });
@@ -111,5 +111,155 @@ describe("a direct start through the launch reservation", () => {
     await until(() => built.tasks.get(id)?.state === "COMPLETED", "the run");
     expect(attemptsOf(id)).toEqual([expect.objectContaining({ kind: "direct", account_key: null })]);
     expect(claims(id)).toEqual([]);
+  });
+});
+
+const holdFirst = async () => {
+  const first = task("hold the account [FAKE:APPROVAL]");
+  expect((await start(first, { assistantId: A })).statusCode).toBe(200);
+  await until(() => pendingApproval(first) !== undefined, "the first to hold the account");
+  return first;
+};
+const releaseFirst = (first: string) => built.orchestrator.respondApproval(first, pendingApproval(first)!.id, true);
+
+describe("a queued direct start (PR #300 review)", () => {
+  it("cancel while queued drops the attempt, and the start never launches once the account frees", async () => {
+    await boot({ harness: true });
+    const first = await holdFirst();
+    const second = task("do the work");
+    expect((await start(second, { assistantId: B })).statusCode).toBe(202);
+    const spy = vi.spyOn(built.registry.adapter(B), "start");
+    const c = await built.app.inject({ method: "POST", url: `/api/tasks/${second}/cancel`, headers: auth() });
+    expect(c.statusCode, c.body).toBeLessThan(300);
+    await until(() => attemptsOf(second)[0]?.state === "dropped", "the queued attempt to drop");
+    await releaseFirst(first);
+    await until(() => built.tasks.get(first)?.state === "COMPLETED" && live().length === 0, "the first to finish");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(built.tasks.get(second)?.state).toBe("CANCELLED");
+    expect(spy).not.toHaveBeenCalled();
+    expect(claims(second)).toEqual([]);
+  });
+
+  it("a retry with the same idempotencyKey answers the same 202 and writes no second attempt", async () => {
+    await boot({ harness: true });
+    await holdFirst();
+    const second = task("do the work");
+    const key = "FAKE-start-queued-0001-not-real";
+    const r1 = await start(second, { assistantId: B, idempotencyKey: key });
+    const r2 = await start(second, { assistantId: B, idempotencyKey: key });
+    expect(r1.statusCode).toBe(202);
+    expect(r1.json()).toMatchObject({ queued: true, replayed: false });
+    expect(r2.statusCode).toBe(202);
+    expect(r2.json()).toMatchObject({ queued: true, replayed: true });
+    expect(attemptsOf(second)).toHaveLength(1);
+  });
+
+  it("two concurrent starts on a limit-1 account: one runs, one queues, one live claim", async () => {
+    await boot({ harness: true });
+    const t1 = task("hold [FAKE:APPROVAL]"); const t2 = task("hold [FAKE:APPROVAL]");
+    const [r1, r2] = await Promise.all([start(t1, { assistantId: A }), start(t2, { assistantId: B })]);
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([200, 202]);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(live()).toHaveLength(1);
+  });
+
+  it("a held direct start whose launch throws is FAILED and releases its claim", async () => {
+    await boot({ harness: true });
+    vi.spyOn(built.orchestrator, "startTask").mockImplementationOnce(async () => { throw new Error("worktree boom"); });
+    const id = task("do the work");
+    const res = await start(id, { assistantId: A });
+    expect(res.statusCode).toBe(500);
+    await until(() => live().length === 0, "the claim to be released");
+    expect(built.tasks.get(id)?.state).toBe("FAILED");
+    expect(attemptsOf(id)).toEqual([expect.objectContaining({ state: "dropped", exit_proof: "never_entered" })]);
+  });
+
+  it("a cancel between R and the session makes no provider call and releases the claim", async () => {
+    await boot({ harness: true });
+    const orig = built.orchestrator.startTask.bind(built.orchestrator);
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    vi.spyOn(built.orchestrator, "startTask").mockImplementationOnce(async (...args: Parameters<typeof orig>) => { await gate; return orig(...args); });
+    const spy = vi.spyOn(built.registry.adapter(A), "start");
+    const id = task("do the work");
+    const pending = start(id, { assistantId: A });
+    await until(() => live().length === 1, "the held claim");
+    await built.app.inject({ method: "POST", url: `/api/tasks/${id}/cancel`, headers: auth() });
+    open(); await pending;
+    await until(() => live().length === 0, "the claim to be released");
+    expect(spy).not.toHaveBeenCalled();
+    expect(built.tasks.get(id)?.state).toBe("CANCELLED");
+  });
+
+  it("a start queues behind an older ready waiter on the same account even when a unit is free", async () => {
+    await boot({ harness: true });
+    const first = await holdFirst();
+    const older = task("do the work");
+    expect((await start(older, { assistantId: B })).statusCode).toBe(202);
+    // The unit frees while the grant pass cannot run, so the older waiter is ready but not yet granted.
+    built.scheduler.holdBoot();
+    await releaseFirst(first);
+    await until(() => built.tasks.get(first)?.state === "COMPLETED" && live().length === 0, "the unit to free");
+    const newer = task("do the work");
+    const res = await start(newer, { assistantId: A });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(res.json()).toMatchObject({ queued: true, detail: expect.stringContaining(`task ${older} is ahead`) });
+    // The pass resumes: the older waiter is granted first.
+    await built.scheduler.reconcileOnBoot();
+    await until(() => built.tasks.get(older)?.state !== "WAITING_RESOURCE", "the older waiter to be granted");
+    expect(built.tasks.get(newer)?.state).toBe("WAITING_RESOURCE");
+    await until(() => built.tasks.get(older)?.state === "COMPLETED" && built.tasks.get(newer)?.state === "COMPLETED", "both to run in order");
+  });
+});
+
+describe("a full account with the scheduler disabled (PR #300 review)", () => {
+  it("refuses the start 409 scheduler_disabled and writes nothing; a free account still starts", async () => {
+    await boot({ harness: true, sched: false });
+    const first = await holdFirst();
+    const second = task("do the work");
+    const res = await start(second, { assistantId: B });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "scheduler_disabled", account: "account:acct", currentState: "CREATED" });
+    expect(built.tasks.get(second)?.state).toBe("CREATED");
+    expect(attemptsOf(second)).toEqual([]);
+    expect(claims(second)).toEqual([]);
+    expect(built.scheduler.condition(second)).toBeUndefined();
+    // Once the account frees, the same task starts.
+    await releaseFirst(first);
+    await until(() => built.tasks.get(first)?.state === "COMPLETED" && live().length === 0, "the first to finish");
+    expect((await start(second, { assistantId: B })).statusCode).toBe(200);
+  });
+});
+
+describe("the provider-entry commit's checks on a direct attempt (PR #300 review)", () => {
+  it("refuses entry when the member was removed from its group after R (the key is gone, enforcement still on)", async () => {
+    await boot({ harness: true });
+    const orig = built.orchestrator.startTask.bind(built.orchestrator);
+    let open!: () => void; const gate = new Promise<void>((r) => { open = r; });
+    vi.spyOn(built.orchestrator, "startTask").mockImplementationOnce(async (...args: Parameters<typeof orig>) => { await gate; return orig(...args); });
+    const spy = vi.spyOn(built.registry.adapter(A), "start");
+    const id = task("do the work");
+    const pending = start(id, { assistantId: A });
+    await until(() => live().length === 1, "R to hold the account");
+    config.accounts!.groups.acct!.members = [{ assistant: B, runAs: "plane" }];
+    open(); await pending;
+    await until(() => attemptsOf(id)[0]?.state === "dropped", "the commit to refuse");
+    expect(attemptsOf(id)[0]!.reason).toMatch(/account_changed/);
+    expect(spy).not.toHaveBeenCalled();
+    expect(live()).toEqual([]);
+  });
+
+  it("refuses entry of a direct attempt bound to a dispatch that is no longer started", async () => {
+    await boot({ harness: false, enforce: false });
+    const id = task("do the work");
+    // A wait that never fires gives the dispatch a real generation to hang from.
+    built.scheduler.attach(id, { kind: "time", notBefore: new Date(Date.now() + 3_600_000).toISOString(), reason: "later" });
+    const generation = built.scheduler.condition(id)!.generation;
+    const dispatchId = "dispatch_FAKE-reparked-not-real";
+    db.prepare(`INSERT INTO dispatches(dispatch_id,task_id,condition_generation,origin,execution_path,phase,routing_decision_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,'reparked',NULL,?,?)`).run(dispatchId, id, generation, "wake", "legacy", new Date().toISOString(), new Date().toISOString());
+    const store = new AttemptStore(db);
+    const held = store.createHeld({ taskId: id, kind: "direct", path: "legacy", slot: 0, dispatchId, runAs: "plane", queueKey: new Date().toISOString(), reason: "test" });
+    const entry = db.transaction(() => store.enterInTransaction({ attemptId: held.attempt_id, path: "legacy" }))();
+    expect(entry).toMatchObject({ ok: false, kind: "refused", reason: "dispatch_reparked" });
   });
 });

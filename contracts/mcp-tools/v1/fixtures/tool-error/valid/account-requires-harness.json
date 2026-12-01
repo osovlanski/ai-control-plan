@@ -1,0 +1,6 @@
+{
+  "code": "account_requires_harness",
+  "message": "this assistant's account is limited and the task would run on the legacy path; the task is waiting for the operator",
+  "retryable": false,
+  "currentState": "WAITING_INPUT"
+}

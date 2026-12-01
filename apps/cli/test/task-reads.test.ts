@@ -133,6 +133,22 @@ it("respects start confirmation and reports state conflicts and incomplete recei
   expect(invalidState).toMatchObject({ code: 1, out: "", err: expect.stringMatching(/invalid_state.*only CREATED tasks can start/) });
 });
 
+it("reports a queued start (202 resource_wait, API 2.23) as accepted, not as an ambiguous outcome", async () => {
+  plane = await bootPlane();
+  const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+  const queued = { queued: true, reason: "resource_wait", account: "claude:plane", limit: 1, liveOwners: 1, assistantId: "fake-a", taskId: id, state: "WAITING_RESOURCE", replayed: false };
+  const stub = { async fetchImpl() { return Response.json(queued, { status: 202 }); } };
+  const text = await task(["start", id], stub);
+  expect(text).toMatchObject({ code: 0, err: "" });
+  expect(text.out).toBe(`Queued ${id} on fake-a: its account is full, so it starts by itself when a slot frees`);
+  const asJson = await task(["start", id, "--json"], stub);
+  expect(asJson.code).toBe(0);
+  expect(JSON.parse(asJson.out)).toMatchObject({ queued: true, reason: "resource_wait", taskId: id });
+  // A 202 that is not a queued start is still an ambiguous outcome.
+  const odd = await task(["start", id], { async fetchImpl() { return Response.json({ taskId: id }, { status: 202 }); } });
+  expect(odd).toMatchObject({ code: 1, err: expect.stringContaining("Start outcome is ambiguous") });
+});
+
 describe("aos task reads against a real plane", () => {
   it("ls lists tasks as served; --attention and --state filter the served list, never re-derive it", async () => {
     plane = await bootPlane();

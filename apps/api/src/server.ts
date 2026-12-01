@@ -43,7 +43,7 @@ import { routingHistory } from "./modules/router.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
 import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
-import { Scheduler } from "./modules/scheduler.js";
+import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
 import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
@@ -1165,6 +1165,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       guard.startedAt = now().toISOString();
     } catch (err) {
       const state = tasks.get(taskId)?.state;
+      // The reservation rolled back with the transaction: the task is still CREATED and may be started later.
+      if (err instanceof DirectQueueUnavailableError) {
+        return { status: 409, body: { error: message(err), reason: "scheduler_disabled", account: err.account, detail: err.detail, ...(state ? { currentState: state } : {}) } };
+      }
       return { status: 409, body: { error: message(err), reason: "invalid_state", ...(state ? { currentState: state } : {}) } };
     }
     const r = reserved as ReturnType<Scheduler["reserveDirect"]>; // assigned inside the transaction callback
@@ -1249,7 +1253,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
           out.body = { ...out.body, taskId, state: tasks.get(taskId)?.state ?? "ROUTING", ...webLinkFor(taskId),
             startedAt: guard.startedAt, ...(key !== undefined ? { replayed: false } : {}) };
         }
-        // Only a start that took effect is recorded; a refusal changed nothing and may be retried with the key.
+        if (out.status === 202 && key !== undefined) out.body = { ...out.body, replayed: false };
+        // Only a start that took effect (or queued, or moved the task to WAITING_INPUT) is recorded; a refusal that changed nothing may be retried with the key.
         if (guard.recorded && key !== undefined) idempotency.complete(kid, "task.start", key, out.status, out.body);
         return reply.status(out.status).send(out.body);
       } finally { release(); }

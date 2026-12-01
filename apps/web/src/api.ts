@@ -627,7 +627,7 @@ export const api = {
    * operator was shown: a re-run that does not reproduce it is a 409 `composition_drift`.
    */
   start: (id: string, assistantId?: string, compositionDigest?: string) =>
-    req<{ runId: string; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
+    req<{ runId?: string; queued?: boolean; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
       method: "POST",
       body: JSON.stringify({ assistantId, ...(compositionDigest ? { compositionDigest } : {}) }),
     }),

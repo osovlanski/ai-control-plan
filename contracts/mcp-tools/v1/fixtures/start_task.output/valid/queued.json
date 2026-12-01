@@ -1,0 +1,11 @@
+{
+  "taskId": "AG-mi8x2k1a",
+  "state": "WAITING_RESOURCE",
+  "runId": null,
+  "assistantId": "claude-code",
+  "webLink": "https://aos.example.invalid/#/missions/AG-mi8x2k1a",
+  "replayed": false,
+  "startedAt": "2026-11-21T14:00:02.000Z",
+  "queued": true,
+  "queuedReason": "resource_wait"
+}

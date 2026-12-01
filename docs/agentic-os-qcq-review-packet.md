@@ -2037,3 +2037,23 @@ config load and tested through the 2.12 seam. Where part 2b and the sections abo
 7. **Paths that still take the 04a compat attempt** fail closed with enforcement on: a compare/race
    candidate or a pre-upgrade dispatch has no `account_key`, so a declared member's commit refuses
    `account_changed`. 2.7 refuses such candidates at group open (2c or later).
+8. **Review fixes (PR #300 review, API 2.23).**
+   1. *A full account with the scheduler disabled* cannot queue a direct start: nothing would grant it.
+      `reserveDirect` throws `DirectQueueUnavailableError` inside the start's transaction, so the whole
+      reservation rolls back and the route answers 409 `scheduler_disabled` (`account`, `detail`,
+      `currentState: CREATED`). The task stays CREATED and may be started again. A free account still
+      grants and starts as before.
+   2. *The consumers of the start contract.* API 2.23 records the new answers: 202 `resource_wait`
+      (body also carries `replayed` when the request had a key), 409 `account_requires_harness`, 409
+      `scheduler_disabled`. The MCP `start_task` returns the 202 as a success
+      (`state: WAITING_RESOURCE`, `runId: null`, `queued: true`, `queuedReason: "resource_wait"`; the
+      account key and limit stay on the plane), names both 409s (`tool-error` codes
+      `account_requires_harness`, `scheduler_disabled`), and the output schema and fixtures say so.
+      `aos task start` prints a queued start as accepted; the shell view says "queued".
+   3. *Tests for the guards the review removed one at a time:* the member-removed key check, the
+      dispatch-phase check of a direct attempt, queueing behind an older ready waiter with a unit free.
+      The review's probes (cancel while queued, replay of a 202, concurrent starts, a launch that
+      throws, a cancel between R and the session) are in `qcq-04b-direct.test.ts`.
+   4. *Left for 2c:* a queued or held start fails `account_changed` when its limit is raised or
+      enforcement is turned off. 2c should treat both as compatible (the review's finding 3), and the
+      deadline `D` bounds a held direct attempt with no session (finding 6).

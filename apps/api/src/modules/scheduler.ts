@@ -53,6 +53,17 @@ export interface SchedulerDeps {
 }
 
 /** One process, one SQLite owner, one re-armed timer. No provider execution exactly-once claim. */
+/**
+ * A direct start that would have to wait for its account cannot queue while the scheduler is disabled:
+ * nothing would ever grant it. `reserveDirect` throws this inside the start's transaction, so the
+ * task stays CREATED and nothing is written.
+ */
+export class DirectQueueUnavailableError extends Error {
+  constructor(readonly account: string, readonly detail: string) {
+    super(`account ${account} is full and the scheduler is disabled, so this start cannot queue; nothing started`);
+  }
+}
+
 export class Scheduler {
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = true;
@@ -1216,6 +1227,8 @@ export class Scheduler {
       }
       return { outcome: 'held', attemptId: attempt.attempt_id };
     }
+    // Nothing grants a queued attempt while the scheduler is disabled: refuse, rolling the whole start back.
+    if (!this.enabled) throw new DirectQueueUnavailableError(identity.key, blocked);
     this.insert(taskId, { kind: 'resource', notBefore: at, reason: `resource_wait: ${blocked}`, resource: identity.key, units: 1 }, 'scheduler', 0,
       [{ at, actor: 'scheduler', outcome: 'reparked', reason: `resource_wait: ${blocked}` }], undefined, [], 'intake',
       { resource: identity.key, units: 1, attemptId: attempt.attempt_id, queuedAt: at });
