@@ -39,7 +39,7 @@ attempts.
 ```yaml
 acceptance:
   commands:                 # non-empty, run in order in the snapshot root, offline
-    - { run: "pnpm test", replaySafe: true, timeoutSec: 2700 }
+    - { run: "pnpm test", replaySafe: true, timeoutSec: 2700, criterion: "every unit test passes" }
   writable:                 # repo-relative; everything else in the snapshot is read-only
     - "node_modules"        # a directory (created if missing)
     - { file: "x.json" }    # one file that may not exist yet; its parent stays read-only
@@ -50,6 +50,10 @@ acceptance:
 - `replaySafe` is required on every command, never implied. Mark it `true` only when re-running
   the command after a crash cannot repeat an effect outside the writable paths. A run that crashed
   during a command that is not replay-safe is `blocked`.
+- `criterion` is optional text (at most 500 characters) naming what the command proves. Each
+  acceptance run keeps it with the command's result, and `GET /api/autopilot/criteria?item=<id>&sha=<sha>`
+  reports every criterion as `verified`, `failed` or `unverified` for that SHA. A command that was
+  never reached, or that passed in a run whose own verdict does not stand, is `unverified`.
 - A dependency install must be offline: `pnpm install --offline --frozen-lockfile` or
   `npm ci --offline`. The plane fills the package store before the run.
 - `writable` may not be absolute, contain `..`, be the root, or sit under `.git`. Temp files go

@@ -107,7 +107,12 @@
 // session's pre-verification checkpoint and whether later plane records (a checkpoint at another
 // commit, an autopilot acceptance or publication at another commit) left it stale. Read-time only;
 // no migration, no new capability. The MCP `get_task` output carries the same object.
-// 2.24 (additive, P1-5 follow-up, apply planned effort; 2.23 is ver-02): `modelIdentity.
+// 2.23 (additive, ver-02 criterion ledger): a backlog acceptance command may carry `criterion`
+// text, kept with the command's result in each acceptance run. `GET /api/autopilot/criteria?item=`
+// (`tasks.read`) lists the SHAs the item's acceptance ran on with verified/failed/unverified
+// counts; `&sha=` (a prefix of 7+ hex) lists each criterion's status at that SHA from the latest
+// run there, with every run at that SHA as history. 404 no run at the SHA, 409 ambiguous prefix.
+// 2.24 (additive, P1-5 follow-up, apply planned effort): `modelIdentity.
 // reportedEffortSource` gains `applied`: with `models.selection.applyEffort: true` (default off) the
 // Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
 // and records it as the run's effort with source `applied`. A provider's own `run.started` report

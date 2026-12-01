@@ -55,6 +55,19 @@ describe("backlog-check", () => {
     expect(r.out).toContain("2 items (oci-loop 1, manual-cloud 0, owner 1); 2 estimated scope points; 2 night-eligible");
   });
 
+  it("ver-02: accepts criterion text on a command and refuses an empty or over-long one", () => {
+    const withCriterion = (c: string) => check(doc(item("a-1", {}, `
+    acceptance:
+      commands: [{ run: "pnpm test", replaySafe: true, criterion: ${c} }]
+      writable: ["dist"]`)));
+    expect(withCriterion('"every unit test passes"').code).toBe(0);
+    const empty = withCriterion('""');
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain("commands[0].criterion: must be non-empty text of at most 500 characters");
+    expect(withCriterion(`"${"x".repeat(501)}"`).code).toBe(1);
+    expect(withCriterion("42").code).toBe(1);
+  });
+
   it("refuses an oci-loop item with no acceptance", () => {
     const r = check(doc(item("a-1", {}, "")));
     expect(r.code).toBe(1);

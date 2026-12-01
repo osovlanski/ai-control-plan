@@ -45,7 +45,13 @@ const execFileP = promisify(execFile);
 
 /* ---------------------------------------------------------------- spec -- */
 
-export interface AcceptanceCommand { run: string; replaySafe: boolean; timeoutSec?: number }
+/**
+ * `criterion` (ver-02): the acceptance criterion this command proves, as written in the backlog at
+ * the trusted ref. It is carried into `commands_json` with the command, so each run keeps the text
+ * it checked; the criteria read (acceptance-criteria.ts) groups runs by SHA from it.
+ */
+export interface AcceptanceCommand { run: string; replaySafe: boolean; timeoutSec?: number; criterion?: string }
+export const MAX_CRITERION_CHARS = 500;
 /**
  * `writable`: directories the run may write (created 2770 when absent). `writableFiles`: single
  * files that may not exist yet, written in the backlog as `{ file: <path> }`; each becomes a
@@ -84,13 +90,19 @@ export function parseBacklogAcceptance(text: string, itemId: string): { spec: Ac
   if (!Array.isArray(acceptance.commands) || acceptance.commands.length === 0) return { problem: `item ${itemId} has an empty acceptance command list` };
   const commands: AcceptanceCommand[] = [];
   for (const [i, raw] of acceptance.commands.entries()) {
-    const c = raw as { run?: unknown; replaySafe?: unknown; timeoutSec?: unknown } | null;
+    const c = raw as { run?: unknown; replaySafe?: unknown; timeoutSec?: unknown; criterion?: unknown } | null;
     if (typeof c?.run !== "string" || !c.run.trim() || c.run.includes("\0")) return { problem: `acceptance command ${i + 1} of ${itemId} has no run string` };
     if (c.replaySafe !== undefined && typeof c.replaySafe !== "boolean") return { problem: `acceptance command ${i + 1} of ${itemId}: replaySafe must be a boolean` };
     if (c.timeoutSec !== undefined && (!Number.isInteger(c.timeoutSec) || (c.timeoutSec as number) < 1 || (c.timeoutSec as number) > MAX_COMMAND_SECONDS)) {
       return { problem: `acceptance command ${i + 1} of ${itemId}: timeoutSec must be an integer in 1..${MAX_COMMAND_SECONDS}` };
     }
-    commands.push({ run: c.run, replaySafe: c.replaySafe === true, ...(c.timeoutSec !== undefined ? { timeoutSec: c.timeoutSec as number } : {}) });
+    if (c.criterion !== undefined && (typeof c.criterion !== "string" || !c.criterion.trim() || c.criterion.includes("\0") || c.criterion.length > MAX_CRITERION_CHARS)) {
+      return { problem: `acceptance command ${i + 1} of ${itemId}: criterion must be non-empty text of at most ${MAX_CRITERION_CHARS} characters` };
+    }
+    commands.push({
+      run: c.run, replaySafe: c.replaySafe === true, ...(c.timeoutSec !== undefined ? { timeoutSec: c.timeoutSec as number } : {}),
+      ...(c.criterion !== undefined ? { criterion: (c.criterion as string).trim() } : {}),
+    });
   }
   const writable: string[] = [];
   const writableFiles: string[] = [];
