@@ -112,13 +112,18 @@
 // (`tasks.read`) lists the SHAs the item's acceptance ran on with verified/failed/unverified
 // counts; `&sha=` (a prefix of 7+ hex) lists each criterion's status at that SHA from the latest
 // run there, with every run at that SHA as history. 404 no run at the SHA, 409 ambiguous prefix.
-// 2.24 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
+// 2.24 (additive, P1-5 follow-up, apply planned effort): `modelIdentity.
+// reportedEffortSource` gains `applied`: with `models.selection.applyEffort: true` (default off) the
+// Harness hands a Claude Code assistant the routing decision's planned effort as `--effort <level>`
+// and records it as the run's effort with source `applied`. A provider's own `run.started` report
+// replaces an applied value. Codex is never handed one. No migration, no new capability.
+// 2.25 (additive, qcq-04b part 2b): with account enforcement on, `POST /api/tasks/:id/start` can answer
 // 202 `{ queued: true, reason: "resource_wait", account, limit, liveOwners, detail, assistantId, taskId,
 // state: "WAITING_RESOURCE", startedAt }` (the account is full; a later grant launches the run), 409
 // `account_requires_harness` (the start would run on the legacy path; the task moves to WAITING_INPUT) and
 // 409 `scheduler_disabled` (the account is full and nothing could grant a queued start; the task stays
 // CREATED). Enforcement is still refused at config load, so none of these is reachable yet.
-export const CONTROL_PLANE_API_VERSION = "2.24";
+export const CONTROL_PLANE_API_VERSION = "2.25";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

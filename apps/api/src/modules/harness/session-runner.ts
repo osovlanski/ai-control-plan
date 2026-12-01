@@ -187,6 +187,12 @@ export interface RunnerDeps {
    */
   taskRunAs?: (taskId: string) => "agent" | undefined;
   /**
+   * P1-5 follow-up (`models.selection.applyEffort`): the effort to hand the adapter at launch, from
+   * the request's routing decision. Absent, or returning undefined ⇒ `RunSpec.effort` is never set
+   * and the launch is exactly as before. Applied at provider entry, never part of the request.
+   */
+  plannedEffort?: (request: ExecutionRequest) => string | undefined;
+  /**
    * M3 provisioning (plan §3.4). For a request bound to a composition revision, the runner asks
    * the adapter to prepare, provision and verify a per-run profile under `root/<sessionId>` before
    * `start`, launches with it, and disposes it when the session ends. Absent ⇒ no lifecycle runs.
@@ -1297,7 +1303,14 @@ class RunContext {
       // The scope is named after the attempt (qcq-04b, packet 2.6.1), so a stop, a crash reap and the
       // exit proof can address it; a session with no attempt keeps the session's name.
       ...(p.runAs === "agent" ? { runAs: { kind: "agent" as const, unit: attemptId ?? this.sessionId } } : {}),
+      ...this.plannedEffortSpec(),
     };
+  }
+
+  /** `{ effort }` when the workspace applies planned effort and this request's decision planned one. */
+  private plannedEffortSpec(): { effort?: string } {
+    const effort = this.d.plannedEffort?.(this.request);
+    return effort !== undefined ? { effort } : {};
   }
 
   /**
@@ -1495,6 +1508,8 @@ class RunContext {
       }
       try {
         stream.handle = await call;
+        // The adapter accepted the launch with this effort: record it as applied (P1-5 follow-up).
+        if (spec.effort !== undefined) this.d.store.recordAppliedEffort(this.sessionId, spec.effort);
       } catch (err) {
         // A call that rejected returned no stream: closed.
         stream.ended = true;

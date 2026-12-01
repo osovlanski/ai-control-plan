@@ -467,7 +467,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           }
           throw missing(e);
         }
-        // API 2.24: 202 `resource_wait` is an accepted start whose run begins when the assistant's account frees.
+        // API 2.25: 202 `resource_wait` is an accepted start whose run begins when the assistant's account frees.
         if (result && result.taskId === arg && result.queued === true && result.reason === "resource_wait" && typeof result.assistantId === "string" && result.assistantId.trim()) {
           print(values.json ? json(result) : stripVTControlCharacters(
             `${result.replayed === true ? "Previously queued" : "Queued"} ${arg} on ${result.assistantId}: its account is full, so it starts by itself when a slot frees`,

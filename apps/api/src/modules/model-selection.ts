@@ -11,6 +11,7 @@ import {
   chooseEffort,
   classifyTask,
   effortLevelFor,
+  plannedClaudeEffort,
   evaluateActivationGate,
   modelKey,
   normalizeBenchmark,
@@ -26,6 +27,7 @@ import type {
   DimensionTelemetry,
   EffortLadderId,
   EffortPlan,
+  ExecutionRequest,
   IdentityObservation,
   ModelCandidateInput,
   ModelCatalogEntry,
@@ -258,6 +260,27 @@ export function effortPlan(
     return chooseEffort({ assistantId: assistant.id, ...(ladder ? { ladder } : {}), level, ...(pinned ? { pinned } : {}) });
   });
   return { version: EFFORT_CHOICE_VERSION, mode: 'shadow', profile: intent.profile, level, rule, choices };
+}
+
+/**
+ * P1-5 follow-up (`models.selection.applyEffort`): the effort the request's own routing decision
+ * planned for the assistant it runs on, when that assistant's harness is Claude Code. Read from
+ * the durable decision (`modelRecommendation.effortPlan`), never recomputed at launch, so a run
+ * applies exactly what the audit shows was planned. Undefined for any other harness, a decision
+ * with no plan, or a value off the Claude ladder.
+ */
+export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 'assistantId' | 'routingDecisionRef'>): string | undefined {
+  const id = Number(request.routingDecisionRef);
+  if (!Number.isInteger(id)) return undefined;
+  const row = db.prepare('SELECT explanation FROM routing_decisions WHERE id = ?').get(id) as { explanation: string } | undefined;
+  if (!row) return undefined;
+  let plan: EffortPlan | undefined;
+  try {
+    plan = (JSON.parse(row.explanation) as { modelRecommendation?: { effortPlan?: EffortPlan } }).modelRecommendation?.effortPlan;
+  } catch {
+    return undefined;
+  }
+  return plannedClaudeEffort(plan, request.assistantId);
 }
 
 /**

@@ -601,10 +601,25 @@ export class SessionStore {
   recordReportedEffort(sessionId: string, effort: unknown): void {
     const value = normalizeReportedEffort(effort);
     if (value === undefined) return;
+    // The provider's own report outranks the effort the plane applied at launch (a CLI may
+    // downgrade silently), so it replaces an `applied` value; it never replaces another report.
     this.db
       .prepare(
-        "UPDATE runs SET effort_reported = ?, effort_reported_source = 'run.started' WHERE id = ? AND effort_reported IS NULL",
+        "UPDATE runs SET effort_reported = ?, effort_reported_source = 'run.started' WHERE id = ? AND (effort_reported IS NULL OR effort_reported_source = 'applied')",
       )
+      .run(value, sessionId);
+  }
+
+  /**
+   * P1-5 follow-up: the effort the plane handed the adapter at launch (`RunSpec.effort`, opt-in via
+   * `models.selection.applyEffort`), recorded with source `applied` so cohorts see what ran. Only
+   * into an empty column: a provider report already there is stronger evidence.
+   */
+  recordAppliedEffort(sessionId: string, effort: string): void {
+    const value = normalizeReportedEffort(effort);
+    if (value === undefined) return;
+    this.db
+      .prepare("UPDATE runs SET effort_reported = ?, effort_reported_source = 'applied' WHERE id = ? AND effort_reported IS NULL")
       .run(value, sessionId);
   }
 

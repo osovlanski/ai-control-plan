@@ -183,7 +183,7 @@ export class Tools {
     const body: Record<string, unknown> = { idempotencyKey: input.idempotencyKey };
     if (input.confirm !== undefined) body.confirm = input.confirm;
     const res = await this.deps.plane.startTask(taskId, body);
-    // 202 (API 2.24): the assistant's account is full, so the start is queued and runs when it frees.
+    // 202 (API 2.25): the assistant's account is full, so the start is queued and runs when it frees.
     // That is an accepted start with no run yet, not a refusal.
     const queued = res.status === 202 && res.body.queued === true && res.body.reason === "resource_wait";
     if (res.status !== 200 && !queued) throw new PlaneError(res);

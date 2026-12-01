@@ -2037,13 +2037,13 @@ config load and tested through the 2.12 seam. Where part 2b and the sections abo
 7. **Paths that still take the 04a compat attempt** fail closed with enforcement on: a compare/race
    candidate or a pre-upgrade dispatch has no `account_key`, so a declared member's commit refuses
    `account_changed`. 2.7 refuses such candidates at group open (2c or later).
-8. **Review fixes (PR #300 review, API 2.24).**
+8. **Review fixes (PR #300 review, API 2.25).**
    1. *A full account with the scheduler disabled* cannot queue a direct start: nothing would grant it.
       `reserveDirect` throws `DirectQueueUnavailableError` inside the start's transaction, so the whole
       reservation rolls back and the route answers 409 `scheduler_disabled` (`account`, `detail`,
       `currentState: CREATED`). The task stays CREATED and may be started again. A free account still
       grants and starts as before.
-   2. *The consumers of the start contract.* API 2.24 records the new answers: 202 `resource_wait`
+   2. *The consumers of the start contract.* API 2.25 records the new answers: 202 `resource_wait`
       (body also carries `replayed` when the request had a key), 409 `account_requires_harness`, 409
       `scheduler_disabled`. The MCP `start_task` returns the 202 as a success
       (`state: WAITING_RESOURCE`, `runId: null`, `queued: true`, `queuedReason: "resource_wait"`; the
