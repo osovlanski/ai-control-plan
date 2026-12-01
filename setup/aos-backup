@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# aos-backup: nightly plane database backup, then an optional operator-owned off-host hook (P0-7).
+#
+# Run by aos-backup.service (a user unit, as the plane's operator user). It does two things:
+#   1. `pnpm --filter @agent-plane/api backup` in the repo (the P0-7b script: online, integrity-
+#      checked copy with a sha256 manifest, local pruning, `autopilot.backup.destination` if set).
+#   2. If an off-host hook exists, runs it with the new backup's paths. Off by default.
+#
+# The hook is the operator's, not the repo's: no destination, host or credential lives here. It is
+# looked up at $AOS_BACKUP_HOOK, else ${XDG_CONFIG_HOME:-$HOME/.config}/aos/backup-offhost. It must
+# be a regular file (not a symlink), owned by this user, executable, and not group/world-writable,
+# or it is refused. It gets the backup as $1 (db) and $2 (manifest), and as AOS_BACKUP_DB /
+# AOS_BACKUP_MANIFEST. Exit status 0 means "copied off host". A hook that fails or exceeds
+# AOS_BACKUP_HOOK_TIMEOUT seconds (default 1800) fails this unit; the local backup stays.
+#
+# Repo dir: $AOS_REPO_DIR, else the parent of this script's directory.
+set -euo pipefail
+
+repo="${AOS_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+hook="${AOS_BACKUP_HOOK:-${XDG_CONFIG_HOME:-$HOME/.config}/aos/backup-offhost}"
+timeout_s="${AOS_BACKUP_HOOK_TIMEOUT:-1800}"
+
+log() { printf 'aos-backup: %s\n' "$*"; }
+
+out="$(cd "$repo" && pnpm --filter @agent-plane/api backup)" || { log "backup failed"; exit 1; }
+printf '%s\n' "$out"
+
+db="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).path;if(typeof p!=="string"||!p)process.exit(1);process.stdout.write(p)})')" \
+  || { log "could not read the backup path from the backup output"; exit 1; }
+manifest="${db%.db}.json"
+[[ -f "$db" && -f "$manifest" ]] || { log "backup files missing: $db"; exit 1; }
+
+if [[ ! -e "$hook" && ! -L "$hook" ]]; then
+  log "off-host hook not configured ($hook): local backup only"
+  exit 0
+fi
+
+# Refuse a hook another user or the agent user could have replaced.
+if [[ -L "$hook" || ! -f "$hook" ]]; then log "refusing $hook: not a regular file"; exit 1; fi
+if [[ ! -x "$hook" ]]; then log "refusing $hook: not executable"; exit 1; fi
+if [[ "$(stat -c %u "$hook")" != "$(id -u)" ]]; then log "refusing $hook: not owned by $(id -un)"; exit 1; fi
+mode="$(stat -c %a "$hook")"
+if (( (8#$mode) & 8#022 )); then log "refusing $hook: mode $mode is group/world-writable"; exit 1; fi
+
+log "running off-host hook $hook"
+if AOS_BACKUP_DB="$db" AOS_BACKUP_MANIFEST="$manifest" timeout "$timeout_s" "$hook" "$db" "$manifest"; then
+  log "off-host copy done"
+else
+  rc=$?
+  log "off-host hook failed (exit $rc); the local backup at $db is intact"
+  exit 1
+fi

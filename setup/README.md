@@ -91,6 +91,37 @@ Design: plan §C.2.5 and §C.2.6. Host drive: `docs/autopilot/p0-3-host-drive.md
   unit (`sudo -u aos-agent env XDG_RUNTIME_DIR=/run/user/1002 systemctl --user status aos-close.service`) if the slice is not empty
   after 10 s. It also stops a manual agent task still running at that moment.
 
+## The nightly backup timer and the off-host hook (P0-7)
+
+Not installed by `aos-setup`; itay installs it as the plane's operator user (a user unit, no root).
+`setup/aos-backup` runs `pnpm --filter @agent-plane/api backup` (local, integrity-checked, pruned),
+then an optional off-host hook. The timer fires at 03:30 local plus up to 20 minutes of jitter and
+catches up after downtime (`Persistent=true`).
+
+```sh
+# install
+mkdir -p ~/.config/systemd/user ~/.config/aos
+cp setup/aos-backup.service setup/aos-backup.timer ~/.config/systemd/user/
+echo "AOS_REPO_DIR=$PWD" > ~/.config/aos/backup.env      # the repo checkout; nothing else goes here
+systemctl --user daemon-reload
+systemctl --user enable --now aos-backup.timer
+systemctl --user start aos-backup.service && journalctl --user -u aos-backup.service -n 20   # one run now
+
+# rollback
+systemctl --user disable --now aos-backup.timer
+rm ~/.config/systemd/user/aos-backup.{service,timer} && systemctl --user daemon-reload
+```
+
+`loginctl enable-linger <user>` must be on, or a user timer only runs while logged in.
+
+**Off-host hook (off by default).** If `~/.config/aos/backup-offhost` (or `$AOS_BACKUP_HOOK`) exists,
+it runs after each backup with `$1` the new `.db` and `$2` its `.json` manifest (also
+`AOS_BACKUP_DB`, `AOS_BACKUP_MANIFEST`). It is yours: the repo holds no destination, host or
+credential. It is refused unless it is a regular file, not a symlink, owned by the user, executable
+and not group/world-writable. A nonzero exit or more than `AOS_BACKUP_HOOK_TIMEOUT` seconds (1800)
+fails the unit; the local copy stays. Copy the `.db` and `.json` together, and encrypt client side
+before they leave the box (D-11). The destination is still itay's decision.
+
 ## The operator secret (itay only)
 
 `POST /api/autopilot/start`, `/release` and `/resolve` need `autopilot.operate`. No stored

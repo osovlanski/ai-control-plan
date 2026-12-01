@@ -6,9 +6,11 @@ repo checkout the plane runs from. `$OP` is the `autopilot.operate` secret, type
 `read -rs OP` and never written to a file, a log or this repo. `$CRED` is an ordinary API
 credential. The API listens on loopback only.
 
-Not built yet: the nightly backup timer, the off-host destination (D-11, an encrypted OCI bucket)
-and the replacement-host drill with token and secret rotation. Until they exist, back up by hand
-before a window and copy the file off the box yourself.
+The nightly timer and an optional operator-owned off-host hook are in the repo but not installed
+(`setup/README.md`, "The nightly backup timer"). Not built yet: the off-host destination itself
+(D-11, an encrypted OCI bucket, itay's decision) and the replacement-host drill with token and
+secret rotation. Until the timer and a hook are installed, back up by hand before a window and
+copy the file off the box yourself.
 
 ## 1. Back up
 
