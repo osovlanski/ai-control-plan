@@ -1,0 +1,13 @@
+[Unit]
+Description=aos: nightly plane database backup (P0-7)
+
+[Timer]
+# 03:30 local time plus up to 20 minutes of jitter; after a missed run (box off) it catches up at
+# the next boot. The random delay is stable per machine, so it does not drift between nights.
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=20min
+FixedRandomDelay=true
+Persistent=true
+
+[Install]
+WantedBy=timers.target

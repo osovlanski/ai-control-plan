@@ -137,13 +137,14 @@ gaps, or "not tracked" if the key is missing.
 
 ## 7. Backup and restore
 
-Before a window, take a backup (`pnpm --filter @agent-plane/api backup`). Nothing runs it on a
-schedule yet and nothing copies it off the box: do that by hand. Restore, the report you must read
+Before a window, take a backup (`pnpm --filter @agent-plane/api backup`). A nightly timer and an optional
+off-host hook are provided (`setup/README.md`, "The nightly backup timer"); until itay installs
+them nothing runs it on a schedule or copies it off the box. Restore, the report you must read
 back and the start that follows are in `restore-runbook.md`.
 
 ## Not built yet
 
-The nightly backup timer, the off-host copy (D-11), the replacement-host drill with token and
+Installing the backup timer on the box, choosing the off-host destination (D-11) and writing its hook, the replacement-host drill with token and
 secret rotation, narrowing the plane user's sudo (`setup/sudoers.d/aos-operator`, needs your OK),
 and the proof rows still open in plan §G (G15 live, then G16 and the rest). Codex as a fallback
 lane is P1-0 and is not part of this loop.
