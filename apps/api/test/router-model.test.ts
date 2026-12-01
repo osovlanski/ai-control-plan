@@ -23,7 +23,7 @@ import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
 import type { CatalogObservation, CatalogSource } from '../src/modules/model-catalog.js';
 import { buildExecutionRequest } from '../src/modules/harness/control-plane-bridge.js';
-import { effortPlan, priorEffort, resolveCandidateEffort, resolveCandidateIdentity } from '../src/modules/model-selection.js';
+import { effortPlan, plannedEffortForRequest, priorEffort, resolveCandidateEffort, resolveCandidateIdentity } from '../src/modules/model-selection.js';
 import { cohortId, modelCohorts } from '../src/modules/telemetry.js';
 import { countHardFilterViolations, priceApplicability } from '../src/modules/model-selection.js';
 import { Scheduler } from '../src/modules/scheduler.js';
@@ -1136,5 +1136,19 @@ describe('P1-5 effort chosen per task by profile (shadow)', () => {
       { weights: { coding: 0.25, speed: 0.6, cost: 0.15 } },
     );
     expect(dflt.choices[0]).toMatchObject({ effort: 'high', basis: 'workspace-config' });
+  });
+
+  it('applyEffort reads the durable plan: the Claude-ladder choice only, never Codex or a missing decision', async () => {
+    await boot([], {
+      [A]: { provider: 'fake' },
+      [B]: { provider: 'fake', options: { harness: 'codex' } },
+    });
+    const task = built.tasks.create({ goal: 'Implement the parser', profile: 'best-quality' });
+    routeAndRead(task.taskId);
+    const { id } = db.prepare('SELECT id FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1').get(task.taskId) as { id: number };
+    expect(plannedEffortForRequest(db, { assistantId: A as never, routingDecisionRef: String(id) })).toBe('high');
+    expect(plannedEffortForRequest(db, { assistantId: B as never, routingDecisionRef: String(id) })).toBeUndefined();
+    expect(plannedEffortForRequest(db, { assistantId: A as never, routingDecisionRef: '999999' })).toBeUndefined();
+    expect(plannedEffortForRequest(db, { assistantId: A as never, routingDecisionRef: 'rd_x' })).toBeUndefined();
   });
 });

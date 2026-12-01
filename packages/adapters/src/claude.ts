@@ -23,7 +23,7 @@ import type {
   RunInput,
   RunSpec,
 } from "@agent-plane/core";
-import { newRunId, NotSupportedError, type ProfileRuntimeEvidence } from "@agent-plane/core";
+import { isClaudeEffort, newRunId, NotSupportedError, type ProfileRuntimeEvidence } from "@agent-plane/core";
 import type { ClaudeLiveSession } from "./claude-session-input.js";
 import { EventQueue } from "./event-queue.js";
 import { claudeInitEvidence } from "./profile-evidence.js";
@@ -185,6 +185,10 @@ export class ClaudeAdapter implements AgentAdapter {
 
   private async launch(run: RunSpec, resumeRef: ProviderSessionRef | undefined): Promise<RunHandle> {
     requireProfileHarness(run.profile, "claude-code"); // before any state or process exists
+    // P1-5 follow-up: an effort off the Claude Code ladder is refused, never passed to the CLI.
+    if (run.effort !== undefined && !isClaudeEffort(run.effort)) {
+      throw new Error(`effort ${JSON.stringify(run.effort)} is not a Claude Code effort (low, medium, high, xhigh, max)`);
+    }
     const agent = agentLaunch(run, this.options.agentLauncher); // refuses before any state or process exists
     if (run.scope && (agent || !SCOPE_UNIT.test(run.scope.unit))) {
       throw new Error(agent ? "a run as the agent user runs in its wrapper's scope; it takes no plane scope" : "scope unit is not an aos-att unit name");
@@ -226,6 +230,8 @@ export class ClaudeAdapter implements AgentAdapter {
         ...(live ? { sessionId: live.providerSessionRef } : {}),
         cwd: run.workdir,
         model: run.model?.id,
+        // `--effort <level>`; absent ⇒ no flag, the CLI's own default, exactly as before.
+        ...(run.effort !== undefined ? { effort: run.effort as NonNullable<Options["effort"]> } : {}),
         resume: resumeRef,
         abortController: state.abort,
         ...(Object.keys(secretEnv).length > 0 ? { env: { ...process.env, ...secretEnv } } : {}),
