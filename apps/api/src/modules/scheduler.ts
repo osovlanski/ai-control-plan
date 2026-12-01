@@ -1527,18 +1527,17 @@ export class Scheduler {
 
   /**
    * 2c: a session ended because the provider-entry commit refused its attempt (nothing ran, the
-   * attempt is already `dropped` with its claims released). The task parks by the refusal's reason:
-   * `account_changed` re-routes, which writes a time wait that spends one wake (a recorded intent,
-   * the next wake routes and reserves under the live configuration) and holds for an operator when
-   * the wake budget is spent; `deadline_expired` holds for an operator.
+   * attempt is already `dropped` with its claims released). `account_changed` re-routes: a time wait
+   * for now that spends one wake (the next wake routes and reserves under the live configuration),
+   * and a hold for an operator (`intervention_required`) when the wake budget is spent.
    */
-  parkEntryRefused(taskId: string, reason: 'account_changed' | 'deadline_expired'): void {
+  parkEntryRefused(taskId: string, reason: 'account_changed'): void {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
       const count = (old?.autoWakes ?? 0) + 1;
-      if (reason === 'deadline_expired' || count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) {
-        this.d.tasks.transition(taskId, 'WAITING_INPUT', reason === 'deadline_expired' ? 'harness_error' : 'intervention_required');
+      if (count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) {
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
         return;
       }
       const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: `entry_refused: ${reason}` }].slice(-10);

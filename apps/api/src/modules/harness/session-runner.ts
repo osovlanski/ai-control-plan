@@ -233,8 +233,8 @@ export class SessionFencedError extends Error {
  * called. `not_owner`: this runner is not the attempt's owner (a stale lease or a duplicate caller);
  * nothing changed. `refused`: the owner was refused; the attempt is `dropped` `never_entered`.
  */
-/** Entry refusals that park the task by their reason rather than failing it (2c). */
-export const PARKED_ENTRY_REFUSALS = ["account_changed", "deadline_expired"] as const;
+/** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit. */
+export const PARKED_ENTRY_REFUSALS = ["account_changed"] as const;
 
 export class ProviderEntryRefused extends Error {
   constructor(readonly kind: "not_owner" | "refused", readonly reason: string) {

@@ -291,10 +291,31 @@ describe("a held direct start is bounded by its launch deadline (PR #300 review 
     expect(attemptsOf(id)[0]).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
     expect(live()).toEqual([]);
     expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
-    // The hung start finally wakes: it is no longer the owner, so no provider is ever called.
-    open(); await pending;
+    // The hung start finally wakes: it is no longer the owner. It must not undo the hold, mint a
+    // compat attempt, or call a provider (PR #307 review B1).
+    open(); const res = await pending;
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "launch_expired", state: "WAITING_INPUT" });
+    await new Promise((r) => setTimeout(r, 200));
     expect(spy).not.toHaveBeenCalled();
+    expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
+    expect(attemptsOf(id)).toHaveLength(1);
+    expect(built.scheduler.condition(id)).toBeUndefined();
     expect(live()).toEqual([]);
+  });
+
+  it("a late start stays refused when enforcement was turned off meanwhile: the provider is never called", async () => {
+    const { id, open, pending, spy } = await hungStart();
+    const [held] = attemptsOf(id);
+    db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(Date.now() - 1000).toISOString(), held!.attempt_id);
+    built.scheduler.releaseIfIdle(id, "sweep: test");
+    config.accounts!.enforce = false;
+    open(); const res = await pending;
+    expect(res.statusCode, res.body).toBe(409);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(spy).not.toHaveBeenCalled();
+    expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
+    expect(attemptsOf(id)).toHaveLength(1);
   });
 
   it("does not bound a start whose session is bound: the run owns it, however long it waits", async () => {

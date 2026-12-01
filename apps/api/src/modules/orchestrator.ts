@@ -141,10 +141,22 @@ interface HandoffAttempt {
 /** Why a pool continuation's own grant started nothing, read from the dispatch it reserved (M3). */
 type RefusedContinuation = { refused: string; pauseKind: PauseKind };
 
+/** A direct start no longer owns its reserved attempt or its task (its launch deadline passed and the sweep dropped it). */
+export class DirectStartLostError extends Error {
+  readonly reason = "launch_expired";
+  constructor(taskId: string) { super(`The start of task ${taskId} no longer owns its reservation: its launch deadline passed and the task is held for the operator`); this.name = "DirectStartLostError"; }
+}
+
 export interface StartOptions {
   trigger?: StartTrigger;
   continuation?: Continuation;
   dispatchId?: string;
+  /**
+   * qcq-04b 2c: the held attempt a direct start's reservation (R) granted. The start proceeds only
+   * while it still owns it and the task: a start that hung past its launch deadline was dropped by
+   * the sweep and its task held, and waking later must not undo that hold (PR #307 review B1).
+   */
+  reservedAttemptId?: string;
   beforeStart?: () => Promise<void>;
   /** Handoff reason, rendered into the receiving agent's prompt. */
   reason?: string;
@@ -820,6 +832,10 @@ export class Orchestrator {
       if (this.tasks.get(taskId)?.state !== "ROUTING" || dispatch?.phase !== "reserved" && dispatch?.phase !== "start_attempted") throw new Error("Dispatch cancelled or no longer owns task");
     } else if (this.tasks.get(taskId)?.state === "WAITING_RESOURCE" || this.db.prepare("SELECT 1 FROM dispatches WHERE task_id = ? AND phase IN ('reserved','start_attempted')").get(taskId)) {
       throw new Error("Scheduler owns this task; use generation-aware run-now");
+    }
+    // No await separates this check from the task's move to RUNNING and the session's insert.
+    if (options.reservedAttemptId && (new AttemptStore(this.db).get(options.reservedAttemptId)?.state !== "held" || this.tasks.get(taskId)?.state !== "ROUTING")) {
+      throw new DirectStartLostError(taskId);
     }
 
     if (!options.dispatchId && this.tasks.get(taskId)!.state !== "RUNNING") {

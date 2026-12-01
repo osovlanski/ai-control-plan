@@ -2080,13 +2080,12 @@ refused at config load; the tests use the 2.12 seam. Where part 2c-1 and the sec
    `deadline_expired` for an unbound attempt past it. A bound session is owned by its run, so a long
    wait for the provider-start slot is not a hang. This is finding 6, and only the **hold** bound of
    `D`: the autopilot window end and the runtime bound (2.4.1, deadline contract) are 2c-2.
-3. **Parking by the refusal's reason (Harness).** `account_changed` and `deadline_expired` end the
+3. **Parking by the refusal's reason (Harness).** `account_changed` ends the
    session as the plane's own cancel instead of failing it (`PARKED_ENTRY_REFUSALS`). The
    orchestrator reads the session's dropped attempt (`provider entry refused: <reason>`, durable) and
    `Scheduler.parkEntryRefused` parks the task: `account_changed` writes a `time` wait for now that
    spends one wake (the next wake routes and reserves under the live configuration), and holds for
-   an operator (`intervention_required`) when the wake budget is spent; `deadline_expired` holds
-   (`harness_error`). Other refusals (`stop_requested`, `task_cancelled`, `cancel_requested`,
+   an operator (`intervention_required`) when the wake budget is spent. Other refusals (`stop_requested`, `task_cancelled`, `cancel_requested`,
    `dispatch_*`, `claim_missing`) are unchanged. **Legacy paths** still fail on an entry refusal; with
    enforcement on they never carry an account key (note 7 of 8.3).
 4. **The composition digest at the grant.** A confirmed start (`confirm.compositionDigest` present,
@@ -2095,7 +2094,16 @@ refused at config load; the tests use the 2.12 seam. Where part 2c-1 and the sec
    attempt, frees the account and holds the task `WAITING_INPUT` `intervention_required`; no provider
    is called. A replayed committed request (no recomposition) is not compared: its composition is
    already fixed. `StartComposition` gains an optional `compositionDigest`.
-5. **Left for 2c-2:** the launch barrier, boot order and the classification table of 2.8.2 (a held
+5. **A start that lost its reservation stays refused (PR #307 review B1).** `launch` passes the
+   reserved attempt (`reservedAttemptId`) to `startTask`, which checks, with no await before the task
+   moves to `RUNNING` and the session row is inserted, that the attempt is still `held` and the task
+   still `ROUTING`. A hung start that wakes after the launch-deadline sweep gets `DirectStartLostError`:
+   409 `launch_expired`, the task stays held `harness_error`, no compat attempt is minted and no
+   provider is called, whatever enforcement says by then. Only the sweep bounds a Harness start:
+   `deadline_expired` at the commit is reachable only for an unbound (legacy-path) attempt, which
+   fails as any legacy entry refusal does, so it is not a parked reason. An autopilot task refused
+   `account_changed` gets the same generic re-route, not a typed `autopilotPark` (2c-2).
+6. **Left for 2c-2:** the launch barrier, boot order and the classification table of 2.8.2 (a held
    direct attempt at boot, queued attempts, group recovery), the autopilot final check inside the
    commit, the window and runtime-bound sources of `D`, and refusing a candidate that needs an account
    at group open (8.3 note 7).
