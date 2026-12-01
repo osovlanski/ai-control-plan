@@ -2156,3 +2156,75 @@ the window and runtime-bound sources of `D` move to **2c-3**; first-enable recon
    the barrier refusal, and the barrier opening before reserved dispatches), `scheduler.test.ts`
    K1 and `resource-slots.test.ts` (the old `start_ambiguous` expectations became `start_not_entered`);
    each fails when its guard is removed.
+
+### 8.7 qcq-04b part 2c-3 as built (the autopilot and the deadline in the commit)
+
+Part 2c-3 finishes the provider-entry commit of 2.4.1 for the Harness: step 3 (the autopilot's
+final launch check) and step 5 (the launch deadline `D`). Enforcement is still refused at config
+load; tests use the 2.12 seam. Where part 2c-3 and the sections above differ:
+
+1. **The autopilot's check is read inside the commit, its charge written last.** The runner's
+   `beforeProviderStart` hook takes a phase. `precheck` runs every check and writes nothing: the
+   runner calls it early (as before, after the start queue, so a doomed start does no preparation
+   work) and the commit calls it again at step 3, after ownership, the account re-resolve and the
+   claims. Only when every refusal has passed does the commit call the `final` phase (`admit`), in
+   the same transaction: the window charge, the attempt's `running` state and the session row. A
+   pass refused anywhere, the account step included, charges nothing. Before 2c-3 the `final` pass
+   ran in its own transaction ahead of the commit, so an `account_changed` refusal left a window
+   charge behind.
+2. **A refusal at the commit is typed `autopilot:<reason>`.** The attempt drops `never_entered`
+   (`provider entry refused: autopilot:host_busy`), the session ends CANCELLED by the plane, the
+   runner records `launch_refused` with the detail, and the orchestrator parks the task through
+   `takeFinalRefusal` and `autopilotParkSettled` exactly as for a refusal at the early check (the
+   window, host, budget and attestation reasons keep their waits).
+3. **The deadline `D`.** The commit stores `deadline_at` (the held-launch deadline of 8.5 is
+   overwritten at entry) and returns `remainingMs`. The autopilot's term (`min(now + budget,
+   closesAt - graceMs)`, as before) refuses `deadline_expired` below `MIN_LAUNCH_MS` (1,000 ms),
+   which replaces the runner's old floor that could run past the window. The runner applies the
+   admitted bound (`hardMs`, `maxRuntimeMs`, the `launch_admitted` event) from the commit's
+   `admit` callback, so the adapter call stays the statement after the commit, which the call-site
+   allowlist (2.4.2) checks. **Not as designed:** the request's own runtime bound
+   (`hardMs - elapsed`, `maxRuntimeMs`) is recorded in `deadline_at` but never refuses. A policy
+   timeout shorter than a second is valid, the runner's own timer enforces it, and a refusal would
+   turn a TIMED_OUT start into a failed one (eight existing tests assert that). The qcq-05 window
+   term is absent until qcq-05 ships.
+4. **`account_changed` keeps the task's pool.** `parkEntryRefused` used to write a bare time wait,
+   so a task that owed a pool slot (K4b, or the autopilot's `oci-heavy`) would re-route and run
+   unpooled. It now writes a resource wait with the same pool, units and age (`queuedAt`), still
+   spending one wake. This is the typed autopilot park for `account_changed`: no autopilot state
+   moves, because the account step precedes its check and nothing was charged.
+5. **Left for later:** refusing a compare/race candidate that needs an account at group open
+   (8.3 note 7) ships with group open in 04c; until then such a candidate fails closed at the
+   commit (`account_changed`). A legacy path still fails on an entry refusal. 04d: first-enable
+   reconciliation by unit, and the build gate.
+   Tests: `qcq-04b-commit-gate.test.ts` (the commit driven directly with a stub autopilot: order of
+   refusals, admit exactly once, `D` as the earlier of the two terms, a short request bound is not
+   a refusal) and `autopilot-core.test.ts` (a gate that closes between the precheck and the commit,
+   and an account refusal that charges nothing and keeps the pool wait); each fails when its guard
+   is removed.
+
+6. **Fixes for the post-merge review of #310 (Claude review, FAIL on F1).**
+   - **F1, a granted start at boot.** Boot re-resolved the account of `queued` attempts only. A
+     `held` attempt on a `reserved` dispatch (granted by R or G before the crash) kept its old
+     account, and on the legacy path the commit's `account_changed` refusal left the task `ROUTING`
+     with the dispatch at `start_attempted`, then sent it to operator reconciliation at the next
+     boot. Two fixes, both kept: (a) boot asks `AttemptStore.accountChanged`, the commit's own
+     predicate, of a `held` attempt on a `reserved` dispatch and, if it changed, requeues it like a
+     start that never entered (`start_not_entered`, no wake), then resolves queued accounts again
+     before the barrier opens; (b) a legacy dispatch whose commit refused `account_changed`
+     re-parks (`start_not_entered`, **one wake spent**, the budget bounds a start refused again and
+     again) instead of staying `start_attempted`, and boot treats a `start_attempted` dispatch whose
+     attempt is `dropped` `never_entered` as not entered (no wake). The task keeps the pool it owed.
+   - **`boot_barrier` parks.** It joins `PARKED_ENTRY_REFUSALS`: if the barrier ever fired on a
+     Harness start, the task waits (one wake) instead of failing. It cannot fire in a normal boot.
+   - **The boot account check is guarded.** `reconcileAccounts` reports an error and boot goes on,
+     so a throw cannot leave the barrier closed.
+   - **Enforcement off, boot against runtime (F5).** The two differ on purpose. At runtime a `held`
+     attempt already has its grant and keeps it (compatible, 8.5 note 1). At boot a `queued`
+     attempt holds nothing, and a rollback must not leave it waiting for an account that is no
+     longer enforced, so it is dropped and re-routed.
+   - **Boot order (Mc).** The sweep runs before the barrier opens (8.6 note 3). Moving it after is
+     benign today and not pinned by a test; it is left unpinned deliberately.
+   - Tests that did not catch a removed guard now do: the wait of a different attempt (Md), a task
+     that is no longer `ROUTING` (Mg), the wake count on the wait row (Mi).
+

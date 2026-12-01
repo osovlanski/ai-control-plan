@@ -11,6 +11,7 @@ import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason
 import type { TaskEventBus } from './sse.js';
 import { AttemptStore, announceReleased, attemptStatuses, configureAccounts, configureBarrier, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
+import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
 
 /** R's outcome (qcq-04b, packet 2.4). */
@@ -1171,6 +1172,12 @@ export class Scheduler {
         this.autopilotPark(dispatch, error.reason, error.detail);
         return;
       }
+      // The commit refused the start for a changed account and dropped the attempt: nothing ran. The dispatch
+      // re-parks (one wake spent) instead of staying `start_attempted` for an operator (F1, PR #310 review).
+      if (this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id)) && /account_changed/.test(this.attempts.forDispatch(id)?.reason ?? '')) {
+        this.rerouteNeverEntered(this.dispatch(id), 'its account changed before the commit', true);
+        return;
+      }
       if (this.dispatch(id).phase === 'start_attempted') {
         this.record(taskId, 'dispatch.ambiguous', dispatch.condition_generation, id, { reason: 'Start outcome unknown; recovery required' });
         this.publish(taskId);
@@ -1530,9 +1537,10 @@ export class Scheduler {
    * 2c: a session ended because the provider-entry commit refused its attempt (nothing ran, the
    * attempt is already `dropped` with its claims released). `account_changed` re-routes: a time wait
    * for now that spends one wake (the next wake routes and reserves under the live configuration),
-   * and a hold for an operator (`intervention_required`) when the wake budget is spent.
+   * and a hold for an operator (`intervention_required`) when the wake budget is spent. A task that
+   * owed a pool keeps owing it (a resource wait with its age), the autopilot's included.
    */
-  parkEntryRefused(taskId: string, reason: 'account_changed'): void {
+  parkEntryRefused(taskId: string, reason: ParkedEntryRefusal): void {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
@@ -1542,7 +1550,11 @@ export class Scheduler {
         return;
       }
       const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: `entry_refused: ${reason}` }].slice(-10);
-      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason: `entry_refused: ${reason}` }, 'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin);
+      // A task that owed a pool slot (K4b, or the autopilot's pool) still owes it: the re-route waits for
+      // the pool again with the age it had, instead of running unpooled on a bare time wait.
+      const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
+      this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: `entry_refused: ${reason}`, ...pool } : { kind: 'time', notBefore: this.iso(), reason: `entry_refused: ${reason}` },
+        'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     })();
     this.publish(taskId);
@@ -1625,7 +1637,7 @@ export class Scheduler {
   /** Called after Harness and legacy execution recovery, before arming the timer. */
   async reconcileOnBoot(): Promise<void> {
     // Packet 2.8.2 step 3: attempts first, so no continuation below sees a stale route or account.
-    this.reconcileQueuedAccounts();
+    this.reconcileAccounts();
     const reserved: Dispatch[] = [];
     for (const dispatch of this.d.db.prepare("SELECT * FROM dispatches WHERE phase IN ('reserved','start_attempted')").all() as Dispatch[]) {
       try {
@@ -1635,12 +1647,23 @@ export class Scheduler {
           this.d.db.prepare("UPDATE dispatches SET phase = 'started', session_id = ?, updated_at = ? WHERE dispatch_id = ?").run(session.id, this.iso(), dispatch.dispatch_id);
           this.record(dispatch.task_id, 'dispatch.started', dispatch.condition_generation, dispatch.dispatch_id, { sessionId: session.id, recovered: true });
         } else if (dispatch.phase === 'reserved') {
-          reserved.push(dispatch); // continued once the barrier is open (packet 2.8.2 step 5)
-          continue;
+          const held = this.attempts.forDispatch(dispatch.dispatch_id);
+          if (held?.state === 'held' && this.attempts.accountChanged(held)) {
+            // Granted before the restart under an account the declaration no longer resolves: the commit
+            // would refuse it. It goes back to `queued` and the account is resolved again below (F1, PR #310 review).
+            this.notEntered(dispatch, 'its account changed while the plane was down');
+          } else {
+            reserved.push(dispatch); // continued once the barrier is open (packet 2.8.2 step 5)
+            continue;
+          }
         } else if (this.attempts.forDispatch(dispatch.dispatch_id)?.state === 'held') {
           // The entry invariant (packet 2.4.1): a `held` attempt never ran the commit, so the provider
           // was never called, on either path. The dispatch re-parks at once without spending a wake.
-          this.notEntered(dispatch);
+          this.notEntered(dispatch, 'the start never entered a provider');
+        } else if (this.neverEntered(dispatch)) {
+          // The commit refused it before the restart and dropped the attempt `never_entered`: no provider
+          // call either, whatever the legacy path did with the refusal (F1, PR #310 review).
+          this.rerouteNeverEntered(dispatch, 'the start was refused before it entered a provider', false);
         } else {
           // Fresh Harness starts always persist a session BEFORE calling the provider.
           // No session proves no call on that path. Legacy has no such evidence.
@@ -1657,6 +1680,8 @@ export class Scheduler {
     // A claim only ever means "this task's dispatch or session owns execution". A
     // restart that ended either one leaves the claim with nothing behind it, and the
     // sweep is the same ownership test every other release path uses.
+    // Attempts requeued above carry the account they were granted under: resolve them again now.
+    this.reconcileAccounts();
     this.releaseIdleClaims('boot');
     // Every recovery has run: the barrier opens (packet 2.8.1). From here a release may wake the next
     // waiter, and the reserved dispatches, the grant pass and the tick pick up what the hold deferred.
@@ -1671,31 +1696,73 @@ export class Scheduler {
   }
 
   /**
-   * Boot (packet 2.8.2): a `start_attempted` dispatch whose attempt never entered. The dispatch
-   * re-parks `start_not_entered` (no wake spent). An attempt with a requirement goes back to
-   * `queued` with its route and `queue_key` and is granted again by a pass; one with none is dropped
-   * and the wait is a plain time wait, so a wake creates its successor.
+   * Boot (packet 2.8.2): a `reserved` or `start_attempted` dispatch whose `held` attempt never entered
+   * (or whose account changed, so the commit would refuse it). The dispatch re-parks
+   * `start_not_entered` (no wake spent). An attempt with a requirement goes back to `queued` with its
+   * route and `queue_key` and is granted again by a pass; one with none is dropped and the wait is a
+   * plain time wait, so a wake creates its successor.
    */
-  private notEntered(dispatch: Dispatch): void {
+  private notEntered(dispatch: Dispatch, why: string): void {
     const released = this.d.db.transaction((): Released[] => {
-      if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || this.dispatch(dispatch.dispatch_id).phase !== 'start_attempted') return [];
+      if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || !['reserved', 'start_attempted'].includes(this.dispatch(dispatch.dispatch_id).phase)) return [];
       const attempt = this.attempts.forDispatch(dispatch.dispatch_id);
       if (!attempt || attempt.state !== 'held') return [];
-      const freed = this.attempts.requeueNotEntered(attempt.attempt_id, 'boot: start never entered a provider');
+      const freed = this.attempts.requeueNotEntered(attempt.attempt_id, `boot: ${why}`);
       if (this.attempts.requirements(attempt.attempt_id).length > 0) {
-        this.resourceWaitInTx(this.dispatch(dispatch.dispatch_id), attempt.attempt_id, 'the start never entered a provider', 'start_not_entered');
+        this.resourceWaitInTx(this.dispatch(dispatch.dispatch_id), attempt.attempt_id, why, 'start_not_entered');
       } else {
-        this.attempts.dropQueued(attempt.attempt_id, 'boot: start never entered a provider');
-        this.releaseDispatchInTx(this.dispatch(dispatch.dispatch_id), 'start_not_entered');
-        const old = this.condition(dispatch.task_id);
-        this.insert(dispatch.task_id, { kind: 'time', notBefore: this.iso(), reason: 'start_not_entered' }, 'scheduler', old?.autoWakes ?? 0,
-          [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'start_not_entered' }].slice(-10), old?.checkpointId, [], old?.origin);
-        this.d.tasks.transition(dispatch.task_id, 'WAITING_RESOURCE');
-        this.record(dispatch.task_id, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', autoWakes: old?.autoWakes ?? 0 });
+        this.attempts.dropQueued(attempt.attempt_id, `boot: ${why}`);
+        this.writeReroute(dispatch, why, false);
       }
       return freed;
     })();
     this.afterRelease(released);
+  }
+
+  /** An attempt the commit refused and dropped `never_entered`, still bound to a dispatch that never finished. */
+  private neverEntered(dispatch: Dispatch): boolean {
+    const a = this.attempts.forDispatch(dispatch.dispatch_id);
+    return a?.state === 'dropped' && a.exit_proof === 'never_entered';
+  }
+
+  /**
+   * A dispatch whose attempt is already dropped `never_entered` (the legacy path leaves it at
+   * `start_attempted` when the commit refuses): the task re-routes, keeping the pool it owed. At boot
+   * no wake is spent; at runtime one is, so a start that is refused again and again is bounded.
+   */
+  private rerouteNeverEntered(dispatch: Dispatch, why: string, spendWake: boolean): void {
+    const released = this.d.db.transaction((): Released[] => {
+      if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || !['reserved', 'start_attempted'].includes(this.dispatch(dispatch.dispatch_id).phase)) return [];
+      this.writeReroute(dispatch, why, spendWake);
+      return [];
+    })();
+    this.afterRelease(released);
+    this.publish(dispatch.task_id);
+    this.arm();
+  }
+
+  /** Inside a transaction: the dispatch re-parks `start_not_entered` and the task waits to route again, or holds when the wake budget is spent. */
+  private writeReroute(dispatch: Dispatch, why: string, spendWake: boolean): void {
+    const taskId = dispatch.task_id;
+    const old = this.condition(taskId);
+    const count = (old?.autoWakes ?? 0) + (spendWake ? 1 : 0);
+    this.releaseDispatchInTx(dispatch, 'start_not_entered');
+    if (spendWake && count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) {
+      this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+      this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', detail: why, autoWakes: old?.autoWakes ?? 0, held: true });
+      return;
+    }
+    const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
+    const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'start_not_entered' }].slice(-10);
+    this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: 'start_not_entered', ...pool } : { kind: 'time', notBefore: this.iso(), reason: 'start_not_entered' },
+      'scheduler', count, history, old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
+    this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
+    this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', detail: why, autoWakes: count });
+  }
+
+  /** `reconcileQueuedAccounts`, with a failure reported and not allowed to abort boot with the barrier closed. */
+  private reconcileAccounts(): void {
+    try { this.reconcileQueuedAccounts(); } catch (error) { this.d.onError?.(error); }
   }
 
   /**

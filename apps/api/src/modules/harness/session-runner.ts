@@ -130,7 +130,7 @@ export interface RunnerDeps {
    * It is a duration, not an instant, so it is applied on the runner's own clock.
    * Undefined = not a gated request. A hook that throws fails the session before any provider.
    */
-  beforeProviderStart?: (request: ExecutionRequest, sessionId: string) => { remainingMs: number } | { refuse: string; detail: string } | undefined;
+  beforeProviderStart?: (request: ExecutionRequest, sessionId: string, phase?: "precheck" | "final") => { remainingMs: number } | { refuse: string; detail: string } | undefined;
   /**
    * P0-2 (§C.2.8): an approval was denied by a person or expired. True = this is an unattended
    * run, so the session is cancelled instead of handing the denial to the provider to continue.
@@ -234,10 +234,12 @@ export class SessionFencedError extends Error {
  * nothing changed. `refused`: the owner was refused; the attempt is `dropped` `never_entered`.
  */
 /** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit. */
-export const PARKED_ENTRY_REFUSALS = ["account_changed"] as const;
+export const PARKED_ENTRY_REFUSALS = ["account_changed", "boot_barrier"] as const;
+export type ParkedEntryRefusal = (typeof PARKED_ENTRY_REFUSALS)[number];
 
 export class ProviderEntryRefused extends Error {
-  constructor(readonly kind: "not_owner" | "refused", readonly reason: string) {
+  /** `autopilot`: the typed refusal and its detail, when the autopilot's own check refused inside the commit. */
+  constructor(readonly kind: "not_owner" | "refused", readonly reason: string, readonly autopilot?: { refuse: string; detail: string }) {
     super(`provider entry ${kind === "not_owner" ? "not owned" : "refused"}: ${reason}`);
     this.name = "ProviderEntryRefused";
   }
@@ -514,11 +516,14 @@ class RunContext {
       clearInterval(heartbeat);
       if (err instanceof ProviderEntryRefused) {
         this.releaseStartSlot();
+        if (err.autopilot) this.recordLaunchRefused(err.autopilot.refuse, err.autopilot.detail);
         // A stale lease: recovery owns this session now and its `terminalize` drops the attempt.
         if (err.kind === "not_owner") throw new SessionFencedError(this.sessionId, err.reason);
         // A refusal the plane parks by its reason (2c): no provider ran, the session ends as the plane's own
         // cancel, and the orchestrator reads the dropped attempt's reason to re-route or hold the task.
-        if (["cancel_requested", "task_cancelled", "stop_requested", ...PARKED_ENTRY_REFUSALS].includes(err.reason)) {
+        // An autopilot refusal at the commit is typed (`autopilot:<reason>`): the orchestrator reads it from
+        // the autopilot's own record and parks by the reason, as for a refusal at the early check.
+        if (["cancel_requested", "task_cancelled", "stop_requested", ...PARKED_ENTRY_REFUSALS].includes(err.reason) || err.reason.startsWith("autopilot:")) {
           return this.finalize("STARTING", "CANCELLED", { cancellation: { requestedBy: "plane", at: this.iso() }, checkpoint: await this.attemptCheckpoint("cancel") });
         }
         return this.finalizeFailure("FAILED", { kind: "internal", retryable: false, message: err.message }, "STARTING");
@@ -1428,35 +1433,47 @@ class RunContext {
     if (!hook) return undefined;
     let verdict: ReturnType<NonNullable<RunnerDeps["beforeProviderStart"]>>;
     try {
-      verdict = hook(this.request, this.sessionId);
+      // The read half: a refusal here saves the preparation below. The authoritative pass runs inside
+      // the provider-entry commit (qcq-04b, packet 2.4.1 step 3), which also charges the window.
+      verdict = hook(this.request, this.sessionId, "precheck");
     } catch (err) {
       return { failure: { kind: "internal", retryable: false, message: `final launch check failed: ${redactMessage(err)}` } };
     }
-    if (!verdict) return undefined;
-    if ("refuse" in verdict) {
-      this.recordEvents([{
-        runId: this.sessionId as never, ts: this.iso(), type: "phase",
-        summary: `launch refused at the final check: ${verdict.refuse}`,
-        payload: { note: "launch_refused", reason: verdict.refuse, detail: verdict.detail },
-      }]);
+    if (verdict && "refuse" in verdict) {
+      this.recordLaunchRefused(verdict.refuse, verdict.detail);
       return {};
     }
-    // `hardMs` counts from the session's start, which provisioning and the start queue already used part of.
-    const elapsedMs = Math.max(0, this.runner.clock() - this.snapshot.startedAtMs);
-    // Tighten only: the request's own bound (workspace and revision policy) still holds.
-    const remainingMs = Math.max(1000, Math.min(Math.floor(verdict.remainingMs), this.request.policy.timeout.hardMs - elapsedMs, this.request.runSpec.env.maxRuntimeMs));
-    this.request = {
-      ...this.request,
-      policy: { ...this.request.policy, timeout: { ...this.request.policy.timeout, hardMs: elapsedMs + remainingMs } },
-      runSpec: { ...this.request.runSpec, env: { ...this.request.runSpec.env, maxRuntimeMs: remainingMs } },
-    };
-    this.snapshot.policy = this.request.policy;
+    return undefined;
+  }
+
+  private recordLaunchRefused(reason: string, detail: string): void {
     this.recordEvents([{
       runId: this.sessionId as never, ts: this.iso(), type: "phase",
-      summary: `launch admitted at the final check; deadline in ${remainingMs} ms`,
-      payload: { note: "launch_admitted", remainingMs, admittedMs: Math.floor(verdict.remainingMs) },
+      summary: `launch refused at the final check: ${reason}`,
+      payload: { note: "launch_refused", reason, detail },
     }]);
-    return undefined;
+  }
+
+  /**
+   * The launch deadline `D` admitted by the commit (packet 2.4.1): this launch's own bound, a
+   * duration on the runner's clock, replaces the request's for the runner's timer and the adapter's
+   * `maxRuntimeMs`, so both end at `D`. Tighten only; a replayed request never keeps a stored bound.
+   * Applied in the statements between the commit and the adapter call: no await, no I/O.
+   */
+  private applyLaunchDeadline(remainingMs: number, admittedMs: number, spec: RunSpec): void {
+    const elapsedMs = Math.max(0, this.runner.clock() - this.snapshot.startedAtMs);
+    this.request = {
+      ...this.request,
+      policy: { ...this.request.policy, timeout: { ...this.request.policy.timeout, hardMs: Math.min(this.request.policy.timeout.hardMs, elapsedMs + remainingMs) } },
+      runSpec: { ...this.request.runSpec, env: { ...this.request.runSpec.env, maxRuntimeMs: Math.min(this.request.runSpec.env.maxRuntimeMs, remainingMs) } },
+    };
+    this.snapshot.policy = this.request.policy;
+    spec.env = { ...spec.env, maxRuntimeMs: Math.min(spec.env.maxRuntimeMs, remainingMs) };
+    this.recordEvents([{
+      runId: this.sessionId as never, ts: this.iso(), type: "phase",
+      summary: `launch admitted at the provider-entry commit; deadline in ${remainingMs} ms`,
+      payload: { note: "launch_admitted", remainingMs, admittedMs },
+    }]);
   }
 
   private async startProvider(adapter: AgentAdapter): Promise<RunHandle> {
@@ -1497,8 +1514,29 @@ class RunContext {
       // qcq-04a (packet 2.4.1): the provider-entry commit, after every fallible preparation step
       // (the spec, both secret resolutions, the resume reference). The adapter call is the next
       // statement: no await, I/O or transaction between them.
-      const entry = this.d.store.enterProvider(this.sessionId, this.lease, unit);
-      if (!entry.ok) throw new ProviderEntryRefused(entry.kind, entry.reason);
+      const hook = this.d.beforeProviderStart;
+      let last: { refuse: string; detail: string } | undefined;
+      let gated: number | undefined; // the autopilot's own bound: only then is this launch's deadline tightened
+      const elapsedMs = Math.max(0, this.runner.clock() - this.snapshot.startedAtMs);
+      const entry = this.d.store.enterProvider(this.sessionId, this.lease, unit, {
+        // The request's own runtime bound, as a duration read in the same synchronous stretch as the commit.
+        runtimeBoundMs: Math.floor(Math.min(this.request.policy.timeout.hardMs - elapsedMs, this.request.runSpec.env.maxRuntimeMs)),
+        ...(hook ? { autopilot: {
+          check: () => {
+            const v = hook(this.request, this.sessionId, "precheck");
+            if (v && "refuse" in v) last = v;
+            else if (v) gated = Math.floor(v.remainingMs);
+            return v;
+          },
+          // Inside the commit's transaction, after every refusal: the window charge, then this launch's bound
+          // applied to the spec the adapter call reads next. The commit has no statement after it but the call.
+          admit: (remainingMs: number | undefined) => {
+            hook(this.request, this.sessionId, "final");
+            if (remainingMs !== undefined && gated !== undefined) this.applyLaunchDeadline(remainingMs, gated, spec);
+          },
+        } } : {}),
+      });
+      if (!entry.ok) throw new ProviderEntryRefused(entry.kind, entry.reason, entry.kind === "refused" ? last : undefined);
       // An adapter that throws synchronously is a rejected call (#272 review), never an open stream.
       const call = callOf(() => ref && adapter.resume ? adapter.resume(ref, spec) : adapter.start(spec));
       const stream: NonNullable<RunContext["stream"]> = { attemptId: entry.attempt.attempt_id, adapter, call };

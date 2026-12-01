@@ -98,7 +98,8 @@ export interface Requirement { resource: string; units: number; queuedAt: string
 export interface Released { taskId: string; dispatchId: string | null; resource: string; units: number; reason: string }
 
 export type EntryResult =
-  | { ok: true; attempt: AttemptRow }
+  /** `remainingMs`: what is left of the launch deadline `D` at the commit (packet 2.4.1), when one was given. */
+  | { ok: true; attempt: AttemptRow; remainingMs?: number }
   /** The caller is not the attempt's owner. Nothing changed; no provider call. */
   | { ok: false; kind: "not_owner"; reason: string }
   /** The owner was refused. The attempt is now `dropped` `never_entered` and its claims are released. */
@@ -117,7 +118,25 @@ export interface EntryContext {
    * commit as `provider_unit`. Absent: the attempt has no strong exit evidence.
    */
   providerUnit?: string;
+  /**
+   * The request's own runtime bound, a duration read just before the commit
+   * (`min(policy.timeout.hardMs - elapsed, runSpec.env.maxRuntimeMs)`): the commit records it in the
+   * launch deadline `D` (`deadline_at`, packet 2.4.1). It never refuses: the runner's own timer
+   * enforces a short policy timeout (a start cut at once is TIMED_OUT, not a refused one).
+   */
+  runtimeBoundMs?: number;
+  /**
+   * The autopilot's final launch check (packet 2.4.1 step 3), for a task that is the autopilot's.
+   * `check` is read-only: it refuses or yields the autopilot's remaining runtime. `admit` runs only
+   * when every refusal has passed, in this same transaction, and writes the window charge and the
+   * attempt's `running` state, so a pass that is refused anywhere charges nothing. It receives the
+   * admitted bound `D - now` so the caller can apply it to what the adapter call reads next.
+   */
+  autopilot?: { check: () => { refuse: string; detail: string } | { remainingMs: number } | undefined; admit: (remainingMs: number | undefined) => void };
 }
+
+/** Below this much of `D` left, the commit refuses `deadline_expired` instead of starting a provider that would be cut at once. */
+export const MIN_LAUNCH_MS = 1000;
 
 /**
  * How long a granted direct start may take to reach the provider-entry commit or bind its session
@@ -364,7 +383,7 @@ export function announceReleased(db: Db, released: Released[]): void {
 export function enterProvider(db: Db, ctx: EntryContext, now: () => Date = () => new Date()): EntryResult {
   const result = db.transaction(() => new AttemptStore(db, now).enterInTransaction(ctx))();
   if (!result.ok && result.kind === "refused") announceReleased(db, result.released);
-  if (result.ok) return { ok: true, attempt: result.attempt };
+  if (result.ok) return { ok: true, attempt: result.attempt, ...(result.remainingMs !== undefined ? { remainingMs: result.remainingMs } : {}) };
   return { ok: false, kind: result.kind, reason: result.reason };
 }
 
@@ -948,8 +967,21 @@ export class AttemptStore {
     return released;
   }
 
+  /**
+   * Whether the account this attempt was granted under is no longer the one the live configuration
+   * resolves (packet 2.4.1 step 2). Enforcement off is compatible, and so is a raised limit on the
+   * same shape; a regroup, a removed member, a lowered limit or a newly declared account is not.
+   * Boot asks the same question of a `held` attempt (packet 2.8.2), so the two never disagree.
+   */
+  accountChanged(a: AttemptRow): boolean {
+    const accounts = accountsOf(this.db);
+    if (!accounts.enforce) return false;
+    const identity = a.assistant_id ? accountKey(accounts, a.assistant_id, a.run_as === "agent" ? "agent" : "plane") : { key: null, source: "none" as const, limit: null };
+    return (identity.key ?? null) !== (a.account_key ?? null) || (!!identity.key && !accountHashCompatible(a.account_config_hash, accountConfigHash(accounts, identity)));
+  }
+
   /** Inside a transaction. See `enterProvider`. */
-  enterInTransaction(ctx: EntryContext): { ok: true; attempt: AttemptRow } | { ok: false; kind: "not_owner"; reason: string } | { ok: false; kind: "refused"; reason: string; released: Released[] } {
+  enterInTransaction(ctx: EntryContext): { ok: true; attempt: AttemptRow; remainingMs?: number } | { ok: false; kind: "not_owner"; reason: string } | { ok: false; kind: "refused"; reason: string; released: Released[] } {
     const a = ctx.attemptId ? this.get(ctx.attemptId) : ctx.sessionId ? this.forSession(ctx.sessionId) : ctx.dispatchId ? this.forDispatch(ctx.dispatchId) : undefined;
     const notOwner = (reason: string) => ({ ok: false as const, kind: "not_owner" as const, reason });
     if (!a) return notOwner("no attempt owns this start");
@@ -986,17 +1018,27 @@ export class AttemptStore {
     // Two changes are compatible (2c, PR #300 review finding 3): enforcement turned off, which only
     // loosens what the attempt was granted under, and a raised limit on the same account shape.
     // Everything else (a regroup, a removed member, a lowered limit, a newly declared account) refuses.
-    const accounts = accountsOf(this.db);
-    const identity = accounts.enforce && a.assistant_id ? accountKey(accounts, a.assistant_id, a.run_as === "agent" ? "agent" : "plane") : { key: null, source: "none" as const, limit: null };
-    const accountChanged = !accounts.enforce ? false
-      : (identity.key ?? null) !== (a.account_key ?? null) || (!!identity.key && !accountHashCompatible(a.account_config_hash, accountConfigHash(accounts, identity)));
-    if (accountChanged) return refuse("account_changed");
+    if (this.accountChanged(a)) return refuse("account_changed");
     // The launch deadline (packet 2.4.1 step 5): a held attempt past it is refused, not entered.
     // A bound session is owned by its run (a long wait for the provider-start slot is not a hang).
     if (a.deadline_at && !a.session_id && !ctx.sessionId && a.deadline_at <= nowIso) return refuse("deadline_expired");
     const held = new Map(this.claimsOf(a.attempt_id).map((c) => [c.resource, c.units]));
     for (const r of this.requirements(a.attempt_id)) {
       if ((held.get(r.resource) ?? 0) < r.units) return refuse(`claim_missing:${r.resource}`);
+    }
+    // Step 3: the autopilot's final launch check, read-only here. Its refusal is typed (`autopilot:<reason>`);
+    // its remaining runtime (window grace, attempt budget) is a source of the deadline D.
+    const nowMs = this.now().getTime();
+    let remainingMs = ctx.runtimeBoundMs;
+    if (ctx.autopilot) {
+      const verdict = ctx.autopilot.check();
+      if (verdict && "refuse" in verdict) return refuse(`autopilot:${verdict.refuse}`);
+      if (verdict) {
+        // Step 5: the autopilot's term of D. A run that would be cut within MIN_LAUNCH_MS is not a launch;
+        // the runner used to floor this upward and run past the window.
+        if (Math.floor(verdict.remainingMs) < MIN_LAUNCH_MS) return refuse("deadline_expired");
+        remainingMs = Math.min(remainingMs ?? Number.POSITIVE_INFINITY, verdict.remainingMs);
+      }
     }
 
     // A unit is assigned only on the Harness, for the attempt's own name (packet 2.6.1).
@@ -1015,10 +1057,15 @@ export class AttemptStore {
     this.db.prepare(`UPDATE execution_attempts SET state = 'starting', entered_at = ?, entered_boot_id = ?, entered_incarnation = ?, provider_unit = ?,
         provider_unit_owner = ?, updated_at = ?, session_id = COALESCE(session_id, ?)
       WHERE attempt_id = ? AND state = 'held'`).run(nowIso, enteredBoot, inc.id, unit ?? null, owner ? JSON.stringify(owner) : null, nowIso, ctx.sessionId ?? null, a.attempt_id);
+    // Admitted: the autopilot's window charge and attempt state commit with the entry (step 3), never before it.
+    ctx.autopilot?.admit(remainingMs === undefined ? undefined : Math.floor(remainingMs));
+    if (remainingMs !== undefined) {
+      this.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(nowMs + Math.floor(remainingMs)).toISOString(), a.attempt_id);
+    }
     // Open until the runner reports the provider call settled and its event stream closed.
     inc.streams.add(a.attempt_id);
     this.event(a.task_id, "attempt.entered", a.dispatch_id, { attemptId: a.attempt_id, path: a.execution_path, slot: a.candidate_slot, ...(unit ? { unit } : {}) });
-    return { ok: true, attempt: this.get(a.attempt_id)! };
+    return { ok: true, attempt: this.get(a.attempt_id)!, ...(remainingMs !== undefined ? { remainingMs: Math.floor(remainingMs) } : {}) };
   }
 
   private event(taskId: string, type: string, dispatchId: string | null, payload: Record<string, unknown>): void {

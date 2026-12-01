@@ -1137,6 +1137,14 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - Launch barrier: `Scheduler.bootHeld` is registered via `configureBarrier`; the commit refuses `boot_barrier` while it is closed. It opens before reserved dispatches continue. Tests: `qcq-04b-boot.test.ts`; a gated first start needs a `routed` stub (the old runner meets "Dispatch no longer owns task" when released).
 - A direct start that crashed with no session is still failed by the orchestrator's legacy boot fail (it runs before the scheduler's boot). 2c-3: autopilot final check in the commit, typed autopilot park, `D` from the autopilot window and runtime bound. 04d: first-enable reconciliation by unit.
 
+## qcq-04b part 2c-3 autopilot and deadline in the commit (2026-12-01)
+
+- The provider-entry commit runs the autopilot's check (read-only `precheck` phase of `launchCheck`/`beforeProviderStart`) after ownership, account and claims, then `admit` (window charge, attempt `running`) only when every refusal passed: a refused pass charges nothing, `account_changed` included. Typed refusal `autopilot:<reason>` parks through `takeFinalRefusal`. Packet section 8.7.
+- `D`: the commit stores `deadline_at`, returns `remainingMs`, refuses `deadline_expired` when the autopilot's term is under `MIN_LAUNCH_MS` (the runner's old 1 s floor is gone). The request's own runtime bound never refuses (sub-second `hardMs` tests assert TIMED_OUT). The deadline is applied inside the commit's `admit` callback so the adapter call stays the next statement (call-site allowlist test).
+- `parkEntryRefused` keeps the pool requirement and age (it used to write a bare time wait, so a pooled or autopilot task would re-route unpooled).
+- PR #310 review (post-merge, FAIL F1) folded in: boot re-resolves `held` attempts on reserved dispatches (`AttemptStore.accountChanged`, requeue, no wake); a legacy refused commit re-parks `start_not_entered` with one wake; `boot_barrier` parked; reconcile try/catch. Probes live in `/mnt/project-files/qcq-04-redesign/pr310-review/`.
+- Left: compare/race candidate refusal at group open (04c), qcq-05 window term, 04d first-enable reconciliation and build gate.
+
 ## 2026-12-01 — ver-01 revision-bound Harness verification, API 2.22 (SHIPPED)
 
 - `GET /api/tasks/:id` `verification` gains `evidence` (`task-outcome.ts` `verificationEvidence`): `testedSha` is the `git_ref` of the session's newest `pre_verification` checkpoint written at or before the run's `claimed_at`; `verification_runs` still stores no SHA, and nothing was migrated.

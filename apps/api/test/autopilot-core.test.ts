@@ -333,6 +333,56 @@ describe("the final check, after provisioning (G19)", () => {
     expect(charges()).toHaveLength(1);
   });
 
+  it("refuses inside the provider-entry commit (packet 2.4.1 step 3): the check is authoritative there, and a refused pass charges nothing", async () => {
+    // Calls: 1 the early check, 2 the runner's read-only precheck, 3 the commit's own check. The gate closes between 2 and 3.
+    let calls = 0;
+    await boot({ hostGate: () => (++calls === 3 ? { ok: false, detail: "busy inside the commit" } : { ok: true }) });
+    open();
+    const { attemptId, taskId } = admit();
+    const before = instant;
+    expect(await sweep(taskId, ["WAITING_RESOURCE", ...SETTLED])).toBe("WAITING_RESOURCE");
+    expect(calls).toBe(3);
+    const [run] = runs(taskId);
+    expect(run!.session_state).toBe("CANCELLED");
+    expect(sessionNotes(run!.id)).toEqual([expect.objectContaining({ note: "launch_refused", reason: "host_busy", detail: "busy inside the commit" })]);
+    // The attempt never entered: dropped with the typed reason, no provider event, no charge, no session row of the autopilot's.
+    expect(rig!.db.prepare("SELECT state, exit_proof, reason FROM execution_attempts WHERE session_id = ?").get(run!.id))
+      .toEqual({ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: autopilot:host_busy" });
+    expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND type = 'run.started'").get(run!.id)).toEqual({ n: 0 });
+    expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM autopilot_sessions WHERE attempt_id = ?").get(attemptId)).toEqual({ n: 0 });
+    expect(charges()).toEqual([]);
+    expect(parked(taskId)[0]).toMatchObject({ reason: "host_busy", park: "time", notBefore: at(before + 2 * MIN) });
+    expect(attempt(attemptId)).toMatchObject({ state: "admitted", reason: "host_busy" });
+    expect(pool().claimedUnits).toBe(0);
+    expect(wait(taskId).autoWakes).toBe(0);
+    // The window is charged only by the pass that enters.
+    instant += 2 * MIN + 1000;
+    expect(await sweep(taskId, SETTLED)).toBe("COMPLETED");
+    expect(charges()).toHaveLength(1);
+  });
+
+  it("an account refusal at the commit comes before the autopilot's pass: nothing is charged, and the task keeps waiting for the pool", async () => {
+    let calls = 0; let regroup = () => {};
+    await boot({ hostGate: () => { if (++calls === 2) regroup(); return { ok: true }; } });
+    const config = rig!.config;
+    config.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3, groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: FAKE, runAs: "agent" }] } } };
+    regroup = () => { config.accounts!.groups.acct!.members = []; }; // between the precheck and the commit
+    open();
+    const { attemptId, taskId } = admit();
+    expect(await sweep(taskId, ["WAITING_RESOURCE", ...SETTLED])).toBe("WAITING_RESOURCE");
+    const [run] = runs(taskId);
+    expect(rig!.db.prepare("SELECT state, reason FROM execution_attempts WHERE session_id = ?").get(run!.id))
+      .toEqual({ state: "dropped", reason: "provider entry refused: account_changed" });
+    expect(charges()).toEqual([]);
+    expect(attempt(attemptId)).toMatchObject({ state: "admitted" });
+    // The re-route is a pool wait with the one wake it spends, not a bare time wait that would run unpooled.
+    expect(wait(taskId)).toMatchObject({ kind: "resource", resource: "oci-heavy", units: 1, autoWakes: 1 });
+    expect(pool().claimedUnits).toBe(0);
+    config.accounts!.groups.acct!.members = [{ assistant: FAKE, runAs: "agent" }];
+    expect(await sweep(taskId, SETTLED)).toBe("COMPLETED");
+    expect(charges()).toHaveLength(1);
+  });
+
   it("a stop that lands during provisioning is seen by the final check", async () => {
     let calls = 0;
     await boot({ hostGate: () => { if (++calls === 1) ap().stop("drain"); return { ok: true }; } });

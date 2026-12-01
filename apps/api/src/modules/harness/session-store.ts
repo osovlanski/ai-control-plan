@@ -1,6 +1,6 @@
 import { HandoffService } from './handoff.js';
 import { runSessionRefStored } from '../usage.js';
-import { AttemptStore, announceReleased, ensureIncarnationRow, enterProvider, providerStreamClosed, registerSpawn, watchExit, type AttemptRow, type EntryResult, type Released } from '../attempts.js';
+import { AttemptStore, announceReleased, ensureIncarnationRow, enterProvider, providerStreamClosed, registerSpawn, watchExit, type AttemptRow, type EntryContext, type EntryResult, type Released } from '../attempts.js';
 /**
  * SessionStore — durable substrate for the Execution Harness (Phase 1).
  *
@@ -358,8 +358,8 @@ export class SessionStore {
    * The provider-entry commit for this session (packet 2.4.1, ownership-only in qcq-04a). The
    * runner's next statement is the adapter call, guarded by `.ok`.
    */
-  enterProvider(sessionId: string, leaseToken: string, providerUnit?: string): EntryResult {
-    const entry = enterProvider(this.db, { sessionId, path: "harness", leaseToken, ...(providerUnit ? { providerUnit } : {}) }, this.now);
+  enterProvider(sessionId: string, leaseToken: string, providerUnit?: string, gate?: Pick<EntryContext, "runtimeBoundMs" | "autopilot">): EntryResult {
+    const entry = enterProvider(this.db, { sessionId, path: "harness", leaseToken, ...(providerUnit ? { providerUnit } : {}), ...(gate ?? {}) }, this.now);
     // qcq-04b: an attempt with a unit is watched from entry, so its registration is seen while it runs.
     if (entry.ok && entry.attempt.provider_unit) watchExit(this.db, entry.attempt.attempt_id, this.now);
     return entry;
