@@ -129,16 +129,19 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
       const evidence = exitEvidence(db);
       const units = reapStrayAgentUnits(config.dir, async (unitId) => {
         const target = recoveryStopFor(db, unitId);
-        if (!target.stop) return true; // a live incarnation holds it, or this one already stopped it
         const unit = target.unit ?? `aos-run-${unitId}.scope`;
+        // The tracking record goes only once the unit reads absent or empty: not when a stop was
+        // declined (a live incarnation holds it, or this one stopped it already), not when the
+        // installed wrapper reported success for a `systemctl stop` that failed (round 4), and not
+        // when today's manager says absent for a unit whose own manager nobody recorded (round 6).
+        const gone = (): boolean => {
+          const read = target.owner ? evidence.readUnit(unit, "agent", target.owner) : evidence.readUnitAnyOwner(unit);
+          return read === "absent" || read === "empty";
+        };
+        if (!target.stop) return gone();
         const issued = await evidence.stopUnit(unit, "agent", target.owner);
         if (!issued && target.attemptId) releaseRecoveryStop(db, target.attemptId);
-        if (!issued) return false;
-        // Round 4: the installed wrapper reports success for a `systemctl stop` that failed, so an
-        // issued stop is not a stopped unit. The tracking record goes only once the unit reads absent
-        // or empty; any other read keeps it for the next boot.
-        const after = evidence.readUnit(unit, "agent", target.owner);
-        return after === "absent" || after === "empty";
+        return issued && gone();
       }, { log: deps.onInfo });
       return units.then(() => reapStrayProviders(config.dir, { log: deps.onInfo }));
     },

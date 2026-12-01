@@ -62,6 +62,8 @@ export class Scheduler {
   /** qcq-04a: the attempt rows that own every claim (packet 2.1). */
   private readonly attempts: AttemptStore;
   private passScheduled = false;
+  /** Set by the entry until boot has reconciled everything (#272 round 6): nothing is woken, granted or started by an event meanwhile. */
+  private bootHeld = false;
   private readonly unlisten: () => void;
   constructor(private d: SchedulerDeps) {
     this.now = d.now ?? (() => new Date());
@@ -81,6 +83,8 @@ export class Scheduler {
       schedulerEnabled: () => this.enabled,
     });
   }
+  /** The entry calls this before it reconciles anything; `reconcileOnBoot` lifts it once every recovery has run. */
+  holdBoot(): void { this.bootHeld = true; }
   get enabled(): boolean { return this.d.config.scheduler?.enabled !== false; }
   private iso(): string { return this.now().toISOString(); }
   status() {
@@ -532,7 +536,7 @@ export class Scheduler {
    * a large request cannot starve. The timer sweep covers a missed notify.
    */
   private notifyResource(resource: string): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.bootHeld) return;
     const front = this.queue(resource)[0];
     if (!front) return;
     queueMicrotask(() => { void this.wake(front.taskId, front.generation, 'event').catch(error => this.d.onError?.(error)); });
@@ -795,7 +799,7 @@ export class Scheduler {
     queueMicrotask(() => {
       try { this.d.orchestrator.releaseScratch(taskId); } catch (err) { this.d.onError?.(err); }
     });
-    if (!this.enabled) return;
+    if (!this.enabled || this.bootHeld) return;
     const waiters = (this.d.db.prepare("SELECT task_id, generation, depends_on FROM wait_conditions WHERE kind = 'dependency' AND state = 'active'")
       .all() as { task_id: string; generation: number; depends_on: string }[])
       .filter(r => (JSON.parse(r.depends_on) as string[]).includes(taskId));
@@ -811,6 +815,7 @@ export class Scheduler {
   }
 
   async wake(taskId: string, expectedGeneration: number, actor: Actor): Promise<WakeResult> {
+    if (this.bootHeld) return { outcome: 'stale', reason: 'The plane is booting' }; // boot's own tick wakes what is due once it is done
     await this.revalidateQuota(taskId, expectedGeneration);
     // A stale wake that nevertheless MOVED the task (a failed dependency, an
     // unsatisfiable resource request) still owes the board an update.
@@ -1254,7 +1259,7 @@ export class Scheduler {
 
   /** One grant pass per event-loop turn, however many events asked for one (packet 2.5.1). */
   private schedulePass(): void {
-    if (this.passScheduled || !this.enabled) return;
+    if (this.passScheduled || !this.enabled || this.bootHeld) return;
     this.passScheduled = true;
     queueMicrotask(() => {
       this.passScheduled = false;
@@ -1525,7 +1530,10 @@ export class Scheduler {
     // A claim only ever means "this task's dispatch or session owns execution". A
     // restart that ended either one leaves the claim with nothing behind it, and the
     // sweep is the same ownership test every other release path uses.
+    // Every recovery has run: from here a release may wake the next waiter, and the tick and the grant pass pick up what the hold deferred.
+    this.bootHeld = false;
     this.releaseIdleClaims('boot');
+    this.schedulePass();
     if (this.enabled) await this.tick();
     // A disabled boot still has to leave the durable mark the next enable reads.
     else this.schedules.observeEnabled(false);

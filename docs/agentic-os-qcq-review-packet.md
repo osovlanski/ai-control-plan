@@ -1913,6 +1913,30 @@ trigger tests. Where part 1 and the sections above differ:
     The tests of the removed overlap behaviour (r2 finding 2, r3 findings 1 and 2, r4 findings 1, 2
     and 4) are removed with it.
 
+15. **Review fixes, round 6 (#272 Codex review of e92f7ed, FAIL, same branch).** The lock held; the
+    premise "every lease boot finds is a dead plane's" still failed inside one plane, which can start
+    a runner and then recover it as if it had died. Four reproduced cases.
+    1. *Boot hold.* Releasing a recovered session's claim woke the next waiter while the orchestrator
+       was still reconciling, so boot failed (legacy) or parked (Harness) work it had just started.
+       `Scheduler.holdBoot()` gates every event-driven wake (`notifyResource`, the dependency waker,
+       `wake`, `schedulePass`) until `Scheduler.reconcileOnBoot` lifts it. The entry calls
+       `built.holdBoot()` right after `buildServer` and `built.releaseBoot()` after the scheduler's
+       boot reconcile.
+    2. *Sweeps held too.* `buildServer` armed the 60 s lease and publication sweeps before boot awaited
+       `reapStrays`; with a slow reaper the sweep recovered the old holder and started its waiter, and
+       boot then cleared that lease. Both sweeps return while `bootHeld` is set.
+    3. *Pre-060 gate.* `waitForPre060Planes` now snapshots each unexpired holderless lease with its
+       `heartbeat_seq`, waits past the latest expiry, and refuses when any snapshotted run's
+       `heartbeat_seq` moved (a renewal followed by release is now seen) or a lease is open again.
+       A pre-060 legacy run holds no lease and stays a deploy note: stop the old plane first.
+    4. *Reaper proof.* The boot reaper deletes a unit's tracking file only when the unit reads absent
+       or empty, including when its stop was declined. The read uses the recorded manager; with none
+       recorded it uses `readUnitAnyOwner`, which scans every `user-<uid>.slice` manager, so a
+       current manager saying absent cannot hide a unit its original manager still holds. An unreadable
+       procfs no longer lets a declined stop delete the file.
+    Tests: `qcq-04b-part1-review-r6.test.ts` (4) and one more case in r5 (renew then release); the r3
+    reaper test now reads the unit gone after its stop, as a real stop would.
+
 ### 8.3 qcq-04b part 2a as built
 
 Part 2 ships in three PRs. Part 2a is W, R and G with the grant pass (2.5) and the Harness-only

@@ -45,20 +45,27 @@ export function acquirePlaneLock(dir: string): PlaneLock {
 
 /**
  * Migration 060 records a lease's holder; a plane from before it does not. A session lease with no
- * holder that has not expired belongs to such a plane that is still running (or died within one
- * lease TTL), and the lock cannot see it. Waits for the latest such expiry; a plane that is alive
- * renews its lease past it, and that is refused. Returns once no unexpired lease is left without a
- * holder. A legacy run of an old plane holds no lease and cannot be seen: stop the old plane first.
+ * holder that has not expired belongs to such a plane that is still running (or died within one lease
+ * TTL), and the lock cannot see it. Snapshots those leases with their heartbeat counters, waits out
+ * the latest expiry, and refuses to boot when any of them advanced meanwhile (a renewal, even one
+ * followed by a release) or a new one appeared: its plane is alive. A dead plane's counters stand
+ * still, and boot goes on once they lapse. A legacy run of an old plane holds no lease and cannot
+ * be seen: stop the old plane first.
  */
 export async function waitForPre060Planes(db: Db, opts: { now?: () => Date; sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
   const now = opts.now ?? (() => new Date());
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const latest = (): string | null => (db.prepare(
-    "SELECT MAX(lease_expires_at) AS e FROM runs WHERE lease_token IS NOT NULL AND lease_incarnation IS NULL AND ended_at IS NULL",
-  ).get() as { e: string | null }).e;
-  const first = latest();
-  if (!first || first <= now().toISOString()) return;
-  await sleep(Math.max(0, new Date(first).getTime() - now().getTime()) + 1_000);
-  const after = latest();
-  if (after && after > first) throw new Error("A plane from before migration 060 is still running (its lease was renewed). Stop it before booting this one.");
+  const open = () => db.prepare(
+    "SELECT id, lease_token, lease_expires_at, heartbeat_seq FROM runs WHERE lease_token IS NOT NULL AND lease_incarnation IS NULL AND ended_at IS NULL AND lease_expires_at > ?",
+  ).all(now().toISOString()) as { id: string; lease_token: string; lease_expires_at: string; heartbeat_seq: number }[];
+  const before = open();
+  if (!before.length) return;
+  const latest = before.reduce((m, r) => (r.lease_expires_at > m ? r.lease_expires_at : m), "");
+  await sleep(Math.max(0, new Date(latest).getTime() - now().getTime()) + 1_000);
+  const seen = new Map(before.map((r) => [r.id, r.heartbeat_seq]));
+  const moved = db.prepare("SELECT id, heartbeat_seq FROM runs WHERE id IN (" + before.map(() => "?").join(",") + ")")
+    .all(...before.map((r) => r.id)) as { id: string; heartbeat_seq: number }[];
+  if (moved.some((r) => r.heartbeat_seq !== seen.get(r.id)) || open().length) {
+    throw new Error("A plane from before migration 060 is still running (its lease was renewed). Stop it before booting this one.");
+  }
 }

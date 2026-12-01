@@ -98,7 +98,27 @@ describe("a plane from before migration 060", () => {
     const t0 = Date.parse("2026-11-27T12:00:00.000Z");
     let clock = t0;
     lease(new Date(t0 + 40_000).toISOString(), null);
-    const sleep = async (ms: number) => { clock += ms; db.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = 'run_old'").run(new Date(clock + 60_000).toISOString()); };
+    const sleep = async (ms: number) => { clock += ms; db.prepare("UPDATE runs SET lease_expires_at = ?, heartbeat_seq = heartbeat_seq + 1 WHERE id = 'run_old'").run(new Date(clock + 60_000).toISOString()); };
+    await expect(waitForPre060Planes(db, { now: () => new Date(clock), sleep })).rejects.toThrow(/before migration 060/);
+  });
+
+  it("is refused when its lease was renewed and then released meanwhile (round 6)", async () => {
+    const t0 = Date.parse("2026-11-27T12:00:00.000Z");
+    let clock = t0;
+    lease(new Date(t0 + 40_000).toISOString(), null);
+    // A runner that heartbeats and then finishes: the lease is gone, the counter is not.
+    const sleep = async (ms: number) => { clock += ms; db.prepare("UPDATE runs SET heartbeat_seq = heartbeat_seq + 5, lease_token = NULL, lease_expires_at = NULL WHERE id = 'run_old'").run(); };
+    await expect(waitForPre060Planes(db, { now: () => new Date(clock), sleep })).rejects.toThrow(/before migration 060/);
+  });
+
+  it("is refused when a new lease with no holder appears meanwhile", async () => {
+    const t0 = Date.parse("2026-11-27T12:00:00.000Z");
+    let clock = t0;
+    lease(new Date(t0 + 40_000).toISOString(), null);
+    const sleep = async (ms: number) => {
+      clock += ms;
+      db.prepare("INSERT INTO runs (id, task_id, assistant_id, state, started_at, execution_request_id, session_state, lease_token, lease_expires_at) VALUES ('run_new', 'AG-1', 'a1', 'ACTIVE', 't', 'erq2', 'RUNNING', 'lease_new', ?)").run(new Date(clock + 60_000).toISOString());
+    };
     await expect(waitForPre060Planes(db, { now: () => new Date(clock), sleep })).rejects.toThrow(/before migration 060/);
   });
 

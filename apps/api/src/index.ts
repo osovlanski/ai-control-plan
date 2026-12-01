@@ -23,7 +23,11 @@ await waitForPre060Planes(db);
 // keeps NO_EXIT_EVIDENCE, where every attempt is released at the end of its stream.
 const exitEvidence = new SystemExitEvidence({ agentUser: config.execution.agentUser, disabled: process.env.AGENT_PLANE_PROVIDER_SCOPES === "off" });
 setExitEvidence(db, exitEvidence);
-const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore } = buildServer({ config, db });
+const built = buildServer({ config, db });
+const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore } = built;
+// Boot recovery decides every unfinished session on the premise that nothing is running: until it is
+// done, no sweep and no event starts anything (#272 round 6).
+built.holdBoot();
 
 registry.init();
 const reconciled = await orchestrator.reconcileOnBoot();
@@ -35,6 +39,7 @@ await memoryFederation.sync();
 // P0-4/P0-6: an acceptance run a crash interrupted is `crashed` (replay or blocked) before anything dispatches.
 await acceptance?.reconcileOnBoot();
 await scheduler.reconcileOnBoot();
+built.releaseBoot();
 // P0-7b (§C.5): a restored database gets its one reconciliation now, off the boot path. It reads
 // GitHub and the disk and launches nothing; a start stays refused until its report is read back.
 void restore.reconcileIfPending();

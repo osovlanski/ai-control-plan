@@ -264,6 +264,7 @@ describe("finding 6: the boot reaper keeps its retry when it issued no stop", ()
     sweep(d, "runtime");
     await until(() => ev.stopped.includes(unit), "the retried recovery stop"); // before the fix: the claim was spent
     ev.stopped.length = 0;
+    ev.units.set(unit, "absent"); // the stop took effect: the reaper forgets a unit only once it reads gone (round 6)
     await built.orchestrator.reconcileOnBoot();
     // The attempt is stopped once (its claim holds); the pre-attempt unit is stopped now, and its record goes.
     expect(ev.stopped).toEqual(["aos-run-ses_pre.scope"]);

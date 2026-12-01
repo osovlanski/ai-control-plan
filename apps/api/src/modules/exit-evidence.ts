@@ -44,6 +44,13 @@ export interface ExitEvidence {
    */
   readUnit(unit: string, lane: UnitLane, owner?: UnitOwner): UnitState;
   /**
+   * The unit's state under every user manager on the host, for a unit whose manager nobody recorded
+   * (a pre-attempt unit, a pre-060 attempt): `populated` if any manager holds it populated, else
+   * `unreadable` if any could not be read, else `empty` or `absent`. Never `absent` while one manager
+   * still has it, whichever the plane is configured for today.
+   */
+  readUnitAnyOwner(unit: string): UnitState;
+  /**
    * Whether a live process on this boot carries the attempt id in any launcher form, matched as an
    * argv token: `--unit=aos-att-<id>`, `--unit=aos-run-<id>` (the agent wrapper after its
    * `exec systemd-run`), or `<wrapper> run <id>` (the wrapper itself, and sudo in front of it), for
@@ -76,6 +83,7 @@ export const NO_EXIT_EVIDENCE: ExitEvidence = {
   unavailable: () => "no exit-evidence reader is installed",
   unitOwner: () => undefined,
   readUnit: () => "unreadable",
+  readUnitAnyOwner: () => "unreadable",
   launcherAlive: () => true,
   bootId: () => "unavailable",
   processStart: () => "unreadable",
@@ -226,6 +234,20 @@ export class SystemExitEvidence implements ExitEvidence {
     }
   }
 
+  readUnitAnyOwner(unit: string): UnitState {
+    if (!/^aos-(att|run)-[A-Za-z0-9_-]{1,64}\.scope$/.test(unit)) return "unreadable";
+    let slices: string[];
+    try { slices = readdirSync(join(this.cgroupRoot, "user.slice")); } catch (err) { return isGone(err) ? "absent" : "unreadable"; }
+    const states: UnitState[] = [];
+    for (const slice of slices) {
+      const m = /^user-(\d+)\.slice$/.exec(slice);
+      if (m && this.managerDir(Number(m[1]))) states.push(this.readUnit(unit, "agent", { uid: Number(m[1]) }));
+    }
+    if (states.includes("populated")) return "populated";
+    if (states.includes("unreadable")) return "unreadable";
+    return states.includes("empty") ? "empty" : "absent";
+  }
+
   launcherAlive(attemptId: string, owner?: UnitOwner): boolean {
     // An id we cannot match safely is never declared gone.
     if (!ATTEMPT_ID.test(attemptId)) return true;
@@ -364,6 +386,12 @@ export class FakeExitEvidence implements ExitEvidence {
   unitOwner(lane: UnitLane): UnitOwner | undefined { return this.owners[lane]; }
   readUnit(unit: string, _lane?: UnitLane, owner?: UnitOwner): UnitState {
     return (owner ? this.ownedUnits.get(`${owner.uid}:${unit}`) : undefined) ?? this.units.get(unit) ?? "absent";
+  }
+  readUnitAnyOwner(unit: string): UnitState {
+    const states: UnitState[] = [this.units.get(unit) ?? "absent", ...[...this.ownedUnits].filter(([k]) => k.endsWith(`:${unit}`)).map(([, v]) => v)];
+    if (states.includes("populated")) return "populated";
+    if (states.includes("unreadable")) return "unreadable";
+    return states.includes("empty") ? "empty" : "absent";
   }
   launcherAlive(attemptId: string): boolean { return this.launchers.has(attemptId); }
   bootId(): string { return this.boot; }
