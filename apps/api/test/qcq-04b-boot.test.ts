@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId } from "@agent-plane/core";
+import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { AttemptStore, configureExitProofs, enterProvider, stopExitWatches } from "../src/modules/attempts.js";
@@ -66,7 +67,7 @@ afterEach(async () => {
   // The crashed process's runner never resumes in real life; here the stub is let go, and the old
   // runner meets a dispatch the recovered scheduler already owns or runs (both guards stop it).
   openGate(); openGate = () => {}; await drain();
-  const unexpected = errors.filter((e) => !/Dispatch no longer owns task|already has an active run/.test(e instanceof Error ? e.message : String(e))); errors = [];
+  const unexpected = errors.filter((e) => !/Dispatch (cancelled or )?no longer owns task|already has an active run|without a live resource claim/.test(e instanceof Error ? e.message : String(e))); errors = [];
   expect(unexpected.map((e) => (e instanceof Error ? e.message : String(e)))).toEqual([]);
   if (built) { await built.orchestrator.shutdown(); await built.app.close(); }
   if (db?.open) { stopExitWatches(db); db.close(); }
@@ -113,6 +114,8 @@ describe("boot re-parks a start that never entered a provider (packet 2.8.2, 2.1
     // The wait is due at once, so the same boot's tick starts the task again; stop at the re-park record.
     await recovered.reconcileOnBoot();
     expect(reparks(id)).toEqual([expect.objectContaining({ reason: "start_not_entered", autoWakes: 0 })]);
+    // The wait row itself, not only the event, carries no spent wake.
+    expect(waits(id).filter((w) => w.reason === "start_not_entered")).toEqual([expect.objectContaining({ kind: "time", auto_wakes: 0 })]);
     expect(attemptsOf(id)[0]).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
     await until(() => built.tasks.get(id)?.state === "COMPLETED", "the next wake to start it once");
   });
@@ -237,5 +240,129 @@ describe("the launch barrier (packet 2.8.1)", () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(attemptsOf(id)[0]!.reason ?? "").not.toMatch(/boot_barrier/);
     expect(attemptsOf(id)).toEqual([expect.objectContaining({ state: "settled" })]);
+  });
+});
+
+describe("a granted start whose account changed while the plane was down (PR #310 review, F1)", () => {
+  /** A start granted by R that never got further: it crashed at the `routed` boundary with its attempt `held`. */
+  async function crashedAfterGrant(opts: { harness: boolean; enforce: boolean }) {
+    await boot(opts);
+    const s = scheduler(async (phase) => { if (phase === "routed") throw new Error("crash"); });
+    const id = waiting(s);
+    await s.tick(); await drain();
+    await until(() => attemptsOf(id)[0]?.state === "held" && s.dispatches(id)[0]?.phase === "reserved", "the crash after R");
+    errors = errors.filter((e) => !/crash/.test(e instanceof Error ? e.message : String(e)));
+    await built.orchestrator.reconcileOnBoot();
+    return id;
+  }
+
+  it("legacy: a held start whose account now needs the Harness is held for the operator, not left ROUTING", async () => {
+    const id = await crashedAfterGrant({ harness: false, enforce: false });
+    const start = vi.spyOn(built.registry.adapter(A), "start");
+    config.accounts!.enforce = true; // declared while the plane was down
+    const recovered = scheduler(); recovered.holdBoot(); await recovered.reconcileOnBoot();
+    expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
+    // Re-parked at boot, no wake; the same boot's wake routes it again and the Harness-only refusal holds it.
+    expect(attemptsOf(id).at(-1)!.reason).toMatch(/account_requires_harness/);
+    expect(recovered.dispatches(id)[0]).toMatchObject({ phase: "reparked", reason: "start_not_entered" });
+    expect(waits(id)[0]).toMatchObject({ auto_wakes: 0 });
+    expect(start).not.toHaveBeenCalled();
+    expect(live("account:acct")).toEqual([]);
+  });
+
+  it("Harness: a regrouped account re-routes at boot with no wake spent, and the start runs once", async () => {
+    const id = await crashedAfterGrant({ harness: true, enforce: true });
+    const start = vi.spyOn(built.registry.adapter(A), "start");
+    config.accounts!.groups.acct!.members = [{ assistant: B, runAs: "plane" }];
+    const recovered = scheduler(); recovered.holdBoot(); await recovered.reconcileOnBoot();
+    expect(attemptsOf(id)[0]).toMatchObject({ state: "dropped" });
+    expect(attemptsOf(id)[0]!.reason).toMatch(/account_changed/);
+    expect(waits(id).filter((w) => /account_changed|start_not_entered/.test(w.reason ?? ""))).not.toEqual([]);
+    expect(Math.max(...waits(id).map((w) => w.auto_wakes))).toBe(0);
+    await until(() => built.tasks.get(id)?.state === "COMPLETED", "the re-routed start to run");
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(live("account:acct")).toEqual([]);
+  });
+
+  it("legacy at runtime: a commit refused for a changed account re-parks the dispatch and spends one wake instead of staying ROUTING", async () => {
+    await boot({ harness: false, enforce: false });
+    const start = vi.spyOn(built.registry.adapter(A), "start");
+    const s = scheduler(async (phase) => { if (phase === "materialized") config.accounts!.enforce = true; });
+    const id = waiting(s);
+    await s.tick(); await drain();
+    await until(() => built.tasks.get(id)?.state === "WAITING_RESOURCE", "the re-park");
+    expect(start).not.toHaveBeenCalled();
+    expect(attemptsOf(id)[0]).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
+    expect(s.dispatches(id)[0]).toMatchObject({ phase: "reparked", reason: "start_not_entered" });
+    expect(waits(id).at(-1)).toMatchObject({ kind: "time", reason: "start_not_entered", auto_wakes: 1 });
+    // The next wake routes with enforcement on: a legacy start that needs an account is refused for the operator.
+    instant += 1000; await s.tick(); await drain();
+    await until(() => built.tasks.get(id)?.state === "WAITING_INPUT", "the Harness-only refusal");
+  });
+
+  it("a refused start that an earlier boot left at start_attempted (attempt dropped never_entered) re-parks with no wake", async () => {
+    await boot({ harness: false, enforce: false });
+    const s = scheduler(async (phase) => { if (phase === "start_attempted") throw new Error("crash"); });
+    const id = waiting(s);
+    await s.tick(); await drain();
+    await until(() => s.dispatches(id)[0]?.phase === "start_attempted", "the crash after the mark");
+    errors = errors.filter((e) => !/crash/.test(e instanceof Error ? e.message : String(e)));
+    // What the commit's refusal left behind before this fix.
+    db.prepare("UPDATE execution_attempts SET state = 'dropped', exit_proof = 'never_entered', final_at = ? WHERE task_id = ?").run(new Date(instant).toISOString(), id);
+    await built.orchestrator.reconcileOnBoot();
+    const recovered = scheduler(); recovered.holdBoot(); await recovered.reconcileOnBoot();
+    expect(reparks(id)).toEqual([expect.objectContaining({ reason: "start_not_entered", autoWakes: 0 })]);
+    await until(() => built.tasks.get(id)?.state === "COMPLETED", "the next wake to start it once");
+  });
+
+  it("leaves a start alone whose task is no longer ROUTING", async () => {
+    await boot({ harness: false, enforce: false });
+    const s = scheduler(async (phase) => { if (phase === "start_attempted") throw new Error("crash"); });
+    const id = waiting(s);
+    await s.tick(); await drain();
+    await until(() => s.dispatches(id)[0]?.phase === "start_attempted", "the crash after the mark");
+    errors = errors.filter((e) => !/crash/.test(e instanceof Error ? e.message : String(e)));
+    db.prepare("UPDATE tasks SET state = 'WAITING_INPUT' WHERE id = ?").run(id);
+    const recovered = scheduler(); recovered.holdBoot(); await recovered.reconcileOnBoot();
+    expect(recovered.dispatches(id)[0]).toMatchObject({ phase: "start_attempted" });
+    expect(reparks(id)).toEqual([]);
+    expect(attemptsOf(id)[0]).toMatchObject({ state: "held" });
+  });
+});
+
+describe("boot account reconcile, remaining guards (PR #310 review, mutations Md and F3)", () => {
+  it("expires only the wait that names the attempt: a queued attempt next to a different active wait leaves it alone", async () => {
+    // The first holds the account after R; the second routes, finds it full and waits queued.
+    await boot();
+    const gate = async (phase: string, d: { task_id: string }) => { if (phase === "routed" && d.task_id === firstId) await new Promise<void>((r) => { openGate = r; }); };
+    const s = scheduler(gate);
+    const first = waiting(s); firstId = first;
+    await s.tick(); await drain();
+    await until(() => live("account:acct").some((c) => c.task_id === first), "the first claim");
+    const second = waiting(s);
+    await s.tick(); await drain();
+    await until(() => attemptsOf(second)[0]?.routing_decision_id != null && built.tasks.get(second)?.state === "WAITING_RESOURCE", "the second to wait queued");
+    const generation = s.condition(second)!.generation;
+    db.prepare("UPDATE wait_conditions SET attempt_id = NULL WHERE task_id = ? AND generation = ?").run(second, generation);
+    config.accounts!.groups.acct!.members = [{ assistant: B, runAs: "plane" }];
+    const recovered = scheduler(); recovered.holdBoot(); await recovered.reconcileOnBoot();
+    expect(attemptsOf(second)[0]).toMatchObject({ state: "dropped" }); // its own account did change
+    // but the wait is not its to expire: no boot re-park was written for it, and the wait was not marked expired by the boot
+    expect(waits(second).map((w) => w.generation)).not.toContain(generation + 1);
+    expect(db.prepare("SELECT state FROM wait_conditions WHERE task_id = ? AND generation = ?").get(second, generation)).not.toEqual({ state: "expired" });
+    expect(waits(second).filter((w) => w.reason === "boot: account_changed")).toEqual([]);
+  });
+
+  it("a Harness start that meets a closed barrier parks (one wake) instead of failing the task", async () => {
+    await boot({ enforce: false });
+    built.holdBoot();
+    const auth = { authorization: `Bearer ${readCredential(credentialPath(config.dir)).secrets[0]!.secret}` };
+    const created = (await built.app.inject({ method: "POST", url: "/api/tasks", headers: auth, payload: { goal: WORK } })).json() as { taskId?: string; id?: string };
+    const id = (created.taskId ?? created.id)!;
+    await built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: auth, payload: {} });
+    await until(() => attemptsOf(id)[0]?.state === "dropped", "the commit to refuse");
+    expect(attemptsOf(id)[0]!.reason).toMatch(/boot_barrier/);
+    await until(() => built.tasks.get(id)?.state === "WAITING_RESOURCE", "the park");
+    expect(waits(id).at(-1)).toMatchObject({ kind: "time", reason: "entry_refused: boot_barrier", auto_wakes: 1 });
   });
 });
