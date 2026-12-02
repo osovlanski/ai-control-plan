@@ -9,7 +9,7 @@ import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
-import { AttemptStore, announceReleased, attemptStatuses, configureAccounts, configureBarrier, onClaimsReleased, type AttemptStatus, type Released } from './attempts.js';
+import { AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
@@ -636,6 +636,11 @@ export class Scheduler {
     const r = this.d.db.prepare('SELECT * FROM wait_conditions WHERE task_id = ? ORDER BY generation DESC LIMIT 1').get(taskId) as Record<string, unknown> | undefined;
     return r ? this.toCondition(r) : undefined;
   }
+  /** qcq-05b: one generation of a task's conditions. */
+  private conditionAt(taskId: string, generation: number): WaitCondition | undefined {
+    const r = this.d.db.prepare('SELECT * FROM wait_conditions WHERE task_id = ? AND generation = ?').get(taskId, generation) as Record<string, unknown> | undefined;
+    return r ? this.toCondition(r) : undefined;
+  }
   /**
    * One row, one condition. The pool queue reads whole conditions through this too,
    * so the queue and the wake that grants from it judge the same object rather
@@ -778,6 +783,28 @@ export class Scheduler {
   }
   /** After `deferToWindow` committed. */
   deferred(taskId: string): void { this.publish(taskId); this.arm(); }
+  /**
+   * qcq-05b (packet section 3, "a bound, not a replacement"): bounds the task's active wait (time, quota,
+   * dependency or resource) by a recommended window. The wait keeps its kind, readiness, attempt and age; the
+   * bound only adds `start <= now < end - minSlice`. Refused on a task paused for an operator decision, on a
+   * wait already bounded, and when `generation` (if given) is not the active one.
+   */
+  boundWait(taskId: string, bound: WindowBound, generation?: number): WaitCondition {
+    const c = this.d.db.transaction(() => {
+      const row = this.d.tasks.get(taskId);
+      if (!row) throw new Error('Unknown task');
+      if (row.state === 'WAITING_INPUT') throw new Error('The task is paused for an operator decision; a window bound never answers one');
+      const c = this.condition(taskId);
+      if (row.state !== 'WAITING_RESOURCE' || c?.state !== 'active') throw new Error('The task has no active wait to bound');
+      if (generation !== undefined && c.generation !== generation) throw new Error(`The active wait is generation ${c.generation}, not ${generation}`);
+      if (c.window) throw new Error('The wait is already bounded by a recommended window');
+      this.d.db.prepare("UPDATE wait_conditions SET window_json = ? WHERE task_id = ? AND generation = ? AND state = 'active'").run(JSON.stringify(bound), taskId, c.generation);
+      this.record(taskId, 'wait.bounded', c.generation, undefined, { kind: c.kind, window: { kind: bound.kind, start: bound.start, end: bound.end }, assistantId: bound.assistantId });
+      return this.condition(taskId)!;
+    })();
+    this.publish(taskId); this.arm();
+    return c;
+  }
   attach(taskId: string, input: WaitInput): WaitCondition {
     input = this.validate(input);
     this.d.db.transaction(() => {
@@ -1245,6 +1272,12 @@ export class Scheduler {
     if (this.d.boundary) await this.d.boundary('routed', this.dispatch(id));
     // qcq-05: the window may close while the route is made (early check at R; the commit is authoritative).
     if (this.windowClosedFor(dispatch)) { this.repark(dispatch, 'recommendation_window_closed'); return; }
+    // qcq-05b: a bounded start's rechecks before any other outcome of the route, so a confirmed assistant that is
+    // now disabled or quota-blocked (the router found no candidate for it) is named for what it is. The digest is
+    // checked after recomposition, below.
+    const bound = this.boundFor(dispatch);
+    const early = bound ? windowRecheck(this.d.db, bound, { taskId, assistantId: routed.explanation.chosen ?? null }, this.now().getTime()) : undefined;
+    if (early) { this.refuseBounded(dispatch, early.reason, early.detail, 'route'); return; }
     if (disabledStored) {
       // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
       this.repark(dispatch, 'assistant_disabled'); return;
@@ -1266,6 +1299,14 @@ export class Scheduler {
     // 2c (packet 8.4 note 4): a start the operator confirmed against a composition digest runs only
     // that composition. A queued start recomposes at its grant, and a different result is not what was confirmed.
     if (this.compositionChangedSinceConfirm(id, recomposed)) { this.block(dispatch, 'composition_changed', 'intervention_required'); return; }
+    // qcq-05b (packet section 3): a bounded start's rechecks, early, so a doomed start does no work. The commit
+    // repeats them authoritatively. A replay (no recomposition) leaves the digest to the commit.
+    if (bound) {
+      const digest = recomposed === undefined ? (this.d.orchestrator.dispatchComposer ? undefined : null)
+        : recomposed.kind === 'compose' ? recomposed.composition.compositionDigest ?? null : null;
+      const why = windowRecheck(this.d.db, bound, { taskId, assistantId: routed.explanation.chosen, compositionDigest: digest }, this.now().getTime());
+      if (why) { this.refuseBounded(dispatch, why.reason, why.detail, 'route'); return; }
+    }
     try {
       const { runId } = await this.d.orchestrator.startTask(taskId, routed.explanation.chosen, {
         continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' }, dispatchId: id, routingDecisionRef: String(routed.routingDecisionId),
@@ -1305,8 +1346,12 @@ export class Scheduler {
       }
       // qcq-05: the legacy commit refused because the recommended window closed; the re-route carries the
       // bound, so its wake re-plans.
-      if (this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id)) && /recommendation_window_closed/.test(this.attempts.forDispatch(id)?.reason ?? '')) {
-        this.rerouteNeverEntered(this.dispatch(id), 'its recommended window closed before the commit', true);
+      // qcq-05b: the other bounded-start rechecks: quota re-routes the same way, the rest hold for an operator.
+      const windowRefusal = this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id))
+        ? [...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS].find((r) => this.attempts.forDispatch(id)?.reason === `provider entry refused: ${r}`) : undefined;
+      if (windowRefusal && isWindowHold(windowRefusal)) { this.holdNeverEntered(this.dispatch(id), windowRefusal); return; }
+      if (windowRefusal) {
+        this.rerouteNeverEntered(this.dispatch(id), windowRefusal === 'recommendation_window_closed' ? 'its recommended window closed before the commit' : `${windowRefusal} at the commit`, true);
         return;
       }
       if (this.dispatch(id).phase === 'start_attempted') {
@@ -1521,6 +1566,31 @@ export class Scheduler {
       .get(dispatch.task_id, dispatch.condition_generation) as { window_json: string | null; consumed_by: string | null } | undefined;
     if (!r?.window_json || r.consumed_by === 'operator') return undefined;
     return JSON.parse(r.window_json) as WindowBound;
+  }
+  /** qcq-05b: what a refusal of a bounded start names: the recommendation used and the route it confirmed. */
+  private windowEvidence(c: WaitCondition | undefined): Record<string, unknown> {
+    const w = c?.window;
+    return w ? { window: { kind: w.kind, start: w.start, end: w.end, assistantId: w.assistantId, compositionDigest: w.compositionDigest, approvalMode: w.approvalMode,
+      readOnly: w.readOnly, estimatorVersion: w.estimatorVersion, evidenceRunIds: w.evidenceRunIds, policyHash: w.policyHash } } : {};
+  }
+  /** qcq-05b: a bounded start refused at R (early). Quota and the window re-park (the bound is carried); the rest hold. */
+  private refuseBounded(dispatch: Dispatch, reason: string, detail: string, at: 'route'): void {
+    const c = this.conditionAt(dispatch.task_id, dispatch.condition_generation);
+    if (!isWindowHold(reason)) { this.repark(dispatch, reason); this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, detail, outcome: 'reparked', at, ...this.windowEvidence(c) }); return; }
+    this.block(dispatch, reason, 'intervention_required');
+    this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, detail, outcome: 'held', at, ...this.windowEvidence(c) });
+  }
+  /** qcq-05b: a legacy dispatch whose bounded start the commit refused for a hold reason (the attempt is already dropped `never_entered`). */
+  private holdNeverEntered(dispatch: Dispatch, reason: string): void {
+    this.d.db.transaction(() => {
+      if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || !['reserved', 'start_attempted'].includes(this.dispatch(dispatch.dispatch_id).phase)) return;
+      this.releaseDispatchInTx(dispatch, reason);
+      this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'intervention_required');
+      this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, outcome: 'held', at: 'commit',
+        ...this.windowEvidence(this.conditionAt(dispatch.task_id, dispatch.condition_generation)) });
+    })();
+    this.publish(dispatch.task_id);
+    this.arm();
   }
   /** qcq-05: whether the bound on the condition this dispatch consumed has closed. */
   private windowClosedFor(dispatch: Dispatch): boolean {
@@ -1777,6 +1847,12 @@ export class Scheduler {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
+      // qcq-05b: a bounded start the commit refused for something a timer may not decide holds for an operator.
+      if (isWindowHold(reason)) {
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+        this.record(taskId, 'window.refused', old?.generation, undefined, { reason, outcome: 'held', at: 'commit', ...this.windowEvidence(old) });
+        return;
+      }
       const count = (old?.autoWakes ?? 0) + 1;
       if (count >= (this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES)) {
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');

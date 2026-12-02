@@ -275,6 +275,8 @@ export interface SchedulerEvent {
     | 'dependency.failed'
     /** qcq-05: a deferred start's window closed before it started; the task re-planned. */
     | 'window.replanned'
+    /** qcq-05b: a bounded start refused by a commit recheck (held for an operator or re-parked), and a bound written on an existing wait. */
+    | 'window.refused' | 'wait.bounded'
     /** K4b: the durable audit trail of who holds a slot and why another task waited. */
     | 'resource.claimed' | 'resource.released' | 'resource.unsatisfiable'
     /** P0-2: a launch the autopilot refused, with its reason and the wait that was written. */

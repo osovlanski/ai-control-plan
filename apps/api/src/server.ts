@@ -66,6 +66,7 @@ import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
+import { configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { TaskStore } from "./modules/tasks.js";
@@ -399,6 +400,21 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     // qcq-05: a closed window re-plans against a fresh recommendation for the route the operator confirmed.
     windowing: { replan: (taskId, prior) => windowBound(taskId, prior.assistantId, prior.compositionDigest) } });
   autopilot.scheduler = scheduler;
+  // qcq-05b (packet section 3): the live reads behind a bounded start's commit rechecks. Read-only, synchronous.
+  configureWindowRechecks(db, {
+    quota: (assistantId) => {
+      const row = registry.list().find((a) => a.id === assistantId);
+      const blockers = new QuotaProjection(db, now).for(assistantId, row?.manifestParsed ?? null).blockers;
+      return blockers.length ? [...new Set(blockers.map((b) => `${b.reason} until ${b.retryAt}`))].join("; ") : undefined;
+    },
+    approvalMode: (taskId) => orchestrator.approvalModeFor(taskId),
+    disabled: (assistantId) => orchestrator.disabledForNewStart([assistantId as AssistantId]),
+    spendExhausted: (taskId) => {
+      const exhausted = composer?.accounting.budget(taskId).exhausted ?? [];
+      return exhausted.length ? `the task's Composer budget is exhausted (${exhausted.join(", ")})` : undefined;
+    },
+    readOnly: () => config.policy.approvalMode === "read-only",
+  });
   orchestrator.autopilot = autopilot;
   const computeRoute = (taskId: string, userOverride?: AssistantId) => tasks.get(taskId)
     ? orchestrator.routeTask(taskId, 'intake', { override: userOverride }) : undefined;
@@ -995,6 +1011,39 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       schedulerEnabled: scheduler.enabled };
   });
 
+  /**
+   * qcq-05b (packet section 3): act on a `run-in-window` recommendation for a task that already waits. The window
+   * bounds the active wait (never replaces it). `tasks.start` only; a narrow credential cannot send it. Body:
+   * `{ assistantId?, generation? }`; without `assistantId` the router's current choice is confirmed.
+   */
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/tasks/:id/wait/window", taskStart, (req, reply) => {
+    const taskId = req.params.id;
+    if (!tasks.get(taskId)) return reply.status(404).send({ error: "not found" });
+    if (isNarrow(req)) return refuse(reply, 403, "narrow_credential", "this credential may not bound a wait");
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId" && k !== "generation")) {
+      return refuse(reply, 400, "invalid_input", "body must be { assistantId?, generation? }");
+    }
+    const { assistantId, generation } = body;
+    if (assistantId !== undefined && (typeof assistantId !== "string" || !registry.list().some((a) => a.id === assistantId))) return refuse(reply, 400, "invalid_input", "assistantId must be a configured assistant");
+    if (generation !== undefined && (typeof generation !== "number" || !Number.isInteger(generation))) return refuse(reply, 400, "invalid_input", "generation must be an integer");
+    if (!(config.windowing ?? DEFAULT_WINDOWING).actOnRecommendation) return refuse(reply, 409, "act_on_recommendation_off", "scheduling.actOnRecommendation is off; nothing changed");
+    if (!scheduler.enabled) return refuse(reply, 409, "scheduler_disabled", "the scheduler is disabled; nothing changed");
+    if (composer) return refuse(reply, 409, "composer_not_deferrable", "with the composer on, a start cannot be bounded to a window yet; nothing changed");
+    const chosen = typeof assistantId === "string" ? assistantId : runEstimates.forTask(taskId)?.routing.chosen;
+    if (!chosen) return refuse(reply, 409, "no_eligible_assistant", "no assistant to confirm; nothing changed");
+    const bound = windowBound(taskId, chosen, null);
+    if (!("start" in bound)) {
+      return reply.status(409).send({ error: `the recommendation is ${bound.action}, not run-in-window; nothing changed`, reason: "not_deferrable", recommendation: bound.action, reasons: bound.reasons });
+    }
+    try {
+      const c = scheduler.boundWait(taskId, bound, generation as number | undefined);
+      return { bounded: true, taskId, generation: c.generation, kind: c.kind, window: bound, assistantId: chosen };
+    } catch (err) {
+      return refuse(reply, 409, "invalid_state", message(err), { currentState: tasks.get(taskId)?.state });
+    }
+  });
+
   app.post<{ Params: { id: string }; Body: WaitInput }>('/api/tasks/:id/wait', write, (req, reply) => {
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: 'not found' });
     try { return scheduler.attach(req.params.id, req.body); }
@@ -1156,16 +1205,6 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   /** What the handler threads through both start paths: the confirm check and the key record. */
   interface StartGuard { confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
   const DIGEST = /^sha256:[0-9a-f]{64}$/;
-  /** qcq-05: overrides a deferral can carry: none, or only `harness_model.assistantId` (the bound records it). */
-  const deferrableOverrides = (o: unknown): boolean => {
-    if (o === undefined || o === null) return true;
-    if (typeof o !== "object" || Array.isArray(o)) return false;
-    const keys = Object.keys(o);
-    if (keys.length === 0) return true;
-    if (keys.length !== 1 || keys[0] !== "harness_model") return false;
-    const h = (o as { harness_model: unknown }).harness_model;
-    return typeof h === "object" && h !== null && !Array.isArray(h) && Object.keys(h).every((k) => k === "assistantId");
-  };
   const ASSISTANT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const parseConfirm = (value: unknown): { ok: true; confirm?: StartConfirm } | { ok: false; error: string } => {
     if (value === undefined) return { ok: true };
@@ -1316,10 +1355,12 @@ export function buildServer(deps: ServerDeps): BuiltServer {
           }
           if (!scheduler.enabled) return refuse(reply, 409, "scheduler_disabled", "the scheduler is disabled, so nothing could start the deferred task; nothing started");
           if (row.mode !== "single") return refuse(reply, 409, "invalid_input", "only a single task can be deferred to a window");
-          // #329 review B1: the window-start dispatch recomposes without the start's overrides; only the assistant is
-          // carried (the bound's `assistantId`). A deferral that asks for more is refused rather than run without it.
-          if (!deferrableOverrides(startBody.overrides)) {
-            return refuse(reply, 409, "overrides_not_deferrable", "a deferred start carries only its assistant; composition overrides other than harness_model.assistantId cannot be deferred; nothing started");
+          // #329 review B1: with the composer on, the window-start dispatch recomposes days later, and a composition's
+          // digest covers its registry snapshot time and the operator's overrides, so it can never equal the one
+          // confirmed now: every deferral would be held `route_changed` at its window. Refused until a deferral can
+          // replay a frozen revision; the window-start dispatch routes only the confirmed assistant.
+          if (composer) {
+            return refuse(reply, 409, "composer_not_deferrable", "with the composer on, a start cannot be deferred to a window yet (its composition would not be the one confirmed now); nothing started");
           }
         }
         const guard: StartGuard = {
