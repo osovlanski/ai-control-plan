@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
-import { enforcementEvidenceProblems } from "../src/modules/accounts.js";
+import { enforcementEvidenceProblems, hostEnforcementProblems } from "../src/modules/accounts.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 
 let rig: Rig | undefined;
@@ -44,13 +44,13 @@ const requirements = (id: string) => rig!.db.prepare("SELECT resource FROM attem
 const reconcile = () => (rig!.built.scheduler as unknown as { reconcileOwnerAccounts(): void }).reconcileOwnerAccounts();
 const claimedUnits = (resource: string) => (rig!.built.scheduler as unknown as { claimed(r: string): number }).claimed(resource);
 
-/** A running attempt written before enforcement: `unit` set means a Harness attempt in its cgroup, unset a legacy owner. */
-function owner(assistantId: string, kind: "unit" | "legacy", extra: { runAs?: "plane" | "agent" } = {}) {
+/** A running attempt written before enforcement: `unit` is a Harness attempt in its cgroup, `pool` a Harness attempt with no unit (a pool-only start), `legacy` a legacy-path owner. */
+function owner(assistantId: string, kind: "unit" | "pool" | "legacy", extra: { runAs?: "plane" | "agent" } = {}) {
   const taskId = rig!.built.tasks.create({ goal: GOAL }).taskId;
   rig!.built.tasks.transition(taskId, "ROUTING");
   rig!.built.tasks.transition(taskId, "RUNNING");
   const store = new AttemptStore(rig!.db);
-  const a = rig!.db.transaction(() => store.createHeld({ taskId, kind: "direct", path: kind === "unit" ? "harness" : "legacy", slot: 0, runAs: extra.runAs ?? "plane", assistantId, reason: "fixture: ran before enforcement" }))();
+  const a = rig!.db.transaction(() => store.createHeld({ taskId, kind: "direct", path: kind === "legacy" ? "legacy" : "harness", slot: 0, runAs: extra.runAs ?? "plane", assistantId, reason: "fixture: ran before enforcement" }))();
   const at = new Date().toISOString();
   rig!.db.prepare("UPDATE execution_attempts SET state = 'live', entered_at = ?, entered_boot_id = ?, provider_unit = ?, provider_unit_owner = ? WHERE attempt_id = ?")
     .run(at, evidence.bootId(), kind === "unit" ? `aos-att-${a.attempt_id}.scope` : null, kind === "unit" ? JSON.stringify({ uid: 1000 }) : null, a.attempt_id);
@@ -162,6 +162,57 @@ describe("first enable by unit (packet 2.8.2 step 3)", () => {
     expect(claimedUnits("account:acct")).toBe(1);
   });
 
+  it("a Harness owner with no unit (a pool-only start) is occupancy only: no claim, no account key", async () => {
+    await boot();
+    const o = owner("fake-a", "pool");
+    expect(attempt(o.attemptId)).toMatchObject({ provider_unit: null });
+    enable(declare(1));
+    reconcile();
+    expect(attempt(o.attemptId)).toMatchObject({ account_key: null, account_source: "none", occupies_account: "account:acct" });
+    expect(claims(o.attemptId)).toEqual([]);
+    expect(requirements(o.attemptId)).toEqual([]);
+    expect(claimedUnits("account:acct")).toBe(1);
+    await rig!.built.scheduler.reconcileOnBoot(); // and it settles with the weak proof its kind allows, with no CHECK or trigger error
+    expect(attempt(o.attemptId)).toMatchObject({ state: "settled", exit_proof: "boot_unverified" });
+  });
+
+  it("an owner whose key is unchanged but whose claim is gone gets the claim again", async () => {
+    await boot();
+    const o = owner("fake-a", "unit");
+    enable(declare(1));
+    reconcile();
+    rig!.db.prepare("UPDATE resource_claims SET released_at = ?, release_reason = 'fixture: lost' WHERE attempt_id = ? AND released_at IS NULL").run(new Date().toISOString(), o.attemptId);
+    expect(liveAccountClaims()).toEqual([]);
+    reconcile();
+    expect(liveAccountClaims()).toEqual([{ attempt_id: o.attemptId }]);
+    expect(attempt(o.attemptId).account_key).toBe("account:acct");
+  });
+
+  it("a changed limit on the same account refreshes the stored config hash and keeps the claim", async () => {
+    await boot();
+    const o = owner("fake-a", "unit");
+    enable(declare(1));
+    reconcile();
+    const before = attempt(o.attemptId) as Attempt & { account_config_hash: string | null };
+    enable(declare(3));
+    reconcile();
+    const after = attempt(o.attemptId) as Attempt & { account_config_hash: string | null };
+    expect(before.account_config_hash).toBeTruthy();
+    expect(after.account_config_hash).not.toBe(before.account_config_hash);
+    expect(liveAccountClaims()).toEqual([{ attempt_id: o.attemptId }]);
+  });
+
+  it("a held attempt is not occupancy, even if it carries the marker", async () => {
+    await boot();
+    const taskId = rig!.built.tasks.create({ goal: GOAL }).taskId;
+    const store = new AttemptStore(rig!.db);
+    const a = rig!.db.transaction(() => store.createHeld({ taskId, kind: "direct", path: "legacy", slot: 0, runAs: "plane", assistantId: "fake-a", reason: "fixture" }))();
+    rig!.db.prepare("UPDATE execution_attempts SET occupies_account = 'account:acct' WHERE attempt_id = ?").run(a.attempt_id);
+    enable(declare(1));
+    expect(attempt(a.attempt_id).state).toBe("held");
+    expect(claimedUnits("account:acct")).toBe(0);
+  });
+
   it("the boot runs the owner reconcile once, before the sweep settles anything", async () => {
     await boot();
     owner("fake-a", "legacy");
@@ -210,7 +261,34 @@ describe("host evidence for enforcement (packet 2.2)", () => {
     expect(enforcementEvidenceProblems(withDefault, [...both, { id: "fake-x", scopedSpawn: false }], () => undefined))
       .toEqual(["scheduling.accounts.defaultLimit: fake-x (plane) has no scoped spawn, so its exit cannot be observed"]);
   });
+  it("with a defaultLimit and an agent user, the agent lane needs provider scopes too", () => {
+    const withDefault = cfg({ defaultLimit: 1, groups: {} });
+    const agentless = (lane: "plane" | "agent") => (lane === "agent" ? "agent user has no systemd user manager" : undefined);
+    expect(enforcementEvidenceProblems(withDefault, both, agentless, true))
+      .toEqual(["scheduling.accounts.defaultLimit: no provider scopes for the agent lane (agent user has no systemd user manager)"]);
+    expect(enforcementEvidenceProblems(withDefault, both, agentless, false)).toEqual([]); // no agent user: no agent-lane task exists
+  });
   it("ignores a declared member that is not a configured assistant", () => {
     expect(enforcementEvidenceProblems(cfg(), [{ id: "fake-a", scopedSpawn: true }], () => undefined)).toEqual([]);
+  });
+
+  describe("against a built plane (what the entry runs)", () => {
+    it("reads the adapters after init: no throw, no problems with scopes and a scoped adapter, and names an unscoped one", async () => {
+      await boot();
+      const registry = rig!.built.registry;
+      const ok = { unavailable: () => undefined };
+      expect(hostEnforcementProblems(declare(1), Object.keys(rig!.config.assistants), registry, ok, undefined)).toEqual([]);
+      Object.defineProperty(registry.adapter("fake-c" as never), "scopedSpawn", { value: false });
+      expect(hostEnforcementProblems(declare(1), Object.keys(rig!.config.assistants), registry, ok, undefined))
+        .toEqual(["scheduling.accounts.groups.acct: fake-c (plane) has no scoped spawn, so its exit cannot be observed"]);
+    });
+    it("a group member on the agent lane with no agent user is a problem; enforcement off asks nothing", async () => {
+      await boot();
+      const cfg = declare(1, { acct: { provider: "fake", limit: 1, members: [{ assistant: "fake-a", runAs: "agent" }] } });
+      const ok = { unavailable: () => undefined };
+      expect(hostEnforcementProblems(cfg, ["fake-a"], rig!.built.registry, ok, undefined))
+        .toEqual(["scheduling.accounts.groups.acct: no provider scopes for the agent lane (no agent user)"]);
+      expect(hostEnforcementProblems({ ...cfg, enforce: false }, ["fake-a"], rig!.built.registry, ok, undefined)).toEqual([]);
+    });
   });
 });

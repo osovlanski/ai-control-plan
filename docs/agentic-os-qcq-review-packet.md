@@ -2438,16 +2438,23 @@ load in part 1; tests use the 2.12 seam. Where part 1 and the sections above dif
    owner by its unit read, so the occupancy lasts only until the sweep; what the step guarantees is that no grant
    can see an account without its owners, and that a unit owner whose provider is still running (a populated
    unit being stopped) holds the account's claim until `cgroup_empty`.
-4. **Host evidence** (`enforcementEvidenceProblems`, called by `index.ts` before boot continues). With
-   `enforce: true`, every assistant that would receive an account requirement (a declared member, or any
-   assistant when `defaultLimit` is set) must have a scoped spawn and its lane must have provider scopes on this
-   host; otherwise the plane exits with the problems named instead of enforcing loosely. The config half of the
-   gate (`ACCOUNT_ENFORCEMENT_READY`) is unchanged here.
+4. **Host evidence** (`hostEnforcementProblems` over `enforcementEvidenceProblems`, called by `index.ts` after
+   `registry.init()` and before any recovery; the adapters it reads exist only after init). With `enforce: true`,
+   every assistant that would receive an account requirement (a declared member, or any assistant when
+   `defaultLimit` is set) must have a scoped spawn and its lane must have provider scopes on this host; under
+   `defaultLimit` that includes the agent lane when an agent user is configured (agent-lane tasks cannot exist
+   without one), and a group member on the agent lane with no agent user is a problem. Otherwise the plane exits
+   with the problems named instead of enforcing loosely. The config half of the gate
+   (`ACCOUNT_ENFORCEMENT_READY`) is unchanged here.
 5. **Not in part 1:** recorded successor intent and inherited keys, the compat writes and the flip (parts 2 and 3).
 
 Tests: `qcq-04d-first-enable.test.ts` (an owner with a unit gets the claim and requirement; a unitless owner is
 occupancy only and counted in the listing; a waiter at limit 1 stays queued while it is open; a regrouped member
 moves its claim; an unchanged declaration writes nothing; enforcement off releases claims and clears occupancy;
-an owner that holds a claim is not also occupancy; the boot runs the reconcile before the sweep; a full boot
-settles both kinds without a CHECK or trigger error; the host evidence cases). Each fails when its guard is
-removed.
+an owner that holds a claim is not also occupancy; a Harness owner with no unit is occupancy only and settles
+with the weak proof; a key match with a missing claim reinserts it; a changed limit refreshes the hash; a held
+attempt is not counted; the boot runs the reconcile before the sweep; a full boot settles both kinds without a
+CHECK or trigger error; the host evidence cases, including the agent lane under `defaultLimit` and the check
+against a built plane). Each was removed in turn and fails its test (mutants M1-M12 and H1-H6 from the #320
+review, plus M4, M6, M8, M10 and the agent-lane guard). One known gap, not a bug: a unitless attempt that ever
+took an account claim keeps it when enforcement is turned off (the sweep settles it; no capacity exists then).

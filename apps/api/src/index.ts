@@ -5,7 +5,7 @@ import { EventRetention } from "./modules/retention.js";
 import { scheduleDailyJobs } from "./modules/jobs.js";
 import { setExitEvidence, SystemExitEvidence } from "./modules/exit-evidence.js";
 import { stopExitWatches } from "./modules/attempts.js";
-import { DEFAULT_ACCOUNTS, enforcementEvidenceProblems } from "./modules/accounts.js";
+import { DEFAULT_ACCOUNTS, hostEnforcementProblems } from "./modules/accounts.js";
 import { PlaneLockHeldError, acquirePlaneLock, waitForPre060Planes } from "./plane-lock.js";
 
 const config = loadConfig();
@@ -25,22 +25,21 @@ await waitForPre060Planes(db);
 const exitEvidence = new SystemExitEvidence({ agentUser: config.execution.agentUser, disabled: process.env.AGENT_PLANE_PROVIDER_SCOPES === "off" });
 setExitEvidence(db, exitEvidence);
 const built = buildServer({ config, db });
-// Packet 2.2: an account limit that cannot observe exit cannot be enforced. Checked against this host's evidence before anything boots.
-{
-  const problems = enforcementEvidenceProblems(config.accounts ?? DEFAULT_ACCOUNTS,
-    Object.keys(config.assistants).map((id) => ({ id, scopedSpawn: (built.registry.adapter(id as never) as { scopedSpawn?: boolean }).scopedSpawn === true })),
-    (lane) => lane === "agent" && !config.execution.agentUser ? "no agent user" : exitEvidence.unavailable(lane));
-  if (problems.length) {
-    console.error(`Account enforcement cannot run on this host:\n  - ${problems.join("\n  - ")}`);
-    process.exit(1);
-  }
-}
 const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore } = built;
 // Boot recovery decides every unfinished session on the premise that nothing is running: until it is
 // done, no sweep and no event starts anything (#272 round 6).
 built.holdBoot();
 
+// The adapters exist after init; the host check reads them, so it runs after this and before any recovery.
 registry.init();
+// Packet 2.2: an account limit that cannot observe exit cannot be enforced. Checked against this host's evidence before anything boots.
+{
+  const problems = hostEnforcementProblems(config.accounts ?? DEFAULT_ACCOUNTS, Object.keys(config.assistants), registry, exitEvidence, config.execution.agentUser);
+  if (problems.length) {
+    console.error(`Account enforcement cannot run on this host:\n  - ${problems.join("\n  - ")}`);
+    process.exit(1);
+  }
+}
 const reconciled = await orchestrator.reconcileOnBoot();
 await registry.syncChangedAll();
 // Never blocks boot: a failure keeps the cached snapshot and is logged with its reason.

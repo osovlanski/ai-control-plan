@@ -187,6 +187,8 @@ export function enforcementEvidenceProblems(
   cfg: ResolvedAccountsConfig,
   assistants: { id: string; scopedSpawn: boolean }[],
   unavailable: (lane: RunAsIdentity) => string | undefined | null,
+  /** The host has an agent user. Under `defaultLimit` an agent-lane task gets its own fallback account, so that lane needs evidence too; with no agent user no such task exists. */
+  agentLane = false,
 ): string[] {
   if (!cfg.enforce) return [];
   const byId = new Map(assistants.map((a) => [a.id, a]));
@@ -199,6 +201,32 @@ export function enforcementEvidenceProblems(
     if (why) problems.push(`${where}: no provider scopes for the ${runAs} lane (${why})`);
   };
   for (const [label, g] of Object.entries(cfg.groups)) for (const m of g.members) check(m.assistant, m.runAs, `scheduling.accounts.groups.${label}`);
-  if (cfg.defaultLimit !== null) for (const a of assistants) check(a.id, "plane", "scheduling.accounts.defaultLimit");
+  if (cfg.defaultLimit !== null) {
+    for (const a of assistants) {
+      check(a.id, "plane", "scheduling.accounts.defaultLimit");
+      if (agentLane) check(a.id, "agent", "scheduling.accounts.defaultLimit");
+    }
+  }
   return [...new Set(problems)];
+}
+
+/**
+ * The entry's host check against a built plane: its adapters (so `registry.init()` has run) and this host's
+ * exit evidence. A group member on the agent lane with no agent user configured is a problem; under
+ * `defaultLimit` the agent lane is checked only when an agent user exists.
+ */
+export function hostEnforcementProblems(
+  cfg: ResolvedAccountsConfig,
+  assistantIds: string[],
+  registry: { adapter(id: string): { scopedSpawn?: boolean } },
+  evidence: { unavailable(lane: RunAsIdentity): string | undefined },
+  agentUser: unknown,
+): string[] {
+  if (!cfg.enforce) return [];
+  return enforcementEvidenceProblems(
+    cfg,
+    assistantIds.map((id) => ({ id, scopedSpawn: registry.adapter(id).scopedSpawn === true })),
+    (lane) => (lane === "agent" && !agentUser ? "no agent user" : evidence.unavailable(lane)),
+    !!agentUser,
+  );
 }
