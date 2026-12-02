@@ -325,3 +325,40 @@ describe("qcq-05 test 10: the commit is the authoritative window recheck", () =>
     });
   }
 });
+
+describe("qcq-05 #329 review B1: the timer starts the assistant the operator confirmed", () => {
+  const ranOn = (taskId: string) => runs(taskId).map((r) => r.assistant_id);
+  for (const harness of [true, false]) {
+    it(`a deferral naming the router's non-default assistant runs on it at the window (${harness ? "Harness" : "legacy"})`, async () => {
+      await boot({ harness });
+      const id = task("do the work"); // the router's default for this task is A
+      const res = await start(id, { assistantId: B, deferToWindow: true });
+      expect(res.statusCode, res.body).toBe(202);
+      expect(res.json()).toMatchObject({ assistantId: B, window: { assistantId: B } });
+      at(SUN_1900, 60_000);
+      await wakeAll(id);
+      await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the deferred start");
+      expect(ranOn(id)).toEqual([B]);
+    });
+  }
+
+  it("the default assistant named explicitly still runs on it", async () => {
+    await boot({ harness: true });
+    const id = task("do the work");
+    expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+    at(SUN_1900, 60_000);
+    await wakeAll(id);
+    await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the deferred start");
+    expect(ranOn(id)).toEqual([A]);
+  });
+
+  it("composition overrides beyond the assistant cannot be deferred: refused, nothing written", async () => {
+    await boot({ harness: true });
+    const id = task("do the work");
+    const res = await start(id, { assistantId: A, deferToWindow: true, overrides: { skills: { add: [] } } });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "overrides_not_deferrable" });
+    expect(built!.tasks.get(id)?.state).toBe("CREATED");
+    expect(built!.scheduler.condition(id)).toBeUndefined();
+  });
+});

@@ -1226,7 +1226,11 @@ export class Scheduler {
         if (stored.chosen && !disabledStored) reservation = this.reserveInTx(current, stored.chosen, current.routing_decision_id);
         return { explanation: stored, routingDecisionId: current.routing_decision_id };
       }
-      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, override: intent?.to });
+      // qcq-05 (#329 review B1): a deferred start routes the assistant the operator confirmed when it deferred, the
+      // way `/start` routed its override; the router still applies its hard filters, so a disabled or ineligible
+      // confirmation is not silently swapped for another assistant (the commit refuses `route_changed`).
+      const confirmed = this.boundFor(current)?.assistantId as AssistantId | undefined;
+      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, override: intent?.to ?? confirmed });
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;
@@ -1511,12 +1515,17 @@ export class Scheduler {
     return !!c && c.state === 'active' && this.conditionAttempt(a.task_id, c.generation) === a.attempt_id && this.resourceReady(c).ready;
   }
 
-  /** qcq-05: whether the bound on the condition this dispatch consumed has closed (an operator run-now has no bound). */
-  private windowClosedFor(dispatch: Dispatch): boolean {
+  /** qcq-05: the bound on the condition this dispatch consumed (an operator run-now has none). */
+  private boundFor(dispatch: Dispatch): WindowBound | undefined {
     const r = this.d.db.prepare('SELECT window_json, consumed_by FROM wait_conditions WHERE task_id = ? AND generation = ?')
       .get(dispatch.task_id, dispatch.condition_generation) as { window_json: string | null; consumed_by: string | null } | undefined;
-    if (!r?.window_json || r.consumed_by === 'operator') return false;
-    return windowState(JSON.parse(r.window_json) as WindowBound, this.now().getTime()) !== 'open';
+    if (!r?.window_json || r.consumed_by === 'operator') return undefined;
+    return JSON.parse(r.window_json) as WindowBound;
+  }
+  /** qcq-05: whether the bound on the condition this dispatch consumed has closed. */
+  private windowClosedFor(dispatch: Dispatch): boolean {
+    const bound = this.boundFor(dispatch);
+    return !!bound && windowState(bound, this.now().getTime()) !== 'open';
   }
 
   private conditionAttempt(taskId: string, generation: number): string | undefined {
