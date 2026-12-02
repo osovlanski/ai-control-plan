@@ -11,7 +11,7 @@
  * plane serves them; the verdict label uses the web's own pure helper (`orbital.ts`), so the CLI
  * and the UI read one verification identically and neither recomputes it.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets, type Dispatch, type WaitCondition } from "@agent-plane/core";
 import type { Scheduler } from "../../api/src/modules/scheduler.js";
@@ -86,6 +86,11 @@ Read:
                                API 2.30; routing.read)
 
 Write:
+  new "<goal>" [--idempotency-key <key>]
+                               create an unstarted task (POST /api/tasks; commands.write).
+                               Prints the task ID, or {"taskId":"…"} with --json. For an
+                               ambiguous failure, retry with the reported key, same goal,
+                               plane and credential within the key's retention window.
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
@@ -119,6 +124,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
+  new: ["POST /api/tasks"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
@@ -451,10 +457,15 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
   const needsId = ["show", "wait", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
-  if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
+  if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
+  if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
-  if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
+  if (command === "ls" && arg) return usage(`aos task ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
+  const suppliedKey = values["idempotency-key"];
+  if (suppliedKey !== undefined && (command !== "new" || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
+    return usage("--idempotency-key goes with task new and accepts 16–128 letters, digits or ._:-");
+  }
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
   if ((values.deadline || values["approval-required"] || values.recorded || values.breakdown) && command !== "estimate") return usage("--deadline, --approval-required, --recorded and --breakdown go with: aos task estimate <id>");
@@ -475,6 +486,25 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
 
   try {
     switch (command) {
+      case "new": {
+        const client = deps.connect("commands.write", opts);
+        const idempotencyKey = suppliedKey ?? randomUUID();
+        try {
+          const receipt = await client.request<{ taskId?: unknown } | null>("POST", "/api/tasks", {
+            body: { goal: arg!.trim(), idempotencyKey },
+          });
+          if (typeof receipt?.taskId !== "string" || !receipt.taskId.trim()) {
+            throw new PlaneError("POST /api/tasks did not answer with a task ID");
+          }
+          print(values.json ? json({ taskId: receipt.taskId }) : stripVTControlCharacters(receipt.taskId));
+        } catch (e) {
+          if (e instanceof PlaneError && e.status !== undefined && e.status >= 400 && e.status < 500 &&
+            e.reason !== "idempotency_in_progress" && e.status !== 408 && e.status !== 429) throw e;
+          const detail = e instanceof Error ? e.message : String(e);
+          throw new PlaneError(`Task creation could not be confirmed: ${detail}. Retry with --idempotency-key ${idempotencyKey} and the same goal, plane and credential.`);
+        }
+        return 0;
+      }
       case "ls": {
         const body = await deps.connect("tasks.read", opts).request<unknown>("GET", "/api/tasks");
         if (!Array.isArray(body)) throw new PlaneError("GET /api/tasks did not answer with a list");
@@ -788,6 +818,7 @@ function parse(argv: string[]) {
       "approval-required": { type: "boolean" },
       assistant: { type: "string" },
       digest: { type: "string" },
+      "idempotency-key": { type: "string" },
       recorded: { type: "boolean" },
       breakdown: { type: "boolean" },
       api: { type: "string" },

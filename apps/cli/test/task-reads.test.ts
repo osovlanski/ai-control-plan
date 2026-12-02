@@ -42,6 +42,46 @@ function awaitEvent(id: string, type: string): Promise<void> {
   });
 }
 
+it("creates an unstarted task from a goal with the real aos binary", async () => {
+  const running = plane = await bootPlane();
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const create = (...args: string[]) => run(process.execPath, [bin, "task", "new", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const goal = "Document the parser entry points";
+  const key = "task-new-test-key-1";
+  await expect(create("  ")).rejects.toMatchObject({ code: 2, stdout: "" });
+  const { taskId } = JSON.parse((await create(goal, "--idempotency-key", key, "--json")).stdout);
+  expect(taskId).toMatch(/^AG-/);
+  expect((await create(goal, "--idempotency-key", key)).stdout.trim()).toBe(taskId);
+  await expect(create("Different goal", "--idempotency-key", key)).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("used with different input"),
+  });
+  const detail = await running.built.app.inject({
+    method: "GET", url: `/api/tasks/${taskId}`, headers: auth(),
+  });
+  expect(detail.statusCode, detail.body).toBe(200);
+  expect(detail.json()).toMatchObject({ goal, state: "CREATED", runs: [] });
+  expect(detail.json()).not.toHaveProperty("sourceIdea");
+  expect(running.built.tasks.list()).toHaveLength(1);
+
+  const lost = await task(["new", "Recover an uncertain create"], {
+    async fetchImpl(input, init) {
+      const response = await fetch(input, init);
+      expect(response.status).toBe(201);
+      throw new Error("Simulated response loss");
+    },
+  });
+  expect(lost).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Task creation could not be confirmed") });
+  const retryKey = lost.err.match(/--idempotency-key ([A-Za-z0-9._:-]+)/)?.[1];
+  expect(retryKey).toBeDefined();
+  const recovered = JSON.parse((await create("Recover an uncertain create", "--idempotency-key", retryKey!, "--json")).stdout);
+  expect(running.built.tasks.get(recovered.taskId)?.state).toBe("CREATED");
+  expect(running.built.tasks.list()).toHaveLength(2);
+  expect(running.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+}, 30_000);
+
 it("reports the plane's wait and resource status with the real aos binary", async () => {
   const running = plane = await bootPlane(TWO_FAKES + "scheduler:\n  enabled: false\n  resources:\n    gpu: 1\n");
   const { taskId } = running.built.tasks.create({ goal: "Inspect a resource wait" });

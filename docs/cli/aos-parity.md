@@ -88,7 +88,7 @@ Columns:
 | Sign in from the launcher (`auth.ts`) | `POST /api/auth/bootstrap` | `pnpm --filter api open` | — (stays a browser flow) | V |
 | Workspace header (`App.tsx`, `NewTask.tsx`) | `GET /api/workspace`, `/api/meta`, `/api/health` | **`aos status`** | — | P0 |
 | Scheduler readout (`App.tsx`, `readouts.tsx`) | `GET /api/scheduler/status` | **`aos status`** | — | P0 |
-| New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | — | `aos task new "<goal>" [--repo] [--profile] [--constraint] [--at <iso>]` | P0 |
+| New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | **`aos task new "<goal>" [--json] [--idempotency-key <key>]`** (`commands.write`). Creates an unstarted task from a goal. | — | P0 |
 | Route preview (`NewTask`, `ShellView`) | `POST /api/tasks/:id/route` | **`aos task route <id> [--assistant <id>] [--json]`** (`commands.write`). Each successful preview records a routing decision and leaves the task and its runs untouched. | — | P0 |
 | Composition preview (`NewTask`) | `POST /api/tasks/:id/compose` | — | `aos task compose <id>` | P1 |
 | Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | **`aos task start <id> [--assistant <id>] [--digest <sha256:…>] [--json]`** (`tasks.start`). The plane routes at start. Pass a reviewed composition digest to confirm it. Retry with the same arguments, plane and credential to replay the initial start. | — | P0 |
