@@ -103,7 +103,7 @@ Columns:
 | Live activity (`TaskDetail.tsx:50`, SSE) | `GET /api/tasks/:id/events`, `/events/stream` | **`aos task events <id> [--follow] [--json]`** (NDJSON when following; exits when the stage is `done`) | — | P0 |
 | Routing evidence (`TaskRouting`, `TaskDetail`) | `GET /api/tasks/:id/routing` | **`aos task routing <id>`** | — | P1 |
 | Sessions, verification (`TaskDetail`, `reads.ts`) | `GET /api/tasks/:id/sessions`, `/api/sessions/:id`, `/verification`, `?groupId`, `?parentTaskId` | **`aos task verdict <id>`** (last ended run: `GET /api/sessions/:id` for a Harness run, else its `verification.result` event; label from the web's `verificationVerdict`); **`aos session ls <taskId>`** and **`aos session show <id>`** | — | P0 |
-| Progress and handoff notes (`TaskDetail.tsx:364,485`) | `GET /api/tasks/:id/files/{progress,handoff}.md` | — | `aos task notes <id>` | P1 |
+| Progress and handoff notes (`TaskDetail.tsx:364,485`) | `GET /api/tasks/:id/files/{progress,handoff}.md` | **`aos task notes <id> [--json]`** (`tasks.read`). The handoff note is available after a checkpoint. | — | P1 |
 | Composition history, budget, memory shadow (`Composition.tsx`) | `GET …/composition`, `…/composition/budget`, `/api/composition/memory-shadow` | — | `aos task composition <id>` | P1 |
 | Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | — | `aos task approve\|deny <id> [--request <rid>]`, `aos approvals` (F5) | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | — | `aos task stop <id>` | P0 |

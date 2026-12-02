@@ -44,6 +44,9 @@ Read:
                                GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
                                tasks.read, sessions.read). --json adds "stage" and "provenance"
                                to the served detail, including sourceIdea when available.
+  notes <id>                   progress and handoff Markdown (GET /api/tasks/:id/files/progress.md,
+                               GET /api/tasks/:id/files/handoff.md; tasks.read). --json uses
+                               "progress" and "handoff"; handoff is null before a checkpoint.
   events <id> [--follow]       the task's activity, oldest first (GET /api/tasks/:id/events;
                                events.read). --follow then streams new activity and exits when the
                                task reaches stage done (GET /api/tasks/:id/events/stream;
@@ -105,6 +108,7 @@ was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.
  */
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
+  notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
   start: ["POST /api/tasks/:id/start"],
@@ -380,7 +384,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
+  const needsId = ["show", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
@@ -423,6 +427,24 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         const p = checkProvenance(body, arg!);
         const stage = await stageOf(arg!, deps, opts);
         print(values.json ? json({ ...detail, stage: stage ?? null, provenance: p }) : taskShowText(detail, stage, p));
+        return 0;
+      }
+      case "notes": {
+        const client = deps.connect("tasks.read", opts);
+        const path = `/api/tasks/${id}/files`;
+        let progress: string;
+        try { progress = await client.markdown(`${path}/progress.md`); } catch (e) { throw missing(e); }
+        let handoff: string | null = null;
+        try {
+          handoff = await client.markdown(`${path}/handoff.md`);
+        } catch (e) {
+          // The handoff projection is optional until the task has a checkpoint.
+          if (!(e instanceof PlaneError && e.status === 404 &&
+            e.message.endsWith(": no checkpoint yet — take one first"))) throw missing(e);
+        }
+        print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
+          `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
+        ));
         return 0;
       }
       case "events": {

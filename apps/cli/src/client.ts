@@ -14,6 +14,8 @@ interface RequestOptions { signal?: AbortSignal; body?: unknown }
 export interface PlaneClient {
   /** One request with an optional JSON body. Resolves to the parsed JSON of a 2xx answer; throws `PlaneError` otherwise. */
   request<T>(method: Method, path: string, options?: RequestOptions): Promise<T>;
+  /** Read a Markdown projection from the plane. */
+  markdown(path: string): Promise<string>;
   /**
    * A GET of a server-sent-event route. `onFrame` gets each `data:` frame's parsed JSON; returning
    * `true` closes the stream, as does aborting `signal`. Resolves when either stops it or the
@@ -56,6 +58,21 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
     const reason = typeof body?.reason === "string" ? body.reason : undefined;
     return new PlaneError(`${method} ${path}: HTTP ${res.status}${detail}`, res.status, reason);
   };
+  async function read(method: Method, path: string, accept: string, options: RequestOptions = {}) {
+    let res: Response;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method, signal: options.signal,
+        headers: { authorization: `Bearer ${secret}`, accept, ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
+    } catch (e) {
+      throw fail(method, path, e);
+    }
+    const text = await res.text();
+    if (!res.ok) throw httpError(method, path, res, text);
+    return { res, text };
+  }
   return {
     async stream(path, onFrame, signal) {
       const controller = new AbortController();
@@ -98,19 +115,15 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
         await reader.cancel().catch(() => undefined);
       }
     },
-    async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
-      let res: Response;
-      try {
-        res = await fetchImpl(`${base}${path}`, {
-          method, signal: options.signal,
-          headers: { authorization: `Bearer ${secret}`, accept: "application/json", ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
-        });
-      } catch (e) {
-        throw fail(method, path, e);
+    async markdown(path) {
+      const { res, text } = await read("GET", path, "text/markdown");
+      if (res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/markdown") {
+        throw new PlaneError(`GET ${path}: HTTP ${res.status} with a body that is not Markdown`, res.status);
       }
-      const text = await res.text();
-      if (!res.ok) throw httpError(method, path, res, text);
+      return text;
+    },
+    async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
+      const { res, text } = await read(method, path, "application/json", options);
       let body: unknown;
       try { body = text ? JSON.parse(text) : undefined; } catch { body = undefined; }
       if (body === undefined) throw new PlaneError(`${method} ${path}: HTTP ${res.status} with a body that is not JSON`, res.status);
