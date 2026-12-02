@@ -1205,7 +1205,7 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 ## qcq-04c part 3 group recovery at boot (2026-12-02)
 
 - **Scope:** a compare or race group opened under enforcement (a candidate carries its launch plan) is recovered as a group: execution recovery no longer settles it by its latest session or fails it; the boot sweep returns a granted candidate that never entered to `queued`; `Orchestrator.recoverGroupsAtBoot` (called by `Scheduler.reconcileOnBoot` after the sweep, before the barrier opens) parks a group with a non-final candidate session, decides a race whose winner was persisted, or settles the group once. A queued candidate is granted after the barrier. Packet 8.10.
-- **Not changed:** groups without a plan (enforcement off) are failed at boot as before; a queued candidate's account is still decided by the commit.
+- **Not changed:** groups without a plan (enforcement off) are failed at boot as before; a queued candidate whose account is gone or moved is now dropped at boot (`Scheduler.reconcileCandidateAccounts`, #318 review B1) so its group settles; a race decided at boot also stops losers and releases a resume-offered sibling (N1).
 - Test: apps/api/test/qcq-04c-recovery.test.ts. Next: 04d (first-enable reconciliation by unit, delete compat writes, flip `ACCOUNT_ENFORCEMENT_READY`).
 
 ## qcq-04c part 2 loser stop (2026-12-02)

@@ -2379,14 +2379,32 @@ tested through the 2.12 seam. Where part 3 and the sections above differ:
    (`AttemptStore.raceWinner`, the lowest successful slot) is decided now, dropping what has not entered, and
    `finishComparison` merges it; otherwise `settleGroupIfDone` decides as at runtime. A queued candidate keeps
    the group `RUNNING`.
-5. **Not changed.** The reconcile of a queued candidate's account at boot (`reconcileQueuedAccounts` skips
-   candidates): a changed account is refused by the commit (`account_changed`) when it is granted, as in part 1.
-   A direct start with no session is still failed by the orchestrator's legacy boot (8.6 note 4).
+5. **A queued candidate's account is re-resolved at boot** (`Scheduler.reconcileCandidateAccounts`, after the
+   sweep and before `recoverGroupsAtBoot`). `reconcileQueuedAccounts` skips candidates, and the commit's
+   `account_changed` refusal only runs for a candidate that is granted. The grant pass never grants a candidate
+   whose account has no capacity (removed group, enforcement turned off, another group), so such a candidate
+   would stay `queued` for ever and keep its group `RUNNING` (#318 review B1). In a live group it is resolved
+   against the current declaration: an unchanged key with a compatible hash is kept (a changed limit only
+   refreshes the stored hash); otherwise it is dropped (`account_changed: <old> is now <new>`, or
+   `account_requires_harness` for a legacy start that now needs an account) and the group settles on the rest.
+6. **A race decided at boot is decided completely.** As at runtime, the transaction drops what has not entered
+   and calls `stopLosers`, and a loser session still offered for resume is released
+   (`releaseResumeOffered`, else quarantined) before `finishComparison`, so no later boot recovers it again
+   (#318 review N1). A loser that the sweep already settled has its proof and needs no stop.
+7. **Operator view of a parked group.** A group parked `intervention_required` (a candidate session that is not
+   final) is not settled by a later boot either, while that session is open. The operator ends or resumes the
+   session; the next boot, or the session's own end, settles the group. Not changed: a running group that already
+   has a `comparisons` row is skipped (only reachable by a kill between two statements), and two successful
+   results pick the lowest slot, not the first to finish.
+8. **Not changed.** A direct start with no session is still failed by the orchestrator's legacy boot (8.6 note 4).
 
 Tests: `qcq-04c-recovery.test.ts` (a compare with one candidate done and one queued is granted after the
 barrier and settles for the comparison; a race whose winner was persisted before the crash is decided; a
 compare where all ran and a race where all failed settle once; a granted candidate that never entered is
 queued again and granted again; a non-final candidate session parks the group; a compat group is failed as
-before). Each fails when its guard is removed (the legacy step's group branch, the Harness step's skip, the
-call, the race decision, the park, the requeue, the plan gate).
+before; a queued candidate whose account is gone, removed or moved to another group is dropped and the group
+settles, a changed limit is kept and granted; a race decided at boot releases a resume-offered sibling). Each
+fails when its guard is removed (the legacy step's group branch, the Harness step's skip, the call, the race
+decision, the park, the requeue, the plan gate, the account reconcile and its drop, the hash refresh, the
+resume release). Survivors: the key comparison (the hash already covers it) and `groupAlive` in the reconcile.
 

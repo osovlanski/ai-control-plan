@@ -142,6 +142,77 @@ describe("group recovery at boot (packet 2.8.2)", () => {
     expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
   });
 
+  // #318 review B1: a queued candidate whose account is gone cannot be granted, so it must not keep the group RUNNING.
+  for (const change of ["enforcement turned off", "account group removed"] as const) {
+    it(`a queued candidate whose account is gone (${change}) is dropped at boot and the group settles on the rest`, async () => {
+      await boot();
+      const { taskId, slots } = openBare("compare", ["fake-a", "fake-c"]);
+      expect(slots.map((x) => x.state)).toEqual(["held", "queued"]);
+      ranBefore(taskId, 1, "fake-a", "completed");
+      rig!.config.accounts = change === "enforcement turned off" ? { ...rig!.config.accounts!, enforce: false } : { ...rig!.config.accounts!, groups: {} };
+      await restart();
+      expect(attemptsOf(taskId)[1]).toMatchObject({ state: "dropped", exit_proof: "never_entered", reason: expect.stringContaining("account_changed") });
+      expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "comparison_pending" });
+      expect(liveClaims()).toEqual([]);
+    });
+  }
+
+  it("a race whose queued candidate's account is gone and whose first candidate failed ends FAILED instead of waiting for ever", async () => {
+    await boot();
+    const { taskId } = openBare("race", ["fake-a", "fake-c"]);
+    ranBefore(taskId, 1, "fake-a", "failed");
+    rig!.config.accounts = { ...rig!.config.accounts!, groups: {} };
+    await restart();
+    expect(attemptsOf(taskId)[1]).toMatchObject({ state: "dropped", reason: expect.stringContaining("account_changed") });
+    expect(state(taskId).state).toBe("FAILED");
+  });
+
+  it("a queued candidate that now belongs to another account is dropped as account_changed, not granted under the old key", async () => {
+    await boot();
+    const { taskId } = openBare("compare", ["fake-a", "fake-c"]);
+    ranBefore(taskId, 1, "fake-a", "completed");
+    const acct = rig!.config.accounts!.groups!.acct!;
+    rig!.config.accounts = { ...rig!.config.accounts!, groups: {
+      acct: { ...acct, members: [{ assistant: "fake-a", runAs: "plane" }] },
+      other: { provider: "fake", limit: 1, members: [{ assistant: "fake-c", runAs: "plane" }] },
+    } };
+    await restart();
+    expect(attemptsOf(taskId)[1]).toMatchObject({ state: "dropped", reason: expect.stringContaining("account_changed: account:acct") });
+    expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "comparison_pending" });
+  });
+
+  it("a queued candidate whose account is unchanged except for its limit is kept and granted (the hash is refreshed, not dropped)", async () => {
+    await boot();
+    const { taskId } = openBare("compare", ["fake-a", "fake-c"]);
+    ranBefore(taskId, 1, "fake-a", "completed");
+    rig!.config.accounts = { ...rig!.config.accounts!, groups: { acct: { ...rig!.config.accounts!.groups!.acct!, limit: 2 } } };
+    await restart();
+    await until(() => attemptsOf(taskId)[1]!.state === "dropped", "the queued candidate to be granted and its launch to fail");
+    expect(attemptsOf(taskId)[1]!.reason).toContain("launch_failed"); // granted, not refused as account_changed
+  });
+
+  // #318 review N1: the race is decided at boot, and a loser session still offered for resume is released with it.
+  it("a race decided at boot releases a sibling session still offered for resume, so no later boot recovers it again", async () => {
+    await boot({ limit: 2 });
+    const { taskId } = openBare("race", ["fake-a", "fake-c"]);
+    ranBefore(taskId, 1, "fake-a", "completed");
+    const at = new Date().toISOString();
+    const loser = attemptsOf(taskId)[1]!;
+    rig!.db.pragma("foreign_keys = OFF");
+    rig!.db.prepare("INSERT INTO runs (id, task_id, assistant_id, state, session_state, started_at, execution_request_id) VALUES ('es_fix_open', ?, 'fake-c', 'ACTIVE', 'RESUME_OFFERED', ?, 'er_fix_open')").run(taskId, at);
+    rig!.db.prepare("UPDATE execution_attempts SET session_id = 'es_fix_open', state = 'live', entered_at = ?, entered_boot_id = 'FAKE-boot' WHERE attempt_id = ?").run(at, loser.attempt_id);
+    const released: string[] = [];
+    (rig!.built.orchestrator as unknown as { harnessRecovery: unknown }).harnessRecovery = {
+      releaseResumeOffered: async (sid: string) => { released.push(sid); },
+      quarantineSession: async () => {},
+    };
+    await rig!.built.scheduler.reconcileOnBoot();
+    expect(state(taskId).state).toBe("COMPLETED");
+    expect(released).toEqual(["es_fix_open"]);
+    expect(attemptsOf(taskId)[1]).toMatchObject({ state: "settled" }); // the sweep gave it its proof, so there is nothing left to stop
+    expect(liveClaims()).toEqual([]);
+  });
+
   it("a group opened with enforcement off (compat candidates, no plan) is failed at boot as it always was", async () => {
     await boot({ enforce: false });
     const taskId = rig!.built.tasks.create({ goal: GOAL }).taskId;

@@ -697,7 +697,19 @@ export class Orchestrator {
         if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(row.id)) continue;
         const winner = mode === "race" ? attempts.raceWinner(row.id) : undefined;
         if (winner) {
-          announceReleased(this.db, this.db.transaction(() => attempts.dropUnenteredCandidates(row.id, "race_decided"))());
+          // The same decision as at runtime: what has not entered is dropped, what has is asked to stop, and a
+          // loser session still offered for resume is released (#318 review N1), so no later boot recovers it again.
+          announceReleased(this.db, this.db.transaction(() => {
+            const released = attempts.dropUnenteredCandidates(row.id, "race_decided");
+            attempts.stopLosers(row.id, winner.sessionId, "race_decided");
+            return released;
+          })());
+          for (const sid of this.liveHarnessSessions(row.id)) {
+            if (sid === winner.sessionId) continue;
+            this.harnessBridge?.markPlaneOwnsTerminal(sid);
+            try { await this.harnessRecovery?.releaseResumeOffered?.(sid); }
+            catch { try { await this.harnessRecovery?.quarantineSession(sid); } catch { /* the next boot reads it again */ } }
+          }
           await this.finishComparison(row.id, winner.sessionId, "race", `${winner.assistantId ?? "a candidate"} finished first (recovered at boot)`);
           continue;
         }
