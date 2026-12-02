@@ -538,7 +538,7 @@ class RunContext {
     // session version. Deliver it to the eventual handle before ackHandle CAS.
     this.observeProcess(adapter, handle);
     const afterStart = this.d.store.get(this.sessionId)!;
-    if (afterStart.cancelRequested) {
+    if (afterStart.cancelRequested || this.d.store.attemptStopRequested(this.sessionId)) {
       clearInterval(heartbeat);
       await safeCancel(adapter, handle);
       this.version = this.d.store.get(this.sessionId)!.version;
