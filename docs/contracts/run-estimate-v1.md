@@ -146,6 +146,51 @@ scheduling:
   weekend: { allowed: true }
 ```
 
+## Breakdown (qcq-06, API 2.30)
+
+`GET /api/tasks/:id/estimate/breakdown`, capability `routing.read`. The advisory estimate of a
+parent task and its subtasks (the link of `POST /api/tasks/:id/subtasks`, API 2.29). Unknown task:
+404. A task with no children answers 200 with `children: []` and every total `null`. It is a read:
+no routing decision, dispatch, wait or estimate row is written, and no dispatch, scheduler, budget,
+approval or Autopilot path reads it. `estimatorVersion` is `parent-estimate/1`; `run-estimate/1` and
+the three schema files above are unchanged. Design: `docs/agentic-os-qcq-06-plan.md` section 4.
+
+```text
+{ estimatorVersion: "parent-estimate/1", advisory: true, asOf, parentTaskId,
+  children: [{ taskId, state, estimate: RunEstimate | null, actual: ChildActual | null }],
+  overhead: { planning, handoff, retry, verification: OverheadPart },
+  totals: { tokens: { input, output }, spend: { apiUsd, apiEquivalentUsd },
+            durationMs: { serial, criticalPath, order: "dependency-waits" | "none" },
+            confidence, missing: string[] },
+  warnings: string[] }
+```
+
+- Each child's `estimate` is exactly what `GET /api/tasks/:id/estimate` serves for it (no new cohort
+  logic). `actual` is set once the child has ended, read from its own runs: summed duration, settled
+  tokens and cost; `null` figures where the runs recorded none.
+- **Sums** add the three quartiles separately (`low` is the sum of p25, `typical` of p50, `high` of
+  p75). A sum of quartiles is not a quartile of the sum, so it is a planning figure, not a
+  prediction interval. Confidence is the lowest part's.
+- **No partial totals.** Any child without an estimate, or any overhead part with status
+  `no-evidence`, makes the total that needs it `null`, and `totals.missing` names it in words. A
+  figure is never zero for lack of evidence.
+- **`durationMs.serial`** is the sum over children and overhead (an upper bound). **`criticalPath`**
+  is the longest path through the children's dependency waits (K4, siblings only); `order` is `none`
+  and `criticalPath` `null` when no child declares a dependency. Neither models the account
+  concurrency limit or the K4b resource pools; a warning says so.
+- **Subscription quota** is not summed (a run's share of a quota is not observable).
+- **Overhead** is measured over ended, non-cancelled, single-mode tasks in the child's cohort (same
+  assistant and task kind, then assistant; at most the 50 most recent that ended before `asOf`). Each
+  run after a task's first is classified once: `handoff` (a handoff row with a trigger other than
+  `failure`, or Harness `origin.kind` `handoff`), `retry` (a `failure` handoff row, or the previous
+  run ended in error and this one is fresh or a resume), otherwise `other`, which is counted in
+  `warnings` and not folded into either. `durationMs` includes the wait between the previous run's
+  end and the run's start. `planning` is `not-applicable` for operator-authored subtasks (the time
+  between creating the parent and the last child measures the operator, not a plan). `verification`
+  is the time inside completed Harness verification runs, with zero model tokens (command checks);
+  a legacy child has none recorded.
+- Never shown: a percentage of progress, a verdict, or anything that starts, defers or refuses work.
+
 ## JSON Schema
 
 `contracts/run-estimate/v1/` holds JSON Schema 2020-12 files, published for Cockpit to vendor pinned
@@ -155,6 +200,9 @@ by SHA:
   `EstimateRange`, `WindowSpan`, ...); the document itself validates one `RunEstimate`.
 - `task-estimate.schema.json`: the body of `GET /api/tasks/:id/estimate`.
 - `task-recorded-estimates.schema.json`: the body of `GET /api/tasks/:id/estimates/recorded`.
+- `task-estimate-breakdown.schema.json`: the body of `GET /api/tasks/:id/estimate/breakdown` (API 2.30). It
+  `$ref`s `RunEstimate`, `EstimateRange`, `Confidence` and `Instant` in `run-estimate.schema.json`
+  and adds no `$defs` there, so a Cockpit pinned to an earlier SHA keeps validating the other three.
 
 Objects are closed (`additionalProperties: false`), so adding a field is a contract change that
 lands here first, with the schema. Instants are strings as `Date#toISOString` writes them. Fixtures

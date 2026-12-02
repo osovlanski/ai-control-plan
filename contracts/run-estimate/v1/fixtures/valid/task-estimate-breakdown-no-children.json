@@ -1,0 +1,115 @@
+{
+  "estimatorVersion": "parent-estimate/1",
+  "advisory": true,
+  "asOf": "2030-01-06T08:00:00.223Z",
+  "parentTaskId": "AG-mx5ihb6y1",
+  "children": [],
+  "overhead": {
+    "planning": {
+      "status": "no-evidence",
+      "method": "planning/sum",
+      "confidence": "unknown",
+      "expectedCount": null,
+      "durationMs": null,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "costUsd": null,
+      "sampleSize": 0,
+      "evidence": {
+        "taskIds": [],
+        "runIds": []
+      },
+      "missing": [
+        "planning: no children"
+      ]
+    },
+    "handoff": {
+      "status": "no-evidence",
+      "method": "handoff/sum",
+      "confidence": "unknown",
+      "expectedCount": null,
+      "durationMs": null,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "costUsd": null,
+      "sampleSize": 0,
+      "evidence": {
+        "taskIds": [],
+        "runIds": []
+      },
+      "missing": [
+        "handoff: no children"
+      ]
+    },
+    "retry": {
+      "status": "no-evidence",
+      "method": "retry/sum",
+      "confidence": "unknown",
+      "expectedCount": null,
+      "durationMs": null,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "costUsd": null,
+      "sampleSize": 0,
+      "evidence": {
+        "taskIds": [],
+        "runIds": []
+      },
+      "missing": [
+        "retry: no children"
+      ]
+    },
+    "verification": {
+      "status": "no-evidence",
+      "method": "verification/sum",
+      "confidence": "unknown",
+      "expectedCount": null,
+      "durationMs": null,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "costUsd": null,
+      "sampleSize": 0,
+      "evidence": {
+        "taskIds": [],
+        "runIds": []
+      },
+      "missing": [
+        "verification: no children"
+      ]
+    }
+  },
+  "totals": {
+    "tokens": {
+      "input": null,
+      "output": null
+    },
+    "spend": {
+      "apiUsd": null,
+      "apiEquivalentUsd": null
+    },
+    "durationMs": {
+      "serial": null,
+      "criticalPath": null,
+      "order": "none"
+    },
+    "confidence": "unknown",
+    "missing": [
+      "no children",
+      "handoff: no children",
+      "retry: no children",
+      "verification: no children"
+    ]
+  },
+  "warnings": [
+    "serial and critical-path durations do not model the account concurrency limit or K4b resource pools",
+    "sums add quartiles (p25, p50, p75 each); they are not quartiles of the sum"
+  ]
+}

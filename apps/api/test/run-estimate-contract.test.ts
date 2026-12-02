@@ -11,7 +11,7 @@ import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
 const CONTRACT = join(import.meta.dirname, "../../../contracts/run-estimate/v1");
 const BASE = "https://agent-plane.local/contracts/run-estimate/v1/";
-const SCHEMAS = ["run-estimate", "task-estimate", "task-recorded-estimates"] as const;
+const SCHEMAS = ["run-estimate", "task-estimate", "task-recorded-estimates", "task-estimate-breakdown"] as const;
 
 function compile() {
   const ajv = new Ajv2020({ strict: true, allErrors: true });
@@ -21,7 +21,7 @@ function compile() {
     return { ok: validate(body) as boolean, errors: validate.errors };
   };
 }
-/** A fixture names its schema by prefix: `task-estimate-…`, `task-recorded-estimates-…` or `run-estimate-…`. */
+/** A fixture names its schema by prefix (longest first): `task-estimate-breakdown-…`, `task-estimate-…`, `task-recorded-estimates-…` or `run-estimate-…`. */
 const schemaOf = (file: string) => [...SCHEMAS].sort((a, b) => b.length - a.length).find((s) => file.startsWith(`${s}-`))!;
 
 let rig: Rig | undefined;
@@ -83,6 +83,17 @@ describe("run estimate v1 contract", () => {
     valid("run-estimate", (cohort as { estimate: unknown }).estimate);
     valid("task-estimate", await get(`/api/tasks/${next}/estimate?approval=required`));
     valid("task-estimate", await get(`/api/tasks/${next}/estimate?deadline=2030-01-06T09:00:00Z`));
+
+    // qcq-06 S3: the parent estimate of two subtasks, over the same real history, validates too.
+    const mother = r.built.tasks.create({ goal: "Ship the formatter and the printer" }).taskId;
+    for (const goal of ["Add a typed helper to the formatter", "Add a typed helper to the printer"]) {
+      const made = await r.built.app.inject({ method: "POST", url: `/api/tasks/${mother}/subtasks`, headers: r.auth(), payload: { goal } });
+      expect(made.statusCode, made.body).toBe(201);
+    }
+    const parentBody = await get(`/api/tasks/${mother}/estimate/breakdown`) as { children: Array<{ estimate: unknown }> };
+    expect(parentBody.children).toHaveLength(2);
+    expect(parentBody.children.every((c) => c.estimate !== null)).toBe(true);
+    valid("task-estimate-breakdown", parentBody);
 
     const recorded = await get(`/api/tasks/${runs[2]!.taskId}/estimates/recorded`) as { records: Array<{ actual: unknown }> };
     expect(recorded.records).toHaveLength(1);

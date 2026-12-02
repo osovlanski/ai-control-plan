@@ -37,6 +37,7 @@ import { sessionInputResolver } from "./modules/runtime-catalog.js";
 import { AGENT_RUNTIME_SCHEMA_VERSION, RuntimeLifecycleReader, runtimeCatalogProjection } from "./modules/runtime-lifecycle.js";
 import { ConformanceBusyError, RuntimeConformance, type RuntimeConformanceOptions } from "./modules/runtime-conformance.js";
 import { taskProvenance } from "./modules/provenance.js";
+import { ParentEstimates } from "./modules/parent-estimates.js";
 import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { routingHistory } from "./modules/router.js";
@@ -1504,6 +1505,15 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     });
     if (!estimate) return reply.status(404).send({ error: "not found" });
     return estimate;
+  });
+  // qcq-06 S3 (API 2.30): ADVISORY parent estimate: one part per subtask (its own run estimate, unchanged)
+  // plus handoff, retry and verification overhead measured from history. Read-only; no dispatch,
+  // scheduler, budget, approval or Autopilot path reads it. A part with no evidence is null with a reason.
+  const parentEstimates = new ParentEstimates({ db, subtasks, runEstimates, now });
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/estimate/breakdown", read.routing, (req, reply) => {
+    const breakdown = parentEstimates.forParent(req.params.id);
+    if (!breakdown) return reply.status(404).send({ error: "not found" });
+    return breakdown;
   });
   // qcq-02 (API 2.16): every run start stores the estimate as it stood then (record-only; nothing
   // in dispatch reads it back). The orchestrator calls it after the run row exists and swallows failures.
