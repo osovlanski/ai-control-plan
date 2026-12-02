@@ -17,7 +17,7 @@ import { TaskStore } from "../src/modules/tasks.js";
 /** No pool is configured in these tests, so a handoff always starts a successor. */
 async function started(result: Promise<HandoffResult>): Promise<{ runId: string; assistantId: string }> {
   const settled = await result;
-  if ('deferred' in settled) throw new Error(`handoff deferred for ${settled.resource}`);
+  if ('deferred' in settled) throw new Error(`handoff deferred: ${settled.deferred}`);
   return settled;
 }
 

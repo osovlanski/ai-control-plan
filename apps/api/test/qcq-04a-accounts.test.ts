@@ -78,10 +78,12 @@ describe("accountKey (packet 2.2)", () => {
 });
 
 describe("scheduling.accounts validation", () => {
-  it("refuses enforce: true while ACCOUNT_ENFORCEMENT_READY is false", () => {
-    expect(ACCOUNT_ENFORCEMENT_READY).toBe(false);
-    expect(() => load(`${GROUPS}    enforce: true\n`)).toThrow(/account enforcement is not available in this build/);
-    // The test seam: once ready, enforcement still needs a scheduler.
+  it("loads enforce: true now that ACCOUNT_ENFORCEMENT_READY is true (04d), and the gate still refuses when not ready", () => {
+    expect(ACCOUNT_ENFORCEMENT_READY).toBe(true);
+    expect(load(`${GROUPS}    enforce: true\n`).accounts?.enforce).toBe(true);
+    expect(() => resolveAccounts({ enforce: true }, { assistants: {}, pools: [], schedulerEnabled: true, ready: false }, "c"))
+      .toThrow(/account enforcement is not available in this build/);
+    // Enforcement still needs a scheduler.
     expect(() => resolveAccounts({ enforce: true }, { assistants: {}, pools: [], schedulerEnabled: false, ready: true }, "c"))
       .toThrow(/enforce: true requires scheduler\.enabled: true/);
     expect(resolveAccounts({ enforce: true }, { assistants: {}, pools: [], schedulerEnabled: true, ready: true }, "c").enforce).toBe(true);

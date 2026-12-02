@@ -277,6 +277,19 @@ export class Scheduler {
         ? { dependencyFailure: { failed: failed.failed, policy: c.onDependencyFailure ?? DEFAULT_ON_DEPENDENCY_FAILURE } } : {}) };
   }
 
+  /** Account enforcement is on: continuations of a single-path task are recorded as intent and go through W, R and G (packet 2.9). */
+  enforcesAccounts(): boolean { return this.accounts.enforce; }
+
+  /**
+   * A continuation (failover, manual handoff) of this task is not started inline: it owes the pool a slot, or
+   * enforcement is on and its account is decided at the grant. A task that is not on the single path starts
+   * as before.
+   */
+  continuesThroughWait(taskId: string): boolean {
+    if (this.requirement(taskId)) return true;
+    return this.accounts.enforce && this.d.tasks.get(taskId)?.mode === 'single';
+  }
+
   /**
    * The pool requirement a task still CARRIES, which outlives any one condition:
    * a condition that was consumed by a dispatch, expired by an unsatisfiable
@@ -378,7 +391,7 @@ export class Scheduler {
    */
   async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void }): Promise<WakeResult | undefined> {
     const need = this.requirement(taskId);
-    if (!need) return undefined;
+    if (!need && !this.continuesThroughWait(taskId)) return undefined;
     // The predecessor's claim ends with the predecessor. `releaseIfIdle` is the
     // same ownership test the sweep and every settle path use, so this releases
     // exactly when a live session no longer owns the slot and never while one does.
@@ -393,20 +406,24 @@ export class Scheduler {
       // add a second pending handoff record — no process-local lock involved.
       const active = this.condition(taskId);
       if (active?.state === 'active' && active.continuation) {
-        throw new Error(`Task ${taskId} already has a pending ${active.continuation.trigger} continuation waiting for ${active.units ?? 1} unit(s) of ${active.resource}`);
+        throw new Error(`Task ${taskId} already has a pending ${active.continuation.trigger} continuation${active.resource ? ` waiting for ${active.units ?? 1} unit(s) of ${active.resource}` : ''}`);
       }
       this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
-      this.insert(taskId, { kind: 'resource', notBefore: this.iso(), reason: options.reason, resource: need.resource, units: need.units },
+      // qcq-04d part 2 (packet 2.9): with enforcement on, a continuation owes no pool but still goes through W, R
+      // and G, because its account is known only once the successor is routed. The wait is due now and carries
+      // the intent; the grant routes, R resolves the account and either holds or re-parks `resource_wait`.
+      this.insert(taskId, need ? { kind: 'resource', notBefore: this.iso(), reason: options.reason, resource: need.resource, units: need.units }
+        : { kind: 'time', notBefore: this.iso(), reason: options.reason },
         // The caller's own continuation checkpoint when it has one: the record it
         // wrote and the condition it parked must name the SAME anchor, or the
         // continuation would be closed against a checkpoint nobody is waiting on.
         options.actor === 'operator' ? 'operator' : 'scheduler', 0, this.condition(taskId)?.history ?? [], options.checkpointId ?? this.anchor(taskId), [], 'failover',
-        { resource: need.resource, units: need.units, continuation: options.intent });
+        { resource: need?.resource, units: need?.units, continuation: options.intent });
       // The grant is an operator exception only when an operator asked for it;
       // an automatic continuation parks from LIMIT_PAUSED, which needs none.
       if (row.state !== 'WAITING_RESOURCE') this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, options.actor === 'operator' ? 'resource-continuation' : undefined);
       const generation = this.condition(taskId)!.generation;
-      this.record(taskId, 'wait.attached', generation, undefined, { resource: need.resource, units: need.units, continuation: options.intent, reason: options.reason, actor: options.actor });
+      this.record(taskId, 'wait.attached', generation, undefined, { resource: need?.resource, units: need?.units, continuation: options.intent, reason: options.reason, actor: options.actor });
       // Records the caller owes the parked continuation (the pending handoff row)
       // commit with the intent that justifies them, or not at all.
       options.onPark?.();
@@ -915,8 +932,12 @@ export class Scheduler {
       // reservation in the route transaction (R) writes it once the route is fixed. Its known
       // requirement (the pool) counts as in use from now, so no other wake can take the slot.
       const queuedAt = c.resourceQueuedAt ?? c.createdAt;
+      // Inherited keys (packet 2.5.1, enforcement on): a continuation's successor takes its predecessor's global
+      // `queue_key` for at most `maxInheritedKeys` hops along its lineage, then its own age (never the pool age the
+      // wait carried forward, which is the predecessor's key again). The requirement keeps its own pool age.
+      const inherit = this.accounts.enforce && c.continuation ? this.attempts.inheritedKey(taskId, this.accounts.maxInheritedKeys) : undefined;
       this.attempts.createQueued({ taskId, dispatchId: id, path,
-        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: queuedAt,
+        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: inherit?.queueKey ?? (this.accounts.enforce && c.continuation ? this.iso() : queuedAt), inheritedHops: inherit?.hops ?? 0,
         requirements: c.resource ? [{ resource: c.resource, units: c.units ?? 1, queuedAt }] : [], reason: 'wake' });
       if (c.resource) claimedResource = c.resource;
       this.d.tasks.transition(taskId, 'ROUTING');
@@ -1108,13 +1129,11 @@ export class Scheduler {
         if (stored.chosen) disabledStored = this.d.orchestrator.disabledForNewStart([stored.chosen as AssistantId]);
         // #264 review finding 1: a replayed decision needs its attempt as much as a fresh one does
         // (a claimless dispatch reserved before the upgrade has none).
-        this.ensureDispatchAttempt(current);
         if (stored.chosen && !disabledStored) reservation = this.reserveInTx(current, stored.chosen, current.routing_decision_id);
         return { explanation: stored, routingDecisionId: current.routing_decision_id };
       }
       const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, override: intent?.to });
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
-      this.ensureDispatchAttempt(current);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;
     })();
@@ -1156,8 +1175,6 @@ export class Scheduler {
           if (this.d.boundary) await this.d.boundary('materialized', this.dispatch(id));
           this.d.db.transaction(() => {
             if (this.dispatch(id).phase !== 'reserved' || this.d.tasks.get(taskId)?.state !== 'ROUTING') throw new Error('Dispatch no longer owns task');
-            // Belt and braces for finding 1: `start_attempted` is never committed without an attempt.
-            this.ensureDispatchAttempt(this.dispatch(id));
             this.phase(id, 'start_attempted');
             this.record(taskId, 'dispatch.start_attempted', dispatch.condition_generation, id);
           })();
@@ -1209,7 +1226,7 @@ export class Scheduler {
    * R, the launch reservation (qcq-04b, packet 2.4 steps 2 to 5), inside the route transaction. The
    * dispatch's `queued` attempt gets its route and account; then either every requirement is granted
    * (claims, `held`) or none is, and the dispatch re-parks `resource_wait` with the attempt kept. A
-   * replayed route whose attempt is already `held` (G granted it, or a compat attempt) changes nothing.
+   * replayed route whose attempt is already `held` (G granted it) changes nothing.
    */
   private reserveInTx(dispatch: Dispatch, chosen: string, routingDecisionId: number): Reservation {
     const attempt = this.attempts.forDispatch(dispatch.dispatch_id);
@@ -1275,6 +1292,39 @@ export class Scheduler {
     this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { reason: 'resource_wait', detail: blocked, account: identity.key, attemptId: attempt.attempt_id, start: 'direct' });
     return { outcome: 'waiting', attemptId: attempt.attempt_id, account: identity.key, limit: identity.limit, reason: blocked, liveOwners: this.claimed(identity.key) };
+  }
+
+  /**
+   * R for a start nobody reserved (qcq-04d part 3, packet 2.4): a start that reaches `startTask` with no
+   * reservation, no dispatch and no candidate attempt. With enforcement on and an account for (chosen, runAs)
+   * it claims the account now (`held`, with the claim) or is refused; it never waits, because its caller is
+   * already starting. `none` means no account applies and the caller takes the account-free held attempt.
+   * Inside the caller's transaction.
+   */
+  reserveStartNow(taskId: string, chosen: string, path: 'harness' | 'legacy'):
+    { outcome: 'none' } | { outcome: 'held'; attemptId: string } | { outcome: 'refused'; reason: string } {
+    if (!this.accounts.enforce) return { outcome: 'none' };
+    const task = this.d.tasks.get(taskId);
+    if (!task || task.mode !== 'single') return { outcome: 'none' };
+    const runAs = task.run_as === 'agent' ? 'agent' : 'plane';
+    const identity = accountKey(this.accounts, chosen, runAs);
+    if (!identity.key) return { outcome: 'none' };
+    if (path === 'legacy') return { outcome: 'refused', reason: `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path` };
+    announceReleased(this.d.db, this.attempts.settleIdle(taskId, 'runtime', 'start: no execution owner'));
+    const at = this.iso();
+    const attempt = this.attempts.createQueued({ taskId, kind: 'direct', dispatchId: null, path, runAs, queueKey: at, requirements: [], reason: 'direct start' });
+    this.attempts.setRoute(attempt.attempt_id, { routingDecisionId: null, assistantId: chosen,
+      account: { key: identity.key, source: identity.source, hash: accountConfigHash(this.accounts, identity) } });
+    const blocked = this.grantBlocker(attempt.attempt_id);
+    if (blocked) {
+      this.attempts.dropQueued(attempt.attempt_id, `account_busy: ${blocked}`);
+      return { outcome: 'refused', reason: `account_busy: ${identity.key} has no free unit (${blocked}); start the task through /start to queue it` };
+    }
+    for (const claim of this.attempts.grant(attempt.attempt_id, null, null)) {
+      this.record(taskId, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
+        capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: attempt.attempt_id });
+    }
+    return { outcome: 'held', attemptId: attempt.attempt_id };
   }
 
   /**
@@ -1501,18 +1551,6 @@ export class Scheduler {
     return id;
   }
 
-  /**
-   * A dispatch reserved before the upgrade with no claim got no migrated attempt (packet 2.3.1: a
-   * dispatch with neither a claim nor an entry mark gets none). Its compat attempt is written in its
-   * route transaction, before anything can call the provider.
-   */
-  private ensureDispatchAttempt(dispatch: Dispatch): void {
-    if (this.attempts.forDispatch(dispatch.dispatch_id)) return;
-    announceReleased(this.d.db, this.attempts.settleIdle(dispatch.task_id, 'runtime', 'route: no execution owner'));
-    this.attempts.createHeld({ taskId: dispatch.task_id, kind: 'dispatch', path: dispatch.execution_path, slot: 0, dispatchId: dispatch.dispatch_id,
-      runAs: this.d.tasks.get(dispatch.task_id)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: dispatch.created_at, reason: 'compat: pre-upgrade dispatch' });
-  }
-
   /** The continuation intent recorded on the condition this dispatch consumed. */
   private intent(taskId: string, generation: number): ContinuationIntent | undefined {
     const r = this.d.db.prepare('SELECT continuation FROM wait_conditions WHERE task_id = ? AND generation = ?')
@@ -1712,6 +1750,8 @@ export class Scheduler {
 
   /** Called after Harness and legacy execution recovery, before arming the timer. */
   async reconcileOnBoot(): Promise<void> {
+    // A dispatch reserved before attempts existed gets its attempt once, here (packet 2.3.1).
+    announceReleased(this.d.db, this.d.db.transaction(() => this.attempts.backfillReservedDispatches())());
     // Packet 2.8.2 step 3: attempts first, so no continuation below sees a stale route or account.
     this.reconcileAccounts();
     const reserved: Dispatch[] = [];

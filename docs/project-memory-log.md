@@ -1232,3 +1232,15 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Not changed:** `ACCOUNT_ENFORCEMENT_READY` is still false and config load still refuses `enforce: true`; failover, handoff, restart and resume still start inline (part 2); the compat writes remain (part 3).
 - Test: apps/api/test/qcq-04d-first-enable.test.ts. Next: part 2 (recorded successor intent, inherited keys), then part 3 (delete compat writes, flip, config-enabled end-to-end test).
 
+## qcq-04d part 2 continuation as recorded intent (2026-12-02)
+
+- **Scope:** with enforcement on, a failover and a manual handoff are recorded as continuation intent and go through W, R and G (`Scheduler.deferForResource` works without a pool; `continuesThroughWait`), so the successor's account is resolved when it is routed. The successor inherits its predecessor's `queue_key` up to `maxInheritedKeys` hops (`AttemptStore.inheritedKey`). Handoff has a new additive result `{ deferred: 'continuation' }`.
+- **Not changed:** the core state machine, enforcement off (inline starts as before), the compat writes and the gate flip (part 3). A compare/race handoff still continues inline.
+- Test: apps/api/test/qcq-04d-continuation.test.ts. Packet 8.12.
+
+## qcq-04d part 3 no compat write, gate flipped (2026-12-02)
+
+- **Scope:** `AttemptStore.reserveStart` is the one account-free held-attempt writer; `Scheduler.reserveStartNow` is R for an unreserved single start with an account (claim now or `account_busy`); `AttemptStore.backfillReservedDispatches` replaces the lazy pre-upgrade dispatch attempt (runs first in `Scheduler.reconcileOnBoot`; a `reserved` dispatch gets a `queued` attempt so R claims its account at the route, a `start_attempted` one a `held` attempt that boot re-parks). `ACCOUNT_ENFORCEMENT_READY` is true, so `scheduling.accounts.enforce: true` loads; the entry still refuses to boot on a host with no provider scopes.
+- **Not changed:** enforcement off behaves as before; a compare/race handoff still continues inline (fails closed at the commit when its assistant has an account).
+- Test: apps/api/test/qcq-04d-enabled.test.ts (config-enabled, limit 1, no compat write). Packet 8.13.
+

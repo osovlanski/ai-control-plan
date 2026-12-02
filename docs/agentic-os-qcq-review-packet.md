@@ -2458,3 +2458,75 @@ CHECK or trigger error; the host evidence cases, including the agent lane under 
 against a built plane). Each was removed in turn and fails its test (mutants M1-M12 and H1-H6 from the #320
 review, plus M4, M6, M8, M10 and the agent-lane guard). One known gap, not a bug: a unitless attempt that ever
 took an account claim keeps it when enforcement is turned off (the sweep settles it; no capacity exists then).
+
+### 8.12 qcq-04d part 2 as built (continuation as recorded intent, inherited keys)
+
+Where part 2 and the sections above differ:
+
+1. **Failover and manual handoff go through W, R and G with enforcement on.** The successor's account is known
+   only once it is routed, so it cannot be reserved before. `Scheduler.deferForResource` (K4b's continuation
+   deferral) no longer needs a pool requirement: when enforcement is on and the task is on the single path
+   (`continuesThroughWait`), it parks the task on a due `time` wait that carries the continuation intent
+   (trigger, source, target, reason) and the checkpoint, then wakes it. The wake creates the `queued` attempt
+   and the dispatch; the route excludes the source and R resolves the account and either holds it (the
+   successor starts from the checkpoint) or re-parks `resource_wait` with the intent kept. `failoverTask` and
+   `continueHandoff` use it before any routing, as they already did for a task that owes a pool. With
+   enforcement off nothing changes: both start inline as before.
+2. **Result shape.** A handoff deferred with no account named yet (its predecessor still has to exit, or the
+   plane is booting) returns `{ deferred: 'continuation', reason }`; one re-parked on an account returns
+   `{ deferred: 'resource', resource: 'account:...', units: 1 }`. The first is new and additive; the web client
+   type lists it.
+3. **Inherited keys (2.5.1).** With enforcement on, the wake of a continuation gives its successor the
+   `queue_key` of the task's latest slot-0 attempt and `inherited_hops + 1`, while that lineage has inherited
+   fewer than `maxInheritedKeys` times; after that it takes its own age. A re-park keeps the attempt, so the
+   key is set once. With enforcement off the pool age is carried exactly as before. Past the bound (or with
+   `maxInheritedKeys` 0) the successor's key is its own age, never the pool age the wait carried forward: that
+   age is the predecessor's key again, which would inherit without counting (#321 review B1). The pool
+   requirement itself keeps its pool age, so the pool queue is unchanged. An ordinary wake (no continuation
+   intent) keeps the age its wait began with.
+4. **Not in part 2.** The core state machine is unchanged: the successor starts from the dispatch, never from
+   `HANDING_OFF`. A compare or race task handed off is still continued inline (it becomes a single task first);
+   the compat writes, an unreserved `startTask`, and the flip are part 3.
+
+Tests: `qcq-04d-continuation.test.ts` (failover with the account free runs through a queued wake, holds the
+account and inherits its predecessor's key; with the account full it waits and starts when the account frees; a
+lineage stops inheriting after `maxInheritedKeys`; enforcement off starts inline as before; a manual handoff goes
+through W and R, and is deferred with the account named when it is full). Removing the single-path condition,
+the inheritance, or its bound fails a test each. The first test start goes through R (`/start`): an unreserved
+start with enforcement on is refused at provider entry, which is what part 3 removes.
+
+### 8.13 qcq-04d part 3 as built (no compat write, the gate flipped)
+
+Where part 3 and the sections above differ:
+
+1. **One writer of an account-free attempt, and R before every start that has an account.** The three compat
+   writers are gone: `Orchestrator.openLegacyAttempt` (now `reserveStartAttempt`), the Harness start in
+   `SessionStore.bindAttempt` and `Scheduler.ensureDispatchAttempt`. A start that carries no account takes its
+   `held` attempt from `AttemptStore.reserveStart` (reason `direct start` or `candidate start`, no requirement),
+   the only runtime place such a row is written (the boot backfill of a `start_attempted` dispatch is the other
+   `createHeld` caller, note 2). A single start that reaches `startTask` with no reservation, no dispatch
+   and no candidate attempt calls `Scheduler.reserveStartNow` first when enforcement is on: it claims the account
+   now (`held`, with the claim) or throws `account_busy` / `account_requires_harness`, because its caller is
+   already starting and cannot wait (a start that may wait goes through `/start`, R). `none` (no account for
+   this assistant and lane) falls through to the account-free attempt. So with enforcement on no start reaches
+   provider entry without the account its commit re-resolves.
+2. **Pre-upgrade dispatches** are backfilled once, at boot, before the owner reconcile
+   (`AttemptStore.backfillReservedDispatches`, reason `migrated: reserved dispatch`). A `reserved` dispatch gets a
+   **`queued`** attempt, the shape W leaves, so the route (or its replay at boot) runs R: the account is resolved
+   and claimed, or the task re-parks on it. A `held` attempt with no assistant would pass the entry commit with no
+   account claim and run beside the holder (#327 review B1, two dispatches at once on a limit-1 account). A
+   `start_attempted` dispatch gets a `held` one, which boot re-parks as never entered, so it never runs blind.
+   Nothing creates a dispatch's attempt lazily at runtime: a session or a replayed route that finds none is
+   refused.
+3. **The gate is flipped.** `ACCOUNT_ENFORCEMENT_READY` is `true`: `scheduling.accounts.enforce: true` loads with
+   the scheduler enabled. The host half is unchanged: the entry still refuses to boot, naming the lane, when this
+   host cannot observe exit (driven here: a host with no cgroup v2 hierarchy exits 1 with "no provider scopes for
+   the plane lane").
+4. **Test 7.** `qcq-04d-enabled.test.ts` loads `enforce: true` from the workspace's config.yaml (no test seam)
+   with a limit of 1: a second start queues and runs when the account frees; a failover goes through the wait and
+   holds the account; an unreserved start claims it or is refused; the boot backfill runs first; and no source
+   file names a compat attempt.
+5. **Not changed.** With enforcement off, a start still gets its account-free attempt at the same points it did
+   (now written by `reserveStart`), so K4b order and outcomes are unchanged. A compare/race handoff still continues
+   inline and takes the account-free attempt, which fails closed at the commit when its assistant has an account.
+

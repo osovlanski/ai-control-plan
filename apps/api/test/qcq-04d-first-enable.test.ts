@@ -282,6 +282,14 @@ describe("host evidence for enforcement (packet 2.2)", () => {
       expect(hostEnforcementProblems(declare(1), Object.keys(rig!.config.assistants), registry, ok, undefined))
         .toEqual(["scheduling.accounts.groups.acct: fake-c (plane) has no scoped spawn, so its exit cannot be observed"]);
     });
+    it("the entry passes the configured agent user through: defaultLimit names the agent lane with one, and asks nothing without", () => {
+      const cfg = { enforce: true, defaultLimit: 1, maxInheritedKeys: 3, groups: {} };
+      const registry = { adapter: () => ({ scopedSpawn: true }) };
+      const noAgentScopes = { unavailable: (lane: "plane" | "agent") => (lane === "agent" ? "agent user has no systemd manager" : undefined) };
+      expect(hostEnforcementProblems(cfg, ["fake-a"], registry, noAgentScopes, "aos-agent"))
+        .toEqual(["scheduling.accounts.defaultLimit: no provider scopes for the agent lane (agent user has no systemd manager)"]);
+      expect(hostEnforcementProblems(cfg, ["fake-a"], registry, noAgentScopes, undefined)).toEqual([]);
+    });
     it("a group member on the agent lane with no agent user is a problem; enforcement off asks nothing", async () => {
       await boot();
       const cfg = declare(1, { acct: { provider: "fake", limit: 1, members: [{ assistant: "fake-a", runAs: "agent" }] } });
