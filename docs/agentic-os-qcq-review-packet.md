@@ -2330,18 +2330,28 @@ Where part 2 and the sections above differ:
    `consume` loop is its drain, and its stream end writes `stream_closed_unverified` and releases the claim.
 5. **A loser that never started.** `startParallel` skips a slot whose attempt is no longer `held` (a race decided
    while the earlier candidates were starting dropped it): without it the commit would refuse and the request
-   would fail a race that had a winner.
-6. **Not changed.** A start that rejects keeps today's `startFailed` (`stream_closed_unverified`, reason
+   would fail a race that had a winner. That read exists only with enforcement on (`opened`); with it off the
+   legacy loop checks the task instead and starts nothing more once a race is decided (#317 review N2, added in
+   part 3).
+6. **A drained loser no longer writes the decided task's record** (#317 review N1, added in part 3). A rejected
+   run is flagged `loser` on its `ActiveRun`; `consume` still records its events and its run row, but
+   `applyEvent` skips the envelope update and the soft-threshold checkpoint for it. A loser that lives in no
+   registry is not cancelled again or awaited by `shutdown`; its deadline timer is `unref`'d so a stream that
+   never ends cannot hold the process up (N3). Its attempt stays `stopping` until a boot proof.
+7. **Not changed.** A start that rejects keeps today's `startFailed` (`stream_closed_unverified`, reason
    `start failed`), since no handle exists to cancel or drain. A loser's later settlement never re-runs group
    settlement for a decided group (`consumePlaneOwnsTerminal`, and the `comparisons` row).
-7. **Not in part 2:** group recovery at boot (part 3), the queued-candidate reconcile, 04d.
+8. **Not in part 2:** group recovery at boot (part 3), the queued-candidate reconcile, 04d.
 
 Tests: `qcq-04c-losers.test.ts` (a live legacy loser whose cancel never resolves; a legacy loser whose start is
 unresolved when the race is decided: `stopping` with no session, then read, rejected, drained, cancelled once,
 never active; a candidate nobody asked to stop runs as before; a Harness live loser held `stopping` until its
 unit empties; a Harness loser that was still starting, stopped only through its attempt; a decided race's
 dropped slot is never started). Each fails when its guard is removed (the stop, the legacy read, the await of
-the winner's cancel, the await of the loser's cancel, the runner read, the skip).
+the winner's cancel, the await of the loser's cancel, the runner read, the skip). The #317 review added tests
+for the guards that survived: the parallel scope of the read, the stream read before the cancel, the winner's
+exclusion from the stop, `handingOff` on a loser that resolves late; part 3 added the loser's envelope (N1) and a
+race of three decided while the second starts (N2).
 
 ### 8.10 qcq-04c part 3 as built (group recovery at boot)
 

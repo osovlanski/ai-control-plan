@@ -102,6 +102,11 @@ interface ActiveRun {
   sawError?: boolean;
   /** A handoff is driving this run's end; settleRun must not finalize the task. */
   handingOff?: boolean;
+  /**
+   * The run lost a decided race and is only being drained: its events and run row are recorded, but they
+   * no longer shape the finished task's envelope or take checkpoints for it (#317 review N1).
+   */
+  loser?: boolean;
 }
 
 export type StartTrigger = "initial" | "handoff";
@@ -1075,9 +1080,10 @@ export class Orchestrator {
     if (options.parallel && new AttemptStore(this.db).get(entry.attempt.attempt_id)?.stop_requested_at) {
       this.db.prepare("UPDATE runs SET outcome = 'rejected' WHERE id = ?").run(handle.runId);
       const loser: ActiveRun = {
-        runId: handle.runId, taskId, assistantId, adapter, handle, handingOff: true,
+        runId: handle.runId, taskId, assistantId, adapter, handle, handingOff: true, loser: true,
         timeout: setTimeout(() => { this.cancelWithoutWaiting(adapter, handle); }, this.maxRuntimeMs),
       };
+      loser.timeout.unref?.(); // a drain that never ends must not hold the process up (#317 review N3)
       legacy.started = undefined; // `consume` owns the provider from here, as the drain
       void this.consume(loser); // reads the stream first: `events()` is called before the cancel below
       this.cancelWithoutWaiting(adapter, handle);
@@ -1380,7 +1386,7 @@ export class Orchestrator {
     const envelope = this.tasks.envelope(run.taskId);
     // Envelope-shaping cases (phase / file.changed / test.result / message) —
     // shared with the flag-ON single-mode path (PLAN.md 8b).
-    const changed = deriveEnvelopeUpdate(envelope, event);
+    const changed = run.loser ? false : deriveEnvelopeUpdate(envelope, event);
 
     // Run / adapter / DB side effects stay here for the legacy path.
     switch (event.type) {
@@ -1408,12 +1414,12 @@ export class Orchestrator {
       case "usage.updated": {
         this.db.prepare("UPDATE runs SET usage = ? WHERE id = ?").run(JSON.stringify(event.payload ?? {}), run.runId);
         snapshotQuota(this.db, run.assistantId, event);
-        await this.checkSoftThreshold(run, event);
+        if (!run.loser) await this.checkSoftThreshold(run, event);
         break;
       }
       case "limit.approaching": {
         snapshotQuota(this.db, run.assistantId, event);
-        await this.checkSoftThreshold(run, event, true);
+        if (!run.loser) await this.checkSoftThreshold(run, event, true);
         break;
       }
       case "limit.hit": {
@@ -2630,6 +2636,9 @@ export class Orchestrator {
           if (slot && slot.state !== "held") continue; // queued (the grant pass launches it) or refused
           // A race decided while the earlier candidates were starting drops this one (`race_decided`).
           if (slot && new AttemptStore(this.db).get(slot.attemptId)?.state !== "held") continue;
+          // Without enforcement there is no slot to read: a race that already has its winner starts nothing more
+          // (#317 review N2). A compare keeps starting its candidates whatever the others did.
+          if (mode === "race" && isTerminal(this.tasks.get(taskId)?.state ?? "CREATED")) continue;
           const { runId } = await this.startTask(taskId, assistantId, {
             parallel: true,
             worktree: worktrees.get(assistantId),
@@ -2940,6 +2949,7 @@ export class Orchestrator {
       this.db.prepare("UPDATE runs SET outcome = 'winner' WHERE id = ?").run(run.runId);
       for (const other of this.runsOfTask(run.taskId)) {
         other.handingOff = true;
+        other.loser = true;
         this.db.prepare("UPDATE runs SET outcome = 'rejected' WHERE id = ?").run(other.runId);
         // Never awaited: the loser's own consume loop is its drain, and a cancel that completes only once its
         // events are read must not hold the winner (packet 2.7).
