@@ -18,11 +18,11 @@ import { buildServer, type BuiltServer } from "../src/server.js";
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
 
-async function boot(opts: { enforce: boolean; limit?: number; maxInheritedKeys?: number }) {
+async function boot(opts: { enforce: boolean; limit?: number; maxInheritedKeys?: number; resources?: Record<string, number> }) {
   home = mkdtempSync(join(tmpdir(), "qcq-04d-cont-"));
   config = loadConfig({ AGENT_PLANE_HOME: home });
   config.assistants = { [A]: { provider: "fake" }, [B]: { provider: "fake" } };
-  config.scheduler = { ...config.scheduler, enabled: true, resources: {} };
+  config.scheduler = { ...config.scheduler, enabled: true, resources: opts.resources ?? {} };
   config.execution.harnessModes.single = true;
   config.policy.approvalMode = "prompt-on-escalation"; // `[FAKE:APPROVAL]` holds a live provider until answered
   config.accounts = { enforce: opts.enforce, defaultLimit: null, maxInheritedKeys: opts.maxInheritedKeys ?? 3,
@@ -114,6 +114,71 @@ describe("failover as recorded intent (packet 2.9)", () => {
     expect(await built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
     expect(attemptsOf(taskId).every((a) => a.inherited_hops === 0 && a.reason !== "wake")).toBe(true);
     expect(db.prepare("SELECT COUNT(*) AS n FROM wait_conditions WHERE task_id = ?").get(taskId)).toEqual({ n: 0 });
+  });
+});
+
+/** A task attached to the host pool `gpu`, run to completion through a failover (A then B). */
+async function poolFailover(): Promise<[Attempt, Attempt]> {
+  const taskId = built.tasks.create({ goal: "Ship the feature [FAKE:LIMIT]" }).taskId;
+  built.scheduler.attach(taskId, { kind: "resource", resource: "gpu", reason: "needs a slot" });
+  await new Promise((r) => setTimeout(r, 30));
+  await built.scheduler.tick();
+  expect(await built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+  const rows = attemptsOf(taskId);
+  expect(rows).toHaveLength(2);
+  return rows as [Attempt, Attempt];
+}
+
+describe("the inheritance bound with a host pool (#321 review B1)", () => {
+  it("after maxInheritedKeys the successor takes its own age, not the pool age the wait carried", async () => {
+    await boot({ enforce: true, maxInheritedKeys: 0, resources: { gpu: 2 } });
+    const [first, second] = await poolFailover();
+    expect(second.inherited_hops).toBe(0);
+    expect(second.queue_key).not.toBe(first.queue_key);
+  });
+  it("within the bound it still inherits, pool or not", async () => {
+    await boot({ enforce: true, resources: { gpu: 2 } });
+    const [first, second] = await poolFailover();
+    expect(second.inherited_hops).toBe(1);
+    expect(second.queue_key).toBe(first.queue_key);
+  });
+  it("with enforcement off the pool age is carried exactly as before: no hop is counted", async () => {
+    await boot({ enforce: false, resources: { gpu: 2 } });
+    const [first, second] = await poolFailover();
+    expect(second.inherited_hops).toBe(0);
+    expect(second.queue_key).toBe(first.queue_key); // K4b: the continuation keeps the pool's seniority
+  });
+});
+
+describe("what continues through the wait (packet 2.9)", () => {
+  it("only a single-path task: a compare or race task still continues inline", async () => {
+    await boot({ enforce: true });
+    const single = built.tasks.create({ goal: "one" }).taskId;
+    expect(built.scheduler.continuesThroughWait(single)).toBe(true);
+    for (const mode of ["compare", "race"] as const) {
+      const other = built.tasks.create({ goal: mode }).taskId;
+      built.tasks.setMode(other, mode);
+      expect(built.scheduler.continuesThroughWait(other)).toBe(false);
+    }
+  });
+  it("a plain wake of a task with a settled attempt is not a continuation: it takes its own key", async () => {
+    await boot({ enforce: true });
+    const taskId = await start("Ship the feature [FAKE:LIMIT]");
+    expect(await built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+    const before = attemptsOf(taskId);
+    const other = built.tasks.create({ goal: "Plain wake" }).taskId;
+    // The same task shape, minus the continuation intent: a time wait of a task whose slot 0 is settled.
+    db.prepare("UPDATE execution_attempts SET task_id = ? WHERE attempt_id = ?").run(other, before[0]!.attempt_id);
+    built.scheduler.attach(other, { kind: "time", notBefore: new Date().toISOString(), reason: "go" });
+    const attachedBy = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 30));
+    await built.scheduler.tick();
+    await until(() => attemptsOf(other).length === 2, "the wake's attempt");
+    const woken = attemptsOf(other)[1]!;
+    expect(woken.inherited_hops).toBe(0);
+    expect(woken.queue_key).not.toBe(before[0]!.queue_key);
+    // An ordinary wake keeps the age the wait began with, not the moment it woke.
+    expect(woken.queue_key <= attachedBy).toBe(true);
   });
 });
 

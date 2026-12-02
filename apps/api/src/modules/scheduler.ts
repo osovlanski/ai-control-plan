@@ -277,13 +277,6 @@ export class Scheduler {
         ? { dependencyFailure: { failed: failed.failed, policy: c.onDependencyFailure ?? DEFAULT_ON_DEPENDENCY_FAILURE } } : {}) };
   }
 
-  /**
-   * The pool requirement a task still CARRIES, which outlives any one condition:
-   * a condition that was consumed by a dispatch, expired by an unsatisfiable
-   * request or replaced by an operator still records what the task needs in
-   * order to run. Only a task whose latest condition names no pool owes the pool
-   * nothing.
-   */
   /** Account enforcement is on: continuations of a single-path task are recorded as intent and go through W, R and G (packet 2.9). */
   enforcesAccounts(): boolean { return this.accounts.enforce; }
 
@@ -297,6 +290,13 @@ export class Scheduler {
     return this.accounts.enforce && this.d.tasks.get(taskId)?.mode === 'single';
   }
 
+  /**
+   * The pool requirement a task still CARRIES, which outlives any one condition:
+   * a condition that was consumed by a dispatch, expired by an unsatisfiable
+   * request or replaced by an operator still records what the task needs in
+   * order to run. Only a task whose latest condition names no pool owes the pool
+   * nothing.
+   */
   requirement(taskId: string): { resource: string; units: number } | undefined {
     const c = this.condition(taskId);
     return c?.resource ? { resource: c.resource, units: c.units ?? 1 } : undefined;
@@ -933,10 +933,11 @@ export class Scheduler {
       // requirement (the pool) counts as in use from now, so no other wake can take the slot.
       const queuedAt = c.resourceQueuedAt ?? c.createdAt;
       // Inherited keys (packet 2.5.1, enforcement on): a continuation's successor takes its predecessor's global
-      // `queue_key` for at most `maxInheritedKeys` hops along its lineage, then its own age.
+      // `queue_key` for at most `maxInheritedKeys` hops along its lineage, then its own age (never the pool age the
+      // wait carried forward, which is the predecessor's key again). The requirement keeps its own pool age.
       const inherit = this.accounts.enforce && c.continuation ? this.attempts.inheritedKey(taskId, this.accounts.maxInheritedKeys) : undefined;
       this.attempts.createQueued({ taskId, dispatchId: id, path,
-        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: inherit?.queueKey ?? queuedAt, inheritedHops: inherit?.hops ?? 0,
+        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: inherit?.queueKey ?? (this.accounts.enforce && c.continuation ? this.iso() : queuedAt), inheritedHops: inherit?.hops ?? 0,
         requirements: c.resource ? [{ resource: c.resource, units: c.units ?? 1, queuedAt }] : [], reason: 'wake' });
       if (c.resource) claimedResource = c.resource;
       this.d.tasks.transition(taskId, 'ROUTING');

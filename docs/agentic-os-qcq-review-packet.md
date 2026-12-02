@@ -2479,7 +2479,11 @@ Where part 2 and the sections above differ:
 3. **Inherited keys (2.5.1).** With enforcement on, the wake of a continuation gives its successor the
    `queue_key` of the task's latest slot-0 attempt and `inherited_hops + 1`, while that lineage has inherited
    fewer than `maxInheritedKeys` times; after that it takes its own age. A re-park keeps the attempt, so the
-   key is set once. With enforcement off the pool age is carried exactly as before.
+   key is set once. With enforcement off the pool age is carried exactly as before. Past the bound (or with
+   `maxInheritedKeys` 0) the successor's key is its own age, never the pool age the wait carried forward: that
+   age is the predecessor's key again, which would inherit without counting (#321 review B1). The pool
+   requirement itself keeps its pool age, so the pool queue is unchanged. An ordinary wake (no continuation
+   intent) keeps the age its wait began with.
 4. **Not in part 2.** The core state machine is unchanged: the successor starts from the dispatch, never from
    `HANDING_OFF`. A compare or race task handed off is still continued inline (it becomes a single task first);
    the compat writes, an unreserved `startTask`, and the flip are part 3.
