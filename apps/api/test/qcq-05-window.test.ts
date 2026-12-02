@@ -15,7 +15,7 @@ import type { AssistantId, WindowBound } from "@agent-plane/core";
 import { atomicWriteCredential, credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
-import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
+import { configureExitProofs, configureWindowRechecks, stopExitWatches, windowRecheckDepsOf } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import type { TaskEstimate } from "../src/modules/run-estimate.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
@@ -284,6 +284,16 @@ describe("qcq-05 test 9: window durability", () => {
   });
 });
 
+/**
+ * Runs `mutate` inside the dispatch's preparation, after W, R and R's early rechecks passed and before the
+ * provider-entry commit: in the scheduler's `beforeStart` (both paths call it before the commit).
+ */
+function afterPrecheck(mutate: () => void) {
+  const startTask = built!.orchestrator.startTask.bind(built!.orchestrator);
+  vi.spyOn(built!.orchestrator, "startTask").mockImplementationOnce(async (taskId, assistantId, options = {}) =>
+    startTask(taskId, assistantId, { ...options, beforeStart: async () => { await options.beforeStart?.(); mutate(); } }));
+}
+
 describe("qcq-05 test 10: the commit is the authoritative window recheck", () => {
   for (const harness of [true, false]) {
     it(`the window closes between the wake and the commit: refused before provider entry, the task re-plans (${harness ? "Harness" : "legacy"})`, async () => {
@@ -291,9 +301,9 @@ describe("qcq-05 test 10: the commit is the authoritative window recheck", () =>
       const id = task("do the work");
       expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
       const spy = vi.spyOn(built!.registry.adapter(A), "start");
-      // After W, R and the early check, inside preparation: the clock crosses the window's last slice.
-      const recompose = built!.orchestrator.recompose.bind(built!.orchestrator);
-      vi.spyOn(built!.orchestrator, "recompose").mockImplementationOnce(async (...args: Parameters<typeof recompose>) => { at(SUN_2300, -60_000); return recompose(...args); });
+      // After W, R and the early checks (05b: R rechecks after recomposition), inside preparation: the clock
+      // crosses the window's last slice.
+      afterPrecheck(() => at(SUN_2300, -60_000));
       rec = { action: "wait-for-approval" };
       at(SUN_1900, 60_000);
       await wakeAll(id);
@@ -315,8 +325,7 @@ describe("qcq-05 test 10: the commit is the authoritative window recheck", () =>
       const id = task("do the work");
       expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
       const spy = vi.spyOn(built!.registry.adapter(A), "start");
-      const recompose = built!.orchestrator.recompose.bind(built!.orchestrator);
-      vi.spyOn(built!.orchestrator, "recompose").mockImplementationOnce(async (...args: Parameters<typeof recompose>) => { at(SUN_1900, 30 * 60_000); return recompose(...args); });
+      afterPrecheck(() => at(SUN_1900, 30 * 60_000));
       at(SUN_1900, 60_000);
       await wakeAll(id);
       await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the start");
@@ -324,4 +333,232 @@ describe("qcq-05 test 10: the commit is the authoritative window recheck", () =>
       expect(runs(id)).toHaveLength(1);
     });
   }
+});
+
+describe("qcq-05 #329 review B1: the timer starts the assistant the operator confirmed", () => {
+  const ranOn = (taskId: string) => runs(taskId).map((r) => r.assistant_id);
+  for (const harness of [true, false]) {
+    it(`a deferral naming the router's non-default assistant runs on it at the window (${harness ? "Harness" : "legacy"})`, async () => {
+      await boot({ harness });
+      const id = task("do the work"); // the router's default for this task is A
+      const res = await start(id, { assistantId: B, deferToWindow: true });
+      expect(res.statusCode, res.body).toBe(202);
+      expect(res.json()).toMatchObject({ assistantId: B, window: { assistantId: B } });
+      at(SUN_1900, 60_000);
+      await wakeAll(id);
+      await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the deferred start");
+      expect(ranOn(id)).toEqual([B]);
+    });
+  }
+
+  it("the default assistant named explicitly still runs on it", async () => {
+    await boot({ harness: true });
+    const id = task("do the work");
+    expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+    at(SUN_1900, 60_000);
+    await wakeAll(id);
+    await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the deferred start");
+    expect(ranOn(id)).toEqual([A]);
+  });
+});
+
+/**
+ * qcq-05b (packet section 3, test 10): the other commit rechecks of a bounded start. Each mutation lands after
+ * W, R and R's early rechecks (inside preparation, before the provider-entry commit), so only the commit can
+ * refuse it; each refuses with its own reason, zero provider calls, the attempt `dropped` `never_entered`.
+ * The same mutations made before the window (and across a restart) are refused early, at R, with the same reason.
+ */
+describe("qcq-05b test 10: every commit recheck of a bounded start", () => {
+  /**
+   * A pending approval on the task. `live`: a live legacy run whose newest event asks for one (the combined
+   * reader's legacy half; only after the precheck, since a live run is also an owner the wake would not pass).
+   * Otherwise a Harness approval row still `pending` on an ended session of the task.
+   */
+  const insertPendingApproval = (taskId: string, live: boolean) => {
+    const runId = `run_FAKE_pending_${randomBytes(3).toString("hex")}`;
+    const nowIso = new Date().toISOString();
+    db.prepare("INSERT INTO runs (id, task_id, assistant_id, state, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)").run(runId, taskId, A, live ? "ACTIVE" : "CANCELLED", nowIso, live ? null : nowIso);
+    if (live) db.prepare("INSERT INTO events (run_id, seq, ts, type) VALUES (?, 1, ?, 'approval.requested')").run(runId, nowIso);
+    else db.prepare("INSERT INTO approvals (id, session_id, provider_request_id, state, created_at, updated_at) VALUES (?, ?, 'FAKE-request', 'pending', ?, ?)").run(`apr_FAKE_${runId}`, runId, nowIso, nowIso);
+  };
+  /** Rewrites the recorded confirmation on the task's bounded wait (a changed confirmed assistant or digest). */
+  const rewriteBound = (taskId: string, patch: Partial<WindowBound>) => {
+    const row = db.prepare("SELECT generation, window_json FROM wait_conditions WHERE task_id = ? AND window_json IS NOT NULL ORDER BY generation DESC LIMIT 1").get(taskId) as { generation: number; window_json: string };
+    db.prepare("UPDATE wait_conditions SET window_json = ? WHERE task_id = ? AND generation = ?").run(JSON.stringify({ ...JSON.parse(row.window_json), ...patch }), taskId, row.generation);
+  };
+  const spendExhausted = () => {
+    const real = windowRecheckDepsOf(db)!;
+    configureWindowRechecks(db, { ...real, spendExhausted: () => "FAKE task budget exhausted (max_tokens)" });
+  };
+  const holds: Array<[string, (taskId: string) => void]> = [
+    ["pending_approval", (id) => insertPendingApproval(id, true)],
+    ["approval_loosened", () => { config.policy.approvalMode = "auto-approve"; }],
+    ["route_changed", (id) => rewriteBound(id, { assistantId: B })],
+    ["route_changed", (id) => rewriteBound(id, { compositionDigest: `sha256:${"a".repeat(64)}` })],
+    ["assistant_disabled", () => { db.prepare("UPDATE assistants SET operator_state = 'disabled' WHERE id = ?").run(A); }],
+    ["composer_budget_exhausted", () => spendExhausted()],
+    ["workspace_read_only", () => { config.policy.approvalMode = "read-only"; }],
+  ];
+  const attemptsOf = (id: string) => db.prepare("SELECT state, exit_proof, reason FROM execution_attempts WHERE task_id = ?").all(id) as { state: string; exit_proof: string; reason: string }[];
+  const refusals = (id: string) => built!.scheduler.events(id).filter((e) => e.type === "window.refused").map((e) => e.payload as Record<string, unknown>);
+
+  for (const harness of [true, false]) {
+    const path = harness ? "Harness" : "legacy";
+    for (const [reason, mutate] of holds) {
+      it(`${reason} after the precheck: the commit refuses, nothing runs, the task holds for an operator (${path})`, async () => {
+        await boot({ harness });
+        const id = task("do the work");
+        expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+        const spy = vi.spyOn(built!.registry.adapter(A), "start");
+        afterPrecheck(() => mutate(id));
+        at(SUN_1900, 60_000);
+        await wakeAll(id);
+        await until(() => built!.tasks.get(id)?.state === "WAITING_INPUT", "the hold");
+        expect(spy).not.toHaveBeenCalled();
+        expect(built!.tasks.get(id)).toMatchObject({ pause_kind: "intervention_required" });
+        expect(attemptsOf(id)).toEqual([expect.objectContaining({ state: "dropped", exit_proof: "never_entered", reason: `provider entry refused: ${reason}` })]);
+        // The evidence names the reason and the recommendation the deferral acted on.
+        expect(refusals(id)).toEqual([expect.objectContaining({ reason, outcome: "held", at: "commit",
+          window: expect.objectContaining({ start: SUN_1900, end: SUN_2300, estimatorVersion: "FAKE-estimator-1", evidenceRunIds: ["run_FAKE_1", "run_FAKE_2"] }) })]);
+      });
+    }
+
+    it(`quota exhausted after the precheck: the commit refuses and the task re-parks with its bound, nothing runs (${path})`, async () => {
+      await boot({ harness });
+      const id = task("do the work");
+      expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+      const spy = vi.spyOn(built!.registry.adapter(A), "start");
+      afterPrecheck(() => {
+        db.prepare("INSERT INTO cooldowns (assistant_id, reason, until, created_at, kind, source, reset_provenance) VALUES (?, 'FAKE quota exhausted', ?, ?, 'provider-reset', 'provider', 'provider-reported')")
+          .run(A, new Date(Date.now() + 3_600_000).toISOString(), new Date().toISOString());
+      });
+      at(SUN_1900, 60_000);
+      await wakeAll(id);
+      await until(() => (built!.scheduler.condition(id)?.generation ?? 0) > 1 && built!.tasks.get(id)?.state === "WAITING_RESOURCE", "the re-park");
+      expect(spy).not.toHaveBeenCalled();
+      expect(attemptsOf(id)).toEqual([expect.objectContaining({ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: quota_exhausted" })]);
+      expect(built!.scheduler.condition(id)).toMatchObject({ state: "active", window: { start: SUN_1900, assistantId: A } });
+    });
+  }
+
+  const early: Array<[string, (taskId: string) => void]> = [
+    ["pending_approval", (id) => insertPendingApproval(id, false)],
+    ...holds.filter(([r], i) => r !== "pending_approval" && i !== 2), // a rewritten assistant is honored at the route: the commit test covers it
+  ];
+  for (const [reason, mutate] of early) {
+    it(`${reason} made before the window and across a restart: refused early at the route, nothing reserved runs`, async () => {
+      await boot({ harness: true });
+      const id = task("do the work");
+      expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+      await restart();
+      mutate(id);
+      const spy = vi.spyOn(built!.registry.adapter(A), "start");
+      at(SUN_1900, 60_000);
+      await wakeAll(id);
+      await until(() => built!.tasks.get(id)?.state === "WAITING_INPUT", "the hold");
+      expect(spy).not.toHaveBeenCalled();
+      expect(runs(id).filter((r) => r.assistant_id === A && !r.id.startsWith("run_FAKE"))).toEqual([]);
+      expect(refusals(id)).toEqual([expect.objectContaining({ reason, outcome: "held", at: "route" })]);
+    });
+  }
+
+  it("positive control: with nothing changed the bounded start passes every recheck and enters its provider exactly once (both paths)", async () => {
+    for (const harness of [true, false]) {
+      await boot({ harness });
+      const id = task("do the work");
+      expect((await start(id, { assistantId: B, deferToWindow: true })).statusCode).toBe(202);
+      const spy = vi.spyOn(built!.registry.adapter(B), "start");
+      afterPrecheck(() => at(SUN_1900, 30 * 60_000));
+      at(SUN_1900, 60_000);
+      await wakeAll(id);
+      await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the start");
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(refusals(id)).toEqual([]);
+      built!.scheduler.stop(); await built!.orchestrator.shutdown(); await built!.app.close(); built = undefined;
+      stopExitWatches(db); db.close(); rmSync(home, { recursive: true, force: true });
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a stricter approval mode than recorded is not a refusal: the start runs under it", async () => {
+    await boot({ harness: true });
+    config.policy.approvalMode = "auto-approve";
+    const id = task("do the work");
+    expect((await start(id, { assistantId: A, deferToWindow: true })).statusCode).toBe(202);
+    expect(windowOf(id)).toMatchObject({ approvalMode: "auto-approve" });
+    config.policy.approvalMode = "prompt-on-escalation";
+    at(SUN_1900, 60_000);
+    await wakeAll(id);
+    await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the start");
+    expect(refusals(id)).toEqual([]);
+  });
+});
+
+/**
+ * qcq-05b (packet section 3, "a bound, not a replacement"; test 9's last case): `POST /api/tasks/:id/wait/window`
+ * bounds a task's existing wait. The wait keeps its kind and its own readiness; the window adds to it.
+ */
+describe("qcq-05b: bounding an existing wait", () => {
+  const bound = (taskId: string, payload: Record<string, unknown> = {}, headers = auth()) =>
+    built!.app.inject({ method: "POST", url: `/api/tasks/${taskId}/wait/window`, headers, payload });
+
+  it("a dependency wait keeps waiting for its dependency, and once it is met still waits for the window; one start, on the confirmed assistant", async () => {
+    await boot({ harness: true });
+    const dep = task("the dependency [FAKE:APPROVAL]");
+    const id = task("do the work");
+    built!.scheduler.attach(id, { kind: "dependency", dependsOn: [dep] });
+    const res = await bound(id, { assistantId: B });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ bounded: true, kind: "dependency", assistantId: B, window: { start: SUN_1900, end: SUN_2300, assistantId: B } });
+    expect(built!.scheduler.condition(id)).toMatchObject({ kind: "dependency", dependsOn: [dep], window: { start: SUN_1900 } });
+    expect(built!.scheduler.events(id).map((e) => e.type)).toContain("wait.bounded");
+
+    // The dependency finishes on Thursday: the wait is met but the window is days away (the early check is live).
+    rec = { action: "run-now" };
+    expect((await start(dep, { assistantId: A })).statusCode).toBe(200);
+    await until(() => pendingApproval(dep) !== undefined, "the dependency's approval");
+    await built!.orchestrator.respondApproval(dep, pendingApproval(dep)!.id, true);
+    await until(() => built!.tasks.get(dep)?.state === "COMPLETED", "the dependency");
+    at("2026-12-04T08:00:00.000Z");
+    await wakeAll(id);
+    expect(runs(id)).toEqual([]);
+    expect(built!.scheduler.condition(id)).toMatchObject({ state: "active", kind: "dependency" });
+
+    at(SUN_1900, 60_000);
+    await wakeAll(id);
+    await until(() => built!.tasks.get(id)?.state === "COMPLETED", "the bounded start");
+    expect(runs(id).map((r) => r.assistant_id)).toEqual([B]);
+  });
+
+  it("refuses what it must not change: no wait, an operator pause, an existing bound, a stale generation, the flag off, a narrow or estimate-only credential", async () => {
+    await boot({ harness: true });
+    const created = task("no wait yet");
+    expect((await bound(created)).json()).toMatchObject({ reason: "invalid_state" });
+
+    const id = task("do the work");
+    const waitRow = built!.scheduler.attach(id, { kind: "time", notBefore: "2026-12-04T08:00:00.000Z" });
+    expect((await bound(id, {}, credentialWith(["routing.read", "tasks.read"]))).statusCode).toBe(403);
+    const narrow = await bound(id, {}, credentialWith(["tasks.start"]));
+    expect(narrow.statusCode).toBe(403);
+    expect(narrow.json()).toMatchObject({ reason: "narrow_credential" });
+    expect((await bound(id, { generation: waitRow.generation + 5 })).json()).toMatchObject({ reason: "invalid_state" });
+    config.windowing = { actOnRecommendation: false, windowMinSliceMs: 600_000 };
+    expect((await bound(id)).json()).toMatchObject({ reason: "act_on_recommendation_off" });
+    config.windowing = { actOnRecommendation: true, windowMinSliceMs: 600_000 };
+    rec = { action: "wait-for-quota-reset" };
+    expect((await bound(id)).json()).toMatchObject({ reason: "not_deferrable" });
+    rec = { action: "run-in-window", start: SUN_1900, end: SUN_2300 };
+    const first = await bound(id, { generation: waitRow.generation });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ assistantId: A }); // the router's current choice, confirmed
+    expect((await bound(id)).json()).toMatchObject({ reason: "invalid_state" });
+    // Nothing above replaced the wait: same generation, same kind and instant.
+    expect(built!.scheduler.condition(id)).toMatchObject({ generation: waitRow.generation, kind: "time", notBefore: "2026-12-04T08:00:00.000Z", state: "active" });
+
+    // A task paused for an operator decision is never bounded.
+    const paused = task("paused");
+    built!.scheduler.attach(paused, { kind: "time", notBefore: "2026-12-04T08:00:00.000Z" });
+    db.prepare("UPDATE tasks SET state = 'WAITING_INPUT', pause_kind = 'intervention_required' WHERE id = ?").run(paused);
+    expect((await bound(paused)).json()).toMatchObject({ reason: "invalid_state" });
+  });
 });

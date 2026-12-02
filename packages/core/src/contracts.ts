@@ -164,7 +164,15 @@
 // recommendation is 409 `not_deferrable`. The flag off is 409 `act_on_recommendation_off`. A wake after the window
 // closed re-plans (a new bound) or pauses WAITING_INPUT `window_replan`; the provider-entry commit refuses
 // `recommendation_window_closed`. Event `window.replanned`. No migration (window_json exists since 058).
-export const CONTROL_PLANE_API_VERSION = "2.31";
+// 2.32 (additive, qcq-05b): the provider-entry commit of a start bounded by a recommended window rechecks, after the
+// window: quota (`quota_exhausted`, re-park), pending approvals (`pending_approval`), a looser approval mode
+// (`approval_loosened`), the confirmed assistant and composition digest (`route_changed`), a disabled assistant
+// (`assistant_disabled`), the Composer spend cap (`composer_budget_exhausted`) and a workspace turned read-only
+// (`workspace_read_only`); all but quota hold WAITING_INPUT `intervention_required`. R runs the same rechecks early.
+// Event `window.refused` names the reason and the bound. The window-start dispatch routes the confirmed assistant.
+// New `POST /api/tasks/:id/wait/window` (`tasks.start`, not narrow) bounds an existing active wait (event
+// `wait.bounded`). With the composer on, `deferToWindow` and the new route answer 409 `composer_not_deferrable`.
+export const CONTROL_PLANE_API_VERSION = "2.32";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

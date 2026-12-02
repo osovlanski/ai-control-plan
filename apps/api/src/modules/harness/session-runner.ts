@@ -16,6 +16,7 @@
  * that cutover (and the legacy runs.state vocabulary rewrite) is deferred. The
  * verification stage here is the minimal command runner; Phase 5 hardens it.
  */
+import { WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS } from "../attempts.js";
 import { StartSlots } from "./start-slots.js";
 import { join } from "node:path";
 import type {
@@ -234,7 +235,7 @@ export class SessionFencedError extends Error {
  * nothing changed. `refused`: the owner was refused; the attempt is `dropped` `never_entered`.
  */
 /** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit, and the autopilot's term below `MIN_LAUNCH_MS` is already refused as `window_closed`. */
-export const PARKED_ENTRY_REFUSALS = ["account_changed", "boot_barrier", "recommendation_window_closed"] as const;
+export const PARKED_ENTRY_REFUSALS = ["account_changed", "boot_barrier", ...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS] as const;
 export type ParkedEntryRefusal = (typeof PARKED_ENTRY_REFUSALS)[number];
 
 export class ProviderEntryRefused extends Error {

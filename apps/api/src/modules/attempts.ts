@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isTerminal, redactText, redactValue, windowState, type TaskState, type WindowBound } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
+import { pendingApprovalCount } from "./task-outcome.js";
 import { attemptUnit, exitEvidence, type UnitLane, type UnitOwner, type UnitState } from "./exit-evidence.js";
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, type ResolvedAccountsConfig } from "./accounts.js";
 
@@ -250,6 +251,71 @@ export function configureAccounts(db: Db, read: () => ResolvedAccountsConfig): v
   accountConfigs.set(db, read);
 }
 function accountsOf(db: Db): ResolvedAccountsConfig { return accountConfigs.get(db)?.() ?? DEFAULT_ACCOUNTS; }
+
+/**
+ * qcq-05b (packet section 3): the commit rechecks of a start that consumed a recommendation-bounded wait.
+ * Two outcomes: a re-park (the start may still happen in this window: the window itself, quota) and a hold
+ * for an operator (nothing the timer may decide: a pending approval, a looser approval mode, a changed route
+ * or digest, a disabled assistant, exhausted Composer spend, a workspace turned read-only).
+ */
+export const WINDOW_REPARK_REFUSALS = ["recommendation_window_closed", "quota_exhausted"] as const;
+export const WINDOW_HOLD_REFUSALS = ["pending_approval", "approval_loosened", "route_changed", "assistant_disabled", "composer_budget_exhausted", "workspace_read_only", "window_rechecks_unavailable"] as const;
+export type WindowRefusal = (typeof WINDOW_REPARK_REFUSALS)[number] | (typeof WINDOW_HOLD_REFUSALS)[number];
+export const isWindowHold = (reason: string): boolean => (WINDOW_HOLD_REFUSALS as readonly string[]).includes(reason);
+/** The plane's live reads the rechecks need beyond this database (the server registers them). Each is read-only and synchronous. */
+export interface WindowRecheckDeps {
+  /** Why current quota blocks a new start on this assistant, or undefined. */
+  quota(assistantId: string): string | undefined;
+  /** The approval mode a launch of this task would run under now. */
+  approvalMode(taskId: string): string;
+  /** Why this assistant cannot take a new start (disabled in config, by operator, or by conformance), or undefined. */
+  disabled(assistantId: string): string | undefined;
+  /** Why the task's Composer spend cap leaves nothing, or undefined (no composer: undefined). */
+  spendExhausted(taskId: string): string | undefined;
+  /** Whether the workspace is read-only now. */
+  readOnly(): boolean;
+}
+const windowRecheckDeps = new WeakMap<Db, WindowRecheckDeps>();
+export function configureWindowRechecks(db: Db, deps: WindowRecheckDeps): void { windowRecheckDeps.set(db, deps); }
+/** The registered reads (a test wraps one of them). */
+export function windowRecheckDepsOf(db: Db): WindowRecheckDeps | undefined { return windowRecheckDeps.get(db); }
+const APPROVAL_RANK: Readonly<Record<string, number>> = { "auto-approve": 0, "prompt-on-escalation": 1, "read-only": 2 };
+
+/**
+ * qcq-05b: every recheck of section 3 for a start bounded by `bound`, in the packet's order. `route` is what
+ * would start: the assistant, and the composition digest (null: none; undefined: not known yet, skipped).
+ * Read-only. The provider-entry commit runs it authoritatively; R runs it early so doomed work does no work.
+ */
+export function windowRecheck(db: Db, bound: WindowBound, route: { taskId: string; assistantId: string | null; compositionDigest?: string | null }, nowMs: number):
+  { reason: WindowRefusal; detail: string } | undefined {
+  const win = windowState(bound, nowMs);
+  if (win !== "open") return { reason: "recommendation_window_closed", detail: win === "early" ? `the window opens at ${bound.start}` : `less than ${bound.minSliceMs} ms left before ${bound.end}` };
+  const deps = windowRecheckDeps.get(db);
+  if (!deps) return { reason: "window_rechecks_unavailable", detail: "the plane registered no recheck reads" };
+  const quota = deps.quota(bound.assistantId);
+  if (quota) return { reason: "quota_exhausted", detail: quota };
+  const pending = pendingApprovalCount(db, route.taskId);
+  if (pending > 0) return { reason: "pending_approval", detail: `${pending} approval${pending === 1 ? "" : "s"} pending; a timer never answers one` };
+  const mode = deps.approvalMode(route.taskId);
+  if ((APPROVAL_RANK[mode] ?? 0) < (APPROVAL_RANK[bound.approvalMode] ?? 2)) return { reason: "approval_loosened", detail: `approval mode is ${mode}, looser than the recorded ${bound.approvalMode}` };
+  const disabled = deps.disabled(bound.assistantId);
+  if (disabled) return { reason: "assistant_disabled", detail: disabled };
+  if (route.assistantId !== bound.assistantId) return { reason: "route_changed", detail: `the start would run ${route.assistantId ?? "no assistant"}, not the confirmed ${bound.assistantId}` };
+  if (route.compositionDigest !== undefined && route.compositionDigest !== bound.compositionDigest) {
+    return { reason: "route_changed", detail: `the composition is ${route.compositionDigest ?? "none"}, not the confirmed ${bound.compositionDigest ?? "none"}` };
+  }
+  const spend = deps.spendExhausted(route.taskId);
+  if (spend) return { reason: "composer_budget_exhausted", detail: spend };
+  if (deps.readOnly() && !bound.readOnly) return { reason: "workspace_read_only", detail: "the workspace became read-only after the deferral was confirmed" };
+  return undefined;
+}
+/** The composition a routing decision's start runs under: the digest of its persisted revision, or null for none. */
+export function compositionDigestOf(db: Db, taskId: string, routingDecisionId: number | null): string | null {
+  if (routingDecisionId === null) return null;
+  const row = db.prepare(`SELECT composition_digest FROM composition_attempts WHERE task_id = ? AND routing_decision_id = ? AND outcome = 'persisted'
+    ORDER BY rowid DESC LIMIT 1`).get(taskId, routingDecisionId) as { composition_digest: string | null } | undefined;
+  return row?.composition_digest ?? null;
+}
 
 const launchBarriers = new WeakMap<Db, () => boolean>();
 /**
@@ -1280,8 +1346,11 @@ export class AttemptStore {
     if (a.dispatch_id) {
       const w = this.db.prepare(`SELECT wc.window_json, wc.consumed_by FROM dispatches d JOIN wait_conditions wc
         ON wc.task_id = d.task_id AND wc.generation = d.condition_generation WHERE d.dispatch_id = ?`).get(a.dispatch_id) as { window_json: string | null; consumed_by: string | null } | undefined;
-      if (w?.window_json && w.consumed_by !== "operator" && windowState(JSON.parse(w.window_json) as WindowBound, this.now().getTime()) !== "open") {
-        return refuse("recommendation_window_closed");
+      if (w?.window_json && w.consumed_by !== "operator") {
+        // qcq-05b: the rest of section 3, after the window, against what would start now.
+        const why = windowRecheck(this.db, JSON.parse(w.window_json) as WindowBound,
+          { taskId: a.task_id, assistantId: a.assistant_id, compositionDigest: compositionDigestOf(this.db, a.task_id, a.routing_decision_id) }, this.now().getTime());
+        if (why) return refuse(why.reason);
       }
     }
     // Step 3: the autopilot's final launch check, read-only here. Its refusal is typed (`autopilot:<reason>`);

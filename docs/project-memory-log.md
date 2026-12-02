@@ -1248,3 +1248,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 ## 2026-12-02 qcq-05a window bound (API 2.31) — SHIPPED (in its slice PR)
 
 `POST /api/tasks/:id/start` with `deferToWindow: true` acts on a `run-in-window` recommendation when `scheduling.actOnRecommendation` is on (default off): the task waits on a time wait at the window start carrying `wait.window` (`WindowBound`, stored in `wait_conditions.window_json`, no migration). Readiness at W, R and G and the provider-entry commit (`recommendation_window_closed`) refuse outside `[start, end - windowMinSliceMs)`; a closed window re-plans or pauses `WAITING_INPUT` `window_replan`. The bound rides every re-park until the deferred start enters a provider; an operator run-now drops it. The other section-3 commit rechecks are 05b. Packet 8.14.
+
+
+## 2026-12-02 qcq-05b commit rechecks (API 2.32) — SHIPPED (in its slice PR)
+
+Fixes #329 review B1: the window-start dispatch routes the bound's `assistantId` (the timer no longer runs the router's default). A start that consumed a bounded wait is rechecked at R (early) and in the provider-entry commit (authoritative), in order: window, quota (`quota_exhausted`, re-park), pending approvals (combined reader), a looser approval mode (`approval_loosened`), a disabled assistant, the confirmed assistant and composition digest (`route_changed`), Composer spend (`composer_budget_exhausted`), a workspace turned read-only; every non-quota refusal holds `WAITING_INPUT` `intervention_required` with event `window.refused`. With the composer on, deferral is refused (`composer_not_deferrable`): the digest covers the registry snapshot time and the operator override, so a recomposition at the window never equals the one confirmed at `/start`. New `POST /api/tasks/:id/wait/window` bounds an existing wait. Packet 8.15.
+

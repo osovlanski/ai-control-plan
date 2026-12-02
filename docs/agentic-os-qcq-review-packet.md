@@ -2573,3 +2573,56 @@ read-only, quota) and the rest of test 10. Where 05a differs from section 3:
    reason on the Harness (the task re-parks with the bound), and on the legacy path the scheduler
    re-routes the never-entered dispatch (`rerouteNeverEntered`, one wake), as for `account_changed`.
 8. **No migration.** `wait_conditions.window_json` exists since 058. API 2.31, additive.
+
+### 8.15 qcq-05b as built (the commit rechecks)
+
+05b adds the rest of section 3's rechecks, fixes the #329 review's blocker, and adds a route that bounds an
+existing wait. Tests: `apps/api/test/qcq-05-window.test.ts` (B1, test 10, the new route) and
+`apps/api/test/qcq-05b-composer.test.ts`. Where 05b differs from section 3:
+
+1. **The confirmed assistant (#329 review B1).** The window-start dispatch routes with the bound's
+   `assistantId` as its override (`Scheduler.start`, unless a continuation intent names a target). The router
+   still applies its hard filters, so a confirmation that became ineligible is refused, never swapped.
+2. **One recheck function, two places.** `windowRecheck` (`attempts.ts`) runs in the provider-entry commit
+   (step 4, authoritative) and at R: once right after the route transaction (so a disabled or quota-blocked
+   confirmation is named before the router's `no_candidate`), and again after recomposition with the digest.
+   The order: window, quota, pending approvals (`pendingApprovalCount`, the combined reader), approval mode,
+   disabled assistant, assistant and digest (`route_changed`), Composer spend, read-only. The plane's live
+   reads (quota projection, approval baseline, `disabledForNewStart`, Composer task budget, workspace mode)
+   are registered by the server (`configureWindowRechecks`); with none registered a bounded start refuses
+   `window_rechecks_unavailable`. The Harness precheck (`beforeProviderStart`) does not repeat them: the
+   commit follows it in the same session, and R already ran them.
+3. **Outcomes.** `recommendation_window_closed` and `quota_exhausted` re-park with the bound carried (the next
+   wake re-plans, or the quota wait spends a wake). Every other refusal holds `WAITING_INPUT`
+   `intervention_required`: a timer never answers an approval, accepts a looser mode, a changed route or a
+   new composition. The commit's refusals are `PARKED_ENTRY_REFUSALS` on the Harness
+   (`Scheduler.parkEntryRefused`) and handled by the legacy catch (`holdNeverEntered` /
+   `rerouteNeverEntered`). Event `window.refused` names the reason, the detail, where it was refused and the
+   bound (window, estimator version, evidence run ids, policy hash, confirmed assistant and digest, approval
+   and read-only modes).
+4. **Approval mode.** A looser mode than recorded refuses (`approval_loosened`); a stricter one runs under it.
+   A workspace that turned read-only after the deferral refuses (`workspace_read_only`); a deferral confirmed
+   under read-only runs read-only.
+5. **Composer.** A composition digest covers the registry snapshot's `observed_at` and the operator override
+   (stage 2 records "operator override; pipeline chose X"). A recomposition at the window, after a daily
+   registry sync, can therefore never equal the digest confirmed at `/start`, and every composed deferral
+   would be held `route_changed`. With the composer on, `deferToWindow` (and the new route) answer 409
+   `composer_not_deferrable` and write nothing. A bound written while the composer was off (digest null)
+   that reaches its window with the composer on is `route_changed`. Making composed deferrals work needs a
+   frozen revision replayed at the window; not in this slice.
+6. **Bounding an existing wait.** `POST /api/tasks/:id/wait/window` (`tasks.start`; a narrow credential is
+   403) with `{ assistantId?, generation? }` writes the bound on the active condition of a WAITING_RESOURCE
+   task: the wait keeps its kind, readiness, attempt and age. Refused: no active wait, a task paused for an
+   operator decision, an already bounded wait, a stale generation, the flag off, a disabled scheduler,
+   any recommendation but `run-in-window` (`not_deferrable`). Without `assistantId` the router's current
+   choice is confirmed. Event `wait.bounded`. The early checks in readiness and the wake (#329 N1 W1/W3) are
+   live from here (the dependency test waits past its met dependency until the window).
+7. **Test 10 coverage.** Each hold reason and quota, on both paths, mutated inside preparation after R
+   (`beforeStart`, before the commit): zero provider calls, the attempt `dropped` `never_entered` with the
+   reason, the hold or re-park, the evidence. Each hold reason made before the window across a restart is
+   refused at R. A positive control on both paths, and a stricter mode that runs. Not covered as written:
+   r3's held provider-start slot and the materialized replay (the mutation point is after R and before the
+   commit, which is the same commit both reach; the replay skips recomposition, so its digest is read by the
+   commit from the persisted attempt of the routing decision). Acceptance is untouched by this slice.
+8. **No migration.** API 2.32, additive. `scheduling.accounts.enforce` and `scheduling.actOnRecommendation` keep
+   their defaults (off).
