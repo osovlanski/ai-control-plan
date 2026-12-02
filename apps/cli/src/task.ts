@@ -19,9 +19,10 @@ import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
+import type { CompositionPreview, RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
+import { STAGE_LABELS, specRows } from "../../web/src/composition.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
@@ -94,6 +95,8 @@ Write:
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
+  compose <id>                 preview the plan, policy and confirmation digest without starting
+                               a run (POST /api/tasks/:id/compose; commands.write).
   start <id> [--assistant <id>] [--digest <sha256:…>]
                                start an existing CREATED task (POST /api/tasks/:id/start; tasks.start).
                                The plane routes at start. --assistant requests an override and
@@ -125,6 +128,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
   new: ["POST /api/tasks"],
+  compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   events: ["GET /api/tasks/:id/events"],
@@ -422,6 +426,20 @@ function waitReadoutText(readout: TaskWaitReadout): string {
   return stripVTControlCharacters(lines.join("\n"));
 }
 
+function compositionPreviewText(preview: CompositionPreview): string {
+  const { outcome, compositionDigest, decision, specDraft } = preview;
+  const status = outcome.status === "composed" ? outcome.status : `${outcome.status} · ${outcome.reason}`;
+  const lines = [`Composition: ${status}`, `Digest: ${compositionDigest ?? "unavailable"}`];
+  if (outcome.status === "failed" && outcome.detail) lines.push(`Detail: ${outcome.detail}`);
+  if (specDraft) {
+    lines.push("", ...specRows(specDraft).map(({ label, value, method }) =>
+      `${label}: ${value}${method ? ` (${method})` : ""}`));
+  }
+  lines.push("", ...decision.stages.map(({ stage, chosen, why }) =>
+    `${STAGE_LABELS[stage]}: ${chosen.length ? `${chosen.join(", ")} · ` : ""}${why}`));
+  return stripVTControlCharacters(lines.join("\n"));
+}
+
 function contextText(context: TaskContextResponse): string {
   const { observation, autoCompaction, continuation } = context;
   const lines = [context.status === "known" ? "Context: known" : "Context: unavailable"];
@@ -456,7 +474,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -613,6 +631,25 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         catch (e) { throw missing(e); }
         if (!Array.isArray(history)) throw new PlaneError("The plane did not return a routing history");
         print(values.json ? json(history) : stripVTControlCharacters(routingHistoryText(history)));
+        return 0;
+      }
+      case "compose": {
+        let preview: CompositionPreview;
+        try {
+          preview = await deps.connect("commands.write", opts).request<CompositionPreview>("POST", `/api/tasks/${id}/compose`, { body: {} });
+        } catch (e) {
+          if (e instanceof PlaneError && e.reason === "composer_disabled") throw e;
+          throw missing(e);
+        }
+        if (!Array.isArray(preview?.decision?.stages) ||
+            !["composed", "failed", "skipped"].includes(preview?.outcome?.status)) {
+          throw new PlaneError("The plane did not return a composition preview");
+        }
+        if (preview.outcome.status === "composed" &&
+            (!preview.specDraft || !preview.compositionDigest || !/^sha256:[a-f0-9]{64}$/.test(preview.compositionDigest))) {
+          throw new PlaneError("The plane did not return a complete composed preview");
+        }
+        print(values.json ? json(preview) : compositionPreviewText(preview));
         return 0;
       }
       case "route": {
