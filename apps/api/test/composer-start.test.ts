@@ -5,12 +5,14 @@
  * the ExecutionRequest's approval mode and caps from the revision. With no revision possible it
  * starts route-only with an attempt row saying why (Q3), or 422 with `composer.requireRevision`.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSpec, CompositionDecision, ExecutionPolicy, ModelRecommendation } from "@agent-plane/core";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
@@ -296,6 +298,35 @@ describe("POST /api/tasks/:id/start with composer.enabled false", () => {
 });
 
 describe("POST /api/tasks/:id/start with the composer on", () => {
+  it("previews and starts a reviewed composition with the real aos binary", async () => {
+    const { app, orchestrator } = await boot();
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const origin = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const bin = fileURLToPath(new URL("../../cli/bin/aos.mjs", import.meta.url));
+    const run = promisify(execFile);
+    const aos = (...args: string[]) => run(process.execPath, [bin, "task", ...args], {
+      env: { ...process.env, AGENT_PLANE_HOME: plane, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: origin, AOS_CREDENTIAL_FILE: undefined },
+    });
+    const id = task("Document the parser entry points");
+    const preview = JSON.parse((await aos("compose", id, "--json")).stdout) as PreviewResponse;
+    expect(preview.outcome).toEqual({ status: "composed" });
+    const digest = preview.compositionDigest!;
+    expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const text = (await aos("compose", id)).stdout;
+    expect(text).toContain(`Digest: ${digest}`);
+    expect(text).toContain("Harness:");
+    expect(text).toContain("Permission:");
+    expect(count("runs")).toBe(0);
+
+    const receipt = JSON.parse((await aos("start", id, "--digest", digest, "--json")).stdout);
+    expect(receipt).toMatchObject({
+      taskId: id, assistantId: "fake-claude",
+      composition: { outcome: "persisted", compositionDigest: digest },
+    });
+    expect(await orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(count("runs")).toBe(1);
+  }, 30_000);
+
   it("confirms the previewed digest: persists the revision with the worktree identity, an attempt, and binds the run", async () => {
     await boot();
     const id = task("Add a typed helper to the parser module");
