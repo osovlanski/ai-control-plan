@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { ensureCredential } from "./auth/credential-file.js";
 import { resolveAccounts, type ResolvedAccountsConfig } from "./modules/accounts.js";
+import { DEFAULT_MAX_SUBTASKS } from "./modules/subtasks.js";
 import { resolveRemoteAuth, type RemoteAuthConfig } from "./auth/remote/config.js";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -280,6 +281,8 @@ export interface WorkspaceConfig {
   autopilot?: Partial<ResolvedAutopilotConfig>;
   /** 2.14 (mcp-api-grants): what the MCP connector may reach. Absent = no aliases, no Web link. */
   mcp?: { webOrigin?: string; repos?: Record<string, string>; runAs?: "agent" };
+  /** qcq-06 S1: bounds on subtask decomposition. Every key has a default. */
+  subtasks?: { maxChildren?: number };
   /**
    * qcq-01: the operator's hours for ADVISORY run estimates and scheduling recommendations
    * (`GET /api/tasks/:id/estimate`). It changes no dispatch, schedule or limit. Every key has the
@@ -360,6 +363,25 @@ export interface AutopilotRepoConfig { github: string; path: string; base: strin
  * unset (the default, pending the owner's answer) keeps today's behaviour.
  */
 export interface ResolvedMcpConfig { webOrigin?: string; repos: Record<string, string>; runAs?: "agent" }
+/** qcq-06 S1 (plan Q10): at most `maxChildren` subtasks under one parent. */
+export interface ResolvedSubtasksConfig { maxChildren: number }
+const MAX_SUBTASKS_CEILING = 100;
+
+function resolveSubtasks(file: unknown, configPath: string): ResolvedSubtasksConfig {
+  const out: ResolvedSubtasksConfig = { maxChildren: DEFAULT_MAX_SUBTASKS };
+  if (file === undefined) return out;
+  if (!isRecord(file)) throw new Error(`${configPath}: subtasks must be a mapping`);
+  const unknown = Object.keys(file).filter((k) => k !== "maxChildren");
+  if (unknown.length > 0) throw new Error(`${configPath}: subtasks has unknown key(s): ${unknown.join(", ")}`);
+  if (file.maxChildren !== undefined) {
+    if (!isPositiveInteger(file.maxChildren) || file.maxChildren > MAX_SUBTASKS_CEILING) {
+      throw new Error(`${configPath}: subtasks.maxChildren must be an integer from 1 to ${MAX_SUBTASKS_CEILING}`);
+    }
+    out.maxChildren = file.maxChildren;
+  }
+  return out;
+}
+
 export const MCP_REPO_ALIAS = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 function resolveMcp(file: unknown, repoAllowlist: readonly string[], hasAgentUser: boolean, configPath: string): ResolvedMcpConfig {
@@ -602,7 +624,9 @@ export interface ResolvedComposerConfig {
   };
 }
 
-export interface ResolvedConfig extends Omit<WorkspaceConfig, "execution" | "models" | "decisions" | "sessionInput" | "registry" | "composer" | "autopilot" | "mcp" | "scheduling"> {
+export interface ResolvedConfig extends Omit<WorkspaceConfig, "execution" | "models" | "decisions" | "sessionInput" | "registry" | "composer" | "autopilot" | "mcp" | "scheduling" | "subtasks"> {
+  /** qcq-06 S1: resolved subtask bounds. `loadConfig` always sets it; absent means the defaults. */
+  subtasks?: ResolvedSubtasksConfig;
   /** qcq-01: resolved advisory scheduling policy. `loadConfig` always sets it; absent means the workspace default. */
   scheduling?: SchedulingPolicy;
   /** qcq-04a: resolved `scheduling.accounts` (enforcement off only in this build). Absent means `DEFAULT_ACCOUNTS`. */
@@ -798,6 +822,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
 
   validate(config, configPath);
   const mcp = resolveMcp(file.mcp, config.repoAllowlist, execution.agentUser !== undefined, configPath);
+  const subtasks = resolveSubtasks(file.subtasks, configPath);
   validateModels(models, configPath);
   validateDecisions(decisions, configPath, workspace);
 
@@ -809,7 +834,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
   }
   ensureCredential(dir);
 
-  return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, scheduling, accounts, dir, dbPath: join(dir, "agent-plane.db"), warnings };
+  return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, dir, dbPath: join(dir, "agent-plane.db"), warnings };
 }
 
 /** The workspace default advisory scheduling policy (qcq-01). */

@@ -13,6 +13,8 @@ export interface CreateTaskInput {
   requirements?: TaskIntent["requirements"];
   /** P0-A2: `"agent"` = this task's provider and repository code run as the agent Unix user only. */
   runAs?: "agent";
+  /** qcq-06 S1: the parent this task is a subtask of. Written once, here; the checks live in SubtaskService and migration 063. */
+  parentTaskId?: string;
 }
 
 export interface TaskRow {
@@ -35,6 +37,8 @@ export interface TaskRow {
   classifier_version: number | null;
   /** P0-A2: 'agent' or NULL (the plane user). Set at creation, never changed. */
   run_as: "agent" | null;
+  /** qcq-06 S1: set at creation by a subtask create, never changed (migration 063). */
+  parent_task_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -68,8 +72,8 @@ export class TaskStore {
     const intent = { goal: input.goal, constraints: input.constraints ?? [], repository: envelope.repository, profile: input.profile ?? "auto", overrides: input.overrides, requirements: input.requirements } satisfies TaskIntent;
     this.db
       .prepare(
-        `INSERT INTO tasks (id, goal, state, profile, repo_path, branch, envelope, intent_json, task_kind, classifier_version, run_as, created_at, updated_at)
-         VALUES (?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, goal, state, profile, repo_path, branch, envelope, intent_json, task_kind, classifier_version, run_as, parent_task_id, created_at, updated_at)
+         VALUES (?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         taskId,
@@ -83,6 +87,7 @@ export class TaskStore {
         classifyTaskV1(input.goal),
         CLASSIFIER_VERSION,
         input.runAs ?? null,
+        input.parentTaskId ?? null,
         now,
         now,
       );
