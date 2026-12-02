@@ -598,6 +598,7 @@ export class Orchestrator {
     // rollback guarantee must not have.
     if (this.harnessBridge && this.harnessRecovery) {
       for (const row of this.tasks.runningTasks()) {
+        if (this.isRecoverableGroup(row)) continue; // a group's candidates are recovered one by one (packet 2.8.2)
         if (!this.hasLiveLegacyRun(row.id) || !this.hasLiveHarnessSession(row.id)) continue;
         const sid = this.harnessBridge.latestSessionId(row.id);
         try {
@@ -619,6 +620,7 @@ export class Orchestrator {
     // runningTasks() returns (RUNNING / ROUTING / HANDING_OFF):
     if (this.harnessBridge) {
       for (const row of this.tasks.runningTasks()) {
+        if (this.isRecoverableGroup(row)) continue; // settled once, from every candidate, by `recoverGroupsAtBoot`
         if (!this.harnessOwns(row.id)) continue;
         if (this.db.prepare("SELECT 1 FROM dispatches WHERE task_id = ? AND phase IN ('reserved','start_attempted') AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.dispatch_id = dispatches.dispatch_id)").get(row.id)) continue;
         await this.settleRecoveredHarnessTask(row);
@@ -630,6 +632,12 @@ export class Orchestrator {
     // by step 2 and is never stomped here).
     let reconciled = 0;
     for (const row of this.tasks.runningTasks()) {
+      if (this.isRecoverableGroup(row)) {
+        // The dead process's legacy candidates are over. The task is not: its group settles below.
+        this.db.prepare("UPDATE runs SET state = 'ENDED_ERROR', ended_at = ? WHERE task_id = ? AND ended_at IS NULL AND execution_request_id IS NULL")
+          .run(new Date().toISOString(), row.id);
+        continue;
+      }
       if (this.harnessOwns(row.id)) continue;
       if (this.db.prepare(`SELECT 1 FROM dispatches d WHERE d.task_id = ? AND d.phase IN ('reserved','start_attempted')
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.dispatch_id = d.dispatch_id)`).get(row.id)) continue;
@@ -656,6 +664,48 @@ export class Orchestrator {
     // P0-2: runtime rows and `running` attempts left by a crash, now that every session is settled.
     this.autopilot?.reconcileOnBoot();
     return reconciled;
+  }
+
+  /**
+   * A compare or race group opened under account enforcement (a candidate carries its launch plan). Boot
+   * does not settle it as a single task: the latest candidate's result is not the group's (packet 2.8.2).
+   */
+  private isRecoverableGroup(row: TaskRow): boolean {
+    return (row.mode === "compare" || row.mode === "race") && new AttemptStore(this.db).hasPlannedCandidates(row.id);
+  }
+
+  /**
+   * Group recovery (packet 2.8.2 step 3, qcq-04c part 3). Runs once at boot, after the sessions are
+   * recovered and the attempts reconciled (a granted candidate that never entered is `queued` again, an
+   * entered one has its proof) and before the launch barrier opens. For each running group:
+   *  - a candidate session still not final (a resume offer) parks the group for the operator;
+   *  - a race whose winner's result was persisted before the crash is decided now;
+   *  - otherwise the group settles on what is left. A queued candidate keeps it `RUNNING`: the pass that
+   *    follows the barrier grants it, and its own settlement does the rest.
+   */
+  async recoverGroupsAtBoot(): Promise<void> {
+    for (const row of this.tasks.runningTasks()) {
+      if (!this.isRecoverableGroup(row) || row.state !== "RUNNING") continue;
+      const mode = row.mode as "compare" | "race";
+      try {
+        const attempts = new AttemptStore(this.db);
+        if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(row.id)) continue;
+        const winner = mode === "race" ? attempts.raceWinner(row.id) : undefined;
+        if (winner) {
+          announceReleased(this.db, this.db.transaction(() => attempts.dropUnenteredCandidates(row.id, "race_decided"))());
+          await this.finishComparison(row.id, winner.sessionId, "race", `${winner.assistantId ?? "a candidate"} finished first (recovered at boot)`);
+          continue;
+        }
+        if (this.liveHarnessSessions(row.id).length > 0) {
+          this.publishState(row.id, this.tasks.transition(row.id, "WAITING_INPUT", "intervention_required"));
+          this.notice(row.id, "warn", `${mode} group recovered at boot with a candidate session that is not final — manual restart required`);
+          continue;
+        }
+        await this.settleGroupIfDone(row.id, mode);
+      } catch (err) {
+        this.notice(row.id, "warn", `${mode} group recovery failed: ${message(err)}`);
+      }
+    }
   }
 
   /** K19k: a terminal task never runs again, so its scratch directory goes. */

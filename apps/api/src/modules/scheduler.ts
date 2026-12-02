@@ -1755,6 +1755,9 @@ export class Scheduler {
     // Attempts requeued above carry the account they were granted under: resolve them again now.
     this.reconcileAccounts();
     this.releaseIdleClaims('boot');
+    // Group recovery (packet 2.8.2): each compare or race group settles once, from every candidate, now that
+    // the sweep has given each attempt its proof and returned the ones that never entered to `queued`.
+    try { await this.d.orchestrator.recoverGroupsAtBoot(); } catch (error) { this.d.onError?.(error); }
     // Every recovery has run: the barrier opens (packet 2.8.1). From here a release may wake the next
     // waiter, and the reserved dispatches, the grant pass and the tick pick up what the hold deferred.
     this.bootHeld = false;

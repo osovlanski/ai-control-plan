@@ -2342,3 +2342,41 @@ never active; a candidate nobody asked to stop runs as before; a Harness live lo
 unit empties; a Harness loser that was still starting, stopped only through its attempt; a decided race's
 dropped slot is never started). Each fails when its guard is removed (the stop, the legacy read, the await of
 the winner's cancel, the await of the loser's cancel, the runner read, the skip).
+
+### 8.10 qcq-04c part 3 as built (group recovery at boot)
+
+Part 3 is group recovery at boot (2.8.2 step 3). 04d (first-enable reconciliation by unit, deleting the
+compat writes, flipping `ACCOUNT_ENFORCEMENT_READY`) follows. Enforcement is still refused at config load and
+tested through the 2.12 seam. Where part 3 and the sections above differ:
+
+1. **Which groups.** A group is recovered as a group only when it was opened under enforcement, that is, a
+   candidate carries its `launch_plan_json` (`AttemptStore.hasPlannedCandidates`). A group of compat
+   candidates (enforcement off, or from before 04c) has none and keeps the boot it always had: its task is
+   failed. Packet 2.12: enforcement off changes nothing.
+2. **Execution recovery skips the group.** `Orchestrator.reconcileOnBoot` no longer settles such a task by
+   its latest session (the Harness step) or fails it (the legacy step). The legacy step still ends the dead
+   process's legacy runs. Mixed-ownership quarantine skips it too: a group's candidates are separate owners.
+3. **A granted candidate that never entered returns to `queued`.** In the boot sweep (`settleIdle`, boot
+   mode), a `held` candidate with no session, in a live group, goes back to `queued` with its queue key and
+   claims released (`requeueNotEntered`), instead of being dropped as one with no owner. A queued candidate
+   was already kept while its group is alive. After the barrier opens, the grant pass grants it and
+   `launchGrantedCandidate` launches it from its plan. A candidate a session carries is the session's to end.
+4. **Group settlement runs once, after the sweep** (`Orchestrator.recoverGroupsAtBoot`, called by
+   `Scheduler.reconcileOnBoot` after `releaseIdleClaims('boot')` and before the barrier opens), so every
+   attempt has its proof and every unentered candidate is queued again when it counts. For each running
+   group: a candidate session that is still not final (a resume offer) parks the task `WAITING_INPUT`
+   `intervention_required` (no automatic settle under a live session); a race with a persisted winner
+   (`AttemptStore.raceWinner`, the lowest successful slot) is decided now, dropping what has not entered, and
+   `finishComparison` merges it; otherwise `settleGroupIfDone` decides as at runtime. A queued candidate keeps
+   the group `RUNNING`.
+5. **Not changed.** The reconcile of a queued candidate's account at boot (`reconcileQueuedAccounts` skips
+   candidates): a changed account is refused by the commit (`account_changed`) when it is granted, as in part 1.
+   A direct start with no session is still failed by the orchestrator's legacy boot (8.6 note 4).
+
+Tests: `qcq-04c-recovery.test.ts` (a compare with one candidate done and one queued is granted after the
+barrier and settles for the comparison; a race whose winner was persisted before the crash is decided; a
+compare where all ran and a race where all failed settle once; a granted candidate that never entered is
+queued again and granted again; a non-final candidate session parks the group; a compat group is failed as
+before). Each fails when its guard is removed (the legacy step's group branch, the Harness step's skip, the
+call, the race decision, the park, the requeue, the plan gate).
+
