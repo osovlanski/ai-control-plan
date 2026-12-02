@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { buildContextObservation } from "@agent-plane/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, evidenceText, verdictText, type TaskVerdict } from "../src/task.js";
@@ -40,6 +41,60 @@ function awaitEvent(id: string, type: string): Promise<void> {
     const off = plane!.built.bus.subscribe(id, (p) => { if (p.event?.type === type) { off(); resolve(); } });
   });
 }
+
+it("reports recorded and unavailable context with the real aos binary", async () => {
+  const running = plane = await bootPlane();
+  const { taskId } = running.built.tasks.create({ goal: "Inspect context" });
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const context = (id: string, ...args: string[]) => run(process.execPath, [bin, "task", "context", id, ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const served = async () => {
+    const response = await running.built.app.inject({
+      method: "GET", url: `/api/tasks/${taskId}/context`, headers: auth(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json();
+  };
+
+  const unavailable = await served();
+  expect(unavailable).toMatchObject({ status: "unavailable", reason: "no execution session for this task" });
+  expect(JSON.parse((await context(taskId, "--json")).stdout)).toEqual(unavailable);
+  expect((await context(taskId)).stdout).toContain("Context: unavailable");
+
+  const now = new Date().toISOString();
+  const sessionId = "es_context_fixture";
+  running.db.prepare(`
+    INSERT INTO runs (id, task_id, assistant_id, state, session_state, execution_request_id, started_at)
+    VALUES (?, ?, 'fake-a', 'ACTIVE', 'RUNNING', 'erq_context_fixture', ?)
+  `).run(sessionId, taskId, now);
+  const observation = buildContextObservation(
+    { occupancyTokens: 20_000, occupancySource: "provider-reported", effectiveWindowTokens: 100_000 },
+    { sessionId, sequence: 1, now },
+  );
+  running.db.prepare(`
+    INSERT INTO events (run_id, seq, ts, type, summary, payload)
+    VALUES (?, 1, ?, 'context.observed', 'Context fixture', ?)
+  `).run(sessionId, now, JSON.stringify(observation));
+
+  const known = await served();
+  expect(known).toMatchObject({ status: "known", observation: { freshness: "live", pressure: 0.2 } });
+  expect(JSON.parse((await context(taskId, "--json")).stdout)).toEqual(known);
+  const text = (await context(taskId)).stdout;
+  expect(text).toContain("Occupancy: 20000 tokens (provider-reported)");
+  expect(text).toContain("Effective window: 100000 tokens (provider-reported)");
+  expect(text).toContain("Pressure: 20.0%");
+
+  running.db.prepare("UPDATE events SET ts = ? WHERE run_id = ?")
+    .run(new Date(0).toISOString(), sessionId);
+  const stale = (await context(taskId)).stdout;
+  expect(stale).toContain("Observation: stale");
+  expect(stale).not.toContain("Pressure:");
+  await expect(context("missing", "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+  });
+}, 30_000);
 
 it("reads progress and optional handoff Markdown with the real aos binary", async () => {
   const running = plane = await bootPlane();

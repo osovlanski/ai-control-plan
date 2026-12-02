@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
+import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
@@ -23,7 +24,7 @@ import { verificationCheckView, verificationFromEvent, verificationVerdict } fro
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
-export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start";
+export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start" | "context.read";
 
 export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
@@ -44,6 +45,8 @@ Read:
                                GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
                                tasks.read, sessions.read). --json adds "stage" and "provenance"
                                to the served detail, including sourceIdea when available.
+  context <id>                 observed context, freshness and continuation evidence
+                               (GET /api/tasks/:id/context; context.read)
   notes <id>                   progress and handoff Markdown (GET /api/tasks/:id/files/progress.md,
                                GET /api/tasks/:id/files/handoff.md; tasks.read). --json uses
                                "progress" and "handoff"; handoff is null before a checkpoint.
@@ -108,6 +111,7 @@ was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.
  */
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
+  context: ["GET /api/tasks/:id/context"],
   notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
@@ -373,6 +377,29 @@ function routingHistoryText(history: RoutingDecision[]): string {
     `${at} · ${routingExplanationText(chosen, explanation)}`).join("\n\n");
 }
 
+function contextText(context: TaskContextResponse): string {
+  const { observation, autoCompaction, continuation } = context;
+  const lines = [context.status === "known" ? "Context: known" : "Context: unavailable"];
+  if (context.reason) lines.push(`Reason: ${context.reason}`);
+  if (context.sessionId) lines.push(`Session: ${context.sessionId}`);
+  if (observation) {
+    lines.push(`Observation: ${observation.freshness} · ${observation.observedAt}`);
+    lines.push(observation.occupancyTokens === undefined ? "Occupancy: unavailable"
+      : `Occupancy: ${observation.occupancyTokens} tokens (${observation.occupancySource})`);
+    lines.push(observation.effectiveWindowTokens === undefined ? "Effective window: unavailable"
+      : `Effective window: ${observation.effectiveWindowTokens} tokens (${observation.effectiveWindowSource})`);
+    if (observation.advertisedMaxTokens !== undefined) lines.push(`Advertised maximum: ${observation.advertisedMaxTokens} tokens`);
+    if (observation.pressure !== undefined) lines.push(`Pressure: ${(observation.pressure * 100).toFixed(1)}%`);
+  }
+  if (autoCompaction?.observed) lines.push(`Automatic compactions observed: ${autoCompaction.count}`);
+  if (continuation) {
+    lines.push(`Continuations: ${continuation.number}/${continuation.limit} · ${continuation.reason}`);
+    if (continuation.checkpointId) lines.push(`Checkpoint: ${continuation.checkpointId}`);
+    if (continuation.waitingReason) lines.push(`Waiting: ${continuation.waitingReason}`);
+  }
+  return stripVTControlCharacters(lines.join("\n"));
+}
+
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /** Runs `aos task <argv…>`. Returns the exit code: 0 ok, 1 failure, 2 usage. */
@@ -384,7 +411,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
+  const needsId = ["show", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
@@ -427,6 +454,17 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         const p = checkProvenance(body, arg!);
         const stage = await stageOf(arg!, deps, opts);
         print(values.json ? json({ ...detail, stage: stage ?? null, provenance: p }) : taskShowText(detail, stage, p));
+        return 0;
+      }
+      case "context": {
+        let body: TaskContextResponse;
+        try {
+          body = await deps.connect("context.read", opts).request<TaskContextResponse>("GET", `/api/tasks/${id}/context`);
+        } catch (e) { throw missing(e); }
+        if (body?.status !== "known" && body?.status !== "unavailable") {
+          throw new PlaneError("The plane did not return a task context status");
+        }
+        print(values.json ? json(body) : contextText(body));
         return 0;
       }
       case "notes": {
