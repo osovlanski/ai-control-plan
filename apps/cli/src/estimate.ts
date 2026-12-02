@@ -1,13 +1,14 @@
 /**
- * `aos task estimate`: the CLI side of qcq-01's `GET /api/tasks/:id/estimate` and qcq-02's
- * `GET /api/tasks/:id/estimates/recorded` (API 2.16). Read-only and ADVISORY.
+ * `aos task estimate`: the CLI side of qcq-01's `GET /api/tasks/:id/estimate`, qcq-02's
+ * `GET /api/tasks/:id/estimates/recorded` (API 2.16) and qcq-06's `GET /api/tasks/:id/estimate/breakdown`
+ * (API 2.30). Read-only and ADVISORY.
  *
  * The plane computes the estimate, the recommendation and their evidence; this file only prints
  * what it is served and never recomputes a range, a confidence or a window. API spend, the
  * API-equivalent of subscription tokens and the subscription quota are printed on separate,
  * labelled lines so none of them reads as another: API-equivalent dollars are never spend.
  */
-import type { EstimateRange, RunEstimate, ScheduleRecommendation } from "@agent-plane/core";
+import type { EstimateRange, OverheadPart, ParentEstimate, RunEstimate, ScheduleRecommendation } from "@agent-plane/core";
 import type { RecordedEstimate, TaskEstimate, TaskRecordedEstimates } from "../../api/src/modules/run-estimate.js";
 import { PlaneError } from "./client.js";
 
@@ -118,4 +119,63 @@ function recordedLines(r: RecordedEstimate, n: number): string[] {
 export function recordedText(t: TaskRecordedEstimates): string {
   if (t.records.length === 0) return `Task ${t.taskId}: no estimate recorded (no run has started since the plane began recording, API 2.16).`;
   return [`Task ${t.taskId} · estimates recorded at start (${t.records.length}), ADVISORY:`, ...t.records.flatMap((r, i) => recordedLines(r, i + 1))].join("\n");
+}
+
+/** A shape check, not a contract validator: a plane older than API 2.30, or another body, is refused. */
+export function checkBreakdown(body: unknown, taskId: string): ParentEstimate {
+  const fail = (why: string): never => { throw new PlaneError(`The plane's estimate breakdown for ${taskId} is not the parent-estimate/1 shape, so nothing is shown: ${why}`); };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return fail("not an object");
+  const b = body as Partial<ParentEstimate>;
+  if (b.parentTaskId !== taskId) fail(`parentTaskId is ${JSON.stringify(b.parentTaskId)}`);
+  if (b.advisory !== true) fail("advisory is not true");
+  if (b.estimatorVersion !== "parent-estimate/1") fail(`estimatorVersion is ${JSON.stringify(b.estimatorVersion)}`);
+  if (!Array.isArray(b.children)) fail("children is not a list");
+  if (typeof b.overhead !== "object" || b.overhead === null || typeof b.totals !== "object" || b.totals === null) fail("overhead or totals is missing");
+  if (!Array.isArray(b.warnings)) fail("warnings is not a list");
+  return body as ParentEstimate;
+}
+
+function overheadLine(kind: string, p: OverheadPart): string {
+  const label = `  ${`${kind}:`.padEnd(14)}`;
+  if (p.status === "not-applicable") return `${label}not applicable (${p.missing.join("; ") || p.method})`;
+  if (p.status === "no-evidence") return `${label}no evidence (${p.missing.join("; ") || "nothing recorded"})`;
+  const extra = p.expectedCount ? ` · ${p.expectedCount.mean.toFixed(2)} extra run(s) per task${p.expectedCount.share === null ? "" : `, ${Math.round(p.expectedCount.share * 100)}% of tasks had one`}` : "";
+  return `${label}${p.confidence} · duration ${range(p.durationMs, minutes)} · tokens in ${range(p.tokens.input, count)} · out ${range(p.tokens.output, count)} · ${p.sampleSize} sample(s)${extra}`;
+}
+
+/**
+ * Text for `aos task estimate <id> --breakdown` (qcq-06, API 2.30). Pure: the body is printed, never
+ * re-derived. A total the plane served as null prints as "unknown" with its reasons beneath.
+ */
+export function breakdownText(b: ParentEstimate): string {
+  const t = b.totals;
+  const lines = [
+    `Task ${b.parentTaskId} · ADVISORY parent estimate · ${b.estimatorVersion} as of ${b.asOf} · ${b.children.length} subtask(s)`,
+    "Ranges are low / typical / high. Sums add the quartiles (p25, p50, p75 each); they are not quartiles of the sum.",
+    "Totals:",
+    `  duration, serial:        ${range(t.durationMs.serial, minutes)} (upper bound: children one after another)`,
+    `  duration, critical path: ${t.durationMs.order === "dependency-waits" ? range(t.durationMs.criticalPath, minutes) : "n/a (no dependency waits declared)"}`,
+    `  tokens in:               ${range(t.tokens.input, count)}`,
+    `  tokens out:              ${range(t.tokens.output, count)}`,
+    `  API spend:               ${range(t.spend.apiUsd, usd)}`,
+    `  API-equivalent:          ${range(t.spend.apiEquivalentUsd, usd)} (what the tokens would cost on the API; not spend)`,
+    `  confidence:              ${t.confidence}`,
+  ];
+  if (b.children.length) {
+    lines.push("Subtasks:");
+    b.children.forEach((c, i) => {
+      const e = c.estimate;
+      lines.push(`  ${i + 1}. ${c.taskId} · ${c.state} · ${e ? `confidence ${e.confidence} · duration ${range(e.durationMs.range, minutes)} · tokens in ${range(e.tokens.input, count)} · out ${range(e.tokens.output, count)}` : "no run estimate"}`);
+      if (c.actual) {
+        const a = c.actual;
+        lines.push(`     actual: duration ${a.durationMs === null ? "not recorded" : minutes(a.durationMs)} · tokens ${a.tokens ? `in ${count(a.tokens.input)} · out ${count(a.tokens.output)}` : "not recorded"}${a.costUsd !== null ? ` · cost ${usd(a.costUsd)} (${a.costMethod})` : ""}`);
+      }
+    });
+  }
+  lines.push("Overhead beyond the subtasks' own runs (measured from ended comparable tasks):");
+  for (const kind of ["planning", "handoff", "retry", "verification"] as const) lines.push(overheadLine(kind, b.overhead[kind]));
+  if (t.missing.length) lines.push("Not totalled, because:", ...t.missing.map((m) => `  - ${m}`));
+  if (b.warnings.length) lines.push("Warnings:", ...b.warnings.map((w) => `  - ${w}`));
+  lines.push("Advisory: nothing here starts, defers or refuses any task.");
+  return lines.join("\n");
 }

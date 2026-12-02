@@ -1,8 +1,4 @@
-import type {
-  AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft,
-  MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode,
-  VerificationCheckStatus,
-} from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate } from "@agent-plane/core";
 export interface Workspace {
   workspace: string;
   assistants: string[];
@@ -441,6 +437,9 @@ export interface RecordedEstimates {
   }>;
 }
 
+/** `GET /api/tasks/:id/estimate/breakdown` (routing.read, API 2.30): the advisory parent estimate (qcq-06). */
+export type EstimateBreakdown = ParentEstimate;
+
 /** A non-2xx answer. `reason` and `body` carry what the plane said beyond the message (M2: `composer_disabled`, `composition_drift`). */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly reason: string | undefined, readonly body: unknown) {
@@ -639,6 +638,7 @@ export const api = {
   composition: (id: string) => req<CompositionHistory>(`/api/tasks/${id}/composition`),
   estimate: (id: string) => req<TaskEstimate>(`/api/tasks/${id}/estimate`),
   recordedEstimates: (id: string) => req<RecordedEstimates>(`/api/tasks/${id}/estimates/recorded`),
+  estimateBreakdown: (id: string) => req<EstimateBreakdown>(`/api/tasks/${id}/estimate/breakdown`),
   memoryShadow: (id: string) => req<MemoryShadowRead>(`/api/composition/memory-shadow?taskId=${encodeURIComponent(id)}`),
   compositionBudget: (id: string) => req<CompositionBudget>(`/api/tasks/${id}/composition/budget`),
   events: (id: string) => req<TaskEvent[]>(`/api/tasks/${id}/events`),

@@ -21,7 +21,7 @@ import type { RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSumm
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { PlaneError, type PlaneClient } from "./client.js";
-import { checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
+import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
 export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start";
 
@@ -70,6 +70,11 @@ Read:
   estimate <id> --recorded     the estimate stored at each run's start beside what the run then
                                recorded (GET /api/tasks/:id/estimates/recorded, API 2.16;
                                routing.read)
+  estimate <id> --breakdown    the ADVISORY parent estimate of a task and its subtasks: each
+                               subtask's own estimate, handoff, retry and verification overhead
+                               measured from ended tasks, and totals that are "unknown" with a
+                               reason wherever evidence is missing (GET /api/tasks/:id/estimate/breakdown,
+                               API 2.30; routing.read)
 
 Write:
   route <id> [--assistant <id>]
@@ -110,6 +115,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   provenance: ["GET /api/tasks/:id/provenance"],
   estimate: ["GET /api/tasks/:id/estimate"],
   "estimate --recorded": ["GET /api/tasks/:id/estimates/recorded"],
+  "estimate --breakdown": ["GET /api/tasks/:id/estimate/breakdown"],
 });
 
 const SOURCES: readonly JoinSource[] = ["execution_request", "dispatch", "handoff_record", "handoff_envelope", "checkpoint", "inferred", "unrecorded"];
@@ -381,13 +387,14 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
-  if ((values.deadline || values["approval-required"] || values.recorded) && command !== "estimate") return usage("--deadline, --approval-required and --recorded go with: aos task estimate <id>");
+  if ((values.deadline || values["approval-required"] || values.recorded || values.breakdown) && command !== "estimate") return usage("--deadline, --approval-required, --recorded and --breakdown go with: aos task estimate <id>");
   if (values.assistant !== undefined && !["estimate", "route", "start"].includes(command)) return usage("--assistant goes with task estimate, route or start");
   if ((command === "route" || command === "start") && values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
   if (values.digest !== undefined && (command !== "start" || !/^sha256:[0-9a-f]{64}$/.test(values.digest))) {
     return usage("--digest goes with task start and needs sha256:<64 lowercase hex>");
   }
   if (values.recorded && (values.deadline || values["approval-required"] || values.assistant)) return usage("--recorded shows what was stored; it takes no --deadline, --approval-required or --assistant");
+  if (values.breakdown && (values.recorded || values.deadline || values["approval-required"] || values.assistant)) return usage("--breakdown takes no --recorded, --deadline, --approval-required or --assistant");
   const print = (text: string) => deps.out(redactSecrets(text));
   const opts = { api: values.api, credential: values.credential };
   const id = arg ? encodeURIComponent(arg) : "";
@@ -441,6 +448,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           try { body = await client.request<unknown>("GET", `/api/tasks/${id}/estimates/recorded`); } catch (e) { throw missing(e, " (or the plane predates API 2.16, which added recorded estimates)"); }
           const r = checkRecorded(body, arg!);
           print(values.json ? json(r) : recordedText(r));
+          return 0;
+        }
+        if (values.breakdown) {
+          let body: unknown;
+          try { body = await client.request<unknown>("GET", `/api/tasks/${id}/estimate/breakdown`); } catch (e) { throw missing(e, " (or the plane predates API 2.30, which added the estimate breakdown)"); }
+          const b = checkBreakdown(body, arg!);
+          print(values.json ? json(b) : breakdownText(b));
           return 0;
         }
         const q = new URLSearchParams();
@@ -665,6 +679,7 @@ function parse(argv: string[]) {
       assistant: { type: "string" },
       digest: { type: "string" },
       recorded: { type: "boolean" },
+      breakdown: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },
       help: { type: "boolean", short: "h" },
