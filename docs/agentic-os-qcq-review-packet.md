@@ -2530,3 +2530,46 @@ Where part 3 and the sections above differ:
    (now written by `reserveStart`), so K4b order and outcomes are unchanged. A compare/race handoff still continues
    inline and takes the account-free attempt, which fails closed at the commit when its assistant has an account.
 
+
+### 8.14 qcq-05a as built (the window bound)
+
+qcq-05 lands in two PRs. **05a** (this one): the opt-in, the bound, readiness at W, R and G, the
+window-closed re-plan and the window recheck in the provider-entry commit; tests 9 and the window
+part of 10 (`apps/api/test/qcq-05-window.test.ts`). **05b**: the other commit rechecks of section 3
+(pending approval, tightened approval, route or digest changed, disabled assistant, Composer spend,
+read-only, quota) and the rest of test 10. Where 05a differs from section 3:
+
+1. **Config.** `scheduling.actOnRecommendation` (default false) and `scheduling.windowMinSliceMs`
+   (default 600000) resolve into `ResolvedConfig.windowing`, beside `accounts`, not into the advisory
+   `SchedulingPolicy` contract. `scheduling.accounts.enforce` is untouched.
+2. **Where a bound is created.** Only `POST /api/tasks/:id/start` with `deferToWindow: true` on a
+   CREATED single task, so in 05a there is never an existing condition to bound: the task gets a
+   `time` wait at the window start (`Scheduler.deferToWindow`). The bound on an existing dependency,
+   quota or resource wait (section 3, "a bound, not a replacement") is handled by readiness and
+   carry (items 4 and 5) but has no creating route yet; it comes with 05b.
+3. **Recommendation kinds.** `run-in-window` defers (202 `deferred_to_window`). `run-now` starts as
+   if the flag were absent. `wait-for-quota-reset` and `wait-for-approval` answer 409
+   `not_deferrable` and write nothing. The flag off is 409 `act_on_recommendation_off`; a disabled
+   scheduler is 409 `scheduler_disabled`. A narrow (create-only) credential is refused 403 for
+   sending the key; a `routing.read` credential has no `tasks.start` and gets 403.
+4. **Readiness.** `windowState` (core) is `early` before `start`, `closed` once
+   `now >= end - minSliceMs`, else `open`. It is read by `resourceReady` (the pool queue and G's
+   `attemptReady`), by the wake (W, before the grant-pass hand-off, so a routed attempt whose
+   window closed also re-plans), after the route transaction (R: `repark` with
+   `recommendation_window_closed`) and in `enterInTransaction` (refused
+   `recommendation_window_closed`, `never_entered`). An operator wake skips the bound, and the
+   commit skips it when the operator consumed the wait.
+5. **Carry.** `insert` inherits the previous condition's bound unless an operator consumed it, the
+   task is paused `window_replan`, or an attempt of the task entered a provider after the bound was
+   recorded. So every re-park (resource wait, entry refusal, never-entered re-route, quota) keeps it
+   until the deferred start happens, without listing each writer.
+6. **Window closed.** The wake that finds the bound closed calls `SchedulerDeps.windowing.replan`
+   (the server: a fresh estimate for the recorded assistant and digest). A `run-in-window` answer
+   writes a new condition of the same kind with the new bound (`replans + 1`, one auto-wake); any
+   other answer, or a spent wake budget, expires the wait, drops a queued attempt and pauses
+   `WAITING_INPUT` `window_replan`, which is wait-eligible for an operator `attach`. Event
+   `window.replanned`. No K2 backoff is added: the next window is itself later.
+7. **Harness and legacy refusals.** `recommendation_window_closed` is a `PARKED_ENTRY_REFUSALS`
+   reason on the Harness (the task re-parks with the bound), and on the legacy path the scheduler
+   re-routes the never-entered dispatch (`rerouteNeverEntered`, one wake), as for `account_changed`.
+8. **No migration.** `wait_conditions.window_json` exists since 058. API 2.31, additive.

@@ -84,7 +84,7 @@ export type TransitionGrant = "resource-repair" | "resource-continuation";
 
 export function canTransition(from: TaskState, to: TaskState, pauseKind?: PauseKind, grant?: TransitionGrant): boolean {
   if (from === "WAITING_INPUT" && to === "WAITING_RESOURCE" &&
-      !["limit", "provider_unavailable", "no_candidate", "harness_error"].includes(pauseKind ?? "") &&
+      !["limit", "provider_unavailable", "no_candidate", "harness_error", "window_replan"].includes(pauseKind ?? "") &&
       !(grant === "resource-repair" && pauseKind === "intervention_required") &&
       grant !== "resource-continuation") return false;
   return TRANSITIONS[from].includes(to);

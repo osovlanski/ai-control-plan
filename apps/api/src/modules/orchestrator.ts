@@ -2401,6 +2401,9 @@ export class Orchestrator {
     return composed;
   }
 
+  /** qcq-05: the approval mode a launch of this task would run under before any composition tightens it (recorded on a window bound). */
+  approvalModeFor(taskId: string): ApprovalMode { return this.approvalBaseline(taskId); }
+
   private approvalBaseline(taskId: string): ApprovalMode {
     const workspace = this.config.policy.approvalMode;
     if (workspace === "read-only") return workspace;

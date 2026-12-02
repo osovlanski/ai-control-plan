@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +22,9 @@ import {
   type TaskIntent,
   type TaskEnvelope,
   type WaitInput,
+  type WindowBound,
 } from "@agent-plane/core";
-import type { ResolvedConfig } from "./config.js";
+import { DEFAULT_WINDOWING, defaultSchedulingPolicy, type ResolvedConfig } from "./config.js";
 import { appliedMigrations, type Db } from "./db/index.js";
 import { CheckpointService } from "./modules/checkpoint.js";
 import { CooldownStore } from "./modules/cooldown.js";
@@ -393,7 +395,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     !repoPath || config.repoAllowlist.some((allowed) => repoPath === allowed || repoPath.startsWith(`${allowed}/`));
 
   const probes = deps.quotaProbes ?? new QuotaProbeService(db, config, registry, deps.quotaProbeFn, now);
-  const scheduler = new Scheduler({ db, tasks, orchestrator, bus, config, probes, now, autopilot, onError: error => app.log.error(error) });
+  const scheduler = new Scheduler({ db, tasks, orchestrator, bus, config, probes, now, autopilot, onError: error => app.log.error(error),
+    // qcq-05: a closed window re-plans against a fresh recommendation for the route the operator confirmed.
+    windowing: { replan: (taskId, prior) => windowBound(taskId, prior.assistantId, prior.compositionDigest) } });
   autopilot.scheduler = scheduler;
   orchestrator.autopilot = autopilot;
   const computeRoute = (taskId: string, userOverride?: AssistantId) => tasks.get(taskId)
@@ -1150,7 +1154,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   type StartOutcome = { status: number; body: Record<string, unknown> };
   interface StartConfirm { assistantId?: string; compositionDigest?: string | null }
   /** What the handler threads through both start paths: the confirm check and the key record. */
-  interface StartGuard { confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string }
+  interface StartGuard { confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
   const DIGEST = /^sha256:[0-9a-f]{64}$/;
   const ASSISTANT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const parseConfirm = (value: unknown): { ok: true; confirm?: StartConfirm } | { ok: false; error: string } => {
@@ -1177,6 +1181,28 @@ export function buildServer(deps: ServerDeps): BuiltServer {
    */
   const launch = async (taskId: string, chosen: AssistantId, routingDecisionId: number, extra: () => Record<string, unknown>, guard: StartGuard,
     composition?: StartBinding): Promise<StartOutcome> => {
+    // qcq-05: `deferToWindow` acts on the recommendation for the route just confirmed. `run-now` starts below as
+    // without the flag; `run-in-window` defers (nothing routed to a provider, reserved or claimed now); any other
+    // recommendation is refused and nothing changes.
+    if (guard.deferToWindow) {
+      const bound = windowBound(taskId, chosen, composition?.compositionDigest ?? null);
+      if (!("start" in bound)) {
+        if (bound.action !== "run-now") {
+          return { status: 409, body: { error: `the recommendation is ${bound.action}, not run-in-window; nothing started`, reason: "not_deferrable", recommendation: bound.action, reasons: bound.reasons } };
+        }
+      } else {
+        try {
+          db.transaction(() => { scheduler.deferToWindow(taskId, bound); guard.record?.(); })();
+        } catch (err) {
+          const state = tasks.get(taskId)?.state;
+          return { status: 409, body: { error: message(err), reason: "invalid_state", ...(state ? { currentState: state } : {}) } };
+        }
+        guard.recorded = guard.record !== undefined;
+        scheduler.deferred(taskId);
+        return { status: 202, body: { deferred: true, reason: "deferred_to_window", window: bound, assistantId: chosen, taskId,
+          state: tasks.get(taskId)?.state ?? "WAITING_RESOURCE", ...webLinkFor(taskId) } };
+      }
+    }
     let reserved: ReturnType<Scheduler["reserveDirect"]> = { outcome: "none" };
     try {
       db.transaction(() => {
@@ -1271,13 +1297,24 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         if (row.state !== "CREATED") {
           return refuse(reply, 409, "invalid_state", `Task is ${row.state}; only CREATED tasks can start`, { currentState: row.state, ...webLinkFor(taskId) });
         }
+        // qcq-05: `deferToWindow` (tasks.start only; a narrow credential was refused above for sending it).
+        const { deferToWindow, ...startBody } = rest;
+        if (deferToWindow !== undefined && typeof deferToWindow !== "boolean") return refuse(reply, 400, "invalid_input", "deferToWindow must be a boolean");
+        if (deferToWindow === true) {
+          if (!(config.windowing ?? DEFAULT_WINDOWING).actOnRecommendation) {
+            return refuse(reply, 409, "act_on_recommendation_off", "scheduling.actOnRecommendation is off; nothing started");
+          }
+          if (!scheduler.enabled) return refuse(reply, 409, "scheduler_disabled", "the scheduler is disabled, so nothing could start the deferred task; nothing started");
+          if (row.mode !== "single") return refuse(reply, 409, "invalid_input", "only a single task can be deferred to a window");
+        }
         const guard: StartGuard = {
+          ...(deferToWindow === true ? { deferToWindow: true } : {}),
           ...(parsedConfirm.confirm ? { confirm: parsedConfirm.confirm } : {}),
           ...(key !== undefined ? { record: () => idempotency.record(kid, "task.start", key, print, taskId) } : {}),
           recorded: false,
         };
         // M2 S5: with the composer on, start confirms a composition. Off, nothing below it runs.
-        const out = composer ? await startComposed(taskId, rest, guard) : await startRouted(taskId, rest, guard);
+        const out = composer ? await startComposed(taskId, startBody, guard) : await startRouted(taskId, startBody, guard);
         if (out.status === 200) {
           out.body = { ...out.body, taskId, state: tasks.get(taskId)?.state ?? "ROUTING", ...webLinkFor(taskId),
             startedAt: guard.startedAt, ...(key !== undefined ? { replayed: false } : {}) };
@@ -1493,6 +1530,31 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   // task with the router's pure inputs (nothing persisted) and reads history; it never dispatches,
   // reserves, schedules or enforces. `deadline` (ISO), `approval=required` and `assistant` (what-if) are optional.
   const runEstimates = new RunEstimates({ db, config, tasks, registry, cooldowns, now, ...(modelCatalog ? { catalog: modelCatalog } : {}) });
+  /**
+   * qcq-05 (packet section 3): the bound a `run-in-window` recommendation for this route would write, recorded
+   * when it is created: the window, the estimator version and its evidence, the policy hash, the confirmed
+   * assistant and digest, and the effective approval and read-only modes. Any other recommendation is returned
+   * as its action and reasons. A window that leaves less than the minimum slice is not a window.
+   */
+  function windowBound(taskId: string, assistantId: string, compositionDigest: string | null): WindowBound | { action: string; reasons: string[] } {
+    const est = runEstimates.forTask(taskId, { assistantId });
+    if (!est) return { action: "unknown_task", reasons: [] };
+    const rec = est.recommendation;
+    const windowing = config.windowing ?? DEFAULT_WINDOWING;
+    if (rec.action !== "run-in-window" || !rec.window) return { action: rec.action, reasons: rec.reasons };
+    if (Date.parse(rec.window.end) - windowing.windowMinSliceMs <= Math.max(Date.parse(rec.window.start), now().getTime())) {
+      return { action: "run-in-window", reasons: [...rec.reasons, `the window leaves less than the minimum slice of ${windowing.windowMinSliceMs} ms`] };
+    }
+    const policy = config.scheduling ?? defaultSchedulingPolicy(config.workspace);
+    const approvalMode = orchestrator.approvalModeFor(taskId);
+    return {
+      schemaVersion: 1, action: "run-in-window", kind: rec.window.kind, start: rec.window.start, end: rec.window.end,
+      minSliceMs: windowing.windowMinSliceMs, estimatorVersion: est.estimate.estimatorVersion, evidenceRunIds: est.estimate.evidence.runIds,
+      policyHash: `sha256:${createHash("sha256").update(JSON.stringify(policy)).digest("hex")}`,
+      assistantId, compositionDigest, approvalMode, readOnly: config.policy.approvalMode === "read-only",
+      recordedAt: now().toISOString(), replans: 0,
+    };
+  }
   app.get<{ Params: { id: string }; Querystring: { deadline?: string; approval?: string; assistant?: string } }>("/api/tasks/:id/estimate", read.routing, (req, reply) => {
     const { deadline, approval, assistant } = req.query;
     if (deadline !== undefined && !Number.isFinite(Date.parse(deadline))) return reply.status(400).send({ error: "deadline must be an ISO instant" });

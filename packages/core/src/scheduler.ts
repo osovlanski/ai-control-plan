@@ -25,7 +25,9 @@ export type PauseKind = 'limit' | 'provider_unavailable' | 'no_candidate' | 'har
   | 'continuation_evidence_missing' | 'continuation_limit_reached' | 'continuation_no_progress'
   | 'successor_immediately_critical'
   /** M2 S6: a recomposition found no budget left under the task's cap. Only an operator continues it. */
-  | 'budget_exhausted';
+  | 'budget_exhausted'
+  /** qcq-05: a deferred start's recommended window closed and no new window could be planned. Only an operator continues it. */
+  | 'window_replan';
 
 /** CR-30: audit label on a dispatch and its routing decision; never changes what is routed. */
 export type DispatchOrigin = 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield';
@@ -114,6 +116,13 @@ export interface WaitCondition {
    * has since become ineligible is re-decided, not replayed.
    */
   continuation?: ContinuationIntent;
+  /**
+   * qcq-05 (packet section 3): the recommended window this wait is bounded by. A bound, never a
+   * replacement: the wait keeps its own kind and readiness, and is also not ready before `start` or
+   * once less than `minSliceMs` is left before `end`. Carried across re-parks until the task's
+   * provider is entered; an operator run-now drops it.
+   */
+  window?: WindowBound;
   blockers?: QuotaBlocker[];
   assistants?: AssistantId[];
   notBefore: string;
@@ -131,6 +140,46 @@ export interface WaitCondition {
   consumedBy?: string;
   reason: string;
 }
+/**
+ * qcq-05: a `run-in-window` recommendation acted on (`POST /api/tasks/:id/start` with
+ * `deferToWindow: true`), recorded when the bound is created. A timer never answers an approval,
+ * authorizes a changed proposal or marks an attempt accepted: everything recorded here is what the
+ * provider-entry commit compares against, never a grant.
+ */
+export interface WindowBound {
+  schemaVersion: 1;
+  action: 'run-in-window';
+  /** The recommended window's kind (`work`, `evening`, `weekend`). */
+  kind: string;
+  start: string;
+  end: string;
+  /** `scheduling.windowMinSliceMs` when the bound was written: no start with less than this left. */
+  minSliceMs: number;
+  estimatorVersion: string;
+  evidenceRunIds: string[];
+  /** sha256 of the scheduling policy the recommendation was made under. */
+  policyHash: string;
+  /** The confirmed route: the assistant and the composition digest (null: not composed). */
+  assistantId: string;
+  compositionDigest: string | null;
+  /** The effective approval mode and the workspace's read-only mode when the bound was written. */
+  approvalMode: string;
+  readOnly: boolean;
+  recordedAt: string;
+  /** How many times this deferral was re-planned after a window closed. */
+  replans: number;
+}
+/**
+ * qcq-05 readiness of a window bound at `nowMs` (packet section 3): `early` before its start, `closed` once
+ * less than `minSliceMs` is left before its end (a task never starts late into closed hours).
+ */
+export function windowState(w: WindowBound | undefined | null, nowMs: number): 'early' | 'open' | 'closed' | undefined {
+  if (!w) return undefined;
+  if (nowMs < Date.parse(w.start)) return 'early';
+  if (nowMs >= Date.parse(w.end) - w.minSliceMs) return 'closed';
+  return 'open';
+}
+
 export interface Dispatch {
   dispatch_id: string;
   task_id: string;
@@ -224,6 +273,8 @@ export interface SchedulerEvent {
   type: 'wait.attached' | 'wait.replaced' | 'dispatch.reserved' | 'dispatch.start_attempted'
     | 'dispatch.started' | 'dispatch.ambiguous' | 'dispatch.reparked' | 'dispatch.aborted' | 'wait.cancelled'
     | 'dependency.failed'
+    /** qcq-05: a deferred start's window closed before it started; the task re-planned. */
+    | 'window.replanned'
     /** K4b: the durable audit trail of who holds a slot and why another task waited. */
     | 'resource.claimed' | 'resource.released' | 'resource.unsatisfiable'
     /** P0-2: a launch the autopilot refused, with its reason and the wait that was written. */
