@@ -28,7 +28,7 @@ async function boot(opts: { enforce?: boolean; limit?: number; harnessCandidates
     configure: (c) => {
       c.policy.approvalMode = "prompt-on-escalation"; // `[FAKE:APPROVAL]` holds a live provider until answered
       c.accounts = { enforce: opts.enforce ?? true, defaultLimit: null, maxInheritedKeys: 3,
-        groups: { acct: { provider: "fake", limit: opts.limit ?? 1, members: [{ assistant: "fake-a", runAs: "plane" }, { assistant: "fake-c", runAs: "plane" }, ...(opts.third ? [{ assistant: "fake-d", runAs: "plane" }] : [])] } } };
+        groups: { acct: { provider: "fake", limit: opts.limit ?? 1, members: [{ assistant: "fake-a", runAs: "plane" }, { assistant: "fake-c", runAs: "plane" }, ...(opts.third ? [{ assistant: "fake-d", runAs: "plane" as const }] : [])] } } };
     },
   });
   for (const id of ["fake-a", "fake-c", "fake-d"]) Object.defineProperty(rig.built.registry.adapter(id as never), "scopedSpawn", { value: true });
