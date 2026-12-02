@@ -1238,3 +1238,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Not changed:** the core state machine, enforcement off (inline starts as before), the compat writes and the gate flip (part 3). A compare/race handoff still continues inline.
 - Test: apps/api/test/qcq-04d-continuation.test.ts. Packet 8.12.
 
+## qcq-04d part 3 no compat write, gate flipped (2026-12-02)
+
+- **Scope:** `AttemptStore.reserveStart` is the one account-free held-attempt writer; `Scheduler.reserveStartNow` is R for an unreserved single start with an account (claim now or `account_busy`); `AttemptStore.backfillReservedDispatches` replaces the lazy pre-upgrade dispatch attempt (runs first in `Scheduler.reconcileOnBoot`). `ACCOUNT_ENFORCEMENT_READY` is true, so `scheduling.accounts.enforce: true` loads; the entry still refuses to boot on a host with no provider scopes.
+- **Not changed:** enforcement off behaves as before; a compare/race handoff still continues inline (fails closed at the commit when its assistant has an account).
+- Test: apps/api/test/qcq-04d-enabled.test.ts (config-enabled, limit 1, no compat write). Packet 8.13.
+
