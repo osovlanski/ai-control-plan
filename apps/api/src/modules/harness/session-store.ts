@@ -680,6 +680,15 @@ export class SessionStore {
   }
 
   /**
+   * qcq-04c part 2 (packet 2.7): the session's attempt was asked to stop (a race loss) even though
+   * no cancel was recorded on the session. The runner reads it with `cancelRequested` once the
+   * provider call resolves, so a loser that was still `starting` is cancelled the moment it has a handle.
+   */
+  attemptStopRequested(sessionId: string): boolean {
+    return new AttemptStore(this.db, this.now).forSession(sessionId)?.stop_requested_at != null;
+  }
+
+  /**
    * Durable cancellation intent (§4, §9). The plane/user may set it at ANY time
    * without holding the lease — it is a monotonic 0→1 flag. The version bump is
    * the wakeup: the owning runner's next fenced CAS fails, it re-reads, sees the

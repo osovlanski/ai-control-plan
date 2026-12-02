@@ -837,6 +837,19 @@ export class AttemptStore {
     if (changed) this.event(a.task_id, "attempt.stopping", a.dispatch_id, { attemptId: a.attempt_id, reason, slot: a.candidate_slot, from: a.state });
   }
 
+  /**
+   * A decided race (packet 2.7): every candidate attempt but the winner's that has entered goes
+   * `stopping` with `stop_requested_at`, keeping its claims until its proof. A `starting` one has no
+   * handle yet: its start reads this stop when the provider call resolves. Inside the winner's
+   * transaction, after the unentered candidates are dropped.
+   */
+  stopLosers(taskId: string, winnerSessionId: string, reason: string): void {
+    for (const a of this.ofTask(taskId, true)) {
+      if (a.kind !== "candidate" || a.session_id === winnerSessionId) continue;
+      this.requestStop(a, reason);
+    }
+  }
+
   /** Every open attempt of the task is asked to stop (a task cancel). Inside the cancel transaction. */
   stopTask(taskId: string, reason: string): void {
     for (const a of this.ofTask(taskId, true)) this.requestStop(a, reason);

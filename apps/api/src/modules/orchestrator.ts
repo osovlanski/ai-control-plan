@@ -1018,6 +1018,22 @@ export class Orchestrator {
     new AttemptStore(this.db).bindSession(entry.attempt.attempt_id, handle.runId, true);
     if (handle.providerSessionRef) runSessionRefStored(this.db, handle.runId);
 
+    // qcq-04c part 2 (packet 2.7): a candidate that lost its race while its provider call was unresolved.
+    // The winner could not cancel what had no handle; it asked the attempt to stop. This is the one read of
+    // that stop, before the run becomes active. The loser is never registered as active: its own events are
+    // read (the drain) before the cancel is issued, and the cancel is not awaited.
+    if (options.parallel && new AttemptStore(this.db).get(entry.attempt.attempt_id)?.stop_requested_at) {
+      this.db.prepare("UPDATE runs SET outcome = 'rejected' WHERE id = ?").run(handle.runId);
+      const loser: ActiveRun = {
+        runId: handle.runId, taskId, assistantId, adapter, handle, handingOff: true,
+        timeout: setTimeout(() => { this.cancelWithoutWaiting(adapter, handle); }, this.maxRuntimeMs),
+      };
+      legacy.started = undefined; // `consume` owns the provider from here, as the drain
+      void this.consume(loser); // reads the stream first: `events()` is called before the cancel below
+      this.cancelWithoutWaiting(adapter, handle);
+      return { runId: handle.runId };
+    }
+
     if (options.dispatchId && this.tasks.get(taskId)?.state === "ROUTING") this.tasks.transition(taskId, "RUNNING");
     const run: ActiveRun = {
       runId: handle.runId,
@@ -2562,6 +2578,8 @@ export class Orchestrator {
         for (const assistantId of assistantIds) {
           const slot = opened?.find((c) => c.assistantId === assistantId);
           if (slot && slot.state !== "held") continue; // queued (the grant pass launches it) or refused
+          // A race decided while the earlier candidates were starting drops this one (`race_decided`).
+          if (slot && new AttemptStore(this.db).get(slot.attemptId)?.state !== "held") continue;
           const { runId } = await this.startTask(taskId, assistantId, {
             parallel: true,
             worktree: worktrees.get(assistantId),
@@ -2846,6 +2864,11 @@ export class Orchestrator {
     await this.settleParallelRun(mode, { taskId, runId: sessionId, assistantId }, ok);
   }
 
+  /** A cancel the caller does not wait for: a throw or a rejection is logged by the stream that follows, never raised here. */
+  private cancelWithoutWaiting(adapter: AgentAdapter, handle: RunHandle): void {
+    try { void Promise.resolve(adapter.cancel(handle)).catch(() => undefined); } catch { /* the drain still closes the stream */ }
+  }
+
   /** A competitor finished. Decide whether the task itself is done. */
   private async settleParallelRun(mode: string, run: Pick<ActiveRun, "taskId" | "runId" | "assistantId">, ok: boolean): Promise<void> {
     const liveSiblings = this.liveHarnessSessions(run.taskId).filter((id) => id !== run.runId);
@@ -2855,14 +2878,22 @@ export class Orchestrator {
     const siblingsRunning = this.runsOfTask(run.taskId).length > 0 || liveSiblings.length > 0 || unrun;
 
     if (mode === "race" && ok) {
-      // The race is decided: a candidate that has not entered is dropped now, so nothing grants or launches it later.
-      announceReleased(this.db, this.db.transaction(() => attempts.dropUnenteredCandidates(run.taskId, "race_decided"))());
+      // The race is decided, in one transaction (packet 2.7): a candidate that has not entered is dropped, so
+      // nothing grants or launches it later, and one that has entered goes `stopping` with its stop requested.
+      // A loser that is still `starting` reads that stop when its provider call resolves.
+      announceReleased(this.db, this.db.transaction(() => {
+        const released = attempts.dropUnenteredCandidates(run.taskId, "race_decided");
+        attempts.stopLosers(run.taskId, run.runId, "race_decided");
+        return released;
+      })());
       // First success takes it; the rest are cancelled to stop burning quota.
       this.db.prepare("UPDATE runs SET outcome = 'winner' WHERE id = ?").run(run.runId);
       for (const other of this.runsOfTask(run.taskId)) {
         other.handingOff = true;
         this.db.prepare("UPDATE runs SET outcome = 'rejected' WHERE id = ?").run(other.runId);
-        await other.adapter.cancel(other.handle);
+        // Never awaited: the loser's own consume loop is its drain, and a cancel that completes only once its
+        // events are read must not hold the winner (packet 2.7).
+        this.cancelWithoutWaiting(other.adapter, other.handle);
       }
       for (const sid of liveSiblings) {
         this.harnessBridge!.markPlaneOwnsTerminal(sid);

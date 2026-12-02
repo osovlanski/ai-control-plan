@@ -2302,3 +2302,43 @@ and race; composed candidates at limit 1 with the second queued and the sweep le
 candidate launching from its plan after the proof; a race winner dropping it; a failed candidate freeing
 the slot; a deferred launch refused after the account changed; a task cancel). Each fails when its guard
 is removed (the race drop, the unrun count, the sweep exemption, the race readiness).
+
+### 8.9 qcq-04c part 2 as built (the loser stop)
+
+Part 2 is the race winner's stop of its losers, the legacy loser's start read, and the loser drain (2.7).
+Group recovery at boot is part 3. Enforcement is still refused at config load and tested through the 2.12
+seam; the stop applies with it off too, because the compat attempts of a legacy candidate are real attempts.
+Where part 2 and the sections above differ:
+
+1. **The winner decides in one transaction.** `settleParallelRun` on a race win drops every candidate that
+   has not entered (`race_decided`) and calls `AttemptStore.stopLosers`: every other candidate attempt that is
+   `starting` or `live` goes `stopping` with `stop_requested_at` (the 04b `requestStop`), keeping its claims
+   until its proof. A `starting` loser has no handle, so the stop is only a mark on its attempt.
+2. **Harness losers.** Unchanged paths deliver the cancel (`requestCancel` on a live session, the runner's
+   post-start check for a `starting` one). The post-start check now also reads the attempt's
+   `stop_requested_at` (`SessionStore.attemptStopRequested`), so a loss is honoured even with no cancel
+   recorded on the session.
+3. **Legacy loser whose provider call is unresolved** (`startTaskInner`, one read, before the run becomes
+   active). Only a candidate (`options.parallel`) reads it. When `adapter.start` resolves and the attempt has a
+   `stop_requested_at`, the run row is written (so the attempt has its `session_id`), then set
+   `outcome = 'rejected'`; it is never registered in `active`; its stream is read by `consume` in the loser
+   mode (an `ActiveRun` with `handingOff`, never registered, so settling writes the run's end and the attempt's
+   proof and makes no task transition); and `adapter.cancel` is called after `events()` and not awaited. A
+   deadline timer cancels again. A direct or dispatch start keeps the existing cancelled-dispatch check: only a
+   candidate takes the new path (a stop on a direct attempt is the task cancel's, already covered).
+4. **Legacy loser that is live.** The winner's loop no longer awaits `adapter.cancel`; the loser's own
+   `consume` loop is its drain, and its stream end writes `stream_closed_unverified` and releases the claim.
+5. **A loser that never started.** `startParallel` skips a slot whose attempt is no longer `held` (a race decided
+   while the earlier candidates were starting dropped it): without it the commit would refuse and the request
+   would fail a race that had a winner.
+6. **Not changed.** A start that rejects keeps today's `startFailed` (`stream_closed_unverified`, reason
+   `start failed`), since no handle exists to cancel or drain. A loser's later settlement never re-runs group
+   settlement for a decided group (`consumePlaneOwnsTerminal`, and the `comparisons` row).
+7. **Not in part 2:** group recovery at boot (part 3), the queued-candidate reconcile, 04d.
+
+Tests: `qcq-04c-losers.test.ts` (a live legacy loser whose cancel never resolves; a legacy loser whose start is
+unresolved when the race is decided: `stopping` with no session, then read, rejected, drained, cancelled once,
+never active; a candidate nobody asked to stop runs as before; a Harness live loser held `stopping` until its
+unit empties; a Harness loser that was still starting, stopped only through its attempt; a decided race's
+dropped slot is never started). Each fails when its guard is removed (the stop, the legacy read, the await of
+the winner's cancel, the await of the loser's cancel, the runner read, the skip).

@@ -1202,6 +1202,12 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Race window:** the first candidate's exit proof frees its slot before its result is persisted, so a race group is not "open" while a candidate's attempt is `settled` with no result yet, or once a session has a successful result; the settlement callback re-runs the pass.
 - Test: apps/api/test/qcq-04c-group.test.ts. Next: part 2 (loser stop and drain).
 
+## qcq-04c part 2 loser stop (2026-12-02)
+
+- **Scope:** a decided race stops its losers. The winner's transaction drops candidates that have not entered and sets `stopping` + `stop_requested_at` on the entered ones (`AttemptStore.stopLosers`); a legacy loser whose provider call is unresolved reads that stop once, when the call resolves, and is drained by its own stream with the cancel never awaited; the winner no longer awaits a live loser's cancel; the Harness runner's post-start check also reads the attempt's stop; `startParallel` skips a slot a decided race dropped. Packet 8.9.
+- **Not changed:** a start that rejects, direct and dispatch starts, group recovery at boot (part 3).
+- Test: apps/api/test/qcq-04c-losers.test.ts. Next: part 3 (group recovery at boot), then 04d.
+
 ## 2026-12-02 — qcq-06 S3 parent estimate breakdown, API 2.30 (PROPOSED until merged)
 
 - **Contract change (additive):** `GET /api/tasks/:id/estimate/breakdown` (`routing.read`) serves `parent-estimate/1`: each subtask's own `run-estimate/1` figure unchanged, plus handoff, retry and verification overhead measured from ended tasks, sums of quartiles, serial duration and a critical path over the children's dependency waits. New schema `contracts/run-estimate/v1/task-estimate-breakdown.schema.json` with fixtures; the three existing schema files and `run-estimate/1` are byte-identical. No migration. Normative text: `docs/contracts/run-estimate-v1.md` (Breakdown).
