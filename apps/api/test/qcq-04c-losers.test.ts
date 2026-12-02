@@ -143,6 +143,71 @@ describe("a decided race stops its legacy losers (packet 2.7)", () => {
     await until(() => liveClaims().length === 0, "claims released");
   });
 
+  it("the provider's stream is read before its cancel is issued: an adapter whose events() fails once cancelled still drains", async () => {
+    await boot({ enforce: false });
+    const release = holdStart("fake-c");
+    const adapterC = rig!.built.registry.adapter("fake-c" as never);
+    const realEvents = adapterC.events.bind(adapterC);
+    let cancelled = false;
+    const events = vi.spyOn(adapterC, "events").mockImplementation((handle: Parameters<typeof adapterC.events>[0]) => {
+      if (cancelled) throw new Error("FAKE-events-after-cancel-not-real");
+      return realEvents(handle);
+    });
+    const realCancel = adapterC.cancel.bind(adapterC);
+    const cancel = vi.spyOn(adapterC, "cancel").mockImplementation(async (handle: Parameters<typeof adapterC.cancel>[0]) => { cancelled = true; await realCancel(handle); });
+    const taskId = rig!.built.tasks.create({ goal: "plan the migration" }).taskId;
+    const route = parallel(taskId, ["fake-a", "fake-c"], "race");
+    await until(() => state(taskId).state === "COMPLETED", "the race to be decided");
+    release();
+    expect((await route).statusCode).toBe(200);
+    await until(() => attemptsOf(taskId).find((a) => a.assistant_id === "fake-c")!.state === "settled", "the loser to settle");
+    expect(events.mock.invocationCallOrder[0]!).toBeLessThan(cancel.mock.invocationCallOrder[0]!);
+    // Its stream was read, not failed: no error event from the adapter.
+    expect(rig!.db.prepare("SELECT 1 FROM events WHERE run_id = ? AND summary LIKE '%events-after-cancel%'").get(runOf("fake-c", taskId)!.id)).toBeUndefined();
+  });
+
+  it("a loser whose stream ends while the winner is still deciding does not decide the race again (handingOff), live or resolved late", async () => {
+    for (const late of [false, true]) {
+      await boot({ enforce: false });
+      const slow = holdStream("fake-c");
+      const releaseStart = late ? holdStart("fake-c") : () => undefined;
+      const orchestrator = rig!.built.orchestrator as unknown as { finishComparison: (...a: unknown[]) => Promise<unknown> };
+      const real = orchestrator.finishComparison.bind(orchestrator);
+      const taskId = rig!.built.tasks.create({ goal: "plan the migration" }).taskId;
+      // The decision is slow: the loser's stream ends first, with the task still RUNNING and no comparison row.
+      vi.spyOn(orchestrator, "finishComparison").mockImplementation(async (...a: unknown[]) => {
+        releaseStart(); // a start that was unresolved resolves now, reads the stop and drains
+        await until(() => runOf("fake-c", taskId)?.ended_at != null, "the loser's stream to end");
+        return real(...a);
+      });
+      expect((await parallel(taskId, ["fake-a", "fake-c"], "race")).statusCode).toBe(200);
+      await until(() => state(taskId).state === "COMPLETED", "the race to be decided");
+      expect(slow.cancel).toHaveBeenCalledTimes(1);
+      expect(rig!.db.prepare("SELECT winner_run_id FROM comparisons WHERE task_id = ?").all(taskId)).toEqual([{ winner_run_id: runOf("fake-a", taskId)!.id }]);
+      expect(runOf("fake-a", taskId)).toMatchObject({ outcome: "winner" });
+      expect(runOf("fake-c", taskId)).toMatchObject({ outcome: "rejected" });
+      await until(() => liveClaims().length === 0, "claims released");
+      stopExitWatches(rig!.db); await rig!.close(); rig = undefined; vi.restoreAllMocks();
+    }
+  });
+
+  it("only a candidate reads the stop: a direct start stopped while its call is unresolved is not a rejected loser", async () => {
+    await boot({ enforce: false });
+    rig!.config.execution.harnessModes.single = false; // the legacy path
+    const release = holdStart("fake-a");
+    const taskId = rig!.built.tasks.create({ goal: "plan the migration [FAKE:APPROVAL]" }).taskId;
+    rig!.built.tasks.transition(taskId, "ROUTING");
+    const start = rig!.built.orchestrator.startTask(taskId, "fake-a" as never);
+    await until(() => attemptsOf(taskId).some((a) => a.state === "starting"), "the direct start to be in its provider call");
+    rig!.db.transaction(() => { const store = new AttemptStore(rig!.db); store.stopTask(taskId, "task cancel"); })();
+    release();
+    const { runId } = await start;
+    // A stopped direct start keeps the active-run path (the cancel path owns it), never the race loser's.
+    expect(rig!.db.prepare("SELECT outcome FROM runs WHERE id = ?").get(runId)).toEqual({ outcome: null });
+    await rig!.built.orchestrator.cancelTask(taskId);
+    await until(() => liveClaims().length === 0, "claims released");
+  });
+
   it("a loser that is not stopped runs as before: the read changes nothing for a candidate nobody asked to stop", async () => {
     await boot({ enforce: false });
     const taskId = rig!.built.tasks.create({ goal: "plan the migration" }).taskId;
@@ -162,16 +227,21 @@ describe("a decided race stops its Harness losers (packet 2.7)", () => {
     await until(() => attemptsOf(taskId).filter((a) => a.state === "live").length === 2, "both candidates to be live");
     const loser = () => attemptsOf(taskId).find((a) => a.assistant_id === "fake-c")!;
     evidence.units.set(attemptUnit(loser().attempt_id, "plane"), "populated"); // its provider process is really running
+    const winnerAttempt = () => attemptsOf(taskId).find((a) => a.assistant_id === "fake-a")!;
+    evidence.units.set(attemptUnit(winnerAttempt().attempt_id, "plane"), "populated"); // and the winner's has not exited yet
     winner.release();
     await until(() => state(taskId).state === "COMPLETED", "the race to be decided");
     await until(() => slow.cancel.mock.calls.length > 0, "the loser's cancel");
     // Asked to stop in the winner's decision; the process is still there, so the slot stays held.
     await new Promise((r) => setTimeout(r, 50));
     expect(loser()).toMatchObject({ state: "stopping", stop_requested_at: expect.any(String) });
-    expect(liveClaims().map((c) => c.attempt_id)).toEqual([loser().attempt_id]);
+    // The winner is not stopped by its own decision: its attempt waits for its own proof.
+    expect(winnerAttempt()).toMatchObject({ stop_requested_at: null });
+    expect(liveClaims().map((c) => c.attempt_id).sort()).toEqual([loser().attempt_id, winnerAttempt().attempt_id].sort());
     expect(rig!.db.prepare("SELECT 1 FROM scheduler_events WHERE task_id = ? AND type = 'attempt.stopping'").get(taskId)).toBeTruthy();
     evidence.units.set(attemptUnit(loser().attempt_id, "plane"), "empty"); // the proof
-    await until(() => loser().state === "settled", "the loser to reach its proof");
+    evidence.units.set(attemptUnit(winnerAttempt().attempt_id, "plane"), "empty");
+    await until(() => loser().state === "settled" && winnerAttempt().state === "settled", "both attempts to reach their proof");
     await until(() => liveClaims().length === 0, "claims released");
   });
 
