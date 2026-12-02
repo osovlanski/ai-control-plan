@@ -11,7 +11,7 @@ import { buildContextObservation } from "@agent-plane/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, evidenceText, verdictText, type TaskVerdict } from "../src/task.js";
-import { aos, bearer, bootPlane, type Plane } from "./helpers.js";
+import { aos, bearer, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
 let plane: Plane | undefined;
 afterEach(async () => { await plane?.close(); plane = undefined; });
@@ -41,6 +41,50 @@ function awaitEvent(id: string, type: string): Promise<void> {
     const off = plane!.built.bus.subscribe(id, (p) => { if (p.event?.type === type) { off(); resolve(); } });
   });
 }
+
+it("reports the plane's wait and resource status with the real aos binary", async () => {
+  const running = plane = await bootPlane(TWO_FAKES + "scheduler:\n  enabled: false\n  resources:\n    gpu: 1\n");
+  const { taskId } = running.built.tasks.create({ goal: "Inspect a resource wait" });
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const wait = (id: string, ...args: string[]) => run(process.execPath, [bin, "task", "wait", id, ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const served = async () => {
+    const res = await running.built.app.inject({
+      method: "GET", url: `/api/tasks/${taskId}/wait`, headers: auth(),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+
+  expect(JSON.parse((await wait(taskId, "--json")).stdout)).toMatchObject({
+    condition: null, openDispatch: null, resourceWait: null, schedulerEnabled: false,
+  });
+  expect((await wait(taskId)).stdout).toContain("No wait condition.");
+
+  const notBefore = new Date(Date.now() + 3_600_000).toISOString();
+  running.built.scheduler.attach(taskId, {
+    kind: "resource", resource: "gpu", notBefore, reason: "Wait for the test pool",
+  });
+  const snapshot = await served();
+  expect(snapshot).toMatchObject({
+    condition: { kind: "resource", state: "active" },
+    resourceWait: { resource: "gpu", blockedBy: "condition", queuePosition: 0 },
+  });
+  expect(JSON.parse((await wait(taskId, "--json")).stdout)).toEqual(snapshot);
+  const human = (await wait(taskId)).stdout;
+  expect(human).toContain("Wait: resource · active");
+  expect(human).toContain("Reason: Wait for the test pool");
+  expect(human).toContain(`Not before: ${notBefore}`);
+  expect(human).toContain("Resource: gpu · condition · 1 available, 1 needed");
+  expect(human).not.toContain("Queue position:");
+  expect(await served()).toEqual(snapshot);
+  expect(running.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+  await expect(wait("missing", "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+  });
+}, 30_000);
 
 it("reports recorded and unavailable context with the real aos binary", async () => {
   const running = plane = await bootPlane();

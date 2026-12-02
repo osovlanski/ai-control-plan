@@ -96,7 +96,7 @@ Columns:
 | Saved planning drafts (Missions → Ideas) | `GET /api/mission-ideas` | **`aos ideas ls [--stage <stage>]`**, **`aos ideas show <id>`**; both support `--json` and use the workspace credential with `commands.write` | — | P1 |
 | Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | **`aos ideas add\|edit`** with a client UUID and expected revision | — | P1 |
 | Mission list / attention (`useBoard`, `Overview.tsx:29`) | `GET /api/tasks` | **`aos task ls [--attention] [--state] [--stage]`** (`--attention` = the plane's stage `needs-you`) | — | P0 |
-| Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id`, `/wait` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | `/wait` is not read yet | P0 |
+| Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | — | P0 |
 | Context readout (`TaskDetail`) | `GET /api/tasks/:id/context` | **`aos task context <id> [--json]`** (`context.read`). Displays the plane's observation, freshness, and continuation state when available. | — | P0 |
 | Run and handoff provenance (`TaskProvenance`, `TaskDetail` Provenance tab, tlm-03) | `GET /api/tasks/:id/provenance` (API 2.12) | **`aos task provenance <id> [--json]`** (tlm-03); embedded by `aos task show` (same read, same `provenanceText`) | — | P1 |
 | Run estimate and recommendation (`TaskDetail` Usage tab, qcq-03) | `GET /api/tasks/:id/estimate` (API 2.15), `GET /api/tasks/:id/estimates/recorded` (API 2.16) | **`aos task estimate <id> [--deadline] [--approval-required] [--assistant]`**, **`aos task estimate <id> --recorded`** (qcq-03) | — | P1 |
@@ -109,7 +109,8 @@ Columns:
 | Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | — | `aos task approve\|deny <id> [--request <rid>]`, `aos approvals` (F5) | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | — | `aos task stop <id>` | P0 |
 | Run now (`Inspector`, `ShellView`) | `POST /api/tasks/:id/run-now` | — | `aos task run-now <id>` | P1 |
-| Attach wait (`Inspector`) | `POST /api/tasks/:id/wait` | — | `aos task wait <id> --until <iso> [--quota]` | P1 |
+| Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |
+| Attach wait (`Inspector`) | `POST /api/tasks/:id/wait` | — | `aos task wait <id> --until <iso> [--quota]` (proposed write flags) | P1 |
 | Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | — | `aos task checkpoint <id> [--list]` | P1 |
 | Restart (`TaskDetail`, `Restart.tsx`) | `POST /api/tasks/:id/restart` | — | `aos task restart <id>` | P0 (recovery) |
 | Hand off (`ShellView`), handoff history (`TaskDetail`) | `POST /api/tasks/:id/handoff`, `GET …/handoffs` | — | `aos task handoff <id> [--to]` | P0 (recovery) |
