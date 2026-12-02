@@ -499,21 +499,37 @@ export class AttemptStore {
     return this.get(id)!;
   }
 
-  /** Whether the task's compare or race group is open: running, not yet decided (packet 2.7). */
-  groupOpen(taskId: string): boolean {
+  /**
+   * Whether the task's compare or race group is still alive: running, not decided (no `comparisons`
+   * row), and for a race no candidate has won. A queued candidate of a live group must not be dropped
+   * by the sweep. Distinct from `groupOpen`, which also asks whether a grant may happen now.
+   */
+  groupAlive(taskId: string): boolean {
     const t = this.db.prepare("SELECT state, mode FROM tasks WHERE id = ?").get(taskId) as { state: string; mode: string } | undefined;
     if (!t || t.state !== "RUNNING" || (t.mode !== "compare" && t.mode !== "race")) return false;
     if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(taskId)) return false;
-    return !(t.mode === "race" && (this.raceWon(taskId) || this.raceSettling(taskId)));
+    return !(t.mode === "race" && this.raceWon(taskId));
+  }
+
+  /**
+   * Whether a queued candidate may be granted now (packet 2.7): the group is alive and, for a race,
+   * no candidate's outcome is still unknown. A group that is alive but not open (a race whose first
+   * candidate's result is not yet persisted) keeps its queued candidates and grants them later.
+   */
+  groupOpen(taskId: string): boolean {
+    if (!this.groupAlive(taskId)) return false;
+    const t = this.db.prepare("SELECT mode FROM tasks WHERE id = ?").get(taskId) as { mode: string };
+    return !(t.mode === "race" && this.raceSettling(taskId));
   }
 
   /**
    * A race candidate's attempt is already `settled` (its stream closed and the unit emptied) while its
    * session's result is not yet persisted. That session may still be the winner, so the slot its proof
    * freed is not granted yet; the settlement callback schedules the pass again once the result is in.
+   * Harness candidates only: a legacy one has no result row, and none can queue (it holds no account).
    */
   private raceSettling(taskId: string): boolean {
-    return !!this.db.prepare(`SELECT 1 FROM execution_attempts a WHERE a.task_id = ? AND a.kind = 'candidate' AND a.state = 'settled' AND a.session_id IS NOT NULL
+    return !!this.db.prepare(`SELECT 1 FROM execution_attempts a WHERE a.task_id = ? AND a.kind = 'candidate' AND a.execution_path = 'harness' AND a.state = 'settled' AND a.session_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM execution_results r WHERE r.session_id = a.session_id)`).get(taskId);
   }
 
@@ -544,9 +560,10 @@ export class AttemptStore {
    * (`never_entered`) with its claims released, so nothing grants or launches it later. An entered
    * loser is stopped by its own path (the loser stop, 04c part 2). Inside the caller's transaction.
    */
-  dropUnenteredCandidates(taskId: string, reason: string): Released[] {
+  dropUnenteredCandidates(taskId: string, reason: string, opts: { withoutSession?: boolean } = {}): Released[] {
     const released: Released[] = [];
     for (const a of this.db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND state IN ('queued','held') ORDER BY candidate_slot").all(taskId) as AttemptRow[]) {
+      if (opts.withoutSession && a.session_id) continue; // a start already carries it: its own commit decides
       if (a.state === "queued") this.dropQueued(a.attempt_id, reason);
       else released.push(...this.finalize(a, "never_entered", reason));
     }
@@ -593,7 +610,7 @@ export class AttemptStore {
     if (!moved) throw new Error(`attempt ${attemptId} is not queued`);
     // A direct start's own process owns it until its session binds: bound that ownership (2c, PR #300
     // review finding 6), so a start that hangs before the provider cannot hold the claim for ever.
-    if (!dispatchId && this.get(attemptId)!.kind === "direct") {
+    if (!dispatchId && ["direct", "candidate"].includes(this.get(attemptId)!.kind)) {
       this.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(this.now().getTime() + HELD_LAUNCH_MS).toISOString(), attemptId);
     }
     const a = this.get(attemptId)!;
@@ -642,9 +659,9 @@ export class AttemptStore {
       ORDER BY queue_key, task_id, candidate_slot`).all() as AttemptRow[];
   }
 
-  /** Held direct attempts with no session whose launch deadline has passed: nothing owns them any more. */
+  /** Held direct or candidate attempts with no session whose launch deadline has passed: nothing owns them any more. */
   expiredLaunches(taskId: string): string[] {
-    return (this.db.prepare(`SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND state = 'held' AND kind = 'direct'
+    return (this.db.prepare(`SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND state = 'held' AND kind IN ('direct','candidate')
       AND dispatch_id IS NULL AND session_id IS NULL AND deadline_at IS NOT NULL AND deadline_at <= ?`).all(taskId, this.iso()) as { attempt_id: string }[]).map(r => r.attempt_id);
   }
 
@@ -1026,7 +1043,7 @@ export class AttemptStore {
     // terminal, or neither a `reserved` dispatch nor an active wait names it (packet 2.13 item 2).
     for (const q of this.db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? AND state = 'queued'").all(taskId) as AttemptRow[]) {
       // A candidate waits as its own row while its group is open (packet 2.5.3, 2.7): nothing else names it.
-      const waiting = q.kind === "candidate" ? (this.groupOpen(taskId) ? { 1: 1 } : undefined) : this.db.prepare(`SELECT 1 FROM dispatches WHERE dispatch_id = ? AND phase = 'reserved'
+      const waiting = q.kind === "candidate" ? (this.groupAlive(taskId) ? { 1: 1 } : undefined) : this.db.prepare(`SELECT 1 FROM dispatches WHERE dispatch_id = ? AND phase = 'reserved'
         UNION ALL SELECT 1 FROM wait_conditions WHERE attempt_id = ? AND state = 'active'`).get(q.dispatch_id ?? "", q.attempt_id);
       if (terminal || !waiting) this.dropQueued(q.attempt_id, reason);
     }

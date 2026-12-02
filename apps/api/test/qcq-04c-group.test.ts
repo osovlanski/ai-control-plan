@@ -6,7 +6,8 @@
  * the fake exit evidence reads, so an account claim is released by a strong proof (2.6.1).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
+import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
+import { SessionStore } from "../src/modules/harness/session-store.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 
@@ -196,5 +197,138 @@ describe("candidate grants (packet 2.5.2 G) and group settlement (2.7 step 3)", 
     await until(() => liveClaims().length === 0, "claims released");
     expect(attemptsOf(taskId)[1]).toMatchObject({ state: "dropped", exit_proof: "never_entered", session_id: null });
     expect(runsOf(taskId)).toHaveLength(1);
+  });
+});
+
+/** A task in ROUTING with its group opened through the scheduler alone: no worktree, nothing launches (the tests drive the rest). */
+function openBare(mode: "compare" | "race", assistants: string[], path: "harness" | "legacy" = "harness") {
+  const taskId = rig!.built.tasks.create({ goal: GOAL }).taskId;
+  rig!.built.tasks.setMode(taskId, mode);
+  rig!.built.tasks.transition(taskId, "ROUTING");
+  const opened = rig!.db.transaction(() => rig!.built.scheduler.openGroup(taskId, assistants.map((assistantId) => ({
+    assistantId, path, plan: { mode, share: assistants.length, worktree: null, routingDecisionRef: null },
+  }))))();
+  if (opened.outcome !== "opened") throw new Error("group not opened");
+  return { taskId, slots: opened.slots };
+}
+
+describe("#315 review: the sweep and the race-settling window (B1)", () => {
+  it("a sweep between the first candidate's exit and its result keeps the queued candidate, so a failing race still runs slot 2", async () => {
+    await boot();
+    const taskId = rig!.built.tasks.create({ goal: `${GOAL} [FAKE:FAIL]`, repoPath: rig!.repo }).taskId;
+    const orig = SessionStore.prototype.terminalize;
+    let fired = false; let during: Attempt[] = [];
+    vi.spyOn(SessionStore.prototype, "terminalize").mockImplementation(function (this: SessionStore, ...args: Parameters<SessionStore["terminalize"]>) {
+      if (!fired) {
+        fired = true;
+        // Provider exited, the result is not written yet (in production, verification runs in this gap).
+        (rig!.built.scheduler as unknown as { releaseIdleClaims(): void }).releaseIdleClaims();
+        during = attemptsOf(taskId);
+      }
+      return orig.apply(this, args);
+    });
+    expect((await parallel(taskId, ["fake-a", "fake-c"], "race")).statusCode).toBe(200);
+    await until(() => state(taskId).state === "FAILED", "the race to fail");
+    expect(during.map((a) => [a.candidate_slot, a.state])).toEqual([[1, "settled"], [2, "queued"]]);
+    expect(runsOf(taskId).map((r) => r.assistant_id)).toEqual(["fake-a", "fake-c"]);
+  });
+
+  it("the grant pass still waits in that window: a queued candidate is alive but not grantable", () => {
+    // Fixture: a race at limit 1 whose first candidate's attempt is settled with no result row.
+    return (async () => {
+      await boot();
+      const { taskId, slots } = openBare("race", ["fake-a", "fake-c"]);
+      expect(slots.map((x) => x.state)).toEqual(["held", "queued"]);
+      const store = new AttemptStore(rig!.db);
+      const first = slots[0]!.attemptId;
+      rig!.db.prepare("INSERT INTO runs (id, task_id, assistant_id, state, session_state, started_at) VALUES ('es_fix_1', ?, 'fake-a', 'COMPLETED', 'COMPLETED', ?)").run(taskId, new Date().toISOString());
+      rig!.db.prepare("UPDATE execution_attempts SET session_id = 'es_fix_1' WHERE attempt_id = ?").run(first);
+      rig!.db.prepare("UPDATE execution_attempts SET state = 'live', entered_at = ?, entered_boot_id = 'FAKE-boot' WHERE attempt_id = ?").run(new Date().toISOString(), first);
+      rig!.db.prepare("UPDATE execution_attempts SET state = 'settled', exit_proof = 'unscoped_exit', final_at = ? WHERE attempt_id = ?").run(new Date().toISOString(), first);
+      // Settled, no result row yet: alive, not open.
+      expect([store.groupAlive(taskId), store.groupOpen(taskId)]).toEqual([true, false]);
+      // A persisted failure: grantable. A persisted success: no longer alive (the race is won).
+      const put = (result: object) => rig!.db.prepare("INSERT OR REPLACE INTO execution_results (session_id, terminal_state, outcome, result, at) VALUES ('es_fix_1', 'COMPLETED', ?, ?, ?)")
+        .run((result as { outcome: string }).outcome, JSON.stringify(result), new Date().toISOString());
+      put({ outcome: "failed" });
+      expect([store.groupAlive(taskId), store.groupOpen(taskId)]).toEqual([true, true]);
+      put({ outcome: "completed", verification: { passed: true } });
+      expect([store.groupAlive(taskId), store.groupOpen(taskId)]).toEqual([false, false]);
+      put({ outcome: "completed", verification: { passed: false } });
+      expect(store.groupOpen(taskId)).toBe(true); // a completed run that failed verification is not a win
+    })();
+  });
+});
+
+describe("#315 review: a start that throws after group open (B2)", () => {
+  it("drops the candidates it granted, releases the account, settles the group and rethrows", async () => {
+    await boot({ limit: 2 });
+    const bridge = (rig!.built.orchestrator as unknown as { harnessBridge: { start: (...a: unknown[]) => unknown } }).harnessBridge;
+    vi.spyOn(bridge, "start").mockImplementation(() => { throw new Error("FAKE-start-failure-not-real"); });
+    const taskId = rig!.built.tasks.create({ goal: GOAL, repoPath: rig!.repo }).taskId;
+    const res = await parallel(taskId, ["fake-a", "fake-c"], "compare");
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect(liveClaims()).toEqual([]);
+    expect(attemptsOf(taskId).map((a) => [a.state, a.exit_proof])).toEqual([["dropped", "never_entered"], ["dropped", "never_entered"]]);
+    expect(attemptsOf(taskId)[0]!.reason).toContain("launch_failed");
+    // Not left RUNNING with nothing running: a compare where none ran waits for the operator.
+    expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
+  });
+
+  it("a granted candidate has a launch deadline; one that never launches is dropped by the sweep and the group settles", async () => {
+    await boot({ limit: 2 });
+    const { taskId, slots } = openBare("compare", ["fake-a", "fake-c"]);
+    expect(slots.map((x) => x.state)).toEqual(["held", "held"]);
+    const deadlines = attemptsOf(taskId).map((a) => (a as Attempt & { deadline_at: string | null }).deadline_at);
+    expect(deadlines.every((d) => typeof d === "string")).toBe(true);
+    rig!.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE task_id = ?").run(new Date(Date.now() - 1000).toISOString(), taskId);
+    await rig!.built.scheduler.tick();
+    await until(() => state(taskId).state !== "RUNNING", "the group to settle");
+    expect(attemptsOf(taskId).map((a) => a.state)).toEqual(["dropped", "dropped"]);
+    expect(liveClaims()).toEqual([]);
+    expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
+  });
+});
+
+describe("#315 review: guards whose removal broke nothing (N4)", () => {
+  it("a candidate dropped while its launch awaits the recompose never starts a provider", async () => {
+    await boot();
+    const taskId = rig!.built.tasks.create({ goal: `${GOAL} [FAKE:APPROVAL]`, repoPath: rig!.repo }).taskId;
+    const res = await parallel(taskId, ["fake-a", "fake-c"], "compare");
+    const [{ runId: firstRun }] = (res.json() as { runs: Array<{ runId: string }> }).runs as [{ runId: string }];
+    await until(() => pendingApproval(firstRun) !== undefined, "the first candidate to wait on its approval");
+    const composer = (rig!.built.orchestrator as unknown as { dispatchComposer: { composeForDispatch: (...a: unknown[]) => Promise<unknown> } }).dispatchComposer;
+    const real = composer.composeForDispatch.bind(composer);
+    vi.spyOn(composer, "composeForDispatch").mockImplementation(async (...a: unknown[]) => {
+      // The race is decided, the task cancelled: the held attempt is dropped while the launch awaits.
+      const second = attemptsOf(taskId)[1]!;
+      rig!.db.transaction(() => new AttemptStore(rig!.db).dropIfHeld(second.attempt_id, "dropped during the recompose"))();
+      return real(...a);
+    });
+    await rig!.built.orchestrator.respondApproval(taskId, pendingApproval(firstRun)!.id, true);
+    await until(() => attemptsOf(taskId)[1]!.state === "dropped", "the second candidate to be dropped");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(runsOf(taskId).map((r) => r.assistant_id)).toEqual(["fake-a"]);
+    expect(liveClaims()).toEqual([]);
+  });
+
+  it("launching a granted candidate of a group that is no longer alive drops it, without a provider", async () => {
+    await boot();
+    const { taskId, slots } = openBare("compare", ["fake-a"]);
+    expect(slots[0]!.state).toBe("held");
+    rig!.db.prepare("UPDATE tasks SET state = 'WAITING_INPUT' WHERE id = ?").run(taskId);
+    await rig!.built.orchestrator.launchGrantedCandidate(slots[0]!.attemptId);
+    expect(attemptsOf(taskId)[0]).toMatchObject({ state: "dropped", exit_proof: "never_entered", reason: expect.stringContaining("group_closed") });
+    expect(runsOf(taskId)).toEqual([]);
+    expect(liveClaims()).toEqual([]);
+  });
+
+  it("boot's account reconcile leaves a queued candidate alone: the commit decides it", async () => {
+    await boot();
+    const { taskId, slots } = openBare("compare", ["fake-a", "fake-c"]);
+    expect(slots.map((x) => x.state)).toEqual(["held", "queued"]);
+    rig!.config.accounts!.groups.acct!.members = [{ assistant: "fake-a", runAs: "plane" }]; // fake-c left the account
+    (rig!.built.scheduler as unknown as { reconcileQueuedAccounts(): void }).reconcileQueuedAccounts();
+    expect(attemptsOf(taskId)[1]).toMatchObject({ state: "queued" });
   });
 });

@@ -460,17 +460,21 @@ export class Scheduler {
    * that missed its event.
    */
   releaseIfIdle(taskId: string, reason: string, mode: 'runtime' | 'boot' = 'runtime'): void {
+    let expiredCandidate = false;
     const released = this.d.db.transaction((): Released[] => {
       // A granted direct start that never reached its session or the provider before its launch
       // deadline (2c, PR #300 review finding 6): the sweep drops it, and the task needs the operator.
       const expired = mode === 'runtime' ? this.attempts.expiredLaunches(taskId) : [];
       const freed = this.attempts.settleIdle(taskId, mode, reason);
+      expiredCandidate = expired.some(id => this.attempts.get(id)?.kind === 'candidate' && this.attempts.get(id)?.state === 'dropped');
       if (expired.some(id => this.attempts.get(id)?.state === 'dropped') && this.d.tasks.get(taskId)?.state === 'ROUTING') {
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error'); // the drop is on the record as `attempt.dropped`
       }
       return freed;
     })();
     this.afterRelease(released);
+    // A candidate the sweep dropped (its launch deadline passed) may have been the last one the group waited for.
+    if (expiredCandidate) void this.d.orchestrator.settleGroupAfterDrop(taskId).catch(error => this.d.onError?.(error));
   }
 
   /**

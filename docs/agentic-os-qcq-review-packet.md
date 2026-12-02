@@ -2272,10 +2272,28 @@ before (K4b). Where part 1 and the sections above differ:
 5. **A decided race drops the candidates that have not entered** (`dropUnenteredCandidates`, reason
    `race_decided`), before the existing cancel of the running ones. A running loser is still stopped by
    today's path; its `stopping` state, the legacy loser table and the drain are part 2.
-6. **`settleIdle` leaves a queued candidate alone** while its group is open (nothing else names it), and
-   boot's account reconcile skips candidates (part 3). A candidate whose account changed while it waited
-   is refused by the commit (`account_changed`) and dropped.
-7. **Not in part 1:** the stop of a running or starting loser (`stop_requested_at` on `starting` and
+6. **`settleIdle` leaves a queued candidate alone** while its group is alive (nothing else names it), and
+   boot's account reconcile skips candidates (part 3; a candidate's `routing_decision_id` is null, which
+   the reconcile already skips, so the explicit skip is a documented no-op). A candidate whose account
+   changed while it waited is refused by the commit (`account_changed`) and dropped.
+7. **Fixes for the Claude review of #315 (FAIL, two blocking).**
+   - **B1, alive is not open.** `groupOpen` (may a grant happen now) was also the sweep's test for
+     whether a queued candidate should exist. In the race-settling window it is false, so a sweep
+     dropped slot 2 and a race whose first candidate then failed ended without running it. The sweep
+     now asks `groupAlive` (running, undecided, no race winner); only the grant asks `groupOpen`.
+     `raceSettling` is limited to Harness candidates (a legacy one has no result row).
+   - **B2, a start that throws after open.** Group open commits claims and `RUNNING`; anything after
+     it can throw. `startParallel` now drops the candidates no session carries, settles the group
+     (a compare where none ran waits for the operator, a race fails), and rethrows. A granted candidate
+     also gets the launch deadline a direct start has (`HELD_LAUNCH_MS`), `expiredLaunches` covers
+     candidates, and the sweep that drops an expired one settles the group (`settleGroupAfterDrop`).
+     `settleGroupIfDone` first checks that no candidate session is running.
+   - A queued candidate is bound (`bindComposition`) only at its grant, not at open (N3). The grant
+     recomposes with `composeForDispatch` directly, so a composer throw drops the candidate
+     `launch_failed` where `recompose` would fall back to route-only: stricter on purpose (N2).
+   - Tests now pin the guards whose removal broke nothing (the post-await `held` check, the group-alive
+     check at launch, `raceWon`); each of the review's blockers and those guards fails a test when removed.
+8. **Not in part 1:** the stop of a running or starting loser (`stop_requested_at` on `starting` and
    `live` candidates, the legacy `start` outcomes and the drain), and group recovery at boot. The
    existing cancel path covers a running loser meanwhile.
 

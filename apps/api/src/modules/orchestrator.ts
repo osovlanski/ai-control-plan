@@ -2551,23 +2551,33 @@ export class Orchestrator {
     // attempt (queued, with its bound plan), routes it, grants what is free and moves the task to RUNNING.
     // With it off nothing is written here and the candidates start as before.
     const opened = this.openGroup(taskId, mode, assistantIds, plans, worktrees);
-    if (opened && !opened.some((c) => c.state === "held")) {
-      // Nothing launches now (every candidate queued or refused): the group settles on what the drops decide.
-      await this.settleGroupIfDone(taskId, mode);
-    }
-    if (plans.size > 0) {
-      started.push(...(await this.startComposedCandidates(taskId, mode, assistantIds, plans, worktrees, opened)));
-    } else {
-      for (const assistantId of assistantIds) {
-        const slot = opened?.find((c) => c.assistantId === assistantId);
-        if (slot && slot.state !== "held") continue; // queued (the grant pass launches it) or refused
-        const { runId } = await this.startTask(taskId, assistantId, {
-          parallel: true,
-          worktree: worktrees.get(assistantId),
-          ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
-        });
-        started.push({ runId, assistantId });
+    try {
+      if (opened && !opened.some((c) => c.state === "held")) {
+        // Nothing launches now (every candidate queued or refused): the group settles on what the drops decide.
+        await this.settleGroupIfDone(taskId, mode);
       }
+      if (plans.size > 0) {
+        started.push(...(await this.startComposedCandidates(taskId, mode, assistantIds, plans, worktrees, opened)));
+      } else {
+        for (const assistantId of assistantIds) {
+          const slot = opened?.find((c) => c.assistantId === assistantId);
+          if (slot && slot.state !== "held") continue; // queued (the grant pass launches it) or refused
+          const { runId } = await this.startTask(taskId, assistantId, {
+            parallel: true,
+            worktree: worktrees.get(assistantId),
+            ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
+          });
+          started.push({ runId, assistantId });
+        }
+      }
+    } catch (err) {
+      // Group open committed claims and RUNNING: a start that throws now must not leave them behind
+      // (#315 review B2). Candidates no session carries are dropped; one that started keeps its own path.
+      if (opened) {
+        announceReleased(this.db, this.db.transaction(() => new AttemptStore(this.db).dropUnenteredCandidates(taskId, `launch_failed: ${message(err)}`, { withoutSession: true }))());
+        await this.settleGroupIfDone(taskId, mode).catch(() => undefined);
+      }
+      throw err;
     }
     this.notice(
       taskId,
@@ -2638,14 +2648,16 @@ export class Orchestrator {
     worktrees: Map<string, { worktreePath: string; branch: string; baseRef: string }>,
     opened?: OpenedCandidate[],
   ): Promise<Array<{ runId: string; assistantId: string }>> {
+    // A queued candidate binds again at its grant (it recomposes then), so only the granted ones bind now.
     const bound = [];
-    for (const assistantId of assistantIds) bound.push(await this.bindComposedCandidate(taskId, assistantId, plans.get(assistantId)!, worktrees.get(assistantId)!));
+    for (const assistantId of assistantIds) {
+      if (opened && opened.find((c) => c.assistantId === assistantId)?.state !== "held") continue;
+      bound.push(await this.bindComposedCandidate(taskId, assistantId, plans.get(assistantId)!, worktrees.get(assistantId)!));
+    }
 
     if (this.tasks.get(taskId)?.state !== "RUNNING") this.publishState(taskId, this.tasks.transition(taskId, "RUNNING"));
     const started: Array<{ runId: string; assistantId: string }> = [];
     for (const b of bound) {
-      // A queued candidate is launched by the grant pass from its bound plan; a refused one never starts.
-      if (opened && opened.find((c) => c.assistantId === b.assistantId)?.state !== "held") continue;
       started.push(this.launchComposedCandidate(taskId, mode, b));
     }
     return started;
@@ -2755,7 +2767,7 @@ export class Orchestrator {
       this.notice(taskId, "warn", `${a.assistant_id} did not start: ${reason}`);
       if (mode === "compare" || mode === "race") await this.settleGroupIfDone(taskId, mode);
     };
-    if ((mode !== "compare" && mode !== "race") || !store.groupOpen(taskId)) return void await drop("group_closed: the group was decided or cancelled before this candidate launched");
+    if ((mode !== "compare" && mode !== "race") || !store.groupAlive(taskId)) return void await drop("group_closed: the group was decided or cancelled before this candidate launched");
     if (a.execution_path === "harness" && !plan.worktree) return void await drop("launch_failed: the bound plan has no worktree");
     try {
       if (a.execution_path === "harness") {
@@ -2778,6 +2790,12 @@ export class Orchestrator {
     }
   }
 
+  /** The sweep dropped a candidate that never launched (its launch deadline passed): the group settles on what is left. */
+  async settleGroupAfterDrop(taskId: string): Promise<void> {
+    const mode = this.tasks.get(taskId)?.mode;
+    if (mode === "compare" || mode === "race") await this.settleGroupIfDone(taskId, mode);
+  }
+
   /**
    * Group settlement (packet 2.7 step 3) for a drop that has no session to settle: when no candidate
    * is unfinished and the task is still `RUNNING`, a race fails (every candidate failed or was
@@ -2786,6 +2804,8 @@ export class Orchestrator {
   private async settleGroupIfDone(taskId: string, mode: "compare" | "race"): Promise<void> {
     const store = new AttemptStore(this.db);
     if (this.tasks.get(taskId)?.state !== "RUNNING" || store.unfinishedCandidates(taskId).length > 0) return;
+    // A candidate that is running settles through its own session: only a group with nothing left to run is done here.
+    if (this.runsOfTask(taskId).length > 0 || this.liveHarnessSessions(taskId).length > 0) return;
     if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(taskId)) return;
     const ran = this.db.prepare("SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1").get(taskId) as { id: string } | undefined;
     const refused = (this.db.prepare("SELECT candidate_slot, assistant_id, reason FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND state = 'dropped' ORDER BY candidate_slot").all(taskId) as Array<{ candidate_slot: number; assistant_id: string | null; reason: string | null }>)
