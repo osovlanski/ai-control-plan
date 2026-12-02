@@ -1018,8 +1018,11 @@ export function buildServer(deps: ServerDeps): BuiltServer {
    */
   app.post<{ Params: { id: string }; Body: unknown }>("/api/tasks/:id/wait/window", taskStart, (req, reply) => {
     const taskId = req.params.id;
-    if (!tasks.get(taskId)) return reply.status(404).send({ error: "not found" });
+    const row = tasks.get(taskId);
+    if (!row) return reply.status(404).send({ error: "not found" });
     if (isNarrow(req)) return refuse(reply, 403, "narrow_credential", "this credential may not bound a wait");
+    // Cheap state refusal before any estimate (`boundWait` repeats it in its transaction).
+    if (row.state !== "WAITING_RESOURCE") return refuse(reply, 409, "invalid_state", `Task is ${row.state}; only a waiting task's wait can be bounded`, { currentState: row.state });
     const body = (req.body ?? {}) as Record<string, unknown>;
     if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId" && k !== "generation")) {
       return refuse(reply, 400, "invalid_input", "body must be { assistantId?, generation? }");
