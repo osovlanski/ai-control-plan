@@ -19,19 +19,19 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const CLAUDES = { "fake-a": { provider: "fake" }, "fake-c": { provider: "fake" } } as const;
+const CLAUDES = { "fake-a": { provider: "fake" }, "fake-c": { provider: "fake" }, "fake-d": { provider: "fake" } } as const;
 const GOAL = "Add a typed helper to the TypeScript parser module";
 
-async function boot(opts: { enforce?: boolean; limit?: number; harnessCandidates?: boolean } = {}) {
+async function boot(opts: { enforce?: boolean; limit?: number; harnessCandidates?: boolean; third?: boolean } = {}) {
   rig = await bootRig({
     assistants: CLAUDES,
     configure: (c) => {
       c.policy.approvalMode = "prompt-on-escalation"; // `[FAKE:APPROVAL]` holds a live provider until answered
       c.accounts = { enforce: opts.enforce ?? true, defaultLimit: null, maxInheritedKeys: 3,
-        groups: { acct: { provider: "fake", limit: opts.limit ?? 1, members: [{ assistant: "fake-a", runAs: "plane" }, { assistant: "fake-c", runAs: "plane" }] } } };
+        groups: { acct: { provider: "fake", limit: opts.limit ?? 1, members: [{ assistant: "fake-a", runAs: "plane" }, { assistant: "fake-c", runAs: "plane" }, ...(opts.third ? [{ assistant: "fake-d", runAs: "plane" }] : [])] } } };
     },
   });
-  for (const id of ["fake-a", "fake-c"]) Object.defineProperty(rig.built.registry.adapter(id as never), "scopedSpawn", { value: true });
+  for (const id of ["fake-a", "fake-c", "fake-d"]) Object.defineProperty(rig.built.registry.adapter(id as never), "scopedSpawn", { value: true });
   setExitEvidence(rig.db, new FakeExitEvidence());
   configureExitProofs(rig.db, { watchMs: 5 });
   return rig;
@@ -275,6 +275,27 @@ describe("#315 review: a start that throws after group open (B2)", () => {
     expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
   });
 
+  it("a start that throws on the second candidate keeps the first one running: only candidates no session carries are dropped (M17)", async () => {
+    await boot({ limit: 2 });
+    const bridge = (rig!.built.orchestrator as unknown as { harnessBridge: { start: (...a: unknown[]) => unknown } }).harnessBridge;
+    const real = bridge.start.bind(bridge);
+    let calls = 0;
+    vi.spyOn(bridge, "start").mockImplementation((...a: unknown[]) => {
+      if (++calls === 2) throw new Error("FAKE-start-failure-not-real");
+      return real(...a);
+    });
+    const taskId = rig!.built.tasks.create({ goal: `${GOAL} [FAKE:APPROVAL]`, repoPath: rig!.repo }).taskId;
+    const res = await parallel(taskId, ["fake-a", "fake-c"], "compare");
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    const [first, second] = attemptsOf(taskId);
+    expect(first).toMatchObject({ state: expect.stringMatching(/^(starting|live)$/), session_id: expect.any(String) });
+    expect(second).toMatchObject({ state: "dropped", exit_proof: "never_entered" });
+    expect(liveClaims()).toEqual([{ task_id: taskId, attempt_id: first!.attempt_id }]);
+    expect(state(taskId).state).toBe("RUNNING");
+    await rig!.built.orchestrator.cancelTask(taskId);
+    await until(() => liveClaims().length === 0, "claims released");
+  });
+
   it("a granted candidate has a launch deadline; one that never launches is dropped by the sweep and the group settles", async () => {
     await boot({ limit: 2 });
     const { taskId, slots } = openBare("compare", ["fake-a", "fake-c"]);
@@ -287,6 +308,38 @@ describe("#315 review: a start that throws after group open (B2)", () => {
     expect(attemptsOf(taskId).map((a) => a.state)).toEqual(["dropped", "dropped"]);
     expect(liveClaims()).toEqual([]);
     expect(state(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "intervention_required" });
+  });
+});
+
+describe("#315 re-review: a deferred launch that fails while another candidate still runs (N7)", () => {
+  it("limit 2, three race candidates: slot 3 fails at its deferred launch while slot 2 is live, and the task stays RUNNING until slot 2 settles", async () => {
+    await boot({ limit: 2, third: true });
+    const taskId = rig!.built.tasks.create({ goal: `${GOAL} [FAKE:APPROVAL]`, repoPath: rig!.repo }).taskId;
+    const res = await parallel(taskId, ["fake-a", "fake-c", "fake-d"], "race");
+    expect(res.statusCode, res.body).toBe(200);
+    const runs = (res.json() as { runs: Array<{ runId: string }> }).runs;
+    expect(runs).toHaveLength(2); // slots 1 and 2 hold the two account slots, slot 3 is queued
+
+    expect(attemptsOf(taskId)[2]).toMatchObject({ state: "queued", candidate_slot: 3 });
+    await until(() => pendingApproval(runs[0]!.runId) !== undefined && pendingApproval(runs[1]!.runId) !== undefined, "both live candidates to wait on their approval");
+    // Slot 3's deferred launch fails in its own recompose, before any provider entry.
+    const composer = (rig!.built.orchestrator as unknown as { dispatchComposer: { composeForDispatch: (...a: unknown[]) => Promise<unknown> } }).dispatchComposer;
+    const real = composer.composeForDispatch.bind(composer);
+    vi.spyOn(composer, "composeForDispatch").mockImplementation(async (...a: unknown[]) => {
+      if ((a[0] as { assistantId: string }).assistantId === "fake-d") throw new Error("FAKE-recompose-failure-not-real");
+      return real(...a);
+    });
+    // Slot 1 is denied, so it ends without a result and frees its slot for slot 3.
+    await rig!.built.orchestrator.respondApproval(taskId, pendingApproval(runs[0]!.runId)!.id, false);
+    await until(() => attemptsOf(taskId)[2]!.state === "dropped", "slot 3 to fail at its deferred launch");
+    expect(attemptsOf(taskId)[2]).toMatchObject({ exit_proof: "never_entered", reason: expect.stringContaining("launch_failed") });
+    // Slot 2 is still live: the dropped launch must neither fail the race nor open a comparison under it.
+    expect(state(taskId).state).toBe("RUNNING");
+    expect(attemptsOf(taskId)[1]!.state).not.toBe("settled");
+    // When slot 2 finishes it decides the race.
+    await rig!.built.orchestrator.respondApproval(taskId, pendingApproval(runs[1]!.runId)!.id, true);
+    expect(await rig!.built.orchestrator.waitForSettled(taskId)).not.toBe("RUNNING");
+    await until(() => liveClaims().length === 0, "claims released");
   });
 });
 
