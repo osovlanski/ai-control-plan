@@ -2302,3 +2302,109 @@ and race; composed candidates at limit 1 with the second queued and the sweep le
 candidate launching from its plan after the proof; a race winner dropping it; a failed candidate freeing
 the slot; a deferred launch refused after the account changed; a task cancel). Each fails when its guard
 is removed (the race drop, the unrun count, the sweep exemption, the race readiness).
+
+### 8.9 qcq-04c part 2 as built (the loser stop)
+
+Part 2 is the race winner's stop of its losers, the legacy loser's start read, and the loser drain (2.7).
+Group recovery at boot is part 3. Enforcement is still refused at config load and tested through the 2.12
+seam; the stop applies with it off too, because the compat attempts of a legacy candidate are real attempts.
+Where part 2 and the sections above differ:
+
+1. **The winner decides in one transaction.** `settleParallelRun` on a race win drops every candidate that
+   has not entered (`race_decided`) and calls `AttemptStore.stopLosers`: every other candidate attempt that is
+   `starting` or `live` goes `stopping` with `stop_requested_at` (the 04b `requestStop`), keeping its claims
+   until its proof. A `starting` loser has no handle, so the stop is only a mark on its attempt.
+2. **Harness losers.** Unchanged paths deliver the cancel (`requestCancel` on a live session, the runner's
+   post-start check for a `starting` one). The post-start check now also reads the attempt's
+   `stop_requested_at` (`SessionStore.attemptStopRequested`), so a loss is honoured even with no cancel
+   recorded on the session.
+3. **Legacy loser whose provider call is unresolved** (`startTaskInner`, one read, before the run becomes
+   active). Only a candidate (`options.parallel`) reads it. When `adapter.start` resolves and the attempt has a
+   `stop_requested_at`, the run row is written (so the attempt has its `session_id`), then set
+   `outcome = 'rejected'`; it is never registered in `active`; its stream is read by `consume` in the loser
+   mode (an `ActiveRun` with `handingOff`, never registered, so settling writes the run's end and the attempt's
+   proof and makes no task transition); and `adapter.cancel` is called after `events()` and not awaited. A
+   deadline timer cancels again. A direct or dispatch start keeps the existing cancelled-dispatch check: only a
+   candidate takes the new path (a stop on a direct attempt is the task cancel's, already covered).
+4. **Legacy loser that is live.** The winner's loop no longer awaits `adapter.cancel`; the loser's own
+   `consume` loop is its drain, and its stream end writes `stream_closed_unverified` and releases the claim.
+5. **A loser that never started.** `startParallel` skips a slot whose attempt is no longer `held` (a race decided
+   while the earlier candidates were starting dropped it): without it the commit would refuse and the request
+   would fail a race that had a winner. That read exists only with enforcement on (`opened`); with it off the
+   legacy loop checks the task instead and starts nothing more once a race is decided (#317 review N2, added in
+   part 3).
+6. **A drained loser no longer writes the decided task's record** (#317 review N1, added in part 3). A rejected
+   run is flagged `loser` on its `ActiveRun`; `consume` still records its events and its run row, but
+   `applyEvent` skips the envelope update and the soft-threshold checkpoint for it. A loser that lives in no
+   registry is not cancelled again or awaited by `shutdown`; its deadline timer is `unref`'d so a stream that
+   never ends cannot hold the process up (N3). Its attempt stays `stopping` until a boot proof.
+7. **Not changed.** A start that rejects keeps today's `startFailed` (`stream_closed_unverified`, reason
+   `start failed`), since no handle exists to cancel or drain. A loser's later settlement never re-runs group
+   settlement for a decided group (`consumePlaneOwnsTerminal`, and the `comparisons` row).
+8. **Not in part 2:** group recovery at boot (part 3), the queued-candidate reconcile, 04d.
+
+Tests: `qcq-04c-losers.test.ts` (a live legacy loser whose cancel never resolves; a legacy loser whose start is
+unresolved when the race is decided: `stopping` with no session, then read, rejected, drained, cancelled once,
+never active; a candidate nobody asked to stop runs as before; a Harness live loser held `stopping` until its
+unit empties; a Harness loser that was still starting, stopped only through its attempt; a decided race's
+dropped slot is never started). Each fails when its guard is removed (the stop, the legacy read, the await of
+the winner's cancel, the await of the loser's cancel, the runner read, the skip). The #317 review added tests
+for the guards that survived: the parallel scope of the read, the stream read before the cancel, the winner's
+exclusion from the stop, `handingOff` on a loser that resolves late; part 3 added the loser's envelope (N1) and a
+race of three decided while the second starts (N2).
+
+### 8.10 qcq-04c part 3 as built (group recovery at boot)
+
+Part 3 is group recovery at boot (2.8.2 step 3). 04d (first-enable reconciliation by unit, deleting the
+compat writes, flipping `ACCOUNT_ENFORCEMENT_READY`) follows. Enforcement is still refused at config load and
+tested through the 2.12 seam. Where part 3 and the sections above differ:
+
+1. **Which groups.** A group is recovered as a group only when it was opened under enforcement, that is, a
+   candidate carries its `launch_plan_json` (`AttemptStore.hasPlannedCandidates`). A group of compat
+   candidates (enforcement off, or from before 04c) has none and keeps the boot it always had: its task is
+   failed. Packet 2.12: enforcement off changes nothing.
+2. **Execution recovery skips the group.** `Orchestrator.reconcileOnBoot` no longer settles such a task by
+   its latest session (the Harness step) or fails it (the legacy step). The legacy step still ends the dead
+   process's legacy runs. Mixed-ownership quarantine skips it too: a group's candidates are separate owners.
+3. **A granted candidate that never entered returns to `queued`.** In the boot sweep (`settleIdle`, boot
+   mode), a `held` candidate with no session, in a live group, goes back to `queued` with its queue key and
+   claims released (`requeueNotEntered`), instead of being dropped as one with no owner. A queued candidate
+   was already kept while its group is alive. After the barrier opens, the grant pass grants it and
+   `launchGrantedCandidate` launches it from its plan. A candidate a session carries is the session's to end.
+4. **Group settlement runs once, after the sweep** (`Orchestrator.recoverGroupsAtBoot`, called by
+   `Scheduler.reconcileOnBoot` after `releaseIdleClaims('boot')` and before the barrier opens), so every
+   attempt has its proof and every unentered candidate is queued again when it counts. For each running
+   group: a candidate session that is still not final (a resume offer) parks the task `WAITING_INPUT`
+   `intervention_required` (no automatic settle under a live session); a race with a persisted winner
+   (`AttemptStore.raceWinner`, the lowest successful slot) is decided now, dropping what has not entered, and
+   `finishComparison` merges it; otherwise `settleGroupIfDone` decides as at runtime. A queued candidate keeps
+   the group `RUNNING`.
+5. **A queued candidate's account is re-resolved at boot** (`Scheduler.reconcileCandidateAccounts`, after the
+   sweep and before `recoverGroupsAtBoot`). `reconcileQueuedAccounts` skips candidates, and the commit's
+   `account_changed` refusal only runs for a candidate that is granted. The grant pass never grants a candidate
+   whose account has no capacity (removed group, enforcement turned off, another group), so such a candidate
+   would stay `queued` for ever and keep its group `RUNNING` (#318 review B1). In a live group it is resolved
+   against the current declaration: an unchanged key with a compatible hash is kept (a changed limit only
+   refreshes the stored hash); otherwise it is dropped (`account_changed: <old> is now <new>`, or
+   `account_requires_harness` for a legacy start that now needs an account) and the group settles on the rest.
+6. **A race decided at boot is decided completely.** As at runtime, the transaction drops what has not entered
+   and calls `stopLosers`, and a loser session still offered for resume is released
+   (`releaseResumeOffered`, else quarantined) before `finishComparison`, so no later boot recovers it again
+   (#318 review N1). A loser that the sweep already settled has its proof and needs no stop.
+7. **Operator view of a parked group.** A group parked `intervention_required` (a candidate session that is not
+   final) is not settled by a later boot either, while that session is open. The operator ends or resumes the
+   session; the next boot, or the session's own end, settles the group. Not changed: a running group that already
+   has a `comparisons` row is skipped (only reachable by a kill between two statements), and two successful
+   results pick the lowest slot, not the first to finish.
+8. **Not changed.** A direct start with no session is still failed by the orchestrator's legacy boot (8.6 note 4).
+
+Tests: `qcq-04c-recovery.test.ts` (a compare with one candidate done and one queued is granted after the
+barrier and settles for the comparison; a race whose winner was persisted before the crash is decided; a
+compare where all ran and a race where all failed settle once; a granted candidate that never entered is
+queued again and granted again; a non-final candidate session parks the group; a compat group is failed as
+before; a queued candidate whose account is gone, removed or moved to another group is dropped and the group
+settles, a changed limit is kept and granted; a race decided at boot releases a resume-offered sibling). Each
+fails when its guard is removed (the legacy step's group branch, the Harness step's skip, the call, the race
+decision, the park, the requeue, the plan gate, the account reconcile and its drop, the hash refresh, the
+resume release). Survivors: the key comparison (the hash already covers it) and `groupAlive` in the reconcile.
+
