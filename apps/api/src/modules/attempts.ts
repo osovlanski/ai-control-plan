@@ -539,9 +539,27 @@ export class AttemptStore {
    * Mirrors the settle rule: a completed outcome whose verification did not fail.
    */
   private raceWon(taskId: string): boolean {
-    const rows = this.db.prepare(`SELECT r.result FROM execution_results r JOIN execution_attempts a ON a.session_id = r.session_id
-      WHERE a.task_id = ? AND a.kind = 'candidate'`).all(taskId) as { result: string }[];
-    return rows.some((r) => { const x = JSON.parse(r.result) as { outcome?: string; verification?: { passed?: boolean } }; return x.outcome === "completed" && x.verification?.passed !== false; });
+    return this.raceWinner(taskId) !== undefined;
+  }
+
+  /**
+   * The candidate whose session has a persisted successful result (the lowest slot when several do):
+   * the race's winner, whether or not the plane's settlement callback ever ran (boot decides it from here).
+   */
+  raceWinner(taskId: string): { sessionId: string; assistantId: string | null } | undefined {
+    const rows = this.db.prepare(`SELECT r.result, r.session_id, a.assistant_id FROM execution_results r JOIN execution_attempts a ON a.session_id = r.session_id
+      WHERE a.task_id = ? AND a.kind = 'candidate' ORDER BY a.candidate_slot`).all(taskId) as { result: string; session_id: string; assistant_id: string | null }[];
+    const won = rows.find((r) => { const x = JSON.parse(r.result) as { outcome?: string; verification?: { passed?: boolean } }; return x.outcome === "completed" && x.verification?.passed !== false; });
+    return won ? { sessionId: won.session_id, assistantId: won.assistant_id } : undefined;
+  }
+
+  /**
+   * Whether the task's group was opened under account enforcement: a candidate carries the plan its
+   * grant launches from. A group of compat candidates (enforcement off) has none and keeps the boot
+   * behaviour it always had (packet 2.12: enforcement off changes nothing).
+   */
+  hasPlannedCandidates(taskId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND launch_plan_json IS NOT NULL").get(taskId);
   }
 
   /**
@@ -1062,6 +1080,13 @@ export class AttemptStore {
     }
     for (const a of this.ofTask(taskId, true)) {
       if (a.state === "held") {
+        // A candidate granted before a restart never entered (the commit did not run): its group is still
+        // alive, so it goes back to `queued` with its queue key and is granted again after the barrier
+        // (packet 2.8.2). One a session carries is the session's to end.
+        if (mode === "boot" && a.kind === "candidate" && !a.session_id && !terminal && this.groupAlive(taskId)) {
+          released.push(...this.requeueNotEntered(a.attempt_id, `boot: ${reason}`));
+          continue;
+        }
         if (terminal || !this.owned(a, mode)) released.push(...this.finalize(a, "never_entered", reason));
         continue;
       }

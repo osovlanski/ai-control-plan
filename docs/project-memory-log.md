@@ -1202,6 +1202,12 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Race window:** the first candidate's exit proof frees its slot before its result is persisted, so a race group is not "open" while a candidate's attempt is `settled` with no result yet, or once a session has a successful result; the settlement callback re-runs the pass.
 - Test: apps/api/test/qcq-04c-group.test.ts. Next: part 2 (loser stop and drain).
 
+## qcq-04c part 3 group recovery at boot (2026-12-02)
+
+- **Scope:** a compare or race group opened under enforcement (a candidate carries its launch plan) is recovered as a group: execution recovery no longer settles it by its latest session or fails it; the boot sweep returns a granted candidate that never entered to `queued`; `Orchestrator.recoverGroupsAtBoot` (called by `Scheduler.reconcileOnBoot` after the sweep, before the barrier opens) parks a group with a non-final candidate session, decides a race whose winner was persisted, or settles the group once. A queued candidate is granted after the barrier. Packet 8.10.
+- **Not changed:** groups without a plan (enforcement off) are failed at boot as before; a queued candidate whose account is gone or moved is now dropped at boot (`Scheduler.reconcileCandidateAccounts`, #318 review B1) so its group settles; a race decided at boot also stops losers and releases a resume-offered sibling (N1).
+- Test: apps/api/test/qcq-04c-recovery.test.ts. Next: 04d (first-enable reconciliation by unit, delete compat writes, flip `ACCOUNT_ENFORCEMENT_READY`).
+
 ## qcq-04c part 2 loser stop (2026-12-02)
 
 - **Scope:** a decided race stops its losers. The winner's transaction drops candidates that have not entered and sets `stopping` + `stop_requested_at` on the entered ones (`AttemptStore.stopLosers`); a legacy loser whose provider call is unresolved reads that stop once, when the call resolves, and is drained by its own stream with the cancel never awaited; the winner no longer awaits a live loser's cancel; the Harness runner's post-start check also reads the attempt's stop; `startParallel` skips a slot a decided race dropped. Packet 8.9.

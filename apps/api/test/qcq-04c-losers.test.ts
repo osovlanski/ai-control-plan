@@ -191,6 +191,35 @@ describe("a decided race stops its legacy losers (packet 2.7)", () => {
     }
   });
 
+  it("a drained loser does not write its events into the finished task's record (the envelope), only its own run", async () => {
+    await boot({ enforce: false });
+    const release = holdStart("fake-c");
+    const taskId = rig!.built.tasks.create({ goal: "plan the migration" }).taskId;
+    const route = parallel(taskId, ["fake-a", "fake-c"], "race");
+    await until(() => state(taskId).state === "COMPLETED", "the race to be decided");
+    const decided = JSON.stringify(rig!.built.tasks.envelope(taskId));
+    release();
+    expect((await route).statusCode).toBe(200);
+    await until(() => attemptsOf(taskId).find((a) => a.assistant_id === "fake-c")!.state === "settled", "the loser to settle");
+    // Its stream was read and recorded against its own run, and the decided task's record is what the winner left.
+    expect((rig!.db.prepare("SELECT COUNT(*) AS n FROM events WHERE run_id = ?").get(runOf("fake-c", taskId)!.id) as { n: number }).n).toBeGreaterThan(0);
+    expect(JSON.stringify(rig!.built.tasks.envelope(taskId))).toBe(decided);
+  });
+
+  it("a race of three whose winner is decided while the second candidate starts answers 200 and starts no third provider", async () => {
+    await boot({ enforce: false });
+    const release = holdStart("fake-c");
+    const startD = vi.spyOn(rig!.built.registry.adapter("fake-d" as never), "start");
+    const taskId = rig!.built.tasks.create({ goal: "plan the migration" }).taskId;
+    const route = parallel(taskId, ["fake-a", "fake-c", "fake-d"], "race");
+    await until(() => state(taskId).state === "COMPLETED", "the race to be decided");
+    release();
+    const res = await route;
+    expect(res.statusCode, res.body).toBe(200);
+    expect(startD).not.toHaveBeenCalled();
+    expect(state(taskId).state).toBe("COMPLETED");
+  });
+
   it("only a candidate reads the stop: a direct start stopped while its call is unresolved is not a rejected loser", async () => {
     await boot({ enforce: false });
     rig!.config.execution.harnessModes.single = false; // the legacy path

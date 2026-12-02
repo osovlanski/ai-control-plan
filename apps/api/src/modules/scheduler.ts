@@ -1755,6 +1755,10 @@ export class Scheduler {
     // Attempts requeued above carry the account they were granted under: resolve them again now.
     this.reconcileAccounts();
     this.releaseIdleClaims('boot');
+    // Group recovery (packet 2.8.2): each compare or race group settles once, from every candidate, now that
+    // the sweep has given each attempt its proof and returned the ones that never entered to `queued`.
+    try { this.reconcileCandidateAccounts(); } catch (error) { this.d.onError?.(error); }
+    try { await this.d.orchestrator.recoverGroupsAtBoot(); } catch (error) { this.d.onError?.(error); }
     // Every recovery has run: the barrier opens (packet 2.8.1). From here a release may wake the next
     // waiter, and the reserved dispatches, the grant pass and the tick pick up what the hold deferred.
     this.bootHeld = false;
@@ -1848,7 +1852,8 @@ export class Scheduler {
     const changed: string[] = [];
     this.d.db.transaction(() => {
       for (const a of this.attempts.queuedInOrder()) {
-        // A queued candidate is reconciled with its group at boot (04c part 3); the commit refuses a changed account meanwhile.
+        // A queued candidate is reconciled with its group, after the boot sweep has returned the granted ones to
+        // `queued` (`reconcileCandidateAccounts`); its routing decision is null, so it would be skipped below anyway.
         if (a.kind === 'candidate') continue;
         if (a.routing_decision_id === null || !a.assistant_id || a.account_source === 'pending') continue;
         const identity = this.accounts.enforce ? accountKey(this.accounts, a.assistant_id, a.run_as) : { key: null, source: 'none' as const, limit: null };
@@ -1876,6 +1881,33 @@ export class Scheduler {
       }
     })();
     for (const taskId of new Set(changed)) this.publish(taskId);
+  }
+
+  /**
+   * Boot (packet 2.8.2), after the sweep: a queued candidate of a live group is resolved against the current
+   * declaration again. The pass can only grant a candidate whose account still has a capacity, so one whose
+   * account changed, was removed or is no longer enforced would stay `queued` for ever and keep its group
+   * `RUNNING`. It is dropped (`account_changed`, or `account_requires_harness` for a legacy start that now needs
+   * an account) and the group settles on what is left. An unchanged account (a changed limit only refreshes the
+   * stored hash) is kept for the grant pass.
+   */
+  private reconcileCandidateAccounts(): void {
+    const dropped = new Set<string>();
+    this.d.db.transaction(() => {
+      for (const a of this.attempts.queuedInOrder()) {
+        if (a.kind !== 'candidate' || !a.assistant_id || !this.attempts.groupAlive(a.task_id)) continue;
+        const identity = this.accounts.enforce ? accountKey(this.accounts, a.assistant_id, a.run_as) : { key: null, source: 'none' as const, limit: null };
+        const hash = accountConfigHash(this.accounts, identity);
+        if ((identity.key ?? null) === (a.account_key ?? null) && accountHashCompatible(a.account_config_hash, hash)) {
+          if (hash !== a.account_config_hash) this.attempts.setRoute(a.attempt_id, { routingDecisionId: a.routing_decision_id, assistantId: a.assistant_id, account: { key: identity.key, source: identity.source, hash } });
+          continue;
+        }
+        const legacyRefused = !!identity.key && a.execution_path === 'legacy';
+        this.attempts.dropQueued(a.attempt_id, legacyRefused ? `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path` : `account_changed: ${a.account_key ?? 'none'} is now ${identity.key ?? 'none'}`);
+        dropped.add(a.task_id);
+      }
+    })();
+    for (const taskId of dropped) this.publish(taskId);
   }
 
   startTimer(): void { this.stopped = false; this.arm(); }
