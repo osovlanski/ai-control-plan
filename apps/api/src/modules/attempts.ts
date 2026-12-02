@@ -526,7 +526,7 @@ export class AttemptStore {
         routing_decision_id, run_as, account_source, queue_key, state, session_id, created_at, updated_at, reason)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', ?, 'held', ?, ?, ?, ?)`)
       .run(id, input.taskId, input.kind, input.path, input.dispatchId ?? null, input.slot, input.assistantId ?? null,
-        input.routingDecisionId ?? null, input.runAs, input.queueKey ?? at, input.sessionId ?? null, at, at, redactText(input.reason ?? "compat"));
+        input.routingDecisionId ?? null, input.runAs, input.queueKey ?? at, input.sessionId ?? null, at, at, redactText(input.reason ?? "held attempt"));
     for (const r of input.requirements ?? []) {
       this.db.prepare("INSERT INTO attempt_requirements (attempt_id, resource, units, queued_at) VALUES (?, ?, ?, ?)").run(id, r.resource, r.units, r.queuedAt);
     }
@@ -549,6 +549,38 @@ export class AttemptStore {
       this.db.prepare("INSERT INTO attempt_requirements (attempt_id, resource, units, queued_at) VALUES (?, ?, ?, ?)").run(id, r.resource, r.units, r.queuedAt);
     }
     return this.get(id)!;
+  }
+
+  /**
+   * R for a start that carries no account (packet 2.4, qcq-04d part 3): the slot's finished predecessor is
+   * settled by the usual ownership test, then the start's attempt is created `held` with no requirement, in the
+   * caller's start transaction. This is the one writer of such an attempt: a direct start the scheduler did not
+   * reserve (enforcement off, or no account for its assistant), a candidate, and a Harness session whose
+   * start was not reserved. With enforcement on a start that has an account is reserved by the scheduler
+   * before it gets here (`Scheduler.reserveStartNow`), so this never writes one that would be refused.
+   */
+  reserveStart(input: { taskId: string; kind: "direct" | "candidate"; path: ExecutionPath; runAs: "plane" | "agent"; assistantId: string; sessionId?: string; settleReason: string }):
+    { attempt: AttemptRow; released: Released[] } {
+    const released = input.kind === "direct" ? this.settleIdle(input.taskId, "runtime", input.settleReason) : [];
+    const attempt = this.createHeld({ taskId: input.taskId, kind: input.kind, path: input.path, slot: input.kind === "direct" ? 0 : this.nextCandidateSlot(input.taskId),
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}), runAs: input.runAs, assistantId: input.assistantId, reason: `${input.kind} start` });
+    return { attempt, released };
+  }
+
+  /**
+   * Boot, before anything else (packet 2.3.1): a dispatch reserved by a plane that predates attempts and holds no
+   * claim got no migrated attempt. It gets one here, once, so a session and a replayed route always find the
+   * attempt they bind to; nothing at runtime creates one lazily.
+   */
+  backfillReservedDispatches(): Released[] {
+    const released: Released[] = [];
+    const rows = this.db.prepare("SELECT d.dispatch_id, d.task_id, d.execution_path, d.created_at, t.run_as FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.phase IN ('reserved','start_attempted') AND NOT EXISTS (SELECT 1 FROM execution_attempts a WHERE a.dispatch_id = d.dispatch_id)")
+      .all() as { dispatch_id: string; task_id: string; execution_path: ExecutionPath; created_at: string; run_as: string | null }[];
+    for (const d of rows) {
+      released.push(...this.settleIdle(d.task_id, "boot", "boot: no execution owner"));
+      this.createHeld({ taskId: d.task_id, kind: "dispatch", path: d.execution_path, slot: 0, dispatchId: d.dispatch_id, runAs: d.run_as === "agent" ? "agent" : "plane", queueKey: d.created_at, reason: "migrated: reserved dispatch" });
+    }
+    return released;
   }
 
   /**

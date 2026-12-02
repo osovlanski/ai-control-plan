@@ -324,22 +324,18 @@ export class SessionStore {
   }
 
   /**
-   * qcq-04a (packet 2.12): every Harness session is carried by an attempt from the moment its row
-   * exists, so the provider-entry commit has an attempt to move. A dispatch already has its compat
-   * attempt (written at the wake): the session binds to it. A direct start or a composed candidate
-   * gets its compat attempt here, `held`, with no requirement, in the session's insert transaction.
+   * qcq-04a (packet 2.12): every Harness session is carried by an attempt from the moment its row exists, so the
+   * provider-entry commit has an attempt to move. A dispatch's attempt was created at its wake (a dispatch with
+   * none is a missed boot backfill and is refused). A candidate or a direct start that R granted binds to its
+   * held attempt; one that carries no account gets its held attempt from `AttemptStore.reserveStart`.
    */
   private bindAttempt(sessionId: string, taskId: string, assistantId: string, dispatchId: string | undefined): void {
     const attempts = new AttemptStore(this.db, this.now);
     const task = this.db.prepare("SELECT mode, run_as FROM tasks WHERE id = ?").get(taskId) as { mode: string; run_as: string | null };
     const runAs = task.run_as === "agent" ? "agent" as const : "plane" as const;
     if (dispatchId) {
-      let attempt = attempts.forDispatch(dispatchId);
-      if (!attempt) {
-        // A dispatch reserved before the upgrade with no claim (packet 2.3.1 gives it no attempt).
-        announceReleased(this.db, attempts.settleIdle(taskId, "runtime", "session: no execution owner"));
-        attempt = attempts.createHeld({ taskId, kind: "dispatch", path: "harness", slot: 0, dispatchId, runAs, assistantId, reason: "compat: pre-upgrade dispatch" });
-      }
+      const attempt = attempts.forDispatch(dispatchId);
+      if (!attempt) throw new Error(`Dispatch ${dispatchId} has no attempt; a dispatch is reserved with its attempt`);
       attempts.bindSession(attempt.attempt_id, sessionId, false);
       return;
     }
@@ -354,10 +350,8 @@ export class SessionStore {
     const reserved = single ? this.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND kind = 'direct' AND state = 'held' AND session_id IS NULL AND dispatch_id IS NULL ORDER BY created_at DESC LIMIT 1")
       .get(taskId) as { attempt_id: string } | undefined : undefined;
     if (reserved) { attempts.bindSession(reserved.attempt_id, sessionId, false); return; }
-    // A finished predecessor in the slot is settled first, by the same ownership test K4b releases by.
-    if (single) announceReleased(this.db, attempts.settleIdle(taskId, "runtime", "session: no execution owner"));
-    attempts.createHeld({ taskId, kind: single ? "direct" : "candidate", path: "harness", slot: single ? 0 : attempts.nextCandidateSlot(taskId),
-      sessionId, runAs, assistantId, reason: "compat: Harness start" });
+    const { released } = attempts.reserveStart({ taskId, kind: single ? "direct" : "candidate", path: "harness", runAs, assistantId, sessionId, settleReason: "session: no execution owner" });
+    announceReleased(this.db, released);
   }
 
   /**

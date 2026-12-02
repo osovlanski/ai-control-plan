@@ -3,15 +3,15 @@
  *
  * The plane cannot discover which assistants share a provider account (`core.auth.account` labels
  * an environment credential, not an account), so the operator declares it under
- * `scheduling.accounts`. 04a ships the resolver and config with enforcement off only: no account
- * claim is written, and `enforce: true` is refused at load while `ACCOUNT_ENFORCEMENT_READY` is
- * false. 04d flips the constant.
+ * `scheduling.accounts`. 04a shipped the resolver and config with enforcement off only; 04d
+ * flips `ACCOUNT_ENFORCEMENT_READY`, so `enforce: true` now loads (with the scheduler enabled) and the
+ * entry refuses to boot on a host that cannot observe exit (`hostEnforcementProblems`).
  */
 
 import { createHash } from "node:crypto";
 
 /** The build gate. Config load is its only reader (packet 2.12). */
-export const ACCOUNT_ENFORCEMENT_READY = false;
+export const ACCOUNT_ENFORCEMENT_READY = true;
 
 export type RunAsIdentity = "plane" | "agent";
 
@@ -114,7 +114,7 @@ export function resolveAccounts(
   }
 
   if (enforce === true) {
-    // The build gate first: until 04d, nothing else about an enforced config matters.
+    // The build gate first (open since 04d; the seam keeps it testable).
     if (!(ctx.ready ?? ACCOUNT_ENFORCEMENT_READY)) problems.push("scheduling.accounts.enforce: account enforcement is not available in this build");
     else if (!ctx.schedulerEnabled) problems.push("scheduling.accounts.enforce: true requires scheduler.enabled: true");
   }

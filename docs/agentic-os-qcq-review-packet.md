@@ -2491,3 +2491,32 @@ through W and R, and is deferred with the account named when it is full). Removi
 the inheritance, or its bound fails a test each. The first test start goes through R (`/start`): an unreserved
 start with enforcement on is refused at provider entry, which is what part 3 removes.
 
+### 8.13 qcq-04d part 3 as built (no compat write, the gate flipped)
+
+Where part 3 and the sections above differ:
+
+1. **One writer of an account-free attempt, and R before every start that has an account.** The three compat
+   writers are gone: `Orchestrator.openLegacyAttempt` (now `reserveStartAttempt`), the Harness start in
+   `SessionStore.bindAttempt` and `Scheduler.ensureDispatchAttempt`. A start that carries no account takes its
+   `held` attempt from `AttemptStore.reserveStart` (reason `direct start` or `candidate start`, no requirement),
+   the only place such a row is written. A single start that reaches `startTask` with no reservation, no dispatch
+   and no candidate attempt calls `Scheduler.reserveStartNow` first when enforcement is on: it claims the account
+   now (`held`, with the claim) or throws `account_busy` / `account_requires_harness`, because its caller is
+   already starting and cannot wait (a start that may wait goes through `/start`, R). `none` (no account for
+   this assistant and lane) falls through to the account-free attempt. So with enforcement on no start reaches
+   provider entry without the account its commit re-resolves.
+2. **Pre-upgrade dispatches** are backfilled once, at boot, before the owner reconcile
+   (`AttemptStore.backfillReservedDispatches`, reason `migrated: reserved dispatch`). Nothing creates a dispatch's
+   attempt lazily at runtime: a session or a replayed route that finds none is refused.
+3. **The gate is flipped.** `ACCOUNT_ENFORCEMENT_READY` is `true`: `scheduling.accounts.enforce: true` loads with
+   the scheduler enabled. The host half is unchanged: the entry still refuses to boot, naming the lane, when this
+   host cannot observe exit (driven here: a host with no cgroup v2 hierarchy exits 1 with "no provider scopes for
+   the plane lane").
+4. **Test 7.** `qcq-04d-enabled.test.ts` loads `enforce: true` from the workspace's config.yaml (no test seam)
+   with a limit of 1: a second start queues and runs when the account frees; a failover goes through the wait and
+   holds the account; an unreserved start claims it or is refused; the boot backfill runs first; and no source
+   file names a compat attempt.
+5. **Not changed.** With enforcement off, a start still gets its account-free attempt at the same points it did
+   (now written by `reserveStart`), so K4b order and outcomes are unchanged. A compare/race handoff still continues
+   inline and takes the account-free attempt, which fails closed at the commit when its assistant has an account.
+
