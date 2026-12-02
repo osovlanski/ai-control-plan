@@ -338,7 +338,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     db,
     config,
     tasks,
-    beforeProviderStart: (request, sessionId) => autopilot.beforeProviderStart(request, sessionId),
+    beforeProviderStart: (request, sessionId, phase) => autopilot.beforeProviderStart(request, sessionId, phase),
     onApprovalRefused: (request, _sessionId, kind) => autopilot.approvalRefused(request.taskId, kind),
     bus,
     checkpoints,

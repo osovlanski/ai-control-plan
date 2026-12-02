@@ -565,9 +565,11 @@ export class AutopilotService {
    *
    * The final pass also commits what "a provider started" means for the attempt, in the same
    * transaction as the checks: `running`, the window charge if this is the attempt's first launch
-   * in the window, and the session's row.
+   * in the window, and the session's row. `precheck` runs every check and writes nothing: the
+   * runner's early refusal and the read half of the provider-entry commit (qcq-04b, packet 2.4.1
+   * step 3), which then calls the `final` pass only after every other refusal has passed.
    */
-  launchCheck(taskId: string, dispatchId: string | undefined, phase: "early" | "final", ctx: { composed: boolean; sessionId?: string }): AutopilotLaunch | undefined {
+  launchCheck(taskId: string, dispatchId: string | undefined, phase: "early" | "precheck" | "final", ctx: { composed: boolean; sessionId?: string }): AutopilotLaunch | undefined {
     return this.db.transaction((): AutopilotLaunch | undefined => {
       const attempt = this.rowOfTask(taskId);
       if (!attempt) return undefined;
@@ -648,9 +650,9 @@ export class AutopilotService {
    * The runner's `beforeProviderStart` hook (§C.2.3 final check). `refuse` means no provider
    * process may be created for this session; the reason is kept until the session settles.
    */
-  beforeProviderStart(request: ExecutionRequest, sessionId: string): { remainingMs: number } | { refuse: AutopilotRefusalReason; detail: string } | undefined {
+  beforeProviderStart(request: ExecutionRequest, sessionId: string, phase: "precheck" | "final" = "final"): { remainingMs: number } | { refuse: AutopilotRefusalReason; detail: string } | undefined {
     try {
-      const launch = this.launchCheck(request.taskId, request.executionRequestId, "final", { composed: !!request.compositionRevisionId, sessionId });
+      const launch = this.launchCheck(request.taskId, request.executionRequestId, phase, { composed: !!request.compositionRevisionId, sessionId });
       return launch ? { remainingMs: launch.remainingMs } : undefined;
     } catch (err) {
       if (!(err instanceof AutopilotLaunchRefused)) throw err;
