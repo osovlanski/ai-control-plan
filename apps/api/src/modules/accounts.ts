@@ -175,3 +175,30 @@ export function accountHashCompatible(stored: string | null, current: string | n
   const was = Number(sl), now = Number(cl);
   return sl !== "" && cl !== "" && Number.isFinite(was) && Number.isFinite(now) && now >= was;
 }
+
+/**
+ * Packet 2.2: `enforce: true` needs strong exit evidence for every assistant that would receive an account
+ * requirement (a declared member, or any assistant when `defaultLimit` is set). An account limit that cannot
+ * observe exit cannot be enforced, so the entry refuses to boot rather than enforce it loosely. This is the
+ * host half of the gate: the config half is `ACCOUNT_ENFORCEMENT_READY` at load. Empty when nothing is wrong
+ * or enforcement is off.
+ */
+export function enforcementEvidenceProblems(
+  cfg: ResolvedAccountsConfig,
+  assistants: { id: string; scopedSpawn: boolean }[],
+  unavailable: (lane: RunAsIdentity) => string | undefined | null,
+): string[] {
+  if (!cfg.enforce) return [];
+  const byId = new Map(assistants.map((a) => [a.id, a]));
+  const problems: string[] = [];
+  const check = (assistant: string, runAs: RunAsIdentity, where: string) => {
+    const a = byId.get(assistant);
+    if (!a) return; // a declared member that is not configured never receives a start
+    if (!a.scopedSpawn) problems.push(`${where}: ${assistant} (${runAs}) has no scoped spawn, so its exit cannot be observed`);
+    const why = unavailable(runAs);
+    if (why) problems.push(`${where}: no provider scopes for the ${runAs} lane (${why})`);
+  };
+  for (const [label, g] of Object.entries(cfg.groups)) for (const m of g.members) check(m.assistant, m.runAs, `scheduling.accounts.groups.${label}`);
+  if (cfg.defaultLimit !== null) for (const a of assistants) check(a.id, "plane", "scheduling.accounts.defaultLimit");
+  return [...new Set(problems)];
+}

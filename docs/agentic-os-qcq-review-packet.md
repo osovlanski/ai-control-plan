@@ -2408,3 +2408,46 @@ fails when its guard is removed (the legacy step's group branch, the Harness ste
 decision, the park, the requeue, the plan gate, the account reconcile and its drop, the hash refresh, the
 resume release). Survivors: the key comparison (the hash already covers it) and `groupAlive` in the reconcile.
 
+### 8.11 qcq-04d part 1 as built (first enable by unit, host evidence)
+
+04d is built as three stacked parts: part 1 is first-enable reconciliation by unit (2.8.2 step 3, owner rows)
+and the host half of the enforcement gate; part 2 converts failover, handoff, restart and resume to recorded
+successor intent with inherited keys (2.5.1, 2.9); part 3 deletes the compat writes, flips
+`ACCOUNT_ENFORCEMENT_READY` and adds the config-enabled end-to-end test. Enforcement is still refused at config
+load in part 1; tests use the 2.12 seam. Where part 1 and the sections above differ:
+
+1. **Owner rows at boot** (`AttemptStore.reconcileOwners`, called first thing by `Scheduler.reconcileOnBoot` as
+   `reconcileOwnerAccounts`, before the queued reconcile and the sweep). For each attempt in `starting`, `live`,
+   `stopping` or `ambiguous` whose assistant is known, the key is resolved from the current declaration:
+   - with a `provider_unit` on the Harness path: the missing account claim is inserted (with the attempt's
+     dispatch and the generation of its other claim), or the claim under a changed key is released and the new
+     one inserted; `account_key`, `account_source`, the hash and the requirement row follow. An unchanged key and
+     a compatible hash are left alone, so a second boot writes nothing.
+   - without a unit (a legacy or migrated owner, a pool-only adapter): no claim, `account_key` stays NULL, and
+     the key goes to `occupies_account`, which counts one unit on that account until the attempt is final.
+     An attempt that ever took an account claim is never turned into occupancy (it waits for a strong proof).
+   - no account (enforcement off, or no declaration): the requirement, a live account claim (released, never
+     deleted) and `occupies_account` are cleared.
+   A live owner that pushes an account over its limit is not cancelled; nothing is granted on the account until
+   occupancy falls below the limit.
+2. **Occupancy.** `Scheduler.claimed` adds `AttemptStore.occupancyUnits` for an `account:` resource only (a host
+   pool keeps the plain claim sum). That feeds the grant rule, the wait's live-owner count and the pool listing,
+   and `pools()` now lists an account only owners of that kind occupy. A held attempt that has not entered a
+   provider is not counted.
+3. **Why this matters at boot.** The sweep that follows settles a unitless owner `boot_unverified` and a unit
+   owner by its unit read, so the occupancy lasts only until the sweep; what the step guarantees is that no grant
+   can see an account without its owners, and that a unit owner whose provider is still running (a populated
+   unit being stopped) holds the account's claim until `cgroup_empty`.
+4. **Host evidence** (`enforcementEvidenceProblems`, called by `index.ts` before boot continues). With
+   `enforce: true`, every assistant that would receive an account requirement (a declared member, or any
+   assistant when `defaultLimit` is set) must have a scoped spawn and its lane must have provider scopes on this
+   host; otherwise the plane exits with the problems named instead of enforcing loosely. The config half of the
+   gate (`ACCOUNT_ENFORCEMENT_READY`) is unchanged here.
+5. **Not in part 1:** recorded successor intent and inherited keys, the compat writes and the flip (parts 2 and 3).
+
+Tests: `qcq-04d-first-enable.test.ts` (an owner with a unit gets the claim and requirement; a unitless owner is
+occupancy only and counted in the listing; a waiter at limit 1 stays queued while it is open; a regrouped member
+moves its claim; an unchanged declaration writes nothing; enforcement off releases claims and clears occupancy;
+an owner that holds a claim is not also occupancy; the boot runs the reconcile before the sweep; a full boot
+settles both kinds without a CHECK or trigger error; the host evidence cases). Each fails when its guard is
+removed.

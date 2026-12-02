@@ -427,6 +427,74 @@ export class AttemptStore {
       FROM resource_claims WHERE attempt_id = ? AND released_at IS NULL ORDER BY resource`).all(attemptId) as LiveClaim[];
   }
 
+  /**
+   * Units of `resource` that open attempts occupy without holding a claim (packet 2.8.2 step 3): an owner
+   * from before enforcement was on has no unit, so it cannot get an account claim and counts here until it
+   * is final. An attempt that is only `held` has not entered a provider and is not counted.
+   */
+  occupancyUnits(resource: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM execution_attempts WHERE occupies_account = ? AND state IN ('starting','live','stopping','ambiguous')")
+      .get(resource) as { n: number }).n;
+  }
+
+  /**
+   * Boot (packet 2.8.2 step 3, owner rows), the first enabled boot and every boot after a regrouping: each
+   * attempt that may have a provider running has its account resolved again from the current declaration, by
+   * whether it can produce a strong exit proof.
+   *
+   *  - with a `provider_unit` (a runtime Harness attempt in a cgroup): the missing account claim is inserted, or
+   *    the one under a key that changed is released and replaced; `account_key` and the requirement follow.
+   *  - without one (a legacy or migrated owner, a pool-only Harness adapter): no claim and `account_key` stays
+   *    NULL (it may only settle with a weak proof). The key goes to `occupies_account`, and the attempt counts
+   *    as one unit on that account until it is final.
+   *  - no account: the requirement, a live account claim (released, never deleted) and `occupies_account` go.
+   *
+   * A live owner that pushes an account over its limit is allowed; nothing is granted on it until occupancy
+   * falls below the limit. Inside the caller's transaction. Returns the claims it released.
+   */
+  reconcileOwners(accounts: ResolvedAccountsConfig): { released: Released[]; changed: string[] } {
+    const released: Released[] = [];
+    const changed: string[] = [];
+    for (const a of this.db.prepare("SELECT * FROM execution_attempts WHERE state IN ('starting','live','stopping','ambiguous') ORDER BY created_at, rowid").all() as AttemptRow[]) {
+      if (!a.assistant_id) continue; // a migrated owner whose assistant is unknown cannot be resolved; the boot sweep settles it
+      const identity = accounts.enforce ? accountKey(accounts, a.assistant_id, a.run_as === "agent" ? "agent" : "plane") : { key: null, source: "none" as const, limit: null };
+      const key = identity.key ?? null;
+      const hash = accountConfigHash(accounts, identity);
+      const at = this.iso();
+      if (a.provider_unit && a.execution_path === "harness") {
+        const claims = this.claimsOf(a.attempt_id).filter((c) => c.resource.startsWith("account:"));
+        if (key === (a.account_key ?? null) && (key === null || (claims.some((c) => c.resource === key) && accountHashCompatible(a.account_config_hash, hash)))) {
+          if (a.occupies_account) this.db.prepare("UPDATE execution_attempts SET occupies_account = NULL, updated_at = ? WHERE attempt_id = ?").run(at, a.attempt_id);
+          if (key !== null && hash !== a.account_config_hash) this.db.prepare("UPDATE execution_attempts SET account_config_hash = ?, updated_at = ? WHERE attempt_id = ?").run(hash, at, a.attempt_id);
+          continue;
+        }
+        for (const c of claims) {
+          this.db.prepare("UPDATE resource_claims SET released_at = ?, release_reason = ? WHERE claim_id = ? AND released_at IS NULL").run(at, "boot: account reconciled", c.claim_id);
+          this.event(c.task_id, "resource.released", c.dispatch_id, { resource: c.resource, units: c.units, reason: "boot: account reconciled", attemptId: a.attempt_id });
+          released.push({ taskId: c.task_id, dispatchId: c.dispatch_id, resource: c.resource, units: c.units, reason: "boot: account reconciled" });
+        }
+        this.db.prepare("DELETE FROM attempt_requirements WHERE attempt_id = ? AND resource LIKE 'account:%'").run(a.attempt_id);
+        this.db.prepare("UPDATE execution_attempts SET occupies_account = NULL, account_key = ?, account_source = ?, account_config_hash = ?, updated_at = ? WHERE attempt_id = ?")
+          .run(key, key ? identity.source : "none", key ? hash : null, at, a.attempt_id);
+        if (key) {
+          this.db.prepare("INSERT INTO attempt_requirements (attempt_id, resource, units, queued_at) VALUES (?, ?, 1, ?)").run(a.attempt_id, key, a.queue_key);
+          const generation = (this.db.prepare("SELECT generation FROM resource_claims WHERE attempt_id = ? AND generation IS NOT NULL ORDER BY claim_id LIMIT 1").get(a.attempt_id) as { generation: number } | undefined)?.generation ?? null;
+          this.db.prepare("INSERT INTO resource_claims (attempt_id, task_id, dispatch_id, generation, resource, units, account_source, claimed_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)")
+            .run(a.attempt_id, a.task_id, a.dispatch_id, generation, key, identity.source, at);
+        }
+        changed.push(a.task_id);
+        continue;
+      }
+      // No unit: occupancy only, never a claim or an `account_key`.
+      if (a.account_key || this.heldAccount(a.attempt_id)) continue; // an attempt that took an account at runtime keeps waiting for a strong proof
+      if (key !== (a.occupies_account ?? null)) {
+        this.db.prepare("UPDATE execution_attempts SET occupies_account = ?, updated_at = ? WHERE attempt_id = ?").run(key, at, a.attempt_id);
+        changed.push(a.task_id);
+      }
+    }
+    return { released, changed };
+  }
+
   /** The next free candidate ordinal of a compare or race task: 1..n, never reused. */
   nextCandidateSlot(taskId: string): number {
     const row = this.db.prepare("SELECT MAX(candidate_slot) AS m FROM execution_attempts WHERE task_id = ?").get(taskId) as { m: number | null };
