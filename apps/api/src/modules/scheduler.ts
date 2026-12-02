@@ -1269,6 +1269,56 @@ export class Scheduler {
     return { outcome: 'waiting', attemptId: attempt.attempt_id, account: identity.key, limit: identity.limit, reason: blocked, liveOwners: this.claimed(identity.key) };
   }
 
+  /**
+   * Group open (qcq-04c part 1, packet 2.7 step 1 and 2.5.2 R), in the caller's transaction after the
+   * worktrees exist: every candidate attempt is created (slots 1..n, `queued`, with its bound launch
+   * plan), routed to its assistant and account, and the task moves to `RUNNING`. A legacy candidate
+   * that needs an account is `dropped` (`account_requires_harness`). Each other candidate is granted
+   * in slot order (claims, `held`) when its requirements are free and open, otherwise it stays
+   * `queued`. A group is never reserved as a whole, so a compare at limit 1 cannot deadlock.
+   * With enforcement off nothing is written and the candidates start as before (K4b).
+   */
+  openGroup(taskId: string, candidates: Array<{ assistantId: string; path: 'harness' | 'legacy'; plan: unknown }>):
+    { outcome: 'none' } | { outcome: 'opened'; slots: Array<{ slot: number; attemptId: string; assistantId: string; state: 'held' | 'queued' | 'dropped'; account: string | null; reason?: string }> } {
+    if (!this.accounts.enforce) return { outcome: 'none' };
+    const task = this.d.tasks.get(taskId);
+    const runAs = task?.run_as === 'agent' ? 'agent' as const : 'plane' as const;
+    const at = this.iso();
+    const slots: Array<{ slot: number; attemptId: string; assistantId: string; state: 'held' | 'queued' | 'dropped'; account: string | null; reason?: string }> = [];
+    if (this.d.tasks.get(taskId)?.state !== 'RUNNING') this.d.tasks.transition(taskId, 'RUNNING');
+    for (const c of candidates) {
+      const slot = this.attempts.nextCandidateSlot(taskId);
+      const identity = accountKey(this.accounts, c.assistantId, runAs);
+      const attempt = this.attempts.createCandidate({ taskId, slot, path: c.path, runAs, queueKey: at, plan: c.plan });
+      this.attempts.setRoute(attempt.attempt_id, { routingDecisionId: null, assistantId: c.assistantId,
+        account: { key: identity.key, source: identity.source, hash: accountConfigHash(this.accounts, identity) } });
+      if (identity.key && c.path === 'legacy') {
+        const reason = `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path`;
+        this.attempts.dropQueued(attempt.attempt_id, reason);
+        slots.push({ slot, attemptId: attempt.attempt_id, assistantId: c.assistantId, state: 'dropped', account: identity.key, reason });
+        continue;
+      }
+      const blocked = this.grantBlocker(attempt.attempt_id);
+      if (blocked) {
+        this.record(taskId, 'wait.attached', undefined, undefined, { reason: 'resource_wait', detail: blocked, account: identity.key, attemptId: attempt.attempt_id, start: 'candidate', slot });
+        slots.push({ slot, attemptId: attempt.attempt_id, assistantId: c.assistantId, state: 'queued', account: identity.key, reason: blocked });
+        continue;
+      }
+      for (const claim of this.attempts.grant(attempt.attempt_id, null, null)) {
+        this.record(taskId, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
+          capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: attempt.attempt_id });
+      }
+      slots.push({ slot, attemptId: attempt.attempt_id, assistantId: c.assistantId, state: 'held', account: identity.key });
+    }
+    return { outcome: 'opened', slots };
+  }
+
+  /** A group's candidate settled or was decided (04c): a freed slot or a closed group changes who is ready. */
+  groupChanged(): void { this.schedulePass(); }
+
+  /** After a group open committed: a queued candidate may already be grantable, and the task changed (packet 2.5.1). */
+  groupOpened(taskId: string): void { this.publish(taskId); this.schedulePass(); }
+
   /** After a direct start's transaction committed: a queued one may already be grantable (packet 2.5.1). */
   directQueued(taskId: string): void { this.publish(taskId); this.schedulePass(); }
 
@@ -1285,7 +1335,7 @@ export class Scheduler {
       const available = free?.get(r.resource) ?? capacity - this.inUse(r.resource, attemptId);
       if (available < r.units) return `Resource ${r.resource}: ${Math.max(0, available)} of ${capacity} units free, ${r.units} needed`;
       // Strict FIFO across attempts: an older routed attempt that needs this resource and is ready goes first.
-      const ahead = this.attempts.queuedInOrder().find(o => o.attempt_id !== attemptId && o.routing_decision_id !== null && o.dispatch_id === null
+      const ahead = this.attempts.queuedInOrder().find(o => o.attempt_id !== attemptId && (o.routing_decision_id !== null || o.kind === 'candidate') && o.dispatch_id === null
         && (o.queue_key < a.queue_key || (o.queue_key === a.queue_key && o.task_id < a.task_id))
         && this.attempts.requirements(o.attempt_id).some(x => x.resource === r.resource) && this.attemptReady(o));
       if (ahead) return `Resource ${r.resource}: task ${ahead.task_id} is ahead in the wait queue`;
@@ -1294,7 +1344,9 @@ export class Scheduler {
   }
 
   /** A routed `queued` attempt competes when its wait is active and ready (the K4b readiness rule). */
-  private attemptReady(a: { attempt_id: string; task_id: string }): boolean {
+  private attemptReady(a: { attempt_id: string; task_id: string; kind?: string }): boolean {
+    // A candidate is ready while its group is open (packet 2.5): it has no wait condition of its own.
+    if (a.kind === 'candidate') return this.attempts.groupOpen(a.task_id);
     const c = this.condition(a.task_id);
     return !!c && c.state === 'active' && this.conditionAttempt(a.task_id, c.generation) === a.attempt_id && this.resourceReady(c).ready;
   }
@@ -1371,6 +1423,7 @@ export class Scheduler {
    * move to ROUTING, in that order; the dispatch then launches on the route it waited for.
    */
   async grantPass(): Promise<string[]> {
+    const candidates: string[] = [];
     const granted = this.d.db.transaction((): string[] => {
       const closed = new Set<string>();
       const free = new Map<string, number>();
@@ -1379,6 +1432,19 @@ export class Scheduler {
       for (const a of this.attempts.queuedInOrder()) {
         const reqs = this.attempts.requirements(a.attempt_id);
         if (a.account_source === 'pending' && a.dispatch_id) { for (const r of reqs) closed.add(r.resource); continue; }
+        if (a.kind === 'candidate') {
+          // A candidate (packet 2.5.2 G): the same global order and closing rule, no dispatch. Granted, it is `held` with its claims and launched from its plan.
+          if (!this.attemptReady(a)) continue;
+          for (const r of reqs) freeOf(r.resource);
+          if (reqs.some(r => closed.has(r.resource) || this.capacity(r.resource) === undefined || freeOf(r.resource) < r.units)) { for (const r of reqs) closed.add(r.resource); continue; }
+          for (const claim of this.attempts.grant(a.attempt_id, null, null)) {
+            this.record(a.task_id, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
+              capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: a.attempt_id });
+          }
+          for (const r of reqs) free.set(r.resource, freeOf(r.resource) - r.units);
+          candidates.push(a.attempt_id);
+          continue;
+        }
         if (a.routing_decision_id === null || a.dispatch_id !== null || !this.attemptReady(a)) continue;
         for (const r of reqs) freeOf(r.resource);
         const blocked = reqs.some(r => closed.has(r.resource) || this.capacity(r.resource) === undefined || freeOf(r.resource) < r.units)
@@ -1397,6 +1463,8 @@ export class Scheduler {
       if (this.d.boundary) await this.d.boundary('reserved', d);
       void this.continueDispatch(id).catch(error => this.d.onError?.(error));
     }
+    // A granted candidate launches from its bound plan (packet 2.5.2 `grantCandidate`); a launch that cannot start drops it.
+    for (const id of candidates) void this.d.orchestrator.launchGrantedCandidate(id).catch(error => this.d.onError?.(error));
     return granted;
   }
 
@@ -1776,6 +1844,8 @@ export class Scheduler {
     const changed: string[] = [];
     this.d.db.transaction(() => {
       for (const a of this.attempts.queuedInOrder()) {
+        // A queued candidate is reconciled with its group at boot (04c part 3); the commit refuses a changed account meanwhile.
+        if (a.kind === 'candidate') continue;
         if (a.routing_decision_id === null || !a.assistant_id || a.account_source === 'pending') continue;
         const identity = this.accounts.enforce ? accountKey(this.accounts, a.assistant_id, a.run_as) : { key: null, source: 'none' as const, limit: null };
         const hash = accountConfigHash(this.accounts, identity);

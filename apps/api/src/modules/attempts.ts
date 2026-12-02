@@ -484,10 +484,80 @@ export class AttemptStore {
   }
 
   /**
+   * Group open (qcq-04c, packet 2.7 step 1): one candidate's attempt, `queued` with its slot and the
+   * bound plan a deferred grant launches from. Its route (assistant, account) is set by `setRoute`
+   * in the same transaction. A candidate has no wait condition: its wait is this row, and its task
+   * stays `RUNNING`.
+   */
+  createCandidate(input: { taskId: string; slot: number; path: ExecutionPath; runAs: "plane" | "agent"; queueKey: string; plan: unknown; reason?: string }): AttemptRow {
+    const id = `att_${randomUUID()}`;
+    const at = this.iso();
+    this.db.prepare(`INSERT INTO execution_attempts (attempt_id, task_id, kind, execution_path, dispatch_id, candidate_slot, run_as,
+        account_source, queue_key, state, launch_plan_json, created_at, updated_at, reason)
+      VALUES (?, ?, 'candidate', ?, NULL, ?, ?, 'none', ?, 'queued', ?, ?, ?, ?)`)
+      .run(id, input.taskId, input.path, input.slot, input.runAs, input.queueKey, JSON.stringify(input.plan), at, at, redactText(input.reason ?? "group open"));
+    return this.get(id)!;
+  }
+
+  /** Whether the task's compare or race group is open: running, not yet decided (packet 2.7). */
+  groupOpen(taskId: string): boolean {
+    const t = this.db.prepare("SELECT state, mode FROM tasks WHERE id = ?").get(taskId) as { state: string; mode: string } | undefined;
+    if (!t || t.state !== "RUNNING" || (t.mode !== "compare" && t.mode !== "race")) return false;
+    if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(taskId)) return false;
+    return !(t.mode === "race" && (this.raceWon(taskId) || this.raceSettling(taskId)));
+  }
+
+  /**
+   * A race candidate's attempt is already `settled` (its stream closed and the unit emptied) while its
+   * session's result is not yet persisted. That session may still be the winner, so the slot its proof
+   * freed is not granted yet; the settlement callback schedules the pass again once the result is in.
+   */
+  private raceSettling(taskId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM execution_attempts a WHERE a.task_id = ? AND a.kind = 'candidate' AND a.state = 'settled' AND a.session_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM execution_results r WHERE r.session_id = a.session_id)`).get(taskId);
+  }
+
+  /**
+   * A race candidate's session has a persisted successful result: the race is decided even before the
+   * plane's settlement callback runs, so a slot its proof frees cannot be granted to a loser meanwhile.
+   * Mirrors the settle rule: a completed outcome whose verification did not fail.
+   */
+  private raceWon(taskId: string): boolean {
+    const rows = this.db.prepare(`SELECT r.result FROM execution_results r JOIN execution_attempts a ON a.session_id = r.session_id
+      WHERE a.task_id = ? AND a.kind = 'candidate'`).all(taskId) as { result: string }[];
+    return rows.some((r) => { const x = JSON.parse(r.result) as { outcome?: string; verification?: { passed?: boolean } }; return x.outcome === "completed" && x.verification?.passed !== false; });
+  }
+
+  /**
+   * Candidates that have not run yet or are still starting: `queued`, `held`, and `starting` with no
+   * session. A group is settled only when this is zero (packet 2.7 step 3); an entered candidate with
+   * a session is the session's to settle, so its exit proof lagging does not hold the group. `except`
+   * leaves out the attempt whose own settlement is being decided.
+   */
+  unfinishedCandidates(taskId: string, except?: string): AttemptRow[] {
+    return (this.db.prepare(`SELECT * FROM execution_attempts WHERE task_id = ? AND kind = 'candidate'
+      AND (state IN ('queued','held') OR (state = 'starting' AND session_id IS NULL)) AND attempt_id != ? ORDER BY candidate_slot`).all(taskId, except ?? "") as AttemptRow[]);
+  }
+
+  /**
+   * A race is decided (packet 2.7 table): every candidate that has not entered goes `dropped`
+   * (`never_entered`) with its claims released, so nothing grants or launches it later. An entered
+   * loser is stopped by its own path (the loser stop, 04c part 2). Inside the caller's transaction.
+   */
+  dropUnenteredCandidates(taskId: string, reason: string): Released[] {
+    const released: Released[] = [];
+    for (const a of this.db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND state IN ('queued','held') ORDER BY candidate_slot").all(taskId) as AttemptRow[]) {
+      if (a.state === "queued") this.dropQueued(a.attempt_id, reason);
+      else released.push(...this.finalize(a, "never_entered", reason));
+    }
+    return released;
+  }
+
+  /**
    * R (packet 2.4 step 3): fixes the attempt's route and its account. The account requirement joins
    * the known ones at the attempt's own `queue_key`, which never changes.
    */
-  setRoute(attemptId: string, route: { routingDecisionId: number; assistantId: string; account: { key: string | null; source: string; hash: string | null; units?: number } }): AttemptRow {
+  setRoute(attemptId: string, route: { routingDecisionId: number | null; assistantId: string; account: { key: string | null; source: string; hash: string | null; units?: number } }): AttemptRow {
     const a = this.get(attemptId)!;
     this.db.prepare(`UPDATE execution_attempts SET routing_decision_id = ?, assistant_id = ?, account_key = ?, account_source = ?, account_config_hash = ?, updated_at = ?
       WHERE attempt_id = ? AND state = 'queued'`).run(route.routingDecisionId, route.assistantId, route.account.key, route.account.source, route.account.hash, this.iso(), attemptId);
@@ -568,7 +638,7 @@ export class AttemptStore {
    * wait on a condition naming them; pending ones are in the W to R gap.
    */
   queuedInOrder(): AttemptRow[] {
-    return this.db.prepare(`SELECT * FROM execution_attempts WHERE state = 'queued' AND kind IN ('dispatch','direct')
+    return this.db.prepare(`SELECT * FROM execution_attempts WHERE state = 'queued' AND kind IN ('dispatch','direct','candidate')
       ORDER BY queue_key, task_id, candidate_slot`).all() as AttemptRow[];
   }
 
@@ -955,7 +1025,8 @@ export class AttemptStore {
     // A `queued` attempt holds nothing. It is dropped once nothing will ever grant it: its task is
     // terminal, or neither a `reserved` dispatch nor an active wait names it (packet 2.13 item 2).
     for (const q of this.db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? AND state = 'queued'").all(taskId) as AttemptRow[]) {
-      const waiting = this.db.prepare(`SELECT 1 FROM dispatches WHERE dispatch_id = ? AND phase = 'reserved'
+      // A candidate waits as its own row while its group is open (packet 2.5.3, 2.7): nothing else names it.
+      const waiting = q.kind === "candidate" ? (this.groupOpen(taskId) ? { 1: 1 } : undefined) : this.db.prepare(`SELECT 1 FROM dispatches WHERE dispatch_id = ? AND phase = 'reserved'
         UNION ALL SELECT 1 FROM wait_conditions WHERE attempt_id = ? AND state = 'active'`).get(q.dispatch_id ?? "", q.attempt_id);
       if (terminal || !waiting) this.dropQueued(q.attempt_id, reason);
     }
