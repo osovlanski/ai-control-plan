@@ -64,6 +64,7 @@ import { ComposerService, parseOverrides, type StartAttempt, type StartBinding }
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
 import { readTaskContext } from "./modules/context.js";
+import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
@@ -777,9 +778,13 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     };
   };
 
-  app.post<{
-    Body: { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown };
-  }>("/api/tasks", taskCreate, async (req, reply) => {
+  // qcq-06 S1: the same create path serves `POST /api/tasks` and `POST /api/tasks/:id/subtasks`; the
+  // second names a parent, takes commands.write only, and links the new task to it.
+  const subtasks = new SubtaskService(db, config.subtasks?.maxChildren);
+  type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown };
+  const createTask = async (req: FastifyRequest<{ Body: CreateBody }>, reply: FastifyReply) => {
+    const parentTaskId = (req.params as { id?: string } | undefined)?.id;
+    if (parentTaskId !== undefined && !tasks.get(parentTaskId)) return reply.status(404).send({ error: "not found" });
     const body = req.body ?? {};
     const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea } = body;
     let { repoPath, runAs } = body;
@@ -811,7 +816,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     if (narrow && config.mcp.runAs) runAs = config.mcp.runAs;
     const extras = () => ({ ...(aliasFor(repoPath) ? { repo: aliasFor(repoPath) } : {}), ...(idempotencyKey !== undefined ? { replayed: false } : {}) });
     const kid = req.cred?.kid ?? "anonymous";
-    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea });
+    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(parentTaskId !== undefined ? { parentTaskId } : {}) });
+    const parentField = parentTaskId !== undefined ? { parentTaskId } : {};
     const release = idempotencyKey !== undefined ? idempotency.claim(kid, "task.create", idempotencyKey) : () => {};
     if (!release) return refuse(reply, 409, "idempotency_in_progress", "a request with this idempotencyKey is still being handled", { retryable: true });
     try {
@@ -821,7 +827,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         if (seen.kind === "replay") {
           // A NULL answer means the process stopped after the task was created: rebuild it.
           const first = seen.record.response ?? {
-            ...tasks.envelope(seen.record.taskId), ...extras(), ...webLinkFor(seen.record.taskId),
+            ...tasks.envelope(seen.record.taskId), ...extras(), ...parentField, ...webLinkFor(seen.record.taskId),
             ...(propose === true ? { proposal: await buildProposal(seen.record.taskId) } : {}),
           };
           if (!seen.record.response) idempotency.complete(kid, "task.create", idempotencyKey, 201, first);
@@ -850,26 +856,35 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         // The key record and the task row commit together: never a key without its task, or a task without its key.
         envelope = db.transaction(() => {
           if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
-          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}) }));
+          if (parentTaskId !== undefined) subtasks.assertCanAdopt(parentTaskId, { mode, wait });
+          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField }));
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
           return tasks.envelope(task.taskId);
         })();
-      } catch (err) { return reply.status(400).send({ error: message(err) }); }
+      } catch (err) {
+        if (err instanceof SubtaskError) return refuse(reply, err.status, err.reason, err.message);
+        return reply.status(400).send({ error: message(err) });
+      }
       if (wait) scheduler.publish(envelope.taskId);
       const response: Record<string, unknown> = {
-        ...envelope, ...extras(), ...webLinkFor(envelope.taskId),
+        ...envelope, ...extras(), ...parentField, ...webLinkFor(envelope.taskId),
         ...(propose === true ? { proposal: await buildProposal(envelope.taskId) } : {}),
       };
       if (idempotencyKey !== undefined) idempotency.complete(kid, "task.create", idempotencyKey, 201, response);
       return reply.status(201).send(response);
     } finally { release(); }
-  });
+  };
+  app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
+  app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
 
-  app.get("/api/tasks", read.tasks, () => {
+  // `?parentTaskId=` lists one parent's subtasks; the row shape is unchanged (the task-stage contract is vendored).
+  app.get<{ Querystring: { parentTaskId?: string } }>("/api/tasks", read.tasks, (req, reply) => {
+    const parentFilter = req.query.parentTaskId;
+    if (parentFilter !== undefined && (typeof parentFilter !== "string" || !parentFilter)) return reply.status(400).send({ error: "parentTaskId must be a task id" });
     const stageOf = stages.all();
-    return tasks.list().map((t) => ({
+    return tasks.list().filter((t) => parentFilter === undefined || t.parent_task_id === parentFilter).map((t) => ({
       id: t.id,
       goal: t.goal,
       state: t.state,
@@ -906,8 +921,12 @@ export function buildServer(deps: ServerDeps): BuiltServer {
          WHERE r.task_id = ? ORDER BY r.started_at`,
       )
       .all(req.params.id) as Array<Record<string, unknown> & { usage: string | null }>;
+    const { parent_task_id: parentTaskId, ...rowFields } = row;
     return {
-      ...row,
+      ...rowFields,
+      // qcq-06 S1 (API 2.29): the link and the children, both read-only records.
+      parentTaskId,
+      subtaskIds: subtasks.childIds(row.id),
       ...(isNarrow(req) ? {} : { sourceIdea: missionIdeas.sourceFor(row.id) }),
       envelope: JSON.parse(row.envelope) as unknown,
       runs: runs.map(({ model_requested, model_resolved, model_resolved_source, effort_reported, effort_reported_source, serving_provider, composition_revision_id, ...r }) => ({

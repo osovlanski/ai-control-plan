@@ -141,7 +141,15 @@
 // provider before its launch deadline, so its reservation was dropped and the task stays held in
 // WAITING_INPUT `harness_error`; nothing ran). Enforcement is still refused at config load, so it is
 // not reachable yet.
-export const CONTROL_PLANE_API_VERSION = "2.28";
+// 2.29 (additive, qcq-06 S1): `POST /api/tasks/:id/subtasks` (`commands.write` only) creates a task under a
+// parent with the body `POST /api/tasks` takes, answers 201 with the task plus `parentTaskId`, and refuses
+// 404 (unknown parent), 409 `invalid_state` (terminal parent), 409 `depth_exceeded` (the parent is itself a
+// subtask), 409 `subtask_limit` (config `subtasks.maxChildren`, default 20), 400 `invalid_input` (mode other
+// than single) and 400 `dependency_not_sibling` (a dependency wait may name only siblings). `GET /api/tasks/:id`
+// gains `parentTaskId` (string or null) and `subtaskIds`, and drops the raw `parent_task_id` column it would
+// otherwise leak; `GET /api/tasks?parentTaskId=` lists one parent's subtasks (row shape unchanged). The link is
+// a record: nothing in dispatch, scheduling, budget, approval or Autopilot reads it. Migration 063.
+export const CONTROL_PLANE_API_VERSION = "2.29";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
