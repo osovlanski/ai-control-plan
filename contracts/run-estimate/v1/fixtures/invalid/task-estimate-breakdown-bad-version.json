@@ -1,0 +1,378 @@
+{
+  "estimatorVersion": "parent-estimate/2",
+  "advisory": true,
+  "asOf": "2030-01-06T08:00:00.237Z",
+  "parentTaskId": "AG-mx5ihble5",
+  "children": [
+    {
+      "taskId": "AG-mx5ihblf6",
+      "state": "CREATED",
+      "estimate": {
+        "estimatorVersion": "run-estimate/1",
+        "advisory": true,
+        "asOf": "2030-01-06T08:00:00.237Z",
+        "subject": {
+          "assistantId": "fake-a",
+          "provider": "fake",
+          "model": null,
+          "modelSource": "assistant default",
+          "effort": null,
+          "effortSource": "not recorded in the execution identity (backlog p1-5-effort-cohorts)",
+          "taskKind": "coding"
+        },
+        "confidence": "medium",
+        "tokens": {
+          "input": {
+            "low": 41000,
+            "typical": 42000,
+            "high": 43000
+          },
+          "output": {
+            "low": 4000,
+            "typical": 4000,
+            "high": 4000
+          },
+          "confidence": "medium",
+          "runsWithUsage": 8,
+          "runsMissingUsage": 0
+        },
+        "durationMs": {
+          "range": {
+            "low": 300000,
+            "typical": 360000,
+            "high": 600000
+          },
+          "confidence": "medium"
+        },
+        "waitUntilStartMs": {
+          "range": {
+            "low": 0,
+            "typical": 0,
+            "high": 0
+          },
+          "reasons": [
+            "no wait observed: quota, scheduler and account are clear"
+          ]
+        },
+        "approvalWait": {
+          "pending": 0,
+          "required": false,
+          "historicalShare": 0,
+          "historicalMs": null
+        },
+        "spend": {
+          "billing": "none",
+          "billingBasis": "provider default",
+          "apiUsd": null,
+          "apiEquivalentUsd": null,
+          "subscriptionQuota": null
+        },
+        "evidence": {
+          "cohort": "assistant+kind",
+          "sampleSize": 8,
+          "runIds": [
+            "run_hist4_1",
+            "run_hist4_0",
+            "run_hist3_1",
+            "run_hist3_0",
+            "run_hist2_1",
+            "run_hist2_0",
+            "run_hist1_1",
+            "run_hist1_0"
+          ],
+          "missing": [
+            "model: not pinned; cohort ignores model",
+            "effort: not recorded in the execution identity"
+          ]
+        }
+      },
+      "actual": null
+    },
+    {
+      "taskId": "AG-mx5ihblg7",
+      "state": "WAITING_RESOURCE",
+      "estimate": {
+        "estimatorVersion": "run-estimate/1",
+        "advisory": true,
+        "asOf": "2030-01-06T08:00:00.241Z",
+        "subject": {
+          "assistantId": "fake-a",
+          "provider": "fake",
+          "model": null,
+          "modelSource": "assistant default",
+          "effort": null,
+          "effortSource": "not recorded in the execution identity (backlog p1-5-effort-cohorts)",
+          "taskKind": "coding"
+        },
+        "confidence": "medium",
+        "tokens": {
+          "input": {
+            "low": 41000,
+            "typical": 42000,
+            "high": 43000
+          },
+          "output": {
+            "low": 4000,
+            "typical": 4000,
+            "high": 4000
+          },
+          "confidence": "medium",
+          "runsWithUsage": 8,
+          "runsMissingUsage": 0
+        },
+        "durationMs": {
+          "range": {
+            "low": 300000,
+            "typical": 360000,
+            "high": 600000
+          },
+          "confidence": "medium"
+        },
+        "waitUntilStartMs": {
+          "range": {
+            "low": 0,
+            "typical": 0,
+            "high": 0
+          },
+          "reasons": [
+            "no wait observed: quota, scheduler and account are clear"
+          ]
+        },
+        "approvalWait": {
+          "pending": 0,
+          "required": false,
+          "historicalShare": 0,
+          "historicalMs": null
+        },
+        "spend": {
+          "billing": "none",
+          "billingBasis": "provider default",
+          "apiUsd": null,
+          "apiEquivalentUsd": null,
+          "subscriptionQuota": null
+        },
+        "evidence": {
+          "cohort": "assistant+kind",
+          "sampleSize": 8,
+          "runIds": [
+            "run_hist4_1",
+            "run_hist4_0",
+            "run_hist3_1",
+            "run_hist3_0",
+            "run_hist2_1",
+            "run_hist2_0",
+            "run_hist1_1",
+            "run_hist1_0"
+          ],
+          "missing": [
+            "model: not pinned; cohort ignores model",
+            "effort: not recorded in the execution identity"
+          ]
+        }
+      },
+      "actual": null
+    }
+  ],
+  "overhead": {
+    "planning": {
+      "status": "not-applicable",
+      "method": "operator-authored-decomposition/1",
+      "confidence": "unknown",
+      "expectedCount": null,
+      "durationMs": null,
+      "tokens": {
+        "input": null,
+        "output": null
+      },
+      "costUsd": null,
+      "sampleSize": 0,
+      "evidence": {
+        "taskIds": [],
+        "runIds": []
+      },
+      "missing": [
+        "operator-authored decomposition: planning time and tokens are not observed"
+      ]
+    },
+    "handoff": {
+      "status": "observed",
+      "method": "extra-runs-per-task/1",
+      "confidence": "medium",
+      "expectedCount": {
+        "mean": 1,
+        "share": null
+      },
+      "durationMs": {
+        "low": 0,
+        "typical": 0,
+        "high": 1200000
+      },
+      "tokens": {
+        "input": {
+          "low": 0,
+          "typical": 0,
+          "high": 82000
+        },
+        "output": {
+          "low": 0,
+          "typical": 0,
+          "high": 8000
+        }
+      },
+      "costUsd": {
+        "low": 0,
+        "typical": 0,
+        "high": 2
+      },
+      "sampleSize": 8,
+      "evidence": {
+        "taskIds": [
+          "AG-hist4",
+          "AG-hist3",
+          "AG-hist2",
+          "AG-hist1"
+        ],
+        "runIds": [
+          "run_hist2_1",
+          "run_hist1_1",
+          "run_hist2_1",
+          "run_hist1_1"
+        ]
+      },
+      "missing": []
+    },
+    "retry": {
+      "status": "observed",
+      "method": "extra-runs-per-task/1",
+      "confidence": "medium",
+      "expectedCount": {
+        "mean": 1,
+        "share": null
+      },
+      "durationMs": {
+        "low": 0,
+        "typical": 0,
+        "high": 960000
+      },
+      "tokens": {
+        "input": {
+          "low": 0,
+          "typical": 0,
+          "high": 86000
+        },
+        "output": {
+          "low": 0,
+          "typical": 0,
+          "high": 8000
+        }
+      },
+      "costUsd": {
+        "low": 0,
+        "typical": 0,
+        "high": 2
+      },
+      "sampleSize": 8,
+      "evidence": {
+        "taskIds": [
+          "AG-hist4",
+          "AG-hist3",
+          "AG-hist2",
+          "AG-hist1"
+        ],
+        "runIds": [
+          "run_hist4_1",
+          "run_hist3_1",
+          "run_hist4_1",
+          "run_hist3_1"
+        ]
+      },
+      "missing": []
+    },
+    "verification": {
+      "status": "observed",
+      "method": "verification-runs/1: command checks spend no model tokens",
+      "confidence": "medium",
+      "expectedCount": null,
+      "durationMs": {
+        "low": 360000,
+        "typical": 360000,
+        "high": 360000
+      },
+      "tokens": {
+        "input": {
+          "low": 0,
+          "typical": 0,
+          "high": 0
+        },
+        "output": {
+          "low": 0,
+          "typical": 0,
+          "high": 0
+        }
+      },
+      "costUsd": {
+        "low": 0,
+        "typical": 0,
+        "high": 0
+      },
+      "sampleSize": 8,
+      "evidence": {
+        "taskIds": [
+          "AG-hist4",
+          "AG-hist3",
+          "AG-hist2",
+          "AG-hist1"
+        ],
+        "runIds": [
+          "vr_hist4",
+          "vr_hist3",
+          "vr_hist2",
+          "vr_hist1",
+          "vr_hist4",
+          "vr_hist3",
+          "vr_hist2",
+          "vr_hist1"
+        ]
+      },
+      "missing": []
+    }
+  },
+  "totals": {
+    "tokens": {
+      "input": {
+        "low": 82000,
+        "typical": 84000,
+        "high": 254000
+      },
+      "output": {
+        "low": 8000,
+        "typical": 8000,
+        "high": 24000
+      }
+    },
+    "spend": {
+      "apiUsd": null,
+      "apiEquivalentUsd": null
+    },
+    "durationMs": {
+      "serial": {
+        "low": 960000,
+        "typical": 1080000,
+        "high": 3720000
+      },
+      "criticalPath": {
+        "low": 960000,
+        "typical": 1080000,
+        "high": 3720000
+      },
+      "order": "dependency-waits"
+    },
+    "confidence": "medium",
+    "missing": []
+  },
+  "warnings": [
+    "serial and critical-path durations do not model the account concurrency limit or K4b resource pools",
+    "sums add quartiles (p25, p50, p75 each); they are not quartiles of the sum",
+    "planning overhead is not observed for operator-authored decomposition and is not included"
+  ]
+}

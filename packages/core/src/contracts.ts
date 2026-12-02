@@ -149,7 +149,15 @@
 // gains `parentTaskId` (string or null) and `subtaskIds`, and drops the raw `parent_task_id` column it would
 // otherwise leak; `GET /api/tasks?parentTaskId=` lists one parent's subtasks (row shape unchanged). The link is
 // a record: nothing in dispatch, scheduling, budget, approval or Autopilot reads it. Migration 063.
-export const CONTROL_PLANE_API_VERSION = "2.29";
+// 2.30 (additive, qcq-06 S3): `GET /api/tasks/:id/estimate/breakdown` (`routing.read`) answers the advisory parent
+// estimate, `parent-estimate/1`: one part per subtask (that child's `GET /api/tasks/:id/estimate` figure, unchanged)
+// plus handoff, retry and verification overhead measured from ended tasks, with sums of quartiles, a serial
+// duration and, when the children declare dependency waits, a critical path. A part with no evidence is null
+// with a reason and a total that needs it is null; planning is `not-applicable` for operator-authored subtasks.
+// Unknown task 404. A read: it writes no routing decision, dispatch, wait or estimate, and nothing in dispatch,
+// scheduling, budget, approval or Autopilot reads it. New schema `contracts/run-estimate/v1/task-estimate-breakdown.schema.json`;
+// the three existing schema files and `run-estimate/1` are unchanged. No migration.
+export const CONTROL_PLANE_API_VERSION = "2.30";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
