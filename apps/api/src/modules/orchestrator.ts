@@ -147,6 +147,9 @@ export class DirectStartLostError extends Error {
   constructor(taskId: string) { super(`The start of task ${taskId} no longer owns its reservation: its launch deadline passed and the task is held for the operator`); this.name = "DirectStartLostError"; }
 }
 
+/** One candidate of an opened group (qcq-04c): its attempt and whether it was granted, queued or refused. */
+export interface OpenedCandidate { slot: number; attemptId: string; assistantId: string; state: "held" | "queued" | "dropped"; account: string | null; reason?: string }
+
 export interface StartOptions {
   trigger?: StartTrigger;
   continuation?: Continuation;
@@ -157,6 +160,8 @@ export interface StartOptions {
    * the sweep and its task held, and waking later must not undo that hold (PR #307 review B1).
    */
   reservedAttemptId?: string;
+  /** qcq-04c: the candidate attempt group open created (queued, then granted `held`); a legacy candidate start runs under it instead of writing a compat attempt. */
+  candidateAttemptId?: string;
   beforeStart?: () => Promise<void>;
   /** Handoff reason, rendered into the receiving agent's prompt. */
   reason?: string;
@@ -780,7 +785,7 @@ export class Orchestrator {
     let envelope = this.tasks.envelope(taskId);
     // qcq-04a compat attempt (packet 2.12): a legacy direct start or candidate owns a `held` attempt
     // before any preparation, so a cancel during the worktree await drops it and the commit refuses.
-    if (!options.dispatchId && !this.harnessRouting(taskId, options)) legacy.attemptId = this.openLegacyAttempt(taskId, assistantId, options);
+    if (!options.dispatchId && !this.harnessRouting(taskId, options)) legacy.attemptId = options.candidateAttemptId ?? this.openLegacyAttempt(taskId, assistantId, options);
 
     // Repo tasks run in an isolated worktree on branch task/<id>. A handoff
     // reuses the existing tree so the next assistant inherits the work; a
@@ -2542,16 +2547,37 @@ export class Orchestrator {
     }
 
     const started: Array<{ runId: string; assistantId: string }> = [];
-    if (plans.size > 0) {
-      started.push(...(await this.startComposedCandidates(taskId, mode, assistantIds, plans, worktrees)));
-    } else {
-      for (const assistantId of assistantIds) {
-        const { runId } = await this.startTask(taskId, assistantId, {
-          parallel: true,
-          worktree: worktrees.get(assistantId),
-        });
-        started.push({ runId, assistantId });
+    // qcq-04c (packet 2.7 step 1): with account enforcement on, one transaction creates every candidate
+    // attempt (queued, with its bound plan), routes it, grants what is free and moves the task to RUNNING.
+    // With it off nothing is written here and the candidates start as before.
+    const opened = this.openGroup(taskId, mode, assistantIds, plans, worktrees);
+    try {
+      if (opened && !opened.some((c) => c.state === "held")) {
+        // Nothing launches now (every candidate queued or refused): the group settles on what the drops decide.
+        await this.settleGroupIfDone(taskId, mode);
       }
+      if (plans.size > 0) {
+        started.push(...(await this.startComposedCandidates(taskId, mode, assistantIds, plans, worktrees, opened)));
+      } else {
+        for (const assistantId of assistantIds) {
+          const slot = opened?.find((c) => c.assistantId === assistantId);
+          if (slot && slot.state !== "held") continue; // queued (the grant pass launches it) or refused
+          const { runId } = await this.startTask(taskId, assistantId, {
+            parallel: true,
+            worktree: worktrees.get(assistantId),
+            ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
+          });
+          started.push({ runId, assistantId });
+        }
+      }
+    } catch (err) {
+      // Group open committed claims and RUNNING: a start that throws now must not leave them behind
+      // (#315 review B2). Candidates no session carries are dropped; one that started keeps its own path.
+      if (opened) {
+        announceReleased(this.db, this.db.transaction(() => new AttemptStore(this.db).dropUnenteredCandidates(taskId, `launch_failed: ${message(err)}`, { withoutSession: true }))());
+        await this.settleGroupIfDone(taskId, mode).catch(() => undefined);
+      }
+      throw err;
     }
     this.notice(
       taskId,
@@ -2620,62 +2646,183 @@ export class Orchestrator {
     assistantIds: AssistantId[],
     plans: Map<string, { routingDecisionRef: string; composition?: StartComposition }>,
     worktrees: Map<string, { worktreePath: string; branch: string; baseRef: string }>,
+    opened?: OpenedCandidate[],
   ): Promise<Array<{ runId: string; assistantId: string }>> {
-    const envelope = this.tasks.envelope(taskId);
-    const repository = envelope.repository!;
+    // A queued candidate binds again at its grant (it recomposes then), so only the granted ones bind now.
     const bound = [];
     for (const assistantId of assistantIds) {
-      const plan = plans.get(assistantId)!;
-      const wt = worktrees.get(assistantId)!;
-      const identity = await this.repositoryIdentities!.resolve(wt.worktreePath);
-      const target: ExecutionTarget = {
-        kind: "worktree",
-        workspaceId: identity.workspaceId,
-        repositoryId: identity.repositoryId,
-        worktreeId: identity.worktreeId,
-      };
-      const composed = this.bindComposition(plan.composition, target, wt.branch);
-      const policy = composed
-        ? composedExecutionPolicy(composed.policy, { approvalMode: this.config.policy.approvalMode, maxRuntimeMs: this.maxRuntimeMs },
-          this.registry.manifest(assistantId)?.harness)
-        : undefined;
-      bound.push({ assistantId, plan, wt, target, composed, policy });
+      if (opened && opened.find((c) => c.assistantId === assistantId)?.state !== "held") continue;
+      bound.push(await this.bindComposedCandidate(taskId, assistantId, plans.get(assistantId)!, worktrees.get(assistantId)!));
     }
 
-    this.publishState(taskId, this.tasks.transition(taskId, "RUNNING"));
-    const prompt = renderTaskPrompt(envelope);
+    if (this.tasks.get(taskId)?.state !== "RUNNING") this.publishState(taskId, this.tasks.transition(taskId, "RUNNING"));
     const started: Array<{ runId: string; assistantId: string }> = [];
-    for (const { assistantId, plan, wt, target, composed, policy } of bound) {
-      const attempt = ((this.db.prepare("SELECT MAX(attempt) AS m FROM execution_requests WHERE task_id = ?").get(taskId) as { m: number | null }).m ?? 0) + 1;
-      const project = this.projectVerification ? this.projectVerification(wt.worktreePath) : { warnings: [] };
-      for (const warning of project.warnings) this.notice(taskId, "warn", warning);
-      const launchModel = this.requestedModel(taskId, assistantId, plan.routingDecisionRef, composed?.compositionRevisionId);
-      const { runId } = this.harnessBridge!.start(
-        {
-          taskId,
-          assistantId,
-          model: launchModel?.id,
-          attempt,
-          prompt,
-          workdir: wt.worktreePath,
-          worktree: { repoPath: repository.path, branch: wt.branch, worktreePath: wt.worktreePath, baseRef: wt.baseRef },
-          target,
-          approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
-          maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
-          routingDecisionRef: plan.routingDecisionRef,
-          verification: project.plan?.checks ?? [],
-          verificationPlan: project.plan,
-          ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}),
-        },
-        (result, sid) => this.settleParallelSession(mode, taskId, assistantId, sid, result),
-      );
-      // The comparison diffs and merges by the run's own worktree and branch.
-      this.db.prepare("UPDATE runs SET worktree_path = ?, branch = ? WHERE id = ?").run(wt.worktreePath, wt.branch, runId);
-      this.recordModelSource(taskId, runId, launchModel);
-      if (composed) plan.composition!.attachRun(runId, composed.compositionRevisionId);
-      started.push({ runId, assistantId });
+    for (const b of bound) {
+      started.push(this.launchComposedCandidate(taskId, mode, b));
     }
     return started;
+  }
+
+  /** One composed candidate bound to its worktree identity and revision (M3), before anything starts. */
+  private async bindComposedCandidate(
+    taskId: string,
+    assistantId: AssistantId,
+    plan: { routingDecisionRef: string; composition?: StartComposition },
+    wt: { worktreePath: string; branch: string; baseRef: string },
+  ) {
+    const identity = await this.repositoryIdentities!.resolve(wt.worktreePath);
+    const target: ExecutionTarget = {
+      kind: "worktree",
+      workspaceId: identity.workspaceId,
+      repositoryId: identity.repositoryId,
+      worktreeId: identity.worktreeId,
+    };
+    const composed = this.bindComposition(plan.composition, target, wt.branch);
+    const policy = composed
+      ? composedExecutionPolicy(composed.policy, { approvalMode: this.config.policy.approvalMode, maxRuntimeMs: this.maxRuntimeMs },
+        this.registry.manifest(assistantId)?.harness)
+      : undefined;
+    return { assistantId, plan, wt, target, composed, policy };
+  }
+
+  /** The Harness start of one bound composed candidate; the session binds to the candidate's held attempt. */
+  private launchComposedCandidate(
+    taskId: string,
+    mode: "compare" | "race",
+    b: Awaited<ReturnType<Orchestrator["bindComposedCandidate"]>>,
+  ): { runId: string; assistantId: string } {
+    const { assistantId, plan, wt, target, composed, policy } = b;
+    const envelope = this.tasks.envelope(taskId);
+    const repository = envelope.repository!;
+    const prompt = renderTaskPrompt(envelope);
+    const attempt = ((this.db.prepare("SELECT MAX(attempt) AS m FROM execution_requests WHERE task_id = ?").get(taskId) as { m: number | null }).m ?? 0) + 1;
+    const project = this.projectVerification ? this.projectVerification(wt.worktreePath) : { warnings: [] };
+    for (const warning of project.warnings) this.notice(taskId, "warn", warning);
+    const launchModel = this.requestedModel(taskId, assistantId, plan.routingDecisionRef, composed?.compositionRevisionId);
+    const { runId } = this.harnessBridge!.start(
+      {
+        taskId,
+        assistantId,
+        model: launchModel?.id,
+        attempt,
+        prompt,
+        workdir: wt.worktreePath,
+        worktree: { repoPath: repository.path, branch: wt.branch, worktreePath: wt.worktreePath, baseRef: wt.baseRef },
+        target,
+        approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
+        maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
+        routingDecisionRef: plan.routingDecisionRef,
+        verification: project.plan?.checks ?? [],
+        verificationPlan: project.plan,
+        ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}),
+      },
+      (result, sid) => this.settleParallelSession(mode, taskId, assistantId, sid, result),
+    );
+    // The comparison diffs and merges by the run's own worktree and branch.
+    this.db.prepare("UPDATE runs SET worktree_path = ?, branch = ? WHERE id = ?").run(wt.worktreePath, wt.branch, runId);
+    this.recordModelSource(taskId, runId, launchModel);
+    if (composed) plan.composition!.attachRun(runId, composed.compositionRevisionId);
+    return { runId, assistantId };
+  }
+
+  /**
+   * qcq-04c part 1 (packet 2.7 step 1): group open, in one transaction. Undefined with enforcement
+   * off (nothing is written and the candidates start as before). Otherwise every candidate has an
+   * attempt: `held` (granted, to launch now), `queued` (the grant pass launches it from its plan) or
+   * `dropped` (a legacy candidate that needs an account).
+   */
+  private openGroup(
+    taskId: string,
+    mode: "compare" | "race",
+    assistantIds: AssistantId[],
+    plans: Map<string, { routingDecisionRef: string; composition?: StartComposition }>,
+    worktrees: Map<string, { worktreePath: string; branch: string; baseRef: string }>,
+  ): OpenedCandidate[] | undefined {
+    if (!this.scheduler) return undefined;
+    const path = plans.size > 0 ? "harness" as const : "legacy" as const;
+    const opened = this.db.transaction(() => this.scheduler!.openGroup(taskId, assistantIds.map((assistantId) => ({
+      assistantId, path,
+      plan: { mode, share: assistantIds.length, worktree: worktrees.get(assistantId) ?? null, routingDecisionRef: plans.get(assistantId)?.routingDecisionRef ?? null },
+    }))))();
+    if (opened.outcome === "none") return undefined;
+    this.scheduler.groupOpened(taskId);
+    return opened.slots;
+  }
+
+  /**
+   * G for a candidate (packet 2.5.2 `grantCandidate`): the grant pass moved it to `held` with its
+   * claims; it launches from the plan bound at group open. A composed candidate recomposes first, as
+   * a dispatch does at its grant (the budget and policy may have moved while it waited); a candidate
+   * that cannot launch is dropped `never_entered` and the group settles on what is left.
+   */
+  async launchGrantedCandidate(attemptId: string): Promise<void> {
+    const store = new AttemptStore(this.db);
+    const a = store.get(attemptId);
+    if (!a || a.kind !== "candidate" || a.state !== "held" || a.session_id) return;
+    const taskId = a.task_id;
+    const mode = this.tasks.get(taskId)?.mode;
+    const plan = JSON.parse(a.launch_plan_json ?? "{}") as { share?: number; worktree?: { worktreePath: string; branch: string; baseRef: string } | null; routingDecisionRef?: string | null };
+    const drop = async (reason: string) => {
+      announceReleased(this.db, this.db.transaction(() => store.dropIfHeld(attemptId, reason))());
+      this.notice(taskId, "warn", `${a.assistant_id} did not start: ${reason}`);
+      if (mode === "compare" || mode === "race") await this.settleGroupIfDone(taskId, mode);
+    };
+    if ((mode !== "compare" && mode !== "race") || !store.groupAlive(taskId)) return void await drop("group_closed: the group was decided or cancelled before this candidate launched");
+    if (a.execution_path === "harness" && !plan.worktree) return void await drop("launch_failed: the bound plan has no worktree");
+    try {
+      if (a.execution_path === "harness") {
+        const assistantId = a.assistant_id as AssistantId;
+        let composition: StartComposition | undefined;
+        if (this.dispatchComposer && plan.routingDecisionRef) {
+          const composed = await this.dispatchComposer.composeForDispatch({ taskId, assistantId, origin: "run-now", routingDecisionId: Number(plan.routingDecisionRef), budgetShare: plan.share ?? 1 });
+          if (composed.kind === "blocked") return void await drop(`composition_blocked: ${composed.reason}`);
+          if (composed.kind === "compose") composition = composed.composition;
+        }
+        const bound = await this.bindComposedCandidate(taskId, assistantId, { routingDecisionRef: plan.routingDecisionRef ?? "", ...(composition ? { composition } : {}) }, plan.worktree!);
+        // Awaited work above: the attempt may have been dropped meanwhile (a decided race, a cancel).
+        if (store.get(attemptId)?.state !== "held") return;
+        this.launchComposedCandidate(taskId, mode, bound);
+      } else {
+        await this.startTask(taskId, a.assistant_id as AssistantId, { parallel: true, ...(plan.worktree ? { worktree: plan.worktree } : {}), candidateAttemptId: attemptId });
+      }
+    } catch (err) {
+      await drop(`launch_failed: ${message(err)}`);
+    }
+  }
+
+  /** The sweep dropped a candidate that never launched (its launch deadline passed): the group settles on what is left. */
+  async settleGroupAfterDrop(taskId: string): Promise<void> {
+    const mode = this.tasks.get(taskId)?.mode;
+    if (mode === "compare" || mode === "race") await this.settleGroupIfDone(taskId, mode);
+  }
+
+  /**
+   * Group settlement (packet 2.7 step 3) for a drop that has no session to settle: when no candidate
+   * is unfinished and the task is still `RUNNING`, a race fails (every candidate failed or was
+   * refused) and a compare waits for the operator, naming each refused slot.
+   */
+  private async settleGroupIfDone(taskId: string, mode: "compare" | "race"): Promise<void> {
+    const store = new AttemptStore(this.db);
+    if (this.tasks.get(taskId)?.state !== "RUNNING" || store.unfinishedCandidates(taskId).length > 0) return;
+    // A candidate that is running settles through its own session: only a group with nothing left to run is done here.
+    if (this.runsOfTask(taskId).length > 0 || this.liveHarnessSessions(taskId).length > 0) return;
+    if (this.db.prepare("SELECT 1 FROM comparisons WHERE task_id = ?").get(taskId)) return;
+    const ran = this.db.prepare("SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1").get(taskId) as { id: string } | undefined;
+    const refused = (this.db.prepare("SELECT candidate_slot, assistant_id, reason FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND state = 'dropped' ORDER BY candidate_slot").all(taskId) as Array<{ candidate_slot: number; assistant_id: string | null; reason: string | null }>)
+      .map((r) => `${r.assistant_id ?? `slot ${r.candidate_slot}`}: ${r.reason ?? "refused"}`);
+    if (mode === "race") {
+      this.publishState(taskId, this.tasks.transition(taskId, "FAILED"));
+      this.notice(taskId, "warn", `Every racing assistant failed or was refused${refused.length ? ` (${refused.join("; ")})` : ""}.`);
+      return;
+    }
+    if (ran) {
+      await this.checkpoints.create(taskId, ran.id, "completion");
+      this.publishState(taskId, this.tasks.transition(taskId, "WAITING_INPUT", "comparison_pending"));
+      this.notice(taskId, "info", `All competitors finished — review the comparison and pick a winner.${refused.length ? ` Not run: ${refused.join("; ")}.` : ""}`);
+    } else {
+      this.publishState(taskId, this.tasks.transition(taskId, "WAITING_INPUT", "intervention_required"));
+      this.notice(taskId, "warn", `No competitor could start: ${refused.join("; ")}.`);
+    }
   }
 
   /** A composed candidate's session settled. Its profile is already disposed by the runner. */
@@ -2687,6 +2834,8 @@ export class Orchestrator {
     result: ExecutionResult | null,
   ): Promise<void> {
     if (result) this.sessionSettled(sessionId);
+    // The result is persisted: a race candidate's slot, held back while its outcome was unknown, is decided now.
+    this.scheduler?.groupChanged();
     if (this.harnessBridge!.consumePlaneOwnsTerminal(sessionId)) return; // race loser or task cancel
     if (!this.canSettle(taskId) || this.tasks.get(taskId)?.state !== "RUNNING") return;
     const ok = result?.outcome === "completed" && result.verification?.passed !== false;
@@ -2700,9 +2849,14 @@ export class Orchestrator {
   /** A competitor finished. Decide whether the task itself is done. */
   private async settleParallelRun(mode: string, run: Pick<ActiveRun, "taskId" | "runId" | "assistantId">, ok: boolean): Promise<void> {
     const liveSiblings = this.liveHarnessSessions(run.taskId).filter((id) => id !== run.runId);
-    const siblingsRunning = this.runsOfTask(run.taskId).length > 0 || liveSiblings.length > 0;
+    const attempts = new AttemptStore(this.db);
+    // qcq-04c (packet 2.7 step 3): a candidate that has not run yet is unfinished too.
+    const unrun = attempts.unfinishedCandidates(run.taskId, attempts.forSession(run.runId)?.attempt_id).length > 0;
+    const siblingsRunning = this.runsOfTask(run.taskId).length > 0 || liveSiblings.length > 0 || unrun;
 
     if (mode === "race" && ok) {
+      // The race is decided: a candidate that has not entered is dropped now, so nothing grants or launches it later.
+      announceReleased(this.db, this.db.transaction(() => attempts.dropUnenteredCandidates(run.taskId, "race_decided"))());
       // First success takes it; the rest are cancelled to stop burning quota.
       this.db.prepare("UPDATE runs SET outcome = 'winner' WHERE id = ?").run(run.runId);
       for (const other of this.runsOfTask(run.taskId)) {
@@ -2722,7 +2876,7 @@ export class Orchestrator {
     if (siblingsRunning) return; // others still working; nothing to decide yet
 
     if (mode === "race") {
-      // Everyone failed: treat it as a normal failed task rather than a stall.
+      // Everyone failed or was refused: treat it as a normal failed task rather than a stall.
       const envelope = this.tasks.transition(run.taskId, "FAILED");
       this.publishState(run.taskId, envelope, run.assistantId);
       this.notice(run.taskId, "warn", "Every racing assistant failed.");

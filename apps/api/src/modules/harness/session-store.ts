@@ -344,6 +344,12 @@ export class SessionStore {
       return;
     }
     const single = task.mode === "single";
+    // qcq-04c: a candidate that group open granted (`held`, with its claims) is carried by that attempt.
+    if (!single) {
+      const granted = this.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND kind = 'candidate' AND state = 'held' AND session_id IS NULL AND assistant_id = ? ORDER BY candidate_slot LIMIT 1")
+        .get(taskId, assistantId) as { attempt_id: string } | undefined;
+      if (granted) { attempts.bindSession(granted.attempt_id, sessionId, false); return; }
+    }
     // qcq-04b part 2b: a direct start R already granted (an account claim) is carried by that attempt.
     const reserved = single ? this.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND kind = 'direct' AND state = 'held' AND session_id IS NULL AND dispatch_id IS NULL ORDER BY created_at DESC LIMIT 1")
       .get(taskId) as { attempt_id: string } | undefined : undefined;

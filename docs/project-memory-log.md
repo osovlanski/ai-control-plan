@@ -1195,6 +1195,13 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Decision:** the link is a record. Nothing in dispatch, scheduling, budget, approval or Autopilot reads it, and a create writes no run, dispatch, wait or estimate (test). `execution_requests.parent_task_id` (007) stays Harness correlation; copying the link into it waits for a slice that edits the Harness request builder after qcq-04.
 - Test: apps/api/test/subtasks.test.ts. Next: S3 (breakdown route and schema) reads this link; G4 (review subtask) can now start.
 
+## qcq-04c part 1 group open and candidate grants (2026-12-02)
+
+- **Scope:** 04c is three PRs. Part 1: `Scheduler.openGroup` (one transaction at group open: candidate attempts `queued` with their bound plan, routed, granted in slot order or queued, task `RUNNING`), the grant pass granting candidates and `Orchestrator.launchGrantedCandidate` launching from the plan, group settlement counting candidates that have not run, and a decided race dropping the ones that have not entered. Part 2: loser stop, legacy loser table, drain. Part 3: group recovery at boot. Packet 8.8.
+- **Enforcement off changes nothing** (`openGroup` writes nothing; still refused at config load, tests use the 2.12 seam).
+- **Race window:** the first candidate's exit proof frees its slot before its result is persisted, so a race group is not "open" while a candidate's attempt is `settled` with no result yet, or once a session has a successful result; the settlement callback re-runs the pass.
+- Test: apps/api/test/qcq-04c-group.test.ts. Next: part 2 (loser stop and drain).
+
 ## 2026-12-02 — qcq-06 S3 parent estimate breakdown, API 2.30 (PROPOSED until merged)
 
 - **Contract change (additive):** `GET /api/tasks/:id/estimate/breakdown` (`routing.read`) serves `parent-estimate/1`: each subtask's own `run-estimate/1` figure unchanged, plus handoff, retry and verification overhead measured from ended tasks, sums of quartiles, serial duration and a critical path over the children's dependency waits. New schema `contracts/run-estimate/v1/task-estimate-breakdown.schema.json` with fixtures; the three existing schema files and `run-estimate/1` are byte-identical. No migration. Normative text: `docs/contracts/run-estimate-v1.md` (Breakdown).

@@ -2232,3 +2232,73 @@ load; tests use the 2.12 seam. Where part 2c-3 and the sections above differ:
    - Tests that did not catch a removed guard now do: the wait of a different attempt (Md), a task
      that is no longer `ROUTING` (Mg), the wake count on the wait row (Mi).
 
+
+### 8.8 qcq-04c part 1 as built (group open, candidate grants, group settlement on drops)
+
+04c is three PRs. Part 1 is group open, the candidate grant and launch from the bound plan, and group
+settlement on drops. Part 2 is the race winner's loser stop, the legacy loser table and the loser drain
+(2.7). Part 3 is group recovery at boot (2.8.2). Enforcement is still refused at config load and tested
+through the 2.12 seam: with it off `Scheduler.openGroup` writes nothing and the candidates start as
+before (K4b). Where part 1 and the sections above differ:
+
+1. **Group open is one transaction** (`Scheduler.openGroup`, called from `startParallel` after the
+   worktrees exist). It creates every candidate attempt (`queued`, slots 1..n, the bound plan in
+   `launch_plan_json`), routes each to its assistant and account (`routing_decision_id` stays null for a
+   candidate: the persisted routing decision rides in the plan), moves the task to `RUNNING`, and grants
+   in slot order what is free and open. A legacy candidate that needs an account is `dropped`
+   (`account_requires_harness`). Every other candidate is `held` with its claims, or stays `queued`.
+2. **A candidate's wait is its own row.** It has no wait condition and the task stays `RUNNING`.
+   `AttemptStore.groupOpen` is its readiness: the task is `RUNNING`, compare or race, with no
+   `comparisons` row. For a **race**, a group is also not open once a candidate's session has a persisted
+   successful result (`raceWon`), or while a candidate's attempt is `settled` and its session's result is
+   not yet persisted (`raceSettling`). Without these, the exit proof of the first candidate (its unit
+   empties before the runner writes its result) freed the slot and the pass granted it to the second
+   candidate before the winner was decided. The orchestrator's settlement callback schedules the pass
+   once the result is in (`Scheduler.groupChanged`).
+3. **G for a candidate** is the grant pass's own order and closing rule, with no dispatch and no
+   condition: claims, `held`, then `Orchestrator.launchGrantedCandidate`. A Harness candidate recomposes
+   as a dispatch does at its grant (`composeForDispatch` with the group's budget share); a blocked
+   composition, a decided or cancelled group, or a launch that throws drops the candidate `never_entered`
+   and settles the group. A legacy candidate launches through `startTask` with `candidateAttemptId`, so
+   its run carries the group's attempt instead of a compat one. The Harness session binds to the held
+   candidate attempt of its assistant (`SessionStore.bindAttempt`). The adapter call is still the
+   statement after the commit on every path.
+4. **Group settlement counts candidates that have not run.** `unfinishedCandidates` is `queued`, `held`
+   and `starting` with no session. A candidate that entered and has a session is the session's to settle,
+   so its exit proof lagging does not hold the group. `settleParallelRun` counts them with the live
+   sessions. A drop that has no session to settle (open-time refusal, a deferred launch that fails)
+   calls `settleGroupIfDone`: a race fails, a compare waits for the operator
+   (`comparison_pending`, or `intervention_required` when none ran), naming the refused slots.
+5. **A decided race drops the candidates that have not entered** (`dropUnenteredCandidates`, reason
+   `race_decided`), before the existing cancel of the running ones. A running loser is still stopped by
+   today's path; its `stopping` state, the legacy loser table and the drain are part 2.
+6. **`settleIdle` leaves a queued candidate alone** while its group is alive (nothing else names it), and
+   boot's account reconcile skips candidates (part 3; a candidate's `routing_decision_id` is null, which
+   the reconcile already skips, so the explicit skip is a documented no-op). A candidate whose account
+   changed while it waited is refused by the commit (`account_changed`) and dropped.
+7. **Fixes for the Claude review of #315 (FAIL, two blocking).**
+   - **B1, alive is not open.** `groupOpen` (may a grant happen now) was also the sweep's test for
+     whether a queued candidate should exist. In the race-settling window it is false, so a sweep
+     dropped slot 2 and a race whose first candidate then failed ended without running it. The sweep
+     now asks `groupAlive` (running, undecided, no race winner); only the grant asks `groupOpen`.
+     `raceSettling` is limited to Harness candidates (a legacy one has no result row).
+   - **B2, a start that throws after open.** Group open commits claims and `RUNNING`; anything after
+     it can throw. `startParallel` now drops the candidates no session carries, settles the group
+     (a compare where none ran waits for the operator, a race fails), and rethrows. A granted candidate
+     also gets the launch deadline a direct start has (`HELD_LAUNCH_MS`), `expiredLaunches` covers
+     candidates, and the sweep that drops an expired one settles the group (`settleGroupAfterDrop`).
+     `settleGroupIfDone` first checks that no candidate session is running.
+   - A queued candidate is bound (`bindComposition`) only at its grant, not at open (N3). The grant
+     recomposes with `composeForDispatch` directly, so a composer throw drops the candidate
+     `launch_failed` where `recompose` would fall back to route-only: stricter on purpose (N2).
+   - Tests now pin the guards whose removal broke nothing (the post-await `held` check, the group-alive
+     check at launch, `raceWon`); each of the review's blockers and those guards fails a test when removed.
+8. **Not in part 1:** the stop of a running or starting loser (`stop_requested_at` on `starting` and
+   `live` candidates, the legacy `start` outcomes and the drain), and group recovery at boot. The
+   existing cancel path covers a running loser meanwhile.
+
+Tests: `qcq-04c-group.test.ts` (enforcement off unchanged; a legacy candidate refused at open, compare
+and race; composed candidates at limit 1 with the second queued and the sweep leaving it; the queued
+candidate launching from its plan after the proof; a race winner dropping it; a failed candidate freeing
+the slot; a deferred launch refused after the account changed; a task cancel). Each fails when its guard
+is removed (the race drop, the unrun count, the sweep exemption, the race readiness).
