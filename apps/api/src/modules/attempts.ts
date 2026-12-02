@@ -16,7 +16,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isTerminal, redactText, redactValue, type TaskState } from "@agent-plane/core";
+import { isTerminal, redactText, redactValue, windowState, type TaskState, type WindowBound } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { attemptUnit, exitEvidence, type UnitLane, type UnitOwner, type UnitState } from "./exit-evidence.js";
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, type ResolvedAccountsConfig } from "./accounts.js";
@@ -1273,6 +1273,16 @@ export class AttemptStore {
     const held = new Map(this.claimsOf(a.attempt_id).map((c) => [c.resource, c.units]));
     for (const r of this.requirements(a.attempt_id)) {
       if ((held.get(r.resource) ?? 0) < r.units) return refuse(`claim_missing:${r.resource}`);
+    }
+    // Step 4 (qcq-05, packet section 3): the recommended window, authoritative here. A dispatch that consumed a
+    // bounded wait starts only while the window is open with at least its minimum slice left; an operator's
+    // run-now consumed the wait without the bound.
+    if (a.dispatch_id) {
+      const w = this.db.prepare(`SELECT wc.window_json, wc.consumed_by FROM dispatches d JOIN wait_conditions wc
+        ON wc.task_id = d.task_id AND wc.generation = d.condition_generation WHERE d.dispatch_id = ?`).get(a.dispatch_id) as { window_json: string | null; consumed_by: string | null } | undefined;
+      if (w?.window_json && w.consumed_by !== "operator" && windowState(JSON.parse(w.window_json) as WindowBound, this.now().getTime()) !== "open") {
+        return refuse("recommendation_window_closed");
+      }
     }
     // Step 3: the autopilot's final launch check, read-only here. Its refusal is typed (`autopilot:<reason>`);
     // its remaining runtime (window grace, attempt budget) is a source of the deadline D.

@@ -295,6 +295,10 @@ export interface WorkspaceConfig {
     weekend?: Partial<SchedulingPolicy["weekend"]>;
     /** qcq-04a (packet 2.2): operator-declared provider accounts. Resolved into `ResolvedConfig.accounts`. */
     accounts?: unknown;
+    /** qcq-05: let `/start` with `deferToWindow: true` act on a `run-in-window` recommendation. Default false. Resolved into `ResolvedConfig.windowing`. */
+    actOnRecommendation?: boolean;
+    /** qcq-05: a deferred start never starts with less than this left in its window. Default 10 minutes. */
+    windowMinSliceMs?: number;
   };
 }
 
@@ -631,6 +635,8 @@ export interface ResolvedConfig extends Omit<WorkspaceConfig, "execution" | "mod
   scheduling?: SchedulingPolicy;
   /** qcq-04a: resolved `scheduling.accounts` (enforcement off only in this build). Absent means `DEFAULT_ACCOUNTS`. */
   accounts?: ResolvedAccountsConfig;
+  /** qcq-05: resolved `scheduling.actOnRecommendation` and `scheduling.windowMinSliceMs`. Absent means `DEFAULT_WINDOWING` (off). */
+  windowing?: ResolvedWindowingConfig;
   registry: ResolvedRegistryConfig;
   /** Always present; empty aliases and no Web origin unless the workspace sets `mcp`. */
   mcp: ResolvedMcpConfig;
@@ -792,7 +798,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
   const autopilot = resolveAutopilot(file.autopilot, configPath);
   // `scheduling.accounts` is its own block, not part of the advisory SchedulingPolicy contract.
   const schedulingIsMapping = typeof file.scheduling === "object" && file.scheduling !== null && !Array.isArray(file.scheduling);
-  const { accounts: rawAccounts, ...fileScheduling } = (schedulingIsMapping ? file.scheduling : {}) as NonNullable<WorkspaceConfig["scheduling"]>;
+  const { accounts: rawAccounts, actOnRecommendation, windowMinSliceMs, ...fileScheduling } = (schedulingIsMapping ? file.scheduling : {}) as NonNullable<WorkspaceConfig["scheduling"]>;
+  const windowing = resolveWindowing({ actOnRecommendation, windowMinSliceMs }, configPath);
   const scheduling = resolveScheduling(schedulingIsMapping ? fileScheduling : file.scheduling, file.workspace ?? workspace, configPath);
   const resources = pools(file.scheduler?.resources);
   const accounts = resolveAccounts(rawAccounts, {
@@ -834,7 +841,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
   }
   ensureCredential(dir);
 
-  return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, dir, dbPath: join(dir, "agent-plane.db"), warnings };
+  return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, windowing, dir, dbPath: join(dir, "agent-plane.db"), warnings };
+}
+
+/** qcq-05: acting on a `run-in-window` recommendation. */
+export interface ResolvedWindowingConfig { actOnRecommendation: boolean; windowMinSliceMs: number }
+export const DEFAULT_WINDOWING: ResolvedWindowingConfig = Object.freeze({ actOnRecommendation: false, windowMinSliceMs: 10 * 60_000 });
+
+function resolveWindowing(file: { actOnRecommendation?: unknown; windowMinSliceMs?: unknown }, configPath: string): ResolvedWindowingConfig {
+  const act = file.actOnRecommendation ?? DEFAULT_WINDOWING.actOnRecommendation;
+  const slice = file.windowMinSliceMs ?? DEFAULT_WINDOWING.windowMinSliceMs;
+  if (typeof act !== "boolean") throw new Error(`${configPath}: scheduling.actOnRecommendation must be a boolean`);
+  if (typeof slice !== "number" || !Number.isInteger(slice) || slice < 0 || slice > 24 * 3_600_000) {
+    throw new Error(`${configPath}: scheduling.windowMinSliceMs must be an integer from 0 to 86400000`);
+  }
+  return { actOnRecommendation: act, windowMinSliceMs: slice };
 }
 
 /** The workspace default advisory scheduling policy (qcq-01). */

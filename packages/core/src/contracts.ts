@@ -157,7 +157,14 @@
 // Unknown task 404. A read: it writes no routing decision, dispatch, wait or estimate, and nothing in dispatch,
 // scheduling, budget, approval or Autopilot reads it. New schema `contracts/run-estimate/v1/task-estimate-breakdown.schema.json`;
 // the three existing schema files and `run-estimate/1` are unchanged. No migration.
-export const CONTROL_PLANE_API_VERSION = "2.30";
+// 2.31 (additive, qcq-05a): `POST /api/tasks/:id/start` accepts `deferToWindow: true` (`tasks.start`; a narrow
+// credential cannot send it). With `scheduling.actOnRecommendation` on and a `run-in-window` recommendation, nothing
+// starts: the task goes WAITING_RESOURCE on a time wait at the window start, bounded by `wait.window` (WindowBound),
+// and the response is 202 `{ deferred: true, window }`. `run-now` starts as without the flag; any other
+// recommendation is 409 `not_deferrable`. The flag off is 409 `act_on_recommendation_off`. A wake after the window
+// closed re-plans (a new bound) or pauses WAITING_INPUT `window_replan`; the provider-entry commit refuses
+// `recommendation_window_closed`. Event `window.replanned`. No migration (window_json exists since 058).
+export const CONTROL_PLANE_API_VERSION = "2.31";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -1244,3 +1244,7 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Not changed:** enforcement off behaves as before; a compare/race handoff still continues inline (fails closed at the commit when its assistant has an account).
 - Test: apps/api/test/qcq-04d-enabled.test.ts (config-enabled, limit 1, no compat write). Packet 8.13.
 
+
+## 2026-12-02 qcq-05a window bound (API 2.31) — SHIPPED (in its slice PR)
+
+`POST /api/tasks/:id/start` with `deferToWindow: true` acts on a `run-in-window` recommendation when `scheduling.actOnRecommendation` is on (default off): the task waits on a time wait at the window start carrying `wait.window` (`WindowBound`, stored in `wait_conditions.window_json`, no migration). Readiness at W, R and G and the provider-entry commit (`recommendation_window_closed`) refuse outside `[start, end - windowMinSliceMs)`; a closed window re-plans or pauses `WAITING_INPUT` `window_replan`. The bound rides every re-park until the deferred start enters a provider; an operator run-now drops it. The other section-3 commit rechecks are 05b. Packet 8.14.

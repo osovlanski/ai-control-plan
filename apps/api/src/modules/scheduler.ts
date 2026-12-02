@@ -1,6 +1,6 @@
 import { HandoffService } from './harness/handoff.js';
 import { randomUUID } from 'node:crypto';
-import { canTransition, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition } from '@agent-plane/core';
+import { canTransition, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition, type WindowBound, windowState } from '@agent-plane/core';
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
@@ -29,6 +29,7 @@ const DEFAULT_ON_DEPENDENCY_FAILURE: OnDependencyFailure = 'wait-input';
 
 export type Actor = 'timer' | 'event' | 'operator';
 
+
 /**
  * The confirm origin a dispatch recomposes under. A continuation deferred for a pool slot is a
  * failover or a manual handoff whatever wake granted it; otherwise the dispatch's own origin.
@@ -47,6 +48,11 @@ export interface SchedulerDeps {
    * typed refusal can never be thrown. `refused` runs inside the park transaction.
    */
   autopilot?: { owns(taskId: string): boolean; refused(taskId: string, reason: AutopilotRefusalReason): AutopilotPark; heldReason(taskId: string): string | undefined };
+  /**
+   * qcq-05: a fresh recommendation for a deferred task whose window closed (packet section 3). A new
+   * `run-in-window` bound, or why there is none. Absent: a closed window always pauses for the operator.
+   */
+  windowing?: { replan(taskId: string, prior: WindowBound): WindowBound | { action: string; reasons: string[] } };
   now?: () => Date;
   /** Deterministic fault injection at committed crash boundaries. */
   boundary?: (phase: 'reserved' | 'routed' | 'materialized' | 'start_attempted' | 'session_created', dispatch: Dispatch) => Promise<void>;
@@ -186,6 +192,10 @@ export class Scheduler {
   private resourceReady(c: WaitCondition, actor: Actor = 'timer'): { ready: true } | { ready: false; reason: string } {
     if (actor === 'operator') return { ready: true };
     if (Date.parse(c.notBefore) > this.now().getTime()) return { ready: false, reason: `Not due until ${c.notBefore}` };
+    // qcq-05: the recommended window is an extra bound on every kind of wait (W, G and the pool queue read this).
+    const win = windowState(c.window, this.now().getTime());
+    if (win === 'early') return { ready: false, reason: `Recommended window opens at ${c.window!.start}` };
+    if (win === 'closed') return { ready: false, reason: `Recommended window closed at ${c.window!.end}` };
     if (c.kind === 'dependency') {
       const { pending, failed } = this.dependencyStatus(c.dependsOn ?? []);
       if (pending.length) return { ready: false, reason: `Waiting on ${pending.length} unfinished ${pending.length === 1 ? 'dependency' : 'dependencies'}` };
@@ -638,6 +648,7 @@ export class Scheduler {
       resource: (r.resource ?? undefined) as string | undefined, units: (r.resource_units ?? undefined) as number | undefined,
       resourceQueuedAt: (r.resource_queued_at ?? undefined) as string | undefined,
       continuation: r.continuation ? JSON.parse(r.continuation as string) as ContinuationIntent : undefined,
+      ...(r.window_json ? { window: JSON.parse(r.window_json as string) as WindowBound } : {}),
       notBefore: r.not_before as string, createdBy: r.created_by as string, createdAt: r.created_at as string,
       autoWakes: r.auto_wakes as number, history: JSON.parse(r.history as string) as WaitCondition['history'],
       consumedAt: (r.consumed_at ?? undefined) as string | undefined, consumedBy: (r.consumed_by ?? undefined) as string | undefined, reason: r.reason as string };
@@ -671,8 +682,11 @@ export class Scheduler {
   }
   private insert(taskId: string, input: WaitInput, actor: string, autoWakes = 0, history: WaitCondition['history'] = [], checkpointId?: string, blockers: WaitCondition['blockers'] = [], origin?: DispatchOrigin,
     /** A resource requirement (and its deferred continuation intent) carried forward. */
-    carry?: { resource?: string; units?: number; continuation?: ContinuationIntent; attemptId?: string; queuedAt?: string }): void {
+    carry?: { resource?: string; units?: number; continuation?: ContinuationIntent; attemptId?: string; queuedAt?: string; window?: WindowBound | null }): void {
     const previous = this.condition(taskId);
+    // qcq-05: a window bound is carried by every re-park until the task's provider is entered (packet section 3:
+    // "carried forward ... including a resource_wait re-park"). `null` drops it explicitly.
+    const window = carry?.window === null ? null : carry?.window ?? this.inheritedWindow(taskId, previous);
     const generation = (previous?.generation ?? 0) + 1;
     const resource = (input.kind === 'resource' ? input.resource : carry?.resource) ?? null;
     const units = resource === null ? null : input.kind === 'resource' ? input.units ?? 1 : carry?.units ?? 1;
@@ -687,11 +701,83 @@ export class Scheduler {
     // continuation is still owed (the deferral itself, a handoff park and its
     // run-now re-arm, or a re-park of a dispatch that never started) passes it on.
     const continuation = carry?.continuation ? JSON.stringify(redactValue(carry.continuation)) : null;
-    this.d.db.prepare(`INSERT INTO wait_conditions(task_id,generation,state,kind,not_before,created_by,created_at,auto_wakes,history,reason,checkpoint_id,blockers,assistants,depends_on,on_dependency_failure,origin,resource,resource_units,resource_queued_at,continuation,attempt_id)
-      VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(taskId, generation, input.kind, input.notBefore!, actor, this.iso(), autoWakes, JSON.stringify(history.slice(-10)), redactValue(input.reason ?? 'Scheduled wait'), checkpointId ?? null, JSON.stringify(redactValue(blockers)), JSON.stringify(redactValue(input.kind === 'quota' ? input.assistants ?? [] : [])),
+    this.d.db.prepare(`INSERT INTO wait_conditions(task_id,generation,state,kind,not_before,created_by,created_at,auto_wakes,history,reason,checkpoint_id,blockers,assistants,depends_on,on_dependency_failure,origin,resource,resource_units,resource_queued_at,continuation,attempt_id,window_json)
+      VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(taskId, generation, input.kind, input.notBefore!, actor, this.iso(), autoWakes, JSON.stringify(history.slice(-10)), redactValue(input.reason ?? 'Scheduled wait'), checkpointId ?? null, JSON.stringify(redactValue(blockers)), JSON.stringify(redactValue(input.kind === 'quota' ? input.assistants ?? [] : [])),
       JSON.stringify(input.kind === 'dependency' ? input.dependsOn : []), input.kind === 'dependency' ? (input.onDependencyFailure ?? DEFAULT_ON_DEPENDENCY_FAILURE) : null, origin ?? null,
-      resource, units, resource === null ? null : carriedAge ?? this.iso(), continuation, carry?.attemptId ?? null);
+      resource, units, resource === null ? null : carriedAge ?? this.iso(), continuation, carry?.attemptId ?? null, window ? JSON.stringify(window) : null);
   }
+  /**
+   * qcq-05: the bound the previous condition had, while it still applies: not when an operator consumed that
+   * condition (run-now overrides the recommendation), and not once an attempt of the task entered a provider
+   * after the bound was written (the deferred start happened).
+   */
+  private inheritedWindow(taskId: string, previous: WaitCondition | undefined): WindowBound | null {
+    const w = previous?.window;
+    if (!w || previous!.consumedBy === 'operator') return null;
+    // A task paused because its window closed with nothing to re-plan to: the operator's next wait is unbounded.
+    if (this.d.tasks.get(taskId)?.pause_kind === 'window_replan') return null;
+    const entered = this.d.db.prepare('SELECT 1 FROM execution_attempts WHERE task_id = ? AND entered_at IS NOT NULL AND entered_at >= ?').get(taskId, w.recordedAt);
+    return entered ? null : w;
+  }
+
+  /**
+   * qcq-05 (packet section 3, "window closed"): a deferred task whose window closed before it started. Nothing
+   * starts: a fresh `run-in-window` recommendation writes a new bound on the same wait (one auto-wake), otherwise
+   * the task pauses `WAITING_INPUT` (`window_replan`) with the explanation. Inside the caller's transaction.
+   */
+  private replanWindowInTx(c: WaitCondition): void {
+    const taskId = c.taskId;
+    const prior = c.window!;
+    const next = this.d.windowing?.replan(taskId, prior);
+    const count = c.autoWakes + 1;
+    const max = this.d.config.scheduler?.maxAutoWakes ?? DEFAULT_MAX_AUTO_WAKES;
+    const attemptId = this.conditionAttempt(taskId, c.generation);
+    const replanned = next && 'start' in next && count < max ? next : undefined;
+    const why = replanned ? `window ${prior.start}..${prior.end} closed; re-planned to ${replanned.start}..${replanned.end}`
+      : !next ? `window ${prior.start}..${prior.end} closed; no re-planner`
+      : 'start' in next ? `window ${prior.start}..${prior.end} closed; auto-wake budget ${max} spent`
+      : `window ${prior.start}..${prior.end} closed; the recommendation is now ${next.action}`;
+    const history = [...c.history, { at: this.iso(), actor: 'scheduler', outcome: replanned ? 'replanned' : 'paused', reason: `window_replan: ${why}` }].slice(-10);
+    if (replanned) {
+      this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND generation = ?").run(taskId, c.generation);
+      const notBefore = new Date(Math.max(Date.parse(c.notBefore), Date.parse(replanned.start))).toISOString();
+      const input: WaitInput = c.kind === 'resource' ? { kind: 'resource', notBefore, reason: c.reason, resource: c.resource!, units: c.units ?? 1 }
+        : c.kind === 'dependency' ? { kind: 'dependency', notBefore, reason: c.reason, dependsOn: c.dependsOn ?? [], ...(c.onDependencyFailure ? { onDependencyFailure: c.onDependencyFailure } : {}) }
+        : c.kind === 'quota' ? { kind: 'quota', notBefore, reason: c.reason, assistants: c.assistants ?? [] }
+        : { kind: 'time', notBefore, reason: c.reason };
+      this.insert(taskId, input, 'scheduler', count, history, c.checkpointId, c.blockers ?? [], c.origin,
+        { resource: c.resource, units: c.units, continuation: c.continuation, ...(attemptId ? { attemptId } : {}), queuedAt: c.resourceQueuedAt,
+          window: { ...replanned, replans: prior.replans + 1 } });
+    } else {
+      this.d.db.prepare("UPDATE wait_conditions SET state = 'expired', auto_wakes = ?, history = ? WHERE task_id = ? AND generation = ?")
+        .run(count, JSON.stringify(history), taskId, c.generation);
+      if (attemptId && this.attempts.get(attemptId)?.state === 'queued') this.attempts.dropQueued(attemptId, `window_replan: ${why}`);
+      this.d.tasks.transition(taskId, 'WAITING_INPUT', 'window_replan');
+    }
+    this.record(taskId, 'window.replanned', c.generation, undefined, { outcome: replanned ? 'replanned' : 'paused', detail: why,
+      prior: { start: prior.start, end: prior.end }, ...(replanned ? { window: { start: replanned.start, end: replanned.end } } : {}),
+      ...(next && !('start' in next) ? { recommendation: next.action, reasons: next.reasons } : {}), autoWakes: count });
+  }
+
+  /**
+   * qcq-05: defers a CREATED task to its recommended window (`POST /api/tasks/:id/start` with `deferToWindow`).
+   * The task waits `WAITING_RESOURCE` on a time wait at the window start, bounded by the window. Nothing is
+   * routed, reserved or claimed now: the wake at the window start goes through W, R, G and the commit as any
+   * scheduler start does. Inside the caller's transaction (the start's idempotency record commits with it).
+   */
+  deferToWindow(taskId: string, bound: WindowBound): WaitCondition {
+    const row = this.d.tasks.get(taskId);
+    if (!row || row.mode !== 'single' || row.state !== 'CREATED') throw new Error('Only a CREATED single task can be deferred to a window');
+    if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a deferral');
+    if (this.condition(taskId)?.state === 'active') throw new Error('The task already has an active wait');
+    this.insert(taskId, { kind: 'time', notBefore: bound.start, reason: `deferred to the recommended ${bound.kind} window` }, 'user', 0, [], undefined, [], undefined, { window: bound });
+    this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
+    const c = this.condition(taskId)!;
+    this.record(taskId, 'wait.attached', c.generation, undefined, { reason: 'deferred_to_window', window: { kind: bound.kind, start: bound.start, end: bound.end }, assistantId: bound.assistantId });
+    return c;
+  }
+  /** After `deferToWindow` committed. */
+  deferred(taskId: string): void { this.publish(taskId); this.arm(); }
   attach(taskId: string, input: WaitInput): WaitCondition {
     input = this.validate(input);
     this.d.db.transaction(() => {
@@ -707,7 +793,7 @@ export class Scheduler {
       // no longer satisfy. It must be a RESOURCE wait — the repair is the new
       // request — and `resourceRepairable` demands the durable evidence that this
       // specific pause came from `resource.unsatisfiable`.
-      if (row.state === 'WAITING_INPUT' && !repair && !['limit','provider_unavailable','no_candidate','harness_error'].includes(row.pause_kind ?? '')) throw new Error('Pause requires an operator decision');
+      if (row.state === 'WAITING_INPUT' && !repair && !['limit','provider_unavailable','no_candidate','harness_error','window_replan'].includes(row.pause_kind ?? '')) throw new Error('Pause requires an operator decision');
       const cp = this.d.db.prepare('SELECT id FROM checkpoints WHERE task_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(taskId) as { id: string } | undefined;
       if (this.d.db.prepare('SELECT 1 FROM runs WHERE task_id = ?').get(taskId) && !cp) throw new Error('Continuation requires a checkpoint');
       this.insert(taskId, input, old ? 'operator' : 'user', old?.autoWakes, old?.history, old?.checkpointId ?? cp?.id,
@@ -880,6 +966,14 @@ export class Scheduler {
         return { outcome: 'stale', reason: 'Condition generation or task ownership changed' };
       }
       if (actor !== 'operator' && Date.parse(c.notBefore) > this.now().getTime()) return { outcome: 'stale', reason: 'Condition is not due' };
+      // qcq-05: before the grant-pass hand-off below, so a routed attempt whose window closed also re-plans.
+      const win = actor === 'operator' ? undefined : windowState(c.window, this.now().getTime());
+      if (win === 'early') return { outcome: 'stale', reason: `Recommended window opens at ${c.window!.start}` };
+      if (win === 'closed') {
+        this.replanWindowInTx(c);
+        stateChanged = true;
+        return { outcome: 'stale', reason: 'Recommended window closed; re-planned' };
+      }
       // qcq-04b (packet 2.5.2): a wait whose attempt already has its route is granted by the pass (G),
       // never consumed by a wake.
       if (this.conditionAttempt(taskId, c.generation)) { passWanted = true; return { outcome: 'stale', reason: 'Attempt waits for the grant pass' }; }
@@ -1145,6 +1239,8 @@ export class Scheduler {
       return;
     }
     if (this.d.boundary) await this.d.boundary('routed', this.dispatch(id));
+    // qcq-05: the window may close while the route is made (early check at R; the commit is authoritative).
+    if (this.windowClosedFor(dispatch)) { this.repark(dispatch, 'recommendation_window_closed'); return; }
     if (disabledStored) {
       // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
       this.repark(dispatch, 'assistant_disabled'); return;
@@ -1201,6 +1297,12 @@ export class Scheduler {
       // re-parks (one wake spent) instead of staying `start_attempted` for an operator (F1, PR #310 review).
       if (this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id)) && /account_changed/.test(this.attempts.forDispatch(id)?.reason ?? '')) {
         this.rerouteNeverEntered(this.dispatch(id), 'its account changed before the commit', true);
+        return;
+      }
+      // qcq-05: the legacy commit refused because the recommended window closed; the re-route carries the
+      // bound, so its wake re-plans.
+      if (this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id)) && /recommendation_window_closed/.test(this.attempts.forDispatch(id)?.reason ?? '')) {
+        this.rerouteNeverEntered(this.dispatch(id), 'its recommended window closed before the commit', true);
         return;
       }
       if (this.dispatch(id).phase === 'start_attempted') {
@@ -1407,6 +1509,14 @@ export class Scheduler {
     if (a.kind === 'candidate') return this.attempts.groupOpen(a.task_id);
     const c = this.condition(a.task_id);
     return !!c && c.state === 'active' && this.conditionAttempt(a.task_id, c.generation) === a.attempt_id && this.resourceReady(c).ready;
+  }
+
+  /** qcq-05: whether the bound on the condition this dispatch consumed has closed (an operator run-now has no bound). */
+  private windowClosedFor(dispatch: Dispatch): boolean {
+    const r = this.d.db.prepare('SELECT window_json, consumed_by FROM wait_conditions WHERE task_id = ? AND generation = ?')
+      .get(dispatch.task_id, dispatch.condition_generation) as { window_json: string | null; consumed_by: string | null } | undefined;
+    if (!r?.window_json || r.consumed_by === 'operator') return false;
+    return windowState(JSON.parse(r.window_json) as WindowBound, this.now().getTime()) !== 'open';
   }
 
   private conditionAttempt(taskId: string, generation: number): string | undefined {

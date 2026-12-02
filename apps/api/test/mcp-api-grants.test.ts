@@ -257,6 +257,8 @@ describe("POST /api/tasks/:id/start with an idempotency key (2.14)", () => {
     const { taskId } = await created(secret);
     expect(await call("POST", `/api/tasks/${taskId}/start`, bearer(secret), {})).toMatchObject({ status: 400, body: { reason: "invalid_input" } });
     expect(await call("POST", `/api/tasks/${taskId}/start`, bearer(secret), { idempotencyKey: "mcp-start-0006-FAKE", assistantId: "fake-claude" })).toMatchObject({ status: 403, body: { reason: "narrow_credential" } });
+    // qcq-05 (packet test 10): a create-only credential cannot schedule execution by deferring to a window.
+    expect(await call("POST", `/api/tasks/${taskId}/start`, bearer(secret), { idempotencyKey: "mcp-start-0007-FAKE", deferToWindow: true })).toMatchObject({ status: 403, body: { reason: "narrow_credential" } });
     expect(count("runs")).toBe(0);
   });
 
