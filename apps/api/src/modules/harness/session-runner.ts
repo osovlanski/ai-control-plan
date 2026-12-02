@@ -233,7 +233,7 @@ export class SessionFencedError extends Error {
  * called. `not_owner`: this runner is not the attempt's owner (a stale lease or a duplicate caller);
  * nothing changed. `refused`: the owner was refused; the attempt is `dropped` `never_entered`.
  */
-/** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit. */
+/** Entry refusals that park the task by their reason rather than failing it (2c). `deadline_expired` cannot occur on the Harness: a session is bound before its commit, and the autopilot's term below `MIN_LAUNCH_MS` is already refused as `window_closed`. */
 export const PARKED_ENTRY_REFUSALS = ["account_changed", "boot_barrier"] as const;
 export type ParkedEntryRefusal = (typeof PARKED_ENTRY_REFUSALS)[number];
 
@@ -1530,9 +1530,12 @@ class RunContext {
           },
           // Inside the commit's transaction, after every refusal: the window charge, then this launch's bound
           // applied to the spec the adapter call reads next. The commit has no statement after it but the call.
+          // A refusal here (the final pass reruns every check) is returned, and the commit refuses the entry.
           admit: (remainingMs: number | undefined) => {
-            hook(this.request, this.sessionId, "final");
+            const v = hook(this.request, this.sessionId, "final");
+            if (v && "refuse" in v) { last = v; return v; }
             if (remainingMs !== undefined && gated !== undefined) this.applyLaunchDeadline(remainingMs, gated, spec);
+            return undefined;
           },
         } } : {}),
       });

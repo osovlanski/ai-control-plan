@@ -2168,7 +2168,11 @@ load; tests use the 2.12 seam. Where part 2c-3 and the sections above differ:
    runner calls it early (as before, after the start queue, so a doomed start does no preparation
    work) and the commit calls it again at step 3, after ownership, the account re-resolve and the
    claims. Only when every refusal has passed does the commit call the `final` phase (`admit`), in
-   the same transaction: the window charge, the attempt's `running` state and the session row. A
+   the same transaction and before the attempt moves to `starting`: the window charge, the
+   attempt's `running` state and the session row. `admit` returns the verdict. The `final` pass
+   reruns every check (a live host probe, the clock), so it can refuse what the precheck let
+   through; the commit then refuses the entry as `autopilot:<reason>` and the pass wrote nothing
+   (the #312 review's B1: the verdict was once dropped and the provider ran uncharged). A
    pass refused anywhere, the account step included, charges nothing. Before 2c-3 the `final` pass
    ran in its own transaction ahead of the commit, so an `account_changed` refusal left a window
    charge behind.

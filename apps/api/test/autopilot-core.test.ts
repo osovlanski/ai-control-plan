@@ -361,6 +361,31 @@ describe("the final check, after provisioning (G19)", () => {
     expect(charges()).toHaveLength(1);
   });
 
+  it("the commit's authoritative pass can refuse what its read-only check let through: no provider runs, nothing is charged (#312 review B1)", async () => {
+    // Calls: 1 early, 2 the runner's precheck, 3 the commit's check, 4 the admit's final pass. The gate closes at 4.
+    let calls = 0;
+    await boot({ hostGate: () => (++calls === 4 ? { ok: false, detail: "busy at admit" } : { ok: true }) });
+    open();
+    const { attemptId, taskId } = admit();
+    const before = instant;
+    expect(await sweep(taskId, ["WAITING_RESOURCE", ...SETTLED])).toBe("WAITING_RESOURCE");
+    expect(calls).toBe(4);
+    const [run] = runs(taskId);
+    expect(run!.session_state).toBe("CANCELLED");
+    expect(sessionNotes(run!.id)).toEqual([expect.objectContaining({ note: "launch_refused", reason: "host_busy", detail: "busy at admit" })]);
+    expect(rig!.db.prepare("SELECT state, exit_proof, reason FROM execution_attempts WHERE session_id = ?").get(run!.id))
+      .toEqual({ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: autopilot:host_busy" });
+    expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND type = 'run.started'").get(run!.id)).toEqual({ n: 0 });
+    expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM autopilot_sessions WHERE attempt_id = ?").get(attemptId)).toEqual({ n: 0 });
+    expect(charges()).toEqual([]);
+    expect(parked(taskId)[0]).toMatchObject({ reason: "host_busy", park: "time", notBefore: at(before + 2 * MIN) });
+    expect(attempt(attemptId)).toMatchObject({ state: "admitted", reason: "host_busy" });
+    expect(pool().claimedUnits).toBe(0);
+    instant += 2 * MIN + 1000;
+    expect(await sweep(taskId, SETTLED)).toBe("COMPLETED");
+    expect(charges()).toHaveLength(1);
+  });
+
   it("an account refusal at the commit comes before the autopilot's pass: nothing is charged, and the task keeps waiting for the pool", async () => {
     let calls = 0; let regroup = () => {};
     await boot({ hostGate: () => { if (++calls === 2) regroup(); return { ok: true }; } });

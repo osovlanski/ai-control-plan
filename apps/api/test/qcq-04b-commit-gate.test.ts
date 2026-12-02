@@ -37,9 +37,9 @@ function held() {
   return { store, attempt, ctx: { sessionId, path: "harness", leaseToken: "FAKE-lease-not-real" } as EntryContext };
 }
 type Verdict = { refuse: string; detail: string } | { remainingMs: number } | undefined;
-function stub(verdict: Verdict) {
+function stub(verdict: Verdict, admitVerdict?: { refuse: string; detail: string }) {
   const calls = { check: 0, admit: 0 };
-  return { calls, autopilot: { check: () => { calls.check++; return verdict; }, admit: (_remainingMs: number | undefined) => { calls.admit++; } } };
+  return { calls, autopilot: { check: () => { calls.check++; return verdict; }, admit: (_remainingMs: number | undefined) => { calls.admit++; return admitVerdict; } } };
 }
 
 describe("the autopilot's check inside the commit (packet 2.4.1 step 3)", () => {
@@ -57,6 +57,14 @@ describe("the autopilot's check inside the commit (packet 2.4.1 step 3)", () => 
     expect(enterProvider(db, { ...ctx, autopilot: s.autopilot }, now)).toMatchObject({ ok: true, remainingMs: 120_000 });
     expect(s.calls).toEqual({ check: 1, admit: 1 });
     expect(store.get(attempt.attempt_id)).toMatchObject({ state: "starting", deadline_at: new Date(instant + 120_000).toISOString() });
+  });
+
+  it("admit's own refusal refuses the entry: the attempt is dropped never_entered, not moved to starting (#312 review B1)", () => {
+    boot();
+    const { store, attempt, ctx } = held(); const s = stub({ remainingMs: 120_000 }, { refuse: "host_busy", detail: "busy at admit" });
+    expect(enterProvider(db, { ...ctx, autopilot: s.autopilot }, now)).toMatchObject({ ok: false, kind: "refused", reason: "autopilot:host_busy" });
+    expect(store.get(attempt.attempt_id)).toMatchObject({ state: "dropped", exit_proof: "never_entered", entered_at: null, reason: "provider entry refused: autopilot:host_busy" });
+    expect(s.calls).toEqual({ check: 1, admit: 1 });
   });
 
   it("a refusal that comes first (ownership, a cancel, a missing claim, a changed account) never reaches it", () => {

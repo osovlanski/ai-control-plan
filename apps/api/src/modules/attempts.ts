@@ -127,12 +127,14 @@ export interface EntryContext {
   runtimeBoundMs?: number;
   /**
    * The autopilot's final launch check (packet 2.4.1 step 3), for a task that is the autopilot's.
-   * `check` is read-only: it refuses or yields the autopilot's remaining runtime. `admit` runs only
-   * when every refusal has passed, in this same transaction, and writes the window charge and the
-   * attempt's `running` state, so a pass that is refused anywhere charges nothing. It receives the
+   * `check` is read-only: it refuses or yields the autopilot's remaining runtime. `admit` runs after
+   * every other refusal, in this same transaction and before the attempt moves to `starting`. It is
+   * the authoritative pass and can still refuse (a live probe, the clock): that refusal is returned
+   * and the commit refuses the entry. Otherwise it writes the window charge and the attempt's
+   * `running` state, so a pass that is refused anywhere charges nothing. It receives the
    * admitted bound `D - now` so the caller can apply it to what the adapter call reads next.
    */
-  autopilot?: { check: () => { refuse: string; detail: string } | { remainingMs: number } | undefined; admit: (remainingMs: number | undefined) => void };
+  autopilot?: { check: () => { refuse: string; detail: string } | { remainingMs: number } | undefined; admit: (remainingMs: number | undefined) => { refuse: string; detail: string } | undefined };
 }
 
 /** Below this much of `D` left, the commit refuses `deadline_expired` instead of starting a provider that would be cut at once. */
@@ -1046,6 +1048,13 @@ export class AttemptStore {
     if (unit !== undefined && (a.execution_path !== "harness" || unit !== attemptUnit(a.attempt_id, a.run_as === "agent" ? "agent" : "plane"))) {
       return notOwner(`unit ${unit} is not attempt ${a.attempt_id}'s`);
     }
+    // Admit: the autopilot's authoritative pass. It reruns every check, so it can refuse what `check` let through
+    // (a live probe, the clock); its refusal writes nothing, so the entry below simply does not happen. After this
+    // point nothing refuses: the window charge and the entry commit together.
+    if (ctx.autopilot) {
+      const admitted = ctx.autopilot.admit(remainingMs === undefined ? undefined : Math.floor(remainingMs));
+      if (admitted) return refuse(`autopilot:${admitted.refuse}`);
+    }
     const ev = exitEvidence(this.db);
     const boot = ev.bootId();
     const enteredBoot = boot === "unavailable" ? currentBootId() : boot;
@@ -1057,8 +1066,6 @@ export class AttemptStore {
     this.db.prepare(`UPDATE execution_attempts SET state = 'starting', entered_at = ?, entered_boot_id = ?, entered_incarnation = ?, provider_unit = ?,
         provider_unit_owner = ?, updated_at = ?, session_id = COALESCE(session_id, ?)
       WHERE attempt_id = ? AND state = 'held'`).run(nowIso, enteredBoot, inc.id, unit ?? null, owner ? JSON.stringify(owner) : null, nowIso, ctx.sessionId ?? null, a.attempt_id);
-    // Admitted: the autopilot's window charge and attempt state commit with the entry (step 3), never before it.
-    ctx.autopilot?.admit(remainingMs === undefined ? undefined : Math.floor(remainingMs));
     if (remainingMs !== undefined) {
       this.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(nowMs + Math.floor(remainingMs)).toISOString(), a.attempt_id);
     }
