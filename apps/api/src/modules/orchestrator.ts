@@ -117,7 +117,9 @@ export type StartTrigger = "initial" | "handoff";
  */
 export type HandoffResult =
   | { runId: string; assistantId: string }
-  | { deferred: 'resource'; resource: string; units: number };
+  | { deferred: 'resource'; resource: string; units: number }
+  // qcq-04d part 2: recorded as intent and waiting to be granted with no pool named yet (the successor's account is decided at the grant).
+  | { deferred: 'continuation'; reason: string };
 
 /** What one manual handoff has done so far, for the park its failure leaves behind. */
 interface HandoffAttempt {
@@ -1581,7 +1583,7 @@ export class Orchestrator {
     // that eventually gets the slot routes again — leaving two routing decisions
     // (and two K13 shadow recommendations) for one continuation. Confined to
     // resource-bearing tasks: every other failover keeps the order it had.
-    if (this.scheduler?.requirement(taskId)) {
+    if (this.scheduler?.continuesThroughWait(taskId)) {
       // Quota first, exactly as the no-candidate branch below would: every
       // candidate blocked is not a pool problem, and the quota park carries the
       // requirement forward rather than parking a task on a pool queue it would
@@ -1925,15 +1927,16 @@ export class Orchestrator {
     taskId: string,
     options: { trigger: 'manual' | 'quota' | 'failure'; reason: string; to?: AssistantId; from?: AssistantId; checkpointId?: string; records?: string[] },
   ): Promise<HandoffResult | RefusedContinuation | 'expired' | undefined> {
-    const need = this.scheduler?.requirement(taskId);
-    if (!need || !this.scheduler) return undefined;
+    // qcq-04d part 2: with account enforcement on the continuation goes through W, R and G even when the task owes
+    // no pool, because its account is decided only once the successor is routed (`continuesThroughWait`).
+    if (!this.scheduler?.continuesThroughWait(taskId)) return undefined;
     const from = options.from ?? (this.lastAssistant(taskId) as AssistantId | undefined);
     // The predecessor has settled by the time a continuation defers, so the run
     // this continues from is the last one recorded.
     const fromRunId = this.latestRunId(taskId) ?? null;
     const checkpointId = options.checkpointId ?? (await this.checkpoints.create(taskId, fromRunId, 'handoff')).id;
     const wake = await this.scheduler.deferForResource(taskId, {
-      reason: `Continuation waiting for ${need.units} unit(s) of ${need.resource}`,
+      reason: (() => { const need = this.scheduler!.requirement(taskId); return need ? `Continuation waiting for ${need.units} unit(s) of ${need.resource}` : "Continuation recorded; its account is decided at the grant"; })(),
       intent: { trigger: options.trigger, to: options.to, from, reason: options.reason },
       // Manual is an operator decision; quota/failure is the scheduler's own work.
       actor: options.trigger === 'manual' ? 'operator' : 'event',
@@ -1966,8 +1969,14 @@ export class Orchestrator {
     }
     // The pool can no longer grant the request: the wake expired it and parked the task for an operator.
     if (this.scheduler.condition(taskId)?.state === 'expired') return 'expired';
-    this.notice(taskId, 'info', `${options.reason} It needs ${need.units} unit(s) of ${need.resource} first, and starts as soon as the pool can grant them.`);
-    return { deferred: 'resource', resource: need.resource, units: need.units };
+    // The wake may have re-parked the continuation on the account its successor's route resolved to.
+    const waiting = this.scheduler.requirement(taskId);
+    if (!waiting) {
+      this.notice(taskId, 'info', `${options.reason} It is recorded and starts as soon as its predecessor has exited and its account can be granted.`);
+      return { deferred: 'continuation', reason: 'waiting for the predecessor to exit or for the grant' };
+    }
+    this.notice(taskId, 'info', `${options.reason} It needs ${waiting.units} unit(s) of ${waiting.resource} first, and starts as soon as the pool can grant them.`);
+    return { deferred: 'resource', resource: waiting.resource, units: waiting.units };
   }
 
   /**

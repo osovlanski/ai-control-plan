@@ -664,7 +664,7 @@ export const api = {
   handoff: (id: string, to?: string) =>
     // A task that still owes a K4b pool claim is not started by the handoff: it
     // re-enters the scheduler and starts when the pool can grant the slot.
-    req<{ runId: string; assistantId: string } | { deferred: "resource"; resource: string; units: number }>(`/api/tasks/${id}/handoff`, {
+    req<{ runId: string; assistantId: string } | { deferred: "resource"; resource: string; units: number } | { deferred: "continuation"; reason: string }>(`/api/tasks/${id}/handoff`, {
       method: "POST",
       body: JSON.stringify({ to }),
     }),
