@@ -3,7 +3,10 @@
  * database, FakeAdapter). Each command reaches only its COMMAND_ROUTES; --json is the served body
  * (or the served reads under named keys); `--follow` streams a task from approval to done.
  */
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, evidenceText, verdictText, type TaskVerdict } from "../src/task.js";
@@ -37,6 +40,39 @@ function awaitEvent(id: string, type: string): Promise<void> {
     const off = plane!.built.bus.subscribe(id, (p) => { if (p.event?.type === type) { off(); resolve(); } });
   });
 }
+
+it("reads progress and optional handoff Markdown with the real aos binary", async () => {
+  const running = plane = await bootPlane();
+  const goal = "Document the parser entry points";
+  const { taskId } = running.built.tasks.create({ goal });
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const notes = (id: string, ...args: string[]) => run(process.execPath, [bin, "task", "notes", id, ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const served = async (name: string) => {
+    const response = await running.built.app.inject({
+      method: "GET", url: `/api/tasks/${taskId}/files/${name}.md`, headers: auth(),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.body;
+  };
+
+  const progress = await served("progress");
+  expect(progress).toContain(goal);
+  expect(JSON.parse((await notes(taskId, "--json")).stdout)).toEqual({ progress, handoff: null });
+  expect((await notes(taskId)).stdout).toContain("handoff.md\nNo checkpoint yet.");
+  await running.built.checkpoints.create(taskId, null, "manual");
+  const handoff = await served("handoff");
+  expect(handoff).toContain(goal);
+  expect(JSON.parse((await notes(taskId, "--json")).stdout)).toEqual({ progress, handoff });
+  const text = (await notes(taskId)).stdout;
+  expect(text).toContain(`progress.md\n${progress.trimEnd()}`);
+  expect(text).toContain(`handoff.md\n${handoff.trimEnd()}`);
+  await expect(notes("missing", "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+  });
+}, 30_000);
 
 it("previews routing through the plane, records the decision, and leaves the task unstarted", async () => {
   plane = await bootPlane();
