@@ -2503,15 +2503,21 @@ Where part 3 and the sections above differ:
    writers are gone: `Orchestrator.openLegacyAttempt` (now `reserveStartAttempt`), the Harness start in
    `SessionStore.bindAttempt` and `Scheduler.ensureDispatchAttempt`. A start that carries no account takes its
    `held` attempt from `AttemptStore.reserveStart` (reason `direct start` or `candidate start`, no requirement),
-   the only place such a row is written. A single start that reaches `startTask` with no reservation, no dispatch
+   the only runtime place such a row is written (the boot backfill of a `start_attempted` dispatch is the other
+   `createHeld` caller, note 2). A single start that reaches `startTask` with no reservation, no dispatch
    and no candidate attempt calls `Scheduler.reserveStartNow` first when enforcement is on: it claims the account
    now (`held`, with the claim) or throws `account_busy` / `account_requires_harness`, because its caller is
    already starting and cannot wait (a start that may wait goes through `/start`, R). `none` (no account for
    this assistant and lane) falls through to the account-free attempt. So with enforcement on no start reaches
    provider entry without the account its commit re-resolves.
 2. **Pre-upgrade dispatches** are backfilled once, at boot, before the owner reconcile
-   (`AttemptStore.backfillReservedDispatches`, reason `migrated: reserved dispatch`). Nothing creates a dispatch's
-   attempt lazily at runtime: a session or a replayed route that finds none is refused.
+   (`AttemptStore.backfillReservedDispatches`, reason `migrated: reserved dispatch`). A `reserved` dispatch gets a
+   **`queued`** attempt, the shape W leaves, so the route (or its replay at boot) runs R: the account is resolved
+   and claimed, or the task re-parks on it. A `held` attempt with no assistant would pass the entry commit with no
+   account claim and run beside the holder (#327 review B1, two dispatches at once on a limit-1 account). A
+   `start_attempted` dispatch gets a `held` one, which boot re-parks as never entered, so it never runs blind.
+   Nothing creates a dispatch's attempt lazily at runtime: a session or a replayed route that finds none is
+   refused.
 3. **The gate is flipped.** `ACCOUNT_ENFORCEMENT_READY` is `true`: `scheduling.accounts.enforce: true` loads with
    the scheduler enabled. The host half is unchanged: the entry still refuses to boot, naming the lane, when this
    host cannot observe exit (driven here: a host with no cgroup v2 hierarchy exits 1 with "no provider scopes for

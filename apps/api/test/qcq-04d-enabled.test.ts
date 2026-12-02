@@ -37,6 +37,18 @@ async function boot() {
   home = mkdtempSync(join(tmpdir(), "qcq-04d-enabled-"));
   mkdirSync(join(home, "personal"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, "personal", "config.yaml"), YAML);
+  await build();
+}
+/** Stop the plane and start it again on the same home and database, in the entry's boot order. */
+async function restart() {
+  await built.orchestrator.shutdown(); await built.app.close(); stopExitWatches(db); db.close();
+  await build();
+  built.holdBoot();
+  await built.orchestrator.reconcileOnBoot();
+  await built.scheduler.reconcileOnBoot();
+  built.releaseBoot();
+}
+async function build() {
   config = loadConfig({ AGENT_PLANE_HOME: home });
   expect(config.accounts?.enforce).toBe(true); // from the file, through the build gate
   config.execution.harnessModes.single = true;
@@ -125,7 +137,7 @@ describe("a dispatch reserved before attempts existed (packet 2.3.1)", () => {
     expect(attemptsOf(id)).toEqual([]);
     const store = new AttemptStore(db);
     db.transaction(() => store.backfillReservedDispatches())();
-    expect(attemptsOf(id)).toEqual([expect.objectContaining({ kind: "dispatch", state: "held", reason: "migrated: reserved dispatch", account_key: null })]);
+    expect(attemptsOf(id)).toEqual([expect.objectContaining({ kind: "dispatch", state: "queued", reason: "migrated: reserved dispatch", account_key: null })]);
     db.transaction(() => store.backfillReservedDispatches())();
     expect(attemptsOf(id)).toHaveLength(1); // once
   });
@@ -137,6 +149,53 @@ describe("a dispatch reserved before attempts existed (packet 2.3.1)", () => {
     vi.spyOn(AttemptStore.prototype, "reconcileOwners").mockImplementation(() => { calls.push("owners"); return { released: [], changed: [] }; });
     await built.scheduler.reconcileOnBoot();
     expect(calls.slice(0, 2)).toEqual(["backfill", "owners"]);
+  });
+
+  /** A dispatch a pre-attempts plane reserved and never routed: `reserved`, a consumed wait, no attempt, no claim. */
+  const oldDispatch = (id: string, phase: "reserved" | "start_attempted" = "reserved") => {
+    built.scheduler.attach(id, { kind: "time", notBefore: new Date(Date.now() + 3_600_000).toISOString(), reason: "later" });
+    const generation = built.scheduler.condition(id)!.generation;
+    db.prepare("UPDATE wait_conditions SET state = 'consumed', consumed_at = ?, consumed_by = 'wake' WHERE task_id = ? AND generation = ?").run(new Date().toISOString(), id, generation);
+    db.prepare(`INSERT INTO dispatches(dispatch_id,task_id,condition_generation,origin,execution_path,phase,created_at,updated_at)
+      VALUES(?,?,?,'wake','harness',?,?,?)`).run(`dispatch_old_${id}`, id, generation, phase, new Date().toISOString(), new Date().toISOString());
+    db.prepare("UPDATE tasks SET state = 'ROUTING' WHERE id = ?").run(id);
+  };
+
+  it("with enforcement on, a backfilled reserved dispatch is routed through R and runs on the account (#327 review B1)", async () => {
+    await boot();
+    const id = task("do the work");
+    oldDispatch(id);
+    await restart();
+    await until(() => built.tasks.get(id)?.state === "COMPLETED" && live().length === 0, "the dispatch to finish");
+    expect(attemptsOf(id)).toEqual([expect.objectContaining({ kind: "dispatch", state: "settled", account_key: "account:acct" })]);
+  });
+
+  it("two such dispatches at limit 1 never run at once", async () => {
+    await boot();
+    const x = task("hold [FAKE:APPROVAL]"); const y = task("hold [FAKE:APPROVAL]");
+    oldDispatch(x); oldDispatch(y);
+    await restart();
+    await until(() => pendingApproval(x) !== undefined || pendingApproval(y) !== undefined, "one of them to hold the account");
+    await new Promise((r) => setTimeout(r, 300));
+    const holders = [x, y].filter((t) => pendingApproval(t) !== undefined);
+    expect(holders).toHaveLength(1);
+    expect(live().map((c) => c.task_id)).toEqual(holders);
+    const other = holders[0] === x ? y : x;
+    expect(built.tasks.get(other)?.state).toBe("WAITING_RESOURCE");
+    expect(attemptsOf(other).filter((a) => a.state === "live")).toEqual([]);
+    // The waiter gets its turn when the holder finishes.
+    await built.orchestrator.respondApproval(holders[0]!, pendingApproval(holders[0]!)!.id, true);
+    await until(() => pendingApproval(other) !== undefined, "the second dispatch to take the account");
+    expect(live().map((c) => c.task_id)).toEqual([other]);
+  });
+
+  it("a start_attempted dispatch is re-parked as never entered, not run blind", async () => {
+    await boot();
+    const id = task("do the work");
+    oldDispatch(id, "start_attempted");
+    await restart();
+    await until(() => built.tasks.get(id)?.state === "COMPLETED" && live().length === 0, "the dispatch to finish");
+    expect(attemptsOf(id).some((a) => a.state === "settled" && a.account_key === "account:acct")).toBe(true);
   });
 });
 

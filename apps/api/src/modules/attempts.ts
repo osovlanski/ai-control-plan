@@ -502,7 +502,7 @@ export class AttemptStore {
   }
 
   /**
-   * A compat attempt (packet 2.12), `held` from creation: every requirement it has is already granted
+   * An account-free attempt (R for a start with no account, or a boot backfill), `held` from creation: every requirement it has is already granted
    * by the caller in the same transaction (the K4b wake claim), or it has none. Callers run inside
    * their own start transaction and insert any claim after this row.
    */
@@ -574,11 +574,20 @@ export class AttemptStore {
    */
   backfillReservedDispatches(): Released[] {
     const released: Released[] = [];
-    const rows = this.db.prepare("SELECT d.dispatch_id, d.task_id, d.execution_path, d.created_at, t.run_as FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.phase IN ('reserved','start_attempted') AND NOT EXISTS (SELECT 1 FROM execution_attempts a WHERE a.dispatch_id = d.dispatch_id)")
-      .all() as { dispatch_id: string; task_id: string; execution_path: ExecutionPath; created_at: string; run_as: string | null }[];
+    const rows = this.db.prepare("SELECT d.dispatch_id, d.task_id, d.execution_path, d.created_at, d.phase, t.run_as FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.phase IN ('reserved','start_attempted') AND NOT EXISTS (SELECT 1 FROM execution_attempts a WHERE a.dispatch_id = d.dispatch_id)")
+      .all() as { dispatch_id: string; task_id: string; execution_path: ExecutionPath; created_at: string; phase: string; run_as: string | null }[];
     for (const d of rows) {
       released.push(...this.settleIdle(d.task_id, "boot", "boot: no execution owner"));
-      this.createHeld({ taskId: d.task_id, kind: "dispatch", path: d.execution_path, slot: 0, dispatchId: d.dispatch_id, runAs: d.run_as === "agent" ? "agent" : "plane", queueKey: d.created_at, reason: "migrated: reserved dispatch" });
+      const runAs = d.run_as === "agent" ? "agent" : "plane";
+      if (d.phase === "reserved") {
+        // The shape W leaves (packet 2.5.2): `queued`, its route not yet resolved. The route (or its replay at
+        // boot) runs R, which resolves the account and claims it or re-parks on it, exactly as for a wake. A
+        // `held` attempt with no assistant would pass the entry commit with no account claim (#327 review B1).
+        this.createQueued({ taskId: d.task_id, dispatchId: d.dispatch_id, path: d.execution_path, runAs, queueKey: d.created_at, requirements: [], reason: "migrated: reserved dispatch" });
+      } else {
+        // `start_attempted`: boot re-parks it as never entered, so it only needs an attempt to bind to.
+        this.createHeld({ taskId: d.task_id, kind: "dispatch", path: d.execution_path, slot: 0, dispatchId: d.dispatch_id, runAs, queueKey: d.created_at, reason: "migrated: reserved dispatch" });
+      }
     }
     return released;
   }
@@ -666,7 +675,7 @@ export class AttemptStore {
 
   /**
    * Whether the task's group was opened under account enforcement: a candidate carries the plan its
-   * grant launches from. A group of compat candidates (enforcement off) has none and keeps the boot
+   * grant launches from. A group of candidates opened with enforcement off has none and keeps the boot
    * behaviour it always had (packet 2.12: enforcement off changes nothing).
    */
   hasPlannedCandidates(taskId: string): boolean {
