@@ -1201,3 +1201,9 @@ Migration 041 adds `runs.harness_cli_version` (TEXT NULL, forward only, no backf
 - **Enforcement off changes nothing** (`openGroup` writes nothing; still refused at config load, tests use the 2.12 seam).
 - **Race window:** the first candidate's exit proof frees its slot before its result is persisted, so a race group is not "open" while a candidate's attempt is `settled` with no result yet, or once a session has a successful result; the settlement callback re-runs the pass.
 - Test: apps/api/test/qcq-04c-group.test.ts. Next: part 2 (loser stop and drain).
+
+## 2026-12-02 — qcq-06 S3 parent estimate breakdown, API 2.30 (PROPOSED until merged)
+
+- **Contract change (additive):** `GET /api/tasks/:id/estimate/breakdown` (`routing.read`) serves `parent-estimate/1`: each subtask's own `run-estimate/1` figure unchanged, plus handoff, retry and verification overhead measured from ended tasks, sums of quartiles, serial duration and a critical path over the children's dependency waits. New schema `contracts/run-estimate/v1/task-estimate-breakdown.schema.json` with fixtures; the three existing schema files and `run-estimate/1` are byte-identical. No migration. Normative text: `docs/contracts/run-estimate-v1.md` (Breakdown).
+- **Decisions in force:** a part with no evidence is `null` with a reason and a total that needs it is `null` (never zero, never partial); planning is `not-applicable` for operator subtasks and named in `warnings`; extra runs matching neither class are counted in `warnings`, not folded in. Advisory: a read writes nothing and no dispatch, scheduler, budget, approval or Autopilot path reads it (tests).
+- Test: apps/api/test/run-estimate-breakdown.test.ts and the breakdown cases in run-estimate-contract.test.ts. Next: S4 (CLI and Web surfaces), then S5 (Cockpit vendors the schema).

@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plane.local/contracts/run-estimate/v1/task-estimate-breakdown.schema.json",
+  "title": "TaskEstimateBreakdown",
+  "description": "Body of GET /api/tasks/:id/estimate/breakdown (API 2.30, qcq-06). Advisory: one part per subtask plus measured handoff, retry and verification overhead. Normative text: docs/contracts/run-estimate-v1.md (Breakdown).",
+  "type": "object",
+  "required": [
+    "estimatorVersion",
+    "advisory",
+    "asOf",
+    "parentTaskId",
+    "children",
+    "overhead",
+    "totals",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "estimatorVersion": {
+      "const": "parent-estimate/1"
+    },
+    "advisory": {
+      "const": true
+    },
+    "asOf": {
+      "$ref": "run-estimate.schema.json#/$defs/Instant"
+    },
+    "parentTaskId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "children": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "state",
+          "estimate",
+          "actual"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "estimate": {
+            "oneOf": [
+              {
+                "$ref": "run-estimate.schema.json#/$defs/RunEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actual": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ChildActual"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "overhead": {
+      "type": "object",
+      "required": [
+        "planning",
+        "handoff",
+        "retry",
+        "verification"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "planning": {
+          "$ref": "#/$defs/OverheadPart"
+        },
+        "handoff": {
+          "$ref": "#/$defs/OverheadPart"
+        },
+        "retry": {
+          "$ref": "#/$defs/OverheadPart"
+        },
+        "verification": {
+          "$ref": "#/$defs/OverheadPart"
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "spend",
+        "durationMs",
+        "confidence",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {
+          "type": "object",
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "spend": {
+          "type": "object",
+          "required": [
+            "apiUsd",
+            "apiEquivalentUsd"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "apiUsd": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "apiEquivalentUsd": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "durationMs": {
+          "type": "object",
+          "required": [
+            "serial",
+            "criticalPath",
+            "order"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "serial": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "criticalPath": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "order": {
+              "enum": [
+                "dependency-waits",
+                "none"
+              ]
+            }
+          }
+        },
+        "confidence": {
+          "$ref": "run-estimate.schema.json#/$defs/Confidence"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "OverheadPart": {
+      "type": "object",
+      "required": [
+        "status",
+        "method",
+        "confidence",
+        "expectedCount",
+        "durationMs",
+        "tokens",
+        "costUsd",
+        "sampleSize",
+        "evidence",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "observed",
+            "no-evidence",
+            "not-applicable"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "confidence": {
+          "$ref": "run-estimate.schema.json#/$defs/Confidence"
+        },
+        "expectedCount": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "mean",
+                "share"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "mean": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "share": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "durationMs": {
+          "oneOf": [
+            {
+              "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokens": {
+          "type": "object",
+          "required": [
+            "input",
+            "output"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "costUsd": {
+          "oneOf": [
+            {
+              "$ref": "run-estimate.schema.json#/$defs/EstimateRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sampleSize": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "type": "object",
+          "required": [
+            "taskIds",
+            "runIds"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "taskIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "runIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ChildActual": {
+      "type": "object",
+      "required": [
+        "durationMs",
+        "tokens",
+        "costUsd",
+        "costMethod"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "durationMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tokens": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "input",
+                "output"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "input": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "output": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "costMethod": {
+          "enum": [
+            "measured",
+            "estimated",
+            "unknown"
+          ]
+        }
+      }
+    }
+  }
+}
