@@ -13,7 +13,8 @@
  */
 import { createHash } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { redactSecrets } from "@agent-plane/core";
+import { redactSecrets, type Dispatch, type WaitCondition } from "@agent-plane/core";
+import type { Scheduler } from "../../api/src/modules/scheduler.js";
 import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
@@ -45,6 +46,8 @@ Read:
                                GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
                                tasks.read, sessions.read). --json adds "stage" and "provenance"
                                to the served detail, including sourceIdea when available.
+  wait <id>                    wait condition, open dispatch and resource status
+                               (GET /api/tasks/:id/wait; tasks.read)
   context <id>                 observed context, freshness and continuation evidence
                                (GET /api/tasks/:id/context; context.read)
   notes <id>                   progress and handoff Markdown (GET /api/tasks/:id/files/progress.md,
@@ -111,6 +114,7 @@ was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.
  */
 export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ls: ["GET /api/tasks"],
+  wait: ["GET /api/tasks/:id/wait"],
   context: ["GET /api/tasks/:id/context"],
   notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
   routing: ["GET /api/tasks/:id/routing"],
@@ -377,6 +381,41 @@ function routingHistoryText(history: RoutingDecision[]): string {
     `${at} · ${routingExplanationText(chosen, explanation)}`).join("\n\n");
 }
 
+interface TaskWaitReadout {
+  condition: WaitCondition | null;
+  openDispatch: Dispatch | null;
+  resourceWait?: ReturnType<Scheduler["resourceWaitStatus"]> | null;
+  resourceClaim?: ReturnType<Scheduler["claim"]> | null;
+  attempts?: ReturnType<Scheduler["attemptsOf"]>;
+  schedulerEnabled: boolean;
+}
+
+function waitReadoutText(readout: TaskWaitReadout): string {
+  const { condition, openDispatch, resourceWait, resourceClaim, attempts } = readout;
+  const lines = [`Scheduler: ${readout.schedulerEnabled ? "enabled" : "disabled"}`];
+  if (condition) {
+    lines.push(`Wait: ${condition.kind} · ${condition.state} · generation ${condition.generation}`,
+      `Reason: ${condition.reason}`, `Not before: ${condition.notBefore}`);
+    if (condition.dependsOn?.length) lines.push(`Dependencies: ${condition.dependsOn.join(", ")}`);
+    for (const blocker of condition.blockers ?? []) {
+      lines.push(`Quota: ${blocker.assistantId} · ${blocker.reason} · retry at ${blocker.retryAt}`);
+    }
+  } else {
+    lines.push("No wait condition.");
+  }
+  if (openDispatch) lines.push(`Open dispatch: ${openDispatch.dispatch_id} · ${openDispatch.phase} · ${openDispatch.origin}`);
+  if (resourceWait) {
+    lines.push(`Resource: ${resourceWait.resource} · ${resourceWait.blockedBy} · ${resourceWait.availableUnits} available, ${resourceWait.units} needed`);
+    if (resourceWait.blockedReason) lines.push(`Resource detail: ${resourceWait.blockedReason}`);
+    if (resourceWait.queuePosition > 0) lines.push(`Queue position: ${resourceWait.queuePosition}/${resourceWait.queueLength}`);
+  }
+  if (resourceClaim) lines.push(`Resource claim: ${resourceClaim.resource} · ${resourceClaim.units} units`);
+  for (const attempt of attempts ?? []) {
+    lines.push(`Attempt: ${attempt.attemptId} · ${attempt.kind} · ${attempt.state}${attempt.assistantId ? ` · ${attempt.assistantId}` : ""}`);
+  }
+  return stripVTControlCharacters(lines.join("\n"));
+}
+
 function contextText(context: TaskContextResponse): string {
   const { observation, autoCompaction, continuation } = context;
   const lines = [context.status === "known" ? "Context: known" : "Context: unavailable"];
@@ -411,7 +450,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "start"].includes(command);
   if (!needsId && command !== "ls") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (!needsId && arg) return usage(`aos task ${command} takes no argument`);
@@ -454,6 +493,17 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         const p = checkProvenance(body, arg!);
         const stage = await stageOf(arg!, deps, opts);
         print(values.json ? json({ ...detail, stage: stage ?? null, provenance: p }) : taskShowText(detail, stage, p));
+        return 0;
+      }
+      case "wait": {
+        let body: TaskWaitReadout;
+        try {
+          body = await deps.connect("tasks.read", opts).request<TaskWaitReadout>("GET", `/api/tasks/${id}/wait`);
+        } catch (e) { throw missing(e); }
+        if (!body || typeof body.schedulerEnabled !== "boolean" || body.condition === undefined) {
+          throw new PlaneError("The plane did not return a task wait readout");
+        }
+        print(values.json ? json(body) : waitReadoutText(body));
         return 0;
       }
       case "context": {
