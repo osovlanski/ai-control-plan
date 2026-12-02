@@ -284,6 +284,19 @@ export class Scheduler {
    * order to run. Only a task whose latest condition names no pool owes the pool
    * nothing.
    */
+  /** Account enforcement is on: continuations of a single-path task are recorded as intent and go through W, R and G (packet 2.9). */
+  enforcesAccounts(): boolean { return this.accounts.enforce; }
+
+  /**
+   * A continuation (failover, manual handoff) of this task is not started inline: it owes the pool a slot, or
+   * enforcement is on and its account is decided at the grant. A task that is not on the single path starts
+   * as before.
+   */
+  continuesThroughWait(taskId: string): boolean {
+    if (this.requirement(taskId)) return true;
+    return this.accounts.enforce && this.d.tasks.get(taskId)?.mode === 'single';
+  }
+
   requirement(taskId: string): { resource: string; units: number } | undefined {
     const c = this.condition(taskId);
     return c?.resource ? { resource: c.resource, units: c.units ?? 1 } : undefined;
@@ -378,7 +391,7 @@ export class Scheduler {
    */
   async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void }): Promise<WakeResult | undefined> {
     const need = this.requirement(taskId);
-    if (!need) return undefined;
+    if (!need && !this.continuesThroughWait(taskId)) return undefined;
     // The predecessor's claim ends with the predecessor. `releaseIfIdle` is the
     // same ownership test the sweep and every settle path use, so this releases
     // exactly when a live session no longer owns the slot and never while one does.
@@ -393,20 +406,24 @@ export class Scheduler {
       // add a second pending handoff record — no process-local lock involved.
       const active = this.condition(taskId);
       if (active?.state === 'active' && active.continuation) {
-        throw new Error(`Task ${taskId} already has a pending ${active.continuation.trigger} continuation waiting for ${active.units ?? 1} unit(s) of ${active.resource}`);
+        throw new Error(`Task ${taskId} already has a pending ${active.continuation.trigger} continuation${active.resource ? ` waiting for ${active.units ?? 1} unit(s) of ${active.resource}` : ''}`);
       }
       this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
-      this.insert(taskId, { kind: 'resource', notBefore: this.iso(), reason: options.reason, resource: need.resource, units: need.units },
+      // qcq-04d part 2 (packet 2.9): with enforcement on, a continuation owes no pool but still goes through W, R
+      // and G, because its account is known only once the successor is routed. The wait is due now and carries
+      // the intent; the grant routes, R resolves the account and either holds or re-parks `resource_wait`.
+      this.insert(taskId, need ? { kind: 'resource', notBefore: this.iso(), reason: options.reason, resource: need.resource, units: need.units }
+        : { kind: 'time', notBefore: this.iso(), reason: options.reason },
         // The caller's own continuation checkpoint when it has one: the record it
         // wrote and the condition it parked must name the SAME anchor, or the
         // continuation would be closed against a checkpoint nobody is waiting on.
         options.actor === 'operator' ? 'operator' : 'scheduler', 0, this.condition(taskId)?.history ?? [], options.checkpointId ?? this.anchor(taskId), [], 'failover',
-        { resource: need.resource, units: need.units, continuation: options.intent });
+        { resource: need?.resource, units: need?.units, continuation: options.intent });
       // The grant is an operator exception only when an operator asked for it;
       // an automatic continuation parks from LIMIT_PAUSED, which needs none.
       if (row.state !== 'WAITING_RESOURCE') this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, options.actor === 'operator' ? 'resource-continuation' : undefined);
       const generation = this.condition(taskId)!.generation;
-      this.record(taskId, 'wait.attached', generation, undefined, { resource: need.resource, units: need.units, continuation: options.intent, reason: options.reason, actor: options.actor });
+      this.record(taskId, 'wait.attached', generation, undefined, { resource: need?.resource, units: need?.units, continuation: options.intent, reason: options.reason, actor: options.actor });
       // Records the caller owes the parked continuation (the pending handoff row)
       // commit with the intent that justifies them, or not at all.
       options.onPark?.();
@@ -915,8 +932,11 @@ export class Scheduler {
       // reservation in the route transaction (R) writes it once the route is fixed. Its known
       // requirement (the pool) counts as in use from now, so no other wake can take the slot.
       const queuedAt = c.resourceQueuedAt ?? c.createdAt;
+      // Inherited keys (packet 2.5.1, enforcement on): a continuation's successor takes its predecessor's global
+      // `queue_key` for at most `maxInheritedKeys` hops along its lineage, then its own age.
+      const inherit = this.accounts.enforce && c.continuation ? this.attempts.inheritedKey(taskId, this.accounts.maxInheritedKeys) : undefined;
       this.attempts.createQueued({ taskId, dispatchId: id, path,
-        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: queuedAt,
+        runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: inherit?.queueKey ?? queuedAt, inheritedHops: inherit?.hops ?? 0,
         requirements: c.resource ? [{ resource: c.resource, units: c.units ?? 1, queuedAt }] : [], reason: 'wake' });
       if (c.resource) claimedResource = c.resource;
       this.d.tasks.transition(taskId, 'ROUTING');

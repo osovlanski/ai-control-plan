@@ -538,17 +538,28 @@ export class AttemptStore {
    * dispatch, its route in flight (`account_source = 'pending'`). It holds nothing; its known
    * requirements (the wait's pool) count as in use until the reservation grants or re-parks it.
    */
-  createQueued(input: { taskId: string; kind?: "dispatch" | "direct"; dispatchId: string | null; path: ExecutionPath; runAs: "plane" | "agent"; queueKey: string; requirements: Requirement[]; reason?: string }): AttemptRow {
+  createQueued(input: { taskId: string; kind?: "dispatch" | "direct"; dispatchId: string | null; path: ExecutionPath; runAs: "plane" | "agent"; queueKey: string; inheritedHops?: number; requirements: Requirement[]; reason?: string }): AttemptRow {
     const id = `att_${randomUUID()}`;
     const at = this.iso();
     this.db.prepare(`INSERT INTO execution_attempts (attempt_id, task_id, kind, execution_path, dispatch_id, candidate_slot, run_as,
-        account_source, queue_key, state, created_at, updated_at, reason)
-      VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', ?, 'queued', ?, ?, ?)`)
-      .run(id, input.taskId, input.kind ?? "dispatch", input.path, input.dispatchId, input.runAs, input.queueKey, at, at, redactText(input.reason ?? "wake"));
+        account_source, queue_key, inherited_hops, state, created_at, updated_at, reason)
+      VALUES (?, ?, ?, ?, ?, 0, ?, 'pending', ?, ?, 'queued', ?, ?, ?)`)
+      .run(id, input.taskId, input.kind ?? "dispatch", input.path, input.dispatchId, input.runAs, input.queueKey, input.inheritedHops ?? 0, at, at, redactText(input.reason ?? "wake"));
     for (const r of input.requirements) {
       this.db.prepare("INSERT INTO attempt_requirements (attempt_id, resource, units, queued_at) VALUES (?, ?, ?, ?)").run(id, r.resource, r.units, r.queuedAt);
     }
     return this.get(id)!;
+  }
+
+  /**
+   * The key a continuation's successor inherits (packet 2.5.1): the `queue_key` of the task's latest slot-0
+   * attempt, while that lineage has inherited fewer than `max` times. Undefined: the successor takes its own age.
+   */
+  inheritedKey(taskId: string, max: number): { queueKey: string; hops: number } | undefined {
+    const pred = this.db.prepare("SELECT queue_key, inherited_hops FROM execution_attempts WHERE task_id = ? AND candidate_slot = 0 AND state IN ('settled','dropped') ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get(taskId) as { queue_key: string; inherited_hops: number } | undefined;
+    if (!pred || pred.inherited_hops >= max) return undefined;
+    return { queueKey: pred.queue_key, hops: pred.inherited_hops + 1 };
   }
 
   /**
