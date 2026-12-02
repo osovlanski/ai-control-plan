@@ -146,8 +146,10 @@ export class Scheduler {
 
   /** Live claimed units for a pool. Inside a wake transaction this is the authority. */
   private claimed(resource: string): number {
-    return ((this.d.db.prepare('SELECT COALESCE(SUM(units),0) AS units FROM resource_claims WHERE resource = ? AND released_at IS NULL')
+    const claimed = ((this.d.db.prepare('SELECT COALESCE(SUM(units),0) AS units FROM resource_claims WHERE resource = ? AND released_at IS NULL')
       .get(resource) as { units: number }).units);
+    // An account also counts the owners that predate enforcement and hold no claim (packet 2.8.2 step 3). Host pools do not.
+    return resource.startsWith('account:') ? claimed + this.attempts.occupancyUnits(resource) : claimed;
   }
   /**
    * qcq-04b (packet 2.5.3): units in use = live claims plus what in-flight reservations (W to R) are
@@ -222,6 +224,8 @@ export class Scheduler {
     const names = new Set<string>(Object.keys(this.d.config.scheduler?.resources ?? {}));
     for (const r of this.d.db.prepare("SELECT DISTINCT resource FROM resource_claims WHERE released_at IS NULL").all() as { resource: string }[]) names.add(r.resource);
     for (const r of this.d.db.prepare("SELECT DISTINCT resource FROM wait_conditions WHERE state = 'active' AND resource IS NOT NULL").all() as { resource: string }[]) names.add(r.resource);
+    // An account that only owners from before enforcement occupy is listed too, with the occupancy counted.
+    for (const r of this.d.db.prepare("SELECT DISTINCT occupies_account AS resource FROM execution_attempts WHERE occupies_account IS NOT NULL AND state IN ('starting','live','stopping','ambiguous')").all() as { resource: string }[]) names.add(r.resource);
     return [...names].sort().map(resource => {
       const capacity = this.capacity(resource);
       const claimedUnits = this.claimed(resource);
@@ -1838,7 +1842,19 @@ export class Scheduler {
 
   /** `reconcileQueuedAccounts`, with a failure reported and not allowed to abort boot with the barrier closed. */
   private reconcileAccounts(): void {
+    try { this.reconcileOwnerAccounts(); } catch (error) { this.d.onError?.(error); }
     try { this.reconcileQueuedAccounts(); } catch (error) { this.d.onError?.(error); }
+  }
+
+  /**
+   * Boot (packet 2.8.2 step 3, owner rows): see `AttemptStore.reconcileOwners`. Owners are counted before
+   * anything is granted, so the first enabled boot and every boot after a regrouping open the barrier on a
+   * complete count. A released claim wakes the next waiter only once the barrier is open.
+   */
+  private reconcileOwnerAccounts(): void {
+    const { released, changed } = this.d.db.transaction(() => this.attempts.reconcileOwners(this.accounts))();
+    announceReleased(this.d.db, released);
+    for (const taskId of new Set(changed)) this.publish(taskId);
   }
 
   /**
