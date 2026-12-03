@@ -1,5 +1,5 @@
 import type { GeminiShadowObservation } from "../modules/gemini-task-shadow.js";
-import { cases, experiment, maxRequests, timeouts, type Timeout } from "./gemini-experiment.js";
+import { cases, experiment, maxRequests, timeouts, type Experiment, type Timeout } from "./gemini-experiment.js";
 
 type TrialOutcome = GeminiShadowObservation | { outcome: "task_error" | "ineligible" | "missing_observation" };
 
@@ -12,7 +12,8 @@ export interface Trial {
 
 export interface LabRun {
   schemaVersion: 1;
-  experiment: typeof experiment;
+  experiment: Experiment;
+  requestOffsetsMs?: number[];
   mode: "live" | "mock" | "mock-error";
   id: string;
   startedAt: string;
@@ -70,20 +71,25 @@ const windowMs = 6 * 60 * 60 * 1000;
 const windowOf = (run: LabRun) => Math.floor(Date.parse(run.startedAt) / windowMs);
 const arm = (run: LabRun, timeout: Timeout) => run.trials.filter(trial => trial.timeoutMs === timeout);
 
-export function recommendation(runs: LabRun[]) {
-  const live = runs.filter(run => run.mode === "live");
+export function recommendation(runs: LabRun[], protocol: Experiment = experiment) {
+  const live = runs.filter(run => run.mode === "live" && run.experiment.id === protocol.id);
   const windows = new Map<number, boolean>();
   const blockers: string[] = [];
   for (const run of live) {
     const baseline = summarize(arm(run, 3000));
     const candidate = summarize(arm(run, 6000));
-    const complete = run.trials.length === maxRequests && run.requests === maxRequests
+    const paced = !("minimumRequestIntervalMs" in protocol) || (
+      run.requestOffsetsMs?.length === maxRequests && run.requestOffsetsMs.every((offset, index, offsets) =>
+        Number.isFinite(offset) && offset >= 0 && (index === 0 || offset - offsets[index - 1]! >= protocol.minimumRequestIntervalMs))
+    );
+    const complete = paced && run.trials.length === maxRequests && run.requests === maxRequests
       && timeouts.every(timeout => new Set(arm(run, timeout).map(trial => trial.caseId)).size === cases.length)
       && baseline.taskCreated + candidate.taskCreated === maxRequests;
     const window = windowOf(run);
     const improvements = candidate.correct > baseline.correct;
     windows.set(window, (windows.get(window) ?? true) && complete && improvements);
-    if (!complete) blockers.push(`${run.id}: need all paired requests and successful task creations.`);
+    if (!paced) blockers.push(`${run.id}: need recorded request starts at least 6s apart.`);
+    else if (!complete) blockers.push(`${run.id}: need all paired requests and successful task creations.`);
     if (candidate.approvalMisses || candidate.falseApprovals) {
       blockers.push(`${run.id}: 6s approval misses: ${candidate.approvalMisses}. False approvals: ${candidate.falseApprovals}.`);
     }
@@ -96,18 +102,23 @@ export function recommendation(runs: LabRun[]) {
   return blockers;
 }
 
-export function renderReport(runs: LabRun[]): string {
-  const blockers = recommendation(runs);
+export function renderReport(runs: LabRun[], protocol: Experiment = experiment): string {
+  const blockers = recommendation(runs, protocol);
   const lines = [
     blockers.length ? "# Insufficient evidence to recommend enabling Gemini shadow"
       : "# Recommend enabling Gemini shadow at 6s, pending explicit operator approval",
-    "", `Experiment ${experiment.id} · ${experiment.model}`, "",
+    "", `Experiment ${protocol.id} · ${protocol.model}`, "",
     ...blockers.map(reason => `- ${reason}`), "",
     "Approval coverage counts valid suggestions that correctly flag required approval, even if the kind is wrong. Approval misses include timeouts, other missing suggestions and incorrect negative flags. Timing percentiles include provider failures with recorded elapsed time.", "",
     "## Prior OCI pilot",
     "",
     "One pass per arm on 12 cases. At 3s, 7/12 matched and five timed out, including all three approval cases. At 6s, 9/12 matched and two timed out. All three approval flags were correct, with one incorrect kind among them. All tasks were created. The pilot is historical context for the expanded experiment.", "",
   ];
+  if ("minimumRequestIntervalMs" in protocol) {
+    lines.push("## Request pacing", "",
+      `Minimum interval between provider request starts: ${protocol.minimumRequestIntervalMs / 1000}s. The wait is outside the 3s and 6s deadlines and latency measurements.`, "",
+      "The unpaced v1 OCI run is historical evidence. Its 3s and 6s arms matched 6/18 and 7/18 and returned nine and eight HTTP 429 responses, respectively. Its 6s arm covered three of six required approvals.", "");
+  }
   const buckets = new Map<string, LabRun[]>();
   for (const run of runs) {
     const label = `${new Date(windowOf(run) * windowMs).toISOString().slice(0, 16)}Z · ${run.mode}`;

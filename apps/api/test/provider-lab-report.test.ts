@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cases, experiment, maxRequests, timeouts } from "../src/provider-lab/gemini-experiment.js";
+import { cases, experiment, maxRequests, pacedExperiment, timeouts } from "../src/provider-lab/gemini-experiment.js";
 import { recommendation, renderReport, summarize, type LabRun, type Trial } from "../src/provider-lab/report.js";
 
 function run(hour: number, mode: LabRun["mode"] = "live"): LabRun {
@@ -37,4 +37,16 @@ it("counts an approval timeout as a miss even when task creation succeeds", () =
   expect(report).toMatch(/^# Insufficient evidence/);
   expect(report).toContain("6s approval misses: 1");
   expect(report).toContain("http_error_503: 1");
+});
+
+it("requires independently paced v2 evidence across both arms", () => {
+  const v1 = [run(0), run(6), run(12)];
+  expect(recommendation(v1, pacedExperiment)).toHaveLength(1);
+  const v2 = v1.map(item => ({
+    ...item, experiment: pacedExperiment,
+    requestOffsetsMs: Array.from({ length: maxRequests }, (_, index) => index * 6000),
+  }));
+  expect(recommendation(v2, pacedExperiment)).toEqual([]);
+  v2[0]!.requestOffsetsMs[1] = 5999;
+  expect(recommendation(v2, pacedExperiment)).toContain("run-0: need recorded request starts at least 6s apart.");
 });

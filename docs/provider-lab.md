@@ -38,3 +38,27 @@ The following criteria apply to the live results for this corpus version.
 - A positive report recommends 6s shadow use, subject to explicit operator approval. Mock runs and the earlier 12-case OCI pilot provide context only. A later negative run stays in the report and can block a recommendation.
 
 The match rate uses all cases. Suggestion accuracy uses valid suggestions. A full match requires the expected task kind and approval flag. The report provides p50 and p95 for observed provider latency, including timeouts, along with HTTP status and other failure categories.
+
+## Paced v2 on OCI
+
+The first unpaced v1 window sent 36 requests in about 42s and returned 17 HTTP
+429 responses. The selected project shows a limit of about 15 requests per
+minute for Gemini 3.5 Flash Lite. The observed quota and timing support testing
+a slower request rate, with the exact v1 quota violation still unconfirmed.
+
+Use the same model, fixtures, alternating 3s/6s comparison and recommendation
+criteria. V2 waits at least six seconds between provider request starts across
+both arms, allowing at most ten starts per minute from one lab process. It waits
+before submitting the next task, outside provider latency and deadline
+measurement, and records the actual request start offsets in the JSON.
+Use one invocation at a time and allow about four minutes per window.
+
+```sh
+AOS_GEMINI_TASK_SHADOW_KEY_FILE="$HOME/.config/agentic-os/gemini.key" \
+  pnpm provider:lab gemini --version v2 --live --max-requests 36 --out "$HOME/aos-provider-lab/gemini-v2"
+pnpm provider:lab report --version v2 --out "$HOME/aos-provider-lab/gemini-v2"
+```
+
+The existing v1 command and reports remain available with `--version v1`
+or by omitting the version. Keep the output directories distinct. The v1
+window remains historical evidence and v2 must qualify using its own live runs.

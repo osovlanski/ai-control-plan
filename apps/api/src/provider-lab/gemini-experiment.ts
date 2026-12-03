@@ -40,3 +40,11 @@ export const experiment = {
   model: GEMINI_TASK_SHADOW_MODEL,
   casesDigest: createHash("sha256").update(JSON.stringify(cases)).digest("hex"),
 };
+
+export const pacedExperiment = {
+  ...experiment,
+  id: "gemini-task-shadow-v2",
+  minimumRequestIntervalMs: 6000,
+};
+
+export type Experiment = typeof experiment | typeof pacedExperiment;
