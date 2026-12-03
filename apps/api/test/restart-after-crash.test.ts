@@ -4,11 +4,15 @@
  * its profile is swept, and the task continues from the checkpoint on the same assistant: the
  * new session provisions under its own id and verifies the same digest.
  */
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProvisioningVerifiedPayload } from "@agent-plane/core";
 import { PROFILE_MARKER } from "@agent-plane/adapters";
+import { credentialPath } from "../src/auth/credential-file.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
 let rig: Rig | undefined;
@@ -54,15 +58,19 @@ async function crashMidRun(): Promise<{ taskId: string; sessionId: string; diges
 }
 
 describe("restart after a crash", () => {
-  it("releases the resume-offered session and continues on the same assistant with the same profile digest", async () => {
+  it("restarts a resume-offered session through aos on the same assistant with the same profile digest", async () => {
     const { taskId, sessionId, digest } = await crashMidRun();
     expect(rig!.built.tasks.get(taskId)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
     expect(eventsOf(sessionId).some((e) => e.type === "recovery.decision" && JSON.parse(e.payload!).action === "resume_offered")).toBe(true);
     expect(readdirSync(profilesDir())).toEqual([sessionId]);
 
-    const res = await restart(taskId);
-    expect(res.statusCode).toBe(200);
-    const body = res.json() as { sessionId: string; checkpointId: string; wake: { outcome: string } };
+    const origin = await rig!.built.app.listen({ host: "127.0.0.1", port: 0 });
+    const bin = fileURLToPath(new URL("../../cli/bin/aos.mjs", import.meta.url));
+    const cli = () => promisify(execFile)(process.execPath, [
+      bin, "task", "restart", taskId, "--json", "--api", origin, "--credential", credentialPath(rig!.config.dir),
+    ]);
+    const body = JSON.parse((await cli()).stdout);
+    expect(body.wake).toEqual({ outcome: "dispatched", dispatchId: expect.any(String) });
     expect(body.sessionId).toBe(sessionId);
     expect(rig!.db.prepare("SELECT run_id FROM checkpoints WHERE id = ?").get(body.checkpointId)).toEqual({ run_id: sessionId });
     expect(eventsOf(sessionId).map((e) => e.type)).toContain("provisioning.swept");
@@ -77,13 +85,20 @@ describe("restart after a crash", () => {
     expect(await done).toBe("COMPLETED");
 
     expect(runsOf(taskId).map((r) => r.session_state)).toEqual(["CANCELLED", "COMPLETED"]);
+    await expect(cli()).rejects.toMatchObject({
+      code: 1, stdout: "", stderr: expect.stringContaining("HTTP 409"),
+    });
+    expect(runsOf(taskId)).toHaveLength(2);
+    expect(rig!.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(taskId)).toEqual([
+      { assistant_id: "fake-claude" }, { assistant_id: "fake-claude" },
+    ]);
     expect(next.id).not.toBe(sessionId);
     expect(verifiedOf(next.id)!.profileDigest).toBe(digest);
     expect(eventsOf(next.id).at(-1)!.type).toBe("provisioning.disposed");
     expect(readdirSync(profilesDir())).toEqual([]);
     const handoff = rig!.db.prepare("SELECT from_run_id, to_run_id, checkpoint_id FROM handoffs WHERE task_id = ?").get(taskId);
     expect(handoff).toEqual({ from_run_id: sessionId, to_run_id: next.id, checkpoint_id: body.checkpointId });
-  });
+  }, 30_000);
 
   it("refuses a task that is not parked by crash recovery, and a second restart", async () => {
     const { taskId } = await crashMidRun();

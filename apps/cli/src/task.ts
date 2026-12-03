@@ -103,6 +103,8 @@ Write:
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
                                POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
                                commands.write). Reports the dispatch phase and observed task state.
+  restart <id>                 continue a task offered crash recovery (POST /api/tasks/:id/restart;
+                               commands.write). Check task wait for the dispatch status.
   handoff <id> [--to <id>]     transfer a task (POST /api/tasks/:id/handoff; commands.write).
   handoffs <id>                show transfer history (GET /api/tasks/:id/handoffs; tasks.read).
   checkpoint <id> [--list]     take a checkpoint (POST /api/tasks/:id/checkpoint; commands.write).
@@ -150,6 +152,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   "run-now": ["GET /api/tasks/:id/wait", "POST /api/tasks/:id/run-now", "GET /api/tasks/:id"],
+  restart: ["POST /api/tasks/:id/restart"],
   handoff: ["POST /api/tasks/:id/handoff"],
   handoffs: ["GET /api/tasks/:id/handoffs"],
   checkpoint: ["POST /api/tasks/:id/checkpoint"],
@@ -501,7 +504,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "checkpoint", "handoff", "handoffs", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -619,6 +622,38 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         }
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
+        ));
+        return 0;
+      }
+      case "restart": {
+        const client = deps.connect("commands.write", opts);
+        const inspect = "Check aos task wait <task-id> and aos task show <task-id> before retrying.";
+        let receipt: { sessionId?: unknown; checkpointId?: unknown; wake?: { outcome?: unknown; dispatchId?: unknown; reason?: unknown } } | null;
+        try {
+          receipt = await client.request("POST", `/api/tasks/${id}/restart`, { redirect: "error" });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === 409) throw new PlaneError(`${detail}. ${inspect}`, status);
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            throw new PlaneError(`Restart outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw missing(e);
+        }
+        const wake = receipt?.wake;
+        if (typeof receipt?.sessionId !== "string" || !receipt.sessionId.trim() ||
+            typeof receipt.checkpointId !== "string" || !receipt.checkpointId.trim()) {
+          throw new PlaneError(`Restart outcome is ambiguous: the plane did not identify the recovered session and checkpoint. ${inspect}`);
+        }
+        if (wake?.outcome === "stale" && typeof wake.reason === "string") {
+          if (values.json) print(json(receipt));
+          throw new PlaneError(`Restart did not dispatch from checkpoint ${receipt.checkpointId}: ${wake.reason}. ${inspect}`);
+        }
+        if (wake?.outcome !== "dispatched" || typeof wake.dispatchId !== "string" || !wake.dispatchId.trim()) {
+          throw new PlaneError(`Restart outcome is ambiguous: the plane did not confirm a dispatch. ${inspect}`);
+        }
+        print(values.json ? json(receipt) : stripVTControlCharacters(
+          `Restart dispatched: ${wake.dispatchId} from checkpoint ${receipt.checkpointId} (recovered session ${receipt.sessionId}).`,
         ));
         return 0;
       }
