@@ -8,7 +8,7 @@ import { loadConfig } from "../config.js";
 import { openDb } from "../db/index.js";
 import type { GeminiShadowObservation } from "../modules/gemini-task-shadow.js";
 import { buildServer } from "../server.js";
-import { cases, experiment, maxRequests, timeouts, type Timeout } from "./gemini-experiment.js";
+import { cases, experiment, maxRequests, timeouts, type Experiment, type Timeout } from "./gemini-experiment.js";
 import type { LabRun, Trial } from "./report.js";
 
 function readLiveKey() {
@@ -23,11 +23,15 @@ function readLiveKey() {
   return key;
 }
 
-export async function runGemini(mode: LabRun["mode"], requestCap: number): Promise<LabRun> {
+export async function runGemini(mode: LabRun["mode"], requestCap: number, protocol: Experiment = experiment): Promise<LabRun> {
   if (requestCap !== maxRequests) throw new Error(`Use --max-requests ${maxRequests} for one complete paired run.`);
   const key = mode === "live" ? readLiveKey() : "FAKE-gemini-not-real";
   const root = mkdtempSync(join(tmpdir(), "aos-provider-lab-"));
   const startedAt = new Date().toISOString();
+  const start = performance.now();
+  const requestOffsetsMs: number[] = [];
+  const interval = "minimumRequestIntervalMs" in protocol ? protocol.minimumRequestIntervalMs : 0;
+  let nextRequestAt = start;
   let requests = 0;
   let active = false;
   const trials: Trial[] = [];
@@ -36,6 +40,9 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number): Promi
     if (active || requests >= requestCap) throw new Error("Experiment request limit reached");
     active = true;
     requests++;
+    const requestStartedAt = performance.now();
+    nextRequestAt = requestStartedAt + interval;
+    requestOffsetsMs.push(Math.floor(requestStartedAt - start));
     try {
       if (mode === "live") return await fetch(url, options);
       if (mode === "mock-error") return new Response(null, { status: 503 });
@@ -93,6 +100,10 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number): Promi
     const [short, long] = [await boot(timeouts[0]), await boot(timeouts[1])];
     for (const [index, item] of cases.entries()) {
       for (const submit of (index % 2 === 0 ? [short, long] : [long, short])) {
+        // Wait before creating the task so the observer's timeout measures only the provider call.
+        while (performance.now() < nextRequestAt) {
+          await pause(Math.ceil(nextRequestAt - performance.now()));
+        }
         trials.push(await submit(item));
       }
     }
@@ -101,7 +112,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number): Promi
     finally { rmSync(root, { recursive: true, force: true }); }
   }
   return {
-    schemaVersion: 1, id: randomUUID(), experiment, mode, startedAt, finishedAt: new Date().toISOString(),
-    requestCap, requests, trials,
+    schemaVersion: 1, id: randomUUID(), experiment: protocol, mode, startedAt, finishedAt: new Date().toISOString(),
+    requestCap, requests, trials, ...(interval ? { requestOffsetsMs } : {}),
   };
 }
