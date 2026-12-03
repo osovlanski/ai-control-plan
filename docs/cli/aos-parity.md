@@ -112,7 +112,7 @@ Columns:
 | Run now (`Inspector`, `ShellView`) | `GET /api/tasks/:id/wait`, `POST /api/tasks/:id/run-now`, `GET /api/tasks/:id` | **`aos task run-now <id> [--json]`** (`tasks.read`, `commands.write`). Sends the observed wait generation and reports the dispatch phase and task state. | — | P1 |
 | Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |
 | Attach wait (`Inspector`) | `POST /api/tasks/:id/wait` | — | `aos task wait <id> --until <iso> [--quota]` (proposed write flags) | P1 |
-| Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | — | `aos task checkpoint <id> [--list]` | P1 |
+| Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | **`aos task checkpoint <id> [--list] [--json]`**. Creating uses `commands.write`. Listing uses `tasks.read`. | — | P1 |
 | Restart (`TaskDetail`, `Restart.tsx`) | `POST /api/tasks/:id/restart` | — | `aos task restart <id>` | P0 (recovery) |
 | Hand off (`ShellView`), handoff history (`TaskDetail`) | `POST /api/tasks/:id/handoff`, `GET …/handoffs` | — | `aos task handoff <id> [--to]` | P0 (recovery) |
 | Resolve comparison (`TaskDetail`) | `GET/POST /api/tasks/:id/comparison[/resolve]` | — | `aos task compare resolve <id> <run>` | P1 |

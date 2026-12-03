@@ -103,6 +103,7 @@ Write:
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
                                POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
                                commands.write). Reports the dispatch phase and observed task state.
+  checkpoint <id> [--list]    take a checkpoint (commands.write) or list checkpoints (tasks.read).
   stop <id>                    request task cancellation (POST /api/tasks/:id/cancel; commands.write).
                                Use task show to check the resulting state.
   approve <id> --request <request-id>
@@ -146,6 +147,8 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   "run-now": ["GET /api/tasks/:id/wait", "POST /api/tasks/:id/run-now", "GET /api/tasks/:id"],
+  checkpoint: ["POST /api/tasks/:id/checkpoint"],
+  "checkpoint --list": ["GET /api/tasks/:id/checkpoints"],
   stop: ["POST /api/tasks/:id/cancel"],
   approve: ["POST /api/tasks/:id/input"],
   deny: ["POST /api/tasks/:id/input"],
@@ -493,7 +496,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "checkpoint", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -511,6 +514,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (suppliedKey !== undefined && (command !== "new" || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
     return usage("--idempotency-key goes with task new and accepts 16–128 letters, digits or ._:-");
   }
+  if (values.list && command !== "checkpoint") return usage("--list goes with: aos task checkpoint <id> --list");
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
   if ((values.deadline || values["approval-required"] || values.recorded || values.breakdown) && command !== "estimate") return usage("--deadline, --approval-required, --recorded and --breakdown go with: aos task estimate <id>");
@@ -608,6 +612,38 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
         ));
+        return 0;
+      }
+      case "checkpoint": {
+        if (values.list) {
+          const client = deps.connect("tasks.read", opts);
+          let checkpoints: Array<{ id: string; reason: string; at: string; gitRef: string | null }>;
+          try { checkpoints = await client.request("GET", `/api/tasks/${id}/checkpoints`); }
+          catch (e) { throw missing(e); }
+          if (!Array.isArray(checkpoints)) throw new PlaneError("The plane did not return a checkpoint list");
+          print(values.json ? json(checkpoints) : stripVTControlCharacters(
+            checkpoints.map((cp) => [cp.id, cp.at, cp.reason, cp.gitRef].filter(Boolean).join(" · ")).join("\n")
+              || "No checkpoints yet.",
+          ));
+          return 0;
+        }
+        const client = deps.connect("commands.write", opts);
+        const inspect = "Check aos task checkpoint <task-id> --list before taking another checkpoint.";
+        let receipt: { id?: unknown } | null;
+        try {
+          receipt = await client.request("POST", `/api/tasks/${id}/checkpoint`, { redirect: "error" });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            const detail = e instanceof Error ? e.message : String(e);
+            throw new PlaneError(`Checkpoint outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw missing(e);
+        }
+        if (typeof receipt?.id !== "string" || !receipt.id.trim()) {
+          throw new PlaneError(`Checkpoint outcome is ambiguous: the plane did not return a checkpoint ID. ${inspect}`);
+        }
+        print(values.json ? json(receipt) : stripVTControlCharacters(`Checkpoint: ${receipt.id}`));
         return 0;
       }
       case "run-now": {
@@ -984,6 +1020,7 @@ function parse(argv: string[]) {
     strict: true,
     options: {
       json: { type: "boolean" },
+      list: { type: "boolean" },
       follow: { type: "boolean", short: "f" },
       attention: { type: "boolean" },
       state: { type: "string" },
