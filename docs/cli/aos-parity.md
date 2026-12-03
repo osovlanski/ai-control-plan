@@ -107,7 +107,7 @@ Columns:
 | Progress and handoff notes (`TaskDetail.tsx:364,485`) | `GET /api/tasks/:id/files/{progress,handoff}.md` | **`aos task notes <id> [--json]`** (`tasks.read`). The handoff note is available after a checkpoint. | — | P1 |
 | Composition history, budget, memory shadow (`Composition.tsx`) | `GET …/composition`, `…/composition/budget`, `/api/composition/memory-shadow` | — | `aos task composition <id>` | P1 |
 | Inspect pending approvals | `GET /api/tasks/:id`, `/sessions`, `/events`, `GET /api/sessions/:id` | **`aos task approvals <id> [--json]`** | — | P0 |
-| Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | — | `aos task approve\|deny <id> [--request <rid>]` | P0 |
+| Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | **`aos task approve\|deny <id> --request <rid> [--json]`** (`commands.write`). Use `task approvals` to find the request ID. | — | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | — | `aos task stop <id>` | P0 |
 | Run now (`Inspector`, `ShellView`) | `POST /api/tasks/:id/run-now` | — | `aos task run-now <id>` | P1 |
 | Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |

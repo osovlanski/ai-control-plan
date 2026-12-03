@@ -42,38 +42,66 @@ function awaitEvent(id: string, type: string): Promise<void> {
   });
 }
 
-it.each([false, true])("reads pending approvals through the real aos binary (Harness: %s)", async (harness) => {
-  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: ${harness}\npolicy:\n  approvalMode: prompt-on-escalation\n`);
-  const taskId = running.built.tasks.create({ goal: "Review the change [FAKE:APPROVAL]" }).taskId;
-  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
-  const run = promisify(execFile);
-  const approvals = (...args: string[]) => run(process.execPath, [bin, "task", "approvals", ...args], {
-    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
-  });
-  expect(JSON.parse((await approvals(taskId, "--json")).stdout)).toEqual({ taskId, approvals: [] });
+it.each([{ harness: false, action: "approve" }, { harness: true, action: "deny" }])(
+  "$action answers a listed request through the real aos binary (Harness: $harness)", async ({ harness, action }) => {
+    const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: ${harness}\npolicy:\n  approvalMode: prompt-on-escalation\n`);
+    const taskId = running.built.tasks.create({ goal: "Review the change [FAKE:APPROVAL]" }).taskId;
+    const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+    const run = promisify(execFile);
+    const cli = (...args: string[]) => run(process.execPath, [bin, "task", ...args], {
+      env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+    });
+    expect(JSON.parse((await cli("approvals", taskId, "--json")).stdout)).toEqual({ taskId, approvals: [] });
+    const requested = awaitEvent(taskId, "approval.requested");
+    await start(taskId);
+    await requested;
+    const rows = (await running.built.app.inject({
+      method: "GET", url: `/api/tasks/${taskId}/events`, headers: auth(),
+    })).json() as TaskEvent[];
+    const ask = rows.find(row => row.type === "approval.requested")!;
+    const requestId = (ask.payload as { requestId: string }).requestId;
+    expect(JSON.parse((await cli("approvals", taskId, "--json")).stdout)).toEqual({
+      taskId, approvals: [{ requestId, summary: ask.summary }],
+    });
+    expect((await cli("approvals", taskId)).stdout).toContain(`${requestId} · ${ask.summary}`);
+    await expect(cli(action, taskId)).rejects.toMatchObject({
+      code: 2, stdout: "", stderr: expect.stringContaining("requires an explicit --request"),
+    });
+    const answered = await cli(action, taskId, "--request", requestId, "--json");
+    expect(JSON.parse(answered.stdout)).toEqual({ ok: true });
+    expect(await running.built.orchestrator.waitForSettled(taskId)).toBe(action === "approve" ? "COMPLETED" : "FAILED");
+    await expect(cli(action === "approve" ? "deny" : "approve", taskId, "--request", requestId)).rejects.toMatchObject({
+      code: 1, stdout: "", stderr: expect.stringMatching(/HTTP 409.*Check aos task approvals/),
+    });
+    expect((await cli("approvals", taskId)).stdout).toContain("No pending approvals.");
+    await expect(cli("approvals", "missing", "--json")).rejects.toMatchObject({
+      code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+    });
+  }, 30_000,
+);
+
+it("reports a lost approval response without submitting the decision again", async () => {
+  plane = await bootPlane();
+  const { taskId } = plane.built.tasks.create({ goal: "Review fake approval [FAKE:APPROVAL]" });
   const requested = awaitEvent(taskId, "approval.requested");
   await start(taskId);
   await requested;
-  const rows = (await running.built.app.inject({
-    method: "GET", url: `/api/tasks/${taskId}/events`, headers: auth(),
-  })).json() as TaskEvent[];
-  const ask = rows.find(row => row.type === "approval.requested")!;
-  const requestId = (ask.payload as { requestId: string }).requestId;
-  expect(JSON.parse((await approvals(taskId, "--json")).stdout)).toEqual({
-    taskId, approvals: [{ requestId, summary: ask.summary }],
+  const pending = await task(["approvals", taskId, "--json"]);
+  const { requestId } = JSON.parse(pending.out).approvals[0];
+  const submissions: string[] = [];
+  const lost = await task(["approve", taskId, "--request", requestId, "--json"], {
+    async fetchImpl(input, init) {
+      submissions.push(`${init?.method} ${new URL(String(input)).pathname}`);
+      const answer = await fetch(input, init);
+      expect(answer.status).toBe(200);
+      await answer.text();
+      throw new Error("Simulated response loss");
+    },
   });
-  expect((await approvals(taskId)).stdout).toContain(`${requestId} · ${ask.summary}`);
-  const answered = await running.built.app.inject({
-    method: "POST", url: `/api/tasks/${taskId}/input`, headers: auth(),
-    payload: { kind: "approval", requestId, approved: true },
-  });
-  expect(answered.statusCode, answered.body).toBeLessThan(300);
-  expect(await running.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
-  expect((await approvals(taskId)).stdout).toContain("No pending approvals.");
-  await expect(approvals("missing", "--json")).rejects.toMatchObject({
-    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
-  });
-}, 30_000);
+  expect(lost).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Approval decision outcome is ambiguous") });
+  expect(submissions).toEqual([`POST /api/tasks/${taskId}/input`]);
+  expect(await plane.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+});
 
 it("creates an unstarted task from a goal with the real aos binary", async () => {
   const running = plane = await bootPlane();

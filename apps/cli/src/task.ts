@@ -100,6 +100,10 @@ Write:
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
+  approve <id> --request <request-id>
+  deny <id> --request <request-id>
+                               submit a decision (POST /api/tasks/:id/input; commands.write).
+                               Use task approvals to find the request ID and check its current state.
   compose <id>                 preview the plan, policy and confirmation digest without starting
                                a run (POST /api/tasks/:id/compose; commands.write).
   start <id> [--assistant <id>] [--digest <sha256:…>]
@@ -136,6 +140,8 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
+  approve: ["POST /api/tasks/:id/input"],
+  deny: ["POST /api/tasks/:id/input"],
   approvals: ["GET /api/tasks/:id", "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
@@ -480,12 +486,20 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
   if (command === "ls" && arg) return usage(`aos task ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
+  const requestId = values.request;
+  if (command === "approve" || command === "deny") {
+    if (!requestId?.trim() || requestId !== requestId.trim()) {
+      return usage(`aos task ${command} requires an explicit --request <request-id> from task approvals`);
+    }
+  } else if (requestId !== undefined) {
+    return usage("--request goes with task approve or deny");
+  }
   const suppliedKey = values["idempotency-key"];
   if (suppliedKey !== undefined && (command !== "new" || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
     return usage("--idempotency-key goes with task new and accepts 16–128 letters, digits or ._:-");
@@ -586,6 +600,34 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         }
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
+        ));
+        return 0;
+      }
+      case "approve":
+      case "deny": {
+        const client = deps.connect("commands.write", opts);
+        const approved = command === "approve";
+        const inspect = "Check aos task approvals <task-id> before sending another decision.";
+        let receipt: { ok?: unknown } | null;
+        try {
+          receipt = await client.request("POST", `/api/tasks/${id}/input`, {
+            body: { kind: "approval", requestId, approved },
+            redirect: "error",
+          });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === 409) throw new PlaneError(`${detail}. ${inspect}`, status);
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            throw new PlaneError(`Approval decision outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw e;
+        }
+        if (receipt?.ok !== true) {
+          throw new PlaneError(`Approval decision outcome is ambiguous: the plane did not confirm it. ${inspect}`);
+        }
+        print(values.json ? json(receipt) : stripVTControlCharacters(
+          `Plane accepted the ${approved ? "approval" : "denial"} for request ${requestId}.`,
         ));
         return 0;
       }
@@ -880,6 +922,7 @@ function parse(argv: string[]) {
       "approval-required": { type: "boolean" },
       assistant: { type: "string" },
       digest: { type: "string" },
+      request: { type: "string" },
       "idempotency-key": { type: "string" },
       recorded: { type: "boolean" },
       breakdown: { type: "boolean" },

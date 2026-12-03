@@ -9,7 +9,7 @@ import { credentialPath, isActive, readCredential, type CredentialSecret } from 
 
 export type Method = "GET" | "POST" | "PUT";
 
-interface RequestOptions { signal?: AbortSignal; body?: unknown }
+interface RequestOptions { signal?: AbortSignal; body?: unknown; redirect?: RequestRedirect }
 
 export interface PlaneClient {
   /** One request with an optional JSON body. Resolves to the parsed JSON of a 2xx answer; throws `PlaneError` otherwise. */
@@ -62,7 +62,7 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
     let res: Response;
     try {
       res = await fetchImpl(`${base}${path}`, {
-        method, signal: options.signal,
+        method, signal: options.signal, redirect: options.redirect,
         headers: { authorization: `Bearer ${secret}`, accept, ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       });
