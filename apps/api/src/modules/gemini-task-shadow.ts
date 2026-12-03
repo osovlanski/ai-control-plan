@@ -2,8 +2,6 @@ import { TASK_KINDS, type TaskKind } from "@agent-plane/core";
 import type { FastifyBaseLogger } from "fastify";
 
 export const GEMINI_TASK_SHADOW_MODEL = "gemini-3.5-flash-lite";
-const model = GEMINI_TASK_SHADOW_MODEL;
-const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 type ShadowResult =
   | { outcome: "suggestion"; kind: TaskKind; approvalSuggested: boolean; status: number; elapsedMs: number }
@@ -13,12 +11,15 @@ type ShadowResult =
 export type GeminiShadowObservation = ShadowResult & { taskId: string };
 
 export interface GeminiShadowOptions {
+  model?: string;
   timeoutMs: 3000 | 6000;
   fetch?: typeof fetch;
   onObservation?: (observation: GeminiShadowObservation) => void;
 }
 
 export function createGeminiTaskShadow(key: string, log: FastifyBaseLogger, options?: GeminiShadowOptions) {
+  const model = options?.model ?? GEMINI_TASK_SHADOW_MODEL;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const shutdown = new AbortController();
   let busy = false;
   return {
