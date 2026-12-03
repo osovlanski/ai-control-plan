@@ -100,6 +100,9 @@ Write:
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
+  run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
+                               POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
+                               commands.write). Reports the dispatch phase and observed task state.
   stop <id>                    request task cancellation (POST /api/tasks/:id/cancel; commands.write).
                                Use task show to check the resulting state.
   approve <id> --request <request-id>
@@ -142,6 +145,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
+  "run-now": ["GET /api/tasks/:id/wait", "POST /api/tasks/:id/run-now", "GET /api/tasks/:id"],
   stop: ["POST /api/tasks/:id/cancel"],
   approve: ["POST /api/tasks/:id/input"],
   deny: ["POST /api/tasks/:id/input"],
@@ -489,7 +493,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -604,6 +608,50 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
         ));
+        return 0;
+      }
+      case "run-now": {
+        const reader = deps.connect("tasks.read", opts);
+        let wait: TaskWaitReadout;
+        try { wait = await reader.request<TaskWaitReadout>("GET", `/api/tasks/${id}/wait`); }
+        catch (e) { throw missing(e); }
+        const generation = wait?.condition?.generation;
+        if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1) {
+          throw new PlaneError("The plane did not report a wait generation. Check aos task wait <task-id>.");
+        }
+
+        const writer = deps.connect("commands.write", opts);
+        const inspect = "Check aos task wait <task-id> before trying again.";
+        let receipt: { outcome?: unknown; dispatchId?: unknown } | null;
+        try {
+          receipt = await writer.request("POST", `/api/tasks/${id}/run-now`, {
+            body: { generation }, redirect: "error",
+          });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === 409 && e instanceof PlaneError) {
+            throw new PlaneError(`${detail}${e.reason ? `: ${e.reason}` : ""}. ${inspect}`, status);
+          }
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            throw new PlaneError(`Run-now outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw e;
+        }
+        if (receipt?.outcome !== "dispatched" || typeof receipt.dispatchId !== "string" || !receipt.dispatchId.trim()) {
+          throw new PlaneError(`Run-now outcome is ambiguous: the plane did not return a dispatch ID. ${inspect}`);
+        }
+
+        let detail: TaskDetail | undefined;
+        try { detail = await reader.request<TaskDetail>("GET", `/api/tasks/${id}`); }
+        catch { deps.err("The plane accepted the dispatch, but the status read failed. Check aos task show <task-id>."); }
+        const dispatch = detail?.dispatches?.find(row => row.dispatch_id === receipt.dispatchId) ?? null;
+        const state = detail?.state ?? null;
+        print(values.json ? json({ ...receipt, dispatch, state }) : stripVTControlCharacters([
+          `Dispatch: ${receipt.dispatchId} · ${dispatch?.phase ?? "phase unavailable"}`,
+          dispatch?.reason ? `Reason: ${dispatch.reason}` : "",
+          `Task state: ${state ?? "unavailable"}`,
+        ].filter(Boolean).join("\n")));
         return 0;
       }
       case "stop": {

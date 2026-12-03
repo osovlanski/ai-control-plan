@@ -109,7 +109,7 @@ Columns:
 | Inspect pending approvals | `GET /api/tasks/:id`, `/sessions`, `/events`, `GET /api/sessions/:id` | **`aos task approvals <id> [--json]`** | — | P0 |
 | Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | **`aos task approve\|deny <id> --request <rid> [--json]`** (`commands.write`). Use `task approvals` to find the request ID. | — | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | **`aos task stop <id> [--json]`** (`commands.write`). Check the resulting state with `task show`. | — | P0 |
-| Run now (`Inspector`, `ShellView`) | `POST /api/tasks/:id/run-now` | — | `aos task run-now <id>` | P1 |
+| Run now (`Inspector`, `ShellView`) | `GET /api/tasks/:id/wait`, `POST /api/tasks/:id/run-now`, `GET /api/tasks/:id` | **`aos task run-now <id> [--json]`** (`tasks.read`, `commands.write`). Sends the observed wait generation and reports the dispatch phase and task state. | — | P1 |
 | Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |
 | Attach wait (`Inspector`) | `POST /api/tasks/:id/wait` | — | `aos task wait <id> --until <iso> [--quota]` (proposed write flags) | P1 |
 | Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | — | `aos task checkpoint <id> [--list]` | P1 |
