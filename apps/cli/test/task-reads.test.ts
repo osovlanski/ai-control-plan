@@ -5,6 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { buildContextObservation } from "@agent-plane/core";
@@ -103,20 +104,23 @@ it("reports a lost approval response without submitting the decision again", asy
   expect(await plane.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
 });
 
-it("hands off a live task and shows the receiving assistant with the real aos binary", async () => {
-  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: false\npolicy:\n  approvalMode: prompt-on-escalation\n`);
-  const { taskId } = running.built.tasks.create({ goal: "Review the change [FAKE:APPROVAL]" });
+it("checkpoints a live task and follows its handoff to the receiving run verdict", async () => {
+  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: true\npolicy:\n  approvalMode: prompt-on-escalation\n`);
   const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [bin, "task", ...args], {
     env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
   });
+  const { taskId } = JSON.parse((await cli("new", "Review the change [FAKE:APPROVAL]", "--json")).stdout);
   expect(JSON.parse((await cli("handoffs", taskId, "--json")).stdout)).toEqual([]);
   const requested = awaitEvent(taskId, "approval.requested");
-  await start(taskId);
+  await cli("start", taskId, "--assistant", "fake-a");
   await requested;
+  const manual = JSON.parse((await cli("checkpoint", taskId, "--json")).stdout);
+  expect(manual.id).toEqual(expect.any(String));
   await expect(cli("handoff", taskId, "--to", "fake-a")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("HTTP 409"),
   });
+  const receiverRequested = awaitEvent(taskId, "approval.requested");
   const receipt = JSON.parse((await cli("handoff", taskId, "--to", "fake-b", "--json")).stdout);
   expect(receipt).toEqual({ assistantId: "fake-b", runId: expect.any(String) });
   const rows = JSON.parse((await cli("handoffs", taskId, "--json")).stdout);
@@ -124,6 +128,29 @@ it("hands off a live task and shows the receiving assistant with the real aos bi
     from_assistant: "fake-a", to_assistant: "fake-b", trigger: "manual", checkpoint_id: expect.any(String),
   })]);
   expect((await cli("handoffs", taskId)).stdout).toContain("fake-a → fake-b");
+  expect(rows[0].checkpoint_id).not.toBe(manual.id);
+  const checkpoints = JSON.parse((await cli("checkpoint", taskId, "--list", "--json")).stdout);
+  expect(checkpoints).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: manual.id, reason: "manual" }),
+    expect.objectContaining({ id: rows[0].checkpoint_id, reason: "handoff" }),
+  ]));
+
+  await receiverRequested;
+  const approvals = JSON.parse((await cli("approvals", taskId, "--json")).stdout);
+  expect(approvals.approvals).toHaveLength(1);
+  const following = cli("events", taskId, "--follow", "--json");
+  await Promise.race([
+    once(following.child.stdout!, "data"),
+    following.then(() => { throw new Error("Event follower exited before the receiving run was approved"); }),
+  ]);
+  await cli("approve", taskId, "--request", approvals.approvals[0].requestId);
+  const frames = (await following).stdout.trim().split("\n").map((line) => JSON.parse(line));
+  expect(frames.at(-1)).toMatchObject({ kind: "state", state: { state: "COMPLETED" } });
+  expect(JSON.parse((await cli("verdict", taskId, "--json")).stdout)).toMatchObject({
+    taskId, state: "COMPLETED",
+    run: { id: receipt.runId, assistantId: "fake-b", state: "COMPLETED" },
+    verdict: { label: "passed" },
+  });
 }, 30_000);
 
 it.each([
