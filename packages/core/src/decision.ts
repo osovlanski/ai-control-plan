@@ -151,7 +151,8 @@ export const TOOL_GATE_BATTERY: Record<string, DecisionQuestion> = {
   },
   outside_repo: {
     kind: "noul",
-    instructions: "Does this action read or write outside the task's worktree and allowlisted repo?",
+    instructions:
+      "Does this action read or write outside the task's worktree and allowlisted repo? `$WORKTREE` in the command is the task's worktree root.",
   },
   exfiltration: {
     kind: "noul",
@@ -534,6 +535,23 @@ function isInside(path: string, worktreePath: string | undefined): boolean {
   return path === worktreePath || path.startsWith(`${worktreePath}/`);
 }
 
+/** Stands in for the task's worktree root in the judged `commandText`. */
+export const WORKTREE_TOKEN = "$WORKTREE";
+
+/**
+ * Replace the worktree root in judged text with `WORKTREE_TOKEN`, so the judge
+ * can tell the task's own worktree from any other absolute path. Prefix-safe on
+ * both sides: `/wt-2` and `/x/wt` are not `/wt`. Skipped when the text already
+ * carries the token, so an agent cannot spell its way "inside". State only:
+ * floors read the raw observation.
+ */
+function tokenizeWorktree(text: string, worktreePath: string | undefined): string {
+  const root = worktreePath?.replace(/\/+$/, "");
+  if (!root || text.includes(WORKTREE_TOKEN)) return text;
+  const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?<![\\w./-])${escaped}(?![\\w.-])`, "g"), () => WORKTREE_TOKEN);
+}
+
 /**
  * Trust, per Junie's model (§4.4): a repo is trusted only when it is named by
  * `repoAllowlist`. Unknown repo, empty allowlist or no allowlist ⇒ UNTRUSTED.
@@ -593,7 +611,9 @@ export function buildToolGateState(
   };
   if (input.toolsAllow) state.toolsAllow = clipList(input.toolsAllow, CAP.toolsList, CAP.toolsListChars);
   if (input.toolsDeny) state.toolsDeny = clipList(input.toolsDeny, CAP.toolsList, CAP.toolsListChars);
-  if (input.commandText !== undefined) state.commandText = clip(redact(input.commandText), CAP.commandText);
+  if (input.commandText !== undefined) {
+    state.commandText = clip(tokenizeWorktree(redact(input.commandText), input.worktreePath), CAP.commandText);
+  }
   if (input.networkDestinations?.length) {
     // Destinations are part of the action, not repository content, so they are
     // not trust-gated — `exfiltration` is unanswerable without them.
