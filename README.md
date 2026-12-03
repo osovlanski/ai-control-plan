@@ -56,6 +56,15 @@ reports classification gains and regressions against the active rules,
 as well as missed approvals and unavailable responses. The command
 uses only synthetic tasks and runs independently of the plane.
 
+For the Flash-Lite comparison, run this command twice in different time
+windows. It sends at most one request per case, in G, L, I, F order.
+Case F is a review-only control that quotes a deployment instruction.
+The command stops on HTTP 429.
+
+```bash
+pnpm --filter @agent-plane/api decision:gemini-shadow --compare --model gemini-3.5-flash-lite
+```
+
 ## Status
 
 Implemented local-first prototype through Phases 0–5. The core loop, portable
