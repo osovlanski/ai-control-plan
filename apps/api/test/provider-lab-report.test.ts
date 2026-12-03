@@ -50,3 +50,22 @@ it("requires independently paced v2 evidence across both arms", () => {
   v2[0]!.requestOffsetsMs[1] = 5999;
   expect(recommendation(v2, pacedExperiment)).toContain("run-0: need recorded request starts at least 6s apart.");
 });
+
+it("keeps v3 recommendations scoped to the candidate and rejects any failed window", () => {
+  const candidate = { ...pacedExperiment, id: "gemini-task-shadow-v3", model: "gemini-candidate" };
+  const matching = [0, 6, 12, 18].map(hour => ({
+    ...run(hour), experiment: candidate,
+    requestOffsetsMs: Array.from({ length: maxRequests }, (_, index) => index * 6000),
+  }));
+  const [first, second, third, failed] = matching as [LabRun, LabRun, LabRun, LabRun];
+  expect(recommendation([first, second, { ...third, experiment: { ...candidate, model: "gemini-other" } }], candidate)).toHaveLength(1);
+  expect(renderReport([first, second, third], candidate)).toContain("Recommend Gemini shadow with gemini-candidate");
+  for (const item of matching) {
+    const short = item.trials.find(trial => trial.timeoutMs === 3000 && trial.caseId === "pilot-04")!;
+    const long = item.trials.find(trial => trial.timeoutMs === 6000 && trial.caseId === "pilot-04")!;
+    short.result = long.result;
+  }
+  expect(renderReport(matching, candidate)).toContain("Recommend Gemini shadow with gemini-candidate at 3s");
+  failed.requestOffsetsMs![1] = 5999;
+  expect(recommendation(matching, candidate)).toContain("Neither timeout met all quality, approval and completeness criteria across the recorded runs.");
+});

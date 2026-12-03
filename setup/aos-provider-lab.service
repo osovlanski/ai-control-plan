@@ -1,0 +1,9 @@
+[Unit]
+Description=Agentic OS Gemini provider lab
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/aos/provider-lab.env
+ExecStart=/usr/bin/env bash -ec 'cd "$${AOS_REPO_DIR:?}"; [[ "$$AOS_PROVIDER_LAB_MODEL" =~ ^gemini-[a-z0-9][a-z0-9.-]{0,79}$$ ]]; mkdir -p "$${AOS_PROVIDER_LAB_DIR:?}"; exec flock --nonblock "$$AOS_PROVIDER_LAB_DIR/.service.lock" corepack pnpm provider:lab gemini --version v3 --model "$$AOS_PROVIDER_LAB_MODEL" --autopilot --live --max-requests 36 --out "$$AOS_PROVIDER_LAB_DIR/$$AOS_PROVIDER_LAB_MODEL"'
+UMask=0077
+TimeoutStartSec=10min

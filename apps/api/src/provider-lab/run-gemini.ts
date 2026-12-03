@@ -70,7 +70,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
     });
     const observationByTask = new Map<string, GeminiShadowObservation>();
     const built = buildServer({ config, db, geminiShadowLab: {
-      key, timeoutMs, fetch: transport,
+      key, timeoutMs, model: protocol.model, fetch: transport,
       onObservation: observation => observationByTask.set(observation.taskId, observation),
     } });
     resources.closeApp = () => built.app.close();

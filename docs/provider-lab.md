@@ -62,3 +62,46 @@ pnpm provider:lab report --version v2 --out "$HOME/aos-provider-lab/gemini-v2"
 The existing v1 command and reports remain available with `--version v1`
 or by omitting the version. Keep the output directories distinct. The v1
 window remains historical evidence and v2 must qualify using its own live runs.
+
+## Scheduled candidate evaluation on OCI
+
+The v3 protocol tests one explicitly configured Gemini model at 3s and 6s on
+the same synthetic fixtures and pacing as v2. Each model has its own directory.
+A passing candidate must meet the same quality and approval criteria in
+three distinct UTC windows at a common timeout. The report recommends the
+shortest timeout with passing results in every live run. The scheduler stops sending
+requests to a candidate as soon as the report can recommend it or a recorded
+window permanently blocks the recommendation. An interrupted run consumes the
+current slot and the next scheduled window can try again. The timer checks at
+00:05, 06:05, 12:05 and 18:05 UTC.
+
+On OCI, create `~/.config/aos/provider-lab.env` for the user that will run the
+service. Use absolute paths. Include Corepack and Node in `PATH` if the user
+manager's default PATH does not include them.
+
+```ini
+AOS_REPO_DIR=/absolute/path/to/ai-control-plan
+AOS_PROVIDER_LAB_DIR=/absolute/path/to/aos-provider-lab/v3
+AOS_PROVIDER_LAB_MODEL=gemini-REPLACE-WITH-AN-ACCESSIBLE-MODEL-ID
+AOS_GEMINI_TASK_SHADOW_KEY_FILE=/absolute/path/to/gemini.key
+```
+
+With the dependencies installed in that checkout, install the user units and
+enable the timer. The service will issue live Gemini requests when the timer fires.
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m 0644 setup/aos-provider-lab.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now aos-provider-lab.timer
+systemctl --user list-timers aos-provider-lab.timer
+journalctl --user -u aos-provider-lab.service
+```
+
+For operation while logged out, the OCI user manager must stay running (for
+example via `loginctl enable-linger`). Read `report.md` under
+`AOS_PROVIDER_LAB_DIR/<model>` for evidence and the recommendation. Set a
+different model ID in the environment file to start evaluating a new candidate.
+A positive report names the model and timeout for human review. Applying a
+different model to Operator requires separate, explicit approval and a change
+to its shadow configuration.

@@ -67,12 +67,15 @@ export function summarize(trials: Trial[]) {
   };
 }
 
-const windowMs = 6 * 60 * 60 * 1000;
+export const windowMs = 6 * 60 * 60 * 1000;
 const windowOf = (run: LabRun) => Math.floor(Date.parse(run.startedAt) / windowMs);
 const arm = (run: LabRun, timeout: Timeout) => run.trials.filter(trial => trial.timeoutMs === timeout);
 
-export function recommendation(runs: LabRun[], protocol: Experiment = experiment) {
-  const live = runs.filter(run => run.mode === "live" && run.experiment.id === protocol.id);
+export function assessEvidence(runs: LabRun[], protocol: Experiment = experiment) {
+  const live = runs.filter(run => run.mode === "live" && run.experiment.id === protocol.id
+    && run.experiment.model === protocol.model && run.experiment.casesDigest === protocol.casesDigest);
+  const isCandidateProtocol = protocol.id === "gemini-task-shadow-v3";
+  const eligibleTimeouts = new Set<Timeout>(timeouts);
   const windows = new Map<number, boolean>();
   const blockers: string[] = [];
   for (const run of live) {
@@ -86,6 +89,15 @@ export function recommendation(runs: LabRun[], protocol: Experiment = experiment
       && timeouts.every(timeout => new Set(arm(run, timeout).map(trial => trial.caseId)).size === cases.length)
       && baseline.taskCreated + candidate.taskCreated === maxRequests;
     const window = windowOf(run);
+    if (isCandidateProtocol) {
+      windows.set(window, complete);
+      for (const [timeout, summary] of [[3000, baseline], [6000, candidate]] as const) {
+        if (!complete || summary.approvalMisses || summary.falseApprovals || summary.correct / cases.length < 0.8) {
+          eligibleTimeouts.delete(timeout);
+        }
+      }
+      continue;
+    }
     const improvements = candidate.correct > baseline.correct;
     windows.set(window, (windows.get(window) ?? true) && complete && improvements);
     if (!paced) blockers.push(`${run.id}: need recorded request starts at least 6s apart.`);
@@ -95,18 +107,34 @@ export function recommendation(runs: LabRun[], protocol: Experiment = experiment
     }
     if (candidate.correct / cases.length < 0.8) blockers.push(`${run.id}: 6s matched fewer than 80% of all cases.`);
   }
+  if (isCandidateProtocol) {
+    const failedCriteria = eligibleTimeouts.size === 0;
+    if (failedCriteria) {
+      blockers.push("Neither timeout met all quality, approval and completeness criteria across the recorded runs.");
+    } else if (windows.size < 3) {
+      blockers.push(`Need 3 distinct UTC six-hour windows with passing runs at a common timeout. Have ${windows.size} of 3.`);
+    }
+    return { blockers, failedCriteria, recommendedTimeout: blockers.length ? undefined : [...eligibleTimeouts][0] };
+  }
   const improvedWindows = [...windows.values()].filter(Boolean).length;
+  const failedCriteria = blockers.length > 0;
   if (improvedWindows < 3) blockers.unshift(
     `Need 3 distinct UTC six-hour windows with complete live runs and strictly more correct suggestions at 6s in every run in those windows. Have ${improvedWindows} of 3.`,
   );
-  return blockers;
+  return { blockers, failedCriteria, recommendedTimeout: blockers.length ? undefined : 6000 };
+}
+
+export function recommendation(runs: LabRun[], protocol: Experiment = experiment) {
+  return assessEvidence(runs, protocol).blockers;
 }
 
 export function renderReport(runs: LabRun[], protocol: Experiment = experiment): string {
-  const blockers = recommendation(runs, protocol);
+  const { blockers, recommendedTimeout } = assessEvidence(runs, protocol);
   const lines = [
     blockers.length ? "# Insufficient evidence to recommend enabling Gemini shadow"
-      : "# Recommend enabling Gemini shadow at 6s, pending explicit operator approval",
+      : protocol.id === "gemini-task-shadow-v3"
+        ? `# Recommend Gemini shadow with ${protocol.model} at ${(recommendedTimeout ?? 6000) / 1000}s, pending explicit operator approval`
+        : "# Recommend enabling Gemini shadow at 6s, pending explicit operator approval",
     "", `Experiment ${protocol.id} · ${protocol.model}`, "",
     ...blockers.map(reason => `- ${reason}`), "",
     "Approval coverage counts valid suggestions that correctly flag required approval, even if the kind is wrong. Approval misses include timeouts, other missing suggestions and incorrect negative flags. Timing percentiles include provider failures with recorded elapsed time.", "",

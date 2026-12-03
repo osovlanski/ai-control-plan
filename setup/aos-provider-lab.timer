@@ -1,0 +1,9 @@
+[Unit]
+Description=Evaluate the configured Gemini candidate every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:05:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
