@@ -103,6 +103,48 @@ it("reports a lost approval response without submitting the decision again", asy
   expect(await plane.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
 });
 
+it("stops a running task through the real aos binary and checks its task state separately", async () => {
+  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: true\npolicy:\n  approvalMode: prompt-on-escalation\n`);
+  const { taskId } = running.built.tasks.create({ goal: "Review a change [FAKE:APPROVAL]" });
+  const requested = awaitEvent(taskId, "approval.requested");
+  await start(taskId);
+  await requested;
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const cli = (...args: string[]) => run(process.execPath, [bin, "task", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  const before = JSON.parse((await cli("approvals", taskId, "--json")).stdout);
+  expect(before.approvals).toHaveLength(1);
+  const stop = await cli("stop", taskId);
+  expect(stop.stdout).toContain(`Stop request accepted for ${taskId}`);
+  expect(JSON.parse((await cli("show", taskId, "--json")).stdout)).toMatchObject({ state: "CANCELLED" });
+  await expect(cli("stop", "missing", "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringMatching(/HTTP 409.*Check aos task show/),
+  });
+}, 30_000);
+
+it("reports a lost stop response after exactly one cancellation request", async () => {
+  plane = await bootPlane();
+  const { taskId } = plane.built.tasks.create({ goal: "Stop an unstarted task" });
+  const calls: string[] = [];
+  const lost = await task(["stop", taskId, "--json"], {
+    async fetchImpl(input, init) {
+      calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+      expect(init?.redirect).toBe("error");
+      const response = await fetch(input, init);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      throw new Error("Simulated response loss");
+    },
+  });
+  expect(lost).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Stop outcome is ambiguous") });
+  expect(calls).toEqual([`POST /api/tasks/${taskId}/cancel`]);
+  const shown = await task(["show", taskId, "--json"]);
+  expect(shown.code, shown.err).toBe(0);
+  expect(JSON.parse(shown.out)).toMatchObject({ state: "CANCELLED", runs: [] });
+});
+
 it("creates an unstarted task from a goal with the real aos binary", async () => {
   const running = plane = await bootPlane();
   const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
