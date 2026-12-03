@@ -103,7 +103,8 @@ Write:
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
                                POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
                                commands.write). Reports the dispatch phase and observed task state.
-  checkpoint <id> [--list]    take a checkpoint (commands.write) or list checkpoints (tasks.read).
+  checkpoint <id> [--list]     take a checkpoint (POST /api/tasks/:id/checkpoint; commands.write).
+                               With --list, read checkpoints (GET /api/tasks/:id/checkpoints; tasks.read).
   stop <id>                    request task cancellation (POST /api/tasks/:id/cancel; commands.write).
                                Use task show to check the resulting state.
   approve <id> --request <request-id>
