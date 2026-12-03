@@ -338,13 +338,13 @@ it("reports recorded and unavailable context with the real aos binary", async ()
   });
 }, 30_000);
 
-it("reads progress and optional handoff Markdown with the real aos binary", async () => {
+it("creates and lists checkpoints and reads handoff notes with the real aos binary", async () => {
   const running = plane = await bootPlane();
   const goal = "Document the parser entry points";
   const { taskId } = running.built.tasks.create({ goal });
   const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
   const run = promisify(execFile);
-  const notes = (id: string, ...args: string[]) => run(process.execPath, [bin, "task", "notes", id, ...args], {
+  const cli = (command: string, id: string, ...args: string[]) => run(process.execPath, [bin, "task", command, id, ...args], {
     env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
   });
   const served = async (name: string) => {
@@ -357,16 +357,26 @@ it("reads progress and optional handoff Markdown with the real aos binary", asyn
 
   const progress = await served("progress");
   expect(progress).toContain(goal);
-  expect(JSON.parse((await notes(taskId, "--json")).stdout)).toEqual({ progress, handoff: null });
-  expect((await notes(taskId)).stdout).toContain("handoff.md\nNo checkpoint yet.");
-  await running.built.checkpoints.create(taskId, null, "manual");
+  expect(JSON.parse((await cli("notes", taskId, "--json")).stdout)).toEqual({ progress, handoff: null });
+  expect((await cli("notes", taskId)).stdout).toContain("handoff.md\nNo checkpoint yet.");
+  expect(JSON.parse((await cli("checkpoint", taskId, "--list", "--json")).stdout)).toEqual([]);
+  expect((await cli("checkpoint", taskId, "--list")).stdout).toContain("No checkpoints yet.");
+  const receipt = JSON.parse((await cli("checkpoint", taskId, "--json")).stdout);
+  expect(receipt).toMatchObject({ id: expect.any(String), at: expect.any(String) });
+  expect(JSON.parse((await cli("checkpoint", taskId, "--list", "--json")).stdout)).toEqual([
+    expect.objectContaining({ id: receipt.id, at: receipt.at, reason: "manual" }),
+  ]);
+  expect((await cli("checkpoint", taskId, "--list")).stdout).toContain(receipt.id);
+  await expect(cli("checkpoint", "missing", "--list")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+  });
   const handoff = await served("handoff");
   expect(handoff).toContain(goal);
-  expect(JSON.parse((await notes(taskId, "--json")).stdout)).toEqual({ progress, handoff });
-  const text = (await notes(taskId)).stdout;
+  expect(JSON.parse((await cli("notes", taskId, "--json")).stdout)).toEqual({ progress, handoff });
+  const text = (await cli("notes", taskId)).stdout;
   expect(text).toContain(`progress.md\n${progress.trimEnd()}`);
   expect(text).toContain(`handoff.md\n${handoff.trimEnd()}`);
-  await expect(notes("missing", "--json")).rejects.toMatchObject({
+  await expect(cli("notes", "missing", "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
   });
 }, 30_000);
