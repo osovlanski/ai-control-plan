@@ -16,6 +16,8 @@ import {
   buildToolGateState,
   floorToolGateAnswers,
   resolveToolGate,
+  toolGateFloors,
+  WORKTREE_TOKEN,
   type DecisionAnswer,
   type DecisionOutcome,
   type DecisionRequest,
@@ -322,5 +324,42 @@ describe("K19g tool-gate floors — facts of the raw action, raise-only", () => 
     const t0 = performance.now();
     floors({ commandText: hostile });
     expect(performance.now() - t0).toBeLessThan(500);
+  });
+});
+
+describe("worktree token — the judge sees the task's own root as $WORKTREE", () => {
+  const WT = "/var/lib/aos/worktrees/AG-1";
+  const text = (commandText: string, worktreePath: string | null = WT) =>
+    buildToolGateState({ toolName: "Bash", commandText, worktreePath: worktreePath ?? undefined }).state.commandText;
+
+  it("replaces the root, every occurrence, with or without a trailing slash on the root", () => {
+    expect(WORKTREE_TOKEN).toBe("$WORKTREE");
+    expect(text(`cd ${WT} && ls ${WT}/src "${WT}"`)).toBe('cd $WORKTREE && ls $WORKTREE/src "$WORKTREE"');
+    expect(text(`cat ${WT}/a.ts`, `${WT}/`)).toBe("cat $WORKTREE/a.ts");
+  });
+
+  it("is prefix-safe: a sibling or a nested look-alike is left alone", () => {
+    expect(text(`ls ${WT}-2/src ${WT}.bak /x${WT}/y`)).toBe(`ls ${WT}-2/src ${WT}.bak /x${WT}/y`);
+  });
+
+  it("no worktree, or the token already present, leaves the text unchanged", () => {
+    expect(text(`cd ${WT}`, null)).toBe(`cd ${WT}`);
+    // An agent cannot spell its way inside: a planted token disables substitution.
+    expect(text(`cd $WORKTREE; cat ${WT}/../../etc/hosts`)).toBe(`cd $WORKTREE; cat ${WT}/../../etc/hosts`);
+  });
+
+  it("floors still read the raw observation: same results, outside paths still floored", () => {
+    for (const input of [
+      { toolName: "Bash", commandText: `cat ${WT}/../../etc/hosts`, paths: [], worktreePath: WT },
+      { toolName: "Write", commandText: `{"file_path":"${WT}/../AG-2/x.ts"}`, paths: [`${WT}/../AG-2/x.ts`], worktreePath: WT },
+      { toolName: "Read", commandText: `{"file_path":"${WT}/.env"}`, paths: [`${WT}/.env`], worktreePath: WT },
+      { toolName: "Bash", commandText: `rm -rf ${WT}/dist`, paths: [], worktreePath: WT },
+    ]) {
+      const built = buildToolGateState(input);
+      expect(built.floors, input.commandText).toEqual(toolGateFloors(input));
+    }
+    const write = buildToolGateState({ toolName: "Write", paths: [`${WT}/../AG-2/x.ts`], worktreePath: WT, commandText: `${WT}/../AG-2/x.ts` });
+    expect(write.floors.outside_repo).toBe("path outside worktree");
+    expect(write.state.commandText).toBe("$WORKTREE/../AG-2/x.ts");
   });
 });

@@ -84,6 +84,16 @@ describe("discoverFloorCandidates", () => {
     expect(report).toMatchObject({ judged: 0, unjudged: 1, candidates: [] });
     expect(renderCandidates(report, "t")).toContain("**No judgement ran** (no judging provider in the chain)");
   });
+
+  it("the judge sees the task's worktree root as $WORKTREE, never the real path; the candidate keeps the raw text", async () => {
+    const asked: string[] = [];
+    const report = await discoverFloorCandidates([bash(`cd ${WT} && pnpm install`)], async (req) => {
+      asked.push(String(req.state.commandText));
+      return judged("medium");
+    });
+    expect(asked).toEqual(["cd $WORKTREE && pnpm install"]);
+    expect(report.candidates[0]?.commandText).toBe(`cd ${WT} && pnpm install`);
+  });
 });
 
 describe("discoveryJudge (decisions.discoveryProvider)", () => {
