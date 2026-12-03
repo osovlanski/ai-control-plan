@@ -42,6 +42,39 @@ function awaitEvent(id: string, type: string): Promise<void> {
   });
 }
 
+it.each([false, true])("reads pending approvals through the real aos binary (Harness: %s)", async (harness) => {
+  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: ${harness}\npolicy:\n  approvalMode: prompt-on-escalation\n`);
+  const taskId = running.built.tasks.create({ goal: "Review the change [FAKE:APPROVAL]" }).taskId;
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const approvals = (...args: string[]) => run(process.execPath, [bin, "task", "approvals", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  expect(JSON.parse((await approvals(taskId, "--json")).stdout)).toEqual({ taskId, approvals: [] });
+  const requested = awaitEvent(taskId, "approval.requested");
+  await start(taskId);
+  await requested;
+  const rows = (await running.built.app.inject({
+    method: "GET", url: `/api/tasks/${taskId}/events`, headers: auth(),
+  })).json() as TaskEvent[];
+  const ask = rows.find(row => row.type === "approval.requested")!;
+  const requestId = (ask.payload as { requestId: string }).requestId;
+  expect(JSON.parse((await approvals(taskId, "--json")).stdout)).toEqual({
+    taskId, approvals: [{ requestId, summary: ask.summary }],
+  });
+  expect((await approvals(taskId)).stdout).toContain(`${requestId} · ${ask.summary}`);
+  const answered = await running.built.app.inject({
+    method: "POST", url: `/api/tasks/${taskId}/input`, headers: auth(),
+    payload: { kind: "approval", requestId, approved: true },
+  });
+  expect(answered.statusCode, answered.body).toBeLessThan(300);
+  expect(await running.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+  expect((await approvals(taskId)).stdout).toContain("No pending approvals.");
+  await expect(approvals("missing", "--json")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
+  });
+}, 30_000);
+
 it("creates an unstarted task from a goal with the real aos binary", async () => {
   const running = plane = await bootPlane();
   const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));

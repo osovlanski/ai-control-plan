@@ -72,7 +72,7 @@ source idea at revision 1. Stop the API with Ctrl-C when finished.
 - **F2** (fixed in slice 1): a missing credential surfaced as a raw `ENOENT … lstat`. It now says that no workspace credential was found at `<path>`, that you start the plane once (`pnpm dev`) or pass `--credential` or `AOS_CREDENTIAL_FILE`, and exits 1.
 - **F3** (fixed in slice 1): provider aliases. `aos runtimes catalog <provider>` now accepts a harness name (`claude-code`, `codex`) when exactly one entry has it, and a miss lists every provider id with its harness name, so "claude" points at `anthropic (harness claude-code)`.
 - **F4**: two ways to find credentials. `aos` uses the credential file; `morning-report.mjs` uses `--token-file` or `AGENT_PLANE_TOKEN`. One `connect()` should serve both, which happens when the report moves under `aos autopilot report`.
-- **F5**: no read route lists pending approvals. The web derives them from task detail, sessions and events. A CLI `aos approvals` should either import the same pure helper (`execution.ts`), as `runtimes` does, or wait for a plane read. It should not recompute the logic separately.
+- **F5** (covered for a single task): `aos task approvals` uses the same reconciliation as the Web. It reads task detail, sessions and events to list pending requests.
 - **F6**: routes that no web client calls: `POST /api/tasks/:id/composition/opt-ins`, `POST /api/schedules`, `DELETE /api/schedules/:id`, `GET /api/scores`, `GET /api/decisions*`, `GET /api/memory/proposals`, `GET /api/registry/*`, `GET /api/composition/{shadow,asset-usage,asset-scores}`, all of `/api/autopilot/*`, and `/api/sessions/:id/input-{capability,enablement}`. These are natural CLI-first rows.
 - **F7** (fixed in slice 1): exit codes were stable in code, but `--help` never stated them. The top-level usage and each group's usage now list them.
 
@@ -106,7 +106,8 @@ Columns:
 | Sessions, verification (`TaskDetail`, `reads.ts`) | `GET /api/tasks/:id/sessions`, `/api/sessions/:id`, `/verification`, `?groupId`, `?parentTaskId` | **`aos task verdict <id>`** (last ended run: `GET /api/sessions/:id` for a Harness run, else its `verification.result` event; label from the web's `verificationVerdict`); **`aos session ls <taskId>`** and **`aos session show <id>`** | — | P0 |
 | Progress and handoff notes (`TaskDetail.tsx:364,485`) | `GET /api/tasks/:id/files/{progress,handoff}.md` | **`aos task notes <id> [--json]`** (`tasks.read`). The handoff note is available after a checkpoint. | — | P1 |
 | Composition history, budget, memory shadow (`Composition.tsx`) | `GET …/composition`, `…/composition/budget`, `/api/composition/memory-shadow` | — | `aos task composition <id>` | P1 |
-| Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | — | `aos task approve\|deny <id> [--request <rid>]`, `aos approvals` (F5) | P0 |
+| Inspect pending approvals | `GET /api/tasks/:id`, `/sessions`, `/events`, `GET /api/sessions/:id` | **`aos task approvals <id> [--json]`** | — | P0 |
+| Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | — | `aos task approve\|deny <id> [--request <rid>]` | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | — | `aos task stop <id>` | P0 |
 | Run now (`Inspector`, `ShellView`) | `POST /api/tasks/:id/run-now` | — | `aos task run-now <id>` | P1 |
 | Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |

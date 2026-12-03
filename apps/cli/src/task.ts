@@ -19,10 +19,11 @@ import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { CompositionPreview, RoutingExplanation, SessionDetail, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
+import type { CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { STAGE_LABELS, specRows } from "../../web/src/composition.js";
+import { liveSessions, pendingApprovals } from "../../web/src/task-reconcile.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 
@@ -54,6 +55,10 @@ Read:
   notes <id>                   progress and handoff Markdown (GET /api/tasks/:id/files/progress.md,
                                GET /api/tasks/:id/files/handoff.md; tasks.read). --json uses
                                "progress" and "handoff"; handoff is null before a checkpoint.
+  approvals <id>               pending requests for a task, with request IDs and summaries
+                               (GET /api/tasks/:id, GET /api/tasks/:id/sessions,
+                               GET /api/sessions/:id, GET /api/tasks/:id/events;
+                               tasks.read, sessions.read, events.read)
   events <id> [--follow]       the task's activity, oldest first (GET /api/tasks/:id/events;
                                events.read). --follow then streams new activity and exits when the
                                task reaches stage done (GET /api/tasks/:id/events/stream;
@@ -131,6 +136,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
+  approvals: ["GET /api/tasks/:id", "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
   verdict: ["GET /api/tasks/:id", "GET /api/tasks", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
@@ -474,7 +480,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -580,6 +586,25 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         }
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
+        ));
+        return 0;
+      }
+      case "approvals": {
+        let detail: TaskDetail;
+        try {
+          detail = await deps.connect("tasks.read", opts).request<TaskDetail>("GET", `/api/tasks/${id}`);
+        } catch (e) { throw missing(e); }
+        const sessionsClient = deps.connect("sessions.read", opts);
+        const eventsClient = deps.connect("events.read", opts);
+        const [sessions, events] = await Promise.all([
+          sessionsClient.request<SessionSummary[]>("GET", `/api/tasks/${id}/sessions`),
+          eventsClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`),
+        ]);
+        const sessionDetails = await Promise.all(liveSessions(sessions).map(session =>
+          sessionsClient.request<SessionDetail>("GET", `/api/sessions/${encodeURIComponent(session.sessionId)}`)));
+        const approvals = pendingApprovals({ state: detail.state, sessions, events, sessionDetails });
+        print(values.json ? json({ taskId: arg, approvals }) : stripVTControlCharacters(
+          approvals.length ? approvals.map(({ requestId, summary }) => `${requestId} · ${summary}`).join("\n") : "No pending approvals.",
         ));
         return 0;
       }
