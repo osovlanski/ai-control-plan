@@ -54,6 +54,8 @@ export class TaskStore {
    */
   onTerminal?: (taskId: string) => void;
 
+  onCreated?: (taskId: string) => void;
+
   create(input: CreateTaskInput): TaskEnvelope {
     input = redactValue(input);
     const taskId = newTaskId();
@@ -92,6 +94,7 @@ export class TaskStore {
         now,
       );
     recordTaskClassification(this.db, taskId, intent, now);
+    this.onCreated?.(taskId);
     return envelope;
   }
 
