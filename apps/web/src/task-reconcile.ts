@@ -76,7 +76,7 @@ const requestIdOf = (event: TaskEvent): string | undefined => {
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /**
- * The approval the server says is pending now, or null.
+ * The approvals currently pending, in session or legacy run order.
  *
  * Harness tasks: the sessions' durable `approvals` rows are the truth; a row is pending only while
  * its state is `pending`. The summary comes from the matching `approval.requested` event.
@@ -85,32 +85,34 @@ const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
  * event of a run that has not ended and the task is not terminal: the fake and real legacy adapters
  * block on the answer, so any later event of that run means it was answered.
  */
-export function pendingApproval(input: {
+export function pendingApprovals(input: {
   state: string;
   events: readonly TaskEvent[];
   sessions: readonly SessionSummary[];
   sessionDetails: readonly SessionDetail[];
-}): PendingApproval | null {
+}): PendingApproval[] {
   const summaryFor = (requestId: string) =>
     input.events.find(e => e.type === "approval.requested" && requestIdOf(e) === requestId)?.summary ?? "The assistant is waiting for your approval.";
   if (input.sessions.length > 0) {
-    for (const session of input.sessionDetails) {
-      const pending = session.approvals.find(a => a.state === "pending");
-      if (pending) return { requestId: pending.providerRequestId, summary: summaryFor(pending.providerRequestId) };
-    }
-    return null;
+    return input.sessionDetails.flatMap(session => session.approvals
+      .filter(approval => approval.state === "pending")
+      .map(approval => ({ requestId: approval.providerRequestId, summary: summaryFor(approval.providerRequestId) })));
   }
-  if (TERMINAL.has(input.state)) return null;
+  if (TERMINAL.has(input.state)) return [];
   const lastOfRun = new Map<string, TaskEvent>();
   for (const event of input.events) {
     const last = lastOfRun.get(event.run_id);
     if (!last || event.seq > last.seq) lastOfRun.set(event.run_id, event);
   }
-  for (const event of lastOfRun.values()) {
+  return [...lastOfRun.values()].flatMap(event => {
     const requestId = event.type === "approval.requested" ? requestIdOf(event) : undefined;
-    if (requestId) return { requestId, summary: event.summary };
-  }
-  return null;
+    return requestId ? [{ requestId, summary: event.summary }] : [];
+  });
+}
+
+/** The mission view shows the first pending approval. */
+export function pendingApproval(input: Parameters<typeof pendingApprovals>[0]): PendingApproval | null {
+  return pendingApprovals(input)[0] ?? null;
 }
 
 /** Sessions that can still hold a pending approval: not ended. Only these need a detail read. */
