@@ -103,6 +103,8 @@ Write:
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
                                POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
                                commands.write). Reports the dispatch phase and observed task state.
+  handoff <id> [--to <id>]     transfer a task (POST /api/tasks/:id/handoff; commands.write).
+  handoffs <id>                show transfer history (GET /api/tasks/:id/handoffs; tasks.read).
   checkpoint <id> [--list]     take a checkpoint (POST /api/tasks/:id/checkpoint; commands.write).
                                With --list, read checkpoints (GET /api/tasks/:id/checkpoints; tasks.read).
   stop <id>                    request task cancellation (POST /api/tasks/:id/cancel; commands.write).
@@ -148,6 +150,8 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   "run-now": ["GET /api/tasks/:id/wait", "POST /api/tasks/:id/run-now", "GET /api/tasks/:id"],
+  handoff: ["POST /api/tasks/:id/handoff"],
+  handoffs: ["GET /api/tasks/:id/handoffs"],
   checkpoint: ["POST /api/tasks/:id/checkpoint"],
   "checkpoint --list": ["GET /api/tasks/:id/checkpoints"],
   stop: ["POST /api/tasks/:id/cancel"],
@@ -497,7 +501,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "checkpoint", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "checkpoint", "handoff", "handoffs", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -514,6 +518,9 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   const suppliedKey = values["idempotency-key"];
   if (suppliedKey !== undefined && (command !== "new" || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
     return usage("--idempotency-key goes with task new and accepts 16–128 letters, digits or ._:-");
+  }
+  if (values.to !== undefined && (command !== "handoff" || !values.to.trim() || values.to !== values.to.trim())) {
+    return usage("--to requires an assistant id and goes with task handoff");
   }
   if (values.list && command !== "checkpoint") return usage("--list goes with: aos task checkpoint <id> --list");
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
@@ -613,6 +620,50 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
         ));
+        return 0;
+      }
+      case "handoff": {
+        const client = deps.connect("commands.write", opts);
+        const inspect = "Check aos task handoffs <task-id> and aos task show <task-id> before retrying.";
+        let receipt: { runId?: string; assistantId?: string; deferred?: string; resource?: string; units?: number; reason?: string } | null;
+        try {
+          receipt = await client.request("POST", `/api/tasks/${id}/handoff`, {
+            body: values.to === undefined ? {} : { to: values.to },
+            redirect: "error",
+          });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === 409) throw new PlaneError(`${detail}. ${inspect}`, status);
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            throw new PlaneError(`Handoff outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw missing(e);
+        }
+        let result: string;
+        if (receipt?.deferred === "resource" && typeof receipt.resource === "string" && typeof receipt.units === "number") {
+          result = `Handoff waiting for capacity on ${receipt.resource} (${receipt.units} units).`;
+        } else if (receipt?.deferred === "continuation" && typeof receipt.reason === "string") {
+          result = `Handoff waiting for dispatch: ${receipt.reason}`;
+        } else if (typeof receipt?.runId === "string" && receipt.runId && typeof receipt.assistantId === "string" && receipt.assistantId) {
+          result = `Handoff started run ${receipt.runId} on ${receipt.assistantId}.`;
+        } else {
+          throw new PlaneError(`Handoff outcome is ambiguous: the plane did not confirm a run or deferral. ${inspect}`);
+        }
+        print(values.json ? json(receipt) : stripVTControlCharacters(result));
+        return 0;
+      }
+      case "handoffs": {
+        const client = deps.connect("tasks.read", opts);
+        let rows: Array<{ id: string; at: string; trigger: string; checkpoint_id: string | null; from_assistant: string | null; to_assistant: string | null }>;
+        try { rows = await client.request("GET", `/api/tasks/${id}/handoffs`); }
+        catch (e) { throw missing(e); }
+        if (!Array.isArray(rows)) throw new PlaneError("The plane did not return handoff history");
+        print(values.json ? json(rows) : stripVTControlCharacters(rows.map((row) => [
+          row.id, row.at, row.trigger,
+          `${row.from_assistant ?? "No source assistant recorded"} → ${row.to_assistant ?? "No receiving run recorded"}`,
+          row.checkpoint_id ? `checkpoint ${row.checkpoint_id}` : "",
+        ].filter(Boolean).join(" · ")).join("\n") || "No handoffs yet."));
         return 0;
       }
       case "checkpoint": {
@@ -1021,6 +1072,7 @@ function parse(argv: string[]) {
     strict: true,
     options: {
       json: { type: "boolean" },
+      to: { type: "string" },
       list: { type: "boolean" },
       follow: { type: "boolean", short: "f" },
       attention: { type: "boolean" },

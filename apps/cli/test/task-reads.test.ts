@@ -103,6 +103,45 @@ it("reports a lost approval response without submitting the decision again", asy
   expect(await plane.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
 });
 
+it("hands off a live task and shows the receiving assistant with the real aos binary", async () => {
+  const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: false\npolicy:\n  approvalMode: prompt-on-escalation\n`);
+  const { taskId } = running.built.tasks.create({ goal: "Review the change [FAKE:APPROVAL]" });
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [bin, "task", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  expect(JSON.parse((await cli("handoffs", taskId, "--json")).stdout)).toEqual([]);
+  const requested = awaitEvent(taskId, "approval.requested");
+  await start(taskId);
+  await requested;
+  await expect(cli("handoff", taskId, "--to", "fake-a")).rejects.toMatchObject({
+    code: 1, stdout: "", stderr: expect.stringContaining("HTTP 409"),
+  });
+  const receipt = JSON.parse((await cli("handoff", taskId, "--to", "fake-b", "--json")).stdout);
+  expect(receipt).toEqual({ assistantId: "fake-b", runId: expect.any(String) });
+  const rows = JSON.parse((await cli("handoffs", taskId, "--json")).stdout);
+  expect(rows).toEqual([expect.objectContaining({
+    from_assistant: "fake-a", to_assistant: "fake-b", trigger: "manual", checkpoint_id: expect.any(String),
+  })]);
+  expect((await cli("handoffs", taskId)).stdout).toContain("fake-a → fake-b");
+}, 30_000);
+
+it.each([
+  [{ deferred: "resource", resource: "pool-a", units: 1 }, "Handoff waiting for capacity on pool-a (1 units)."],
+  [{ deferred: "continuation", reason: "account grant pending" }, "Handoff waiting for dispatch: account grant pending"],
+] as const)("reports a deferred handoff without claiming a successor started (%j)", async (receipt, expected) => {
+  plane = await bootPlane();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    expect(new URL(String(input)).pathname).toBe("/api/tasks/task-1/handoff");
+    expect(init?.method).toBe("POST");
+    return Response.json(receipt);
+  };
+  expect(await task(["handoff", "task-1"], { fetchImpl })).toMatchObject({ code: 0, out: expected });
+  const result = await task(["handoff", "task-1", "--json"], { fetchImpl });
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toEqual(receipt);
+});
+
 it("wakes a waiting task through the real aos binary and reports the observed dispatch", async () => {
   const running = plane = await bootPlane();
   const { taskId } = running.built.tasks.create({ goal: "Run a waiting fake task" });
