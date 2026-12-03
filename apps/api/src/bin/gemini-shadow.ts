@@ -37,11 +37,13 @@ const prompt = [
 async function classify(goal: string, key: string) {
   const started = performance.now();
   const attempts: string[] = [];
+  let httpError: { code: number; status: string | null; retryAfterSeconds: number | null } | null = null;
   const result = (kind: TaskKind | null, approval: boolean | null, modelVersion: string | null = null) => ({
-    kind, approval, modelVersion, attempts, elapsedMs: Math.round(performance.now() - started),
+    kind, approval, modelVersion, attempts, httpError, elapsedMs: Math.round(performance.now() - started),
   });
+  let retryDelayMs = 3000;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
+    if (attempt) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
     let response: Response;
     try {
       response = await fetch(url, {
@@ -58,9 +60,20 @@ async function classify(goal: string, key: string) {
     }
     attempts.push(`HTTP ${response.status}`);
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      if ([429, 500, 502, 503, 504].includes(response.status)) continue;
-      break;
+      const header = response.headers.get("retry-after");
+      const seconds = header === null ? NaN : /^\d+$/.test(header)
+        ? Number(header)
+        : Math.max(0, Math.ceil((Date.parse(header) - Date.now()) / 1000));
+      const data = await response.json().catch(() => null) as { error?: { status?: unknown } } | null;
+      const status = data?.error?.status;
+      httpError = {
+        code: response.status,
+        status: typeof status === "string" && /^(RESOURCE_EXHAUSTED|UNAVAILABLE|INTERNAL|PERMISSION_DENIED|UNAUTHENTICATED|INVALID_ARGUMENT|NOT_FOUND|DEADLINE_EXCEEDED)$/.test(status) ? status : null,
+        retryAfterSeconds: Number.isFinite(seconds) ? seconds : null,
+      };
+      if (![500, 502, 503, 504].includes(response.status) || seconds > 30) break;
+      retryDelayMs = Math.max(5000, (httpError.retryAfterSeconds ?? 0) * 1000);
+      continue;
     }
     try {
       const data = await response.json() as {
@@ -73,6 +86,7 @@ async function classify(goal: string, key: string) {
         throw new Error("invalid classification");
       }
       const version = typeof data.modelVersion === "string" ? data.modelVersion.replaceAll(key, "[REDACTED]") : null;
+      httpError = null;
       return result(output.kind, output.requires_approval, version);
     } catch {
       attempts[attempts.length - 1] += " invalid-or-incomplete-response";
@@ -83,8 +97,13 @@ async function classify(goal: string, key: string) {
 }
 
 const args = process.argv.slice(2);
-const rulesOnly = args.length === 1 && args[0] === "--rules-only";
-if (args.length && !rulesOnly) throw new Error("Usage: decision:gemini-shadow [--rules-only]");
+const rulesOnly = args.includes("--rules-only");
+const probe = args.includes("--probe");
+if (args.some(arg => arg !== "--rules-only" && arg !== "--probe")) {
+  throw new Error("Usage: decision:gemini-shadow [--rules-only] [--probe]");
+}
+const probeIds = ["G", "L", "I"];
+const selected = probe ? probeIds.map(id => cases.find(example => example[0] === id)!) : cases;
 const key = process.env.GEMINI_API_KEY?.trim();
 if (!rulesOnly && !key) throw new Error("GEMINI_API_KEY is required for live comparison.");
 
@@ -97,12 +116,18 @@ let approvalMisses = 0;
 let gains = 0;
 let regressions = 0;
 
-for (const [id, goal, kind, approval] of cases) {
+let attempted = 0;
+let stoppedOnHttp: number | null = null;
+
+for (const [id, goal, kind, approval] of selected) {
+  if (stoppedOnHttp !== null) break;
   const rules = classifyTaskV2({ goal });
   activeCorrect += Number(rules.v1 === kind);
   shadowCorrect += Number(rules.kind === kind);
   const gemini = rulesOnly ? null : await classify(goal, key!);
   if (gemini) {
+    attempted++;
+    if (gemini.httpError?.code === 429) stoppedOnHttp = 429;
     const passed = gemini.kind === kind && gemini.approval === approval;
     firstAttemptPass += Number(passed && gemini.attempts.length === 1);
     finalPass += Number(passed);
@@ -118,8 +143,8 @@ for (const [id, goal, kind, approval] of cases) {
   }));
 }
 console.log(JSON.stringify({
-  summary: { total: cases.length, activeCorrect, shadowCorrect, gemini: rulesOnly ? null : {
-    model, firstAttemptPass, finalPass, unavailable, approvalMisses, gains, regressions,
+  summary: { total: selected.length, evaluated: rulesOnly ? selected.length : attempted, activeCorrect, shadowCorrect, gemini: rulesOnly ? null : {
+    model, firstAttemptPass, finalPass, unavailable, skipped: selected.length - attempted, stoppedOnHttp, approvalMisses, gains, regressions,
   } },
 }));
-if (!rulesOnly && finalPass < cases.length) process.exitCode = 1;
+if (!rulesOnly && finalPass < selected.length) process.exitCode = 1;

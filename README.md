@@ -47,7 +47,9 @@ pnpm --filter @agent-plane/api decision:gemini-shadow --rules-only
 ```
 
 Set `GEMINI_API_KEY` in the process environment and omit `--rules-only`
-to add Gemini 3.6 Flash. The JSON lines show the expected label, both
+to add Gemini 3.6 Flash. Add `--probe` to run only G, L, and I. Live runs
+stop on HTTP 429 and report the status, Retry-After, and skipped cases.
+The JSON lines show the expected label, both
 rules labels, the shadow rules' high-stakes signal, and the model's
 label, approval prediction, attempts and latency. The final summary
 reports classification gains and regressions against the active rules,
