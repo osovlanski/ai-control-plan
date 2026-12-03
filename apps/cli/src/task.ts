@@ -100,6 +100,8 @@ Write:
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Each successful preview records one routing decision. No run starts.
+  stop <id>                    request task cancellation (POST /api/tasks/:id/cancel; commands.write).
+                               Use task show to check the resulting state.
   approve <id> --request <request-id>
   deny <id> --request <request-id>
                                submit a decision (POST /api/tasks/:id/input; commands.write).
@@ -140,6 +142,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
+  stop: ["POST /api/tasks/:id/cancel"],
   approve: ["POST /api/tasks/:id/input"],
   deny: ["POST /api/tasks/:id/input"],
   approvals: ["GET /api/tasks/:id", "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
@@ -486,7 +489,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -601,6 +604,25 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json({ progress, handoff }) : stripVTControlCharacters(
           `progress.md\n${progress.trimEnd()}\n\nhandoff.md\n${handoff?.trimEnd() ?? "No checkpoint yet."}`,
         ));
+        return 0;
+      }
+      case "stop": {
+        const client = deps.connect("commands.write", opts);
+        const inspect = "Check aos task show <task-id> for status.";
+        let receipt: { ok?: unknown } | null;
+        try {
+          receipt = await client.request("POST", `/api/tasks/${id}/cancel`, { redirect: "error" });
+        } catch (e) {
+          const status = e instanceof PlaneError ? e.status : undefined;
+          const detail = e instanceof Error ? e.message : String(e);
+          if (status === 409) throw new PlaneError(`${detail}. ${inspect}`, status);
+          if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) {
+            throw new PlaneError(`Stop outcome is ambiguous: ${detail}. ${inspect}`, status);
+          }
+          throw e;
+        }
+        if (receipt?.ok !== true) throw new PlaneError(`Stop outcome is ambiguous: the plane did not confirm it. ${inspect}`);
+        print(values.json ? json(receipt) : stripVTControlCharacters(`Stop request accepted for ${arg}. ${inspect}`));
         return 0;
       }
       case "approve":
