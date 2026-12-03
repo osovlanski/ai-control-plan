@@ -70,7 +70,7 @@ import { QuotaProjection } from "./modules/quota.js";
 import { configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
-import { createGeminiTaskShadow } from "./modules/gemini-task-shadow.js";
+import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
@@ -101,6 +101,8 @@ import { validateMemoryProposalPage } from "./memory-contract.js";
 import { parseFeedQuery, readAssetUsagePage, validateAssetUsagePage } from "./asset-usage-contract.js";
 
 export interface ServerDeps {
+  /** Provider lab only. The normal API entry point uses the pilot environment and default timeout. */
+  geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
   db: Db;
   /** Injectable for tests; defaults are built from config. */
@@ -227,17 +229,17 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const routerOptions = { maxParamLength: 2 * (MAX_ASSISTANT_ID_LENGTH + 1) };
   // pino's default `base` adds the machine's hostname to every line; the plane never logs hostnames.
   const app = Fastify({ routerOptions, logger: { base: { pid: process.pid }, stream: { write: (line) => process.stdout.write(redactSecrets(line)) }, serializers: { req: (r) => ({ method: r.method, url: String(r.url).split("?")[0] }), res: (r) => ({ statusCode: r.statusCode }) }, redact: ["req.headers.authorization", "req.headers.cookie", "res.headers[\"set-cookie\"]"] } });
-  if (process.env.AOS_GEMINI_TASK_SHADOW === "1") {
-    let key: string | undefined;
+  if (deps.geminiShadowLab || process.env.AOS_GEMINI_TASK_SHADOW === "1") {
+    let key = deps.geminiShadowLab?.key;
     const keyFile = process.env.AOS_GEMINI_TASK_SHADOW_KEY_FILE;
     try {
-      if (keyFile) key = readFileSync(keyFile, "utf8").trim();
+      if (!deps.geminiShadowLab && keyFile) key = readFileSync(keyFile, "utf8").trim();
     } catch {
       // Leave the pilot inactive when its credential is unavailable.
     }
     if (key) {
       registerSecret(key);
-      const shadow = createGeminiTaskShadow(key, app.log);
+      const shadow = createGeminiTaskShadow(key, app.log, deps.geminiShadowLab);
       const observe = (taskId: string) => {
         // Read the row after the synchronous creation transaction settles.
         setImmediate(() => {

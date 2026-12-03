@@ -1,28 +1,44 @@
-import { TASK_KINDS } from "@agent-plane/core";
+import { TASK_KINDS, type TaskKind } from "@agent-plane/core";
 import type { FastifyBaseLogger } from "fastify";
 
-const model = "gemini-3.5-flash-lite";
+export const GEMINI_TASK_SHADOW_MODEL = "gemini-3.5-flash-lite";
+const model = GEMINI_TASK_SHADOW_MODEL;
 const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-export function createGeminiTaskShadow(key: string, log: FastifyBaseLogger) {
+type ShadowResult =
+  | { outcome: "suggestion"; kind: TaskKind; approvalSuggested: boolean; status: number; elapsedMs: number }
+  | { outcome: "skipped"; reason: "goal_too_long" | "busy" }
+  | { outcome: "http_error" | "invalid_response" | "shutdown" | "timeout" | "connection_error"; status?: number; elapsedMs: number };
+
+export type GeminiShadowObservation = ShadowResult & { taskId: string };
+
+export interface GeminiShadowOptions {
+  timeoutMs: 3000 | 6000;
+  fetch?: typeof fetch;
+  onObservation?: (observation: GeminiShadowObservation) => void;
+}
+
+export function createGeminiTaskShadow(key: string, log: FastifyBaseLogger, options?: GeminiShadowOptions) {
   const shutdown = new AbortController();
   let busy = false;
   return {
     async observe(taskId: string, goal: string, kind: string | null) {
       if (shutdown.signal.aborted || kind !== "general" || !/\p{Script=Hebrew}/u.test(goal)) return;
-      const report = (fields: Record<string, unknown>) =>
+      const report = (fields: ShadowResult) => {
         log.info({ event: "gemini_task_shadow", taskId, model, ...fields });
+        options?.onObservation?.({ taskId, ...fields });
+      };
       if (goal.length > 2000 || busy) {
         report({ outcome: "skipped", reason: goal.length > 2000 ? "goal_too_long" : "busy" });
         return;
       }
       busy = true;
       const started = performance.now();
-      const timeout = AbortSignal.timeout(3000);
+      const timeout = AbortSignal.timeout(options?.timeoutMs ?? 3000);
       const elapsed = () => Math.round(performance.now() - started);
       let status: number | undefined;
       try {
-        const response = await fetch(endpoint, {
+        const response = await (options?.fetch ?? fetch)(endpoint, {
           method: "POST",
           redirect: "error",
           signal: AbortSignal.any([shutdown.signal, timeout]),

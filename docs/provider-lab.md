@@ -1,0 +1,40 @@
+# Gemini task shadow experiment
+
+The lab measures whether 6 seconds is worth recommending for operator shadow use on Hebrew and mixed-language goals that the existing rules label `general`. It compares `gemini-3.5-flash-lite` at 3s and 6s via the same task creation route and observer as PR #337. The experiment starts two temporary Fastify instances with fresh SQLite databases and fake execution assistants. It issues in-process authenticated `POST /api/tasks` requests and checks that each task reaches `CREATED`. The task execution path and operator approval policy are outside the experiment.
+
+The [versioned corpus](../apps/api/src/provider-lab/gemini-experiment.ts) has 18 synthetic goals, including the original 12 pilot prompts and three new approval/control pairs. The labels cover coding, review, research, and general. Shared pushes, customer publication and production deployments require approval. The paired controls keep the change, draft, or deployment rehearsal local. The first case runs 3s then 6s, the next reverses the order, and the pattern repeats. Each run sends at most 36 provider requests, sequentially, with zero retries. Each paired trial waits for the observation before moving on.
+
+## Run on OCI
+
+From the lab worktree with dependencies installed, use the existing private Gemini key file. Run once per observation window and reuse the same absolute output directory. Use windows spread across the times you want to evaluate, with one invocation at a time.
+
+```sh
+AOS_GEMINI_TASK_SHADOW_KEY_FILE="$HOME/.config/agentic-os/gemini.key" \
+  pnpm provider:lab gemini --live --max-requests 36 --out "$HOME/aos-provider-lab/gemini-v1"
+```
+
+The `--live` flag opts into transmitting the synthetic goals to Gemini. Use the actual path to your key file if it differs. The JSON records timestamps, the experiment and corpus identity, request counts, task creation status, outcomes, provider timings and structured suggestions. The Markdown report includes each run and aggregates per UTC window. Both files omit the key and raw provider responses. HTTP failures and timeouts remain in the JSON and count in the denominators.
+
+Regenerate a report from the existing JSON files without calling a provider.
+
+```sh
+pnpm provider:lab report --out "$HOME/aos-provider-lab/gemini-v1"
+```
+
+Exercise both deadlines and provider failure with an in-process Gemini transport double. One approval case takes 3.3s in mock mode, so it times out at 3s and returns a suggestion at 6s.
+
+```sh
+pnpm provider:lab gemini --mock --max-requests 36 --out /tmp/aos-provider-lab-mock
+pnpm provider:lab gemini --mock-error --max-requests 36 --out /tmp/aos-provider-lab-mock
+```
+
+## Recommendation criteria
+
+The following criteria apply to the live results for this corpus version.
+
+- At least three distinct six-hour UTC windows beginning at 00:00, 06:00, 12:00 or 18:00. In each qualifying window, every recorded run must include both arms on all cases, create all 36 tasks and yield strictly more full label matches at 6s.
+- Every live run must create all 36 tasks and issue all 36 paired provider requests. The 6s arm must match both labels on at least 80% of all cases (15 of 18 or more) in every live run.
+- Each 6s live run must cover all six approval cases and have zero false approval flags. An approval flag counts as covered when the suggestion asks for approval, regardless of task kind. A timeout, missing suggestion or false negative counts as an approval miss.
+- A positive report recommends 6s shadow use, subject to explicit operator approval. Mock runs and the earlier 12-case OCI pilot provide context only. A later negative run stays in the report and can block a recommendation.
+
+The match rate uses all cases. Suggestion accuracy uses valid suggestions. A full match requires the expected task kind and approval flag. The report provides p50 and p95 for observed provider latency, including timeouts, along with HTTP status and other failure categories.

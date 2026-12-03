@@ -1,0 +1,63 @@
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { experiment, maxRequests } from "../provider-lab/gemini-experiment.js";
+import { renderReport, type LabRun } from "../provider-lab/report.js";
+import { runGemini } from "../provider-lab/run-gemini.js";
+
+const usage = `Usage:
+  pnpm provider:lab gemini (--live | --mock | --mock-error) --max-requests ${maxRequests} --out DIR
+  pnpm provider:lab report --out DIR`;
+const runName = /^run-[0-9a-f-]{36}\.json$/;
+
+async function main() {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      live: { type: "boolean" }, mock: { type: "boolean" }, "mock-error": { type: "boolean" },
+      out: { type: "string" }, "max-requests": { type: "string" }, help: { type: "boolean" },
+    },
+  });
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
+  const [command] = positionals;
+  const modes = (["live", "mock", "mock-error"] as const).filter(mode => values[mode]);
+  if (positionals.length !== 1 || !values.out
+    || (command === "gemini" ? modes.length !== 1 || values["max-requests"] !== String(maxRequests)
+      : command !== "report" || modes.length !== 0 || values["max-requests"] !== undefined)) {
+    throw new Error(usage);
+  }
+  const out = resolve(values.out);
+  mkdirSync(out, { recursive: true, mode: 0o700 });
+  if (command === "gemini") {
+    const run = await runGemini(modes[0]!, maxRequests);
+    const file = join(out, `run-${run.id}.json`);
+    writeFileSync(file, JSON.stringify(run, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    console.log(`Saved ${file} (${run.requests}/${run.requestCap} provider requests).`);
+  }
+  const runs: LabRun[] = [];
+  for (const name of readdirSync(out).filter(name => runName.test(name))) {
+    const run = JSON.parse(readFileSync(join(out, name), "utf8")) as LabRun;
+    if (run.schemaVersion !== 1 || run.experiment?.id !== experiment.id
+      || run.experiment.casesDigest !== experiment.casesDigest || run.experiment.model !== experiment.model
+      || run.experiment.provider !== experiment.provider) {
+      throw new Error(`Incompatible experiment result in ${name}. Use an output directory for one experiment version.`);
+    }
+    runs.push(run);
+  }
+  runs.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const report = join(out, "report.md");
+  const pending = join(out, `.report-${process.pid}.tmp`);
+  writeFileSync(pending, renderReport(runs), { flag: "wx", mode: 0o600 });
+  renameSync(pending, report);
+  console.log(`Saved ${report}.`);
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : "Provider lab failed.");
+  process.exitCode = 1;
+}
