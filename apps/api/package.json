@@ -12,6 +12,7 @@
     "model:shadow-report": "tsx src/bin/model-shadow-report.ts",
     "asset:shadow-report": "tsx src/bin/asset-shadow-report.ts",
     "decision:injection-frequency": "tsx src/bin/decision-injection-frequency.ts",
+    "decision:gemini-shadow": "node --import tsx src/bin/gemini-shadow.ts",
     "decision:floor-discovery": "tsx src/bin/decision-floor-discovery.ts",
     "soak:check": "tsx src/bin/tool-gate-soak-check.ts",
     "backup": "tsx src/bin/autopilot-backup.ts",

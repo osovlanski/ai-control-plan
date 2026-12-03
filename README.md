@@ -37,6 +37,23 @@ routing. Ox Alpha is an anonymous preview model and its provider retains prompts
 and completions, so do not send sensitive or proprietary repositories unless
 that data policy is acceptable. It is deliberately not enabled by default.
 
+## Gemini task-classifier evaluation
+
+From the repository root, compare the two rule-based classifiers on 21
+synthetic tasks:
+
+```bash
+pnpm --filter @agent-plane/api decision:gemini-shadow --rules-only
+```
+
+Set `GEMINI_API_KEY` in the process environment and omit `--rules-only`
+to add Gemini 3.6 Flash. The JSON lines show the expected label, both
+rules labels, the shadow rules' high-stakes signal, and the model's
+label, approval prediction, attempts and latency. The final summary
+reports classification gains and regressions against the active rules,
+as well as missed approvals and unavailable responses. The command
+uses only synthetic tasks and runs independently of the plane.
+
 ## Status
 
 Implemented local-first prototype through Phases 0–5. The core loop, portable
