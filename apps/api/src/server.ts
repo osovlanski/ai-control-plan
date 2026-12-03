@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +13,7 @@ import {
   NORMALIZED_EVENT_VERSION,
   OBSERVABILITY_CAPABILITIES,
   redactSecrets,
+  registerSecret,
   redactValue,
   type AssistantId,
   type DecisionProvider,
@@ -69,6 +70,7 @@ import { QuotaProjection } from "./modules/quota.js";
 import { configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
+import { createGeminiTaskShadow } from "./modules/gemini-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
@@ -225,6 +227,35 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const routerOptions = { maxParamLength: 2 * (MAX_ASSISTANT_ID_LENGTH + 1) };
   // pino's default `base` adds the machine's hostname to every line; the plane never logs hostnames.
   const app = Fastify({ routerOptions, logger: { base: { pid: process.pid }, stream: { write: (line) => process.stdout.write(redactSecrets(line)) }, serializers: { req: (r) => ({ method: r.method, url: String(r.url).split("?")[0] }), res: (r) => ({ statusCode: r.statusCode }) }, redact: ["req.headers.authorization", "req.headers.cookie", "res.headers[\"set-cookie\"]"] } });
+  if (process.env.AOS_GEMINI_TASK_SHADOW === "1") {
+    let key: string | undefined;
+    const keyFile = process.env.AOS_GEMINI_TASK_SHADOW_KEY_FILE;
+    try {
+      if (keyFile) key = readFileSync(keyFile, "utf8").trim();
+    } catch {
+      // Leave the pilot inactive when its credential is unavailable.
+    }
+    if (key) {
+      registerSecret(key);
+      const shadow = createGeminiTaskShadow(key, app.log);
+      const observe = (taskId: string) => {
+        // Read the row after the synchronous creation transaction settles.
+        setImmediate(() => {
+          if (tasks.onCreated !== observe) return;
+          const task = tasks.get(taskId);
+          if (task) void shadow.observe(taskId, task.goal, task.task_kind);
+        });
+      };
+      tasks.onCreated = observe;
+      app.addHook("onClose", () => {
+        if (tasks.onCreated === observe) tasks.onCreated = undefined;
+        shadow.close();
+      });
+    } else {
+      app.log.warn({ event: "gemini_task_shadow", outcome: "disabled", reason: "missing_key" });
+    }
+  }
+
   const credentials = new CredentialStore(credentialPath(config.dir), now, config.dir);
   const authSessions: SessionMap = new Map();
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
