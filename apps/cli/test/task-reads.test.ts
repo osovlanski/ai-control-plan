@@ -103,6 +103,61 @@ it("reports a lost approval response without submitting the decision again", asy
   expect(await plane.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
 });
 
+it("wakes a waiting task through the real aos binary and reports the observed dispatch", async () => {
+  const running = plane = await bootPlane();
+  const { taskId } = running.built.tasks.create({ goal: "Run a waiting fake task" });
+  const notBefore = new Date(Date.now() + 3_600_000).toISOString();
+  const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
+  const run = promisify(execFile);
+  const cli = (...args: string[]) => run(process.execPath, [bin, "task", ...args], {
+    env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
+  });
+  await expect(cli("run-now", taskId)).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining("did not report a wait generation"),
+  });
+  const wait = running.built.scheduler.attach(taskId, { kind: "time", notBefore });
+  const result = JSON.parse((await cli("run-now", taskId, "--json")).stdout);
+  expect(result).toMatchObject({
+    outcome: "dispatched", dispatch: { origin: "run-now", phase: "started", condition_generation: wait.generation },
+  });
+  expect(result.dispatch.dispatch_id).toBe(result.dispatchId);
+  expect(await running.built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+
+  for (const assistant of ["fake-a", "fake-b"]) expect((await aos(running, ["disable", assistant])).code).toBe(0);
+  const blockedId = running.built.tasks.create({ goal: "Wait when no assistant is eligible" }).taskId;
+  running.built.scheduler.attach(blockedId, { kind: "time", notBefore });
+  const blocked = (await cli("run-now", blockedId)).stdout;
+  expect(blocked).toContain("reparked");
+  expect(blocked).toContain("Reason: no_candidate");
+  expect(blocked).toContain("Task state: WAITING_");
+  expect(running.db.prepare("SELECT COUNT(*) AS count FROM runs WHERE task_id = ?").get(blockedId)).toEqual({ count: 0 });
+}, 30_000);
+
+it("sends the observed generation once and reports a conflict when it changed", async () => {
+  const running = plane = await bootPlane();
+  const { taskId } = running.built.tasks.create({ goal: "Do not wake a replaced wait" });
+  const notBefore = new Date(Date.now() + 3_600_000).toISOString();
+  const first = running.built.scheduler.attach(taskId, { kind: "time", notBefore });
+  const calls: string[] = [];
+  const result = await task(["run-now", taskId, "--json"], {
+    async fetchImpl(input, init) {
+      calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+      if (init?.method === "POST") {
+        expect(JSON.parse(init.body as string)).toEqual({ generation: first.generation });
+        expect(init.redirect).toBe("error");
+        running.built.scheduler.attach(taskId, { kind: "time", notBefore, reason: "Replaced concurrently" });
+      }
+      return fetch(input, init);
+    },
+  });
+  expect(result).toMatchObject({
+    code: 1, out: "", err: expect.stringMatching(/HTTP 409.*Condition generation or task ownership changed.*task wait/),
+  });
+  expect(calls).toEqual([`GET /api/tasks/${taskId}/wait`, `POST /api/tasks/${taskId}/run-now`]);
+  expect(running.built.scheduler.dispatches(taskId)).toEqual([]);
+  expect(running.built.scheduler.condition(taskId)).toMatchObject({ generation: first.generation + 1, state: "active" });
+});
+
 it("stops a running task through the real aos binary and checks its task state separately", async () => {
   const running = plane = await bootPlane(`${TWO_FAKES}execution:\n  harnessModes:\n    single: true\npolicy:\n  approvalMode: prompt-on-escalation\n`);
   const { taskId } = running.built.tasks.create({ goal: "Review a change [FAKE:APPROVAL]" });
