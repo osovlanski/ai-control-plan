@@ -20,6 +20,7 @@
     "demo:a5": "pnpm --filter @agent-plane/web demo:a5",
     "demo:b": "pnpm --filter @agent-plane/web demo:b",
     "demo:journey": "pnpm --filter @agent-plane/web demo:journey",
+    "provider:lab:evidence": "pnpm --silent --filter @agent-plane/api provider:lab:evidence",
     "provider:lab": "pnpm --filter @agent-plane/api provider:lab",
     "model:shadow-report": "pnpm --filter @agent-plane/api model:shadow-report",
     "asset:shadow-report": "pnpm --filter @agent-plane/api asset:shadow-report",

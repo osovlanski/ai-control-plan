@@ -9,6 +9,7 @@
     "open": "tsx src/bin/open-web.ts",
     "rotate": "tsx src/bin/rotate-credential.ts",
     "rotate-operate": "tsx src/bin/rotate-operate-secret.ts",
+    "provider:lab:evidence": "node --import tsx src/bin/provider-lab-evidence.ts",
     "provider:lab": "node --import tsx src/bin/provider-lab.ts",
     "model:shadow-report": "tsx src/bin/model-shadow-report.ts",
     "asset:shadow-report": "tsx src/bin/asset-shadow-report.ts",
