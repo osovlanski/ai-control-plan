@@ -11,7 +11,7 @@ import { buildServer } from "../server.js";
 import { cases, experiment, maxRequests, timeouts, type Experiment, type Timeout } from "./gemini-experiment.js";
 import type { LabRun, Trial } from "./report.js";
 
-function readLiveKey() {
+export function readLiveKey() {
   const path = process.env.AOS_GEMINI_TASK_SHADOW_KEY_FILE;
   let key: string | undefined;
   try {
@@ -23,7 +23,7 @@ function readLiveKey() {
   return key;
 }
 
-export async function runGemini(mode: LabRun["mode"], requestCap: number, protocol: Experiment = experiment): Promise<LabRun> {
+export async function runGemini(mode: LabRun["mode"], requestCap: number, protocol: Experiment = experiment, stopAfter?: (trial: Trial) => boolean): Promise<LabRun> {
   if (requestCap !== maxRequests) throw new Error(`Use --max-requests ${maxRequests} for one complete paired run.`);
   const key = mode === "live" ? readLiveKey() : "FAKE-gemini-not-real";
   const root = mkdtempSync(join(tmpdir(), "aos-provider-lab-"));
@@ -70,7 +70,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
     });
     const observationByTask = new Map<string, GeminiShadowObservation>();
     const built = buildServer({ config, db, geminiShadowLab: {
-      key, timeoutMs, fetch: transport,
+      key, timeoutMs, fetch: transport, model: protocol.model,
       onObservation: observation => observationByTask.set(observation.taskId, observation),
     } });
     resources.closeApp = () => built.app.close();
@@ -98,13 +98,15 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
 
   try {
     const [short, long] = [await boot(timeouts[0]), await boot(timeouts[1])];
-    for (const [index, item] of cases.entries()) {
+    pairedTrials: for (const [index, item] of cases.entries()) {
       for (const submit of (index % 2 === 0 ? [short, long] : [long, short])) {
         // Wait before creating the task so the observer's timeout measures only the provider call.
         while (performance.now() < nextRequestAt) {
           await pause(Math.ceil(nextRequestAt - performance.now()));
         }
-        trials.push(await submit(item));
+        const trial = await submit(item);
+        trials.push(trial);
+        if (stopAfter?.(trial)) break pairedTrials;
       }
     }
   } finally {

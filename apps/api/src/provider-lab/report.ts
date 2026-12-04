@@ -71,8 +71,8 @@ const windowMs = 6 * 60 * 60 * 1000;
 const windowOf = (run: LabRun) => Math.floor(Date.parse(run.startedAt) / windowMs);
 const arm = (run: LabRun, timeout: Timeout) => run.trials.filter(trial => trial.timeoutMs === timeout);
 
-export function recommendation(runs: LabRun[], protocol: Experiment = experiment) {
-  const live = runs.filter(run => run.mode === "live" && run.experiment.id === protocol.id);
+export function assessRecommendation(runs: LabRun[], protocol: Experiment = experiment) {
+  const live = runs.filter(run => run.mode === "live" && run.experiment.id === protocol.id && run.experiment.model === protocol.model);
   const windows = new Map<number, boolean>();
   const blockers: string[] = [];
   for (const run of live) {
@@ -96,21 +96,24 @@ export function recommendation(runs: LabRun[], protocol: Experiment = experiment
     if (candidate.correct / cases.length < 0.8) blockers.push(`${run.id}: 6s matched fewer than 80% of all cases.`);
   }
   const improvedWindows = [...windows.values()].filter(Boolean).length;
-  if (improvedWindows < 3) blockers.unshift(
-    `Need 3 distinct UTC six-hour windows with complete live runs and strictly more correct suggestions at 6s in every run in those windows. Have ${improvedWindows} of 3.`,
-  );
-  return blockers;
+  const windowBlocker = improvedWindows < 3
+    ? [`Need 3 distinct UTC six-hour windows with complete live runs and strictly more correct suggestions at 6s in every run in those windows. Have ${improvedWindows} of 3.`]
+    : [];
+  return { blockers: [...windowBlocker, ...blockers], runBlocked: blockers.length > 0 };
 }
 
-export function renderReport(runs: LabRun[], protocol: Experiment = experiment): string {
-  const blockers = recommendation(runs, protocol);
+export function recommendation(runs: LabRun[], protocol: Experiment = experiment) {
+  return assessRecommendation(runs, protocol).blockers;
+}
+
+export function renderReport(runs: LabRun[], protocol: Experiment = experiment, blockers = recommendation(runs, protocol)): string {
   const lines = [
     blockers.length ? "# Insufficient evidence to recommend enabling Gemini shadow"
       : "# Recommend enabling Gemini shadow at 6s, pending explicit operator approval",
     "", `Experiment ${protocol.id} · ${protocol.model}`, "",
     ...blockers.map(reason => `- ${reason}`), "",
     "Approval coverage counts valid suggestions that correctly flag required approval, even if the kind is wrong. Approval misses include timeouts, other missing suggestions and incorrect negative flags. Timing percentiles include provider failures with recorded elapsed time.", "",
-    "## Prior OCI pilot",
+    "## Prior OCI pilot (Gemini 3.5 Flash Lite)",
     "",
     "One pass per arm on 12 cases. At 3s, 7/12 matched and five timed out, including all three approval cases. At 6s, 9/12 matched and two timed out. All three approval flags were correct, with one incorrect kind among them. All tasks were created. The pilot is historical context for the expanded experiment.", "",
   ];

@@ -48,3 +48,7 @@ export const pacedExperiment = {
 };
 
 export type Experiment = typeof experiment | typeof pacedExperiment;
+
+export function scheduledExperiment(model: string) {
+  return { ...pacedExperiment, id: "gemini-task-shadow-autopilot-v1", model };
+}

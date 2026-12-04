@@ -62,3 +62,65 @@ pnpm provider:lab report --version v2 --out "$HOME/aos-provider-lab/gemini-v2"
 The existing v1 command and reports remain available with `--version v1`
 or by omitting the version. Keep the output directories distinct. The v1
 window remains historical evidence and v2 must qualify using its own live runs.
+
+## Daily provider lab on OCI
+
+The provider lab autopilot runs as a user systemd timer on the OCI checkout. It
+reserves at most one batch of 36 requests per UTC day in its persistent state
+directory. Keep one timer and one state directory for the project. After a
+crash, the reservation still counts and the next UTC day can run normally.
+
+Use a dedicated Gemini API key from a Google Cloud project with billing
+disabled. The JSON setting below records your verification of that billing
+status. The runner cannot query project billing with this API key. Leave the
+timer disabled if you cannot establish that the project is free-only. Keep
+at least 36 requests of daily project capacity for the lab and avoid other
+traffic in that project's experiment window. A budget below 36 pauses launches.
+Set the approved list to the exact Gemini model IDs you want to evaluate. The
+example selects a new candidate after the closed 3.5 Flash Lite experiment.
+
+Save this as `~/.config/aos/provider-lab.json`:
+
+```json
+{
+  "enabled": true,
+  "freeTierProjectWithoutBilling": true,
+  "dailyRequestBudget": 36,
+  "approvedModels": ["gemini-3.6-flash"]
+}
+```
+
+The service defaults to the checkout at `~/workspace/personal/ai-control-plan`
+and the existing key file at `~/.config/agentic-os/gemini.key`. If needed, use a
+user systemd drop-in to set the checkout path, key file path and a PATH that
+contains your Node and Corepack binaries. From the checkout with dependencies
+installed, preview and then install the timer:
+
+```sh
+corepack pnpm provider:lab autopilot --preview --config "$HOME/.config/aos/provider-lab.json" \
+  --out "$HOME/.local/state/aos/provider-lab"
+install -Dm644 setup/aos-provider-lab.service "$HOME/.config/systemd/user/aos-provider-lab.service"
+install -Dm644 setup/aos-provider-lab.timer "$HOME/.config/systemd/user/aos-provider-lab.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now aos-provider-lab.timer
+systemctl --user list-timers aos-provider-lab.timer
+```
+
+The timer is due at 02:00 UTC daily, with catch-up after downtime. The user
+systemd manager must stay active for unattended runs. Check
+`loginctl show-user "$USER" -p Linger` on OCI.
+
+The runner chooses the eligible approved model with the fewest attempts.
+A connection failure, HTTP 429 or HTTP 5xx ends the current batch early,
+preserves partial evidence and defers evaluation until a future daily slot.
+Timeouts still count against the measured model. A model leaves the queue when
+it qualifies, fails a per-run acceptance threshold, or reaches six saved
+attempts without qualifying. Each model needs three qualifying windows under
+the existing paired 3s/6s criteria. The scheduled evidence is separate from
+manual v1 and v2. Each start keeps the six-second spacing.
+
+Read the persistent `autopilot.json` for recommendations and links to
+each model's Markdown report. Run decisions and evidence remain on OCI.
+A recommendation is marked as requiring operator approval. Applying it is a
+separate explicit operator action. Pause the schedule with
+`systemctl --user disable --now aos-provider-lab.timer`.

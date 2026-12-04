@@ -1,0 +1,11 @@
+[Unit]
+Description=Agentic OS provider lab daily experiment
+ConditionPathExists=%h/.config/aos/provider-lab.json
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/personal/ai-control-plan
+Environment=AOS_GEMINI_TASK_SHADOW_KEY_FILE=%h/.config/agentic-os/gemini.key
+ExecStart=/usr/bin/env corepack pnpm provider:lab autopilot --config %h/.config/aos/provider-lab.json --out %h/.local/state/aos/provider-lab
+UMask=0077
+TimeoutStartSec=10min
