@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { ensureCredential } from "./auth/credential-file.js";
+import { accountCatalogProblems, type AccountCatalog } from "./modules/account-catalog.js";
 import { resolveAccounts, type ResolvedAccountsConfig } from "./modules/accounts.js";
 import { DEFAULT_MAX_SUBTASKS } from "./modules/subtasks.js";
 import { resolveRemoteAuth, type RemoteAuthConfig } from "./auth/remote/config.js";
@@ -26,6 +27,7 @@ export interface AssistantConfig {
    * dimension has no evidence rather than a guessed one (§4.4.5).
    */
   accountKind?: string;
+  accountCatalog?: AccountCatalog;
   /**
    * Provider-specific settings. Bedrock needs the deployed AgentCore agent to
    * invoke (it is a hosting platform, not a discoverable assistant), so that
@@ -1370,7 +1372,7 @@ function validate(config: WorkspaceConfig, path: string): void {
   // Provider and known option types come from core `RUNTIME_KINDS`, so a bad provider fails here
   // with its config path instead of later at `Registry.init` (runtime registry design, PR 2).
   for (const [id, assistant] of Object.entries(config.assistants)) {
-    problems.push(...runtimeConfigProblems(id, assistant?.provider, assistant?.options));
+    problems.push(...runtimeConfigProblems(id, assistant?.provider, assistant?.options), ...accountCatalogProblems(id, assistant));
   }
   if (typeof config.execution?.harnessModes?.single !== "boolean") {
     problems.push(

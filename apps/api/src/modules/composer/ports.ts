@@ -123,14 +123,14 @@ export class RouteHarnessModelPort implements HarnessModelPort {
     if (taskId !== this.taskId) throw new Error(`harness-model port for ${this.taskId} asked about ${taskId}`);
   }
 
-  private routeFor(assistantId: string | undefined): Routed {
-    const key = assistantId ?? "";
+  private routeFor(assistantId: string | undefined, model: string | undefined): Routed {
+    const key = JSON.stringify([assistantId, model]);
     const cached = this.routed.get(key);
     if (cached) return cached;
-    const options: RouteOptions = { ...this.options, ...(assistantId !== undefined ? { override: assistantId as AssistantId } : {}) };
+    const options: RouteOptions = { ...this.options, ...(model !== undefined ? { modelOverride: model } : {}), ...(assistantId !== undefined ? { override: assistantId as AssistantId } : {}) };
     const inputs = routeInputs(this.deps, this.taskId, this.origin, options);
     // Without an override, a pinned route is the answer; its inputs are re-read only to project it.
-    const explanation = this.pinned && assistantId === undefined
+    const explanation = this.pinned && assistantId === undefined && model === undefined
       ? this.pinned.explanation
       : explainRoute(this.deps, inputs, route(inputs.request, inputs.candidates), this.origin, options);
     const routed = { inputs, explanation };
@@ -141,12 +141,12 @@ export class RouteHarnessModelPort implements HarnessModelPort {
   /** The projection for a request, without marking it as the outcome used. */
   peek(request: Pick<HarnessModelRequest, "taskId" | "override">): HarnessModelProjection {
     this.checkTask(request.taskId);
-    return this.project(this.routeFor(request.override?.assistantId), request.override);
+    return this.project(this.routeFor(request.override?.assistantId, request.override?.model), request.override);
   }
 
   async select(request: HarnessModelRequest): Promise<HarnessModelProjection> {
     this.checkTask(request.taskId);
-    const routed = this.routeFor(request.override?.assistantId);
+    const routed = this.routeFor(request.override?.assistantId, request.override?.model);
     // The pipeline calls without the override first and with it last: the last call is the one used.
     this.used = routed;
     return this.project(routed, request.override);
@@ -199,7 +199,7 @@ export class RouteHarnessModelPort implements HarnessModelPort {
       "task-override": inputs.intent.overrides?.model,
       "stage-override": override?.model,
       "k13-applied": applied,
-      default: manifest.core.models[0]?.id,
+      default: explanation.accountModel ?? manifest.core.models[0]?.id,
     });
     const pick = picked
       ? {

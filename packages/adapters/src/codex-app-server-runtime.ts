@@ -1,3 +1,4 @@
+import { codexTerminalError } from "./codex-terminal-error.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { newRunId, NotSupportedError, type AssistantId, type NormalizedEvent, type ProviderSessionRef, type RunHandle, type RunSpec } from "@agent-plane/core";
 import { CodexAppServerProtocol, type RpcFrame } from "./codex-app-server-protocol.js";
@@ -63,13 +64,15 @@ export class CodexAppServerRuntime {
       ...appServerPermissions(run),
     });
     const thread = object(response.result?.thread);
-    if (response.error || typeof thread.id !== "string" || (ref && thread.id !== ref)) throw new Error("thread identity unavailable");
+    if (response.error) return this.finish(state, false, "Codex thread start failed", JSON.stringify(response.error));
+    if (typeof thread.id !== "string" || (ref && thread.id !== ref)) throw new Error("thread identity unavailable");
     if (state.ended) return;
     state.handle.providerSessionRef = thread.id as ProviderSessionRef;
     this.emit(state, { type: "run.started", summary: "Codex app-server thread started", payload: { providerSessionRef: thread.id } });
     const turnResponse = await rpc.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: run.prompt }] });
     const turn = object(turnResponse.result?.turn);
-    if (turnResponse.error || typeof turn.id !== "string") throw new Error("turn identity unavailable");
+    if (turnResponse.error) return this.finish(state, false, "Codex turn start failed", JSON.stringify(turnResponse.error));
+    if (typeof turn.id !== "string") throw new Error("turn identity unavailable");
     if (!state.ended && !state.cancelling) state.input = { threadId: thread.id, turnId: turn.id, rpc };
   }
 
@@ -104,7 +107,7 @@ export class CodexAppServerRuntime {
         if (/rate.?limit|usage limit|quota|429/i.test(String(object(turn.error).message ?? ""))) {
           this.emit(state, { type: "limit.hit", summary: "Codex provider limit" });
         }
-        this.finish(state, turn.status === "completed", turn.status === "completed" ? "Run completed" : "Codex turn failed or interrupted");
+        this.finish(state, turn.status === "completed", turn.status === "completed" ? "Run completed" : "Codex turn failed or interrupted", JSON.stringify(turn.error));
         break;
       // User input items and model output NEVER produce session-input receipts.
     }
@@ -141,14 +144,17 @@ export class CodexAppServerRuntime {
     state.queue.push({ runId: state.handle.runId as NormalizedEvent["runId"], ts: new Date().toISOString(), ...event });
   }
 
-  private finish(state: State, ok: boolean, summary: string): void {
+  private finish(state: State, ok: boolean, summary: string, terminalError?: string): void {
     if (state.ended) return;
     state.ended = true;
     state.input = undefined;
     clearTimeout(state.timer);
     // Like SDK turn.completed: publish the final provider usage snapshot once.
     if (state.usage) this.emit(state, { type: "usage.updated", summary: "Codex turn token usage", payload: state.usage });
-    if (!ok) this.emit(state, { type: "error", summary });
+    if (!ok) {
+      const error = terminalError ? codexTerminalError(terminalError) : undefined;
+      this.emit(state, error?.payload ? { ...error, summary: "Codex account rejected the requested model" } : { type: "error", summary });
+    }
     this.emit(state, { type: "run.ended", summary, payload: { ok } });
     state.queue.end();
     state.rpc?.disconnect();

@@ -69,14 +69,14 @@ describe("Claude adapter usage", () => {
 });
 
 /** A stand-in `codex` binary that prints one turn's JSONL, the usage being the thread total. */
-function fakeCodex(threadId: string, total: { input_tokens: number; cached_input_tokens: number; output_tokens: number; reasoning_output_tokens: number; cache_write_input_tokens?: number }): string {
+function fakeCodex(threadId: string, total: { input_tokens: number; cached_input_tokens: number; output_tokens: number; reasoning_output_tokens: number; cache_write_input_tokens?: number }, terminal?: { type: "turn.failed"; error: { message: string } }): string {
   const dir = mkdtempSync(join(tmpdir(), "codex-usage-"));
   const bin = join(dir, "codex");
   writeFileSync(bin, `#!/usr/bin/env node
 process.stdin.resume();
 process.stdin.on("end", () => {
   for (const e of [{ type: "thread.started", thread_id: ${JSON.stringify(threadId)} }, { type: "turn.started" },
-    { type: "turn.completed", usage: ${JSON.stringify(total)} }])
+    ${JSON.stringify(terminal ?? { type: "turn.completed", usage: total })}])
     process.stdout.write(JSON.stringify(e) + "\\n");
 });
 `);
@@ -93,6 +93,19 @@ async function drain(adapter: CodexAdapter, start: () => ReturnType<CodexAdapter
 
 describe("Codex adapter usage", () => {
   const THREAD = "FAKE-codex-thread-not-real-0001";
+
+  it.each([
+    ['HTTP 400: {"code":"model_not_found","subreason":"model_not_in_accessible_catalog"}', { kind: "model_unsuitable", code: "model_not_in_accessible_catalog" }],
+    ['HTTP 400: {"code":"invalid_request"}', undefined],
+  ])("normalizes a terminal SDK error: %s", async (message, payload) => {
+    const bin = fakeCodex(THREAD, {
+      input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0,
+    }, { type: "turn.failed", error: { message } });
+    const adapter = new CodexAdapter("codex" as AssistantId, { codex: { codexPathOverride: bin } });
+    const events = await drain(adapter, () => adapter.start(SPEC));
+    expect(events.find(event => event.type === "error")?.payload).toEqual(payload);
+    expect(events.at(-1)?.payload).toEqual({ ok: false });
+  });
 
   it("the SDK path declares cumulative; the app-server transport, whose figure is the last request's, stays none", async () => {
     expect((await new CodexAdapter("codex" as AssistantId).describe()).harness?.usageAccounting).toBe("cumulative");

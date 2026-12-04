@@ -111,7 +111,7 @@ export function recommendModel(
   const catalog = deps.catalog.list();
   const cohorts = modelCohorts(deps.db, { taskKind: classification.taskKind, harnessMajor: HARNESS_MAJOR, now });
   const baseConfig = baseConfigAttestation(deps.config.models.selection.baseConfigAttestedAt, at);
-  const failuresByAssistant = new Map(assistantFilters.map((c) => [String(c.assistantId), c.filterFailures]));
+  const filtersByAssistant = new Map(assistantFilters.map(c => [String(c.assistantId), c]));
 
   // A workspace security policy that is about the RUN, not the model, but that
   // excludes every candidate when it bites: a read-only workspace may not
@@ -124,7 +124,8 @@ export function recommendModel(
   const candidates: ModelCandidateInput[] = [];
   for (const assistant of deps.registry.list()) {
     const manifest = assistant.manifestParsed;
-    const assistantFailures = failuresByAssistant.get(assistant.id) ?? ['assistant was not evaluated by the router'];
+    const assistantFilter = filtersByAssistant.get(assistant.id);
+    const assistantFailures = assistantFilter?.filterFailures ?? ['assistant was not evaluated by the router'];
     // No manifest = no advertised selector = no candidate to reason about. The
     // assistant's own failure is already recorded in the routing explanation.
     for (const model of manifest?.core.models ?? []) {
@@ -143,6 +144,8 @@ export function recommendModel(
         : undefined;
 
       const filterFailures = [...assistantFailures];
+      const accountFailure = assistantFilter?.excludedModels?.[model.id];
+      if (typeof accountFailure === "string") filterFailures.push(accountFailure);
       if (securityFailure) filterFailures.push(securityFailure);
       // Model compatibility: the selector must be one this assistant advertises.
       // (It is, by construction of this loop — the inverse case is the override

@@ -97,6 +97,7 @@ export interface RoutingExplanation {
     assistantId: AssistantId;
     passedFilters: boolean;
     filterFailures: string[];
+    excludedModels?: Record<string, string>;
     quota?: { usedPercent: number; resetsAt?: string };
   }>;
   ruleFired: string;
@@ -115,6 +116,8 @@ export interface RoutingExplanation {
    * `RunSpec.model`, `chosen` or the provider call (§4.4.3, CR-33).
    */
   modelRecommendation?: ModelRecommendation;
+  /** First configured selector eligible in the chosen assistant’s fresh account catalog. */
+  accountModel?: string;
 }
 
 /** Everything needed to explain one context continuation after the fact. */

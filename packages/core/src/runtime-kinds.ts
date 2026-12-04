@@ -48,7 +48,7 @@ export const RUNTIME_KINDS: readonly RuntimeKind[] = Object.freeze([
     // value check stays in quota-probe.ts.
     options: { credentialsPath: "string", usageEndpoint: "string" },
   }),
-  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { appServerInput: "boolean" } }),
+  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { appServerInput: "boolean", models: "model-list" } }),
   kind({
     provider: "openrouter", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"],
     options: {

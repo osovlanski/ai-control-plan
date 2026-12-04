@@ -1,3 +1,4 @@
+import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
 import { buildExecutionRequest, composedExecutionPolicy, stricterApproval } from './harness/control-plane-bridge.js';
@@ -20,7 +21,7 @@ import type {
   ExecutionResult,
   ExecutionSessionState,
   ExecutionTarget,
-  ModelRecommendation,
+  RoutingExplanation,
   NormalizedEvent,
   ProviderSessionRef,
   RunHandle,
@@ -229,7 +230,7 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision' | 'account-catalog'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
@@ -341,7 +342,8 @@ export class Orchestrator {
   private requestedModel(taskId: string, assistantId?: AssistantId, routingDecisionRef?: string, compositionRevisionId?: string): LaunchModel | undefined {
     const row = this.tasks.get(taskId);
     const taskOverride = row ? (JSON.parse(row.intent_json) as TaskIntent).overrides?.model : undefined;
-    const applied = this.appliedModel(assistantId, routingDecisionRef);
+    const routeModels = this.routeModels(taskId, assistantId, routingDecisionRef);
+    const applied = routeModels?.applied;
     // A task override outranks the revision, so an unoffered revision model does not refuse it.
     const revision = this.boundRevision(compositionRevisionId, assistantId, !taskOverride);
     const picked = pickModel(revision
@@ -351,11 +353,14 @@ export class Orchestrator {
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied });
+      : { 'task-override': taskOverride, 'k13-applied': applied, default: routeModels?.accountModel });
     if (!picked) return undefined;
+    const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
+    const refusal = catalog && unavailableModel(catalog, picked.id);
+    if (refusal) throw new Error(refusal);
     return {
       id: picked.id,
-      source: LAUNCH_MODEL_SOURCE[picked.source],
+      source: !revision && picked.source === 'default' ? 'account-catalog' : LAUNCH_MODEL_SOURCE[picked.source],
       ...(revision?.model !== undefined && revision.model !== picked.id ? { revisionModel: revision.model } : {}),
     };
   }
@@ -419,21 +424,16 @@ export class Orchestrator {
     }
   }
 
-  /** The committed K13 selector for this routing decision, if it committed one. */
-  private appliedModel(assistantId?: AssistantId, routingDecisionRef?: string): string | undefined {
+  /** Model commitments belong to the routing decision for this task and assistant. */
+  private routeModels(taskId: string, assistantId?: AssistantId, routingDecisionRef?: string) {
     if (!assistantId || !routingDecisionRef) return undefined;
-    const row = this.db
-      .prepare('SELECT explanation FROM routing_decisions WHERE id = ?')
-      .get(Number(routingDecisionRef)) as { explanation: string } | undefined;
-    if (!row) return undefined;
-    const recommendation = (JSON.parse(row.explanation) as { modelRecommendation?: ModelRecommendation })
-      .modelRecommendation;
-    // `applied` is written only when every activation gate passed; a shadow
-    // decision has none, so execution is untouched exactly as before.
-    if (recommendation?.mode !== 'applied' || !recommendation.applied) return undefined;
-    // The commitment is about the assistant that decision chose. If execution
-    // ended up elsewhere, its selector does not describe this run.
-    return recommendation.applied.assistantId === assistantId ? recommendation.applied.selector : undefined;
+    const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
+      .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
+    if (row?.chosen_assistant_id !== assistantId) return undefined;
+    const { accountModel, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
+      ? recommendation.applied.selector : undefined;
+    return { accountModel, applied };
   }
 
   quotaPlan(taskId: string, attempt = 0) {
@@ -1506,7 +1506,8 @@ export class Orchestrator {
       return;
     }
 
-    const limited = run.limit !== undefined;
+    const catalogDenied = !ok && hadCatalogDenial(this.db, run.runId);
+    const limited = !catalogDenied && run.limit !== undefined;
     const shouldFailover =
       (limited && this.triggerEnabled("quota")) ||
       // Only a real provider error justifies rerouting; a user-denied approval
@@ -1517,8 +1518,16 @@ export class Orchestrator {
       const trigger = limited ? "quota" : "failure";
       const reasonText = limited
         ? (run.limit?.reason ?? `${run.assistantId} hit a usage limit`)
-        : `${run.assistantId} ended with an error`;
+        : catalogDenied ? `${run.assistantId} rejected the requested model (model_not_in_accessible_catalog)` : `${run.assistantId} ended with an error`;
       await this.failoverTask(run.taskId, run.assistantId, trigger, reasonText, run.runId, run.limit?.resetsAt);
+      return;
+    }
+
+    if (catalogDenied) {
+      await this.checkpoints.create(run.taskId, run.runId, "handoff");
+      const envelope = this.tasks.transition(run.taskId, "WAITING_INPUT", "provider_unavailable");
+      this.publishState(run.taskId, envelope, run.assistantId);
+      this.notice(run.taskId, "warn", `${run.assistantId} rejected the requested model (model_not_in_accessible_catalog); automatic failover is off.`);
       return;
     }
 
@@ -1576,7 +1585,10 @@ export class Orchestrator {
     if (!this.canSettle(taskId) || this.tasks.get(taskId)?.state !== "LIMIT_PAUSED") return;
     const wait = this.scheduler?.condition(taskId);
     const attempt = wait?.state === 'consumed' ? wait.autoWakes + 1 : 0;
-    this.cooldowns.penalize(assistantId, trigger === "quota" ? "limit" : "failure", reasonText, resetsAt, attempt);
+    // Account denials are task-local exclusions, not evidence of a provider outage or quota reset.
+    if (!hadCatalogDenial(this.db, fromRunOrSessionId)) {
+      this.cooldowns.penalize(assistantId, trigger === "quota" ? "limit" : "failure", reasonText, resetsAt, attempt);
+    }
 
     // An unattended autopilot task can only run on an agent-user-capable assistant, and a quota
     // yield must not fail over (the source is excluded and nothing else can launch): it waits for
@@ -1766,7 +1778,9 @@ export class Orchestrator {
             tx("WAITING_INPUT", `${assistantId} hit a limit; automatic failover is off.`, "limit");
           }
         } else if (kind === "reroute") {
-          const reasonText = detailReason ?? `${assistantId} reported the route is unsuitable`;
+          const reasonText = hadCatalogDenial(this.db, sessionId)
+            ? `${assistantId} rejected the requested model (model_not_in_accessible_catalog)`
+            : detailReason ?? `${assistantId} reported the route is unsuitable`;
           if (this.triggerEnabled("provider_unavailable") && this.config.failover.auto) {
             await this.failoverTask(taskId, assistantId, "failure", reasonText, sessionId);
           } else {
@@ -2351,7 +2365,7 @@ export class Orchestrator {
   }
 
   routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; override?: AssistantId; dispatchId?: string } = {}) {
-    return routeTask({ db: this.db, config: this.config, tasks: this.tasks, registry: this.registry, cooldowns: this.cooldowns, now: this.now, ...(this.modelCatalog ? { catalog: this.modelCatalog } : {}) }, taskId, origin, options);
+    return routeTask({ db: this.db, config: this.config, tasks: this.tasks, registry: this.registry, cooldowns: this.cooldowns, now: this.now, approvalMode: this.approvalBaseline(taskId), ...(this.modelCatalog ? { catalog: this.modelCatalog } : {}) }, taskId, origin, options);
   }
 
   private lastAssistant(taskId: string): string | undefined {
