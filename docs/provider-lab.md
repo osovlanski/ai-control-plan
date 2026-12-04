@@ -62,3 +62,34 @@ pnpm provider:lab report --version v2 --out "$HOME/aos-provider-lab/gemini-v2"
 The existing v1 command and reports remain available with `--version v1`
 or by omitting the version. Keep the output directories distinct. The v1
 window remains historical evidence and v2 must qualify using its own live runs.
+
+## Ergo coding comparison
+
+Use independent acceptance checks on at least three distinct synthetic coding
+tasks. For each case, run the current operator coding baseline and direct
+Bedrock Ergo from the same fixture and prompt with the same harness, tool
+policy, deadline and checker. Alternate route order. Record a failed or timed
+out attempt as a failed result and include time and spend from that attempt.
+Keep original run evidence on the execution host.
+
+The December 3 pilot compared direct Bedrock with OpenRouter via Morph. Both
+passed 87/87 checks on one task. Direct Bedrock took 116.829 seconds at an
+estimated $0.10726111. Morph took 168.154 seconds at a reported $0.0934132.
+Use that pair as context for the follow-up against the actual operator baseline.
+
+Prepare a JSON object with `schemaVersion: 1` and a `pairs` array. Each entry
+contains a unique `caseId` and two objects, `baseline` and `bedrock`. Each
+object has `passed` (boolean), `elapsedMs` (positive number), `costUsd`
+(nonnegative number or null), and `costSource` (`reported`, `estimated`,
+or `unknown` for null). Use the same cost basis for both routes where possible
+and use null when comparable per-task cost cannot be established.
+
+```sh
+pnpm provider:lab coding-report --evidence /path/to/coding-pairs.json
+```
+
+The report recommends a limited operator trial when Bedrock passes all three
+or more paired cases and either passes more cases than the baseline or finishes
+in less total time at a known equal or lower total cost. The report uses local
+evidence and prints a recommendation for review. Run the live arms separately
+in the isolated execution environment.
