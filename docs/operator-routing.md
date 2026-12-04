@@ -62,3 +62,62 @@ excluded for that task's automatic continuation. This conservative exclusion
 covers opaque CLI defaults and avoids a return to the rejected account through
 multiple fallback hops. The denial does not update global catalog entitlements
 or write a quota cooldown.
+
+## USD routing preference
+
+Opt in per workspace for single-task dispatch and checkpoint fallback.
+
+```yaml
+models:
+  costRouting:
+    preferLowerCost: true
+    maxTaskUsd: 0.20  # optional hard admission limit on estimated spend
+```
+
+Qualification stays with each configured assistant. Populate `taskKinds` from
+evidence such as passing Provider Lab cases for that exact deployed runtime.
+The operator filters by qualification, execution capabilities, approvals,
+availability, quota and budget before comparing USD estimates. Bedrock and
+experimental runtimes require an explicit qualification when cost routing is
+on. Bedrock can run only without a stricter approval requirement and still
+needs the capabilities required by the task. Bind its `servingModel` to the
+model actually deployed under the configured AgentCore qualifier. Change the
+attestation when redeploying.
+
+```yaml
+# Add these fields to an already configured, independently qualified assistant.
+accountKind: api
+costRouting:
+  taskKinds: [research]
+  servingModel: example-bedrock-model  # Bedrock only
+```
+
+Price evidence comes from the existing model catalog with a matching serving
+provider and account kind. The route estimates USD by repricing the existing
+run estimator's token cohorts for completed runs of the same task kind.
+Historic USD amounts, externally published benchmark prices, and subscription
+quota or API-equivalent amounts do not price a candidate. With preference
+enabled, the lowest typical USD estimate wins among comparable candidates.
+The existing profile resolves ties and handles the case where no comparable
+USD estimate exists. Explicit assistant and model overrides stay subject to
+the hard filters.
+
+A hard cap uses the high token estimates and the remaining task budget.
+Unknown spend or an unknown candidate price or token estimate blocks admission
+under a cap. The tighter composer USD cap also applies when cost routing is
+enabled. The admission check compares estimates. Actual billing depends on
+provider usage and tariffs, and overrun handling remains part of the existing
+execution policy. A Provider Lab recommendation supplies evidence for the
+operator's configuration and does not enable a route or bypass restrictions.
+
+For a quota-free OCI check from the isolated checkout, run:
+
+```sh
+corepack pnpm --filter @agent-plane/api exec vitest run \
+  test/operator-account-routing.test.ts test/operator-cost-routing.test.ts
+```
+
+In an isolated configured workspace, use `aos task route <task-id> --json` on a
+coding task and a research task to inspect the priced selector, tariff version,
+usage evidence and excluded routes. Use an amount below the priced candidate's
+high estimate to exercise rejection in preview.

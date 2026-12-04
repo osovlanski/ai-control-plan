@@ -230,7 +230,7 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision' | 'account-catalog'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
@@ -353,14 +353,17 @@ export class Orchestrator {
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied, default: routeModels?.accountModel });
+      : { 'task-override': taskOverride, 'k13-applied': applied, default: routeModels?.costModel ?? routeModels?.accountModel });
+    this.assertRoutingCost(taskId, routeModels, picked?.id, revision?.maxCostUsd);
     if (!picked) return undefined;
     const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
     const refusal = catalog && unavailableModel(catalog, picked.id);
     if (refusal) throw new Error(refusal);
     return {
       id: picked.id,
-      source: !revision && picked.source === 'default' ? 'account-catalog' : LAUNCH_MODEL_SOURCE[picked.source],
+      source: !revision && picked.source === 'default'
+        ? routeModels?.costModel ? 'cost-routing' : 'account-catalog'
+        : LAUNCH_MODEL_SOURCE[picked.source],
       ...(revision?.model !== undefined && revision.model !== picked.id ? { revisionModel: revision.model } : {}),
     };
   }
@@ -370,12 +373,13 @@ export class Orchestrator {
    * (the decision moved this assistant's model). With `refuse`, a `model.primary` the assistant does
    * not offer throws, unless that stage 2 records an operator override to exactly it.
    */
-  private boundRevision(compositionRevisionId: string | undefined, assistantId: AssistantId | undefined, refuse: boolean): { model?: string; stageOverride?: string } | undefined {
+  private boundRevision(compositionRevisionId: string | undefined, assistantId: AssistantId | undefined, refuse: boolean): { model?: string; stageOverride?: string; maxCostUsd?: number } | undefined {
     if (!compositionRevisionId || !assistantId) return undefined;
     const row = this.db.prepare('SELECT spec_json FROM agent_specs WHERE composition_revision_id = ?')
       .get(compositionRevisionId) as { spec_json: string } | undefined;
     if (!row) throw new Error(`Bound revision ${compositionRevisionId} does not exist`);
-    const model = (JSON.parse(row.spec_json) as AgentSpec).model?.primary?.id || undefined;
+    const spec = JSON.parse(row.spec_json) as AgentSpec;
+    const model = spec.model?.primary?.id || undefined;
     const override = this.stageOverride(compositionRevisionId);
     const ref = `${assistantId}/`;
     const modelOf = (refs: readonly string[] | undefined) => refs?.find((r) => r.startsWith(ref))?.slice(ref.length);
@@ -388,7 +392,7 @@ export class Orchestrator {
         throw new LaunchModelRefusedError(compositionRevisionId, assistantId, model, offered.map((m) => m.id));
       }
     }
-    return { ...(model ? { model } : {}), ...(stageOverride ? { stageOverride } : {}) };
+    return { ...(model ? { model } : {}), ...(stageOverride ? { stageOverride } : {}), maxCostUsd: spec.policy.budget.max_cost_usd };
   }
 
   private stageOverride(compositionRevisionId: string): { from: readonly string[]; to: readonly string[] } | undefined {
@@ -430,10 +434,24 @@ export class Orchestrator {
     const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
       .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
     if (row?.chosen_assistant_id !== assistantId) return undefined;
-    const { accountModel, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const { accountModel, costModel, remainingUsd, candidates, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
-    return { accountModel, applied };
+    const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
+    return { accountModel, applied, costModel, remainingUsd, highUsd };
+  }
+
+  private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {
+    const policy = this.config.models.costRouting;
+    if (!policy || this.tasks.get(taskId)?.mode !== "single") return;
+    const cap = Math.min(
+      revisionCap ?? Infinity, policy.maxTaskUsd ?? Infinity,
+      (this.config.composer.enabled ? this.config.composer.policy.budget.maxCostUsd : undefined) ?? Infinity,
+      route?.remainingUsd === null ? -Infinity : route?.remainingUsd ?? Infinity,
+    );
+    if (cap !== Infinity && (!route?.costModel || route.costModel !== selector || route.highUsd === undefined || route.highUsd > cap)) {
+      throw new Error("USD budget requires a sufficient estimate for the exact assistant and model being launched; re-route the task");
+    }
   }
 
   quotaPlan(taskId: string, attempt = 0) {
@@ -834,6 +852,10 @@ export class Orchestrator {
       const saved = this.db.prepare('SELECT request_json FROM execution_requests WHERE id = ? AND superseded = 0').get(options.dispatchId) as { request_json: string | null } | undefined;
       if (saved?.request_json) {
         const request = JSON.parse(saved.request_json) as ExecutionRequest;
+        this.assertRoutingCost(taskId, this.routeModels(taskId, request.assistantId, request.routingDecisionRef), request.model?.id, request.policy.budget.maxCostUsd);
+        const catalog = freshAccountCatalog(this.config, request.assistantId, runAs ?? "plane", this.now());
+        const refusal = catalog && unavailableModel(catalog, request.model?.id ?? "default");
+        if (refusal) throw new Error(refusal);
         if (request.context.scratchPath) ensureScratch(this.config.dir, taskId);
         request.runSpec.prompt = this.dispatchPrompt(request, options);
         // A saved request must not outlive a tightened policy: the replay never runs looser than today's baseline.
@@ -1619,8 +1641,12 @@ export class Orchestrator {
     const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: assistantId });
 
     if (!explanation.chosen) {
-      if (this.scheduler?.parkQuota(taskId, checkpoint.id)) return;
-      const envelope = this.tasks.transition(taskId, "WAITING_INPUT", this.quotaPlan(taskId).interventionRequired ? "intervention_required" : "no_candidate");
+      const budgetBlocked = explanation.candidates.some(candidate => candidate.cost?.budgetRefusal);
+      const quotaMayHelp = explanation.candidates.some(candidate => candidate.filterFailures.length > 0 &&
+        candidate.filterFailures.every(failure => /^(quota |cooldown:)/.test(failure)));
+      if ((!budgetBlocked || quotaMayHelp) && this.scheduler?.parkQuota(taskId, checkpoint.id)) return;
+      const pause = budgetBlocked ? "budget_exhausted" : this.quotaPlan(taskId).interventionRequired ? "intervention_required" : "no_candidate";
+      const envelope = this.tasks.transition(taskId, "WAITING_INPUT", pause);
       this.publishState(taskId, envelope);
       this.notice(
         taskId,

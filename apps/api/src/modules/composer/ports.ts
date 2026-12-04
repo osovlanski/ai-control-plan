@@ -18,7 +18,7 @@ import {
   pickModel,
 } from "@agent-plane/core";
 import type { BundledComposition, RenderedBundle } from "../bundle-request.js";
-import { COST_REFERENCE_MIX, priceApplicability, resolveCandidateIdentity } from "../model-selection.js";
+import { modelPrice } from "../model-selection.js";
 import { explainRoute, persistRoutingDecision, route, routeInputs, type RouteDeps, type RouteInputs, type RouteOptions, type RouteOrigin } from "../router.js";
 
 /** `pickModel`'s source names as stage 2's `modelSource` (the composer's names predate D2). */
@@ -199,7 +199,7 @@ export class RouteHarnessModelPort implements HarnessModelPort {
       "task-override": inputs.intent.overrides?.model,
       "stage-override": override?.model,
       "k13-applied": applied,
-      default: explanation.accountModel ?? manifest.core.models[0]?.id,
+      default: explanation.costModel ?? explanation.accountModel ?? manifest.core.models[0]?.id,
     });
     const pick = picked
       ? {
@@ -224,32 +224,6 @@ export class RouteHarnessModelPort implements HarnessModelPort {
 
   private price(assistantId: string, provider: string, selector: string): ModelPrice | undefined {
     return modelPrice(this.deps, assistantId, provider, selector);
-  }
-}
-
-/**
- * K7 price evidence for a model: the cheapest non-expired row proven to apply to this assistant's
- * serving provider and account (as K13's cost prior reads it). Stage 2 reads it for the chosen
- * model and settlement (composer/accounting.ts) for each run's model. Never throws.
- */
-export function modelPrice(deps: Pick<RouteDeps, "db" | "config" | "catalog" | "now">, assistantId: string, provider: string, selector: string): ModelPrice | undefined {
-  const catalogService = deps.catalog;
-  if (!catalogService) return undefined;
-  try {
-    const catalog = catalogService.list();
-    const identity = resolveCandidateIdentity(deps.db, { assistantId, provider, selector, catalog, ...(deps.now ? { now: deps.now } : {}) });
-    const entry = identity.resolvedModelKey ? catalog.find((e) => e.modelKey === identity.resolvedModelKey) : undefined;
-    if (!entry) return undefined;
-    const accountKind = deps.config.assistants[assistantId]?.accountKind;
-    const account = { servingProvider: provider, ...(accountKind ? { accountKind } : {}) };
-    const blended = (p: { inputPerMtok: number; outputPerMtok: number }) => COST_REFERENCE_MIX.input * p.inputPerMtok + COST_REFERENCE_MIX.output * p.outputPerMtok;
-    const rows = entry.pricing
-      .filter((p) => p.freshness !== "expired" && priceApplicability(p, account).applicable)
-      .sort((a, b) => blended(a) - blended(b) || (a.pricingVersion < b.pricingVersion ? 1 : a.pricingVersion > b.pricingVersion ? -1 : 0));
-    const best = rows[0];
-    return best ? { pricingVersion: best.pricingVersion, inputPerMtok: best.inputPerMtok, outputPerMtok: best.outputPerMtok } : undefined;
-  } catch {
-    return undefined;
   }
 }
 
