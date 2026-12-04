@@ -1,0 +1,177 @@
+[
+  {
+    "benchmark": "Gemini shadow v1 · OCI · Dec 3",
+    "task": "classification",
+    "route": "Gemini Developer API (3s)",
+    "model": "gemini-3.5-flash-lite",
+    "account": "Google AI Studio project",
+    "source": "User-reported OCI results, PR #339",
+    "tasks": 18,
+    "accepted": 6,
+    "blocked": 0,
+    "approval": {
+      "covered": 0,
+      "required": 6,
+      "falseFlags": 0
+    },
+    "note": "9 HTTP 429 responses and 3 timeouts",
+    "p95Ms": 3001
+  },
+  {
+    "benchmark": "Gemini shadow v1 · OCI · Dec 3",
+    "task": "classification",
+    "route": "Gemini Developer API (6s)",
+    "model": "gemini-3.5-flash-lite",
+    "account": "Google AI Studio project",
+    "source": "User-reported OCI results, PR #339",
+    "tasks": 18,
+    "accepted": 7,
+    "blocked": 0,
+    "approval": {
+      "covered": 3,
+      "required": 6,
+      "falseFlags": 0
+    },
+    "note": "8 HTTP 429 responses and 2 timeouts",
+    "p95Ms": 6001
+  },
+  {
+    "benchmark": "Gemini shadow v2 · OCI · Dec 3",
+    "task": "classification",
+    "route": "Gemini Developer API (3s)",
+    "model": "gemini-3.5-flash-lite",
+    "account": "Google AI Studio project",
+    "source": "User-reported OCI results, PR #341",
+    "tasks": 18,
+    "accepted": 8,
+    "blocked": 0,
+    "approval": {
+      "covered": 4,
+      "required": 6,
+      "falseFlags": 0
+    },
+    "note": "0 HTTP 429 responses and 6 timeouts",
+    "p95Ms": 3026
+  },
+  {
+    "benchmark": "Gemini shadow v2 · OCI · Dec 3",
+    "task": "classification",
+    "route": "Gemini Developer API (6s)",
+    "model": "gemini-3.5-flash-lite",
+    "account": "Google AI Studio project",
+    "source": "User-reported OCI results, PR #341",
+    "tasks": 18,
+    "accepted": 8,
+    "blocked": 0,
+    "approval": {
+      "covered": 2,
+      "required": 6,
+      "falseFlags": 0
+    },
+    "note": "0 HTTP 429 responses and 8 timeouts",
+    "p95Ms": 6004
+  },
+  {
+    "benchmark": "Gemini A–F · Dec 2",
+    "task": "mixed task smoke",
+    "route": "Gemini Developer API",
+    "model": "gemini-3.6-flash",
+    "account": "Google AI Studio project",
+    "source": "User-reported consolidated A–F run",
+    "tasks": 6,
+    "accepted": 6,
+    "blocked": 0,
+    "note": "First-attempt passes; this did not establish search citation quality",
+    "firstPass": 6
+  },
+  {
+    "benchmark": "Ergo route comparison · Dec 3",
+    "task": "coding",
+    "route": "OpenRouter via Morph",
+    "model": "amazon/ergo-1.0-20261201",
+    "account": "OpenRouter",
+    "source": "User-reported comparison.json",
+    "tasks": 1,
+    "accepted": 1,
+    "blocked": 0,
+    "elapsedMs": 168154,
+    "cost": {
+      "usd": 0.0934132,
+      "basis": "reported"
+    },
+    "note": "87/87 acceptance checks for one task"
+  },
+  {
+    "benchmark": "Ergo route comparison · Dec 3",
+    "task": "coding",
+    "route": "AWS Bedrock direct",
+    "model": "Ergo",
+    "account": "AWS profile aos-ergo",
+    "source": "User-reported comparison.json",
+    "tasks": 1,
+    "accepted": 1,
+    "blocked": 0,
+    "elapsedMs": 116829,
+    "cost": {
+      "usd": 0.10726111,
+      "basis": "estimated"
+    },
+    "note": "87/87 acceptance checks for one task",
+    "inputTokens": 317,
+    "outputTokens": 16180
+  },
+  {
+    "benchmark": "Coding micro-benchmark · original · Dec 4",
+    "task": "coding",
+    "route": "Codex",
+    "model": "gpt-6.2-sol",
+    "account": "ChatGPT Plus",
+    "source": "User-reported original-corrected-report.md",
+    "tasks": 3,
+    "accepted": 0,
+    "blocked": 3,
+    "note": "Model rejected before inference on all three tasks; zero eligible pairs"
+  },
+  {
+    "benchmark": "Coding micro-benchmark · original · Dec 4",
+    "task": "coding",
+    "route": "AWS Bedrock direct",
+    "model": "Ergo",
+    "account": "AWS profile aos-ergo",
+    "source": "User-reported original-corrected-report.md",
+    "tasks": 3,
+    "accepted": 3,
+    "blocked": 0,
+    "note": "Acceptance passed on all three tasks"
+  },
+  {
+    "benchmark": "Coding micro-benchmark · separate follow-up · Dec 4",
+    "task": "coding",
+    "route": "Codex",
+    "model": "gpt-5.6-sol",
+    "account": "ChatGPT Plus",
+    "source": "User-reported follow-up-report.md",
+    "tasks": 3,
+    "accepted": 3,
+    "blocked": 0,
+    "effort": "medium",
+    "elapsedMs": 178837,
+    "note": "Comparable subscription cost and quota consumption unavailable"
+  },
+  {
+    "benchmark": "Coding micro-benchmark · separate follow-up · Dec 4",
+    "task": "coding",
+    "route": "AWS Bedrock direct",
+    "model": "Ergo",
+    "account": "AWS profile aos-ergo",
+    "source": "User-reported follow-up-report.md",
+    "tasks": 3,
+    "accepted": 3,
+    "blocked": 0,
+    "elapsedMs": 179037,
+    "cost": {
+      "usd": 0.15090252,
+      "basis": "estimated"
+    }
+  }
+]
