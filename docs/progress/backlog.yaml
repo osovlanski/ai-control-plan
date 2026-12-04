@@ -134,7 +134,7 @@ items:
     notes: "Starts with a re-read of OpenAI's Codex-with-ChatGPT terms; the spike runs on OCI."
 
   - id: p1-3-aos-cli
-    title: "aos act commands: task create, approve and stop"
+    title: "Remaining aos Web and CLI action parity"
     phase: "auto-copilot stage 5 (P1-3/4)"
     repo: ai-control-plan
     size: L
@@ -144,7 +144,7 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 5"
-    notes: "Runtime CLI and Agents parity already ship (#199). The read-only CLI slice shipped in #238. Inventory UI actions against CLI and API for create, approve and stop. A Harness tab and provenance readout should use the same read APIs. This slice stays gated on the replacement drill."
+    notes: "Runtime CLI and Agents parity shipped in #199 and read-only task inspection in #238. Task creation, start, approval, stop and recovery commands shipped through #343. Use docs/cli/aos-parity.md for remaining Compare/Race, composition history and scheduling write gaps. This item tracks remaining CLI parity and retains the replacement-drill dependency."
 
   - id: p1-6-scorecard
     title: "OS-vs-solo scorecard runs as autopilot items; Phase 8 close"
@@ -212,7 +212,7 @@ items:
     profile: auto
     night: false
     source: "Roadmap delta 2026-11-20 addendum, requirement B (itay approved the item 2026-11-20)"
-    notes: "D1 shipped in #232 (`pnpm demo:journey`: video, trace, scenes.json). Remaining: D2, the mobile reconnect scene (after mobile-web-reconnect) and real CLI scenes on the same task id (after p1-3-aos-cli slices). Model recommendation: Claude Opus 5.5 / medium. A `pnpm demo:journey` Playwright project (video, trace, screenshots) on the e2e harness (apps/web/e2e/harness.ts: injected clock, temp workspace) with FakeAdapter assistants and a scratch git repo. Scenes: Agents + `aos runtimes ls`; shell goal with route and composition preview; run; inline approval ([FAKE:APPROVAL]); verification verdict; recovery ([FAKE:LIMIT] -> checkpoint, cooldown, handoff to the second fake); a draft PR through the autopilot publication path against an in-process fake GitHub (buildServer autopilotGitHub/autopilotGit, FAKE-*-not-real tokens); CLI task scenes and chat-publish as roadmap cards until p1-3 ships them. Every scene shows a label (REAL, SIM-PROVIDER, SIM-PR, ROADMAP) and is listed in demo-out/scenes.json. Pass: exits 0 with no provider credentials and only loopback network; no model calls; the same task id appears in Web and CLI captures; two runs give identical scenes.json after masking ids and times; a secret scan of the outputs is clean; docs/demo/demo-journey.md names what is simulated in the on-screen words. CLI scenes become real after p1-3-aos-cli slices 1 and 2, with no dependency on it here."
+    notes: "D1–D3 added the recorded journey, simulated mobile reconnect and Mission Ideas. The current demo also drives the CLI from a saved idea through checkpoint, approval and verified verdict, with the same task in the Web. See docs/demo/demo-journey.md for the scene manifest, synthetic fixtures and artifact checks."
 
   - id: project-memory-token-check
     title: "Measure startup token savings from the project memory split"

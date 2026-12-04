@@ -1,12 +1,13 @@
 # Demo journey — goal to verified outcome, in Web and CLI, with fakes only
 
-Status: **recorded (D1–D3).** `pnpm demo:journey` runs this script as
+Status: **recorded (D1–D4).** `pnpm demo:journey` runs this script as
 `apps/web/e2e/demo-journey.spec.ts` (Playwright project `demo-journey`) and writes
 `demo-out/`. D2 added the phone scene (7) and turned the CLI halves of scenes 4 and 9
 into real read-only `aos task` commands on the same task id. D3 added Mission Ideas
-(scene 10). The `aos task new` and `aos approvals` cards and scene 11 stay `ROADMAP`.
+(scene 10). D4 creates, starts, checkpoints and approves the saved idea through
+the CLI and shows its verified mission in the Web (scene 10b).
 
-The journey runs about 4–5 minutes in 11 scenes. It uses the real Web UI, the real
+The journey runs about 4–5 minutes in 12 scenes. It uses the real Web UI, the real
 `aos` CLI and a real control plane, with deterministic fake providers and
 synthetic data. It needs no provider credentials and makes no model calls.
 
@@ -32,7 +33,7 @@ Scenes that mix labels show both (for example `REAL + SIM-PROVIDER`, or `REAL + 
 - **Task 1**: `Add a changelog entry for the retry fix [FAKE:APPROVAL]`. Covers routing, approval and verification.
 - **Task 2**: `Regenerate the API reference [FAKE:LIMIT]`. Covers recovery: a quota hit, a checkpoint, then a handoff to `fake-b`.
 - **Task 3**: `Update the release notes [FAKE:APPROVAL]`. Covers the phone scene. `fake-a` is cooling down after task 2, so the route picks `fake-b`.
-- **Same task in Web and CLI**: the CLI scenes talk to the same plane with `AOS_API_URL` and `AOS_CREDENTIAL_FILE` from the temporary home, so the task id on screen in the Web matches the id in the CLI transcripts (scenes 4 and 9 both use task 1).
+- **Same task in Web and CLI**: the CLI scenes talk to the same plane with `AOS_API_URL` and `AOS_CREDENTIAL_FILE` from the temporary home, so the task id on screen in the Web matches the id in the CLI transcripts (scenes 4 and 9 use task 1, and scene 10b uses task 4).
 - **Time**: the plane runs on the harness's injected clock. No wall-clock waits, and the recording masks ids and timestamps when comparing runs.
 - **Credentials**: only `FAKE-*-not-real` values. The run unsets `ANTHROPIC_*`, `OPENAI_*` and `OPENROUTER_*` and asserts that every configured assistant has provider `fake` before the first scene.
 
@@ -48,9 +49,10 @@ Scenes that mix labels show both (for example `REAL + SIM-PROVIDER`, or `REAL + 
 | 6 | `REAL + SIM-PROVIDER` | Recovery: task 2 hits the fake quota, checkpoints, `fake-a` goes into cooldown and the task is handed off to `fake-b` and completes. The routing history shows both decisions. | "A quota hit becomes a handoff, not a failure." |
 | 7 | `REAL + SIM-PROVIDER` | Phone: a phone-sized viewport on task 3. The page is locked mid-run (tab hidden, network offline, live stream frames dropped), the fake asks for approval meanwhile, then the page returns. Every durable event is shown once, the pending approval is back, and one tap (even doubled) sends exactly one answer. | "Lock the phone and come back: the events and the approval are still there. One tap approves once." |
 | 8 | `SIM-PR` | Publication through the autopilot lane only: one draft PR carrying the `aos-publication` marker, against a fake GitHub and a bare repo with `FAKE-*-not-real` tokens. | "Autopilot publication against a fake GitHub. Interactive tasks don't open PRs yet." |
-| 9 | `REAL + ROADMAP` | The same task 1 in a real terminal: `aos task ls` and `aos task verdict <id>` (full `aos task events <id>` in the transcript). Below them, `aos task new … --watch` and `aos approvals` as text cards that call nothing. | "The same task from the terminal. Creating and approving from the CLI is not built yet." |
+| 9 | `REAL` | Inspect task 1 with `aos task ls`, `aos task events` and `aos task verdict`. | "Inspect the same Web task from the terminal." |
 | 10 | `REAL` | Mission Ideas: save a rollback draft with `aos ideas add --json`. Find it in Missions → Ideas by searching its open question and selecting Ready to plan. Open Preview mission and compare its ID, revision and fields with `aos ideas preview <id> --json`. | "Save an idea in the CLI, then find and preview it in the Web. Task and run counts stay the same." |
-| 11 | `ROADMAP` | Closing card listing what is not built: chat-publish ("Draft PR #N opened · PASS"), subtasks (vNext 10–13), approving from Claude on the phone through MCP (`apps/mcp` is a draft) and creating or approving a task from the CLI. | "What is not built yet." |
+| 10b | `REAL + SIM-PROVIDER` | Create task 4 from the saved idea, start it, checkpoint at the pending approval, then approve and read the passed verdict in the CLI. The Web shows the same task and its verification event. | "Start from a saved idea, checkpoint and approve in the CLI, then see the same verified task in the Web." |
+| 11 | `ROADMAP` | Closing card listing what is not built: chat-publish ("Draft PR #N opened · PASS"), planner proposals for subtasks and a live phone approval through MCP. | "What is not built yet." |
 
 Pace: scenes 1–7 take about 30 seconds each, scene 8 about 25 seconds, scene 9
 about 25 seconds, scene 10 about 25 seconds and scene 11 about 15 seconds.
@@ -67,8 +69,8 @@ The captions carry the message when the recording is muted.
 | Cockpit registry (composition preview) | Yes | The e2e `fake-cockpit.ts`. |
 | Pull request | Yes | In-process fake GitHub (`autopilotGitHub`) and a real `git` CLI against a local bare repo. |
 | Routing, approvals, checkpoints, handoff, scheduler, task state | No | Real plane code and real persisted state. |
-| Web UI, `aos runtimes`, `aos ideas add` / `preview` and read-only `aos task` (`ls`, `show`, `events`, `verdict`) | No | Real code. |
-| `aos task new`, `aos approvals`, chat-publish, subtasks, approving from Claude on the phone through MCP | Not built | `ROADMAP` cards only. No ROADMAP scene may call a route that does not exist. |
+| Web UI, `aos runtimes`, `aos ideas add` / `preview` and the task commands in scenes 9 and 10b | No | Real code. |
+| Chat-publish, planner proposals for subtasks and live phone approval through MCP | Outside this demo | `ROADMAP` cards only. No ROADMAP scene may call a route that does not exist. |
 
 ## 5. Reproducing it
 
@@ -82,7 +84,7 @@ It writes, under the repository root:
 
 - `demo-out/scenes.json`: each scene's id, label, caption, task id and the routes or commands behind it. Scene 10 also records the idea ID and revision.
 - `demo-out/scenes/<id>.png`: one screenshot per scene, label and caption on screen.
-- `demo-out/cli/*.txt`: nine transcripts from the same plane, including `10-ideas-add.txt` and `10-ideas-preview.txt`.
+- `demo-out/cli/*.txt`: 15 transcripts from the same plane, including `10-ideas-add.txt` and `10-ideas-preview.txt`.
 - `demo-out/scenes/10-mission-ideas.png`: the filtered Web preview beside the CLI preview and the before/after task and provider-run counts.
 - `demo-out/playwright/…/video.webm` and `trace.zip`.
 
@@ -113,4 +115,5 @@ it to the expected script with task and idea IDs masked.
 - **D1**: the recorded spec (`apps/web/e2e/demo-journey.spec.ts`, a `demo-journey` Playwright project, `demo:journey` scripts).
 - **D2**: phone scene (milestone B1) and real read-only CLI scenes (p1-3 slice 1, E1).
 - **D3**: CLI capture and Web review of a Mission Idea with matching preview evidence.
-- **Next**: `aos task new --watch` and `aos approvals` (p1-3 slice 2) turn the `ROADMAP` lines in scene 9 into real commands; a phone approval through MCP (`apps/mcp`) would add a scene.
+- **D4**: saved idea to verified task with CLI start, checkpoint and approval and the same mission visible in the Web.
+- **Next**: add a phone approval scene after the live MCP rollout is verified.
