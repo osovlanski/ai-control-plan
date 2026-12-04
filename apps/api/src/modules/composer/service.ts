@@ -26,7 +26,7 @@ import { accessSync, constants } from "node:fs";
 import { hostname } from "node:os";
 import { delimiter, join } from "node:path";
 import {
-  composerInputsDigest, OVERRIDE_ACTOR, runComposer, TASK_KINDS, type AgentSpec, type BudgetCaps, type ComposeResult, type ComposerAsset,
+  composerInputsDigest, OVERRIDE_ACTOR, runComposer, TASK_KINDS, toApprovalMode, type AgentSpec, type BudgetCaps, type ComposeResult, type ComposerAsset,
   type ComposerConfig, type ComposerInputs, type ComposerOptIn, type ComposerOutcome, type ComposerOverrides, type ConfirmInput, type RegistryView,
   type RoutingExplanation, type TaskIntent, type TaskKind,
 } from "@agent-plane/core";
@@ -369,9 +369,14 @@ export class ComposerService implements DispatchComposer {
 
   /** Runs the pipeline over fresh ports; on a stale pin, one registry sync and one recompose (§2 stage 4). */
   private async compose(taskId: string, overrides: ComposerOverrides | undefined, confirm: ConfirmInput, pinned?: PinnedRoute, budgetShare?: number): Promise<Composed> {
+    const routeOptions = this.config.models.costRouting && overrides?.policy ? {
+      maxCostUsd: overrides.policy.budget?.max_cost_usd,
+      approvalMode: overrides.policy.permission ? toApprovalMode(overrides.policy.permission) : undefined,
+      risk: overrides.intent?.risk,
+    } : {};
     const harnessModel = pinned
       ? new RouteHarnessModelPort(this.deps, taskId, confirm.mode === "start" && confirm.origin !== "operator" ? confirm.origin : "intake", {}, pinned)
-      : new RouteHarnessModelPort(this.deps, taskId, "intake");
+      : new RouteHarnessModelPort(this.deps, taskId, "intake", routeOptions);
     const bundle = new CockpitBundlePort(this.deps.bundled);
     const ports = { harnessModel, bundle, provisioning: new AdapterProvisioningPort(this.deps) };
     let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);

@@ -15,13 +15,13 @@
  */
 import {
   backtestEstimates, estimateRun, recommendSchedule, scoreRecordedEstimates,
-  type AccuracyReport, type EstimateContext, type EstimateSubject, type HistoricalRun, type RunEstimate, type ScheduleRecommendation,
+  type AccuracyReport, type EstimateContext, type EstimateSubject, type RunEstimate, type ScheduleRecommendation,
 } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import { defaultSchedulingPolicy } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { CooldownStore } from "./cooldown.js";
-import { TaskAccounting } from "./composer/accounting.js";
+import { runHistory } from "./run-history.js";
 import type { ModelCatalogService } from "./model-catalog.js";
 import { controllingRetry } from "./quota.js";
 import type { Registry } from "./registry.js";
@@ -74,8 +74,6 @@ export interface TaskEstimate {
   policy: { timezone: string; eveningsAllowed: boolean; weekendsAllowed: boolean };
 }
 
-/** How many ended runs the estimator reads. Newest first. */
-const HISTORY_LIMIT = 500;
 const LIVE_STATES = ["STARTING", "ACTIVE"];
 
 export class RunEstimates {
@@ -83,37 +81,8 @@ export class RunEstimates {
 
   private policy() { return this.d.config.scheduling ?? defaultSchedulingPolicy(this.d.config.workspace); }
 
-  /** Ended runs, newest first, with settled usage and answered approval waits. */
-  history(limit = HISTORY_LIMIT, runIds?: readonly string[]): HistoricalRun[] {
-    if (runIds && runIds.length === 0) return [];
-    const only = runIds ? `AND r.id IN (${runIds.map(() => "?").join(",")})` : "";
-    const rows = this.d.db.prepare(
-      `SELECT r.id, r.task_id, r.assistant_id, r.state, r.started_at, r.ended_at, r.model_requested, r.model_resolved,
-              t.goal, t.task_kind, t.classifier_version, a.provider
-         FROM runs r JOIN tasks t ON t.id = r.task_id LEFT JOIN assistants a ON a.id = r.assistant_id
-        WHERE r.ended_at IS NOT NULL ${only} ORDER BY r.ended_at DESC, r.rowid DESC LIMIT ?`,
-    ).all(...(runIds ?? []), limit) as Array<{
-      id: string; task_id: string; assistant_id: string; state: string; started_at: string; ended_at: string;
-      model_requested: string | null; model_resolved: string | null; goal: string; task_kind: string | null; classifier_version: number | null; provider: string | null;
-    }>;
-    const settled = new Map(new TaskAccounting({ db: this.d.db, config: this.d.config, registry: this.d.registry, ...(this.d.catalog ? { catalog: this.d.catalog } : {}), now: this.d.now })
-      .settleRunIds(rows.map((r) => r.id)).map((s) => [s.runId, s]));
-    const approvals = this.d.db.prepare("SELECT created_at, answered_at FROM approvals WHERE session_id = ? AND answered_at IS NOT NULL");
-    return rows.map((r) => {
-      const s = settled.get(r.id);
-      const hasUsage = s !== undefined && (s.tokens > 0 || s.recordCount > 0);
-      const waits = (approvals.all(r.id) as Array<{ created_at: string; answered_at: string }>)
-        .map((a) => Date.parse(a.answered_at) - Date.parse(a.created_at)).filter((ms) => Number.isFinite(ms) && ms >= 0);
-      return {
-        runId: r.id, taskId: r.task_id, assistantId: r.assistant_id, provider: r.provider,
-        model: r.model_resolved ?? r.model_requested, modelRequested: r.model_requested,
-        taskKind: taskKindOf({ goal: r.goal, task_kind: r.task_kind, classifier_version: r.classifier_version }),
-        startedAt: r.started_at, endedAt: r.ended_at, state: r.state,
-        tokens: hasUsage ? s!.split : null,
-        costUsd: s?.cost.usd ?? null, costMethod: s?.cost.method ?? "unknown",
-        approvalWaitsMs: waits,
-      };
-    });
+  history(limit?: number, runIds?: readonly string[]) {
+    return runHistory(this.d, limit, runIds);
   }
 
   forTask(taskId: string, options: EstimateOptions = {}): TaskEstimate | undefined {
@@ -130,9 +99,10 @@ export class RunEstimates {
     const assistant = chosen ? this.d.registry.get(chosen) : undefined;
     const rec = explained.modelRecommendation;
     const override = inputs.intent.overrides?.model;
-    const model = override ?? (rec?.mode === "applied" && rec.applied ? rec.applied.selector : explained.accountModel ?? null);
+    const model = override ?? (rec?.mode === "applied" && rec.applied ? rec.applied.selector : explained.costModel ?? explained.accountModel ?? null);
     const modelSource = override ? "task override (requested selector)"
       : rec?.mode === "applied" && rec.applied ? "routing (K13 applied)"
+      : explained.costModel ? "routing (cost estimate)"
       : explained.accountModel ? "routing (account catalog)"
       : rec?.recommended ? `assistant default (K13 shadow suggests ${rec.recommended}; not applied)` : "assistant default";
     const subject: EstimateSubject = {
@@ -252,6 +222,6 @@ export class RunEstimates {
     const stored = this.storedRows(
       `WHERE run_id IN (SELECT r.id FROM runs r JOIN run_estimates e ON e.run_id = r.id
                          WHERE r.ended_at IS NOT NULL AND r.state <> 'CANCELLED' ORDER BY r.ended_at DESC, r.rowid DESC LIMIT ?)`, limit);
-    return scoreRecordedEstimates(stored, this.history(limit, stored.map((s) => s.runId)), limit);
+    return scoreRecordedEstimates(stored, runHistory(this.d, limit, stored.map((s) => s.runId)), limit);
   }
 }

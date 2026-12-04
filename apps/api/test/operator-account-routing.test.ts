@@ -101,9 +101,9 @@ it("dispatches the configured Sol alternative through the Codex CLI and records 
   expect(db.prepare("SELECT summary FROM events WHERE type = 'message' AND summary = ?").get(`requested=${older}`)).toBeDefined();
 });
 
-it("refuses an explicit unavailable selector with account-specific remediation", async () => {
+it.each([primary, undefined])("refuses an explicit unavailable selector with account-specific remediation (assistant %s)", async assistantId => {
   const { create, runs } = await boot();
-  const task = await create({ assistantId: primary, model: newer });
+  const task = await create({ ...(assistantId ? { assistantId } : {}), model: newer });
   const response = await task.start();
   expect(response.statusCode).toBe(422);
   expect(response.json().explanation.candidates[0].filterFailures.join(" ")).toContain("refresh the account catalog");

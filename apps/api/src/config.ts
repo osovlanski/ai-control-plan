@@ -7,7 +7,7 @@ import { resolveRemoteAuth, type RemoteAuthConfig } from "./auth/remote/config.j
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy } from "@agent-plane/core";
+import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy } from "@agent-plane/core";
 
 /**
  * Workspace instance configuration (revised architecture §1).
@@ -28,6 +28,8 @@ export interface AssistantConfig {
    */
   accountKind?: string;
   accountCatalog?: AccountCatalog;
+  /** Task classes verified for this runtime. For Bedrock, servingModel names the model pinned by its deployed qualifier. */
+  costRouting?: { taskKinds: TaskKind[]; servingModel?: string };
   /**
    * Provider-specific settings. Bedrock needs the deployed AgentCore agent to
    * invoke (it is a hosting platform, not a discoverable assistant), so that
@@ -155,6 +157,7 @@ export interface WorkspaceConfig {
    * whether a recommendation may ever become an execution decision.
    */
   models?: {
+    costRouting?: { preferLowerCost?: boolean; maxTaskUsd?: number };
     selection?: {
       /**
        * Automatic model selection. Default FALSE and fail-closed: shadow is the
@@ -592,6 +595,7 @@ export interface ResolvedExecutionConfig {
 
 /** The resolved model block — always present, always fail-closed by default. */
 export interface ResolvedModelsConfig {
+  costRouting?: NonNullable<NonNullable<WorkspaceConfig["models"]>["costRouting"]>;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
 
@@ -1033,7 +1037,15 @@ function resolveModels(file: WorkspaceConfig["models"], configPath: string): Res
   if (selection !== undefined && (typeof selection !== "object" || Array.isArray(selection))) {
     throw new Error(`${configPath}: models.selection must be a mapping`);
   }
+  const cost = file?.costRouting;
+  if (cost !== undefined && (!isRecord(cost) ||
+    Object.keys(cost).some(key => key !== "preferLowerCost" && key !== "maxTaskUsd") ||
+    (cost.preferLowerCost !== undefined && typeof cost.preferLowerCost !== "boolean") ||
+    (cost.maxTaskUsd !== undefined && (!Number.isFinite(cost.maxTaskUsd) || cost.maxTaskUsd <= 0)))) {
+    throw new Error(`${configPath}: models.costRouting takes preferLowerCost (boolean) and maxTaskUsd (positive finite USD)`);
+  }
   return {
+    ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),
     selection: {
       enabled: selection?.enabled === true,
       ...(selection?.shadowReviewedAt !== undefined ? { shadowReviewedAt: selection.shadowReviewedAt } : {}),
@@ -1373,6 +1385,13 @@ function validate(config: WorkspaceConfig, path: string): void {
   // with its config path instead of later at `Registry.init` (runtime registry design, PR 2).
   for (const [id, assistant] of Object.entries(config.assistants)) {
     problems.push(...runtimeConfigProblems(id, assistant?.provider, assistant?.options), ...accountCatalogProblems(id, assistant));
+    const cost = assistant?.costRouting;
+    if (cost !== undefined && (!isRecord(cost) ||
+      Object.keys(cost).some(key => key !== "taskKinds" && key !== "servingModel") ||
+      !Array.isArray(cost.taskKinds) || !cost.taskKinds.length || cost.taskKinds.some(kind => !TASK_KINDS.includes(kind)) ||
+      (cost.servingModel !== undefined && (assistant.provider !== "bedrock" || typeof cost.servingModel !== "string" || !cost.servingModel.trim())))) {
+      problems.push(`assistants.${id}.costRouting requires verified taskKinds and accepts a servingModel only for a pinned Bedrock deployment`);
+    }
   }
   if (typeof config.execution?.harnessModes?.single !== "boolean") {
     problems.push(

@@ -32,6 +32,8 @@ import type {
   ModelCandidateInput,
   ModelCatalogEntry,
   ModelRecommendation,
+  ModelPrice,
+  ModelPriceView,
   Provenance,
   RoutingExplanation,
   SelectionEvidenceSource,
@@ -678,6 +680,47 @@ export function priceApplicability(
     applicable: true,
     reason: `applies to ${appliesTo.servingProvider}${appliesTo.accountKind ? `/${appliesTo.accountKind}` : ''}`,
   };
+}
+
+/** Price evidence for the configured serving provider and account. */
+export function modelTariff(
+  deps: Pick<RecommendModelDeps, "db" | "config" | "now"> & { catalog?: ModelCatalogService },
+  assistantId: string,
+  provider: string,
+  selector: string,
+  freshOnly = false,
+): ModelPriceView | undefined {
+  try {
+    const catalog = deps.catalog?.list();
+    if (!catalog) return undefined;
+    const identity = resolveCandidateIdentity(deps.db, { assistantId, provider, selector, catalog, now: deps.now });
+    const entry = catalog.find(model => model.modelKey === identity.resolvedModelKey);
+    if (!entry) return undefined;
+    const accountKind = deps.config.assistants[assistantId]?.accountKind;
+    return applicablePrices(entry, { servingProvider: provider, accountKind }).find(row =>
+      !freshOnly || row.freshness === "fresh" || row.freshness === "live");
+  } catch {
+    return undefined;
+  }
+}
+
+export function modelPrice(
+  deps: Parameters<typeof modelTariff>[0], assistantId: string, provider: string, selector: string,
+): ModelPrice | undefined {
+  const price = modelTariff(deps, assistantId, provider, selector);
+  return price ? { pricingVersion: price.pricingVersion, inputPerMtok: price.inputPerMtok, outputPerMtok: price.outputPerMtok } : undefined;
+}
+
+/** Resolve the pinned deployment's tariff and exclude subscription equivalents from USD. */
+export function operatorTariff(
+  deps: Parameters<typeof modelTariff>[0], assistantId: string, provider: string, selector: string,
+): ModelPriceView | undefined {
+  const assistant = deps.config.assistants[assistantId];
+  if (assistant?.accountKind !== "api") return undefined;
+  const model = provider === "bedrock"
+    ? (selector === (assistant.options?.qualifier ?? "DEFAULT") ? assistant.costRouting?.servingModel : undefined)
+    : selector;
+  return model ? modelTariff(deps, assistantId, provider, model, true) : undefined;
 }
 
 /** Non-expired price rows proven to apply to this candidate's account, cheapest first. */

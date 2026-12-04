@@ -18,14 +18,13 @@
  */
 import {
   accumulateInRun, accumulateInRunExtras, combineUsageRecords, lateOverrun, remainingBudget, roundUsd, settleSession, taskConsumption,
-  type AgentSpec, type BudgetCaps, type BudgetOverrunPayload, type SessionSettlement, type SessionUsageRecord, type SettlementPrice, type TokenPair, type UsageObservation, type TaskConsumption, type UsageAccountingMode,
+  type AgentSpec, type BudgetCaps, type BudgetOverrunPayload, type SessionSettlement, type SessionUsageRecord, type TokenPair, type UsageObservation, type TaskConsumption, type UsageAccountingMode,
 } from "@agent-plane/core";
 import type { ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
 import type { ModelCatalogService } from "../model-catalog.js";
-import { resolveCandidateIdentity } from "../model-selection.js";
+import { modelTariff, operatorTariff } from "../model-selection.js";
 import type { Registry } from "../registry.js";
-import { modelPrice } from "./ports.js";
 
 export interface TaskAccountingDeps {
   db: Db;
@@ -33,6 +32,8 @@ export interface TaskAccountingDeps {
   registry: Registry;
   catalog?: ModelCatalogService;
   now?: () => Date;
+  /** Strict routing spend excludes API-equivalent USD and unpriced runs. */
+  routingUsdOnly?: boolean;
 }
 
 /** One run's settlement, with what it rests on. */
@@ -251,24 +252,6 @@ export class TaskAccounting {
     return n;
   }
 
-  /**
-   * `modelPrice` plus the cache-write rate of the row it chose.
-   * ponytail: second identity lookup because ports.ts is out of this slice; have modelPrice return the rate instead.
-   */
-  private price(assistantId: string, provider: string, model: string): SettlementPrice | undefined {
-    const price = modelPrice(this.d, assistantId, provider, model);
-    if (!price || !this.d.catalog) return price;
-    try {
-      const catalog = this.d.catalog.list();
-      const key = resolveCandidateIdentity(this.d.db, { assistantId, provider, selector: model, catalog, ...(this.d.now ? { now: this.d.now } : {}) }).resolvedModelKey;
-      const row = catalog.find((e) => e.modelKey === key)?.pricing
-        .find((p) => p.pricingVersion === price.pricingVersion && p.inputPerMtok === price.inputPerMtok && p.outputPerMtok === price.outputPerMtok);
-      return row?.cacheWritePerMtok !== undefined ? { ...price, cacheWritePerMtok: row.cacheWritePerMtok } : price;
-    } catch {
-      return price;
-    }
-  }
-
   private settle(rows: RunRow[]): RunSettlement[] {
     const assistants = new Map(this.d.registry.list().map((a) => [a.id, a]));
     const records = this.d.db.prepare(
@@ -297,9 +280,13 @@ export class TaskAccounting {
       const extras = accumulateInRunExtras(accounting, observations);
       const sessionRecords: SessionUsageRecord[] = (records.all(r.id) as Array<{
         event_id: string; accounting: "delta" | "cumulative"; tokens_in: number; tokens_out: number; cost_usd: number | null; api_equivalent_usd: number;
-      }>).map((x) => ({ eventId: x.event_id, accounting: x.accounting, tokensIn: x.tokens_in, tokensOut: x.tokens_out, costUsd: x.cost_usd, apiEquivalentUsd: x.api_equivalent_usd }));
+      }>).map((x) => ({ eventId: x.event_id, accounting: x.accounting, tokensIn: x.tokens_in, tokensOut: x.tokens_out, costUsd: x.cost_usd, ...(this.d.routingUsdOnly ? {} : { apiEquivalentUsd: x.api_equivalent_usd }) }));
       const model = r.model_resolved ?? r.model_requested ?? assistant?.manifestParsed?.core.models[0]?.id ?? null;
-      const price = model && assistant ? this.price(r.assistant_id, assistant.provider, model) : undefined;
+      const tariff = this.d.routingUsdOnly ? operatorTariff : modelTariff;
+      // Absence of a usage observation is not proof of zero consumption.
+      const hasUsage = inRun.input > 0 || inRun.output > 0 || sessionRecords.some(r => r.tokensIn > 0 || r.tokensOut > 0);
+      const price = model && assistant && (!this.d.routingUsdOnly || hasUsage)
+        ? tariff(this.d, r.assistant_id, assistant.provider, model) : undefined;
       const settled = settleSession({ inRun: { ...inRun, ...extras }, records: sessionRecords, ...(price ? { price } : {}) });
       const split = settled.source === "records" ? combineUsageRecords(sessionRecords).tokens : { input: Math.max(0, inRun.input), output: Math.max(0, inRun.output) };
       return { runId: r.id, assistantId: r.assistant_id, compositionRevisionId: r.composition_revision_id, model, accounting, ...settled, split };

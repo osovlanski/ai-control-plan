@@ -109,6 +109,10 @@ function decideRisk(kind: IntentKind, text: string): { risk: IntentRisk; evidenc
   return { risk: "normal", rule: "default-normal", evidence: ["rule default-normal: no high-risk term and kind is not review or research"] };
 }
 
+export function classifyIntentRisk(goal: string, constraints: readonly string[], kind: IntentKind) {
+  return decideRisk(kind, [goal, ...constraints].join("\n").toLowerCase());
+}
+
 const refs = (intent: ComposedIntent) => [
   `kind:${intent.kind}`, ...intent.domains.map((d) => `domain:${d}`), `complexity:${intent.complexity}`, `risk:${intent.risk}`,
 ];
@@ -118,8 +122,7 @@ export function intentStage(inputs: ComposerInputs): IntentStageResult {
   const kind: IntentKind = task.storedKind ?? classifyTaskV1(task.goal);
   const kindEvidence = task.storedKind ? "stored classifier v1 label" : "classifier v1 at read time (task predates stored labels)";
   const { domains, notes } = readDomains(repoSignals);
-  const text = [task.goal, ...task.constraints].join("\n").toLowerCase();
-  const risk = decideRisk(kind, text);
+  const risk = classifyIntentRisk(task.goal, task.constraints, kind);
   const computed: ComposedIntent = { kind, domains: sortedUnique(domains.keys()), complexity: "M", risk: risk.risk };
 
   const candidates: RawCandidate[] = [

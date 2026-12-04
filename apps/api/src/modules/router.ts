@@ -1,3 +1,5 @@
+import { estimateRoutingCosts } from "./route-cost.js";
+import { stricterApproval } from "./harness/control-plane-bridge.js";
 import { catalogDenials, freshAccountCatalog, unavailableModel } from "./account-catalog.js";
 import { accountKey, DEFAULT_ACCOUNTS } from "./accounts.js";
 import { QuotaProjection } from './quota.js';
@@ -5,9 +7,9 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { runtimeKindFor } from "@agent-plane/core";
+import { classifyIntentRisk, runtimeKindFor } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
@@ -31,7 +33,8 @@ export interface RouteCandidate {
   manifest: CapabilityManifest | null;
   accountModel?: string;
   modelFailures?: Map<string, string>;
-  accountFailures?: string[];
+  policyFailures?: string[];
+  cost?: RoutingCostEstimate;
 }
 
 export interface RouteRequest {
@@ -48,6 +51,7 @@ export interface RouteRequest {
   /** Assistants excluded by cooldown (failed/limited recently), with reason. */
   cooldowns: Map<string, string>;
   userOverride?: AssistantId;
+  preferLowerCost?: boolean;
   /**
    * K11 continuation preference: keep the work on the assistant that built the
    * checkpoint when it is still eligible. A PREFERENCE, never a bypass — it is
@@ -73,7 +77,7 @@ export interface RouteRequest {
  */
 export function route(req: RouteRequest, candidates: RouteCandidate[]): RoutingExplanation {
   const evaluated = candidates.map((c) => {
-    const failures = [...(c.accountFailures ?? [])];
+    const failures = [...(c.policyFailures ?? [])];
     if (!c.enabled) failures.push("disabled in workspace config");
     if (c.operatorDisabled) failures.push("disabled by operator");
     if (!c.manifest) failures.push("no capability manifest (sync has not run)");
@@ -92,7 +96,8 @@ export function route(req: RouteRequest, candidates: RouteCandidate[]): RoutingE
     const quota = projection ? projection.quota : latestQuota(c.manifest);
     if (quota && quota.usedPercent >= 100) failures.push("quota exhausted");
     return { assistantId: c.id, passedFilters: failures.length === 0, filterFailures: failures, quota,
-      ...(c.modelFailures?.size ? { excludedModels: Object.fromEntries(c.modelFailures) } : {}) };
+      ...(c.modelFailures?.size ? { excludedModels: Object.fromEntries(c.modelFailures) } : {}),
+      ...(c.cost ? { cost: c.cost } : {}) };
   });
 
   const eligible = evaluated.filter((e) => e.passedFilters);
@@ -112,6 +117,17 @@ export function route(req: RouteRequest, candidates: RouteCandidate[]): RoutingE
     return { candidates: evaluated, ruleFired: "no-eligible-candidate" };
   }
 
+  const priced = eligible.filter(candidate => candidate.cost?.estimate !== undefined);
+  if (req.preferLowerCost && priced.length) {
+    const minimum = Math.min(...priced.map(candidate => candidate.cost!.estimate!.typicalUsd));
+    const cheapest = priced.filter(candidate => candidate.cost!.estimate!.typicalUsd === minimum);
+    const result = chooseByProfile(req, cheapest, evaluated);
+    return { ...result, ruleFired: `lowest estimated USD per task ($${minimum}); ${result.ruleFired}` };
+  }
+  return chooseByProfile(req, eligible, evaluated);
+}
+
+function chooseByProfile(req: RouteRequest, eligible: RoutingExplanation["candidates"], evaluated: RoutingExplanation["candidates"]): RoutingExplanation {
   if (req.preferSame && eligible.some((e) => e.assistantId === req.preferSame)) {
     return {
       candidates: evaluated,
@@ -280,7 +296,7 @@ export interface RouteDeps {
   approvalMode?: ApprovalMode;
 }
 
-export interface RouteOptions { exclude?: string; override?: AssistantId; dispatchId?: string; modelOverride?: string }
+export interface RouteOptions { exclude?: string; override?: AssistantId; dispatchId?: string; modelOverride?: string; maxCostUsd?: number; approvalMode?: ApprovalMode; risk?: IntentRisk }
 
 /**
  * Everything `route()` needs for one task, plus the durable facts the explanation
@@ -292,6 +308,7 @@ export interface RouteInputs {
   candidates: RouteCandidate[];
   /** The task's durable intent. */
   intent: TaskIntent;
+  remainingUsd?: number | null;
   /** The dispatch's checkpoint anchor; present only when `options.dispatchId` named a dispatch of this task. */
   dispatch?: { checkpoint_id: string | null };
   /** K11 provenance, read back from the checkpoint anchor. Present only for the `context-yield` origin. */
@@ -311,29 +328,55 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const intent = JSON.parse(row.intent_json) as TaskIntent;
   const telemetry = new TelemetryService(deps.db);
   const scores = telemetry.scores();
-  for (const [id, score] of telemetry.scores(taskKindOf(row))) scores.set(id, score);
+  const kind = taskKindOf(row);
+  for (const [id, score] of telemetry.scores(kind)) scores.set(id, score);
   const now = deps.now?.() ?? new Date();
   const lane = row.run_as === "agent" ? "agent" : "plane";
   const modelsDenied = catalogDenials(deps.db, taskId);
   const accountOf = (id: string) => accountKey(deps.config.accounts ?? DEFAULT_ACCOUNTS, id, lane);
   const requested = intent.overrides?.model ?? options.modelOverride;
-  const candidates = deps.registry.list().map((a): RouteCandidate => {
+  const costPolicy = row.mode === "single" ? deps.config.models.costRouting : undefined;
+  let approval = deps.approvalMode ?? deps.config.policy.approvalMode;
+  if (costPolicy && deps.config.composer.enabled) {
+    const { risk } = classifyIntentRisk(intent.goal, intent.constraints, kind);
+    approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[risk] ?? approval);
+    if (options.risk) approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[options.risk] ?? approval);
+  }
+  if (costPolicy && options.approvalMode) approval = stricterApproval(approval, options.approvalMode);
+  const assistants = deps.registry.list();
+  const catalogs = new Map(assistants.map(a => [a.id, freshAccountCatalog(deps.config, a.id, lane, now)]));
+  const knownUnavailable = requested !== undefined && assistants.some(a => {
+    const catalog = catalogs.get(a.id);
+    return a.enabled === 1 && a.operator_state !== 'disabled' && catalog && unavailableModel(catalog, requested);
+  });
+  const candidates = assistants.map((a): RouteCandidate => {
     const conformanceBlocked = conformanceBlock(deps.db, deps.config, a);
-    const catalog = freshAccountCatalog(deps.config, a.id, lane, now);
+    const catalog = catalogs.get(a.id);
     const account = accountOf(a.id);
     const denial = modelsDenied.find(denied => denied.assistant_id === a.id ||
       (account.source === "declared" && accountOf(denied.assistant_id).key === account.key));
     const modelFailures = new Map<string, string>();
-    const accountFailures: string[] = [];
-    const approval = deps.approvalMode ?? deps.config.policy.approvalMode;
-    if ((catalog || modelsDenied.length) && approval !== "auto-approve" &&
+    const policyFailures: string[] = [];
+    if ((costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
       !runtimeKindFor(a.provider)?.approvalModes.includes(approval)) {
-      accountFailures.push(`runtime cannot enforce ${approval} approval mode`);
+      policyFailures.push(`runtime cannot enforce ${approval} approval mode`);
     }
     if (denial) {
-      accountFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
+      policyFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
     }
     let manifest = a.manifestParsed;
+    if ((costPolicy || knownUnavailable) && requested &&
+      !manifest?.core.models.some(model => model.id === requested) && !catalog?.models.includes(requested)) {
+      policyFailures.push(`runtime does not advertise the explicit selector ${requested}`);
+    }
+    if (costPolicy) {
+      const qualification = deps.config.assistants[a.id]?.costRouting;
+      const needsQualification = a.provider === "bedrock" || manifest?.providerDetail?.experimental === true;
+      if ((qualification && !qualification.taskKinds.includes(kind)) || (needsQualification && !qualification)) {
+        policyFailures.push(`runtime has no declared qualification for ${kind} tasks`);
+      }
+      if (approval === "read-only" && intent.repository) policyFailures.push("read-only approval mode blocks repository work");
+    }
     let accountModel: string | undefined;
     if (catalog && manifest) {
       const offered = manifest.core.models.filter(model => {
@@ -342,16 +385,16 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
         return !failure;
       });
       const explicitFailure = requested ? unavailableModel(catalog, requested) : undefined;
-      if (explicitFailure) accountFailures.push(explicitFailure);
+      if (explicitFailure) policyFailures.push(explicitFailure);
       else if (!requested && !offered.length) {
-        accountFailures.push(`No configured selector is available in the fresh catalog for account ${catalog.account}. Configure an available model or refresh the catalog after checking the active login.`);
+        policyFailures.push(`No configured selector is available in the fresh catalog for account ${catalog.account}. Configure an available model or refresh the catalog after checking the active login.`);
       }
       manifest = { ...manifest, core: { ...manifest.core, models: offered } };
       accountModel = offered[0]?.id;
     }
     return { id: a.id as AssistantId, enabled: a.enabled === 1 && a.id !== options.exclude,
       ...(a.operator_state === 'disabled' ? { operatorDisabled: true } : {}),
-      ...(conformanceBlocked ? { conformanceBlocked } : {}), manifest, accountFailures, modelFailures, accountModel };
+      ...(conformanceBlocked ? { conformanceBlocked } : {}), manifest, policyFailures, modelFailures, accountModel };
   });
   const dispatch = options.dispatchId ? deps.db.prepare('SELECT checkpoint_id FROM dispatches WHERE dispatch_id = ? AND task_id = ?').get(options.dispatchId, taskId) as { checkpoint_id: string | null } | undefined : undefined;
   // K11 provenance: read back from the checkpoint anchor, never from a second
@@ -365,8 +408,43 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     repoPathAllowed: !intent.repository || deps.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)),
     cooldowns: new Map(), scores, projections: new Map(deps.registry.list().map(a => [a.id, new QuotaProjection(deps.db, deps.now).for(a.id, a.manifestParsed)])), userOverride: options.override ?? intent.overrides?.assistantId,
     preferSame: continuation?.previousAssistantId as AssistantId | undefined,
+    preferLowerCost: costPolicy?.preferLowerCost,
   };
-  return { request, candidates, intent, ...(dispatch ? { dispatch } : {}), ...(continuation ? { continuation } : {}) };
+  let remainingUsd: number | null | undefined;
+  if (costPolicy) {
+    const baseline = route({ ...request, preferLowerCost: false }, candidates);
+    const recommendation = deps.catalog && deps.config.models.selection.enabled
+      ? modelRecommendation(deps, deps.catalog, intent, baseline.candidates, undefined) : undefined;
+    const preferred = recommendation?.activation.active
+      ? recommendation.candidates.find(candidate => candidate.label === recommendation.recommended)
+      : undefined;
+    const costs = estimateRoutingCosts(deps, taskId, kind, now, options.maxCostUsd);
+    remainingUsd = costs.remainingUsd;
+    for (const candidate of candidates) {
+      if (!baseline.candidates.find(c => c.assistantId === candidate.id)?.passedFilters ||
+        (request.userOverride && request.userOverride !== candidate.id)) continue;
+      const configured = deps.config.assistants[candidate.id];
+      if (!configured) continue;
+      const selector = requested ?? (preferred?.assistantId === candidate.id ? preferred.selector : undefined)
+        ?? candidate.manifest?.core.models[0]?.id;
+      const provider = configured.provider;
+      const minContext = intent.requirements?.minContextTokens;
+      if (minContext !== undefined) {
+        const model = provider === "bedrock" ? configured?.costRouting?.servingModel : selector;
+        const capacity = model ? deps.catalog?.resolve(`${provider}:${model}`).entry?.contextWindowTokens?.value : undefined;
+        if (capacity === undefined || capacity < minContext) candidate.policyFailures!.push(`runtime does not establish the required ${minContext}-token context window`);
+      }
+      const cost = costs.estimate(candidate.id, provider, selector);
+      if (remainingUsd === null) cost.budgetRefusal = "Remaining USD budget is unknown because prior task spend is unknown";
+      else if (remainingUsd !== undefined) {
+        if (!cost.estimate) cost.budgetRefusal = `Cannot verify the USD budget: ${cost.reason}`;
+        else if (cost.estimate.highUsd > remainingUsd) cost.budgetRefusal = `Estimated high cost $${cost.estimate.highUsd} exceeds remaining USD budget $${remainingUsd}`;
+      }
+      candidate.cost = cost;
+      if (cost.budgetRefusal) candidate.policyFailures!.push(cost.budgetRefusal);
+    }
+  }
+  return { request, candidates, intent, remainingUsd, ...(dispatch ? { dispatch } : {}), ...(continuation ? { continuation } : {}) };
 }
 
 /**
@@ -391,11 +469,15 @@ export function explainRoute(
   // decision, and request materialization projects that commitment into
   // `ExecutionRequest.model` — still the only authority, still the only writer
   // of `RunSpec.model` (CR-33).
+  const chosenCost = base.candidates.find(c => c.assistantId === base.chosen)?.cost;
+  const costModel = chosenCost?.estimate ? chosenCost.selector : undefined;
   const recommendation = deps.catalog
-    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, base.chosen)
+    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen)
     : undefined;
   const accountModel = inputs.candidates.find(c => c.id === base.chosen)?.accountModel;
   return { ...base, origin,
+    ...(costModel ? { costModel } : {}),
+    ...(inputs.remainingUsd !== undefined ? { remainingUsd: inputs.remainingUsd } : {}),
     ...(accountModel ? { accountModel } : {}),
     ...(recommendation ? { modelRecommendation: recommendation } : {}),
     ...(dispatch ? { dispatchId: options.dispatchId, continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' } } : {}),

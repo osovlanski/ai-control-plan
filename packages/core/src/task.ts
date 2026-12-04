@@ -89,6 +89,13 @@ export function continuationNextAction(envelope: TaskEnvelope): string | undefin
     : undefined;
 }
 
+export interface RoutingCostEstimate {
+  selector?: string;
+  estimate?: { typicalUsd: number; highUsd: number; pricingVersion: string; runIds: string[] };
+  reason?: string;
+  budgetRefusal?: string;
+}
+
 export interface RoutingExplanation {
   /** Durable wake provenance; absent for non-scheduler routing. */
   dispatchId?: string;
@@ -98,6 +105,7 @@ export interface RoutingExplanation {
     passedFilters: boolean;
     filterFailures: string[];
     excludedModels?: Record<string, string>;
+    cost?: RoutingCostEstimate;
     quota?: { usedPercent: number; resetsAt?: string };
   }>;
   ruleFired: string;
@@ -118,6 +126,9 @@ export interface RoutingExplanation {
   modelRecommendation?: ModelRecommendation;
   /** First configured selector eligible in the chosen assistant’s fresh account catalog. */
   accountModel?: string;
+  /** The selector priced by the routing decision, when it had a comparable estimate. */
+  costModel?: string;
+  remainingUsd?: number | null;
 }
 
 /** Everything needed to explain one context continuation after the fact. */
