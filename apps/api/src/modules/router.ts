@@ -1,10 +1,13 @@
+import { catalogDenials, freshAccountCatalog, unavailableModel } from "./account-catalog.js";
+import { accountKey, DEFAULT_ACCOUNTS } from "./accounts.js";
 import { QuotaProjection } from './quota.js';
-import type { ResolvedConfig } from '../config.js';
+import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
 import type { AssistantId, CapabilityManifest, ModelRecommendation, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
+import { runtimeKindFor } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
@@ -26,6 +29,9 @@ export interface RouteCandidate {
    */
   conformanceBlocked?: string;
   manifest: CapabilityManifest | null;
+  accountModel?: string;
+  modelFailures?: Map<string, string>;
+  accountFailures?: string[];
 }
 
 export interface RouteRequest {
@@ -67,7 +73,7 @@ export interface RouteRequest {
  */
 export function route(req: RouteRequest, candidates: RouteCandidate[]): RoutingExplanation {
   const evaluated = candidates.map((c) => {
-    const failures: string[] = [];
+    const failures = [...(c.accountFailures ?? [])];
     if (!c.enabled) failures.push("disabled in workspace config");
     if (c.operatorDisabled) failures.push("disabled by operator");
     if (!c.manifest) failures.push("no capability manifest (sync has not run)");
@@ -85,7 +91,8 @@ export function route(req: RouteRequest, candidates: RouteCandidate[]): RoutingE
     if (projection?.blockers.length) failures.push(`quota blocked: ${[...new Set(projection.blockers.map(b => `${b.kind} until ${b.retryAt} (${b.reason})`))].join('; ')}`);
     const quota = projection ? projection.quota : latestQuota(c.manifest);
     if (quota && quota.usedPercent >= 100) failures.push("quota exhausted");
-    return { assistantId: c.id, passedFilters: failures.length === 0, filterFailures: failures, quota };
+    return { assistantId: c.id, passedFilters: failures.length === 0, filterFailures: failures, quota,
+      ...(c.modelFailures?.size ? { excludedModels: Object.fromEntries(c.modelFailures) } : {}) };
   });
 
   const eligible = evaluated.filter((e) => e.passedFilters);
@@ -270,9 +277,10 @@ export interface RouteDeps {
    * because of, model intelligence (I-M3).
    */
   catalog?: ModelCatalogService;
+  approvalMode?: ApprovalMode;
 }
 
-export interface RouteOptions { exclude?: string; override?: AssistantId; dispatchId?: string }
+export interface RouteOptions { exclude?: string; override?: AssistantId; dispatchId?: string; modelOverride?: string }
 
 /**
  * Everything `route()` needs for one task, plus the durable facts the explanation
@@ -304,9 +312,46 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const telemetry = new TelemetryService(deps.db);
   const scores = telemetry.scores();
   for (const [id, score] of telemetry.scores(taskKindOf(row))) scores.set(id, score);
-  const candidates = deps.registry.list().map(a => {
+  const now = deps.now?.() ?? new Date();
+  const lane = row.run_as === "agent" ? "agent" : "plane";
+  const modelsDenied = catalogDenials(deps.db, taskId);
+  const accountOf = (id: string) => accountKey(deps.config.accounts ?? DEFAULT_ACCOUNTS, id, lane);
+  const requested = intent.overrides?.model ?? options.modelOverride;
+  const candidates = deps.registry.list().map((a): RouteCandidate => {
     const conformanceBlocked = conformanceBlock(deps.db, deps.config, a);
-    return { id: a.id as AssistantId, enabled: a.enabled === 1 && a.id !== options.exclude, ...(a.operator_state === 'disabled' ? { operatorDisabled: true } : {}), ...(conformanceBlocked ? { conformanceBlocked } : {}), manifest: a.manifestParsed };
+    const catalog = freshAccountCatalog(deps.config, a.id, lane, now);
+    const account = accountOf(a.id);
+    const denial = modelsDenied.find(denied => denied.assistant_id === a.id ||
+      (account.source === "declared" && accountOf(denied.assistant_id).key === account.key));
+    const modelFailures = new Map<string, string>();
+    const accountFailures: string[] = [];
+    const approval = deps.approvalMode ?? deps.config.policy.approvalMode;
+    if ((catalog || modelsDenied.length) && approval !== "auto-approve" &&
+      !runtimeKindFor(a.provider)?.approvalModes.includes(approval)) {
+      accountFailures.push(`runtime cannot enforce ${approval} approval mode`);
+    }
+    if (denial) {
+      accountFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
+    }
+    let manifest = a.manifestParsed;
+    let accountModel: string | undefined;
+    if (catalog && manifest) {
+      const offered = manifest.core.models.filter(model => {
+        const failure = unavailableModel(catalog, model.id);
+        if (failure) modelFailures.set(model.id, failure);
+        return !failure;
+      });
+      const explicitFailure = requested ? unavailableModel(catalog, requested) : undefined;
+      if (explicitFailure) accountFailures.push(explicitFailure);
+      else if (!requested && !offered.length) {
+        accountFailures.push(`No configured selector is available in the fresh catalog for account ${catalog.account}. Configure an available model or refresh the catalog after checking the active login.`);
+      }
+      manifest = { ...manifest, core: { ...manifest.core, models: offered } };
+      accountModel = offered[0]?.id;
+    }
+    return { id: a.id as AssistantId, enabled: a.enabled === 1 && a.id !== options.exclude,
+      ...(a.operator_state === 'disabled' ? { operatorDisabled: true } : {}),
+      ...(conformanceBlocked ? { conformanceBlocked } : {}), manifest, accountFailures, modelFailures, accountModel };
   });
   const dispatch = options.dispatchId ? deps.db.prepare('SELECT checkpoint_id FROM dispatches WHERE dispatch_id = ? AND task_id = ?').get(options.dispatchId, taskId) as { checkpoint_id: string | null } | undefined : undefined;
   // K11 provenance: read back from the checkpoint anchor, never from a second
@@ -349,7 +394,9 @@ export function explainRoute(
   const recommendation = deps.catalog
     ? modelRecommendation(deps, deps.catalog, intent, base.candidates, base.chosen)
     : undefined;
+  const accountModel = inputs.candidates.find(c => c.id === base.chosen)?.accountModel;
   return { ...base, origin,
+    ...(accountModel ? { accountModel } : {}),
     ...(recommendation ? { modelRecommendation: recommendation } : {}),
     ...(dispatch ? { dispatchId: options.dispatchId, continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' } } : {}),
     ...(continuation ? { contextContinuation: {

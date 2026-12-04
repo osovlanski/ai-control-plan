@@ -1,3 +1,4 @@
+import { codexTerminalError } from "./codex-terminal-error.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -244,7 +245,7 @@ export class CodexAdapter implements AgentAdapter {
       if (classifyLimit(message)) {
         emit({ type: "limit.hit", summary: `Provider limit: ${truncate(message)}`, raw: { message } });
       }
-      emit({ type: "error", summary: truncate(message), raw: { message } });
+      emit(codexTerminalError(message, { message }));
       emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
       state.queue.end();
     } finally {
@@ -294,7 +295,7 @@ export class CodexAdapter implements AgentAdapter {
         if (classifyLimit(message)) {
           emit({ type: "limit.hit", summary: `Provider limit: ${truncate(message)}`, raw: event });
         }
-        emit({ type: "error", summary: truncate(message), raw: event });
+        emit(codexTerminalError(message, event));
         emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
         return true;
       }
@@ -302,7 +303,7 @@ export class CodexAdapter implements AgentAdapter {
         if (classifyLimit(event.message)) {
           emit({ type: "limit.hit", summary: `Provider limit: ${truncate(event.message)}`, raw: event });
         }
-        emit({ type: "error", summary: truncate(event.message), raw: event });
+        emit(codexTerminalError(event.message, event));
         emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
         return true;
       }

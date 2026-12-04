@@ -130,9 +130,10 @@ export class RunEstimates {
     const assistant = chosen ? this.d.registry.get(chosen) : undefined;
     const rec = explained.modelRecommendation;
     const override = inputs.intent.overrides?.model;
-    const model = override ?? (rec?.mode === "applied" && rec.applied ? rec.applied.selector : null);
+    const model = override ?? (rec?.mode === "applied" && rec.applied ? rec.applied.selector : explained.accountModel ?? null);
     const modelSource = override ? "task override (requested selector)"
       : rec?.mode === "applied" && rec.applied ? "routing (K13 applied)"
+      : explained.accountModel ? "routing (account catalog)"
       : rec?.recommended ? `assistant default (K13 shadow suggests ${rec.recommended}; not applied)` : "assistant default";
     const subject: EstimateSubject = {
       assistantId: chosen, provider: assistant?.provider ?? null, model, modelSource,
