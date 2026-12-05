@@ -120,7 +120,8 @@ for (const harness of [true, false]) test.describe(harness ? "Harness session" :
     expect(answers).toHaveLength(1);
     await h.waitForState(id, "COMPLETED");
 
-    // The sleeping tab answers late, and the other way: the plane refuses it and the tab says so.
+    // The conflict is authoritative even when the sleeping tab cannot refresh its event history.
+    await other.route(`**/api/tasks/${id}/events`, route => route.fulfill({ status: 503 }));
     await other.getByRole("group", { name: "Approval requested" }).getByRole("button", { name: "Deny", exact: true }).click();
     await expect(other.getByText(/This approval was already answered/)).toBeVisible();
     await expect(other.getByRole("group", { name: "Approval requested" })).toHaveCount(0);
