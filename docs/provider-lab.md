@@ -147,13 +147,22 @@ another client has already loaded the model.
 
 Compare full matches and missed approvals on the shared corpus with the 6s
 Gemini arm. Timeouts and invalid responses count against the full-match rate
-and as missed approvals on approval-required cases. Consider an Ollama shadow
-trial only after repeated runs match at least 15 of 18 shared cases and 5 of 6
-holdout cases, with zero missed approvals. The six-case holdout is a screening
-check. This experiment measures direct classification and leaves task creation,
+and as missed approvals on approval-required cases. The direct benchmark scores both task kind and approval. Its comparison bar
+is at least 15 of 18 shared cases and 5 of 6 holdout cases in repeated runs,
+with zero missed approvals. The task-kind-only observer uses the separate
+screening gate below. This experiment measures direct classification and leaves task creation,
 approval policy, live routing, and the OCI daily schedule outside the benchmark.
 
 ### Task-kind-only Ollama shadow
+
+The revised prompt's screening gate uses 32 eligible Hebrew and mixed-language
+intake cases, with eight per task kind. It requires at least 28/32 correct
+overall, at least 6/8 per kind, at most one false reclassification of a
+true-general case, and zero timeouts or invalid outputs. The revised prompt
+scored 30/32 with zero false reclassifications of true-general cases on the
+fresh holdout. Approval flags are diagnostic for this gate. Passing supports
+an opt-in observation trial.
+
 
 The API enables this observer only when `AOS_OLLAMA_TASK_SHADOW=1`. It uses
 `qwen3:8b` at `127.0.0.1:11434` and verifies the model digest before
@@ -177,3 +186,16 @@ AOS_OLLAMA_LIVE_SMOKE=1 pnpm --filter @agent-plane/api exec vitest run test/olla
 For the direct lab comparison, pass `--model qwen3:8b` and its full model
 digest. The lab defaults to `qwen3:4b`. The intake holdout runner accepts the
 frozen fixture or prompt-revision protocol from a local output directory.
+
+Run intake preflight from the repository root with the original, byte-for-byte
+`fixtures.json` or `protocol.json` in its corresponding output directory.
+The runner verifies each input against its expected SHA-256. Preflight uses
+a stub observer transport and a disposable workspace.
+
+```sh
+pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
+  "$HOME/aos-provider-lab/ollama-hebrew-holdout" "$(mktemp -d)" preflight
+
+pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
+  "$HOME/aos-provider-lab/ollama-prompt-revision" "$(mktemp -d)" preflight prompt-revision
+```
