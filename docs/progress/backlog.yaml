@@ -313,3 +313,48 @@ items:
     night: false
     source: "itay 2026-11-21 spec item 4"
     notes: "Paid verification runs stay pending budget approval. Compare verified pass rate and total usage against the current workflow on the same acceptance checks (with p1-6-scorecard)."
+
+  - id: backup-wrapper-json-output
+    title: "Keep the nightly backup wrapper's command output valid JSON"
+    phase: "Operator recovery follow-up"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["setup/aos-backup", "apps/api/test/backup-timer.test.ts"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "G18 recovery drill, 2026-12-04"
+    notes: >-
+      The backup package-script invocation printed a pnpm banner before the JSON, so
+      the nightly wrapper could fail before calling the off-host hook. Use
+      pnpm --filter @agent-plane/api exec tsx src/bin/autopilot-backup.ts
+      to invoke the existing CLI directly. Update the existing stub to reproduce
+      the old command's banner, verify the exact new invocation, and assert
+      that the off-host hook receives the matching DB and manifest exactly once.
+      Preserve the failure behavior that skips the hook when the backup command fails.
+      Scope the change to the repository wrapper and its tests.
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 600
+          criterion: "The acceptance snapshot installs dependencies from the local store."
+        - run: "bash -n setup/aos-backup && grep -Fq 'pnpm --filter @agent-plane/api exec tsx src/bin/autopilot-backup.ts' setup/aos-backup"
+          replaySafe: true
+          timeoutSec: 30
+          criterion: "The backup wrapper passes shell syntax checks and invokes the existing JSON CLI directly."
+        - run: "pnpm --filter @agent-plane/api exec vitest run test/backup-timer.test.ts"
+          replaySafe: true
+          timeoutSec: 120
+          criterion: "The isolated wrapper tests cover JSON parsing, DB and manifest delivery to the hook, and skipping the hook on backup failure."
+      writable:
+        - node_modules
+        - apps/api/node_modules
+        - apps/cli/node_modules
+        - apps/mcp/node_modules
+        - apps/web/node_modules
+        - packages/core/node_modules
+        - packages/adapters/node_modules
+        - packages/oidc/node_modules
+        - eval/node_modules
