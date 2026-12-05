@@ -2,7 +2,7 @@
 # aos-backup: nightly plane database backup, then an optional operator-owned off-host hook (P0-7).
 #
 # Run by aos-backup.service (a user unit, as the plane's operator user). It does two things:
-#   1. `pnpm --filter @agent-plane/api backup` in the repo (the P0-7b script: online, integrity-
+#   1. Runs the backup CLI in the repo (the P0-7b script: online, integrity-
 #      checked copy with a sha256 manifest, local pruning, `autopilot.backup.destination` if set).
 #   2. If an off-host hook exists, runs it with the new backup's paths. Off by default.
 #
@@ -22,7 +22,8 @@ timeout_s="${AOS_BACKUP_HOOK_TIMEOUT:-1800}"
 
 log() { printf 'aos-backup: %s\n' "$*"; }
 
-out="$(cd "$repo" && pnpm --filter @agent-plane/api backup)" || { log "backup failed"; exit 1; }
+# Invoke the CLI directly so pnpm does not prefix the JSON with a package-script banner.
+out="$(cd "$repo" && pnpm --filter @agent-plane/api exec node --import tsx src/bin/autopilot-backup.ts)" || { log "backup failed"; exit 1; }
 printf '%s\n' "$out"
 
 db="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).path;if(typeof p!=="string"||!p)process.exit(1);process.stdout.write(p)})')" \

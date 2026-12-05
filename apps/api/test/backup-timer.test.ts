@@ -16,6 +16,9 @@ let root: string, home: string, bin: string, backups: string;
 function stubPnpm(opts: { fail?: boolean } = {}) {
   writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env bash
 echo "$@" >> "${root}/pnpm-calls"
+if [[ "$*" == "--filter @agent-plane/api backup" ]]; then
+  printf '%s\\n' "> @agent-plane/api backup" "> tsx src/bin/autopilot-backup.ts"
+fi
 ${opts.fail ? "exit 3" : `echo '{ "backup": {}, "path": "${backups}/agent-plane-20261201T033000Z.db" }'`}
 `);
   chmodSync(join(bin, "pnpm"), 0o755);
@@ -51,7 +54,7 @@ describe("setup/aos-backup", () => {
   it("runs the P0-7b backup script and, with no hook configured, stops at the local copy", () => {
     const r = run();
     expect(r.code).toBe(0);
-    expect(readFileSync(join(root, "pnpm-calls"), "utf8").trim()).toBe("--filter @agent-plane/api backup");
+    expect(readFileSync(join(root, "pnpm-calls"), "utf8").trim()).toBe("--filter @agent-plane/api exec node --import tsx src/bin/autopilot-backup.ts");
     expect(r.out).toContain("local backup only");
   });
 
@@ -64,7 +67,7 @@ describe("setup/aos-backup", () => {
   });
 
   it("passes the new backup and manifest to the operator's hook", () => {
-    hook(`echo "$1 $2 $AOS_BACKUP_DB $AOS_BACKUP_MANIFEST" > "${root}/hook-args"`);
+    hook(`echo "$1 $2 $AOS_BACKUP_DB $AOS_BACKUP_MANIFEST" >> "${root}/hook-args"`);
     const r = run();
     expect(r.code).toBe(0);
     const db = join(backups, "agent-plane-20261201T033000Z.db"), mf = join(backups, "agent-plane-20261201T033000Z.json");
