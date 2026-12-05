@@ -14,7 +14,7 @@ import {
   assetRows, boundRevisions, memoryChips, budgetLines, chosenRefs, fmtInt, fmtMs, fmtUsd, overrunText, rejectedRefs, runCost, runTokens,
   shortDigest, specRows, STAGE_LABELS, stageState, unboundRevisions,
   type Figure, type Method,
-} from "./composition.js";
+} from "./composition-format.js";
 
 const FAILURE_HINT: Record<string, string> = {
   no_candidate: "no assistant passed the hard filters",

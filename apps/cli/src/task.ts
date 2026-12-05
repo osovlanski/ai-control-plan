@@ -22,7 +22,7 @@ import type {
 import type { CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
-import { STAGE_LABELS, specRows } from "../../web/src/composition.js";
+import { STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
 import { liveSessions, pendingApprovals } from "../../web/src/task-reconcile.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";

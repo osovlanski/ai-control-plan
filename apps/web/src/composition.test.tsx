@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentSpecDraft, ComposerStage, DecisionStage } from "@agent-plane/core";
 import type { BudgetRunSettlement, CompositionBudget, CompositionHistory, MemoryShadowRow } from "./api.js";
 import { DecisionView, MemoryShadowChips } from "./Composition.js";
-import { memoryChips, boundRevisions, budgetLines, chosenRefs, rejectedRefs, runCost, runTokens, shortDigest, specRows, stageState, unboundRevisions } from "./composition.js";
+import { memoryChips, boundRevisions, budgetLines, chosenRefs, rejectedRefs, runCost, runTokens, shortDigest, specRows, stageState, unboundRevisions } from "./composition-format.js";
 
 const D = (c: string) => `sha256:${c.repeat(64)}`;
 
