@@ -83,7 +83,7 @@ api:
       issuer: https://accounts.google.com
       clientId: <Web OAuth client id from step 1>
       clientSecretFile: <plane dir>/remote-oidc-client-secret
-      owner: { issuer: https://accounts.google.com, subject: <owner sub from step 2> }
+      owner: { issuer: https://accounts.google.com, subject: "<owner sub from step 2>" }
     grants:
       - tasks.read
       - events.read
@@ -104,6 +104,7 @@ mcp:
 
 Notes.
 
+- Keep the owner subject quoted as a YAML string so the numeric ID is read exactly.
 - These explicit grants cover the mission workflow. `tasks.read` covers the mission record.
   `events.read` and `events.stream` cover history, reconnect and live updates. The other
   read grants cover the mission's route, sessions and supporting evidence.
@@ -204,8 +205,8 @@ can no longer open the link.
 
 ## 7. Sign in from the phone
 
-On the phone (Tailscale on): open `<canonicalOrigin>`, sign in with the owner Google account, land
-on the Missions view.
+On the phone (Tailscale on), open `<canonicalOrigin>`, sign in with the owner Google account,
+then tap **Missions**.
 
 Verify:
 
