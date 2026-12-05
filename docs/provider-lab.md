@@ -124,3 +124,31 @@ each model's Markdown report. Run decisions and evidence remain on OCI.
 A recommendation is marked as requiring operator approval. Applying it is a
 separate explicit operator action. Pause the schedule with
 `systemctl --user disable --now aos-provider-lab.timer`.
+
+## Ollama classification benchmark on a personal Mac
+
+Start the local Ollama server and install the candidate with `ollama pull qwen3:4b`.
+Read the full digest for `qwen3:4b` from `curl -fsS http://127.0.0.1:11434/api/tags`.
+Run from the checkout with dependencies installed.
+
+```sh
+ollama stop qwen3:4b
+pnpm provider:lab ollama --live --digest FULL_MODEL_DIGEST --out "$HOME/aos-provider-lab/ollama-v1"
+```
+
+Stop the model before the batch if you want the first request to include model
+loading. Avoid concurrent Ollama traffic. The CLI confirms the expected digest
+before and after the batch. It submits 24 synthetic goals sequentially to the
+local server, with a six-second deadline, structured output, and no retries.
+The JSON records expected labels, validated suggestions, timings and failures.
+The Markdown report splits the shared Gemini corpus and six new Hebrew cases.
+The first request's timing is shown separately. Loading need not be cold if
+another client has already loaded the model.
+
+Compare full matches and missed approvals on the shared corpus with the 6s
+Gemini arm. Timeouts and invalid responses count against the full-match rate
+and as missed approvals on approval-required cases. Consider an Ollama shadow
+trial only after repeated runs match at least 15 of 18 shared cases and 5 of 6
+holdout cases, with zero missed approvals. The six-case holdout is a screening
+check. This experiment measures direct classification and leaves task creation,
+approval policy, live routing, and the OCI daily schedule outside the benchmark.

@@ -6,9 +6,11 @@ import { renderReport } from "../provider-lab/report.js";
 import { atomicWrite, readRuns, writeRun } from "../provider-lab/results.js";
 import { runAutopilot } from "../provider-lab/autopilot.js";
 import { runGemini } from "../provider-lab/run-gemini.js";
+import { renderOllamaReport, runOllama } from "../provider-lab/run-ollama.js";
 
 const usage = `Usage:
   pnpm provider:lab gemini (--live | --mock | --mock-error) --max-requests ${maxRequests} [--version v1|v2] --out DIR
+  pnpm provider:lab ollama --live --digest SHA256 --out DIR
   pnpm provider:lab report [--version v1|v2] --out DIR
   pnpm provider:lab autopilot --config FILE --out DIR [--preview]`;
 
@@ -16,7 +18,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      config: { type: "string" }, preview: { type: "boolean" },
+      digest: { type: "string" }, config: { type: "string" }, preview: { type: "boolean" },
       live: { type: "boolean" }, mock: { type: "boolean" }, "mock-error": { type: "boolean" },
       out: { type: "string" }, "max-requests": { type: "string" }, help: { type: "boolean" }, version: { type: "string" },
     },
@@ -27,6 +29,19 @@ async function main() {
   }
   const [command] = positionals;
   const modes = (["live", "mock", "mock-error"] as const).filter(mode => values[mode]);
+  if (command === "ollama" && positionals.length === 1 && values.out && values.digest
+    && /^[0-9a-f]{64}$/.test(values.digest) && modes.length === 1 && values.live
+    && !values.config && !values.preview && values.version === undefined && values["max-requests"] === undefined) {
+    const out = resolve(values.out);
+    const run = await runOllama(values.digest);
+    mkdirSync(out, { recursive: true, mode: 0o700 });
+    const file = join(out, `ollama-${run.id}.json`);
+    atomicWrite(file, JSON.stringify(run, null, 2) + "\n");
+    atomicWrite(join(out, `ollama-${run.id}.md`), renderOllamaReport(run));
+    console.log(`Saved ${file} and its Markdown report (${run.trials.length} trials).`);
+    return;
+  }
+  if (values.digest !== undefined) throw new Error(usage);
   if (command === "autopilot" && positionals.length === 1 && values.out && values.config
     && modes.length === 0 && values.version === undefined && values["max-requests"] === undefined) {
     console.log(await runAutopilot(JSON.parse(readFileSync(resolve(values.config), "utf8")), resolve(values.out), values.preview === true));
