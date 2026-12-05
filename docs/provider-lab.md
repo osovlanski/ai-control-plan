@@ -187,15 +187,23 @@ For the direct lab comparison, pass `--model qwen3:8b` and its full model
 digest. The lab defaults to `qwen3:4b`. The intake holdout runner accepts the
 frozen fixture or prompt-revision protocol from a local output directory.
 
-Run intake preflight from the repository root with the original, byte-for-byte
-`fixtures.json` or `protocol.json` in its corresponding output directory.
-The runner verifies each input against its expected SHA-256. Preflight uses
-a stub observer transport and a disposable workspace.
+The runner verifies the SHA-256 of the frozen holdout fixtures or revision
+protocol. Both inputs are checked in under `apps/api/src/provider-lab/fixtures/ollama-hebrew/`. Copy them
+to a temporary output directory to keep generated results out of the checkout.
+Run these commands from the repository root after installing dependencies.
+Preflight uses a stub observer transport and disposable workspaces.
 
 ```sh
-pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
-  "$HOME/aos-provider-lab/ollama-hebrew-holdout" "$(mktemp -d)" preflight
+lab_out="$(mktemp -d)"
+cp apps/api/src/provider-lab/fixtures/ollama-hebrew/{fixtures,protocol}.json "$lab_out/"
 
 pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
-  "$HOME/aos-provider-lab/ollama-prompt-revision" "$(mktemp -d)" preflight prompt-revision
+  "$lab_out" "$(mktemp -d)" preflight
+
+pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
+  "$lab_out" "$(mktemp -d)" preflight prompt-revision
 ```
+
+For a live replay, use `live` in place of `preflight` with the pinned local
+Ollama version and model. Use a separate output directory for each experiment,
+because each writes `results.json`.
