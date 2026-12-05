@@ -152,3 +152,28 @@ trial only after repeated runs match at least 15 of 18 shared cases and 5 of 6
 holdout cases, with zero missed approvals. The six-case holdout is a screening
 check. This experiment measures direct classification and leaves task creation,
 approval policy, live routing, and the OCI daily schedule outside the benchmark.
+
+### Task-kind-only Ollama shadow
+
+The API enables this observer only when `AOS_OLLAMA_TASK_SHADOW=1`. It uses
+`qwen3:8b` at `127.0.0.1:11434` and verifies the model digest before
+inference and before publishing a suggestion. It shares the Hebrew
+`general` intake filter and 2,000-character goal limit with the Gemini
+observer. Ollama has one in-flight observation and a six-second total
+deadline. Task creation, stored task kind, routing, and approvals use the
+existing path.
+
+- Model digest `500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41`
+- Revised prompt SHA-256 `c8e265a1429681996d340fa3c1c743fff2843b41da2fc6d6544e4728fdd42d79`
+
+With the pinned model installed in a local Ollama 0.40.18 instance, run the
+authenticated HTTP smoke from the repository root. The test enables shadow
+in its temporary workspace.
+
+```sh
+AOS_OLLAMA_LIVE_SMOKE=1 pnpm --filter @agent-plane/api exec vitest run test/ollama-task-shadow.test.ts -t 'smokes pinned Ollama'
+```
+
+For the direct lab comparison, pass `--model qwen3:8b` and its full model
+digest. The lab defaults to `qwen3:4b`. The intake holdout runner accepts the
+frozen fixture or prompt-revision protocol from a local output directory.
