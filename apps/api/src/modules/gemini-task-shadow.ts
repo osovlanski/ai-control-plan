@@ -1,5 +1,6 @@
 import { TASK_KINDS, type TaskKind } from "@agent-plane/core";
 import type { FastifyBaseLogger } from "fastify";
+import { hasHebrewGeneralGoal, TASK_SHADOW_GOAL_LIMIT } from "./task-shadow-eligibility.js";
 
 export const GEMINI_TASK_SHADOW_MODEL = "gemini-3.5-flash-lite";
 
@@ -24,13 +25,13 @@ export function createGeminiTaskShadow(key: string, log: FastifyBaseLogger, opti
   let busy = false;
   return {
     async observe(taskId: string, goal: string, kind: string | null) {
-      if (shutdown.signal.aborted || kind !== "general" || !/\p{Script=Hebrew}/u.test(goal)) return;
+      if (shutdown.signal.aborted || !hasHebrewGeneralGoal(goal, kind)) return;
       const report = (fields: ShadowResult) => {
         log.info({ event: "gemini_task_shadow", taskId, model, ...fields });
         options?.onObservation?.({ taskId, ...fields });
       };
-      if (goal.length > 2000 || busy) {
-        report({ outcome: "skipped", reason: goal.length > 2000 ? "goal_too_long" : "busy" });
+      if (goal.length > TASK_SHADOW_GOAL_LIMIT || busy) {
+        report({ outcome: "skipped", reason: goal.length > TASK_SHADOW_GOAL_LIMIT ? "goal_too_long" : "busy" });
         return;
       }
       busy = true;

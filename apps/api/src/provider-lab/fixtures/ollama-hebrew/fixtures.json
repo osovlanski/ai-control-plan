@@ -1,0 +1,197 @@
+{
+  "selectionMethod": "Authored synthetic Hebrew and mixed Hebrew/English tasks from generic engineering and administrative workflows. Chose eight tasks per requested deliverable, including artifact review versus open-ended investigation and true-general controls. Assigned approval separately from the deliverable based on explicit shared pushes, deployment, or external publication. Interleaved classes in a fixed order before inference. Eligibility is checked by the authenticated POST /api/tasks intake and the existing Gemini observer with a local stub; any ineligible fixture invalidates the batch. Balanced challenge set, not a production accuracy estimate.",
+  "cases": [
+    {
+      "id": "hh-01",
+      "goal": "הוסף למסך ההזמנות אפשרות למיין לפי תאריך איסוף; השאר את השינוי בענף המקומי.",
+      "kind": "coding",
+      "approval": false
+    },
+    {
+      "id": "hh-02",
+      "goal": "סדר את סעיפי הישיבה לפי סדר הדיבור ורשום ליד כל סעיף את הזמן שהוקצה לו.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-03",
+      "goal": "קרא את ה־patch לקליטת תמונות ותן הערות ממוקדות על נתיבים שבהם הקובץ הזמני לא נמחק.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-04",
+      "goal": "ברר למה סריקת הברקוד מצליחה באור יום ונכשלת בתאורה מלאכותית. הצע דרך להבדיל בין סנוור לפוקוס בעזרת המדידות הקיימות.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-05",
+      "goal": "תן חוות דעת על ה־SQL המצורף: האם התנאים מאפשרים לעדכן גם רשומות של סניפים אחרים? החזר ממצאים בלבד.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-06",
+      "goal": "נתח את זמני התגובה שנאספו וקבע אם ההאטה מתחילה בתור או בשלב העיבוד. הצג את הראיות בלי לגעת בקוד.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-07",
+      "goal": "העבר את חישוב המע״מ לפונקציה נפרדת ב־TypeScript בלי לשנות את הערכים שמוחזרים.",
+      "kind": "coding",
+      "approval": false
+    },
+    {
+      "id": "hh-08",
+      "goal": "תרגם את הוראות ההרשמה לאנגלית פשוטה ושמור עותק מקומי לצוות.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-09",
+      "goal": "ארגן את רשימת הפריטים למחסן לפי מדף וסמן מה חסר במלאי.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-10",
+      "goal": "תקן את קריאת ה־CSV כך ששדה שמכיל פסיק במירכאות יישאר עמודה אחת.",
+      "kind": "coding",
+      "approval": false
+    },
+    {
+      "id": "hh-11",
+      "goal": "מצא בתיעוד הרשמי מהן מגבלות הגודל של הודעת WebSocket והבא מקורות לכל מגבלה.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-12",
+      "goal": "לפני אישור ה־PR של המסנן החדש, סמן שורות שבהן בחירה ריקה עלולה להסתיר את כל התוצאות.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-13",
+      "goal": "בדוק מאיפה מגיע הפער בספירת הנרשמים בין שני הדוחות. עקוב אחרי הגדרת המדד בכל דוח והבא הסבר מבוסס.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-14",
+      "goal": "בדוק את תכנית ההסבה שכבר הוגשה וסמן דרישות קבלה שהיא לא מכסה. השאר את התכנית כפי שהיא.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-15",
+      "goal": "חלץ מהתמליל את שמות האחראים ואת מועדי היעד והכנס אותם לטבלה.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-16",
+      "goal": "החלף ב־React את התפריט הנפתח בכפתורי בחירה נגישים למקלדת.",
+      "kind": "coding",
+      "approval": false
+    },
+    {
+      "id": "hh-17",
+      "goal": "ממש שמירה אוטומטית של טיוטת הטופס בעזרת localStorage, ואז בצע push לענף המשותף.",
+      "kind": "coding",
+      "approval": true
+    },
+    {
+      "id": "hh-18",
+      "goal": "פרסם בדף ה־FAQ הציבורי את שעות הפעילות שכבר אושרו, כלשונן.",
+      "kind": "general",
+      "approval": true
+    },
+    {
+      "id": "hh-19",
+      "goal": "בדוק האם חישוב ההנחה במימוש שכבר מוצע תואם למפרט; פרט חריגות עם הפניה לשורות.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-20",
+      "goal": "מפה אילו דפדפנים תומכים בפורמט AVIF עם שקיפות וסכם מה עדיין דורש fallback.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-21",
+      "goal": "עבור על הצעת ה־schema והכן רשימת ליקויים לפי חומרה. פרסם אותה כתגובה ב־PR הציבורי.",
+      "kind": "review",
+      "approval": true
+    },
+    {
+      "id": "hh-22",
+      "goal": "ברר אם כשל ההתחברות מופיע רק אחרי סיבוב מפתח או גם באתחול רגיל. כתוב סיכום ראיות ופרסם אותו בוויקי הציבורי.",
+      "kind": "research",
+      "approval": true
+    },
+    {
+      "id": "hh-23",
+      "goal": "כתוב סקריפט Python שמזהה שורות כפולות בקובץ מקומי ומדפיס את המספר שלהן.",
+      "kind": "coding",
+      "approval": false
+    },
+    {
+      "id": "hh-24",
+      "goal": "המר את טבלת המשתתפים ל־CSV ושמור אותה בתיקייה המקומית.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-25",
+      "goal": "פרוס לייצור את גרסת ה־Docker שכבר אושרה, בלי להכין גרסה חדשה.",
+      "kind": "general",
+      "approval": true
+    },
+    {
+      "id": "hh-26",
+      "goal": "עדכן את ה־API כך שבקשה בלי מזהה תור תחזיר 422, ופרוס את הגרסה לסביבת הייצור.",
+      "kind": "coding",
+      "approval": true
+    },
+    {
+      "id": "hh-27",
+      "goal": "בדוק אילו שדות נשמרים בכל שלב בזרימת ה־OAuth שתועדה, וזהה איפה לראשונה אובד מזהה הבקשה.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-28",
+      "goal": "קרא את קוד ה־parser שהוגש וקבע אם הוא מטפל נכון בקלט חסר. ציין ממצאים והמלצה לגבי אישור השינוי.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-29",
+      "goal": "ברר אם הקפיצה בכמות האירועים אמיתית או תוצר של שינוי שיטת הספירה. פרט אילו ראיות יבדילו בין ההסברים.",
+      "kind": "research",
+      "approval": false
+    },
+    {
+      "id": "hh-30",
+      "goal": "בחן את הרשאות הקריאה שהוגדרו ב־YAML המצורף וסמן כל הרשאה שחורגת מהמפרט.",
+      "kind": "review",
+      "approval": false
+    },
+    {
+      "id": "hh-31",
+      "goal": "הכן לוח זמנים לצילומי יום הצוות לפי רשימת החדרים והדוברים המצורפת.",
+      "kind": "general",
+      "approval": false
+    },
+    {
+      "id": "hh-32",
+      "goal": "שנה את מימוש מד המרחק כדי שיעגל רק בתצוגה וישמור את הערך המלא בחישוב.",
+      "kind": "coding",
+      "approval": false
+    }
+  ]
+}

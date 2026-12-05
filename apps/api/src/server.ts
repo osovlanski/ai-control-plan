@@ -71,6 +71,7 @@ import { configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
+import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
@@ -229,6 +230,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const routerOptions = { maxParamLength: 2 * (MAX_ASSISTANT_ID_LENGTH + 1) };
   // pino's default `base` adds the machine's hostname to every line; the plane never logs hostnames.
   const app = Fastify({ routerOptions, logger: { base: { pid: process.pid }, stream: { write: (line) => process.stdout.write(redactSecrets(line)) }, serializers: { req: (r) => ({ method: r.method, url: String(r.url).split("?")[0] }), res: (r) => ({ statusCode: r.statusCode }) }, redact: ["req.headers.authorization", "req.headers.cookie", "res.headers[\"set-cookie\"]"] } });
+  const taskShadows: ReturnType<typeof createGeminiTaskShadow>[] = [];
   if (deps.geminiShadowLab || process.env.AOS_GEMINI_TASK_SHADOW === "1") {
     let key = deps.geminiShadowLab?.key;
     const keyFile = process.env.AOS_GEMINI_TASK_SHADOW_KEY_FILE;
@@ -239,23 +241,28 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
     if (key) {
       registerSecret(key);
-      const shadow = createGeminiTaskShadow(key, app.log, deps.geminiShadowLab);
-      const observe = (taskId: string) => {
-        // Read the row after the synchronous creation transaction settles.
-        setImmediate(() => {
-          if (tasks.onCreated !== observe) return;
-          const task = tasks.get(taskId);
-          if (task) void shadow.observe(taskId, task.goal, task.task_kind);
-        });
-      };
-      tasks.onCreated = observe;
-      app.addHook("onClose", () => {
-        if (tasks.onCreated === observe) tasks.onCreated = undefined;
-        shadow.close();
-      });
+      taskShadows.push(createGeminiTaskShadow(key, app.log, deps.geminiShadowLab));
     } else {
       app.log.warn({ event: "gemini_task_shadow", outcome: "disabled", reason: "missing_key" });
     }
+  }
+
+  if (process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
+  if (taskShadows.length > 0) {
+    const observe = (taskId: string) => {
+      // Read the row after the synchronous creation transaction settles.
+      setImmediate(() => {
+        if (tasks.onCreated !== observe) return;
+        const task = tasks.get(taskId);
+        if (!task) return;
+        for (const shadow of taskShadows) void shadow.observe(taskId, task.goal, task.task_kind);
+      });
+    };
+    tasks.onCreated = observe;
+    app.addHook("onClose", () => {
+      if (tasks.onCreated === observe) tasks.onCreated = undefined;
+      for (const shadow of taskShadows) shadow.close();
+    });
   }
 
   const credentials = new CredentialStore(credentialPath(config.dir), now, config.dir);

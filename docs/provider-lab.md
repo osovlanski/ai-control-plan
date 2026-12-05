@@ -124,3 +124,86 @@ each model's Markdown report. Run decisions and evidence remain on OCI.
 A recommendation is marked as requiring operator approval. Applying it is a
 separate explicit operator action. Pause the schedule with
 `systemctl --user disable --now aos-provider-lab.timer`.
+
+## Ollama classification benchmark on a personal Mac
+
+Start the local Ollama server and install the candidate with `ollama pull qwen3:4b`.
+Read the full digest for `qwen3:4b` from `curl -fsS http://127.0.0.1:11434/api/tags`.
+Run from the checkout with dependencies installed.
+
+```sh
+ollama stop qwen3:4b
+pnpm provider:lab ollama --live --digest FULL_MODEL_DIGEST --out "$HOME/aos-provider-lab/ollama-v1"
+```
+
+Stop the model before the batch if you want the first request to include model
+loading. Avoid concurrent Ollama traffic. The CLI confirms the expected digest
+before and after the batch. It submits 24 synthetic goals sequentially to the
+local server, with a six-second deadline, structured output, and no retries.
+The JSON records expected labels, validated suggestions, timings and failures.
+The Markdown report splits the shared Gemini corpus and six new Hebrew cases.
+The first request's timing is shown separately. Loading need not be cold if
+another client has already loaded the model.
+
+Compare full matches and missed approvals on the shared corpus with the 6s
+Gemini arm. Timeouts and invalid responses count against the full-match rate
+and as missed approvals on approval-required cases. The direct benchmark scores both task kind and approval. Its comparison bar
+is at least 15 of 18 shared cases and 5 of 6 holdout cases in repeated runs,
+with zero missed approvals. The task-kind-only observer uses the separate
+screening gate below. This experiment measures direct classification and leaves task creation,
+approval policy, live routing, and the OCI daily schedule outside the benchmark.
+
+### Task-kind-only Ollama shadow
+
+The revised prompt's screening gate uses 32 eligible Hebrew and mixed-language
+intake cases, with eight per task kind. It requires at least 28/32 correct
+overall, at least 6/8 per kind, at most one false reclassification of a
+true-general case, and zero timeouts or invalid outputs. The revised prompt
+scored 30/32 with zero false reclassifications of true-general cases on the
+fresh holdout. Approval flags are diagnostic for this gate. Passing supports
+an opt-in observation trial.
+
+
+The API enables this observer only when `AOS_OLLAMA_TASK_SHADOW=1`. It uses
+`qwen3:8b` at `127.0.0.1:11434` and verifies the model digest before
+inference and before publishing a suggestion. It shares the Hebrew
+`general` intake filter and 2,000-character goal limit with the Gemini
+observer. Ollama has one in-flight observation and a six-second total
+deadline. Task creation, stored task kind, routing, and approvals use the
+existing path.
+
+- Model digest `500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41`
+- Revised prompt SHA-256 `c8e265a1429681996d340fa3c1c743fff2843b41da2fc6d6544e4728fdd42d79`
+
+With the pinned model installed in a local Ollama 0.40.18 instance, run the
+authenticated HTTP smoke from the repository root. The test enables shadow
+in its temporary workspace.
+
+```sh
+AOS_OLLAMA_LIVE_SMOKE=1 pnpm --filter @agent-plane/api exec vitest run test/ollama-task-shadow.test.ts -t 'smokes pinned Ollama'
+```
+
+For the direct lab comparison, pass `--model qwen3:8b` and its full model
+digest. The lab defaults to `qwen3:4b`. The intake holdout runner accepts the
+frozen fixture or prompt-revision protocol from a local output directory.
+
+The runner verifies the SHA-256 of the frozen holdout fixtures or revision
+protocol. Both inputs are checked in under `apps/api/src/provider-lab/fixtures/ollama-hebrew/`. Copy them
+to a temporary output directory to keep generated results out of the checkout.
+Run these commands from the repository root after installing dependencies.
+Preflight uses a stub observer transport and disposable workspaces.
+
+```sh
+lab_out="$(mktemp -d)"
+cp apps/api/src/provider-lab/fixtures/ollama-hebrew/{fixtures,protocol}.json "$lab_out/"
+
+pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
+  "$lab_out" "$(mktemp -d)" preflight
+
+pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollama-hebrew-holdout.ts \
+  "$lab_out" "$(mktemp -d)" preflight prompt-revision
+```
+
+For a live replay, use `live` in place of `preflight` with the pinned local
+Ollama version and model. Use a separate output directory for each experiment,
+because each writes `results.json`.
