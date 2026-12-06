@@ -5,6 +5,7 @@ import {
 } from "@agent-plane/core";
 import type { AcceptanceRun } from "../../api/src/modules/acceptance-run.js";
 import { renderMorningReport, type MorningReport } from "../../api/src/modules/autopilot-report.js";
+import { renderScope, type ScopeItem, type ScopeSummary } from "../../api/src/modules/autopilot-scope.js";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface ReadDeps {
@@ -21,8 +22,12 @@ export const AUTOPILOT_USAGE = `usage: aos autopilot <command> [options]
 
   status                  current state and recent attempt IDs (GET /api/autopilot/state)
   acceptance <attemptId>  recorded acceptance runs (GET /api/autopilot/attempts/:id/acceptance)
-  report [--window <id>]   morning report for the selected or latest opened window
-                           (GET /api/autopilot/report)
+  report [--window <id>] [--scope [--day YYYY-MM-DD]]
+                           morning report for the selected or latest opened window
+                           (GET /api/autopilot/report). --scope adds the backlog
+                           estimate (GET /api/autopilot/scope). --day sets the UTC baseline
+                           for items added since the start of that day.
+                           A scope failure preserves the report and exits 1.
   retro [--since <date|Nd>] non-pass outcomes grouped by stored reason, each cited
                           (GET /api/autopilot/retro, API 2.27; aos autopilot retro --help)
 
@@ -41,6 +46,8 @@ function parse(argv: string[]) {
   return parseArgs({ args: argv, allowPositionals: true, options: {
     json: { type: "boolean" },
     window: { type: "string" },
+    scope: { type: "boolean" },
+    day: { type: "string" },
     api: { type: "string" },
     credential: { type: "string" },
     help: { type: "boolean", short: "h" },
@@ -93,6 +100,10 @@ export async function runOperatorRead(group: Group, argv: string[], deps: ReadDe
   if (!list && !detail && !report) return usage(`Unknown command: ${command}`);
   if (detail && !id) return usage(`aos ${group} ${command} requires an ID`);
   if (values.window !== undefined && (!report || !values.window.trim())) return usage("--window requires a window ID and goes with aos autopilot report");
+  if (values.scope && !report) return usage("--scope goes with aos autopilot report");
+  if (values.day !== undefined && (!report || !values.scope || !/^\d{4}-\d{2}-\d{2}$/.test(values.day))) {
+    return usage("--day requires YYYY-MM-DD and goes with aos autopilot report --scope");
+  }
   if ((list || report) && id !== undefined) return usage(`aos ${group} ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
 
@@ -104,7 +115,22 @@ export async function runOperatorRead(group: Group, argv: string[], deps: ReadDe
     if (report) {
       const query = values.window === undefined ? "" : `?${new URLSearchParams({ windowId: values.window })}`;
       const data = await client.request<MorningReport>("GET", `/api/autopilot/report${query}`);
-      print(data, () => renderMorningReport(data));
+      if (!values.scope) {
+        print(data, () => renderMorningReport(data));
+        return 0;
+      }
+      const scopeQuery = values.day === undefined ? "" : `?${new URLSearchParams({ day: values.day })}`;
+      let scope: { day: string; backlogSha: string; scope: ScopeSummary; items: ScopeItem[] };
+      try {
+        scope = await client.request<typeof scope>("GET", `/api/autopilot/scope${scopeQuery}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        print({ report: data, scope: { error: message } }, () =>
+          `${renderMorningReport(data)}\n\nScope (estimate): not available (${message})`);
+        deps.err(redactSecrets(stripVTControlCharacters(`aos autopilot report: scope: ${message}`)));
+        return 1;
+      }
+      print({ report: data, scope }, () => `${renderMorningReport(data)}\n\n${renderScope(scope.scope, scope.day)}`);
     } else if (group === "autopilot" && list) {
       const state = await client.request<AutopilotStateV1>("GET", "/api/autopilot/state");
       if (state?.schemaVersion !== AUTOPILOT_STATE_SCHEMA_VERSION) throw new PlaneError("Unsupported Autopilot state contract");

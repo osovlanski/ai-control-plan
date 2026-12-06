@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Schedule } from "@agent-plane/core";
+import { summariseScope } from "../../api/src/modules/autopilot-scope.js";
 import type { SessionSummary } from "../../web/src/api.js";
 import { bearer, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
@@ -104,4 +105,29 @@ it("reads the latest or selected morning report through the real bin", async () 
   expect(running.db.prepare("SELECT id FROM autopilot_windows ORDER BY opens_at").all()).toEqual([
     { id: older }, { id: "latest-window" },
   ]);
+}, 30_000);
+
+it("adds scope estimates and preserves the report when scope is unavailable", async () => {
+  const running = plane = await bootPlane();
+  const day = "2026-12-06";
+  const { summary, items } = summariseScope([], new Map());
+  const scope = { day, backlogSha: "test-backlog", scope: summary, items };
+  const source = vi.spyOn(running.built.dispatcher, "scope").mockResolvedValue(scope);
+  const result = await cli(running, "autopilot", "report", "--scope", "--day", day, "--json");
+  expect(JSON.parse(result.stdout)).toEqual({
+    report: expect.objectContaining({ asOf: expect.any(String), window: null }), scope,
+  });
+  expect(source).toHaveBeenCalledExactlyOnceWith(day);
+  expect((await cli(running, "autopilot", "report", "--scope")).stdout).toContain(`Scope (estimate) ${day}:`);
+  source.mockResolvedValue({ problem: "Test backlog unavailable" });
+  const failed = await cli(running, "autopilot", "report", "--scope", "--json").catch((error: unknown) => error);
+  expect(failed).toMatchObject({
+    code: 1, stderr: expect.stringContaining("Test backlog unavailable"),
+    stdout: expect.any(String),
+  });
+  expect(JSON.parse((failed as { stdout: string }).stdout)).toEqual({
+    report: expect.objectContaining({ asOf: expect.any(String), window: null }),
+    scope: { error: expect.stringContaining("HTTP 503") },
+  });
+  await expect(cli(running, "autopilot", "report", "--day", day)).rejects.toMatchObject({ code: 2 });
 }, 30_000);
