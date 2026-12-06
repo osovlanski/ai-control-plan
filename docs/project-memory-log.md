@@ -1263,4 +1263,8 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 ## 2026-12-06 — Autopilot G18 replacement-host restore (SHIPPED)
 
-- G18 passed on evidence from the December 5 EC2 drill and a read-only check of the restored database. The measured recovery interval and GitHub fencing evidence are recorded in the Stage 4 backlog. G17 external alert delivery and G15 unattended publication remain open.
+- G18 passed on evidence from the December 5 EC2 drill and a read-only check of the restored database. The measured recovery interval and GitHub fencing evidence are recorded in the Stage 4 backlog. G15 unattended publication remains open.
+
+## 2026-12-06 — Autopilot G17 external heartbeat (SHIPPED)
+
+- G17 passed in the approved OCI outage drill. Healthchecks.io delivered both outage and recovery emails. The recovery timer restarted the Plane, and subsequent pings confirmed the ten-minute cadence. The Stage 4 backlog records the timestamps.
