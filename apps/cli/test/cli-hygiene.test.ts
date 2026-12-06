@@ -102,6 +102,44 @@ describe("F1: the bin prints only the command's output", () => {
     await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
   }, 30_000);
 
+  it("reads catalog identity and evidence through the real models CLI", async () => {
+    plane = await bootPlane();
+    const observedAt = new Date().toISOString();
+    const insert = plane.db.prepare(
+      "INSERT INTO model_catalog (provider, model_id, source, tier, observed_at, catalog_revision, entry_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    for (const provider of ["openai", "cursor"]) {
+      const provenance = { source: "local-config", tier: "manual", observedAt, attribution: "test fixture" };
+      insert.run(provider, "synthetic-default", provenance.source, provenance.tier, observedAt, "test", JSON.stringify({
+        provider, modelId: "synthetic-default", status: "unknown", displayName: "Synthetic model",
+        aliases: [`${provider}-fixture`], provenance,
+      }));
+    }
+    const headers = { authorization: `Bearer ${bearer(plane)}` };
+    const env = { ...process.env, AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin };
+    const bin = (...args: string[]) => promisify(execFile)(process.execPath, [BIN, "models", ...args], { env });
+    async function read(path: string) {
+      const response = await plane!.built.app.inject({ method: "GET", url: path, headers });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<unknown>();
+    }
+    const list = await read("/api/models");
+    expect(list).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelKey: "openai:synthetic-default" })]) });
+    expect(JSON.parse((await bin("ls", "--json")).stdout)).toEqual(list);
+    expect((await bin("ls")).stdout).toContain("openai:synthetic-default");
+    const detail = await read("/api/models/openai%3Asynthetic-default");
+    const shown = await bin("show", "openai:synthetic-default", "--json");
+    expect(shown.stderr).toBe("");
+    expect(JSON.parse(shown.stdout)).toEqual(detail);
+    expect((await bin("show", "openai-fixture")).stdout).toContain("Evidence rows: 1");
+    await expect(bin("show", "synthetic-default")).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining("Use aos models ls to find a provider:modelId."),
+    });
+    await expect(bin("show", "no-such-model")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("HTTP 404") });
+    await expect(bin("show")).rejects.toMatchObject({ code: 2 });
+    expect(await read("/api/models")).toEqual(list);
+  }, 30_000);
+
   it("the bin returns the command's exit code", async () => {
     const home = mkdtempSync(join(tmpdir(), "aos-bin-"));
     try {
