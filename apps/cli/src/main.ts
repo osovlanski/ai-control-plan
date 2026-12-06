@@ -21,7 +21,7 @@ Groups:
   shell       interactive mission browser
   inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
-  task        task inspection and actions: ls, show, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, routing, provenance, estimate, new, route, compose, start, run-now, stop
+  task        task inspection and actions: ls, show, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, comparison, routing, provenance, estimate, new, route, compose, start, run-now, stop
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
   autopilot   state, attempt acceptance and cited retro reads

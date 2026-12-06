@@ -3,13 +3,14 @@
  * F1 runs the real `bin` in a child process and pipes its stdout into a JSON parser, the way
  * `aos … --json | jq` is used.
  */
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Comparison } from "../../web/src/api.js";
 import { USAGE as MAIN_USAGE } from "../src/main.js";
 import { USAGE as RUNTIMES_USAGE } from "../src/runtimes.js";
 import { STATUS_ROUTES, USAGE as STATUS_USAGE } from "../src/status.js";
@@ -32,6 +33,43 @@ describe("F1: the bin prints only the command's output", () => {
     expect(JSON.parse(tasks.stdout)).toEqual([id]);
     const status = await run(`node ${JSON.stringify(BIN)} status --json | ${parse}`, { env });
     expect(JSON.parse(status.stdout)).toContain("/api/health");
+  }, 30_000);
+
+  it("reads a comparison from the real bin without changing the task or decision", async () => {
+    plane = await bootPlane();
+    const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+    const headers = { authorization: `Bearer ${bearer(plane)}` };
+    const path = `/api/tasks/${id}`;
+    const start = await plane.built.app.inject({
+      method: "POST", url: `${path}/parallel`, headers,
+      payload: { assistants: ["fake-a", "fake-b"], mode: "compare" },
+    });
+    expect(start.statusCode, start.body).toBe(200);
+    expect(await plane.built.orchestrator.waitForSettled(id)).toBe("WAITING_INPUT");
+
+    const comparison = await plane.built.app.inject({ method: "GET", url: `${path}/comparison`, headers });
+    expect(comparison.statusCode).toBe(200);
+    const expected = comparison.json<Comparison>();
+    expect(expected).toMatchObject({ mode: "compare", decided: null });
+    expect(expected.competitors.map(run => run.assistantId).sort()).toEqual(["fake-a", "fake-b"]);
+
+    const env = { ...process.env, AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin };
+    const bin = (...args: string[]) => promisify(execFile)(process.execPath, [BIN, "task", "comparison", ...args], { env });
+    const result = await bin(id, "--json");
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual(expected);
+    const { stdout } = await bin(id);
+    expect(stdout).toContain("No comparison decision recorded.");
+    for (const run of expected.competitors) expect(stdout).toContain(run.runId);
+    expect(plane.built.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    expect((await plane.built.app.inject({ method: "GET", url: `${path}/comparison`, headers })).json()).toEqual(expected);
+    const winnerRunId = expected.competitors[0]!.runId;
+    const resolved = await plane.built.app.inject({
+      method: "POST", url: `${path}/comparison/resolve`, headers, payload: { winnerRunId },
+    });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+    expect((await bin(id)).stdout).toContain(`Winner: ${winnerRunId}`);
+    await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
   }, 30_000);
 
   it("the bin returns the command's exit code", async () => {

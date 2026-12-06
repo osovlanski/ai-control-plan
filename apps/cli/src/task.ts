@@ -19,7 +19,7 @@ import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
+import type { Comparison, CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
@@ -70,6 +70,8 @@ Read:
                                GET /api/sessions/:id for a Harness run or, for a legacy run, its
                                verification.result event from GET /api/tasks/:id/events;
                                tasks.read, sessions.read, events.read)
+  comparison <id>              candidate runs and the recorded winner, if any
+                               (GET /api/tasks/:id/comparison; tasks.read)
   routing <id>                 recorded routing decisions and candidate eligibility
                                (GET /api/tasks/:id/routing; routing.read)
   provenance <id>              where each run came from: routing decision, launch (operator,
@@ -145,6 +147,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   wait: ["GET /api/tasks/:id/wait"],
   context: ["GET /api/tasks/:id/context"],
   notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
+  comparison: ["GET /api/tasks/:id/comparison"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
   new: ["POST /api/tasks"],
@@ -493,6 +496,31 @@ function contextText(context: TaskContextResponse): string {
   return stripVTControlCharacters(lines.join("\n"));
 }
 
+function comparisonText(taskId: string, comparison: Comparison): string {
+  const lines = [`Task ${taskId} · Mode: ${comparison.mode}`];
+  const decision = comparison.decided;
+  if (decision) {
+    lines.push(`Decision: ${decision.decidedBy} · ${decision.at}`);
+    lines.push(decision.winnerRunId ? `Winner: ${decision.winnerRunId}` : "No winner recorded.");
+    if (decision.mergedRef) lines.push(`Merged ref: ${decision.mergedRef}`);
+  } else {
+    lines.push("No comparison decision recorded.");
+  }
+  if (!comparison.competitors.length) lines.push("No runs recorded.");
+  for (const run of comparison.competitors) {
+    const details = [
+      run.outcome,
+      run.branch && `branch ${run.branch}`,
+      run.durationMs != null && `${run.durationMs} ms`,
+      run.tests?.passed != null && `${run.tests.passed} tests passed`,
+      run.tests?.failed != null && `${run.tests.failed} tests failed`,
+      run.diff && `+${run.diff.insertions}/-${run.diff.deletions}`,
+    ].filter(Boolean);
+    lines.push([run.runId, run.assistantId, run.state, ...details].join(" · "));
+  }
+  return stripVTControlCharacters(lines.join("\n"));
+}
+
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /** Runs `aos task <argv…>`. Returns the exit code: 0 ok, 1 failure, 2 usage. */
@@ -504,7 +532,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "comparison", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -853,6 +881,14 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           return 0;
         }
         return await follow(arg!, id, values.json === true, deps, opts, print, missing);
+      }
+      case "comparison": {
+        let body: Comparison;
+        try {
+          body = await deps.connect("tasks.read", opts).request<Comparison>("GET", `/api/tasks/${id}/comparison`);
+        } catch (e) { throw missing(e); }
+        print(values.json ? json(body) : comparisonText(arg!, body));
+        return 0;
       }
       case "verdict": {
         const v = await readVerdict(arg!, id, deps, opts, missing);

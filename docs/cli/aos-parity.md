@@ -115,7 +115,8 @@ Columns:
 | Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | **`aos task checkpoint <id> [--list] [--json]`**. Creating uses `commands.write`. Listing uses `tasks.read`. | — | P1 |
 | Restart (`TaskDetail`, `Restart.tsx`) | `POST /api/tasks/:id/restart` | **`aos task restart <id> [--json]`** (`commands.write`). Continues a task offered crash recovery. | — | P0 (recovery) |
 | Hand off (`ShellView`), handoff history (`TaskDetail`) | `POST /api/tasks/:id/handoff`, `GET …/handoffs` | **`aos task handoff <id> [--to <assistant>] [--json]`**, **`aos task handoffs <id> [--json]`** | — | P0 (recovery) |
-| Resolve comparison (`TaskDetail`) | `GET/POST /api/tasks/:id/comparison[/resolve]` | — | `aos task compare resolve <id> <run>` | P1 |
+| Inspect comparison (`TaskDetail`) | `GET /api/tasks/:id/comparison` | **`aos task comparison <id> [--json]`** (`tasks.read`). Shows candidate runs and the recorded decision, if any. | — | P1 |
+| Resolve comparison (`TaskDetail`) | `POST /api/tasks/:id/comparison/resolve` | — | `aos task compare resolve <id> <run>` | P1 |
 | Follow-up message (`FollowUpComposer.tsx:57`) | `POST /api/sessions/:id/inputs` | — | `aos session say <id> "<text>"` | P1 |
 | Delivery recovery (`DeliveryRecovery`, `delivery.tsx`) | `GET /api/inputs/unresolved`, `POST /api/inputs/:id/{retry,cancel}` | **`aos inbox`** lists delivery issues | `aos inputs retry\|cancel` | P1 |
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |
