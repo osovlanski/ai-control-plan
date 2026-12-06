@@ -105,7 +105,8 @@ Columns:
 | Routing evidence (`TaskRouting`, `TaskDetail`) | `GET /api/tasks/:id/routing` | **`aos task routing <id>`** | — | P1 |
 | Sessions, verification (`TaskDetail`, `reads.ts`) | `GET /api/tasks/:id/sessions`, `/api/sessions/:id`, `/verification`, `?groupId`, `?parentTaskId` | **`aos task verdict <id>`** (last ended run: `GET /api/sessions/:id` for a Harness run, else its `verification.result` event; label from the web's `verificationVerdict`); **`aos session ls <taskId>`** and **`aos session show <id>`** | — | P0 |
 | Progress and handoff notes (`TaskDetail.tsx:364,485`) | `GET /api/tasks/:id/files/{progress,handoff}.md` | **`aos task notes <id> [--json]`** (`tasks.read`). The handoff note is available after a checkpoint. | — | P1 |
-| Composition history, budget, memory shadow (`Composition.tsx`) | `GET …/composition`, `…/composition/budget`, `/api/composition/memory-shadow` | — | `aos task composition <id>` | P1 |
+| Composition history and budget (`Composition.tsx`) | `GET /api/tasks/:id/composition`, `GET /api/tasks/:id/composition/budget` | **`aos task composition <id> [--json]`** (`tasks.read`). JSON returns `{history, budget}`. | — | P1 |
+| Composition memory shadow (`Composition.tsx`) | `GET /api/composition/memory-shadow` | — | — | P1 |
 | Inspect pending approvals | `GET /api/tasks/:id`, `/sessions`, `/events`, `GET /api/sessions/:id` | **`aos task approvals <id> [--json]`** | — | P0 |
 | Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | **`aos task approve\|deny <id> --request <rid> [--json]`** (`commands.write`). Use `task approvals` to find the request ID. | — | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | **`aos task stop <id> [--json]`** (`commands.write`). Check the resulting state with `task show`. | — | P0 |

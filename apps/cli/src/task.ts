@@ -19,10 +19,10 @@ import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { Comparison, CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
+import type { Comparison, CompositionBudget, CompositionHistory, CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
-import { STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
+import { budgetLines, fmtMs, STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
 import { liveSessions, pendingApprovals } from "../../web/src/task-reconcile.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
@@ -70,6 +70,9 @@ Read:
                                GET /api/sessions/:id for a Harness run or, for a legacy run, its
                                verification.result event from GET /api/tasks/:id/events;
                                tasks.read, sessions.read, events.read)
+  composition <id>             recorded composition attempts, revisions and task budget
+                               (GET /api/tasks/:id/composition and
+                               GET /api/tasks/:id/composition/budget; tasks.read)
   comparison <id>              candidate runs and the recorded winner, if any
                                (GET /api/tasks/:id/comparison; tasks.read)
   routing <id>                 recorded routing decisions and candidate eligibility
@@ -147,6 +150,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   wait: ["GET /api/tasks/:id/wait"],
   context: ["GET /api/tasks/:id/context"],
   notes: ["GET /api/tasks/:id/files/progress.md", "GET /api/tasks/:id/files/handoff.md"],
+  composition: ["GET /api/tasks/:id/composition", "GET /api/tasks/:id/composition/budget"],
   comparison: ["GET /api/tasks/:id/comparison"],
   routing: ["GET /api/tasks/:id/routing"],
   route: ["POST /api/tasks/:id/route"],
@@ -496,6 +500,27 @@ function contextText(context: TaskContextResponse): string {
   return stripVTControlCharacters(lines.join("\n"));
 }
 
+function compositionText(history: CompositionHistory, budget: CompositionBudget): string {
+  const lines = [`Task ${history.taskId}`, "Composition attempts:"];
+  if (!history.attempts.length) lines.push("  No composition attempts recorded.");
+  for (const attempt of history.attempts) {
+    lines.push(`  ${[attempt.id, attempt.createdAt, attempt.origin, attempt.outcome, attempt.reason,
+      attempt.compositionRevisionId ?? attempt.compositionDigest].filter(Boolean).join(" · ")}`);
+  }
+  if (!history.revisions.length) lines.push("No composition revisions recorded.");
+  for (const revision of history.revisions) {
+    lines.push(`Revision ${revision.compositionRevisionId} · ${revision.createdAt} · ${revision.bundleDigest}`);
+  }
+  lines.push(budget.provisional ? "Budget (provisional):" : "Budget:");
+  for (const { label, cap, consumed, remaining } of budgetLines(budget)) {
+    lines.push(`  ${label}: cap ${cap} · consumed ${consumed.text} · remaining ${remaining.text}`);
+  }
+  const runtime = budget.caps.max_runtime_ms;
+  if (runtime !== undefined) lines.push(`  Runtime cap: ${fmtMs(runtime)} per run`);
+  if (budget.exhausted.length) lines.push(`  Exhausted: ${budget.exhausted.join(", ")}`);
+  return stripVTControlCharacters(lines.join("\n"));
+}
+
 function comparisonText(taskId: string, comparison: Comparison): string {
   const lines = [`Task ${taskId} · Mode: ${comparison.mode}`];
   const decision = comparison.decided;
@@ -532,7 +557,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "comparison", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "comparison", "composition", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -881,6 +906,21 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           return 0;
         }
         return await follow(arg!, id, values.json === true, deps, opts, print, missing);
+      }
+      case "composition": {
+        const client = deps.connect("tasks.read", opts);
+        const path = `/api/tasks/${id}/composition`;
+        try {
+          const [history, budget] = await Promise.all([
+            client.request<CompositionHistory>("GET", path),
+            client.request<CompositionBudget>("GET", `${path}/budget`),
+          ]);
+          print(values.json ? json({ history, budget }) : compositionText(history, budget));
+        } catch (e) {
+          if (e instanceof PlaneError && e.reason === "composer_disabled") throw e;
+          throw missing(e);
+        }
+        return 0;
       }
       case "comparison": {
         let body: Comparison;

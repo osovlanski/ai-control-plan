@@ -15,7 +15,7 @@ import { USAGE as MAIN_USAGE } from "../src/main.js";
 import { USAGE as RUNTIMES_USAGE } from "../src/runtimes.js";
 import { STATUS_ROUTES, USAGE as STATUS_USAGE } from "../src/status.js";
 import { USAGE as TASK_USAGE } from "../src/task.js";
-import { aos, bearer, bootPlane, type Plane } from "./helpers.js";
+import { aos, bearer, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
 const run = promisify(exec);
 const BIN = join(dirname(fileURLToPath(import.meta.url)), "../bin/aos.mjs");
@@ -69,6 +69,36 @@ describe("F1: the bin prints only the command's output", () => {
     });
     expect(resolved.statusCode, resolved.body).toBe(200);
     expect((await bin(id)).stdout).toContain(`Winner: ${winnerRunId}`);
+    await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
+  }, 30_000);
+
+  it("reads empty and recorded composition history and budget through the real bin", async () => {
+    plane = await bootPlane(TWO_FAKES + "composer:\n  enabled: true\n  policy:\n    budget: { maxTokens: 12000 }\n");
+    const id = plane.built.tasks.create({ goal: "Document the parser module" }).taskId;
+    const headers = { authorization: `Bearer ${bearer(plane)}` };
+    const path = `/api/tasks/${id}`;
+    const env = { ...process.env, AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin };
+    const bin = (...args: string[]) =>
+      promisify(execFile)(process.execPath, [BIN, "task", "composition", ...args], { env });
+    const empty = await bin(id);
+    expect(empty.stdout).toContain("No composition attempts recorded.");
+    expect(empty.stdout).toContain("12,000");
+
+    const preview = await plane.built.app.inject({ method: "POST", url: `${path}/compose`, headers, payload: {} });
+    expect(preview.statusCode, preview.body).toBe(200);
+    const reads = () => Promise.all(["composition", "composition/budget"].map(async suffix => {
+      const response = await plane!.built.app.inject({ method: "GET", url: `${path}/${suffix}`, headers });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<unknown>();
+    }));
+    const [history, budget] = await reads();
+    expect(history).toMatchObject({ attempts: expect.arrayContaining([expect.objectContaining({ origin: "preview", outcome: "failed", reason: "disabled" })]) });
+    const recorded = await bin(id, "--json");
+    expect(recorded.stderr).toBe("");
+    expect(JSON.parse(recorded.stdout)).toEqual({ history, budget });
+    expect((await bin(id)).stdout).toContain("preview · failed · disabled");
+    expect(await reads()).toEqual([history, budget]);
+    expect(plane.built.tasks.get(id)?.state).toBe("CREATED");
     await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
   }, 30_000);
 
