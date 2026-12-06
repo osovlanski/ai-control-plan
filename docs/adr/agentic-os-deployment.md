@@ -146,3 +146,30 @@ Vercel fixture preview cost depends on plan/protection and traffic; no account
 entitlements or budget were inspected. A costs least integration work, B adds
 origin/auth coordination, C adds a distributed recovery protocol, and D adds
 execution migration validation. Provider usage can dominate all hosting costs.
+
+## Next slice after mobile Web
+
+Keep the built Web and Plane on OCI behind Tailscale Serve. B2 supersedes the earlier
+description of remote login in this ADR. Mobile Web uses the existing second loopback
+listener and one browser origin. See the [B2 remote-auth design](remote-auth-design.md#b2-amendments-2026-11-22)
+and [rollout](../autopilot/mobile-web-rollout.md).
+
+| Option | Auth and reachability | SSE | Persistence, restore, and execution | Operational effort |
+| --- | --- | --- | --- | --- |
+| OCI Plane and Web via Serve | Owner's tailnet device and existing tailnet rules, plus the Plane's Google OIDC owner pin, secure cookie, CSRF and grants. Same HTTPS origin serves Web and API. | Existing authenticated stream and durable event reconciliation. Verify reconnect through the actual Serve process on the phone. | Existing single SQLite writer, backup and restore runbook, repos, checkpoints, provider logins and Harness on OCI. | Lowest. Build Web beside the API and supervise one Plane. |
+| Vercel frontend with private OCI Plane | An external rewrite requires upstream reachability. Vercel has no route into this tailnet by default. A live split requires a verified private gateway with a supported proxy/auth boundary, or a redesign of browser auth for cross-origin requests. Current origin and cookie checks require changes for the split. | Test SSE through the actual gateway for buffering, disconnects and replay via durable reads. A Vercel Function proxy has a finite execution limit. | OCI keeps SQLite, backup and restore, repos, provider logins and Harness. Vercel serves the UI build. | Medium to high for live data. Protected fixture previews can ship independently using synthetic data. |
+| Railway Plane and Web with private access | Use a tailnet-connected gateway beside the loopback Plane and keep app OIDC, cookie and permissions. Railway's private networking is internal to the project/environment. A phone needs a separate path into it. Keep public ingress disabled for this topology. | Test the chosen private ingress and use durable reads on reconnect. Railway's documented public HTTP ingress has a 15-minute request cap and a five-minute idle timeout. Those limits are for its public proxy. | Use one persistent volume-backed SQLite writer, SQLite-consistent backups and a restore drill. Verify provider binaries, login, repo/worktree mounts, checkpoints, process permissions and Harness recovery in the target container. | Highest initial effort. Volume-backed deployment has downtime, and a cutover must prevent overlapping Plane owners. |
+
+Platform references checked against official docs. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) ·
+[Vercel rewrites](https://vercel.com/docs/routing/rewrites) ·
+[Vercel private connectivity](https://vercel.com/docs/networking/secure-compute) ·
+[Vercel Functions limits](https://vercel.com/docs/functions/limitations) ·
+[Railway private networking](https://docs.railway.com/networking/private-networking) ·
+[Railway public ingress limits](https://docs.railway.com/networking/public-networking/specs-and-limits) ·
+[Railway volumes](https://docs.railway.com/volumes/reference) ·
+[Railway backups](https://docs.railway.com/volumes/backups)
+
+Move next when a concrete requirement exceeds OCI plus Serve. Independent UI review
+without access to the tailnet justifies a protected Vercel fixture preview. A required
+recovery time or uptime target that OCI fails in a measured restore or availability drill
+justifies a Railway pilot, gated on private access, restore and execution parity.

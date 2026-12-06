@@ -272,15 +272,20 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
     setAnswering(requestId);
     setApprovalNote(null);
     setSessionActionError(null);
-    try {
-      await api.approve(taskId, requestId, approved);
+    const markAnswered = () => {
       answeredHere.current.add(requestId);
       setApproval(current => (current?.requestId === requestId ? null : current));
+    };
+    try {
+      await api.approve(taskId, requestId, approved);
+      markAnswered();
     } catch (e) {
       const text = (e as Error).message;
       if (namesRestartRoute(text)) setSessionActionError(text);
-      else if (answerFailure(e) === "already-answered") setApprovalNote(`This approval was already answered (${text}). Showing the current state.`);
-      else setApprovalNote(`Could not confirm the answer reached the plane (${text}). It was not re-sent; the current state was re-read.`);
+      else if (answerFailure(e) === "already-answered") {
+        markAnswered();
+        setApprovalNote(`This approval was already answered (${text}). Showing the current state.`);
+      } else setApprovalNote(`Could not confirm the answer reached the plane (${text}). It was not re-sent; the current state was re-read.`);
     } finally {
       inFlight.current.delete(requestId);
       setAnswering(null);
