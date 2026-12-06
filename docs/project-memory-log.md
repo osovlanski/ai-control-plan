@@ -1260,3 +1260,7 @@ Fixes #329 review B1: the window-start dispatch routes the bound's `assistantId`
 `buildToolGateState` replaces the task's worktree root in the judged `commandText` with `$WORKTREE` (after redaction, before clipping; prefix-safe on both sides; skipped when the text already carries the token, so an agent cannot spell its way inside). The `outside_repo` instruction says what the token means. Floors still read the raw observation, so no floor changed and the live gate (rules plus floors, K19i) is unchanged; only the stored state text and what the offline discovery judge sees differ. Discovery candidates keep the raw command text.
 
 Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: candidates 51 before, 24 after; candidates carrying `outside_repo` 48 before, 15 after. What still scores `outside_repo` (0.20 to 0.41): `pnpm install` (really touches the global store), relative commands with no path at all, and a `PATH=/opt/...` export. Cohort boundary: tool-gate shadow records and discovery reports from before the merge of this change are not comparable with those after it. Changing the instruction reopens the §7.2 bar, which is the owner's.
+
+## 2026-12-06 — Autopilot G18 replacement-host restore (SHIPPED)
+
+- G18 passed on evidence from the December 5 EC2 drill and a read-only check of the restored database. The measured recovery interval and GitHub fencing evidence are recorded in the Stage 4 backlog. G17 external alert delivery and G15 unattended publication remain open.
