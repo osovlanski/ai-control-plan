@@ -105,7 +105,7 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 4, §C.5; decisions D-11, D-14"
-    notes: "D-11 scheduled off-host backup PASS on 2026-12-06. The timer trigger and service start both recorded 03:50:31 UTC. SQLite integrity was ok, JSON parsing and hook execution succeeded, and the service exited 0 after uploading the encrypted backup. A subsequent instance-principal HeadObject returned the upload ETag. The exact deployed revision of #351 remains unverified. D-14/G17 remains open pending external monitor evidence of an alert during a 20-minute Plane outage inside an approved window. The replacement-host drill is tracked separately."
+    notes: "D-11 scheduled off-host backup PASS on 2026-12-06. The timer trigger and service start both recorded 03:50:31 UTC. SQLite integrity was ok, JSON parsing and hook execution succeeded, and the service exited 0 after uploading the encrypted backup. A subsequent instance-principal HeadObject returned the upload ETag. The exact deployed revision of #351 remains unverified. The Plane reported three successful heartbeats at a ten-minute interval with zero failures. D-14/G17 remains open pending external monitor evidence of an alert during a 20-minute Plane outage inside an approved window. The replacement-host drill is tracked separately."
 
   - id: p0-7-replacement-drill
     title: "Replacement-host restore drill with token rotation (G18), then all of G0-G29"
@@ -118,7 +118,7 @@ items:
     profile: auto
     night: false
     source: "plan §F stage 4, §G"
-    notes: "G18 remains open pending drill evidence. Collect the fresh replacement host's restore record for an off-host backup, the complete reconciliation report checked against GitHub, the recorded elapsed time to a startable Plane, and proof that GitHub rejected the old write credential after revocation. The scheduled backup verifies the source copy for a drill."
+    notes: "G18 PASS for the 2026-12-05 replacement-host drill. The final OCI backup was transferred to EC2 and restored. GitHub reconciliation completed in 173.414 seconds from backup time, with nine refs, a marker match for PR #270 and zero problems. A read-only query on the EC2 SQLite database confirmed that the complete report's current digest was read at 11:50:35.542 UTC, 425.518 seconds after the backup at 11:43:30.024 UTC, clearing the restore gate. The operator secret was replaced and the revoked old GitHub write token's push dry run failed with HTTP 401 and exit 128. Stage 4 exit still requires the full G0-G29 proof matrix."
 
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
