@@ -25,7 +25,7 @@ Groups:
   task        task inspection and actions: ls, show, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, comparison, composition, routing, provenance, estimate, new, route, compose, start, run-now, stop
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
-  autopilot   state, attempt acceptance and cited retro reads
+  autopilot   state, morning report, attempt acceptance and cited retro reads
   schedule    recurring schedule reads: ls, show
   models      model catalog reads: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable

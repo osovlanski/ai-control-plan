@@ -75,3 +75,33 @@ it("reads Autopilot state, acceptance and schedules without changing them", asyn
   expect((await cli(running, "schedule", "show", schedule.scheduleId)).stdout).toContain("Read the daily report");
   expect(running.built.tasks.list()).toHaveLength(0);
 }, 30_000);
+
+it("reads the latest or selected morning report through the real bin", async () => {
+  const running = plane = await bootPlane();
+  const headers = { authorization: `Bearer ${bearer(running)}` };
+  const insert = running.db.prepare(`
+    INSERT INTO autopilot_windows (id, opens_at, closes_at, max_items, created_by, created_at)
+    VALUES (?, ?, ?, 1, 'test', ?)
+  `);
+  const older = "older+window";
+  insert.run(older, "2000-01-01T00:00:00Z", "2000-01-01T01:00:00Z", "2000-01-01T00:00:00Z");
+  insert.run("latest-window", "2000-01-02T00:00:00Z", "2000-01-02T01:00:00Z", "2000-01-02T00:00:00Z");
+
+  const text = await cli(running, "autopilot", "report");
+  expect(text.stdout).toContain("Autopilot morning report");
+  expect(text.stdout).toContain("Window latest-window:");
+  const response = await running.built.app.inject({
+    method: "GET", url: `/api/autopilot/report?${new URLSearchParams({ windowId: older })}`, headers,
+  });
+  expect(response.statusCode, response.body).toBe(200);
+  const selected = JSON.parse((await cli(running, "autopilot", "report", "--window", older, "--json")).stdout);
+  expect(selected).toEqual({ ...response.json(), asOf: expect.any(String) });
+  expect(selected.window.id).toBe(older);
+  await expect(cli(running, "autopilot", "report", "--window", "missing")).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining('No report for window "missing"'),
+  });
+  await expect(cli(running, "autopilot", "status", "--window", older)).rejects.toMatchObject({ code: 2 });
+  expect(running.db.prepare("SELECT id FROM autopilot_windows ORDER BY opens_at").all()).toEqual([
+    { id: older }, { id: "latest-window" },
+  ]);
+}, 30_000);
