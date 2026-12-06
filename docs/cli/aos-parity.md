@@ -1,6 +1,6 @@
 # `aos` CLI parity inventory
 
-Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `inbox`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
+Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `inbox`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule`, `models` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
 
 Source: the roadmap delta of 2026-11-20 (section A.2 drive against 170e627, matrix A.3, findings F1 to F7). It was not re-driven for this document. Where code and this file disagree, the code wins and this file needs a fix.
 
@@ -123,7 +123,8 @@ Columns:
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |
 | *(no web caller)* | `POST /api/schedules`, `DELETE /api/schedules/:id` | — | `aos schedule new\|rm` | C |
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
-| Models and refresh (`Agents.tsx`) | `GET /api/models[/:id]`, `POST /api/models/refresh` | — | `aos models ls\|show\|refresh` | P1 |
+| Model catalog (`Agents.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |
+| Refresh model catalog (`Agents.tsx`) | `POST /api/models/refresh` | — | `aos models refresh` | P1 |
 | *(no web caller)* | `GET /api/scores`, `/api/decisions*`, `/api/composition/{shadow,asset-*}`, `/api/memory/proposals`, `/api/registry/*` | DB-reading bins | `aos telemetry …` read-only, over routes | C |
 | *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | **`aos autopilot status`** and **`aos autopilot acceptance <attemptId>`**; `scripts/morning-report.mjs` for reports | `aos autopilot report\|publications` | C |
 | *(no web caller)* | `POST /api/autopilot/{start,stop,dispatch,windows,attestations,release}`, `…/requeue`, `…/resolve` | — | Out of p1-3. They need the `autopilot.operate` secret, which only you hold. A later `aos autopilot` write group would prompt for it, never store it. | C, owner |

@@ -7,6 +7,7 @@
 import { connect } from "./client.js";
 import { runInbox, USAGE as INBOX_USAGE } from "./inbox.js";
 import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
+import { runModels, USAGE as MODELS_USAGE } from "./models.js";
 import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
 import { runRetro } from "./retro.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
@@ -26,6 +27,7 @@ Groups:
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
   autopilot   state, attempt acceptance and cited retro reads
   schedule    recurring schedule reads: ls, show
+  models      model catalog reads: ls, show
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
@@ -45,6 +47,8 @@ ${IDEAS_USAGE}
 ${AUTOPILOT_USAGE}
 
 ${SCHEDULE_USAGE}
+
+${MODELS_USAGE}
 
 ${RUNTIMES_USAGE}`;
 
@@ -89,6 +93,13 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (group === "ideas") {
     return runIdeas(rest, {
+      connect,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "models") {
+    return runModels(rest, {
       connect,
       out: (text) => process.stdout.write(`${text}\n`),
       err: (text) => process.stderr.write(`${text}\n`),
