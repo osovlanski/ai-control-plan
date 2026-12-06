@@ -71,7 +71,7 @@ source idea at revision 1. Stop the API with Ctrl-C when finished.
 - **F1** (fixed in slice 1): the documented `pnpm aos … --json` is not machine-readable, because pnpm prints its script banner on stdout. `apps/cli/package.json` now has `bin: { aos: ./bin/aos.mjs }`, and this file documents `pnpm -s aos`. `test/cli-hygiene.test.ts` runs the bin in a child process and pipes `--json` into a JSON parser. `pnpm exec aos` from the root still needs the root to depend on the package, which slice 1 does not change (root `package.json` is outside `apps/cli/**`).
 - **F2** (fixed in slice 1): a missing credential surfaced as a raw `ENOENT … lstat`. It now says that no workspace credential was found at `<path>`, that you start the plane once (`pnpm dev`) or pass `--credential` or `AOS_CREDENTIAL_FILE`, and exits 1.
 - **F3** (fixed in slice 1): provider aliases. `aos runtimes catalog <provider>` now accepts a harness name (`claude-code`, `codex`) when exactly one entry has it, and a miss lists every provider id with its harness name, so "claude" points at `anthropic (harness claude-code)`.
-- **F4**: two ways to find credentials. `aos` uses the credential file; `morning-report.mjs` uses `--token-file` or `AGENT_PLANE_TOKEN`. One `connect()` should serve both, which happens when the report moves under `aos autopilot report`.
+- **F4**: two ways to find credentials. `aos` uses the credential file; `morning-report.mjs` uses `--token-file` or `AGENT_PLANE_TOKEN`. Use `aos autopilot report` for the report with the standard workspace credential. The existing script still supports its own credential options and the scope estimate.
 - **F5** (covered for a single task): `aos task approvals` uses the same reconciliation as the Web. It reads task detail, sessions and events to list pending requests.
 - **F6**: routes that no web client calls: `POST /api/tasks/:id/composition/opt-ins`, `POST /api/schedules`, `DELETE /api/schedules/:id`, `GET /api/scores`, `GET /api/decisions*`, `GET /api/memory/proposals`, `GET /api/registry/*`, `GET /api/composition/{shadow,asset-usage,asset-scores}`, all of `/api/autopilot/*`, and `/api/sessions/:id/input-{capability,enablement}`. These are natural CLI-first rows.
 - **F7** (fixed in slice 1): exit codes were stable in code, but `--help` never stated them. The top-level usage and each group's usage now list them.
@@ -126,7 +126,7 @@ Columns:
 | Model catalog (`Agents.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |
 | Refresh model catalog (`Agents.tsx`) | `POST /api/models/refresh` | — | `aos models refresh` | P1 |
 | *(no web caller)* | `GET /api/scores`, `/api/decisions*`, `/api/composition/{shadow,asset-*}`, `/api/memory/proposals`, `/api/registry/*` | DB-reading bins | `aos telemetry …` read-only, over routes | C |
-| *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | **`aos autopilot status`** and **`aos autopilot acceptance <attemptId>`**; `scripts/morning-report.mjs` for reports | `aos autopilot report\|publications` | C |
+| *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | **`aos autopilot status`**, **`aos autopilot acceptance <attemptId>`**, and **`aos autopilot report [--window <id>] [--json]`**; `scripts/morning-report.mjs --scope` adds the scope estimate | `aos autopilot publications` | C |
 | *(no web caller)* | `POST /api/autopilot/{start,stop,dispatch,windows,attestations,release}`, `…/requeue`, `…/resolve` | — | Out of p1-3. They need the `autopilot.operate` secret, which only you hold. A later `aos autopilot` write group would prompt for it, never store it. | C, owner |
 | Orbital field, layout, Overview toggle, keyboard palette (`OrbitalField`, `CommandBar`) | reads above | — | none: visual by design | V |
 | About, Applications placeholders, Settings text (`About.tsx`, `ApplicationWorkspace.tsx`) | none | — | none | V |
@@ -137,7 +137,7 @@ Columns:
 2. `aos approvals` across all tasks, plus `aos task approve <id>` when only one request is open. This answers "what needs me" from SSH or a phone terminal.
 3. `aos task events <id> --follow --json` as NDJSON, for `jq`, `grep` and log capture.
 4. `aos status`, a one-shot health readout (meta, scheduler, cooldowns, unresolved inputs) with a non-zero exit when degraded. The heartbeat and Doctor could reuse it.
-5. `aos autopilot report [--scope]`, replacing `morning-report.mjs` with the same output and one way to find credentials (F4).
+5. `aos autopilot report [--window <id>] [--json]` reads a morning report with the standard CLI credential (F4).
 6. `aos task provenance <id> --json | jq …` (shipped by tlm-03); `aos task show <id> --json | jq .provenance` (shipped by slice 1).
 
 ## Planned slices

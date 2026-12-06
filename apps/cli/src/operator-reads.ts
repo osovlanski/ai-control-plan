@@ -4,6 +4,7 @@ import {
   type AutopilotStateV1, type Schedule, type ScheduleOccurrence,
 } from "@agent-plane/core";
 import type { AcceptanceRun } from "../../api/src/modules/acceptance-run.js";
+import { renderMorningReport, type MorningReport } from "../../api/src/modules/autopilot-report.js";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
 
 interface ReadDeps {
@@ -20,6 +21,8 @@ export const AUTOPILOT_USAGE = `usage: aos autopilot <command> [options]
 
   status                  current state and recent attempt IDs (GET /api/autopilot/state)
   acceptance <attemptId>  recorded acceptance runs (GET /api/autopilot/attempts/:id/acceptance)
+  report [--window <id>]   morning report for the selected or latest opened window
+                           (GET /api/autopilot/report)
   retro [--since <date|Nd>] non-pass outcomes grouped by stored reason, each cited
                           (GET /api/autopilot/retro, API 2.27; aos autopilot retro --help)
 
@@ -37,6 +40,7 @@ ${optionsHelp}`;
 function parse(argv: string[]) {
   return parseArgs({ args: argv, allowPositionals: true, options: {
     json: { type: "boolean" },
+    window: { type: "string" },
     api: { type: "string" },
     credential: { type: "string" },
     help: { type: "boolean", short: "h" },
@@ -85,9 +89,11 @@ export async function runOperatorRead(group: Group, argv: string[], deps: ReadDe
   if (!command) return usage();
   const list = command === (group === "autopilot" ? "status" : "ls");
   const detail = command === (group === "autopilot" ? "acceptance" : "show");
-  if (!list && !detail) return usage(`Unknown command: ${command}`);
+  const report = group === "autopilot" && command === "report";
+  if (!list && !detail && !report) return usage(`Unknown command: ${command}`);
   if (detail && !id) return usage(`aos ${group} ${command} requires an ID`);
-  if (list && id !== undefined) return usage(`aos ${group} ${command} takes no argument`);
+  if (values.window !== undefined && (!report || !values.window.trim())) return usage("--window requires a window ID and goes with aos autopilot report");
+  if ((list || report) && id !== undefined) return usage(`aos ${group} ${command} takes no argument`);
   if (extra.length) return usage(`Unexpected argument: ${extra[0]}`);
 
   const print = (data: unknown, format: () => string) =>
@@ -95,7 +101,11 @@ export async function runOperatorRead(group: Group, argv: string[], deps: ReadDe
   try {
     const client = deps.connect(group === "autopilot" ? "tasks.read" : "schedules.read", { api: values.api, credential: values.credential });
     const encoded = encodeURIComponent(id ?? "");
-    if (group === "autopilot" && list) {
+    if (report) {
+      const query = values.window === undefined ? "" : `?${new URLSearchParams({ windowId: values.window })}`;
+      const data = await client.request<MorningReport>("GET", `/api/autopilot/report${query}`);
+      print(data, () => renderMorningReport(data));
+    } else if (group === "autopilot" && list) {
       const state = await client.request<AutopilotStateV1>("GET", "/api/autopilot/state");
       if (state?.schemaVersion !== AUTOPILOT_STATE_SCHEMA_VERSION) throw new PlaneError("Unsupported Autopilot state contract");
       print(state, () => autopilotText(state));
@@ -118,7 +128,9 @@ export async function runOperatorRead(group: Group, argv: string[], deps: ReadDe
     return 0;
   } catch (e) {
     const message = e instanceof PlaneError && e.status === 404
-      ? group === "schedule" && detail ? `Unknown schedule ${JSON.stringify(id)}.` : "This route is unavailable on the connected plane."
+      ? group === "schedule" && detail ? `Unknown schedule ${JSON.stringify(id)}.`
+        : report && values.window !== undefined ? `No report for window ${JSON.stringify(values.window)} on the connected plane.`
+          : "This route is unavailable on the connected plane."
       : e instanceof Error ? e.message : String(e);
     deps.err(redactSecrets(stripVTControlCharacters(`aos ${group} ${command}: ${message}`)));
     return 1;
