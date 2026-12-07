@@ -10,9 +10,9 @@ existing session). Inside it:
 
 ```bash
 cd ~/workspace/personal/ai-control-plan
-pnpm install --frozen-lockfile
-pnpm build                       # lets the API serve the built UI after bootstrap
-pnpm dev
+node scripts/bootstrap-dev.mjs
+corepack pnpm build              # lets the API serve the built UI after bootstrap
+corepack pnpm dev
 ```
 
 The normal ports are API `127.0.0.1:4176` and Vite web
@@ -24,7 +24,7 @@ The normal ports are API `127.0.0.1:4176` and Vite web
 In another server shell or tmux pane, from the repository:
 
 ```bash
-pnpm --filter @agent-plane/api open --headless
+corepack pnpm --filter @agent-plane/api open --headless
 ```
 
 The command prints a URL such as `http://127.0.0.1:38203` and an SSH command.
@@ -81,7 +81,7 @@ Host ai-control-plane
 Connect with `ssh ai-control-plane` and, on the server, run:
 
 ```bash
-pnpm --filter @agent-plane/api open --headless --port 8787
+corepack pnpm --filter @agent-plane/api open --headless --port 8787
 ```
 
 Open `http://127.0.0.1:8787` locally. A busy server port fails with an explicit
