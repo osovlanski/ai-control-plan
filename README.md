@@ -88,15 +88,31 @@ Playwright trace and a video; both stay out of git, under
 
 ## Run and verify
 
+The supported toolchain is:
+
+| Environment | Node.js | pnpm |
+| --- | --- | --- |
+| CI | 22.x | 10.33.0 |
+| Cloud Codex and OCI baseline | 24.22.3 | 10.33.0 |
+| Other development machines | `>=22` (`package.json` engines) | 10.33.0 |
+
+Bootstrap the pinned package-manager version and install the frozen workspace
+lockfile with:
+
 ```bash
-pnpm install
-pnpm dev
-pnpm typecheck
-pnpm test
-pnpm build
+node scripts/bootstrap-dev.mjs
 ```
 
-For a remote headless server, use `pnpm --filter @agent-plane/api open --headless`
+Use Corepack to run project commands so the repository's pnpm pin is selected:
+
+```bash
+corepack pnpm dev
+corepack pnpm typecheck
+corepack pnpm test
+corepack pnpm build
+```
+
+For a remote headless server, use `corepack pnpm --filter @agent-plane/api open --headless`
 and the [OCI / SSH bootstrap runbook](docs/headless-open.md).
 
 ## Core loop being proven first
