@@ -112,6 +112,15 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     <p className="fine-print">{task.id} · {state.reason}</p>
     {loading && <p role="status">Reading approval state…</p>}
     {error && <p role="alert" className="error">Approval state unavailable: {error}</p>}
+    {pending.map(a => {
+      const event = snapshot?.events.find(e => e.type === "approval.requested" &&
+        (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
+      return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
+        <div><strong>{event?.summary ?? "Approval requested"}</strong><p className="fine-print">Session {a.sessionId} · request {a.providerRequestId}</p></div>
+        <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
+        <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
+      </div>;
+    })}
     {expanded && snapshot && <section className="shell-result-summary" aria-label="Mission result and verification">
       <div><strong>Result &amp; verification</strong><a href={`#/missions/${encodeURIComponent(task.id)}`}>Check details</a></div>
       <p>Mission status <strong>{state.label}</strong></p>
@@ -127,15 +136,6 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
         {verificationSummary && <p className="fine-print">Session {verificationSummary.sessionId}</p>}
       </> : <p className="fine-print">No verification result has been recorded yet.</p>}
     </section>}
-    {pending.map(a => {
-      const event = snapshot?.events.find(e => e.type === "approval.requested" &&
-        (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
-      return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
-        <div><strong>{event?.summary ?? "Approval requested"}</strong><p className="fine-print">Session {a.sessionId} · request {a.providerRequestId}</p></div>
-        <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
-        <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
-      </div>;
-    })}
     {expanded && <div className="shell-user-goal"><strong>You · goal recorded in the kernel</strong><p>{task.goal}</p><small>Provider delivery is not confirmed by this record.</small></div>}
     <div className="shell-messages" aria-label={expanded ? "Mission transcript" : "Recent mission messages"}>
       {!snapshot ? <p>Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p>Mission messages unavailable.</p>
