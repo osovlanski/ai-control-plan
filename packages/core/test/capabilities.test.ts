@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { capabilityGranted, DAILY_DRIVER_WRITE_CAPABILITIES } from "../src/contracts.js";
 
 describe("narrow daily-driver write grants", () => {
+  it("classifies route preview as an explicit write capability", () => {
+    expect(DAILY_DRIVER_WRITE_CAPABILITIES).toContain("tasks.route");
+  });
   it("keeps each write independent while legacy commands.write implies all of them", () => {
     for (const required of DAILY_DRIVER_WRITE_CAPABILITIES) {
       expect(capabilityGranted([required], required)).toBe(true);

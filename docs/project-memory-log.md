@@ -1269,6 +1269,10 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 - G17 passed in the approved OCI outage drill. Healthchecks.io delivered both outage and recovery emails. The recovery timer restarted the Plane, and subsequent pings confirmed the ten-minute cadence. The Stage 4 backlog records the timestamps.
 
-## 2026-12-07 — Narrow browser-gateway write capabilities (PROPOSED)
+## 2026-12-07 — Narrow browser-gateway write capabilities (SHIPPED)
 
-- The API adds `approvals.respond` and `tasks.cancel` as independent grants for an authenticated Personal Daily Driver gateway. Existing `commands.write` credentials remain compatible and imply both. No production credentials or OCI configuration are changed by this proposal.
+- The API adds `approvals.respond` and `tasks.cancel` as independent grants for an authenticated Personal Daily Driver gateway. Existing `commands.write` credentials remain compatible and imply both. No production credentials or OCI configuration were changed.
+
+## 2026-12-07 — Dedicated route-preview grant (PROPOSED)
+
+- `POST /api/tasks/:id/route` records a routing decision, so the public gateway's least-privilege identity needs the independent `tasks.route` grant. Existing `commands.write` remains compatible and implies this grant. The route has not been exposed through a public gateway or deployed.
