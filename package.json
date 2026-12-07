@@ -14,7 +14,7 @@
     "typecheck": "pnpm -r --filter '!@agent-plane/eval' typecheck",
     "lint": "eslint .",
     "test": "pnpm test:deterministic",
-    "test:deterministic": "pnpm -r --filter '!@agent-plane/eval' --if-present test",
+    "test:deterministic": "pnpm -r --filter '!agent-plane' --filter '!@agent-plane/eval' --if-present test",
     "test:native:codex": "node scripts/test-native-codex.mjs",
     "test:harness-on": "pnpm --filter @agent-plane/api test:harness-on",
     "test:recovery-chaos": "pnpm --filter @agent-plane/api test:recovery-chaos",
