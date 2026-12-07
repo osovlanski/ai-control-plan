@@ -103,6 +103,7 @@ import { MemoryProposals, parseMemoryFeedQuery, readMemoryProposalPage } from ".
 import { MemoryFederation, MemoryShadowLog, memoryShadowResponse, parseMemoryShadowQuery, type MemorySnapshotSource, type MemoryShadowScorer } from "./modules/memory-federation.js";
 import { validateMemoryProposalPage } from "./memory-contract.js";
 import { parseFeedQuery, readAssetUsagePage, validateAssetUsagePage } from "./asset-usage-contract.js";
+import { defaultProviderLabStateDir, registerProviderLabStatusRoute } from "./modules/provider-lab-status.js";
 
 export interface ServerDeps {
   /** Provider lab only. The normal API entry point uses the pilot environment and default timeout. */
@@ -147,6 +148,8 @@ export interface ServerDeps {
   /** Overrides the idle quota probe transport (K3) when `quotaProbes` is not supplied. Test/demo only. */
   quotaProbeFn?: QuotaProbeFn;
   modelCatalog?: ModelCatalogService;
+  /** Overrides the read-only Provider Lab summary directory. Test/demo only. */
+  providerLabStateDir?: string;
   /** M4 registry federation; defaults to the Cockpit client built from `config.registry.cockpit`. */
   registryFederation?: RegistryFederation;
   /** External catalog sources (K7 seam for K8). Empty in production. */
@@ -589,6 +592,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     models: modelCatalog.list(),
     refreshes: modelCatalog.refreshes(10),
   }));
+
+  // Provider Lab is read-only here: the UI reads the scheduled experiment summary;
+  // no request can launch a provider run or apply its recommendation.
+  registerProviderLabStatusRoute(app, modelsRead, deps.providerLabStateDir ?? defaultProviderLabStateDir());
 
   // `:id` accepts `provider:modelId`, a bare model id, or a known alias. A bare
   // id several providers claim (Codex and Cursor both call a model `default`)

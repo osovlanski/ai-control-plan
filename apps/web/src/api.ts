@@ -80,6 +80,23 @@ export interface RuntimeCatalogEntry {
 }
 export interface RuntimeCatalog { schemaVersion: string; descriptorVersion: number; runtimes: RuntimeCatalogEntry[] }
 
+export interface ProviderLabDecision {
+  model: string;
+  status: "eligible" | "concluded" | "recommend";
+  attempts: number;
+  blockers: string[];
+  evidenceCount: number;
+  deferredCount: number;
+  recommendation: "operator_approval_required" | null;
+}
+
+export interface ProviderLabStatus {
+  schemaVersion: "1";
+  state: "not-configured" | "available";
+  updatedAt: string | null;
+  decisions: ProviderLabDecision[];
+}
+
 /** Each state has its own evidence; none implies the next. */
 export interface AssistantLifecycle {
   schemaVersion: string;
@@ -596,6 +613,8 @@ export const api = {
   changes: () => req<CapabilityChange[]>("/api/assistants/changes"),
   syncAssistant: (id: string) => req<unknown>(`/api/assistants/${id}/sync`, { method: "POST" }),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
+  /** Reads saved experiment state only; it never launches a provider request. */
+  providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),
   /** Credential-free, quota-free conformance probe; never starts a generation. */
   testAssistant: (id: string) => req<ConformanceResult>(`/api/assistants/${encodeURIComponent(id)}/test`, { method: "POST" }),
   /** Operator overlay only: removes the assistant from future routing; config is never written. */

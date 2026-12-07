@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-07
 
-**Audited base:** `origin/main` at `3e49094` (includes #352, #367–#370, #374 and #375)
+**Audited base:** `origin/main` at `5c2304d` (includes #352, #367–#370 and #374–#377)
 
 **Scope:** desktop and 390 px phone Web UI, fake-provider E2E coverage, and route/workstream ownership. Includes one isolated phone approval usability improvement. No live provider, OCI or production deployment was used.
 
@@ -45,6 +45,7 @@ The reported paths are minimum visible paths. Finding an older mission and inspe
 - `apps/web/e2e/shell-view.spec.ts`, `demo-journey.spec.ts`, `review.spec.ts`: process selection, approval safety, mission inspection, verification states and task detail.
 - `apps/web/e2e/about.spec.ts`: keyboard route, browser history, direct reload, accessible content and 1440/900/390/320 px overflow.
 - `apps/web/e2e/spotlight.spec.ts`: keyboard shortcut, destination filtering, keyboard navigation, focus restoration and a 390 px phone capture.
+- `apps/web/e2e/agents-provider-lab.spec.ts`: Provider Lab tab navigation, saved recommendation approval boundary, explicit not-configured state and 390 px overflow.
 - `apps/web/e2e/daily-driver-captures.spec.ts`: deterministic fake approval state, desktop/phone captures, approval ordering and first-viewport action visibility, phone overflow and successful approval.
 - PR #352 is merged. Its remote-auth/reconnect E2E, `TaskDetail.tsx` approval reconciliation, and private mobile rollout documentation are part of the baseline. Its PR reports 9 focused Chromium remote-auth/reconnect scenarios; physical phone and real Tailscale Serve remain unverified.
 - The #368 CI artifact exposed a capture race: desktop Overview was taken while mission/scheduler reads were still loading. #369 added readiness assertions. Compare the [baseline screenshots before this UX change](https://github.com/osovlanski/ai-control-plan/actions/runs/47822963293) with the [after screenshots](https://github.com/osovlanski/ai-control-plan/actions/runs/47830034101); both include Overview and pending-approval captures at 1440×1000 and 390×844. The after run passed the phone disclosure, first-viewport approval and capture checks. Artifacts expire after 14 days and serve as review evidence, not as permanent visual baselines.
@@ -58,7 +59,7 @@ The reported paths are minimum visible paths. Finding an older mission and inspe
 | P1 | Make completed result and verification one obvious destination | Reduce the current jump from conversation → task controls → Sessions → session ID. Reuse the same kernel evidence; do not add a parallel result store. |
 | P1 | Simplify mission-workspace naming and entry points | Preserve the rich control surface, but make routine conversation/current state the default and label the detailed evidence/controls as advanced. Coordinate with #352 before changing `TaskDetail.tsx`. |
 | P1 | Re-evaluate primary navigation: Overview and Missions as daily work; move Agents and the explanatory system screens under System/More | Better separates daily work from provider/configuration work. Coordinate before editing `App.tsx`, `shell/routes.ts` or `navigation.css`; keep URLs stable. |
-| P2 | Reduce initial Agents and Task Detail density with progressive disclosure | Keep catalog provenance and run auditability; collapse rarely used evidence behind labels that explain what each panel contains. Agents is a Provider Lab dependency. |
+| P2 | Reduce initial Agents and Task Detail density with progressive disclosure | Keep catalog provenance and run auditability; collapse rarely used evidence behind labels that explain what each panel contains. Provider Lab is integrated as a separate Agents tab; deeper run history remains a later slice. |
 | P2 | Rework system placeholders only when their contracts are ready | Until then keep clear “available/planned” wording and one actionable link; avoid adding empty CRUD shells. |
 | P2 | Establish one terminology decision for Shell/mission conversation/CLI | Needed before Web/mobile command-shell work; avoid building a third parallel command surface. |
 | P2 | Give verification a primary “Result” summary while preserving per-check evidence | Surface pass/fail/blocked/skipped and then allow drill-down. Never describe skipped or blocked checks as passing. |
@@ -82,15 +83,15 @@ This is a recommendation for the next coordinated navigation slice. The current 
 | Shared app and route registry | `apps/web/src/App.tsx`, `apps/web/src/shell/routes.ts`, `apps/web/src/styles/navigation.css`, matching tests | Coordinate as one owner. Spotlight and any nav IA change intersect here. No changes in this audit. |
 | Overview and daily workflow | `OrbitalBoard.tsx`, `board/CalmOverview.tsx`, `board/TaskRegister.tsx`, `board/Inspector.tsx`, `shell-view/ShellView.tsx`, `board/useBoard.ts` | Reuse `useBoard()` as the single kernel read. Avoid recomputing mission state or adding a second store. |
 | Missions, approvals, mobile reconnect | `shell/StandaloneShell.tsx`, `shell/MissionShell.tsx`, `TaskDetail.tsx`, `shell/FollowUpComposer.tsx`, `e2e/remote-auth.spec.ts`, `e2e/reconnect.spec.ts`, `docs/autopilot/mobile-web-rollout.md` | #352 is merged. Preserve its private Tailscale/auth/reconnect contract and focused E2E coverage when scheduling follow-up work. |
-| Agents and provider evidence | `shell/Agents.tsx`, `shell/runtime-registry.ts`, `styles/applications.css`, `e2e/agents-*.spec.ts` | Provider Lab should integrate as a tab inside this owner, after the IA review; do not add a parallel top-level Lab screen. |
+| Agents and provider evidence | `shell/Agents.tsx`, `shell/runtime-registry.ts`, `styles/applications.css`, `e2e/agents-*.spec.ts` | Provider Lab is a read-only tab inside this owner, backed by the scheduled Gemini autopilot summary; no parallel top-level Lab screen or run/enable control. |
 | About V2 | `shell/About.tsx`, `styles/about.css`, `e2e/about.spec.ts` | Separate content/design owner; preserve the verified architecture boundaries and capability statements. |
 | System workspaces | `shell/ApplicationWorkspace.tsx`, `styles/applications.css` | Coordinate with ownership of Memory/Routing/Traces/Tools/Settings API contracts; current pages are explanatory, not CRUD. |
 | This audit evidence | `apps/web/e2e/daily-driver-captures.spec.ts`, `.github/workflows/web-ui-evidence.yml` | Test/capture only. CI browser is available; local Chromium download is blocked here. |
 
 ## Handoff for the Agentic OS Development Control Center Page
 
-- **Current UI baseline:** `origin/main` includes #367’s approval-before-transcript placement and #368’s fake-provider desktop/phone capture workflow. This slice changes only the mission conversation order and native disclosure of execution metadata; API, authentication, shared navigation, provider, scheduler and OCI behavior are unchanged.
+- **Current UI baseline:** `origin/main` includes #367’s approval-before-transcript placement, #368’s fake-provider desktop/phone capture workflow, #377’s Spotlight navigation, and #376’s keyboard route-focus cue. This slice adds a read-only Provider Lab tab in Agents; the endpoint reads the saved scheduled Gemini summary and cannot run providers or apply recommendations.
 - **Parallel boundary:** #352 is now merged for private Mobile Web over Tailscale. Its remote-auth/reconnect tests, approval reconciliation, and rollout documentation are the baseline; physical phone and real Serve remain unverified. Keep the public-Web ADR (#365) separate; no deployment or gateway is authorized by this audit.
 - **Readiness gap:** common create/start, find, approval, result and navigation routes have automated fake-provider coverage. Generic mission continuation is not available by default; result/verification discoverability is the clearest UX gap.
-- **Recommended sequence:** #375 established the shared daily/System navigation. This follow-up adds Spotlight as a searchable destination overlay with keyboard and phone coverage. Provider Lab, command shell and About V2 remain separate slices against the ownership map above; command execution is intentionally not part of Spotlight until its contract is defined.
+- **Recommended sequence:** #375 established shared daily/System navigation; #377 added searchable Spotlight, and #376 added visible route focus for keyboard users. This slice places the scheduled Provider Lab summary inside Agents. Deeper manual Gemini/Ollama report browsing, command shell and About V2 remain separate slices; command execution is intentionally not part of Spotlight until its contract is defined.
 - **Operational boundary:** no OCI restart/deploy, Stage 4/G15 change, real provider call, public resource or automatic merge was performed or is implied.
