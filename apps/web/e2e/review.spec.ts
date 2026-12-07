@@ -48,6 +48,13 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   const id = (await (await api.post("/api/tasks", { data: { goal } })).json()).taskId;
   await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
   await expect.poll(async () => (await (await api.get(`/api/tasks/${id}`)).json()).state).toBe("COMPLETED");
+  const [run] = await (await api.get(`/api/tasks/${id}/sessions`)).json() as Array<{ sessionId: string }>;
+  h.db.prepare(
+    "INSERT OR REPLACE INTO execution_results (session_id, terminal_state, outcome, result, at) VALUES (?, 'COMPLETED', 'completed', ?, ?)",
+  ).run(run!.sessionId, JSON.stringify({
+    outcome: "completed",
+    verification: { passed: true, checks: [{ name: "fake verification", passed: true, required: true, summary: "passed", status: "passed" }] },
+  }), h.clock.current.toISOString());
 
   const page = await h.openApp(context);
   await showDiagnostics(page);
@@ -55,8 +62,8 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await page.getByRole("button", { name: "Runs & results", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
-  await expect(page.getByText("outcome", { exact: true })).toBeVisible();
-  await expect(page.getByText("completed", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-testid="verification-verdict"]')).toHaveText("passed");
+  await expect(page.getByRole("list", { name: "Verification checks" })).toContainText("fake verification");
   await page.screenshot({ path: info.outputPath("latest-run-result-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
