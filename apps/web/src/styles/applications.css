@@ -90,12 +90,31 @@
 .agent-digest { margin: 2px 0 0 1.5ch; font-size: 0.8rem; color: var(--text-2); overflow-wrap: anywhere; }
 .agent-cooldown { margin: 4px 0 0 1.5ch; font-size: 0.85rem; color: #f3b565; }
 .agent-details { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.agents-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.agents-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line-strong); }
+.agents-tabs [role="tab"] { min-height: 42px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: var(--text-2); background: transparent; font: inherit; cursor: pointer; }
+.agents-tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); }
+.agents-tabs [role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px 5px 0 0; }
+.provider-lab-panel { display: grid; gap: 12px; }
+.provider-lab-heading, .provider-lab-decision-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.provider-lab-heading h2 { margin: 0; font-size: 18px; font-weight: 500; }
+.provider-lab-heading p, .provider-lab-decision p { margin: 6px 0 0; color: var(--text-2); line-height: 1.6; }
+.provider-lab-heading .btn { margin-top: 0; }
+.provider-lab-updated, .provider-lab-panel > .fine-print { margin: 0; font-size: 0.82rem; color: var(--text-2); }
+.provider-lab-decisions { display: grid; gap: 8px; }
+.provider-lab-decision > .card { padding: 12px 14px; }
+.provider-lab-decision-heading strong { overflow-wrap: anywhere; }
+.provider-lab-approval { color: var(--text); }
+.provider-lab-panel .catalog-disclosure ul { margin: 8px 0 0; padding-left: 1.2rem; color: var(--text-2); }
 @media (max-width: 760px) {
   .runtime-lifecycle { grid-template-columns: minmax(0, 1fr); }
   .runtime-lifecycle dd { margin-bottom: 6px; }
   .runtime-head .runtime-actions { margin-left: 0 !important; width: 100%; }
   .agent-actions { margin-left: 0; width: 100%; }
   .agent-actions .btn { flex: 1 1 auto; min-height: 40px; }
+  .provider-lab-heading { align-items: flex-start; }
+  .provider-lab-heading .btn { width: 100%; min-height: 40px; }
+  .provider-lab-decision-heading { align-items: flex-start; }
 }
 /* tlm-03: task provenance. A stored key, a guess and an unknown read apart at a glance. */
 .task-provenance { overflow-wrap: anywhere; }

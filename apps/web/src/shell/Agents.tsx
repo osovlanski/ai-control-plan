@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult,
-  type RuntimeCatalog, type RuntimeCatalogEntry,
+  type ProviderLabStatus, type RuntimeCatalog, type RuntimeCatalogEntry,
 } from "../api.js";
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
 import {
@@ -267,10 +267,75 @@ function AddRuntime({ entries, takenIds, onRecheck }: { entries: RuntimeCatalogE
   );
 }
 
+function ProviderLabPanel() {
+  const [status, setStatus] = useState<ProviderLabStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    try {
+      setStatus(await api.providerLabStatus());
+      setError(null);
+    } catch {
+      setError("Could not read the saved Provider Lab status. Check the Plane's API logs.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => { void load(); }, []);
+
+  return (
+    <section className="provider-lab-panel" aria-label="Provider Lab">
+      <div className="provider-lab-heading">
+        <div>
+          <h2>Scheduled Gemini study</h2>
+          <p>Saved experiment evidence from the Provider Lab autopilot. This view is read-only; refresh does not call a provider or change routing.</p>
+        </div>
+        <Button variant="secondary" onClick={() => void load()} disabled={busy}>{busy ? "Reading…" : "Refresh"}</Button>
+      </div>
+      {error && <p role="alert" className="error">{error}</p>}
+      {!error && !status && <p role="status">Reading saved Provider Lab status…</p>}
+      {!error && status?.state === "not-configured" && (
+        <Card>
+          <strong>No scheduled study report is available on this Plane.</strong>
+          <p>Configure the Provider Lab autopilot and let it write its first status report. The CLI and scheduling steps are in the <a href="https://github.com/osovlanski/ai-control-plan/blob/main/docs/provider-lab.md" target="_blank" rel="noreferrer">Provider Lab runbook</a>.</p>
+        </Card>
+      )}
+      {!error && status?.state === "available" && (
+        <>
+          <p className="provider-lab-updated">Saved status updated {status.updatedAt ? new Date(status.updatedAt).toLocaleString() : "at an unknown time"}.</p>
+          {status.decisions.length === 0 && <Card>No approved model candidates are recorded.</Card>}
+          <div className="provider-lab-decisions">
+            {status.decisions.map((decision) => (
+              <div key={decision.model} className="provider-lab-decision">
+                <Card>
+                  <div className="provider-lab-decision-heading">
+                    <strong>{decision.model}</strong>
+                    <span className="agent-chip" data-tone={decision.status === "recommend" ? "ok" : decision.status === "concluded" ? "muted" : "warn"}>
+                      {decision.status === "recommend" ? "Recommendation · operator approval required" : decision.status === "concluded" ? "Study concluded" : "Collecting evidence"}
+                    </span>
+                  </div>
+                  <p>{decision.attempts} saved attempts · {decision.evidenceCount} evidence runs · {decision.deferredCount} deferred runs</p>
+                  {decision.recommendation === "operator_approval_required" && <p className="provider-lab-approval">This recommendation does not enable a model or alter routing. Operator approval is still required.</p>}
+                  {decision.blockers.length > 0 && <details className="catalog-disclosure"><summary>Why the study is not recommending a change ({decision.blockers.length})</summary><ul>{decision.blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul></details>}
+                </Card>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <p className="fine-print">This tab shows the scheduled Gemini study only. Manual Gemini experiments and local Ollama results remain available through the CLI runbook.</p>
+    </section>
+  );
+}
+
 type Action = "sync" | "test" | "disable" | "enable";
 const BUSY_TEXT: Record<Action, string> = { sync: "Syncing…", test: "Testing…", disable: "Disabling…", enable: "Enabling…" };
 
 export function Catalog() {
+  const [activeTab, setActiveTab] = useState<"runtimes" | "provider-lab">("runtimes");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
   const [cooldowns, setCooldowns] = useState<Array<{ assistantId: string; reason: string; until: string }>>([]);
   const [busy, setBusy] = useState<{ id: string; action: Action } | null>(null);
@@ -342,7 +407,23 @@ export function Catalog() {
   const today = changes.filter((c) => Date.now() - Date.parse(c.observed_at) < 86400000);
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.8rem" }}>
+    <div className="agents-workspace">
+      <div className="agents-tabs" role="tablist" aria-label="Agents workspace" onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const next = activeTab === "runtimes" ? "provider-lab" : "runtimes";
+        setActiveTab(next);
+        tabRefs.current[next === "runtimes" ? 0 : 1]?.focus();
+      }}>
+        <button ref={(node) => { tabRefs.current[0] = node; }} type="button" role="tab" id="agents-runtimes-tab"
+          aria-selected={activeTab === "runtimes"} aria-controls="agents-runtimes-panel" tabIndex={activeTab === "runtimes" ? 0 : -1}
+          onClick={() => setActiveTab("runtimes")}>Runtimes</button>
+        <button ref={(node) => { tabRefs.current[1] = node; }} type="button" role="tab" id="agents-provider-lab-tab"
+          aria-selected={activeTab === "provider-lab"} aria-controls="agents-provider-lab-panel" tabIndex={activeTab === "provider-lab" ? 0 : -1}
+          onClick={() => setActiveTab("provider-lab")}>Provider Lab</button>
+      </div>
+      <div id="agents-runtimes-panel" role="tabpanel" aria-labelledby="agents-runtimes-tab" hidden={activeTab !== "runtimes"}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.8rem" }}>
       {!loaded && <p role="status">Reading configured environments…</p>}
       {!!unavailable.length && <p role="status" className="error">Unavailable: {unavailable.join(", ")}. Missing reads are not evidence of availability.</p>}
       {actionError && <p role="alert" className="error">{actionError}</p>}
@@ -458,6 +539,9 @@ export function Catalog() {
         <AddRuntime entries={unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider))} takenIds={assistants.map((a) => a.id)} onRecheck={() => void load()} />
       )}
       <details className="catalog-disclosure"><summary>Model catalog & evidence</summary><ModelCatalogCard /></details>
+      </div>
+      </div>
+      {activeTab === "provider-lab" && <div id="agents-provider-lab-panel" role="tabpanel" aria-labelledby="agents-provider-lab-tab"><ProviderLabPanel /></div>}
     </div>
   );
 }

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plane.local/contracts/provider-lab-status/v1/provider-lab-status.schema.json",
+  "title": "Provider Lab status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "state", "updatedAt", "decisions"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "state": { "enum": ["not-configured", "available"] },
+    "updatedAt": { "type": ["string", "null"], "format": "date-time" },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "status", "attempts", "blockers", "evidenceCount", "deferredCount", "recommendation"],
+        "properties": {
+          "model": { "type": "string", "pattern": "^gemini-[a-z0-9][a-z0-9.-]{0,78}$" },
+          "status": { "enum": ["eligible", "concluded", "recommend"] },
+          "attempts": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "blockers": { "type": "array", "items": { "type": "string", "maxLength": 1000 }, "maxItems": 100 },
+          "evidenceCount": { "type": "integer", "minimum": 0 },
+          "deferredCount": { "type": "integer", "minimum": 0 },
+          "recommendation": { "enum": ["operator_approval_required", null] }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "not-configured" } } },
+      "then": { "properties": { "updatedAt": { "const": null }, "decisions": { "type": "array", "maxItems": 0 } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "available" } } },
+      "then": { "properties": { "updatedAt": { "type": "string" } } }
+    }
+  ]
+}

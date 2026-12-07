@@ -1276,3 +1276,7 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-07 — Dedicated route-preview grant (PROPOSED)
 
 - `POST /api/tasks/:id/route` records a routing decision, so the public gateway's least-privilege identity needs the independent `tasks.route` grant. Existing `commands.write` remains compatible and implies this grant. The route has not been exposed through a public gateway or deployed.
+
+## 2026-12-07 — Read-only Provider Lab summary in Agents (PROPOSED)
+
+- The Agents Provider Lab tab reads only the saved scheduled Gemini summary through `models.read`. It cannot run providers or apply recommendations; every recommendation remains explicitly pending operator approval. Manual Gemini and Ollama reports remain CLI-only.

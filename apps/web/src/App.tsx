@@ -186,7 +186,7 @@ export function App() {
         {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId}
           onBack={() => { window.location.hash = "/overview"; }} />}
         {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
-          <p>Configured environments and their observed capabilities. Missions route automatically.</p></div><Catalog /></>}
+          <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
         {route.screen === "about" && <About />}
         {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" &&
           <ApplicationWorkspace screen={route.screen} workspace={workspace} />}

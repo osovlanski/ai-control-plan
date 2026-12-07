@@ -44,6 +44,8 @@ jobs:
         run: pnpm --filter @agent-plane/web exec playwright test e2e/shell.spec.ts --project=chromium --grep "keyboard route changes show a visible workspace focus cue"
       - name: Verify Spotlight navigation
         run: pnpm --filter @agent-plane/web exec playwright test e2e/spotlight.spec.ts --project=chromium
+      - name: Verify Provider Lab tab
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/agents-provider-lab.spec.ts --project=chromium
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -42,6 +42,7 @@ const PARITY: readonly Row[] = [
 const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
   models: "ModelCatalogCard: the K7 model catalogue (models, not runtimes), outside design §E",
   refreshModels: "ModelCatalogCard: the K7 model catalogue refresh, outside design §E",
+  providerLabStatus: "Provider Lab tab: a saved scheduled-experiment summary, outside runtime registry design §E",
 };
 
 const ID = "fake-a";

@@ -174,7 +174,8 @@
 // `wait.bounded`). With the composer on, `deferToWindow` and the new route answer 409 `composer_not_deferrable`.
 // 2.34 (additive, personal-daily-driver-gateway): route preview, task cancellation and approval
 // response have dedicated grants; existing `commands.write` remains a compatibility umbrella.
-export const CONTROL_PLANE_API_VERSION = "2.34";
+// 2.35 (additive): GET /api/provider-lab/status exposes the saved scheduled Provider Lab summary to `models.read`.
+export const CONTROL_PLANE_API_VERSION = "2.35";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
