@@ -4,7 +4,7 @@ import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
 import { TaskProvenance } from "./TaskProvenance.js";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { answerFailure, eventKey, fromStream, liveSessions, mergeEvents, pendingApproval, type PendingApproval, type StreamEvent } from "./task-reconcile.js";
 import {
   api,
@@ -96,6 +96,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   >([]);
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const sessionsTaskId = useRef(taskId);
   const [session, setSession] = useState<SessionDetail | null>(null);
   const selectedSessionId = useRef<string | null>(null);
   const [sessionActionError, setSessionActionError] = useState<string | null>(null);
@@ -160,15 +161,24 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
     if (selectedSessionId.current) void api.session(selectedSessionId.current).then(setSession).catch(() => setSession(null));
   };
 
-  const openSession = (id: string) => {
+  const openSession = useCallback((id: string) => {
     selectedSessionId.current = id;
     setSessionActionError(null);
     setSession(null);
     void api.session(id).then(setSession).catch(() => setSession(null));
-  };
+  }, []);
+
+  // Make the most recent run's result the first thing users see when opening this
+  // destination. The API returns runs in start order; keep an explicit selection
+  // (including an older run) when the user has already chosen one.
+  useEffect(() => {
+    if (tab !== "sessions" || sessionsTaskId.current !== taskId || selectedSessionId.current || sessions.length === 0) return;
+    openSession(sessions[sessions.length - 1]!.sessionId);
+  }, [openSession, tab, sessions, taskId]);
 
   useEffect(() => {
     // A new task: drop anything shown for the previous one before refetching.
+    sessionsTaskId.current = taskId;
     setSession(null);
     setSessionActionError(null);
     setSessions([]);
@@ -408,7 +418,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginBottom: "0.9rem" }}>
         {(["activity", "usage", "routing", "provenance", "composition", "progress", "handoff", "compare", "sessions"] as Tab[]).map((t) => (
           <Button key={t} variant={tab === t ? "primary" : "secondary"} onClick={() => setTab(t)}>
-            {t[0]!.toUpperCase() + t.slice(1)}
+            {t === "sessions" ? "Runs & results" : t[0]!.toUpperCase() + t.slice(1)}
           </Button>
         ))}
       </div>
@@ -641,7 +651,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
 
       {tab === "sessions" && (
         <Card>
-          <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Execution Harness sessions</h3>
+          <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Mission runs and results</h3>
           {sessions.length === 0 && (
             <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>
               No Harness sessions recorded for this task yet.
