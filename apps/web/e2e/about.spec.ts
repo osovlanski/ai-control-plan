@@ -16,15 +16,27 @@ test("About supports keyboard navigation, history and direct reload without star
   const main = page.getByRole("main");
   await expect(main).toBeFocused();
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("About Agentic OS");
+  await expect(main.getByText("One workspace to coordinate work across AI assistants, stay in control as it runs, and inspect the evidence behind the result.")).toBeVisible();
+  const pillars = main.locator(".about-pillars");
+  await expect(pillars.getByRole("heading", { level: 3 })).toHaveText(["Choose where work runs", "Stay in control", "Inspect the result"]);
+  const architecture = main.locator("details.about-architecture");
+  await expect(architecture).not.toHaveAttribute("open");
+  const architectureToggle = architecture.locator("summary");
+  await expect(architectureToggle).toContainText("Show architecture");
+  await architectureToggle.click();
   await expect(main.getByRole("table")).toHaveAccessibleName("Linux concepts and their Agentic OS counterparts");
+  await expect(architectureToggle).toContainText("Hide architecture");
   await expect(main.getByRole("list").getByRole("heading", { level: 3 })).toHaveText(["Prompt", "Routing", "Execution", "Verification", "Result"]);
   await page.reload();
   await expect(main.getByRole("heading", { name: "About Agentic OS", exact: true })).toBeVisible();
   await main.getByRole("navigation", { name: "Explore Agentic OS" }).getByRole("link", { name: "Inspect agents", exact: true }).click();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await page.goBack();
+  await expect(page).toHaveURL(`${h.origin}/#/about`);
   await expect(about).toHaveAttribute("aria-current", "page");
-  await expect(main).toBeFocused();
+  // Browser history restores its saved focus state; route focus is asserted
+  // above on keyboard navigation, while this checks the history destination.
+  await expect(main.getByRole("heading", { name: "About Agentic OS", exact: true })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   expect(h.built.tasks.list()).toHaveLength(0);

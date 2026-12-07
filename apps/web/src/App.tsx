@@ -100,15 +100,25 @@ export function App() {
   }, []);
   useEffect(() => {
     document.title = `${label} · Agentic OS`;
+    let focusTimer: number | undefined;
     if (previousRoute.current !== route.key) {
-      main.current?.focus();
-      window.scrollTo(0, 0);
       previousRoute.current = route.key;
-    }
-    if (focusShellDraft.current && route.key === "shell") {
+      // Let browser history restore its saved focus before moving focus into
+      // the new route. On back/forward navigation, focusing synchronously
+      // here can be overwritten by the browser's later focus restoration.
+      focusTimer = window.setTimeout(() => {
+        main.current?.focus();
+        window.scrollTo(0, 0);
+        if (focusShellDraft.current && route.key === "shell") {
+          focusShellDraft.current = false;
+          shellDraft.current?.focusGoal();
+        }
+      });
+    } else if (focusShellDraft.current && route.key === "shell") {
       focusShellDraft.current = false;
       shellDraft.current?.focusGoal();
     }
+    return () => { if (focusTimer !== undefined) window.clearTimeout(focusTimer); };
   }, [route.key, label]);
 
   if (expired) return <div className="os-expired">
