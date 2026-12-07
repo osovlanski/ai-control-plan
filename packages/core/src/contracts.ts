@@ -172,9 +172,9 @@
 // Event `window.refused` names the reason and the bound. The window-start dispatch routes the confirmed assistant.
 // New `POST /api/tasks/:id/wait/window` (`tasks.start`, not narrow) bounds an existing active wait (event
 // `wait.bounded`). With the composer on, `deferToWindow` and the new route answer 409 `composer_not_deferrable`.
-// 2.33 (additive, personal-daily-driver-gateway): task cancellation and approval response have
-// dedicated grants; existing `commands.write` remains a compatibility umbrella.
-export const CONTROL_PLANE_API_VERSION = "2.33";
+// 2.34 (additive, personal-daily-driver-gateway): route preview, task cancellation and approval
+// response have dedicated grants; existing `commands.write` remains a compatibility umbrella.
+export const CONTROL_PLANE_API_VERSION = "2.34";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -214,9 +214,10 @@ export type TaskCommandCapability = (typeof TASK_COMMAND_CAPABILITIES)[number];
 
 // Narrow writes for authenticated browser gateways. Existing `commands.write` credentials imply
 // these grants for compatibility; a gateway can instead carry only the operations it exposes.
+export const TASK_ROUTE_CAPABILITIES = ["tasks.route"] as const;
 export const TASK_CANCEL_CAPABILITIES = ["tasks.cancel"] as const;
 export const APPROVAL_COMMAND_CAPABILITIES = ["approvals.respond"] as const;
-export const DAILY_DRIVER_WRITE_CAPABILITIES = [...TASK_COMMAND_CAPABILITIES, ...TASK_CANCEL_CAPABILITIES, ...APPROVAL_COMMAND_CAPABILITIES] as const;
+export const DAILY_DRIVER_WRITE_CAPABILITIES = [...TASK_COMMAND_CAPABILITIES, ...TASK_ROUTE_CAPABILITIES, ...TASK_CANCEL_CAPABILITIES, ...APPROVAL_COMMAND_CAPABILITIES] as const;
 export type DailyDriverWriteCapability = (typeof DAILY_DRIVER_WRITE_CAPABILITIES)[number];
 
 /** The credential the MCP service holds (docs/adr/mcp-connector.md D-C): read, create, start. Nothing else. */
