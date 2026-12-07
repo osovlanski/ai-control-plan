@@ -63,10 +63,13 @@
 }
 @media (max-width: 760px) {
   .standalone-shell { grid-template-columns: minmax(0, 1fr); }
-  .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; }
-  .shell-history-heading { margin-bottom: 8px; }
+  .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 16px; }
+  .shell-history-heading { margin-bottom: 4px; }
   .shell-history nav { max-height: 160px; }
-  .shell-workspace { padding: 20px 16px; }
+  .shell-workspace { padding: 12px 16px; }
+  .shell-mission-bar { padding-bottom: 12px; }
+  .shell-execution-summary { margin-top: 10px; }
+  .shell-workspace .mission-conversation { padding: 16px 0; }
   .shell-welcome { padding: 28px 0; }
   .shell-new-mission { min-height: calc(100dvh - 320px); }
   .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }

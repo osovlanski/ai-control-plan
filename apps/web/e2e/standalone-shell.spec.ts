@@ -100,7 +100,10 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   for (const [name, width, height] of [["laptop", 1280, 800], ["tablet", 900, 1000], ["mobile", 390, 844], ["narrow", 320, 800]] as const) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    if (name === "mobile") await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
+    if (name === "mobile") {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
+    }
     await capture(page, name);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
