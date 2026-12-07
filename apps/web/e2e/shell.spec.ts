@@ -10,6 +10,35 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await h.close(); });
 
+test("phone keeps daily work primary and opens Agents through More without changing routes", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  const nav = page.getByRole("navigation", { name: "System" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(nav.getByRole("link", { name: "Agents", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("navigation-desktop.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav.getByRole("link")).toHaveCount(2);
+  await expect(nav.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Missions", exact: true })).toBeVisible();
+  const more = nav.getByRole("button", { name: "More", exact: true });
+  await expect(more).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Agents", exact: true })).toBeHidden();
+  await page.screenshot({ path: info.outputPath("navigation-phone-daily.png"), fullPage: true });
+
+  await more.click();
+  const agents = nav.getByRole("link", { name: "Agents", exact: true });
+  await expect(agents).toBeVisible();
+  await page.screenshot({ path: info.outputPath("navigation-phone-system.png"), fullPage: true });
+  await agents.click();
+  await expect(page).toHaveURL(`${h.origin}/#/agents`);
+  await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(more).toHaveClass(/is-current/);
+  await page.goto(`${h.origin}/#/agents`);
+  await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+});
+
 test("nine destinations, keyboard focus, private draft retention, history and reload", async ({ context }) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });
@@ -109,7 +138,7 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
     const more = nav.getByRole("button", { name: "More", exact: true });
     // Narrow screens show the daily row; the system group is one More away.
     if (width <= 760) {
-      await expect(nav.getByRole("link")).toHaveCount(3);
+      await expect(nav.getByRole("link")).toHaveCount(2);
       await more.click();
       await expect(more).toHaveAttribute("aria-expanded", "true");
     } else await expect(more).toBeHidden();
