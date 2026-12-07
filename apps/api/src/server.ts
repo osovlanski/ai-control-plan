@@ -9,6 +9,7 @@ import {
   COMMAND_CAPABILITIES,
   TASK_COMMAND_CAPABILITIES,
   TASK_CANCEL_CAPABILITIES,
+  TASK_ROUTE_CAPABILITIES,
   APPROVAL_COMMAND_CAPABILITIES,
   INGEST_CAPABILITIES,
   CONTROL_PLANE_API_VERSION,
@@ -285,6 +286,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const write = { config: { auth: { require: "commands.write" } } } as const;
   const approvalRespond = { config: { auth: { require: APPROVAL_COMMAND_CAPABILITIES[0] } } } as const;
   const taskCancel = { config: { auth: { require: TASK_CANCEL_CAPABILITIES[0] } } } as const;
+  const taskRoute = { config: { auth: { require: TASK_ROUTE_CAPABILITIES[0] } } } as const;
   // P0-A2: only the operator secret carries this (auth/operate-secret.ts); no stored credential or browser session can.
   const operate = { config: { auth: { require: AUTOPILOT_OPERATE_CAPABILITY } } } as const;
   const usageWrite = { config: { auth: { require: "usage.write" } } } as const;
@@ -1144,7 +1146,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
 
   app.post<{ Params: { id: string }; Body: { assistantId?: AssistantId } }>(
-    "/api/tasks/:id/route", write,
+    "/api/tasks/:id/route", taskRoute,
     (req, reply) => {
       const routed = computeRoute(req.params.id, req.body?.assistantId);
       if (!routed) return reply.status(404).send({ error: "not found" });
