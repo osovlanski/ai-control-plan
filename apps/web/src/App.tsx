@@ -101,11 +101,19 @@ export function App() {
   useEffect(() => {
     document.title = `${label} · Agentic OS`;
     if (previousRoute.current !== route.key) {
-      main.current?.focus();
-      window.scrollTo(0, 0);
       previousRoute.current = route.key;
-    }
-    if (focusShellDraft.current && route.key === "shell") {
+      // Let browser history restore its saved focus before moving focus into
+      // the new route. On back/forward navigation, focusing synchronously
+      // here can be overwritten by the browser's later focus restoration.
+      window.requestAnimationFrame(() => {
+        main.current?.focus();
+        window.scrollTo(0, 0);
+        if (focusShellDraft.current && route.key === "shell") {
+          focusShellDraft.current = false;
+          shellDraft.current?.focusGoal();
+        }
+      });
+    } else if (focusShellDraft.current && route.key === "shell") {
       focusShellDraft.current = false;
       shellDraft.current?.focusGoal();
     }
