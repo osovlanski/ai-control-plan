@@ -83,17 +83,37 @@ api:
       issuer: https://accounts.google.com
       clientId: <Web OAuth client id from step 1>
       clientSecretFile: <plane dir>/remote-oidc-client-secret
-      owner: { issuer: https://accounts.google.com, subject: <owner sub from step 2> }
-    grants: [tasks.read, commands.write]     # explicit; see the note below
+      owner: { issuer: https://accounts.google.com, subject: "<owner sub from step 2>" }
+    grants:
+      - tasks.read
+      - events.read
+      - events.stream
+      - routing.read
+      - sessions.read
+      - verification.read
+      - approvals.read
+      - schedules.read
+      - models.read
+      - context.read
+      - decisions.read
+      - commands.write
+    limits: { readsPerMinutePerSession: 300 }
 mcp:
   webOrigin: <canonicalOrigin>               # same origin, so MCP Web links open the private link
 ```
 
 Notes.
 
-- `grants` is an explicit list. `autopilot.operate` and `usage.write` are never grantable
-  remotely. `commands.write` is what lets the phone approve a tool use; it is the deviation
-  recorded in the ADR (A5). Drop it for a read-only phone.
+- Keep the owner subject quoted as a YAML string so the numeric ID is read exactly.
+- These explicit grants cover the mission workflow. `tasks.read` covers the mission record.
+  `events.read` and `events.stream` cover history, reconnect and live updates. The other
+  read grants cover the mission's route, sessions and supporting evidence.
+  The owner needs `commands.write` to create, start and approve from the phone. Omit it
+  for read-only use. The remote listener always excludes `autopilot.operate` and `usage.write`.
+- The authenticated read budget is 300 requests per minute per session for this rollout.
+  Mission details fetch several evidence endpoints after navigation, reconnect and state changes.
+  The default 120 produced HTTP 429s during the phone flow in the local HTTPS rig. Login, write,
+  stream-open and concurrent-stream limits keep their defaults.
 - `mcp.webOrigin` must be the same string as `canonicalOrigin`. If `mcp.repos` is already in the
   file (the MCP runbook adds it), keep it; the two keys live in one `mcp:` block.
 - Unknown keys anywhere under `api.remote` are an error, and so is a `workspace` label that
@@ -106,7 +126,20 @@ once for typos against the block above before restarting.
 
 Rollback: `cp <plane dir>/config.yaml.pre-b3 <plane dir>/config.yaml`, restart (step 5).
 
-## 5. Restart the plane
+## 5. Build Web and restart the plane
+
+From the repository checkout used by the running Plane service, using the repository's pinned
+pnpm version, build the static assets **before** restarting:
+
+```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm --filter @agent-plane/web build
+test -f apps/web/dist/index.html
+```
+
+Fastify serves this directory on the remote listener along with `/api`. Both listeners register
+static files at boot, so repeat the build and restart for a release that changes Web assets.
+The Vite development server is for local development.
 
 ```sh
 systemctl --user restart agent-plane-operator
@@ -121,7 +154,7 @@ Verify, on the box:
 ```sh
 journalctl --user -u agent-plane-operator --no-pager | grep '"event":"remote_auth".*"action":"listen"'
 ss -ltn | grep -E '127.0.0.1:<remote port>\b'                  # listening on loopback only
-curl -s localhost:<plane port>/api/health                         # local listener unchanged
+corepack pnpm aos status --json                                  # existing local CLI credential
 ```
 
 Until Google discovery answers, nothing listens on `<remote port>` and the log retries every
@@ -133,9 +166,12 @@ local one is unchanged.
 
 ## 6. Tailscale Serve (tailnet only, never Funnel) — needs itay's approval
 
-The box must be a user-owned tailnet node (not a tagged node), because the plane checks the
-`Tailscale-User-Login` header against `transport.tailscaleUserLogin`. HTTPS certificates must be
-enabled for the tailnet.
+Connect from the owner's user-owned tailnet device. Serve omits identity headers for
+traffic originating from tagged devices, so the Plane would reject that traffic. The
+client identity must match `transport.tailscaleUserLogin`. MagicDNS and HTTPS certificates
+must already be enabled for the tailnet. Check `tailscale serve status` first. If port 443
+already serves anything else, stop and coordinate the binding with Itay.
+[Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve)
 
 ```sh
 sudo tailscale serve --bg --https=443 http://127.0.0.1:<remote port>
@@ -148,8 +184,7 @@ tailscale serve status        # one https=443 entry proxying to http://127.0.0.1
 tailscale funnel status       # must report nothing exposed; Funnel stays off
 ```
 
-From a tailnet device (the phone on Wi-Fi with Tailscale on):
-`curl -sI <canonicalOrigin>/` answers 200 with the sign-in page, not 403. A 403 before any login
+On a tailnet device, open `<canonicalOrigin>/` in the browser and confirm the sign-in screen loads. A 403 before any login
 means the header contract (ADR A3) failed; read the `remote_auth` reason codes in the journal.
 Confirm these headers hold on this box before relying on it: exactly one `Host` and
 `X-Forwarded-Host` equal to the canonical authority, `X-Forwarded-Proto: https`, one
@@ -162,15 +197,16 @@ resolve or the connection fails. That is the proof it is private.
 Rollback:
 
 ```sh
-sudo tailscale serve --https=443 off       # or: sudo tailscale serve reset
+sudo tailscale serve --bg --https=443 off
 ```
 
-Then `tailscale serve status` shows nothing and the tailnet device above can no longer connect.
+Check that the rollout entry disappeared from `tailscale serve status` and that the phone
+can no longer open the link.
 
 ## 7. Sign in from the phone
 
-On the phone (Tailscale on): open `<canonicalOrigin>`, sign in with the owner Google account, land
-on the Missions view.
+On the phone (Tailscale on), open `<canonicalOrigin>`, sign in with the owner Google account,
+then tap **Missions**.
 
 Verify:
 
@@ -184,9 +220,33 @@ revokes all remote sessions). To remove access entirely, undo steps 6, 5/4, 3 an
 
 ## Rollback in one pass
 
-1. `sudo tailscale serve --https=443 off`
+1. `sudo tailscale serve --bg --https=443 off` if this rollout added the listener.
 2. Restore `config.yaml.pre-b3`, `systemctl --user restart agent-plane-operator`
 3. `shred -u <plane dir>/remote-oidc-client-secret`
 4. Delete the Google OAuth client.
 
-The plane, its database and the local listener are untouched throughout.
+For an immediate access rollback, step 1 alone removes the private link without restarting the Plane.
+Coordinate a full rollback between windows because step 2 restarts the process. If rolling back a
+release as well, rebuild the previous revision's Web assets before that restart. The SQLite database
+needs no rollback for this Web rollout.
+
+## Physical-phone smoke test
+
+With an existing Serve entry, use these checks without restarting services or editing configuration.
+
+1. In a private browser tab on the owner's phone, turn Tailscale on and open the HTTPS URL.
+   Confirm the Google sign-in prompt. Sign in, tap **Missions**, open a known task, and tap
+   **Mission, routing & traces**. Check that state, route and Activity render without sideways scrolling.
+2. Use a prearranged disposable fake-provider workspace for write checks. In **Missions**, enter a
+   goal with `[FAKE:APPROVAL]`, tap **Preview routing**, confirm the selected fake, and tap
+   **Run recommended** once. Open the mission controls and note the mission ID and progress.
+3. While it is waiting for approval, disconnect Tailscale and reconnect with the same browser tab
+   open. Confirm the same mission, recorded progress and pending approval. Approve once and confirm
+   `COMPLETED` and the final event. If the existing OCI session only has real providers, do the
+   read checks and defer this write sequence to an isolated fake workspace.
+4. Sign out. Reopen the task link and confirm it requires sign-in. With Tailscale off on cellular
+   data, check that the URL is unreachable. Use the normal local `aos task show <task-id> --json`
+   to confirm the CLI still sees the same mission.
+
+See [the hosting decision](../adr/agentic-os-deployment.md#next-slice-after-mobile-web) for the
+conditions that would justify moving the frontend or Plane.

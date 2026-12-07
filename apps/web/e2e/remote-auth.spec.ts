@@ -9,10 +9,14 @@
  * page on another origin cannot command; a non-owner gets nothing; idle expiry and sign-out send
  * the app back to sign-in and the old cookie stops working.
  */
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { devices, expect, test, type Page } from "@playwright/test";
+import { credentialPath } from "../../api/src/auth/credential-file.js";
 import { CANONICAL_HOST, startRemoteRig, type RemoteRig } from "../../api/test/helpers/remote-rig.js";
 
 const iPhone = devices["iPhone 13"];
@@ -30,7 +34,7 @@ const SHOTS = process.env.B2_SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
 
 let rig: RemoteRig;
-test.beforeEach(async () => { rig = await startRemoteRig({ session: { absoluteTtlSeconds: 3600, idleTtlSeconds: 600 } }); });
+test.beforeEach(async () => { rig = await startRemoteRig({ approvalMode: "prompt-on-escalation", limits: { readsPerMinutePerSession: 300 }, session: { absoluteTtlSeconds: 3600, idleTtlSeconds: 600 } }); });
 test.afterEach(async () => { await rig.close(); });
 
 const localCreate = async (goal: string) => {
@@ -135,4 +139,97 @@ test("idle expiry and sign-out send the app back to sign-in; the old cookie stop
   const probe = await page.evaluate(async () => (await fetch("/api/tasks", { credentials: "include" })).status);
   expect(probe).toBe(401);
   void first;
+});
+
+for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => {
+  if (layout === "desktop") test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false, userAgent: undefined });
+
+  test("runs a mission over the private link and recovers after losing the stream", async ({ page, context }) => {
+    await rig.built.registry.syncAll();
+    const writePaths: string[] = [];
+    const throttledReads: string[] = [];
+    page.on("request", req => {
+      const path = new URL(req.url()).pathname;
+      if (req.method() === "POST" && (path === "/api/tasks" || path.endsWith("/start"))) writePaths.push(path);
+    });
+    page.on("response", res => {
+      if (res.status() === 429 && res.request().method() === "GET") throttledReads.push(new URL(res.url()).pathname);
+    });
+    const existingGoal = "Inspect an existing mission";
+    const existingId = await localCreate(existingGoal);
+    await page.goto(rig.canonicalOrigin);
+    // Retrieve the response headers only, so a wrongly authorized SSE stream cannot hang this check.
+    const denied = await page.evaluate(async (id) => {
+      const checks = [`/api/tasks/${id}`, `/api/tasks/${id}/events/stream`];
+      return Promise.all(checks.map(async (path) => {
+        const response = await fetch(path);
+        await response.body?.cancel();
+        return response.status;
+      }));
+    }, existingId);
+    expect(denied).toEqual([401, 401]);
+
+    await signIn(page);
+    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
+    const history = page.getByRole("navigation", { name: "Mission history" });
+    await history.getByRole("link", { name: new RegExp(existingGoal) }).click();
+    const workspace = page.getByRole("region", { name: "Mission workspace" });
+    await workspace.getByRole("link", { name: "Mission, routing & traces" }).click();
+    const detail = page.locator(".task-detail");
+    await expect(detail.getByRole("heading", { name: existingId, exact: true })).toBeVisible();
+    await expect(detail.getByText(existingGoal, { exact: true })).toBeVisible();
+
+    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
+    const goal = "Check private Web progress [FAKE:APPROVAL]";
+    const composer = workspace.getByRole("form", { name: "Command" });
+    await composer.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
+    await composer.getByRole("button", { name: "Preview routing" }).click();
+    const recommendation = workspace.getByRole("region", { name: "Routing recommendation" });
+    await expect(recommendation.getByRole("heading")).toHaveText("fake-claude");
+    const mission = rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string };
+    const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);
+    expect(runs()).toEqual([]);
+    await recommendation.getByRole("button", { name: "Run recommended", exact: true }).click();
+
+    const isStream = (response: { url(): string; status(): number }) =>
+      new URL(response.url()).pathname === `/api/tasks/${mission.id}/events/stream` && response.status() === 200;
+    await Promise.all([
+      page.waitForResponse(isStream),
+      workspace.getByRole("link", { name: "Mission, routing & traces" }).click(),
+    ]);
+    const approval = detail.getByRole("group", { name: "Approval requested" });
+    await expect(detail.locator("[data-event-key]").filter({ hasText: "Planning the change" })).toBeVisible();
+    await expect(approval).toBeVisible();
+    const firstRun = runs();
+    expect(firstRun).toHaveLength(1);
+
+    await context.setOffline(true);
+    rig.disconnectClients();
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+    const reopened = page.waitForResponse(isStream);
+    const historyReloaded = page.waitForResponse(response =>
+      new URL(response.url()).pathname === `/api/tasks/${mission.id}/events` && response.ok());
+    await context.setOffline(false);
+    await Promise.all([reopened, historyReloaded]);
+    await expect(approval).toBeVisible();
+    await expect(detail.locator("[data-event-key]").filter({ hasText: "Planning the change" })).toBeVisible();
+    expect(runs()).toEqual(firstRun);
+
+    await approval.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(approval).toHaveCount(0);
+    await expect(detail.getByText("COMPLETED", { exact: true }).first()).toBeVisible();
+    await expect(detail.getByText("Done — change applied and tests pass", { exact: true }).first()).toBeVisible();
+    expect(runs()).toEqual(firstRun);
+    expect(tasks().filter(task => task.goal === goal)).toHaveLength(1);
+    expect(writePaths).toEqual(["/api/tasks", `/api/tasks/${mission.id}/start`]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    const cli = fileURLToPath(new URL("../../cli/bin/aos.mjs", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [cli, "task", "show", mission.id, "--json"], {
+      env: { ...process.env, AOS_API_URL: `http://127.0.0.1:${rig.localPort}`, AOS_CREDENTIAL_FILE: credentialPath(rig.config.dir) },
+    });
+    expect(stdout).toContain(mission.id);
+    expect(stdout).toContain("COMPLETED");
+    expect(throttledReads).toEqual([]);
+  });
 });

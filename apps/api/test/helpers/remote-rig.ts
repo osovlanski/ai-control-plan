@@ -56,11 +56,13 @@ export interface RemoteRig {
   clock: { now: Date };
   proxyOptions: ProxyOptions;
   bearer(): Record<string, string>;
+  disconnectClients(): void;
   close(): Promise<void>;
 }
 
 export interface RigOptions {
   grants?: string[];
+  approvalMode?: ResolvedConfig["policy"]["approvalMode"];
   session?: { absoluteTtlSeconds?: number; idleTtlSeconds?: number };
   limits?: Record<string, number>;
   /** Start the remote listener (default true). */
@@ -85,6 +87,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   const configPath = join(first.dir, "config.yaml");
   const doc = (parse(readFileSync(configPath, "utf8")) ?? {}) as Record<string, unknown>;
   doc.assistants = { "fake-claude": { provider: "fake" } };
+  if (opts.approvalMode) doc.policy = { approvalMode: opts.approvalMode };
   doc.api = {
     port: localPort,
     remote: {
@@ -138,6 +141,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   return {
     home, config, db, built, issuer, localPort, remotePort, proxyPort, canonicalOrigin, cert, clock, proxyOptions,
     bearer: () => ({ authorization: `Bearer ${readCredential(credentialPath(config.dir)).secrets.at(-1)!.secret}` }),
+    disconnectClients: () => proxy.closeAllConnections(),
     close: async () => {
       proxy.closeAllConnections();
       await new Promise<void>((r) => proxy.close(() => r()));
