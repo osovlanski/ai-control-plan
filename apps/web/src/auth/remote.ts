@@ -1,5 +1,7 @@
+import { apiUrl } from "../api-origin.js";
+
 /**
- * Remote mode (B2) as the browser sees it. On the private Web link the plane answers
+ * Remote mode (B2) as the browser sees it. On a private Web link or an authenticated gateway the API answers
  * `GET /api/auth/session` with the remote session and its CSRF token; on the local listener that
  * route does not exist, so the app keeps today's local behaviour. The CSRF token lives only in this
  * module's memory: never in storage, a cookie JavaScript can read, or a URL.
@@ -10,19 +12,22 @@ interface RemoteSession { csrfToken: string | null; idleExpiresAt: string; expir
 
 let session: RemoteSession | null = null;
 let remote = false;
+let gateway = false;
 const RETURN_KEY = "acp.remote.returnHash";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export const isRemoteMode = () => remote;
+export const isGatewayMode = () => gateway;
 
 /** Probes the plane once at startup. Network failure is "local": the local app shows its own errors. */
 export async function loadAuthMode(): Promise<AuthMode> {
   let res: Response;
-  try { res = await fetch("/api/auth/session", { credentials: "include", cache: "no-store" }); } catch { return "local"; }
+  try { res = await fetch(apiUrl("/api/auth/session"), { credentials: "include", cache: "no-store" }); } catch { return "local"; }
   if (res.ok) {
     const body = (await res.json().catch(() => ({}))) as Partial<RemoteSession> & { mode?: string };
-    if (body.mode !== "remote") return "local";
+    if (body.mode !== "remote" && body.mode !== "gateway") return "local";
     remote = true;
+    gateway = body.mode === "gateway";
     session = { csrfToken: body.csrfToken ?? null, idleExpiresAt: body.idleExpiresAt ?? "", expiresAt: body.expiresAt ?? "", idleTtlSeconds: body.idleTtlSeconds ?? 0 };
     restoreReturnHash();
     return "remote";
@@ -43,7 +48,7 @@ export function csrfHeaders(method: string | undefined): Record<string, string> 
 /** Top-level navigation to the plane's login. The current screen is restored after the round trip. */
 export function startSignIn(): void {
   try { if (location.hash && location.hash !== "#/") sessionStorage.setItem(RETURN_KEY, location.hash); } catch { /* storage may be blocked */ }
-  location.assign("/api/auth/login");
+  location.assign(apiUrl("/api/auth/login"));
 }
 
 function restoreReturnHash(): void {
@@ -56,7 +61,7 @@ function restoreReturnHash(): void {
 }
 
 export async function signOut(): Promise<void> {
-  try { await fetch("/api/auth/logout", { method: "POST", credentials: "include", headers: csrfHeaders("POST") }); } finally { session = null; }
+  try { await fetch(apiUrl("/api/auth/logout"), { method: "POST", credentials: "include", headers: csrfHeaders("POST") }); } finally { session = null; }
 }
 
 let lastActivity = 0;
@@ -67,8 +72,8 @@ let lastActivity = 0;
 export function noteActivity(now = Date.now()): void {
   if (!remote || !session || now - lastActivity < 60_000) return;
   lastActivity = now;
-  void fetch("/api/auth/activity", { method: "POST", credentials: "include", headers: csrfHeaders("POST") }).catch(() => undefined);
+  void fetch(apiUrl("/api/auth/activity"), { method: "POST", credentials: "include", headers: csrfHeaders("POST") }).catch(() => undefined);
 }
 
 /** Test hook. */
-export function resetRemoteAuthForTest(): void { session = null; remote = false; lastActivity = 0; }
+export function resetRemoteAuthForTest(): void { session = null; remote = false; gateway = false; lastActivity = 0; }

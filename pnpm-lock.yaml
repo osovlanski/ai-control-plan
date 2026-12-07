@@ -103,6 +103,31 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@22.20.1)(tsx@4.23.12)(yaml@2.9.0)
 
+  apps/gateway-poc:
+    dependencies:
+      '@agent-plane/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@agent-plane/oidc':
+        specifier: workspace:*
+        version: link:../../packages/oidc
+      fastify:
+        specifier: 5.12.1
+        version: 5.12.1
+    devDependencies:
+      '@agent-plane/api':
+        specifier: workspace:*
+        version: link:../api
+      '@agent-plane/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@types/node':
+        specifier: 22.20.1
+        version: 22.20.1
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.1)(tsx@4.23.12)(yaml@2.9.0)
+
   apps/mcp:
     dependencies:
       '@agent-plane/oidc':

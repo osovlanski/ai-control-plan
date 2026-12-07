@@ -1,4 +1,6 @@
 import type { AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate } from "@agent-plane/core";
+import { apiUrl } from "./api-origin.js";
+import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
   workspace: string;
   assistants: string[];
@@ -449,7 +451,7 @@ export class ApiError extends Error {
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(apiUrl(url), {
     ...init,
     credentials: "include",
     // B2: unsafe requests on the private Web link carry the remote session's CSRF token (empty locally).
@@ -554,7 +556,7 @@ export interface CompositionBudget {
  * rather than retry.
  */
 async function submitSessionInput(sessionId: string, body: { clientMessageId: string; text: string }): Promise<SessionInput> {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/inputs`, {
+  const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/inputs`), {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json", ...csrfHeaders("POST") },
@@ -628,7 +630,7 @@ export const api = {
   start: (id: string, assistantId?: string, compositionDigest?: string) =>
     req<{ runId?: string; queued?: boolean; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
       method: "POST",
-      body: JSON.stringify({ assistantId, ...(compositionDigest ? { compositionDigest } : {}) }),
+      body: JSON.stringify(isGatewayMode() ? { ...(assistantId ? { assistantId } : {}), ...(compositionDigest ? { compositionDigest } : {}) } : { assistantId, ...(compositionDigest ? { compositionDigest } : {}) }),
     }),
   compose: (id: string, assistantId?: string) =>
     req<CompositionPreview>(`/api/tasks/${id}/compose`, {

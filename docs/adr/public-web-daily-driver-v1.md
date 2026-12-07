@@ -1,6 +1,6 @@
 # ADR: Public authenticated Web for Personal Daily Driver V1
 
-**Status:** Proposed; no public deployment authorized.
+**Status:** Architecture accepted for a local prototype; no public deployment authorized.
 
 **Date:** 2026-12-07
 
@@ -10,7 +10,7 @@
 
 Target **Vercel Hobby for the static Web frontend, plus a public HTTPS ingress to a small, separately authenticated Web gateway on OCI; keep the Plane API and execution process private on OCI**. Use app.<owned-domain> for Vercel and api.<owned-domain> for the OCI gateway so both origins are same-site. The ingress must not route arbitrary requests to the privileged Plane API. The gateway exposes a deliberate Personal Daily Driver API allowlist, verifies the owner's application session and command grant on every request, and calls the local Plane through a private, independently authenticated channel using a least-privilege service identity.
 
-This is an architecture decision, not a deployable configuration today. Current remote auth is specifically bound to a user-owned Tailscale Serve path and rejects other proxy identities. PR #352 verifies private Mobile Web over that path, not public access. Reuse its UI, OIDC owner pin, session, CSRF, authorization and reconnect behavior where possible, but add a distinct public ingress/gateway contract. Do not weaken or repurpose the Tailscale identity check, trust caller-supplied identity headers, expose the existing local or remote Plane listener, or enable Tailscale Funnel.
+This is an architecture decision, not a deployable configuration today. PR #352 is merged and verifies private Mobile Web over Tailscale Serve; it does not grant public access. Reuse its UI, OIDC owner pin, session, CSRF, authorization and reconnect behavior where possible, but add a distinct public ingress/gateway contract. Do not weaken or repurpose the Tailscale identity check, trust caller-supplied identity headers, expose the existing local or remote Plane listener, or enable Tailscale Funnel.
 
 Keep the Plane single-host and single-writer. Do not move the SQLite DB, repositories, provider CLI sessions, scheduler, execution workers, backups or production credentials to a Web host. OCI remains the owner of task execution, provider authentication, scheduling and approval state.
 
@@ -70,12 +70,12 @@ Pricing and platform references checked 2026-12-07: [OCI Always Free resources](
 
 ## Implementation and rollout gates
 
-No live endpoint, DNS change, cloud resource, OAuth client, tunnel token or production config change is authorized by this ADR. PR #352 is an active separate private Mobile Web workstream; do not edit its files or reuse its worktree. G15 and Stage 4 operational verification remain separate gates. A later implementation should use a fresh worktree from current main and a separate PR.
+No live endpoint, DNS change, cloud resource, OAuth client, tunnel token or production config change is authorized by this ADR. PR #352 is merged and remains the private Mobile Web path; preserve its Tailscale-only contract. G15 and Stage 4 operational verification remain separate gates. Prototype changes belong in their own worktree and do not touch the production OCI Plane.
 
 ### Stages
 
-1. **Freeze the boundary:** merge/review #352 independently; record its final file/API behavior. Confirm G15 and Stage 4 owners are not using the intended code path. Inventory public gateway routes and capability checks. Keep the production Plane running unchanged.
-2. **Local fake-only prototype:** build the gateway and Plane on loopback with a temporary workspace/DB and fake provider. Use a local test OIDC issuer, fake credentials (FAKE-*-not-real), no real provider calls, no production database, no external listener. Prove owner-only login, route allowlist, create/start, approval, SSE disconnect/reconnect to same run, unauthorized rejection, and aos task show CLI readback. Test phone and desktop viewports.
+1. **Freeze the boundary — complete:** #352 is merged; #370 provides dedicated approval/cancel grants and #371 provides route-preview authorization. Keep G15 and Stage 4 operational verification under their existing owners. Inventory the new public gateway separately from the private Tailscale listener.
+2. **Local fake-only prototype — in progress:** `apps/gateway-poc` uses a temporary workspace/DB, fake provider and local fake OIDC issuer. Its integration test proves owner pinning, route allowlist, create/start, explicit approval, SSE disconnect/reconnect on one task/run, unauthorized and forged-identity rejection, CSRF rejection, audit redaction and CLI `task show` parity. No production database, credentials or listener are used. Browser viewport verification remains a later gate.
 3. **Security review and deployment rehearsal:** hostile Origin/CSRF, spoofed proxy headers, direct-origin bypass, wrong issuer/subject, expired/revoked session, replayed approval, out-of-workspace IDs, rate limits, stream caps, gateway credential scope, redaction and failure behavior. Rehearse release/rollback against a disposable OCI-like host/DB. Confirm the runtime can stream SSE and serve Web assets under the intended ingress.
 4. **Operator approval and canary:** only after all gates pass, ask for approval before changing DNS, enabling public ingress or creating production credentials. Vercel Hobby remains subject to personal/non-commercial eligibility and usage limits; no Railway service is needed for this V1 path. Start read-only for the owner, then enable explicit task writes after read/auth evidence. Keep provider, scheduler, backup, heartbeat and Plane process config unchanged unless a separately reviewed change requires it.
 5. **Daily-driver acceptance:** follow the seven-day plan below. Keep the public ingress disabled if a gate fails. Do not merge or cut over automatically.
@@ -120,7 +120,7 @@ No live endpoint, DNS change, cloud resource, OAuth client, tunnel token or prod
 
 ### Deferred V2
 
-Multi-user accounts, tenant/workspace management, team RBAC, public self-service registration, billing, collaboration, organization SSO, multi-region HA, mobile native/offline client, multi-worker execution, remote SQLite, provider credential brokerage, arbitrary schedule/autopilot controls, durable event-journal cursors/exactly-once semantics, Vercel split-origin deployment and Railway execution migration.
+Multi-user accounts, tenant/workspace management, team RBAC, public self-service registration, billing, collaboration, organization SSO, multi-region HA, mobile native/offline client, multi-worker execution, remote SQLite, provider credential brokerage, arbitrary schedule/autopilot controls, durable event-journal cursors/exactly-once semantics and Railway execution migration. Public Vercel split-origin deployment is selected for V1 but remains gated on custom-domain ownership, browser/CORS/SSE verification and explicit deployment approval.
 
 ## Seven-day acceptance plan
 
@@ -138,8 +138,8 @@ Start this plan only after deployment gates pass and the owner explicitly approv
 
 ## Handoff for Development Control Center
 
-**Public Daily Driver V1 is architecture-only and not deployed.** Recommend Vercel Hobby for static Web plus an OCI-hosted authenticated gateway; keep the Plane, database, scheduler and execution workers private on OCI. Use same-site custom app/API subdomains with exact credentialed CORS; do not route API traffic through Vercel Functions.
+**Public Daily Driver V1 is not deployed.** The owner selected incremental OCI compute plus Vercel Hobby ($0 under the stated personal/non-commercial and plan-limit assumptions) for static Web, with the authenticated gateway and private Plane on OCI. Custom-domain placeholders are being used for the prototype; do not register DNS or publish a public deployment without explicit approval. Keep the Plane, database, scheduler and execution workers private on OCI. Use same-site custom app/API subdomains with exact credentialed CORS; do not route API traffic through Vercel Functions.
 
 Read-only connector snapshots on 2026-12-07 confirmed the existing Pocketknife pattern in both accounts: Vercel has a `pocketknife` project with a READY production-target deployment, and Railway has a live `pocketknife` service at its Railway-managed hostname. This confirms that the accounts and deployment integrations are available for reference; it does not confirm the Vercel plan/usage entitlement, domain ownership, or cost headroom. These are separate Pocketknife deployments, not Agentic OS infrastructure. Do not reuse their environment variables, secrets, domains, or services. No cloud resources or settings were changed.
 
-PR #352 remains the separate Tailscale-only mobile path, handled in its own workstream. Its auth trusts the Tailscale Serve contract; do not expose that listener publicly or trust arbitrary identity headers. Avoid its active Web/SSE files. Once its contract is stable on `main`, the next code slice is a separate least-privilege gateway and private authenticated gateway-to-Plane contract in a clean worktree, fake-provider/temporary-DB only, with OIDC owner pin, CSRF/CORS/origin checks, scoped routes, explicit approvals, SSE reconnect and CLI readback. Do not create public resources or modify production OCI. G15 and Stage 4 remain operational gates. Costs are estimates only; no provider account entitlements or spend limits were inspected.
+PR #352 is merged as the separate Tailscale-only mobile path; do not expose that listener publicly or trust arbitrary identity headers. PR #370 provides dedicated approval/cancel grants and PR #371 provides route-preview authorization. This worktree implements/tests a local-only gateway prototype plus split-origin frontend API URLs. It has not yet passed real desktop/mobile browser verification, public ingress review, Vercel Hobby entitlement review, owner-domain verification or a disposable-host rollback rehearsal. Keep the real Plane and production config unchanged. G15 and Stage 4 remain operational gates. Costs remain estimates; domain ownership, plan eligibility and OCI capacity/headroom have not been verified.
