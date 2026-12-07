@@ -40,6 +40,8 @@ jobs:
         run: pnpm --filter @agent-plane/web exec playwright test e2e/review.spec.ts --project=chromium --grep "Runs & results|real Harness approval"
       - name: Verify phone navigation hierarchy
         run: pnpm --filter @agent-plane/web exec playwright test e2e/shell.spec.ts --project=chromium --grep "phone keeps daily work primary"
+      - name: Verify Spotlight navigation
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/spotlight.spec.ts --project=chromium
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
