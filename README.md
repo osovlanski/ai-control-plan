@@ -108,9 +108,26 @@ Use Corepack to run project commands so the repository's pnpm pin is selected:
 ```bash
 corepack pnpm dev
 corepack pnpm typecheck
-corepack pnpm test
+corepack pnpm test:deterministic
 corepack pnpm build
 ```
+
+`corepack pnpm test` remains an alias for the deterministic profile. It uses the
+fake-provider and local test infrastructure and does not require provider
+credentials or native Codex sandbox privileges. The pinned Codex executable
+integration is separate:
+
+```bash
+corepack pnpm test:native:codex
+```
+
+That command emits a JSON capability result before running the native assertions.
+`status: "unsupported"` is reported with exit code 2 when the executable or its
+required sandbox capabilities are unavailable; a supported capability proceeds
+to the existing strict assertions, whose failures keep a nonzero exit. CI runs
+both profiles. Cloud Codex's current executor reports `bwrap: loopback: Failed
+to create NETLINK_ROUTE socket: Operation not permitted`, so use the deterministic
+profile there and keep the native command's capability result with the run log.
 
 For a remote headless server, use `corepack pnpm --filter @agent-plane/api open --headless`
 and the [OCI / SSH bootstrap runbook](docs/headless-open.md).
