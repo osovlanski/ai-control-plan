@@ -79,6 +79,10 @@ test("Shell durable approval, identity, context evidence and responsive keyboard
   await page.reload();
   const approval = page.getByRole("group", { name: "Mission approval" });
   await expect(approval).toBeVisible();
+  expect(await approval.evaluate(el => {
+    const transcript = document.querySelector('[aria-label="Mission transcript"]');
+    return !!transcript && !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
+  })).toBe(true);
   await expect(page.getByText(/Observed model:/)).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
   await capture(page, "approval-desktop");
