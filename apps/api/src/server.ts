@@ -8,6 +8,8 @@ import {
   AUTOPILOT_OPERATE_CAPABILITY,
   COMMAND_CAPABILITIES,
   TASK_COMMAND_CAPABILITIES,
+  TASK_CANCEL_CAPABILITIES,
+  APPROVAL_COMMAND_CAPABILITIES,
   INGEST_CAPABILITIES,
   CONTROL_PLANE_API_VERSION,
   NORMALIZED_EVENT_VERSION,
@@ -281,6 +283,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const contextRead = { config: { auth: { require: "context.read" } } } as const;
   const registryRead = { config: { auth: { require: "registry.read" } } } as const;
   const write = { config: { auth: { require: "commands.write" } } } as const;
+  const approvalRespond = { config: { auth: { require: APPROVAL_COMMAND_CAPABILITIES[0] } } } as const;
+  const taskCancel = { config: { auth: { require: TASK_CANCEL_CAPABILITIES[0] } } } as const;
   // P0-A2: only the operator secret carries this (auth/operate-secret.ts); no stored credential or browser session can.
   const operate = { config: { auth: { require: AUTOPILOT_OPERATE_CAPABILITY } } } as const;
   const usageWrite = { config: { auth: { require: "usage.write" } } } as const;
@@ -1528,7 +1532,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.post<{
     Params: { id: string };
     Body: { kind?: string; requestId?: string; approved?: boolean };
-  }>("/api/tasks/:id/input", write, async (req, reply) => {
+  }>("/api/tasks/:id/input", approvalRespond, async (req, reply) => {
     const { kind, requestId, approved } = req.body ?? {};
     if (kind !== "approval" || !requestId || typeof approved !== "boolean") {
       return reply.status(400).send({ error: "Body must be {kind:'approval', requestId, approved}" });
@@ -1541,7 +1545,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
   });
 
-  app.post<{ Params: { id: string } }>("/api/tasks/:id/cancel", write, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/cancel", taskCancel, async (req, reply) => {
     try {
       await scheduler.cancel(req.params.id);
       return { ok: true };

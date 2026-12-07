@@ -78,10 +78,13 @@ const count = (table: string) => (db!.prepare(`SELECT COUNT(*) AS n FROM ${table
 const KEY = "mcp-create-0001-FAKE";
 
 describe("capabilities (2.14)", () => {
-  it("commands.write implies tasks.create and tasks.start, and nothing else", () => {
+  it("commands.write implies all narrow daily-driver writes, but not reads or ingest", () => {
     expect(capabilityGranted(["commands.write"], "tasks.create")).toBe(true);
     expect(capabilityGranted(["commands.write"], "tasks.start")).toBe(true);
+    expect(capabilityGranted(["commands.write"], "tasks.cancel")).toBe(true);
+    expect(capabilityGranted(["commands.write"], "approvals.respond")).toBe(true);
     expect(capabilityGranted(["commands.write"], "tasks.read")).toBe(false);
+    expect(capabilityGranted(["commands.write"], "usage.write")).toBe(false);
     expect(capabilityGranted(["tasks.create"], "commands.write")).toBe(false);
     expect(capabilityGranted(["tasks.create"], "tasks.start")).toBe(false);
   });
