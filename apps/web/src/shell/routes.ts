@@ -17,8 +17,8 @@ export const MISSIONS = { screen: "shell", label: "Missions", icon: "M21 12a8 8 
 const app = (screen: Application) => APPLICATIONS.find(a => a.screen === screen)!;
 /** Rail grouping: daily work first, system configuration second, About last. Every route keeps its URL. */
 export const NAVIGATION = {
-  primary: [app("overview"), MISSIONS, app("agents")],
-  system: [app("memory"), app("routing"), app("traces"), app("tools"), app("settings"), app("about")],
+  primary: [app("overview"), MISSIONS],
+  system: [app("agents"), app("memory"), app("routing"), app("traces"), app("tools"), app("settings"), app("about")],
 } as const;
 export const MISSION_IDEAS_PATH = "missions/board/ideas";
 
