@@ -1,0 +1,44 @@
+name: Web UI evidence
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "apps/api/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/web-ui-evidence.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  daily-driver-captures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install workspace
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm --filter @agent-plane/web exec playwright install --with-deps chromium
+      - name: Build Web
+        run: pnpm --filter @agent-plane/web build
+      - name: Capture fake-provider journeys
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/daily-driver-captures.spec.ts --project=chromium
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-driver-ui-evidence-${{ github.run_id }}
+          path: apps/web/test-results/**/*.png
+          if-no-files-found: warn
+          retention-days: 14
