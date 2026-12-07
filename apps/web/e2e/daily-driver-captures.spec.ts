@@ -37,7 +37,10 @@ test("capture current Overview and pending-approval journeys on desktop and phon
   await expect(approval).toBeVisible();
   expect(await approval.evaluate(el => {
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
-    return !!transcript && !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const result = document.querySelector('[aria-label="Mission result and verification"]');
+    return !!transcript && !!result &&
+      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !!(el.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING);
   })).toBe(true);
   await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
   await capture("approval-mobile");
