@@ -1,5 +1,5 @@
 /* ux-04 navigation: one rail on every screen. Daily destinations first (Overview,
-   Missions, Agents), the system group second, About last. Narrow screens keep
+   Missions), the system group second, About last. Narrow screens keep
    the daily row and open the system group from More. Loaded after every other
    stylesheet, so these rules own the rail. */
 .os-rail nav { display: flex; flex-direction: column; gap: 0; }
@@ -11,6 +11,32 @@
 .os-nav-system .os-nav:last-child { margin-top: 10px; }
 .os-nav-more { display: none; font-family: inherit; cursor: pointer; }
 .os-nav-more:focus-visible, .os-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-spotlight-trigger {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 9px; color: var(--text-2); background: var(--surface);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.os-spotlight-trigger:hover { border-color: var(--line-strong); color: var(--text); }
+.os-spotlight-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.os-spotlight-trigger svg, .os-spotlight-search svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.os-spotlight-trigger kbd, .os-spotlight-search kbd { color: var(--text-3); font: 10px var(--font-mono); white-space: nowrap; }
+.os-spotlight {
+  width: min(620px, calc(100vw - 28px)); max-width: none; max-height: min(72vh, 620px); padding: 0;
+  overflow: hidden; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--text);
+  background: var(--surface-2); box-shadow: 0 24px 90px #0009;
+}
+.os-spotlight::backdrop { background: #030712b8; backdrop-filter: blur(5px); }
+.os-spotlight-panel { display: flex; flex-direction: column; max-height: min(72vh, 620px); }
+.os-spotlight-search { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); color: var(--text-2); }
+.os-spotlight-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: 17px var(--font-sans); }
+.os-spotlight-search input::placeholder { color: var(--text-3); }
+.os-spotlight-results { overflow-y: auto; list-style: none; margin: 0; padding: 8px; }
+.os-spotlight-results li[role="presentation"] { margin: 0; }
+.os-spotlight-results button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid transparent; border-radius: 9px; color: var(--text); background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.os-spotlight-results button:hover, .os-spotlight-results button.is-active { border-color: var(--line); background: var(--surface); }
+.os-spotlight-results button small { color: var(--text-3); font-size: 11px; }
+.os-spotlight-empty { padding: 16px 12px; color: var(--text-2); font-size: 13px; }
+.os-spotlight-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; }
 /* Route changes move focus to main for screen readers; the ring there marks nothing actionable. */
 #main-content:focus { outline: none; }
 

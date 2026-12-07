@@ -12,6 +12,7 @@ import { MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute, useShellRo
 import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewView } from "./shell-view/viewMode.js";
 import { About } from "./shell/About.js";
+import { Spotlight, type SpotlightDestination } from "./shell/Spotlight.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 
@@ -69,9 +70,21 @@ export function App() {
   const label = [...NAVIGATION.primary, ...NAVIGATION.system].find(n => n.screen === current)?.label ?? "Page unavailable";
   // Narrow screens show the daily destinations; the system group opens from More.
   const [more, setMore] = useState(false);
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const spotlightTrigger = useRef<HTMLButtonElement>(null);
   const inSystem = NAVIGATION.system.some(n => n.screen === current);
   useEffect(() => { setMore(false); }, [route.key]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSpotlightOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && view === "shell");
@@ -129,6 +142,11 @@ export function App() {
     <div className="os-main">
       <header className="os-topbar">
         <div className="os-brand"><strong>{label}</strong><span>Agentic OS</span></div>
+        <button ref={spotlightTrigger} type="button" className="os-spotlight-trigger"
+          aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setSpotlightOpen(true)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
+          <span>Search</span><kbd>⌘ / Ctrl K</kbd>
+        </button>
         {route.screen === "overview" && <div className="overview-toggle" role="group" aria-label="Overview view">
           <button type="button" aria-pressed={view === "orbit"} onClick={() => setView("orbit")}>Orbit</button>
           <button type="button" aria-pressed={view === "shell"} onClick={() => setView("shell")}>Shell</button>
@@ -136,6 +154,12 @@ export function App() {
         {workspace && <span className="os-workspace">{workspace.workspace}</span>}
         <SystemHealth />
       </header>
+      {spotlightOpen && <Spotlight onClose={() => {
+        setSpotlightOpen(false);
+      }} onNavigate={(destination: SpotlightDestination) => {
+        window.location.hash = destination.href;
+        setSpotlightOpen(false);
+      }} />}
       <main id="main-content" tabIndex={-1} ref={main}>
         {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}
         {/* Retain private in-memory drafts while navigating applications. */}
