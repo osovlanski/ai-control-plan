@@ -3,7 +3,8 @@ import { api, type SessionDetail } from "../api.js";
 import { NewTask } from "../NewTask.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
-import { describeState } from "../orbital.js";
+import { describeState, verificationFromEvent } from "../orbital.js";
+import { VerificationChecks, VerificationVerdict } from "../VerificationChecks.js";
 
 /** One persistent interaction layer, with an explicit target for every command. */
 export function MissionShell({ active, selected, snapshot, onStarted, onChanged, onOpen, focusRequest = 0 }: {
@@ -82,6 +83,19 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
   const state = describeState(missionState(task));
   const Heading = expanded ? "h1" : "h2";
   const events = snapshot?.events.filter(e => expanded || ["message", "approval.requested", "completed", "error"].includes(e.type)).slice(expanded ? -100 : -3) ?? [];
+  const verificationSummary = snapshot?.detail.verification ?? null;
+  const verification = snapshot
+    ? snapshot.events
+      .filter(e => e.run_id === (verificationSummary?.sessionId ?? snapshot.detail.runs.at(-1)?.id))
+      .map(verificationFromEvent)
+      .filter(v => v !== null)
+      .at(-1) ?? null
+    : null;
+  const verificationLabel = verificationSummary?.runState === "interrupted" ? "interrupted"
+    : verificationSummary?.runState !== "completed" ? "in progress"
+      : verificationSummary.passed === true ? "passed"
+        : verificationSummary.passed === false && verificationSummary.checks.blocked > 0 && verificationSummary.checks.failed === 0 ? "blocked"
+          : verificationSummary.passed === false ? "failed" : "result unavailable";
   const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId })));
   const respond = async (requestId: string, approved: boolean) => {
     setBusy(true); setNotice("");
@@ -98,6 +112,21 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     <p className="fine-print">{task.id} · {state.reason}</p>
     {loading && <p role="status">Reading approval state…</p>}
     {error && <p role="alert" className="error">Approval state unavailable: {error}</p>}
+    {expanded && snapshot && <section className="shell-result-summary" aria-label="Mission result and verification">
+      <div><strong>Result &amp; verification</strong><a href={`#/missions/${encodeURIComponent(task.id)}`}>Check details</a></div>
+      <p>Mission status <strong>{state.label}</strong></p>
+      {verification || verificationSummary ? <>
+        <p>Verification <strong>{verification ? <VerificationVerdict verification={verification} /> : verificationLabel}</strong></p>
+        {verification && <VerificationChecks verification={verification} />}
+        {!verification && verificationSummary && <p className="fine-print">{[
+          verificationSummary.checks.passed && `${verificationSummary.checks.passed} passed`,
+          verificationSummary.checks.failed && `${verificationSummary.checks.failed} failed`,
+          verificationSummary.checks.skipped && `${verificationSummary.checks.skipped} skipped`,
+          verificationSummary.checks.blocked && `${verificationSummary.checks.blocked} blocked`,
+        ].filter(Boolean).join(" · ") || "No checks recorded"}. Check-level evidence is unavailable here; open mission controls for the verification record.</p>}
+        {verificationSummary && <p className="fine-print">Session {verificationSummary.sessionId}</p>}
+      </> : <p className="fine-print">No verification result has been recorded yet.</p>}
+    </section>}
     {pending.map(a => {
       const event = snapshot?.events.find(e => e.type === "approval.requested" &&
         (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);

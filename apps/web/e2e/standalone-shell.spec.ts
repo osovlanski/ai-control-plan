@@ -48,6 +48,10 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await expect(page).toHaveURL(new RegExp(`#/shell/${task.id}$`));
   await h.waitForState(task.id, "COMPLETED");
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();
+  const result = page.getByRole("region", { name: "Mission result and verification" });
+  await expect(result).toBeVisible();
+  await expect(result.getByRole("link", { name: "Check details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
+  await expect(result).toContainText(/verification|no verification result/i);
   await expect(page.getByText("You · goal recorded in the kernel", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Follow-up to this mission" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
