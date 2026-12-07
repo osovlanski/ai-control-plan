@@ -172,7 +172,9 @@
 // Event `window.refused` names the reason and the bound. The window-start dispatch routes the confirmed assistant.
 // New `POST /api/tasks/:id/wait/window` (`tasks.start`, not narrow) bounds an existing active wait (event
 // `wait.bounded`). With the composer on, `deferToWindow` and the new route answer 409 `composer_not_deferrable`.
-export const CONTROL_PLANE_API_VERSION = "2.32";
+// 2.33 (additive, personal-daily-driver-gateway): task cancellation and approval response have
+// dedicated grants; existing `commands.write` remains a compatibility umbrella.
+export const CONTROL_PLANE_API_VERSION = "2.33";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -210,13 +212,20 @@ export const COMMAND_CAPABILITIES = ["commands.write"] as const;
 export const TASK_COMMAND_CAPABILITIES = ["tasks.create", "tasks.start"] as const;
 export type TaskCommandCapability = (typeof TASK_COMMAND_CAPABILITIES)[number];
 
+// Narrow writes for authenticated browser gateways. Existing `commands.write` credentials imply
+// these grants for compatibility; a gateway can instead carry only the operations it exposes.
+export const TASK_CANCEL_CAPABILITIES = ["tasks.cancel"] as const;
+export const APPROVAL_COMMAND_CAPABILITIES = ["approvals.respond"] as const;
+export const DAILY_DRIVER_WRITE_CAPABILITIES = [...TASK_COMMAND_CAPABILITIES, ...TASK_CANCEL_CAPABILITIES, ...APPROVAL_COMMAND_CAPABILITIES] as const;
+export type DailyDriverWriteCapability = (typeof DAILY_DRIVER_WRITE_CAPABILITIES)[number];
+
 /** The credential the MCP service holds (docs/adr/mcp-connector.md D-C): read, create, start. Nothing else. */
 export const MCP_CREDENTIAL_CAPABILITIES = ["tasks.read", ...TASK_COMMAND_CAPABILITIES] as const;
 
-/** True when `held` grants `required`. `commands.write` implies the narrow task commands. */
+/** True when `held` grants `required`. `commands.write` implies every narrow daily-driver write. */
 export function capabilityGranted(held: readonly string[], required: string): boolean {
   if (held.includes(required)) return true;
-  return (TASK_COMMAND_CAPABILITIES as readonly string[]).includes(required) && held.includes("commands.write");
+  return (DAILY_DRIVER_WRITE_CAPABILITIES as readonly string[]).includes(required) && held.includes("commands.write");
 }
 
 // M1: `usage.write` is its own set so an importer (Cockpit M11) can post usage
