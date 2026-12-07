@@ -21,6 +21,9 @@ test("capture current Overview and pending-approval journeys on desktop and phon
     .toBe("AWAITING_APPROVAL");
 
   const page = await h.openApp(context);
+  const current = page.getByRole("region", { name: "Current mission" });
+  await expect(current.getByRole("heading", { name: "Review the release plan [FAKE:APPROVAL]" })).toBeVisible();
+  await expect(page.locator(".os-health")).not.toContainText("Reading scheduler");
   const capture = async (name: string) => page.screenshot({
     path: info.outputPath(`${name}.png`), fullPage: true,
   });
@@ -36,6 +39,7 @@ test("capture current Overview and pending-approval journeys on desktop and phon
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
     return !!transcript && !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
   })).toBe(true);
+  await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
   await capture("approval-mobile");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await capture("approval-desktop");

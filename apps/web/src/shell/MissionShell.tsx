@@ -96,7 +96,6 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
   return <div className="mission-conversation">
     <div className="shell-conversation-head"><Heading>{task.goal}</Heading><span className={`badge tone-${state.tone}`}>{state.label}</span></div>
     <p className="fine-print">{task.id} · {state.reason}</p>
-    {expanded && <div className="shell-user-goal"><strong>You · goal recorded in the kernel</strong><p>{task.goal}</p><small>Provider delivery is not confirmed by this record.</small></div>}
     {loading && <p role="status">Reading approval state…</p>}
     {error && <p role="alert" className="error">Approval state unavailable: {error}</p>}
     {pending.map(a => {
@@ -108,6 +107,7 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
         <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
       </div>;
     })}
+    {expanded && <div className="shell-user-goal"><strong>You · goal recorded in the kernel</strong><p>{task.goal}</p><small>Provider delivery is not confirmed by this record.</small></div>}
     <div className="shell-messages" aria-label={expanded ? "Mission transcript" : "Recent mission messages"}>
       {!snapshot ? <p>Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p>Mission messages unavailable.</p>
         : events.length ? events.map(e => <p key={`${e.run_id}:${e.seq}`}><span>{e.type === "message" ? "Agent" : e.type.replaceAll(".", " · ").replaceAll("_", " ")}</span>{e.summary}{expanded && <small>{e.assistant_id} · session {e.run_id} · <time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString()}</time></small>}</p>)
