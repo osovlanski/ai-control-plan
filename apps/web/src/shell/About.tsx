@@ -21,31 +21,66 @@ const LIFECYCLE = [
 export function About() {
   return <article className="about-page" aria-labelledby="about-title">
     <header className="application-heading about-intro">
-      <span className="eyebrow">About / Architecture</span>
+      <span className="eyebrow">About / How work gets done</span>
       <h1 id="about-title">About Agentic OS</h1>
-      <p>A local-first control plane for AI work.</p>
-      <p>Agentic OS coordinates assistant environments around a goal: choose where work runs,
-        follow its execution, preserve progress and inspect the result. You stay in command of
-        the workspace, policy and approvals.</p>
+      <p className="about-intro-lede">One workspace to coordinate work across AI assistants,
+        stay in control as it runs, and inspect the evidence behind the result.</p>
+      <p>Agentic OS is a local-first control plane. It helps explain where work runs and what
+        happened while keeping workspace policy and approvals in your hands.</p>
     </header>
 
-    <section className="about-section" aria-labelledby="about-linux">
-      <span className="eyebrow">01 · Architecture</span>
-      <h2 id="about-linux">An operating-system analogy</h2>
-      <p>Like a traditional Linux system, Agentic OS separates the interface, scheduling,
-        execution and shared services. This is an architectural analogy: Agentic OS is an
-        application running on your host OS, not a Linux distribution or a replacement for its security boundaries.</p>
-      <table className="about-comparison">
-        <caption>Linux concepts and their Agentic OS counterparts</caption>
-        <thead><tr><th scope="col">Linux system</th><th scope="col">Agentic OS</th></tr></thead>
-        <tbody>{COMPONENTS.map(([linux, component, explanation]) => <tr key={linux}>
-          <th scope="row">{linux}</th><td><strong>{component}</strong><p>{explanation}</p></td>
-        </tr>)}</tbody>
-      </table>
+    <section className="about-section" aria-labelledby="about-purpose">
+      <span className="eyebrow">01 · What you can do</span>
+      <h2 id="about-purpose">Coordinate, supervise and verify</h2>
+      <div className="about-pillars">
+        <section aria-labelledby="about-coordinate">
+          <span className="about-pillar-number" aria-hidden="true">01</span>
+          <h3 id="about-coordinate">Choose where work runs</h3>
+          <p>Describe a goal and constraints, preview an explainable route, then start it in a configured assistant environment.</p>
+        </section>
+        <section aria-labelledby="about-supervise">
+          <span className="about-pillar-number" aria-hidden="true">02</span>
+          <h3 id="about-supervise">Stay in control</h3>
+          <p>Follow run events and progress. Approvals can pause execution, and configured waits or recovery can preserve the recorded state.</p>
+        </section>
+        <section aria-labelledby="about-verify">
+          <span className="about-pillar-number" aria-hidden="true">03</span>
+          <h3 id="about-verify">Inspect the result</h3>
+          <p>Review the response alongside verification evidence. A completed provider run is not proof of correctness; skipped checks are not passes.</p>
+        </section>
+      </div>
+    </section>
+
+    <section className="about-section" aria-labelledby="about-architecture-title">
+      <details className="about-architecture">
+        <summary aria-controls="about-architecture-details">
+          <span className="about-architecture-label">
+            <span className="eyebrow">02 · Architecture</span>
+            <span id="about-architecture-title" className="about-architecture-title">How the system is organized</span>
+          </span>
+          <span className="about-architecture-action">
+            <span className="about-architecture-show">Show architecture</span>
+            <span className="about-architecture-hide">Hide architecture</span>
+          </span>
+        </summary>
+        <div id="about-architecture-details" className="about-architecture-details">
+          <h2 id="about-linux">An operating-system analogy</h2>
+          <p>Like a traditional Linux system, Agentic OS separates the interface, scheduling,
+            execution and shared services. This is an architectural analogy: Agentic OS is an
+            application running on your host OS, not a Linux distribution or a replacement for its security boundaries.</p>
+          <table className="about-comparison">
+            <caption>Linux concepts and their Agentic OS counterparts</caption>
+            <thead><tr><th scope="col">Linux system</th><th scope="col">Agentic OS</th></tr></thead>
+            <tbody>{COMPONENTS.map(([linux, component, explanation]) => <tr key={linux}>
+              <th scope="row">{linux}</th><td><strong>{component}</strong><p>{explanation}</p></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>
     </section>
 
     <section className="about-section" aria-labelledby="about-lifecycle">
-      <span className="eyebrow">02 · Lifecycle</span>
+      <span className="eyebrow">03 · Lifecycle</span>
       <h2 id="about-lifecycle">From prompt to result</h2>
       <p>The normal path is prompt → routing → execution → verification → result.
         A wait, approval or recovery can pause that path; the recorded state explains what happens next.</p>
@@ -58,7 +93,7 @@ export function About() {
     </section>
 
     <section className="about-section" aria-labelledby="about-status">
-      <span className="eyebrow">03 · Capability status</span>
+      <span className="eyebrow">04 · Capability status</span>
       <h2 id="about-status">Implemented, gated and planned</h2>
       <p>This describes the implementation and shipped defaults, not the live configuration of your workspace.
         Routing records and agent capabilities show what a particular run can use.</p>
