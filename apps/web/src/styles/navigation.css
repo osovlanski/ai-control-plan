@@ -17,7 +17,7 @@
 @media (max-width: 760px) {
   .os-rail { display: block; padding: 8px 12px; }
   .os-rail nav { display: block; width: 100%; }
-  .os-nav-primary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .os-nav-primary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .os-nav-more { display: flex; }
   .os-nav-more.is-current { color: #f1f4ff; border-color: #5c83ed9c; background: linear-gradient(120deg, #2445938c, #282e674d); }
   .os-nav-more[aria-expanded="true"] { border-color: var(--line-strong); }
