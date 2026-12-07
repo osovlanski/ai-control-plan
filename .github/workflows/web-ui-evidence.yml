@@ -34,6 +34,8 @@ jobs:
         run: pnpm --filter @agent-plane/web build
       - name: Capture fake-provider journeys
         run: pnpm --filter @agent-plane/web exec playwright test e2e/daily-driver-captures.spec.ts --project=chromium
+      - name: Verify phone approval disclosure
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/standalone-shell.spec.ts --project=chromium --grep "Shell prioritizes phone approvals and discloses execution details on request"
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
