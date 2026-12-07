@@ -68,7 +68,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await api.dispose();
 });
 
-test("Shell durable approval, identity, context evidence and responsive keyboard controls", async ({ context }) => {
+test("Shell prioritizes phone approvals and discloses execution details on request", async ({ context }) => {
   const api = await h.privileged();
   const id = (await (await api.post("/api/tasks", { data: { goal: "Review the proposed migration [FAKE:APPROVAL]" } })).json()).taskId;
   await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
@@ -80,15 +80,30 @@ test("Shell durable approval, identity, context evidence and responsive keyboard
   const approval = page.getByRole("group", { name: "Mission approval" });
   await expect(approval).toBeVisible();
   expect(await approval.evaluate(el => {
+    const goal = document.querySelector(".shell-user-goal");
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
-    return !!transcript && !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return !!goal && !!transcript &&
+      !!(el.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
   })).toBe(true);
-  await expect(page.getByText(/Observed model:/)).toBeVisible();
+  const executionDetails = page.locator(".shell-execution-summary");
+  await expect(executionDetails.locator("summary")).toHaveText("Execution details");
+  await expect(executionDetails).not.toHaveAttribute("open", "");
+  await executionDetails.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(executionDetails).toHaveAttribute("open", "");
+  await expect(executionDetails).toContainText("Observed model:");
+  await page.keyboard.press("Enter");
+  await expect(executionDetails).not.toHaveAttribute("open", "");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await capture(page, "approval-desktop");
   for (const [name, width, height] of [["laptop", 1280, 800], ["tablet", 900, 1000], ["mobile", 390, 844], ["narrow", 320, 800]] as const) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (name === "mobile") {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
+    }
     await capture(page, name);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });

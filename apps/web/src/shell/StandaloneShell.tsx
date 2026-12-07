@@ -76,17 +76,20 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
     <header className="shell-mission-bar"><span className="eyebrow">Mission conversation</span>
       <nav aria-label="Mission evidence"><a href={controls}>Mission, routing & traces</a><a href="#/memory">Memory</a></nav></header>
     {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
-    <div className="shell-execution-summary">
-      {identities.length ? identities.map(run => {
-        const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
-        return <p key={run.id}><strong>{run.ended_at ? "Last assistant" : "Session assistant"}: {run.assistant_id}</strong>
-          <span>Session {run.id} · {run.state}</span><span>Observed model: {identity.served}</span><span>Requested model: {identity.requested}</span></p>;
-      }) : <p>No execution session recorded.</p>}
-      <p>Route: {route ? `${route.chosen ?? "No eligible assistant"} · ${route.explanation.ruleFired}` : "No routing decision recorded."}</p>
-      {occupancy !== undefined && occupancy >= 80 && <p className="tone-human" role="status">Context pressure: {occupancy}% of the observed effective window. Inspect context evidence before continuing.</p>}
-      {detail.wait && <p className="tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
-      {detail.state === "LIMIT_PAUSED" && <p className="tone-limit" role="status">Quota pause recorded. Review recovery evidence in mission controls.</p>}
-    </div>
+    <details className="shell-execution-summary">
+      <summary>Execution details</summary>
+      <div className="shell-execution-readouts">
+        {identities.length ? identities.map(run => {
+          const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
+          return <p key={run.id}><strong>{run.ended_at ? "Last assistant" : "Session assistant"}: {run.assistant_id}</strong>
+            <span>Session {run.id} · {run.state}</span><span>Observed model: {identity.served}</span><span>Requested model: {identity.requested}</span></p>;
+        }) : <p>No execution session recorded.</p>}
+        <p>Route: {route ? `${route.chosen ?? "No eligible assistant"} · ${route.explanation.ruleFired}` : "No routing decision recorded."}</p>
+        {occupancy !== undefined && occupancy >= 80 && <p className="tone-human" role="status">Context pressure: {occupancy}% of the observed effective window. Inspect context evidence before continuing.</p>}
+        {detail.wait && <p className="tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+        {detail.state === "LIMIT_PAUSED" && <p className="tone-limit" role="status">Quota pause recorded. Review recovery evidence in mission controls.</p>}
+      </div>
+    </details>
     <MissionConversation task={task} snapshot={snapshot} expanded onChanged={onChanged}
       followUps={sessionInput && !!runs.length} onOpen={() => { window.location.hash = controls; }} />
     <details className="shell-observations"><summary>Context & quota evidence</summary>

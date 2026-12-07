@@ -19,7 +19,10 @@
 .shell-mission-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .shell-mission-bar nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; }
 .shell-execution-summary { display: grid; gap: 12px; margin-top: 18px; color: var(--text-2); font-size: 12px; }
-.shell-execution-summary span { display: block; overflow-wrap: anywhere; }
+.shell-execution-summary > summary { cursor: pointer; color: var(--accent); }
+.shell-execution-summary[open] > summary { margin-bottom: 2px; }
+.shell-execution-readouts { display: grid; gap: 12px; }
+.shell-execution-readouts span { display: block; overflow-wrap: anywhere; }
 .shell-workspace .mission-conversation { padding: 28px 0; }
 .shell-workspace .shell-messages { max-height: none; overflow: visible; gap: 24px; }
 .shell-workspace .shell-messages p { font-size: 15px; line-height: 1.65; }
@@ -60,10 +63,13 @@
 }
 @media (max-width: 760px) {
   .standalone-shell { grid-template-columns: minmax(0, 1fr); }
-  .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; }
-  .shell-history-heading { margin-bottom: 8px; }
+  .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 16px; }
+  .shell-history-heading { margin-bottom: 4px; }
   .shell-history nav { max-height: 160px; }
-  .shell-workspace { padding: 20px 16px; }
+  .shell-workspace { padding: 12px 16px; }
+  .shell-mission-bar { padding-bottom: 12px; }
+  .shell-execution-summary { margin-top: 10px; }
+  .shell-workspace .mission-conversation { padding: 16px 0; }
   .shell-welcome { padding: 28px 0; }
   .shell-new-mission { min-height: calc(100dvh - 320px); }
   .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }
