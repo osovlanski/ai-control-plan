@@ -5,9 +5,13 @@ on:
     branches: [main, spike/codex-session-input-correlated-receipts]
     paths:
       - ".github/workflows/ci.yml"
+      - "package.json"
+      - "apps/cli/**"
       - "apps/api/**"
       - "packages/adapters/**"
       - "packages/core/**"
+      - "scripts/test-native-codex.mjs"
+      - "README.md"
       - "docs/codex-session-input-correlated-receipts.md"
       - "docs/session-input-stack-normalization.md"
       - "docs/evidence/codex-correlated-**"
@@ -38,7 +42,10 @@ jobs:
         run: pnpm lint
 
       - name: Test
-        run: pnpm test
+        run: pnpm test:deterministic
+
+      - name: Native Codex prompt-input integration
+        run: pnpm test:native:codex
 
       - name: Test (single mode forced ON)
         run: pnpm test:harness-on

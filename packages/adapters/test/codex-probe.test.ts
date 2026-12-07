@@ -2,11 +2,9 @@
  * M3 S5b: the optional `codex debug prompt-input` probe. Injected runs pin the checks; the real
  * binary from node_modules pins the probe facts. No credentials, no model request.
  */
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSpec, AssistantId, BundleResponse, McpLaunch, ProvisionedProfile, ProvisioningInput, ProvisioningMcpServer, RunSpec } from "@agent-plane/core";
 import { jcs } from "@agent-plane/core";
@@ -71,7 +69,6 @@ afterEach(() => {
   if (savedToken === undefined) delete process.env.EXAMPLE_TOKEN;
   else process.env.EXAMPLE_TOKEN = savedToken;
 });
-
 describe("probeCodexProfile with an injected run", () => {
   it("passes when developer_instructions are the first developer input and nowhere else", async () => {
     const { run, calls } = recorder({ code: 0, stdout: rendered(INSTRUCTIONS) });
@@ -183,37 +180,4 @@ describe("the probe renders the launch's own --config", () => {
     expect(expected).toContain(`developer_instructions=${JSON.stringify(INSTRUCTIONS)}`);
     expect(expected).toContain('mcp_servers.example-mcp.env_vars=["EXAMPLE_TOKEN"]');
   });
-});
-
-/** The SDK's pinned CLI, resolved the way `codexSdkBinary` does (vitest has no `import.meta.resolve`). */
-function pinnedCodex(): string | undefined {
-  const triple = ({ "linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl", "darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin" } as Record<string, string>)[`${process.platform}-${process.arch}`];
-  if (!triple) return undefined;
-  try {
-    const sdk = createRequire(join(realpathSync(fileURLToPath(new URL("../node_modules/@openai/codex-sdk", import.meta.url))), "dist/index.js"));
-    const cli = createRequire(sdk.resolve("@openai/codex/package.json"));
-    const bin = join(dirname(cli.resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`)), `vendor/${triple}/bin/codex`);
-    // Present is not enough: where the tree cannot run a vendored native binary (the autopilot
-    // acceptance sandbox, G15 attempt 10: spawn EACCES) this check cannot run either, so it skips like a missing binary.
-    if (!existsSync(bin)) return undefined;
-    accessSync(bin, constants.X_OK);
-    return bin;
-  } catch {
-    return undefined;
-  }
-}
-const realCodex = pinnedCodex();
-
-describe.skipIf(!realCodex)("probeCodexProfile against the pinned Codex binary", () => {
-  it("passes for the profile's instructions and fails when the launch drifts from the bundle", async () => {
-    const adapter = new CodexAdapter("codex" as AssistantId, { probePromptInput: true, codex: { codexPathOverride: realCodex! } });
-    const profile = await provisioned(adapter, input(INSTRUCTIONS));
-    const verification = await adapter.verify(profile);
-    expect(verification.checks.filter((c) => !c.ok)).toEqual([]);
-    expect(byName(verification.checks)).toMatchObject({ prompt_input_exit: true, prompt_input_output: true, prompt_input_instructions: true, prompt_input_bundle_text: true });
-
-    const drifted: ProvisionedProfile = { ...profile, plan: { ...profile.plan, launch: { harness: "codex", config: { developer_instructions: "# Not the bundle\n" } } } };
-    const checks = await probeCodexProfile(drifted, { codexPath: realCodex! });
-    expect(byName(checks)).toMatchObject({ prompt_input_exit: true, prompt_input_instructions: true, prompt_input_bundle_text: false });
-  }, 30_000);
 });

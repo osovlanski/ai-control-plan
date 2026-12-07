@@ -8,7 +8,7 @@
     "aos": "./bin/aos.mjs"
   },
   "scripts": {
-    "aos": "tsx src/main.ts",
+    "aos": "node --import tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
