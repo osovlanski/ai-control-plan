@@ -39,6 +39,27 @@ test("phone keeps daily work primary and opens Agents through More without chang
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
 });
 
+
+test("keyboard route changes show a visible workspace focus cue on desktop and phone", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  const nav = page.getByRole("navigation", { name: "System" });
+  const agents = nav.getByRole("link", { name: "Agents", exact: true });
+  const main = page.getByRole("main");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await agents.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${h.origin}/#/agents`);
+  await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "solid");
+  await expect(main).toHaveCSS("outline-width", "2px");
+  await page.screenshot({ path: info.outputPath("route-focus-desktop.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("outline-style", "solid");
+  await page.screenshot({ path: info.outputPath("route-focus-phone.png"), fullPage: true });
+});
+
 test("nine destinations, keyboard focus, private draft retention, history and reload", async ({ context }) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });

@@ -38,7 +38,12 @@
 .os-spotlight-empty { padding: 16px 12px; color: var(--text-2); font-size: 13px; }
 .os-spotlight-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; }
 /* Route changes move focus to main for screen readers; the ring there marks nothing actionable. */
-#main-content:focus { outline: none; }
+/* Route changes focus the workspace; show the cue for keyboard navigation only. */
+#main-content:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
 
 @media (max-width: 760px) {
   .os-rail { display: block; padding: 8px 12px; }
