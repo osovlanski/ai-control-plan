@@ -27,6 +27,8 @@ describe("application routes", () => {
   it("groups every application exactly once and files missions under Missions", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system].map(n => n.screen);
     expect(screens).toEqual(["overview", "shell", "agents", "memory", "routing", "traces", "tools", "settings", "about"]);
+    expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["overview", "shell"]);
+    expect(NAVIGATION.system.map(n => n.screen)).toEqual(["agents", "memory", "routing", "traces", "tools", "settings", "about"]);
     for (const { screen } of APPLICATIONS) expect(screens).toContain(screen);
     expect(navigationScreen(readRoute("#/shell/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions/AG-123"))).toBe("shell");
