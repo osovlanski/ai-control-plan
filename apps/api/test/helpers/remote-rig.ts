@@ -52,7 +52,7 @@ export interface ProxyOptions {
 
 export interface RemoteRig {
   home: string; config: ResolvedConfig; db: Db; built: BuiltServer; issuer: FakeIssuer;
-  localPort: number; remotePort: number; proxyPort: number; canonicalOrigin: string; cert: string;
+  localPort: number; remotePort: number; proxyPort: number; canonicalOrigin: string; webOrigin: string; cert: string;
   clock: { now: Date };
   proxyOptions: ProxyOptions;
   bearer(): Record<string, string>;
@@ -65,6 +65,8 @@ export interface RigOptions {
   approvalMode?: ResolvedConfig["policy"]["approvalMode"];
   session?: { absoluteTtlSeconds?: number; idleTtlSeconds?: number };
   limits?: Record<string, number>;
+  /** Optional exact sibling Web origin for split-origin CORS acceptance cases. */
+  webOrigin?: string;
   /** Start the remote listener (default true). */
   listen?: boolean;
   /** Reuse a home/DB (restart case). */
@@ -91,7 +93,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   doc.api = {
     port: localPort,
     remote: {
-      port: remotePort, canonicalOrigin,
+      port: remotePort, canonicalOrigin, ...(opts.webOrigin ? { webOrigin: opts.webOrigin } : {}),
       transport: { kind: "trusted-proxy", peers: ["127.0.0.1"], tailscaleUserLogin: TAILSCALE_LOGIN },
       identity: { issuer: issuer.issuer, clientId: issuer.clientId, clientSecretFile: secretFile, owner: { issuer: issuer.issuer, subject: issuer.loginAs.sub } },
       grants: opts.grants ?? ALL_REMOTE_GRANTS,
@@ -139,7 +141,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   await new Promise<void>((r) => proxy.listen(proxyPort, "127.0.0.1", () => r()));
 
   return {
-    home, config, db, built, issuer, localPort, remotePort, proxyPort, canonicalOrigin, cert, clock, proxyOptions,
+    home, config, db, built, issuer, localPort, remotePort, proxyPort, canonicalOrigin, webOrigin: opts.webOrigin ?? canonicalOrigin, cert, clock, proxyOptions,
     bearer: () => ({ authorization: `Bearer ${readCredential(credentialPath(config.dir)).secrets.at(-1)!.secret}` }),
     disconnectClients: () => proxy.closeAllConnections(),
     close: async () => {
@@ -214,7 +216,7 @@ export async function ownerSession(rig: RemoteRig): Promise<{ cookie: string; cs
 
 /** Headers for an unsafe same-origin command from the owner's browser. */
 export const command = (rig: RemoteRig, s: { cookie: string; csrf: string }) => ({
-  cookie: s.cookie, origin: rig.canonicalOrigin, "sec-fetch-site": "same-origin", "x-csrf-token": s.csrf, "content-type": "application/json",
+  cookie: s.cookie, origin: rig.webOrigin, "sec-fetch-site": rig.webOrigin === rig.canonicalOrigin ? "same-origin" : "same-site", "x-csrf-token": s.csrf, "content-type": "application/json",
 });
 
 export type { Server };
