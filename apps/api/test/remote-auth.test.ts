@@ -4,7 +4,7 @@
  * sockets: the plane's two listeners, a Tailscale-Serve-like TLS proxy and the fake OIDC issuer.
  */
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpsRequest } from "node:https";
@@ -31,15 +31,16 @@ const liveSessions = (r: RemoteRig) => (r.db.prepare("SELECT COUNT(*) AS n FROM 
 function openStream(r: RemoteRig, path: string, headers: Record<string, string>) {
   const chunks: string[] = [];
   let status = 0; let closed = false;
+  let responseHeaders: IncomingHttpHeaders = {};
   const opened = new Promise<number>((resolve, reject) => {
     const req = httpsRequest({ host: "127.0.0.1", port: r.proxyPort, servername: CANONICAL_HOST, ca: r.cert, method: "GET", path, headers: { host: `${CANONICAL_HOST}:${r.proxyPort}`, accept: "text/event-stream", ...headers } }, (res) => {
-      status = res.statusCode ?? 0; res.setEncoding("utf8");
+      status = res.statusCode ?? 0; responseHeaders = res.headers; res.setEncoding("utf8");
       res.on("data", (c: string) => chunks.push(c)); res.on("end", () => { closed = true; }); res.on("close", () => { closed = true; });
       resolve(status);
     });
     req.on("error", reject); req.end();
   });
-  return { opened, chunks, get closed() { return closed; }, get status() { return status; } };
+  return { opened, chunks, get closed() { return closed; }, get status() { return status; }, get headers() { return responseHeaders; } };
 }
 const until = async (cond: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 
@@ -165,6 +166,51 @@ describe("hostile origin and CSRF", () => {
     const ok = await viaProxy(rig, "POST", "/api/tasks", command(rig, s), JSON.stringify({ goal: "remote create" }));
     expect(ok.status).toBe(201);
     expect(taskCount(rig)).toBe(before + 1);
+  });
+
+  it("supports one credentialed sibling Web origin, strict preflight, CSRF and authenticated SSE", async () => {
+    const webOrigin = "https://app.fake-tailnet.ts.net";
+    rig = await startRemoteRig({ webOrigin });
+    const login = await oidcLogin(rig);
+    expect(login.callback?.headers.location).toBe(`${webOrigin}/`);
+    const session = await ownerSession(rig);
+
+    const preflight = await viaProxy(rig, "OPTIONS", "/api/tasks", {
+      origin: webOrigin,
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type,x-csrf-token",
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe(webOrigin);
+    expect(preflight.headers["access-control-allow-credentials"]).toBe("true");
+    expect(preflight.headers["access-control-allow-headers"]).toContain("x-csrf-token");
+    expect(preflight.headers["set-cookie"]).toBeUndefined();
+
+    const forbiddenPreflight = await viaProxy(rig, "OPTIONS", "/api/tasks", {
+      origin: webOrigin,
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization",
+    });
+    expect(forbiddenPreflight.status).toBe(403);
+
+    const read = await viaProxy(rig, "GET", "/api/workspace", { cookie: session.cookie, origin: webOrigin, "sec-fetch-site": "same-site" });
+    expect(read.status).toBe(200);
+    expect(read.headers["access-control-allow-origin"]).toBe(webOrigin);
+    expect(read.headers["access-control-allow-credentials"]).toBe("true");
+
+    const hostile = await viaProxy(rig, "GET", "/api/workspace", { cookie: session.cookie, origin: "https://preview.example.invalid", "sec-fetch-site": "cross-site" });
+    expect(hostile.status).toBe(403);
+    expect(hostile.headers["access-control-allow-origin"]).toBeUndefined();
+
+    const created = await viaProxy(rig, "POST", "/api/tasks", command(rig, session), JSON.stringify({ goal: "split origin [FAKE:APPROVAL]" }));
+    expect(created.status).toBe(201);
+    const taskId = json(created.body).taskId as string;
+    const stream = openStream(rig, `/api/tasks/${taskId}/events/stream`, { cookie: session.cookie, origin: webOrigin, "sec-fetch-site": "same-site" });
+    expect(await stream.opened).toBe(200);
+    expect(stream.headers["access-control-allow-origin"]).toBe(webOrigin);
+    expect(stream.headers["access-control-allow-credentials"]).toBe("true");
+    expect(stream.headers["cache-control"]).toBe("no-store");
+    rig.disconnectClients();
   });
 
   it("hostile SSE opens get 403 before stream headers", async () => {
@@ -424,6 +470,8 @@ describe("local and remote coexistence (D-B)", () => {
     const bad: Array<[string, Record<string, unknown>]> = [
       ["http origin", { ...base, canonicalOrigin: "http://a.example" }],
       ["origin with path", { ...base, canonicalOrigin: "https://a.example/app" }],
+      ["http web origin", { ...base, webOrigin: "http://app.example" }],
+      ["web origin with path", { ...base, webOrigin: "https://app.example/web" }],
       ["unknown key", { ...base, allowNonLoopback: true }],
       ["permissive peers", { ...base, transport: { ...base.transport, peers: ["0.0.0.0/0"] } }],
       ["no peers", { ...base, transport: { ...base.transport, peers: [] } }],

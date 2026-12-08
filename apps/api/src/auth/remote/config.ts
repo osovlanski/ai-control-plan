@@ -25,8 +25,10 @@ export interface RemoteLimits {
 export interface RemoteAuthConfig {
   /** Loopback port of the remote listener. Always bound on 127.0.0.1, never the local api.port. */
   port: number;
-  /** The one browser + API origin (one-origin topology): normalized https, no path. Never derived from Host. */
+  /** Public API origin used for host validation and the fixed OIDC callback. Never derived from Host. */
   canonicalOrigin: string;
+  /** Exact HTTPS Web origin. Defaults to canonicalOrigin; split-origin requires a same-site sibling host. */
+  webOrigin: string;
   /** The only transport this slice implements: a TLS-terminating proxy on loopback (Tailscale Serve). */
   transport: { kind: "trusted-proxy"; peers: string[]; tailscaleUserLogin: string };
   /** D-A: Google OIDC (any pinned issuer), exact (iss, sub) owner. */
@@ -62,7 +64,7 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
     const unknown = Object.keys(v).filter((k) => !known.includes(k));
     if (unknown.length) p(`${at} has unknown key(s): ${unknown.join(", ")}`);
   };
-  keys(raw, "", ["port", "canonicalOrigin", "transport", "identity", "grants", "session", "limits"]);
+  keys(raw, "", ["port", "canonicalOrigin", "webOrigin", "transport", "identity", "grants", "session", "limits"]);
 
   // The workspace identity a remote session is bound to is the boot-selected directory; a YAML label
   // that disagrees with it is refused rather than trusted.
@@ -84,6 +86,20 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
       else if (raw.canonicalOrigin.replace(/\/$/, "") !== u.origin) p(`.canonicalOrigin must be normalized (${u.origin})`);
       else canonicalOrigin = u.origin;
     } catch { p(".canonicalOrigin must be a URL"); }
+  }
+
+  let webOrigin = canonicalOrigin;
+  if (raw.webOrigin !== undefined) {
+    if (typeof raw.webOrigin !== "string") p(".webOrigin must be an https origin");
+    else {
+      try {
+        const u = new URL(raw.webOrigin);
+        if (u.protocol !== "https:") p(".webOrigin must be https");
+        else if (u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== "")) p(".webOrigin must be an origin with no path, query, fragment or credentials");
+        else if (raw.webOrigin.replace(/\/$/, "") !== u.origin) p(`.webOrigin must be normalized (${u.origin})`);
+        else webOrigin = u.origin;
+      } catch { p(".webOrigin must be a URL"); }
+    }
   }
 
   let transport: RemoteAuthConfig["transport"] = { kind: "trusted-proxy", peers: [], tailscaleUserLogin: "" };
@@ -165,7 +181,7 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
   }
 
   if (problems.length > before) return undefined;
-  return { port: port as number, canonicalOrigin, transport, identity, grants, session, limits };
+  return { port: port as number, canonicalOrigin, webOrigin, transport, identity, grants, session, limits };
 }
 
 function issuerUrl(value: unknown, p: (m: string) => void): string {

@@ -1293,3 +1293,7 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 - G15 passes for the loop shape: attempt 1 of `document-heartbeat-recovery-drill` ran from window open to draft PR #380 with no mutating plane call, approval, requeue, release or restart in between (`docs/autopilot/g15-first-loop.md`). Its acceptance was a four-phrase `grep`, so it does not show the agent passing the repo gates unattended; an earlier "G15 closed on #270" note was wrong, because a window and a release happened during that run.
 - `docs/autopilot/stage4-proof-matrix.md` is the one G0 to G29 status table: 13 PASS, 1 PARTIAL (G26), 13 TEST ONLY and 3 OPEN (G1, G3, G16). Stage 4 is not complete. The live plane runs `71244f4`, 196 commits behind main at collection.
+
+## 2026-12-08 — Split-origin remote-auth API contract (PROPOSED until merged)
+
+- `api.remote.webOrigin` can name one exact HTTPS frontend origin while `canonicalOrigin` remains the API/OIDC callback origin. The remote listener provides credentialed exact-origin CORS/preflight and raw SSE headers; CSRF and Plane-owned session checks remain in force. Cross-site cookies, previews and the Vercel-to-OCI gateway hop remain unverified; #373 is still local-only.
