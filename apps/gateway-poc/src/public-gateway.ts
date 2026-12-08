@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync, chmodSync, chownSync } from "node:fs";
-import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, normalize } from "node:path";
+import type { Duplex } from "node:stream";
 import { RESPONSE_LIMIT, validateRequest, validateResponse } from "./public-contract.js";
 
 export interface PublicGatewayOptions {
@@ -73,7 +74,7 @@ export async function startPublicGateway(opts: PublicGatewayOptions): Promise<{ 
     || !/^[\x21-\x7e]{1,256}$/.test(opts.oidcClientId)) throw new Error("Invalid Gateway OIDC redirect configuration");
 
   const cfg = { api, web, authorize, clientId: opts.oidcClientId };
-  const handled = new WeakSet<IncomingMessage["socket"]>();
+  const handled = new WeakSet<Duplex>();
   let closing: Promise<void> | undefined;
   let ready = false;
   const server = createServer({ maxHeaderSize: 16 * 1024, headersTimeout: REQUEST_TIMEOUT, requestTimeout: REQUEST_TIMEOUT, connectionsCheckingInterval: 1000 }, (req, res) => {
@@ -138,12 +139,12 @@ export async function startPublicGateway(opts: PublicGatewayOptions): Promise<{ 
   server.maxConnections = 64;
   server.on("checkContinue", (_req, res) => reject(res, 400));
   server.on("checkExpectation", (_req, res) => reject(res, 400));
-  const badConnection = (socket: IncomingMessage["socket"]) => {
+  const badConnection = (socket: Duplex) => {
     if (handled.has(socket) || !socket.writable || socket.writableEnded) {
       socket.destroy();
       return;
     }
-    socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").destroySoon();
+    socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
   };
   server.on("clientError", (_error, socket) => badConnection(socket));
   server.on("connect", (_req, socket) => badConnection(socket));
