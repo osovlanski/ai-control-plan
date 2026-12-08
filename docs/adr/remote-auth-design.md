@@ -591,7 +591,7 @@ revokes browser sessions across both audiences.
 #### Gateway design and acceptance
 
 
-**Decision for owner review:** use a bearer-free, same-host Unix domain socket (UDS) transport.
+**Approved transport:** use a bearer-free, same-host Unix domain socket (UDS).
 The Plane remains the sole OIDC, session, CSRF, workspace and operation authorization authority.
 The public gateway is an independent unprivileged process, not a general reverse proxy.
 
@@ -665,8 +665,8 @@ files or equivalent protected files; no secrets in environment dumps, arguments,
 assets. Existing named-key rotation tests remain applicable to local API keys, not this hop.
 The replacement acceptance gate is socket access revocation (stop gateway, terminate existing
 connections, withdraw group/socket access and prove reconnect denial), Plane session revocation
-(including open SSE), isolated OIDC secret rotation and ingress TLS renewal. Owner acceptance
-of this substitution is required before implementation. Do not rotate CLI/notifier credentials.
+(including open SSE), isolated OIDC secret rotation and ingress TLS renewal. The rehearsal
+uses isolated OIDC and TLS credentials.
 
 Keep a single gateway instance with bounded ephemeral counters, not an auth/session store.
 Apply a global admission cap and per-IP limits before any session lookup; bucket candidate

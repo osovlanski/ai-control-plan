@@ -129,7 +129,7 @@ Local evidence does not prove the OCI ingress firewall, DNS, public TLS, Vercel 
 
 Rollback order after an approved canary: disable the ingress rule first; verify the public API is unreachable and the Plane remains private; revoke Plane browser sessions through local recovery; stop the gateway only; restore the prior gateway artifact/config and, separately if needed, ingress TLS configuration; leave Plane, scheduler, backups, heartbeat and active task state intact; restore the previous static frontend separately if needed. Verify via local CLI readback and port reachability. A gateway rollback must never restore or replace the Plane database for an ingress-only change.
 
-## Architecture review resolution (proposed; owner acceptance required)
+## Architecture review resolution
 
 The normative trust contract is the colocated transport section of `docs/adr/remote-auth-design.md`. This matrix does not authorize runtime changes.
 
@@ -137,7 +137,7 @@ The normative trust contract is the colocated transport section of `docs/adr/rem
 |---|---|
 | Private Tailscale coexistence | Separate public UDS and existing private TCP listeners; separate origins, session audiences and proxy validators. Cross-transport cookies, state and forged identity headers fail; private CLI and Tailscale regression passes. |
 | Local API isolation | Dedicated Gateway account, AF_UNIX-only confinement, private network namespace, restricted mounts and no inherited TCP descriptors. Prove the actual service cannot connect to private/local TCP or unexpected sockets. UDS ACLs alone are insufficient. |
-| Credential lifecycle | No Gateway bearer; prove protected Plane-only OIDC and ingress-only TLS loading, isolated rotation, public session revocation, socket access withdrawal and termination of existing connections. Owner must accept this replacement gate. |
+| Credential lifecycle | No Gateway bearer; prove protected Plane-only OIDC and ingress-only TLS loading, isolated rotation, public session revocation, socket access withdrawal and termination of existing connections. |
 | Client IP | Single TLS ingress derives IP from network peer and overwrites headers; Gateway accepts only restricted ingress UDS and validates canonical metadata. Spoofed/duplicate headers fail closed. |
 | Budgets | Global and per-IP admission before bounded keyed-cookie-digest accounting; no raw cookie storage. Plane owns authoritative session/start/active-run limits, including restart reconciliation. Test churn, caps, maximum SSE lifetime, revocation and cleanup. |
 | Gateway compromise | Plane independently denies unreviewed operations and grants even on its authenticated public socket; private grants never leak into public policy. |
