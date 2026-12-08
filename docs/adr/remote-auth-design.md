@@ -525,7 +525,7 @@ the owner's retention decision (question 7).
 | Canonical proxy | yes | test "canonical proxy contract" ×2 |
 | Limits / secrecy | yes | test "limits and secrecy" ×2 |
 | Local / remote configuration | yes | test "local and remote coexistence" ×2; existing `auth.test.ts`, `auth.spec.ts` unchanged |
-| Two-origin B browser matrix | real-browser case added for Vercel-style sibling origins; blocked in the current worktree because its Chromium shim is broken and download returns 403 | `apps/web/e2e/split-origin-remote-auth.spec.ts` |
+| Two-origin B browser matrix | real-browser case passed in the Chromium-enabled Web UI evidence workflow (#393); fake OIDC only, no production-domain IdP evidence | `apps/web/e2e/split-origin-remote-auth.spec.ts` |
 
 ### A9. Left for B3 (owner, on the box)
 
@@ -553,8 +553,120 @@ read-only and session-authenticated. No wildcard, reflected origin, URL token, o
 introduced.
 
 This contract is verified by real-socket API tests for allowed and hostile origins, preflight,
-CSRF-protected creation and SSE response headers. It is not yet production-browser evidence. The
+CSRF-protected creation and SSE response headers. The real-Web Chromium test also passed on
+sibling HTTPS origins with fake OIDC; it is not evidence for the real IdP or production hostnames. The
 Vercel-to-OCI gateway remains unimplemented: it must be a stateless private reverse proxy to the
 Plane remote listener, with a separately reviewed upstream trust contract. The current trusted
 proxy contract is Tailscale Serve only; do not claim the proxy-to-Plane hop or the public gateway is
 production-ready based on this change.
+
+### Colocated OCI gateway transport (PROPOSED)
+
+**Decision for owner review:** use a bearer-free, same-host Unix domain socket (UDS) transport.
+The Plane remains the sole OIDC, session, CSRF, workspace and operation authorization authority.
+The public gateway is an independent unprivileged process, not a general reverse proxy.
+
+| Alternative | Trust and trade-off |
+| --- | --- |
+| Restricted UDS (preferred) | Kernel-enforced filesystem permissions and separate service accounts; no reusable upstream bearer. Requires Linux service confinement and local isolation evidence. |
+| Loopback TCP + dedicated credential | Loopback is not an identity. Requires a separate authenticated proxy credential, protected loading, rotation, revocation and replay/privilege controls; reject for this same-host slice. |
+| mTLS | Authenticates peers and encrypts an inter-host hop, but introduces certificate provisioning, renewal, revocation and endpoint isolation. Re-review if hosts diverge. |
+| Tailscale identity reuse | Rejected: public requests cannot assert a tailnet identity. |
+
+#### Independent trust paths
+
+Add a distinct, opt-in public remote-auth listener using the proposed `trusted-unix-proxy`
+transport. Do not replace the existing Tailscale TCP listener or local CLI API. Each remote
+listener has its own canonical origin, exact Web origin, OIDC callback configuration, proxy
+validator and session audience. Share authorization implementation, not transport assertions:
+sessions and OIDC transactions must be bound to their listener/audience and workspace;
+cookies, state, CSRF and proxy headers from one path must not authenticate the other.
+Keep existing private behavior unchanged. The public listener has no TCP binding and no
+fallback to TCP, Tailscale or local API credentials; missing configuration or isolation fails
+closed. No shared auth implementation change until the owner coordinates that dependency.
+
+#### Kernel boundary and ingress
+
+Use dedicated non-login gateway and ingress identities; the Plane account owns a private
+runtime directory (0750, dedicated gateway group) and socket (0660, same group). Neither
+gateway nor ingress may modify the Plane-owned directory, replace the socket or read Plane
+data, secrets or provider files. The ingress-to-gateway hop uses a different restricted UDS
+with ingress-only connect permissions. The gateway uses only AF_UNIX: proposed Linux systemd
+confinement includes RestrictAddressFamilies=AF_UNIX, PrivateNetwork=yes, NoNewPrivileges=yes,
+empty capability bounding set, restrictive filesystem mounts and no inherited TCP descriptors.
+Expose only the required filesystem sockets, not arbitrary host Unix sockets; verify effective
+sandbox policy and accessible mounts. The ingress owns public TLS and has no access to the
+Plane socket. UDS ACLs alone do not isolate loopback TCP. Prove the actual gateway service
+cannot connect to either privileged local API or private Tailscale TCP port, even with forged
+headers, nor bypass isolation via another socket or inherited descriptor. If the host cannot
+enforce the boundary, do not enable the public listener. Root/Plane-account compromise is
+outside this boundary; gateway compromise permits attempts through its restricted socket,
+so Plane must independently deny operations outside the public allowlist and grants.
+
+#### Canonical HTTP contract
+
+The sole TLS ingress accepts the configured API authority and overwrites inbound forwarding
+and identity metadata with a single validated client IP derived from its actual TCP peer (no
+additional trusted proxies in V1). The gateway accepts this metadata only over the restricted
+ingress UDS, never from a browser or arbitrary local peer. Reject duplicates, comma lists,
+invalid IPs, conflicting host/protocol, ambiguous framing and malformed paths before forwarding.
+Remove inbound Forwarded, X-Forwarded-*, Tailscale-User-*, Tailscale-Funnel-Request,
+X-Remote-User, Authorization and other unreviewed headers; construct exactly one canonical
+Host, X-Forwarded-Host, X-Forwarded-Proto: https and X-Forwarded-For (validated ingress IP).
+The Plane independently validates this contract on its public UDS before cookies or OIDC.
+Never use IP or proxy headers as end-user authentication.
+
+Allow only reviewed method/path/query/body combinations and route-specific headers (session
+cookie, Origin, CSRF, content type, accept, necessary browser fetch metadata and reviewed
+idempotency/resume headers). Reject ambiguous encodings, duplicate security fields, unexpected
+cookies, arbitrary paths, hop-by-hop headers and unsupported methods. The reviewed auth matrix
+must include login/callback/session/logout/activity and exact preflight; unauthenticated
+routes expose no session data. Plane validates redirects, cookies, CSRF, Origin and grants.
+Allow only reviewed response headers including Location, Set-Cookie, credentialed CORS,
+Cache-Control, Content-Type and API version; validate redirect destinations against configured
+OIDC and Web origins. Never log callback parameters, cookies or CSRF values. Preserve the
+existing Plane Secure, HttpOnly, host-only SameSite=Strict cookie semantics, not the POC's Lax
+cookie policy.
+
+#### Credential and budget contract
+
+No Gateway Plane bearer is provisioned or loaded. Protected credentials are the Plane-only
+OIDC secret and ingress-only TLS private key, loaded from restricted service-manager credential
+files or equivalent protected files; no secrets in environment dumps, arguments, logs or Web
+assets. Existing named-key rotation tests remain applicable to local API keys, not this hop.
+The replacement acceptance gate is socket access revocation (stop gateway, terminate existing
+connections, withdraw group/socket access and prove reconnect denial), Plane session revocation
+(including open SSE), isolated OIDC secret rotation and ingress TLS renewal. Owner acceptance
+of this substitution is required before implementation. Do not rotate CLI/notifier credentials.
+
+Keep a single gateway instance with bounded ephemeral counters, not an auth/session store.
+Apply a global admission cap and per-IP limits before any session lookup; bucket candidate
+sessions by a process-keyed digest of the single opaque cookie, never store or log raw cookies.
+Unknown/forged cookie churn cannot bypass global/IP limits or allocate unbounded buckets:
+use a fixed capacity, expiry and fail-closed admission on exhaustion. Plane independently
+authenticates and enforces authoritative per-session and task-start/active-run limits; an
+unverified digest is not proof of identity. Reconcile active starts against Plane state, not
+gateway memory alone; gateway restart must not reset authoritative start budgets. If unavailable,
+deny new starts. Enforce global/per-session stream caps, maximum 15-minute lifetime, disconnect
+cleanup and Plane revocation; reconnect reauthenticates and reads durable state.
+
+#### Acceptance before enabling
+
+- Config/unit: explicit public UDS transport, no public TCP fallback, canonical headers,
+  malformed/duplicate inputs, exact route boundaries, public grants independent of private grants.
+- Disposable Linux: prove permitted gateway connect; unrelated account/ingress cannot connect;
+  gateway cannot replace socket or connect to privileged/private TCP endpoints; show effective
+  confinement, no unexpected sockets or descriptors; withdraw access and close existing streams.
+- Cross-transport: public UDS rejects Tailscale assertions, private TCP rejects public proxy
+  assertions without its own trust contract; public/private cookies, callback state and CSRF
+  cannot cross audiences; private Tailscale and CLI behavior remain unchanged.
+- Reuse real-browser acceptance through the gateway for OIDC, exact sibling origins, cookie,
+  CSRF, operation grants, SSE, reconnect and logout; negative capability matrix and load tests
+  include forged-cookie churn, restart and cleanup. Verify protected secret access and redaction.
+- Disposable rollback: disable ingress, revoke public sessions/access, restore only gateway
+  artifact/config; preserve Plane DB, scheduler, providers, CLI and active tasks. No production
+  operation, cloud resource or DNS/TLS deployment is authorized.
+
+This is a proposal, not proof of implementation. Shared Plane listener/auth/config files are
+dependencies requiring owner coordination; this ADR owns only documentation. Until all gates
+are exercised on an isolated disposable environment, public deployment is no-go.
