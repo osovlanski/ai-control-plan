@@ -1,6 +1,6 @@
 # Personal Daily Driver V1 acceptance
 
-This folder separates **synthetic product acceptance** from **real operational evidence**. The deterministic runner reuses tests already maintained by the gateway, API, and notifier packages. It does not start a service, call a real provider, access OCI, use a browser, or deploy anything. A green synthetic run is necessary evidence about contracts and fake integrations; it does not clear deployment gates or start the seven-day trial.
+This folder separates **synthetic product acceptance** from **real operational evidence**. The runner reuses tests maintained by the gateway, API, and notifier packages, including the merged gateway browser E2E suite. That suite starts temporary local services and a real Chromium browser, but uses fake OIDC plus temporary Plane, database, and repository fixtures. The harness never calls a real provider, accesses OCI, or deploys anything. A green synthetic run is necessary evidence about contracts and fake integrations; it does not clear deployment gates or start the seven-day trial.
 
 ## Reproduce the synthetic journeys
 
@@ -13,9 +13,9 @@ node eval/daily-driver-v1/runner.mjs --validate eval/daily-driver-v1/synthetic-r
 node --test eval/daily-driver-v1/runner.test.mjs
 ```
 
-The runner executes existing fake-only suites serially and emits JSON to stdout. `--output` also writes the report with mode 0600. Suite status is `PASS` on exit 0, `FAIL` on a started command with a nonzero exit, and `BLOCKED` when `corepack` cannot start. Deliberately excluded live work is marked `SKIPPED`; any evidence that was not attempted remains `NOT RUN`. The runner exits 1 for a synthetic failure and 2 for a blocked command or invalid generated report.
+The runner executes existing suites serially and emits JSON to stdout. It first runs `corepack pnpm --filter @agent-plane/gateway-poc test:browser`, which builds the public-gateway web app and runs `apps/gateway-poc/test/browser.e2e.ts` in Chromium. If Playwright Chromium is not installed or cannot launch, that suite is `BLOCKED` with the install command; other started test failures are `FAIL`. A command that cannot start is `BLOCKED`. Deliberately excluded provider/cloud/live-host work is `SKIPPED`; evidence not attempted remains `NOT RUN`. `--output` also writes the report with mode 0600. The runner exits 1 for a synthetic failure and 2 for a blocked command or invalid generated report.
 
-The generated `evidenceClasses.synthetic` summarizes the suites. Journey rows point to the exact test file(s) and intent. The gateway test is one integrated fake-provider flow reused for mission creation, route preview, start/reconnect, approval, and CLI-style readback; this report does not imply that the browser UI itself was exercised. Result/verification, recovery, notifications, and provider usage/failure inspection map to existing API/notifier test suites.
+The generated `evidenceClasses.synthetic` summarizes the suites. Journey rows point to the exact test file(s) and intent. The gateway API test is one integrated fake-provider flow reused for mission creation, route preview, start/reconnect, approval, and CLI-style readback. The browser E2E independently exercises fake OIDC login, split-origin session cookies, CSRF denial, mission creation and deep linking, credentialed SSE, scoped-operation denial, and sign-out. It does not exercise mission routing/approval in the browser, actual browser disconnection/reconnect, production ingress, or mobile devices. Result/verification, recovery, notifications, and provider usage/failure inspection map to existing API/notifier test suites.
 
 ## Seven-day operational report
 
@@ -43,10 +43,11 @@ As of the current repository evidence, G17 and G18 are recorded as passed, G15 f
 
 | Journey | Existing synthetic proof | What it does not prove |
 | --- | --- | --- |
-| Create mission | `apps/gateway-poc/test/gateway.test.ts` | Real browser usability or deployed authentication |
+| Create mission | `apps/gateway-poc/test/gateway.test.ts`; `apps/gateway-poc/test/browser.e2e.ts` | Production ingress or real identity-provider authentication |
 | Preview/select route | Same gateway test and scoped route capability contract | Production route/capability inventory completeness |
 | Execute/reconnect | Same gateway test reconnects the same task/run and verifies CLI-style readback | Real network transitions, proxy buffering, durable event cursor replay |
 | Approval | Same gateway test performs explicit approval; API task-outcome coverage reads approval state | Real-user approval behavior at public ingress |
+| Browser session and event access | `apps/gateway-poc/test/browser.e2e.ts` uses Chromium with fake OIDC and temporary local services | Deployed TLS, browser/CORS behavior on the public hostname, or phone-device compatibility |
 | Result and verification | `apps/api/test/task-outcome.test.ts` | Actual production task quality |
 | Interrupted recovery | `apps/api/test/restart-after-crash.test.ts` | A live host crash/recovery drill |
 | Needs-you notification | `apps/notifier/test/notifier.test.ts` | A real installed systemd unit or external sink delivery |
