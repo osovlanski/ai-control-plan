@@ -525,7 +525,7 @@ the owner's retention decision (question 7).
 | Canonical proxy | yes | test "canonical proxy contract" ×2 |
 | Limits / secrecy | yes | test "limits and secrecy" ×2 |
 | Local / remote configuration | yes | test "local and remote coexistence" ×2; existing `auth.test.ts`, `auth.spec.ts` unchanged |
-| Two-origin B browser matrix | real-browser case added for Vercel-style sibling origins; blocked in the current worktree because its Chromium shim is broken and download returns 403 | `apps/web/e2e/split-origin-remote-auth.spec.ts` |
+| Two-origin B browser matrix | real-browser case passed in the Chromium-enabled Web UI evidence workflow (#393); fake OIDC only, no production-domain IdP evidence | `apps/web/e2e/split-origin-remote-auth.spec.ts` |
 
 ### A9. Left for B3 (owner, on the box)
 
@@ -553,8 +553,61 @@ read-only and session-authenticated. No wildcard, reflected origin, URL token, o
 introduced.
 
 This contract is verified by real-socket API tests for allowed and hostile origins, preflight,
-CSRF-protected creation and SSE response headers. It is not yet production-browser evidence. The
+CSRF-protected creation and SSE response headers. The real-Web Chromium test also passed on
+sibling HTTPS origins with fake OIDC; it is not evidence for the real IdP or production hostnames. The
 Vercel-to-OCI gateway remains unimplemented: it must be a stateless private reverse proxy to the
 Plane remote listener, with a separately reviewed upstream trust contract. The current trusted
 proxy contract is Tailscale Serve only; do not claim the proxy-to-Plane hop or the public gateway is
 production-ready based on this change.
+
+### Colocated OCI gateway transport (PROPOSED)
+
+For the current deployment shape, the gateway and Plane are colocated on one OCI host. Prefer a
+stateless reverse proxy over a permission-restricted Unix domain socket (UDS) to the Plane's
+**remote-auth listener**. This preserves Plane ownership of the OIDC callback, browser session,
+CSRF verifier and operation grants; the gateway has no OIDC session store and no Plane API bearer.
+Vercel continues to serve static assets only. If the gateway and Plane are later placed on separate
+hosts, this UDS proposal no longer applies and the inter-host transport needs a separate review.
+
+The proposed transport name is `trusted-unix-proxy`; it is not an accepted configuration value
+until implemented. The socket directory is owned by the Plane service account and gateway group,
+mode `0750`; the socket is owned by Plane and gateway group, mode `0660`. The gateway account may
+connect but cannot create, replace or unlink the socket. The Plane listener does not bind its
+remote-auth endpoint to TCP in this mode. Its privileged local API remains on its existing local
+listener and is unreachable to the gateway account. The boundary is the host kernel's filesystem
+permission check, not an application-provided user or `Tailscale-User-Login` assertion. Do not
+enable `Tailscale-User-Login` or Funnel headers for this transport.
+
+For every proxied browser request, the gateway removes inbound `Forwarded`, `X-Forwarded-*`,
+`Tailscale-User-*`, `X-Remote-User` and `Authorization` fields, then sets only the canonical API
+Host, one `X-Forwarded-Host`, `X-Forwarded-Proto: https` and one canonical client IP derived from
+the gateway's accepted network peer. The Plane rejects duplicate/conflicting fields, wrong host or
+protocol, missing/invalid client IP, any Tailscale identity/Funnel fields, and any TCP access to the
+UDS-only remote listener before cookies, OIDC, data or streams. The browser's session cookie,
+Origin, CSRF token, content type, accept and Last-Event-ID are forwarded only for the reviewed
+route/method matrix. That matrix must explicitly include the Plane-owned login/callback/session/
+logout/activity routes; login and callback are the only unauthenticated OIDC routes, while logout
+and activity remain cookie-session and CSRF protected. Forward response headers through a small
+explicit allowlist including `Location`, `Set-Cookie`, credentialed CORS, `Cache-Control`,
+`Content-Type` and API version; drop hop-by-hop and unreviewed headers. Unknown paths, methods,
+query keys and bodies fail closed. The Plane still authenticates the actual browser session and
+checks CSRF and route grants.
+
+Required acceptance before enabling this transport:
+
+- Unit/config tests prove UDS mode is explicit, rejects a TCP bind, rejects malformed proxy fields,
+  and refuses Tailscale identity headers.
+- A disposable Linux-host test verifies socket and parent-directory owner/group/modes, gateway
+  connect success, an unprivileged unrelated account's connect failure, and the absence of a TCP
+  remote-auth listener. Test forged Host, Origin, forwarded and identity headers through the
+  gateway; test direct Plane-port access is unavailable.
+- Real-browser acceptance exercises OIDC redirect/callback, host-only Secure session cookie,
+  credentialed CORS, CSRF, authenticated SSE/reconnect and logout/session revocation through the
+  gateway. No Plane bearer, provider credential, filesystem path, arbitrary URL or shell route is
+  exposed to the gateway account.
+- A gateway outage/release rollback leaves the Plane DB, scheduler, providers, CLI and active task
+  state intact. No OCI, Vercel, DNS or TLS deployment is authorized by this proposal.
+
+This is a proposed same-host contract for review, not evidence that the UDS listener, gateway proxy,
+socket ACLs or rollback procedure exist. Until implemented and exercised on a disposable host, the
+gateway remains non-deployable.
