@@ -482,10 +482,14 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     now: now().toISOString(),
   }));
 
-  app.get("/api/workspace", read.tasks, () => ({
+  app.get("/api/workspace", read.tasks, (req) => ({
     workspace: config.workspace,
     assistants: Object.keys(config.assistants),
-    repoAllowlist: config.repoAllowlist,
+    // The private local UI can use configured paths directly. Remote Web gets only configured
+    // aliases; its task-create route resolves those aliases server-side before validating paths.
+    repoAllowlist: req.cred?.kind === "remote"
+      ? Object.entries(config.mcp.repos).filter(([, path]) => repoAllowed(path)).map(([alias]) => alias)
+      : config.repoAllowlist,
     failover: config.failover,
     sync: config.sync,
     scheduler: { enabled: scheduler.enabled },
@@ -863,11 +867,19 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea } = body;
     let { repoPath, runAs } = body;
     const narrow = isNarrow(req);
+    const remote = req.cred?.kind === "remote";
+    // The remote workspace projection exposes aliases, never host paths. Resolve a Web-supplied
+    // alias only on the remote listener; local callers keep the existing absolute-path contract.
+    if (remote && body.repo === undefined && repoPath !== undefined) {
+      const resolved = typeof repoPath === "string" ? config.mcp.repos[repoPath] : undefined;
+      if (!resolved || !repoAllowed(resolved)) return refuse(reply, 403, "repo_not_allowed", "repository alias is not exposed remotely");
+      repoPath = resolved;
+    }
     if (narrow) {
-      const extra = Object.keys(body).filter((k) => !["goal", "constraints", "repo", "profile", "idempotencyKey", "propose"].includes(k));
+      const extra = Object.keys(body).filter((k) => !["goal", "constraints", "repo", "profile", "idempotencyKey", "propose", ...(remote ? ["repoPath"] : [])].includes(k));
       if (extra.length > 0) return refuse(reply, 403, "narrow_credential", `this credential may not send ${extra.join(", ")}`);
       if (idempotencyKey === undefined) return refuse(reply, 400, "invalid_input", "idempotencyKey is required for this credential");
-      if (body.repo === undefined) return refuse(reply, 400, "invalid_input", "repo (an mcp.repos alias) is required for this credential");
+      if (body.repo === undefined && !(remote && repoPath !== undefined)) return refuse(reply, 400, "invalid_input", "repo (an mcp.repos alias) is required for this credential");
     }
     if (sourceIdea !== undefined && !isMissionIdeaSource(sourceIdea)) {
       return refuse(reply, 400, "invalid_input", "sourceIdea must contain an ideaId and positive integer revision");
