@@ -159,17 +159,21 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
     switch (command.kind) {
       case "help": setHelp(true); setStatus("Commands start with : · plain text creates a mission goal"); return;
       case "status":
+        if (loading) { setStatus("task list is still loading; try again once it is ready"); return; }
         setStatus(`${rows.length} task${rows.length === 1 ? "" : "s"} · ${needYou} need you${current ? ` · selected ${current.pid} ${current.state}` : " · no task selected"}${unavailable.length ? ` · unavailable: ${unavailable.join(", ")}` : error ? ` · task read failed: ${error}` : ""}`);
         return;
       case "list":
+        if (loading) { setStatus("task list is still loading; try again once it is ready"); return; }
         list.current?.focus(); setStatus(`${rows.length} task${rows.length === 1 ? "" : "s"} · ${needYou} need you`); return;
       case "inbox": {
+        if (loading) { setStatus("task list is still loading; try again once it is ready"); return; }
         const first = rows.find(row => row.state === "NEEDS-YOU");
         if (first) { setSelectedId(first.pid); setInspecting(false); setStatus(`selected ${first.pid} · pending approval`); }
         else setStatus("inbox empty · no task needs your attention");
         return;
       }
       case "show": {
+        if (loading) { setStatus("task list is still loading; try again once it is ready"); return; }
         const row = rows.find(item => item.pid === command.id);
         if (!row) { setStatus(`task ${command.id} is not in the current task list; refresh and try again`); return; }
         setSelectedId(row.pid); setInspecting(true); setStatus(`showing ${row.pid}`); return;

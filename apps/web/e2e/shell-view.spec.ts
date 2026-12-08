@@ -295,6 +295,7 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   const shell = await openShell(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(shell.getByRole("region", { name: "Process list" }).getByRole("row")).toHaveCount(4);
   const shortcuts = shell.getByRole("navigation", { name: "Shell shortcuts" });
   await expect(shortcuts.getByRole("button", { name: "New goal" })).toBeVisible();
   for (const label of ["Tasks", "Inbox", "Approve", "Deny", "Stop", "Help"]) {
