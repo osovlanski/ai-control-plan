@@ -1,0 +1,72 @@
+# aos-notifier: "needs you" push for the operator (docs/autopilot/notifier.md).
+#
+# A SYSTEM unit with its own transient user (DynamicUser=), so the notifier is not the plane user
+# and cannot read the plane's full-power credential, its database or anything else under /home.
+# It runs compiled JS from a root-owned directory, not from a writable checkout, and reads its
+# config and its own read-only plane credential through LoadCredential= copies that only it sees.
+#
+# Install (owner step, see docs/autopilot/notifier.md "Setup"):
+#   pnpm --filter @agent-plane/notifier build
+#   sudo install -d -m 0755 /opt/aos-notifier && sudo cp -r apps/notifier/dist/. /opt/aos-notifier/
+#   sudo install -d -m 0700 /etc/aos-notifier
+#   sudo install -m 0600 <notifier.json> /etc/aos-notifier/notifier.json
+#   sudo install -m 0600 ~/.agent-plane/personal/api-credential.notifier.json /etc/aos-notifier/
+#   sudo install -m 0644 setup/systemd/aos-notifier.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now aos-notifier
+[Unit]
+Description=aos: needs-you notifier (reads the plane, pushes to ntfy/SMTP)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+# /var/lib/aos-notifier, owned by the transient user, 0700: holds only state.json.
+StateDirectory=aos-notifier
+StateDirectoryMode=0700
+# Copies readable only by this service, under $CREDENTIALS_DIRECTORY. The config refers to
+# "$CREDENTIALS_DIRECTORY/plane-credential.json". A rotated credential needs a new copy + restart.
+LoadCredential=notifier.json:/etc/aos-notifier/notifier.json
+LoadCredential=plane-credential.json:/etc/aos-notifier/api-credential.notifier.json
+Environment=AOS_NOTIFIER_CONFIG=%d/notifier.json
+# node must be on the system PATH (/usr/local/bin or /usr/bin): a node under a home directory
+# (nvm) is hidden by ProtectHome.
+ExecStart=/usr/bin/env node /opt/aos-notifier/main.js
+Restart=on-failure
+RestartSec=30
+UMask=0077
+Nice=10
+
+# Filesystem: everything read-only, home directories (the plane, its DB, its credentials, the
+# checkout) gone, only the state directory writable.
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/etc/aos-notifier
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# Privilege: none to gain or keep.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+# Network: loopback to the plane, outbound to ntfy/SMTP. No raw or netlink sockets.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
