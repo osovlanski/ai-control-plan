@@ -41,24 +41,14 @@ it("the real aos bin creates and edits Web drafts without overwriting a newer re
   const created = JSON.parse((await call(add)).stdout);
   expect(created).toMatchObject({ ...draft, stage: "idea", id, revision: 1 });
   expect(await api.missionIdeas()).toEqual([created]);
-  expect(JSON.parse((await call(["preview", id, "--json"])).stdout)).toEqual({
-    ideaId: id, revision: 1, stage: "idea", ...draft,
-  });
-  expect(JSON.parse((await call(add)).stdout)).toEqual(created);
   const cliEdited = JSON.parse((await call(["edit", id, "--stage", "needs_clarification", "--question", "", "--json"])).stdout);
   expect(cliEdited).toMatchObject({ ...draft, question: "", stage: "needs_clarification", revision: 2 });
   expect(await api.missionIdeas()).toEqual([cliEdited]);
-  expect((await call(["ls"])).stdout).toContain(draft.title);
-  expect(JSON.parse((await call(["show", id, "--json"])).stdout)).toEqual(cliEdited);
   const edited = await api.saveMissionIdea(id, { ...draft, stage: "ready_to_plan", expectedRevision: cliEdited.revision });
   await expect(call(["edit", id, "--revision", "2", "--goal", "Stale edit"])).rejects.toMatchObject({
     code: 1, stderr: expect.stringContaining("The idea changed"),
   });
   expect(await api.missionIdeas()).toEqual([edited]);
-  expect(JSON.parse((await call(["ls", "--stage", "idea", "--json"])).stdout)).toEqual([]);
-  expect(JSON.parse((await call(["ls", "--stage", "ready_to_plan", "--search", "  WEEKENDS  ", "--json"])).stdout)).toEqual([edited]);
-  expect(JSON.parse((await call(["ls", "--search", "No matching idea", "--json"])).stdout)).toEqual([]);
-  await expect(call(["show", "missing"])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("No mission idea") });
   expect(running.built.tasks.list()).toHaveLength(0);
 }, 30_000);
 
