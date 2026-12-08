@@ -4,8 +4,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CONTROL_PLANE_API_VERSION, capabilityGranted, registerSecret } from "@agent-plane/core";
 import { OidcClient, ownerPinMatches } from "@agent-plane/oidc";
 import type { Db } from "../../db/index.js";
-import { REMOTE_CALLBACK_PATH, readPrivateFile, type RemoteAuthConfig } from "./config.js";
+import { REMOTE_CALLBACK_PATH, readPrivateFile, type PublicRemoteAuthConfig, type RemoteAuthConfig } from "./config.js";
 import { checkProxyContract } from "./proxy.js";
+import { listenUnix } from "./unix-listener.js";
 import { isApiRequest } from "../request-target.js";
 import { principalOf, RemoteSessionStore, sha256, type RemoteSessionRow } from "./store.js";
 
@@ -27,13 +28,16 @@ export const REMOTE_SESSION_RULE = "auth.session";
 const LOGIN_TTL_MS = 5 * 60_000;
 const MINUTE = 60_000;
 
-const remoteRequests = new WeakSet<IncomingMessage>();
+const remoteRequests = new WeakMap<IncomingMessage, RemoteAuth>();
 const clientAddresses = new WeakMap<IncomingMessage, string>();
 /** True only for a request that arrived on the remote listener. Set before Fastify routes it. */
 export const isRemoteRequest = (raw: IncomingMessage) => remoteRequests.has(raw);
 
 declare module "fastify" {
-  interface FastifyInstance { listenRemote?: () => Promise<{ port: number }> }
+  interface FastifyInstance {
+    listenRemote?: () => Promise<{ port: number }>;
+    listenPublicRemote?: () => Promise<void>;
+  }
   interface FastifyRequest { remoteSession?: RemoteSessionRow }
 }
 
@@ -63,23 +67,87 @@ class Windows {
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const PUBLIC_AUTH_ROUTES = new Set([
+  "GET /api/auth/login", "GET /api/auth/callback", "GET /api/auth/session",
+  "POST /api/auth/activity", "POST /api/auth/logout", "GET /api/workspace",
+]);
+const CALLBACK_QUERY = new Set(["state", "code", "error", "error_description", "error_uri", "scope", "authuser", "prompt", "hd", "iss"]);
+
+function publicRouteAccepted(req: FastifyRequest): boolean {
+  const [path, query] = (req.raw.url ?? "").split(/\?(.*)/s);
+  const method = req.method === "OPTIONS" ? req.headers["access-control-request-method"] : req.method;
+  if (!PUBLIC_AUTH_ROUTES.has(`${method} ${path}`)) return false;
+  if (query !== undefined) {
+    if (req.method !== "GET" || path !== REMOTE_CALLBACK_PATH || !query || /%(?![0-9a-f]{2})/i.test(query)) return false;
+    const seen = new Set<string>();
+    for (const [name] of new URLSearchParams(query)) {
+      if (!CALLBACK_QUERY.has(name) || seen.has(name)) return false;
+      seen.add(name);
+    }
+    if (!seen.has("state") || seen.has("code") === seen.has("error")) return false;
+  }
+  const cookies = req.headers.cookie;
+  if (cookies !== undefined) {
+    const seen = new Set<string>();
+    for (const part of cookies.split(";")) {
+      const [name, value, extra] = part.trim().split("=");
+      if ((name !== REMOTE_SESSION_COOKIE && name !== REMOTE_LOGIN_COOKIE) || !value || extra !== undefined || seen.has(name)) return false;
+      seen.add(name);
+    }
+  }
+  return true;
+}
+
 export interface RemoteAuth {
+  publicListener: boolean;
+  login(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply>;
+  callback(req: FastifyRequest<{ Querystring: Record<string, unknown> }>, reply: FastifyReply): Promise<FastifyReply>;
+  activity(req: FastifyRequest, reply: FastifyReply): FastifyReply;
+  logout(req: FastifyRequest, reply: FastifyReply): FastifyReply;
   /** The whole remote onRequest decision. Returns the reply when it answered, undefined to continue. */
   onRequest(req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined>;
   /** `GET /api/auth/session` on the remote listener (the route itself is shared, see auth/index.ts). */
   describe(req: FastifyRequest, reply: FastifyReply): FastifyReply;
 }
 
-export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: string; api: { remote?: RemoteAuthConfig } }; db: Db; now: () => Date }): RemoteAuth | undefined {
-  const cfg = deps.config.api.remote;
-  if (!cfg) return undefined;
-  const { db, now } = deps;
-  const workspaceId = workspaceIdOf(deps.config.dir);
+export function registerRemoteAuth(app: FastifyInstance, deps: {
+  config: { dir: string; api: { remote?: RemoteAuthConfig; publicRemote?: PublicRemoteAuthConfig } };
+  db: Db;
+  now: () => Date;
+}): void {
+  const { config, db, now } = deps;
+  const revokedAtBoot = RemoteSessionStore.revokeOnBoot(db, now());
+  const { remote, publicRemote } = config.api;
+  if (!remote && !publicRemote) return;
+  app.log.info({ event: "remote_auth", action: "boot", revokedAtBoot }, "remote auth: previous remote sessions revoked");
+  if (remote) createRemoteAuth(app, db, now, config.dir, remote);
+  if (publicRemote) createRemoteAuth(app, db, now, config.dir, publicRemote);
+
+  app.addHook("onSend", async (req, reply) => {
+    if (!isRemoteRequest(req.raw)) return;
+    reply.header("x-frame-options", "DENY").header("referrer-policy", "no-referrer").header("x-content-type-options", "nosniff");
+    if (isApiRequest(req) && !reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
+  });
+
+  const publicRoute = { config: { auth: null, listener: "remote" as const }, logLevel: "silent" as const };
+  const sessionRule = { config: { auth: { require: REMOTE_SESSION_RULE }, listener: "remote" as const } };
+  app.get("/api/auth/login", publicRoute, (req, reply) => remoteAuthFor(req.raw)!.login(req, reply));
+  app.get<{ Querystring: Record<string, unknown> }>(REMOTE_CALLBACK_PATH, publicRoute, (req, reply) => remoteAuthFor(req.raw)!.callback(req, reply));
+  app.post("/api/auth/activity", sessionRule, (req, reply) => remoteAuthFor(req.raw)!.activity(req, reply));
+  app.post("/api/auth/logout", sessionRule, (req, reply) => remoteAuthFor(req.raw)!.logout(req, reply));
+  app.options("/api/*", sessionRule, (_req, reply) => reply.code(404).send({ error: "not found" }));
+}
+
+export const remoteAuthFor = (raw: IncomingMessage) => remoteRequests.get(raw);
+
+function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: string, cfg: RemoteAuthConfig | PublicRemoteAuthConfig): void {
+  const publicListener = !("port" in cfg);
+  const workspaceId = workspaceIdOf(dir);
+  const audience = publicListener ? `public:${sha256(`${workspaceId}\n${cfg.canonicalOrigin}`)}` : "private";
   const owner = cfg.identity.owner;
   const principal = principalOf(owner.issuer, owner.subject);
-  const kid = `r_${principal.slice(0, 12)}`;
-  const store = new RemoteSessionStore(db, { workspaceId, principal, idleMs: cfg.session.idleTtlSeconds * 1000, absoluteMs: cfg.session.absoluteTtlSeconds * 1000, now });
-  const revokedAtBoot = store.revokeOnBoot();
+  const kid = `r_${(audience === "private" ? principal : sha256(`${audience}\n${principal}`)).slice(0, 12)}`;
+  const store = new RemoteSessionStore(db, { workspaceId, principal, audience, idleMs: cfg.session.idleTtlSeconds * 1000, absoluteMs: cfg.session.absoluteTtlSeconds * 1000, now });
   const clientSecret = () => { const v = readPrivateFile(cfg.identity.clientSecretFile).trim(); registerSecret(v); return v; };
   const oidc = new OidcClient({ issuer: cfg.identity.issuer, clientId: cfg.identity.clientId, clientSecret, redirectUri: `${cfg.canonicalOrigin}${REMOTE_CALLBACK_PATH}`, now });
   const windows = new Windows(now);
@@ -89,7 +157,6 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
   let streamTotal = 0;
   const audit = (action: string, outcome: string, extra: Record<string, unknown> = {}) =>
     app.log.info({ event: "remote_auth", action, outcome, principal: principal.slice(0, 12), ...extra }, "remote auth");
-  app.log.info({ event: "remote_auth", action: "boot", revokedAtBoot }, "remote auth: previous remote sessions revoked");
 
   const closeStreams = (sessionId?: string) => {
     for (const [id, set] of streams) {
@@ -101,32 +168,42 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
   const sweep = setInterval(() => { for (const id of streams.keys()) if (!store.byId(id).ok) closeStreams(id); }, 1000);
   sweep.unref();
   let server: Server | undefined;
+  let closing = false;
   app.addHook("onClose", async () => {
+    closing = true;
     clearInterval(sweep);
     if (server) { const s = server; server = undefined; s.closeAllConnections(); await new Promise<void>((r) => s.close(() => r())); }
   });
 
-  app.decorate("listenRemote", async () => {
-    // Readiness before listen (ADR "Explicit configuration contract"): the pinned issuer answers and its key set is reachable.
+  const startServer = async (bind: (listener: Server) => Promise<void>): Promise<Server> => {
     await oidc.ready();
-    const s = createServer((req, res) => { remoteRequests.add(req); app.routing(req, res); });
-    await new Promise<void>((resolve, reject) => { s.once("error", reject); s.listen(cfg.port, "127.0.0.1", () => { s.off("error", reject); resolve(); }); });
-    server = s;
-    const port = (s.address() as { port: number }).port;
-    app.log.info({ event: "remote_auth", action: "listen", port }, "remote listener ready (loopback; Tailscale Serve target)");
-    return { port };
-  });
+    if (closing) throw new Error("remote listener is closing");
+    if (server) return server;
+    const listener = createServer((req, res) => {
+      remoteRequests.set(req, auth);
+      app.routing(req, res);
+    });
+    await bind(listener);
+    server = listener;
+    return listener;
+  };
 
-  // Hardening headers on every remote answer. SSE writes its own head and is unaffected.
-  app.addHook("onSend", async (req, reply) => {
-    if (!isRemoteRequest(req.raw)) return;
-    reply.header("x-frame-options", "DENY").header("referrer-policy", "no-referrer").header("x-content-type-options", "nosniff");
-    if (isApiRequest(req) && !reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
-  });
-
-  // Registration is authenticated/remote so the central route guard keeps its fail-closed
-  // invariant. The remote onRequest gate answers valid preflight before requiring a session.
-  app.options("/api/*", { config: { auth: { require: REMOTE_SESSION_RULE }, listener: "remote" as const } }, async (_req, reply) => reply.code(404).send({ error: "not found" }));
+  if ("port" in cfg) {
+    app.decorate("listenRemote", async () => {
+      const listener = await startServer((s) => new Promise<void>((resolve, reject) => {
+        s.once("error", reject);
+        s.listen(cfg.port, "127.0.0.1", () => { s.off("error", reject); resolve(); });
+      }));
+      const port = (listener.address() as { port: number }).port;
+      app.log.info({ event: "remote_auth", action: "listen", port }, "remote listener ready (loopback; Tailscale Serve target)");
+      return { port };
+    });
+  } else {
+    app.decorate("listenPublicRemote", async () => {
+      await startServer((s) => listenUnix(s, cfg.transport));
+      app.log.info({ event: "remote_auth", action: "listen" }, "public remote listener ready (Unix socket)");
+    });
+  }
 
   const unauthenticated = (reply: FastifyReply) => reply.code(401).header("X-Control-Plane-Api-Version", CONTROL_PLANE_API_VERSION)
     .send({ error: "unauthenticated", mode: "remote", login: "/api/auth/login" });
@@ -156,7 +233,7 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
 
   // ---- public login routes (remote listener only) ----
 
-  app.get("/api/auth/login", { config: { auth: null, listener: "remote" }, logLevel: "silent" }, async (req, reply) => {
+  const login: RemoteAuth["login"] = async (req, reply) => {
     const limited = loginBudget(req, reply); if (limited) return limited;
     store.pruneLogins();
     if (store.pendingLogins() >= cfg.limits.pendingLogins) { audit("login", "pending_cap"); return tooMany(reply, 60); }
@@ -171,9 +248,9 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     audit("login", "started");
     return reply.code(303).header("location", location).header("cache-control", "no-store").header("referrer-policy", "no-referrer")
       .header("set-cookie", `${REMOTE_LOGIN_COOKIE}=${t.state}.${t.browserSecret}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${LOGIN_TTL_MS / 1000}`).send();
-  });
+  };
 
-  app.get<{ Querystring: Record<string, unknown> }>(REMOTE_CALLBACK_PATH, { config: { auth: null, listener: "remote" }, logLevel: "silent" }, async (req, reply) => {
+  const callback: RemoteAuth["callback"] = async (req, reply) => {
     const limited = loginBudget(req, reply); if (limited) return limited;
     const q = req.query ?? {};
     const str = (k: string) => (typeof q[k] === "string" ? q[k] : undefined);
@@ -200,11 +277,10 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
         `${REMOTE_SESSION_COOKIE}=${s.handle}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${cfg.session.absoluteTtlSeconds}`,
         `${REMOTE_LOGIN_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
       ]).send();
-  });
+  };
 
   // ---- session routes (remote listener, any live remote session) ----
 
-  const sessionRule = { config: { auth: { require: REMOTE_SESSION_RULE }, listener: "remote" as const } };
   const describe = (row: RemoteSessionRow, idleExpiresAt: number) => ({
     mode: "remote", principal: row.principal.slice(0, 12), grants: cfg.grants, csrfToken: csrfTokens.get(row.id) ?? null,
     expiresAt: new Date(row.absolute_expires_at).toISOString(), idleExpiresAt: new Date(idleExpiresAt).toISOString(), idleTtlSeconds: cfg.session.idleTtlSeconds,
@@ -215,21 +291,21 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     return reply.header("cache-control", "no-store").send(describe(c.row, c.idleExpiresAt));
   };
   // An explicit operator interaction: the onRequest gate already checked Origin + CSRF and moved idle time.
-  app.post("/api/auth/activity", sessionRule, async (req, reply) => {
+  const activity: RemoteAuth["activity"] = (req, reply) => {
     const c = store.byId(req.remoteSession!.id);
     if (!c.ok) return unauthenticated(reply);
     return reply.send({ idleExpiresAt: new Date(c.idleExpiresAt).toISOString() });
-  });
-  app.post("/api/auth/logout", sessionRule, async (req, reply) => {
+  };
+  const logout: RemoteAuth["logout"] = (req, reply) => {
     const id = req.remoteSession!.id;
     store.revoke(id, "logout"); csrfTokens.delete(id); closeStreams(id);
     audit("logout", "ok", { session: id });
     return reply.code(204).header("set-cookie", `${REMOTE_SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`).send();
-  });
+  };
 
   // ---- operator recovery (local listener only, local credential with commands.write) ----
 
-  app.post("/api/auth/remote/revoke-all", { config: { auth: { require: "commands.write" }, listener: "local" as const } }, async (_req, reply) => {
+  app.post("port" in cfg ? "/api/auth/remote/revoke-all" : "/api/auth/public-remote/revoke-all", { config: { auth: { require: "commands.write" }, listener: "local" as const } }, async (_req, reply) => {
     const revoked = store.revokeAll(); csrfTokens.clear(); closeStreams();
     audit("revoke_all", "ok", { revoked });
     return reply.send({ revoked });
@@ -242,6 +318,9 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     if (!contract.ok) {
       app.log.warn({ event: "remote_auth", action: "proxy", outcome: "rejected", reason: contract.reason }, "remote request outside the proxy contract");
       return reply.code(403).header("cache-control", "no-store").send({ error: "forbidden" });
+    }
+    if (publicListener && !publicRouteAccepted(req)) {
+      return reply.code(404).send({ error: "not found" });
     }
     clientAddresses.set(req.raw, contract.clientAddress);
     const requestOrigin = req.headers.origin;
@@ -322,5 +401,5 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     req.cred = { kind: "remote", capabilities: [...cfg.grants], kid };
     return undefined;
   };
-  return { onRequest, describe: describeSession };
+  const auth: RemoteAuth = { publicListener, onRequest, describe: describeSession, login, callback, activity, logout };
 }

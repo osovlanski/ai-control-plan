@@ -17,6 +17,7 @@ export const principalOf = (issuer: string, subject: string) => sha256(`${issuer
 
 export interface RemoteSessionRow {
   id: string; handle_hash: string; principal: string; workspace_id: string; csrf_hash: string;
+  audience: string;
   issued_at: number; last_interactive_at: number; absolute_expires_at: number; revoked_at: number | null; revoked_reason: string | null;
 }
 
@@ -27,15 +28,16 @@ export type SessionCheck =
 export interface LoginTransaction { state: string; browser_hash: string; nonce: string; code_verifier: string; replaces_session_id: string | null; created_at: number; expires_at: number }
 
 export class RemoteSessionStore {
-  constructor(private readonly db: Db, private readonly o: { workspaceId: string; principal: string; idleMs: number; absoluteMs: number; now: () => Date }) {}
+  constructor(private readonly db: Db, private readonly o: { workspaceId: string; principal: string; audience: string; idleMs: number; absoluteMs: number; now: () => Date }) {}
 
   private nowMs() { return this.o.now().getTime(); }
 
   /** Boot policy: every remote session from a previous process is revoked and pending logins dropped. */
-  revokeOnBoot(): number {
-    const now = this.nowMs();
-    this.db.prepare("DELETE FROM remote_login_transactions").run();
-    return this.db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = 'restart' WHERE revoked_at IS NULL").run(now).changes;
+  static revokeOnBoot(db: Db, now: Date): number {
+    return db.transaction(() => {
+      db.prepare("DELETE FROM remote_login_transactions").run();
+      return db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = 'restart' WHERE revoked_at IS NULL").run(now.getTime()).changes;
+    })();
   }
 
   mint(): { id: string; handle: string; csrf: string; row: RemoteSessionRow } {
@@ -43,20 +45,20 @@ export class RemoteSessionStore {
     const id = `rs_${randomToken(12)}`; const handle = randomToken(32); const csrf = randomToken(32);
     const row: RemoteSessionRow = {
       id, handle_hash: sha256(handle), principal: this.o.principal, workspace_id: this.o.workspaceId, csrf_hash: sha256(csrf),
-      issued_at: now, last_interactive_at: now, absolute_expires_at: now + this.o.absoluteMs, revoked_at: null, revoked_reason: null,
+      audience: this.o.audience, issued_at: now, last_interactive_at: now, absolute_expires_at: now + this.o.absoluteMs, revoked_at: null, revoked_reason: null,
     };
-    this.db.prepare(`INSERT INTO remote_sessions (id, handle_hash, principal, workspace_id, csrf_hash, issued_at, last_interactive_at, absolute_expires_at)
-      VALUES (@id, @handle_hash, @principal, @workspace_id, @csrf_hash, @issued_at, @last_interactive_at, @absolute_expires_at)`).run(row);
+    this.db.prepare(`INSERT INTO remote_sessions (id, handle_hash, principal, workspace_id, csrf_hash, issued_at, last_interactive_at, absolute_expires_at, audience)
+      VALUES (@id, @handle_hash, @principal, @workspace_id, @csrf_hash, @issued_at, @last_interactive_at, @absolute_expires_at, @audience)`).run(row);
     return { id, handle, csrf, row };
   }
 
   byHandle(handle: string): SessionCheck {
-    const row = this.db.prepare("SELECT * FROM remote_sessions WHERE handle_hash = ?").get(sha256(handle)) as RemoteSessionRow | undefined;
+    const row = this.db.prepare("SELECT * FROM remote_sessions WHERE handle_hash = ? AND audience = ?").get(sha256(handle), this.o.audience) as RemoteSessionRow | undefined;
     return row ? this.check(row) : { ok: false, reason: "unknown" };
   }
 
   byId(id: string): SessionCheck {
-    const row = this.db.prepare("SELECT * FROM remote_sessions WHERE id = ?").get(id) as RemoteSessionRow | undefined;
+    const row = this.db.prepare("SELECT * FROM remote_sessions WHERE id = ? AND audience = ?").get(id, this.o.audience) as RemoteSessionRow | undefined;
     return row ? this.check(row) : { ok: false, reason: "unknown" };
   }
 
@@ -75,32 +77,32 @@ export class RemoteSessionStore {
 
   /** Operator interaction only (CSRF-checked requests). Never moves past the absolute deadline. */
   touch(id: string): void {
-    this.db.prepare("UPDATE remote_sessions SET last_interactive_at = ? WHERE id = ? AND revoked_at IS NULL").run(this.nowMs(), id);
+    this.db.prepare("UPDATE remote_sessions SET last_interactive_at = ? WHERE id = ? AND audience = ? AND revoked_at IS NULL").run(this.nowMs(), id, this.o.audience);
   }
 
   revoke(id: string, reason: "logout" | "relogin"): boolean {
-    return this.db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL").run(this.nowMs(), reason, id).changes === 1;
+    return this.db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND audience = ? AND revoked_at IS NULL").run(this.nowMs(), reason, id, this.o.audience).changes === 1;
   }
 
   revokeAll(): number {
-    return this.db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = 'revoke_all' WHERE revoked_at IS NULL").run(this.nowMs()).changes;
+    return this.db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = 'revoke_all' WHERE audience = ? AND revoked_at IS NULL").run(this.nowMs(), this.o.audience).changes;
   }
 
   liveCount(): number {
     const now = this.nowMs();
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM remote_sessions WHERE revoked_at IS NULL AND absolute_expires_at > ?").get(now) as { n: number }).n;
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM remote_sessions WHERE audience = ? AND revoked_at IS NULL AND absolute_expires_at > ?").get(this.o.audience, now) as { n: number }).n;
   }
 
   // ---- pending logins ----
 
-  pruneLogins(): void { this.db.prepare("DELETE FROM remote_login_transactions WHERE expires_at <= ?").run(this.nowMs()); }
-  pendingLogins(): number { return (this.db.prepare("SELECT COUNT(*) AS n FROM remote_login_transactions").get() as { n: number }).n; }
+  pruneLogins(): void { this.db.prepare("DELETE FROM remote_login_transactions WHERE expires_at <= ? AND audience = ?").run(this.nowMs(), this.o.audience); }
+  pendingLogins(): number { return (this.db.prepare("SELECT COUNT(*) AS n FROM remote_login_transactions WHERE audience = ?").get(this.o.audience) as { n: number }).n; }
 
   beginLogin(ttlMs: number, replacesSessionId: string | null): { state: string; browserSecret: string; nonce: string; verifier: string } {
     const now = this.nowMs();
     const t = { state: randomToken(24), browserSecret: randomToken(32), nonce: randomToken(24), verifier: randomToken(48) };
-    this.db.prepare(`INSERT INTO remote_login_transactions (state, browser_hash, nonce, code_verifier, replaces_session_id, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(t.state, sha256(t.browserSecret), t.nonce, t.verifier, replacesSessionId, now, now + ttlMs);
+    this.db.prepare(`INSERT INTO remote_login_transactions (state, browser_hash, nonce, code_verifier, replaces_session_id, created_at, expires_at, audience)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(t.state, sha256(t.browserSecret), t.nonce, t.verifier, replacesSessionId, now, now + ttlMs, this.o.audience);
     return t;
   }
 
@@ -109,7 +111,7 @@ export class RemoteSessionStore {
    * never be replayed), then checks the browser binding and expiry.
    */
   consumeLogin(state: string, browserSecret: string): LoginTransaction | undefined {
-    const row = this.db.prepare("DELETE FROM remote_login_transactions WHERE state = ? RETURNING *").get(state) as LoginTransaction | undefined;
+    const row = this.db.prepare("DELETE FROM remote_login_transactions WHERE state = ? AND audience = ? RETURNING *").get(state, this.o.audience) as LoginTransaction | undefined;
     if (!row) return undefined;
     if (!safeEqualHex(row.browser_hash, sha256(browserSecret))) return undefined;
     if (this.nowMs() >= row.expires_at) return undefined;
@@ -121,10 +123,11 @@ export class RemoteSessionStore {
   /** Counts one attempt in a fixed window and returns the new count. Throws on store failure (callers fail closed). */
   countAttempt(bucket: string, windowMs: number): { count: number; retryAfterSeconds: number } {
     const now = this.nowMs();
+    const scopedBucket = this.o.audience === "private" ? bucket : `${this.o.audience}:${bucket}`;
     const windowStart = now - (now % windowMs);
     this.db.prepare("DELETE FROM remote_auth_limits WHERE window_start < ?").run(windowStart - windowMs);
     const row = this.db.prepare(`INSERT INTO remote_auth_limits (bucket, window_start, count) VALUES (?, ?, 1)
-      ON CONFLICT (bucket, window_start) DO UPDATE SET count = count + 1 RETURNING count`).get(bucket, windowStart) as { count: number };
+      ON CONFLICT (bucket, window_start) DO UPDATE SET count = count + 1 RETURNING count`).get(scopedBucket, windowStart) as { count: number };
     return { count: row.count, retryAfterSeconds: Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000)) };
   }
 }

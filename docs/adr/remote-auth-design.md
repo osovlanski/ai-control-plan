@@ -555,12 +555,41 @@ introduced.
 This contract is verified by real-socket API tests for allowed and hostile origins, preflight,
 CSRF-protected creation and SSE response headers. The real-Web Chromium test also passed on
 sibling HTTPS origins with fake OIDC; it is not evidence for the real IdP or production hostnames. The
-Vercel-to-OCI gateway remains unimplemented: it must be a stateless private reverse proxy to the
-Plane remote listener, with a separately reviewed upstream trust contract. The current trusted
-proxy contract is Tailscale Serve only; do not claim the proxy-to-Plane hop or the public gateway is
-production-ready based on this change.
+Vercel-to-OCI gateway remains unimplemented. The Plane-side Phase 2A socket is described
+below, along with the remaining gateway and host acceptance gates.
 
-### Colocated OCI gateway transport (PROPOSED)
+### Colocated OCI gateway transport
+
+#### Phase 2A Plane listener
+
+The development-only test surface is enabled by an explicit `api.publicRemote` block.
+It uses its own `canonicalOrigin`, optional `webOrigin`, OIDC `identity` block and
+`grants: [tasks.read]`. The configured hosts must differ from the private remote
+hosts because browser cookies are scoped by host. The transport has these fields:
+
+```yaml
+transport:
+  kind: trusted-unix-proxy
+  socketPath: /run/example-plane-public/plane.sock
+  groupId: 12345
+```
+
+The socket path must be absolute. The Plane account must own the existing parent
+directory, with the configured gateway group and mode `0750`. The Plane sets and
+checks the socket owner, group and mode `0660` before it handles requests. A prior
+entry at the socket path blocks startup. Routine shutdown removes the listener's
+own socket. The public listener uses the existing protected OIDC secret-file rule.
+
+The Phase 2A allowlist covers login, callback, session, activity, logout and the
+authenticated workspace alias projection, with exact scoped preflights. Task
+operations and streams require their own public authorization and budget work.
+Public login transactions and sessions have a distinct SQLite audience. The local
+`POST /api/auth/public-remote/revoke-all` recovery endpoint requires
+`commands.write` and revokes only that public listener's sessions. Plane boot
+revokes browser sessions across both audiences.
+
+#### Gateway design and acceptance
+
 
 **Decision for owner review:** use a bearer-free, same-host Unix domain socket (UDS) transport.
 The Plane remains the sole OIDC, session, CSRF, workspace and operation authorization authority.
@@ -667,6 +696,4 @@ cleanup and Plane revocation; reconnect reauthenticates and reads durable state.
   artifact/config; preserve Plane DB, scheduler, providers, CLI and active tasks. No production
   operation, cloud resource or DNS/TLS deployment is authorized.
 
-This is a proposal, not proof of implementation. Shared Plane listener/auth/config files are
-dependencies requiring owner coordination; this ADR owns only documentation. Until all gates
-are exercised on an isolated disposable environment, public deployment is no-go.
+Public deployment remains gated on gateway implementation and the disposable Linux acceptance above.

@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
-import type { RemoteAuthConfig } from "./config.js";
+import type { PublicRemoteAuthConfig, RemoteAuthConfig } from "./config.js";
 
 /**
  * The trusted-proxy contract of the remote listener (Tailscale Serve, D-A/D-B). Tailscale Serve
@@ -51,9 +51,30 @@ export function canonicalIp(raw: string): string | undefined {
 
 export const normalizePeer = (addr: string | undefined) => (addr?.startsWith("::ffff:") ? addr.slice(7) : addr) ?? "";
 
-export function checkProxyContract(req: IncomingMessage, cfg: RemoteAuthConfig): ProxyVerdict {
+// HTTP framing headers are limited to a fixed Content-Length and the client's connection policy.
+const PUBLIC_PROXY_HEADERS = new Set([
+  "host", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-for",
+  "cookie", "origin", "x-csrf-token", "accept", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest",
+  "access-control-request-method", "access-control-request-headers", "content-length", "connection",
+]);
+
+export function checkProxyContract(req: IncomingMessage, cfg: RemoteAuthConfig | PublicRemoteAuthConfig): ProxyVerdict {
   const peer = normalizePeer(req.socket.remoteAddress);
-  if (!cfg.transport.peers.includes(peer)) return { ok: false, reason: "untrusted_peer" };
+  if (cfg.transport.kind === "trusted-unix-proxy") {
+    if (req.socket.remoteAddress !== undefined) return { ok: false, reason: "untrusted_peer" };
+    const seen = new Set<string>();
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i]!.toLowerCase();
+      if (!PUBLIC_PROXY_HEADERS.has(name) || seen.has(name)) return { ok: false, reason: "unreviewed_or_duplicate_header" };
+      seen.add(name);
+    }
+    const connection = values(req, "connection")[0];
+    if (connection !== undefined && !/^(close|keep-alive)$/i.test(connection)) {
+      return { ok: false, reason: "connection" };
+    }
+    const length = values(req, "content-length")[0];
+    if (length !== undefined && length !== "0") return { ok: false, reason: "unexpected_body" };
+  } else if (!cfg.transport.peers.includes(peer)) return { ok: false, reason: "untrusted_peer" };
   const authority = new URL(cfg.canonicalOrigin).host;
   const host = values(req, "host");
   if (host.length !== 1 || host[0]!.toLowerCase() !== authority) return { ok: false, reason: "authority" };
@@ -66,7 +87,9 @@ export function checkProxyContract(req: IncomingMessage, cfg: RemoteAuthConfig):
   if (!clientAddress) return { ok: false, reason: "forwarded_for" };
   if (values(req, "forwarded").length) return { ok: false, reason: "forwarded" };
   if (values(req, "tailscale-funnel-request").length) return { ok: false, reason: "funnel" };
-  const login = values(req, "tailscale-user-login");
-  if (login.length !== 1 || login[0] !== cfg.transport.tailscaleUserLogin) return { ok: false, reason: "tailscale_login" };
+  if (cfg.transport.kind === "trusted-proxy") {
+    const login = values(req, "tailscale-user-login");
+    if (login.length !== 1 || login[0] !== cfg.transport.tailscaleUserLogin) return { ok: false, reason: "tailscale_login" };
+  }
   return { ok: true, clientAddress };
 }

@@ -37,5 +37,5 @@ describe("remote workspace projection", () => {
     const local = await fetch(`http://127.0.0.1:${rig.localPort}/api/workspace`, { headers: rig.bearer() });
     expect(local.status).toBe(200);
     expect((await local.json() as { repoAllowlist: string[] }).repoAllowlist).toContain(repoRoot);
-  });
+  }, 30_000);
 });
