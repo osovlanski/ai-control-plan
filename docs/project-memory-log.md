@@ -1288,3 +1288,8 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-08 — Needs-you notifier, PR #381 (SHIPPED, not installed)
 
 - #381 merged `apps/notifier`, which polls task and Autopilot report state with a read-only named credential and announces tasks that need the owner through ntfy or SMTP. It is not installed on the OCI box. Install it only after G15 verification. The systemd unit's runtime is unverified until its first start there. Open follow-up: a per-task cooldown for repeated `limit-paused` announcements. G15 and Stage 4 are not complete.
+
+## 2026-12-08 — G15 evidence for PR #380 and the Stage 4 proof matrix (SHIPPED, docs only)
+
+- G15 passes for the loop shape: attempt 1 of `document-heartbeat-recovery-drill` ran from window open to draft PR #380 with no mutating plane call, approval, requeue, release or restart in between (`docs/autopilot/g15-first-loop.md`). Its acceptance was a four-phrase `grep`, so it does not show the agent passing the repo gates unattended; an earlier "G15 closed on #270" note was wrong, because a window and a release happened during that run.
+- `docs/autopilot/stage4-proof-matrix.md` is the one G0 to G29 status table: 13 PASS, 1 PARTIAL (G26), 13 TEST ONLY and 3 OPEN (G1, G3, G16). Stage 4 is not complete. The live plane runs `71244f4`, 196 commits behind main at collection.
