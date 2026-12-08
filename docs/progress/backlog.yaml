@@ -120,27 +120,6 @@ items:
     source: "plan §F stage 4, §G"
     notes: "G18 PASS for the 2026-12-05 replacement-host drill. The final OCI backup was transferred to EC2 and restored. GitHub reconciliation completed in 173.414 seconds from backup time, with nine refs, a marker match for PR #270 and zero problems. A read-only query on the EC2 SQLite database confirmed that the complete report's current digest was read at 11:50:35.542 UTC, 425.518 seconds after the backup at 11:43:30.024 UTC, clearing the restore gate. The operator secret was replaced and the revoked old GitHub write token's push dry run failed with HTTP 401 and exit 128. Stage 4 exit still requires the full G0-G29 proof matrix."
 
-  - id: document-heartbeat-recovery-drill
-    title: "Document the G17 heartbeat outage and recovery drill"
-    phase: "auto-copilot stage 4 runbook"
-    repo: ai-control-plan
-    size: S
-    depends_on: []
-    files: ["docs/autopilot/runbook.md"]
-    lane: oci-loop
-    profile: auto
-    night: true
-    source: "G17 OCI drill on 2026-12-06"
-    notes: "Add a G17 outage drill subsection to the existing heartbeat runbook. Explain how the owner verifies a fresh ping and an idle approved window, schedules automatic restart before a controlled 20-minute Plane outage, confirms the DOWN email, and verifies the restarted API and the UP email. Explain that the monitor deadline is based on the last successful ping. Include the exact literal phrases used by the acceptance check. Keep changes scoped to the runbook and do not include secrets or private host details."
-    acceptance:
-      commands:
-        - run: "grep -Fq 'G17 outage drill' docs/autopilot/runbook.md && grep -Fq '20-minute Plane outage' docs/autopilot/runbook.md && grep -Fq 'DOWN email' docs/autopilot/runbook.md && grep -Fq 'UP email' docs/autopilot/runbook.md"
-          replaySafe: true
-          timeoutSec: 15
-          criterion: "The runbook names the drill, its outage duration, and both required notification checks."
-      writable:
-        - file: docs/autopilot/runbook.md
-
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
     title: "Codex joins as the quota fallback under aos-agent (own P0-A spike, ChatGPT sign-in)"

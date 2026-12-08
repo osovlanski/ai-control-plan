@@ -1273,10 +1273,18 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 - The API adds `approvals.respond` and `tasks.cancel` as independent grants for an authenticated Personal Daily Driver gateway. Existing `commands.write` credentials remain compatible and imply both. No production credentials or OCI configuration were changed.
 
-## 2026-12-07 — Dedicated route-preview grant (PROPOSED)
+## 2026-12-07 — Dedicated route-preview grant (SHIPPED)
 
 - `POST /api/tasks/:id/route` records a routing decision, so the public gateway's least-privilege identity needs the independent `tasks.route` grant. Existing `commands.write` remains compatible and implies this grant. The route has not been exposed through a public gateway or deployed.
 
-## 2026-12-07 — Read-only Provider Lab summary in Agents (PROPOSED)
+## 2026-12-07 — Read-only Provider Lab summary in Agents (SHIPPED)
 
 - The Agents Provider Lab tab reads only the saved scheduled Gemini summary through `models.read`. It cannot run providers or apply recommendations; every recommendation remains explicitly pending operator approval. Manual Gemini and Ollama reports remain CLI-only.
+
+## 2026-12-08 — Public gateway prototype, PR #373 (SHIPPED as a local-only prototype)
+
+- #373 merged as a loopback-only prototype (`apps/gateway-poc`). Its security review returned FAIL and blockers B1-B6 are still open: open event streams survive logout or expiry, repository scope is enforced only on task creation, the OIDC state is not bound to the browser, the session cookie lacks Secure and the `__Host-` prefix, the login limiter shares one bucket behind a proxy, and `/api/workspace` leaks host paths. It must not be deployed or exposed until the V1.1 redesign lands, which moves sessions into the plane's remote-auth store and leaves the gateway stateless. Findings are in the project files under `reviews/pr373/`.
+
+## 2026-12-08 — Needs-you notifier, PR #381 (SHIPPED, not installed)
+
+- #381 merged `apps/notifier`, which polls task and Autopilot report state with a read-only named credential and announces tasks that need the owner through ntfy or SMTP. It is not installed on the OCI box. Install it only after G15 verification. The systemd unit's runtime is unverified until its first start there. Open follow-up: a per-task cooldown for repeated `limit-paused` announcements. G15 and Stage 4 are not complete.
