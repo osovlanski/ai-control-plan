@@ -140,7 +140,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await page.keyboard.press("Escape");
   await expect(shell.getByRole("dialog", { name: "Keys" })).toHaveCount(0);
 
-  await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
+  await expect(shortcuts.getByRole("button", { name: "Approve" })).toBeEnabled();
   await page.keyboard.press("a");
   await h.waitForState(ids.approval, "COMPLETED");
   await expect(rowOf(page, ids.approval)).toContainText("COMPLETED");
