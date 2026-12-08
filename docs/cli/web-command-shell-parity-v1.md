@@ -52,6 +52,7 @@ Owned by this change:
 - `apps/web/src/shell-view/ShellView.tsx` — command dispatch and touch shortcuts over existing handlers.
 - `apps/web/src/styles/shell-view.css` — shell-local responsive controls/help only.
 - `apps/web/e2e/shell-view.spec.ts` — existing browser acceptance surface.
+- `.github/workflows/web-ui-evidence.yml` — runs the focused 390px shell browser case in the existing Chromium evidence job.
 - `docs/cli/web-command-shell-parity-v1.md` — capability matrix and gaps.
 
 Explicitly untouched: `apps/notifier/**` and its configuration, `apps/web/src/App.tsx`, routes, `apps/web/src/api.ts`, Spotlight implementation, Public Gateway/authentication, shared API contracts/routes, `StandaloneShell.tsx`, and OCI/production configuration.

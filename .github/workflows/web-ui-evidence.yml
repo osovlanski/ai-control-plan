@@ -32,6 +32,8 @@ jobs:
         run: pnpm --filter @agent-plane/web exec playwright install --with-deps chromium
       - name: Build Web
         run: pnpm --filter @agent-plane/web build
+      - name: Verify Web Command Shell parity at 390px
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/shell-view.spec.ts --project=chromium --grep "command parity"
       - name: Capture fake-provider journeys
         run: pnpm --filter @agent-plane/web exec playwright test e2e/daily-driver-captures.spec.ts --project=chromium
       - name: Verify phone approval disclosure
