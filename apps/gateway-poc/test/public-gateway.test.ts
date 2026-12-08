@@ -1,0 +1,342 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request, type RequestListener, type Server } from "node:http";
+import { createRequire } from "node:module";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cookieOf, ownerSession, sameOrigin, startRemoteRig, viaProxy, type Answer } from "../../api/test/helpers/remote-rig.js";
+import { startPublicGateway, type PublicGatewayOptions } from "../src/public-gateway.js";
+
+const API = "https://api.example.invalid";
+const WEB = "https://app.example.invalid";
+const HOST = new URL(API).host;
+const IP = "192.0.2.31";
+const INGRESS = ["Host", HOST, "X-Acp-Ingress-Client-Ip", IP];
+const ORIGIN = ["Origin", WEB];
+const LOGIN = "/api/auth/login";
+const CALLBACK = "/api/auth/callback";
+const SESSION = "/api/auth/session";
+const WORKSPACE = "/api/workspace";
+const fake = "FAKE-credential-not-real";
+
+function viaGateway(socketPath: string, method: string, path: string, headers: string[] = [], ingress = INGRESS): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const framing = method === "POST" && !headers.some((field, i) => i % 2 === 0 && field.toLowerCase() === "content-length")
+      ? ["Content-Length", "0"] : [];
+    const req = request({ socketPath, method, path, headers: [...ingress, ...framing, ...headers], agent: false, setHost: false }, (res) => {
+      let body = "";
+      res.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+      res.on("error", reject);
+    });
+    req.setTimeout(8000, () => req.destroy(new Error("fixture request timed out")));
+    req.on("error", reject).end();
+  });
+}
+
+function rawRequest(socketPath: string, input: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(socketPath);
+    let output = "";
+    socket.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+    socket.on("end", () => resolve(output));
+    socket.setTimeout(8000, () => socket.destroy(new Error("fixture request timed out")));
+    socket.on("error", reject).on("connect", () => socket.write(input));
+  });
+}
+
+describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real Unix sockets", () => {
+  let root: string;
+  let opts: PublicGatewayOptions;
+  let gateway: Awaited<ReturnType<typeof startPublicGateway>> | undefined;
+  let rig: Awaited<ReturnType<typeof startRemoteRig>> | undefined;
+  let upstream: Server | undefined;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "acp-2b-"));
+    const ingressDir = join(root, "ingress");
+    const upstreamDir = join(root, "upstream");
+    for (const dir of [ingressDir, upstreamDir]) { mkdirSync(dir); chmodSync(dir, 0o750); }
+    opts = {
+      socketPath: join(ingressDir, "gateway.sock"), ingressGroupId: process.getgid!(),
+      planeSocketPath: join(upstreamDir, "plane.sock"), apiOrigin: API, webOrigin: WEB,
+      oidcAuthorizationEndpoint: "https://issuer.example.invalid/authorize", oidcClientId: "FAKE-client-not-real",
+    };
+  });
+  afterEach(async () => {
+    await gateway?.close();
+    gateway = undefined;
+    if (upstream) {
+      upstream.closeAllConnections();
+      await new Promise<void>((resolve) => upstream!.close(() => resolve()));
+      upstream = undefined;
+    }
+    await rig?.close();
+    rig = undefined;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function listener(handler: RequestListener) {
+    upstream = createServer(handler);
+    await new Promise<void>((resolve, reject) => upstream!.once("error", reject).listen(opts.planeSocketPath, resolve));
+    chmodSync(opts.planeSocketPath, 0o660);
+    gateway = await startPublicGateway(opts);
+  }
+  const drive = (method: string, path: string, headers?: string[]) => viaGateway(opts.socketPath, method, path, headers);
+
+  it("keeps OIDC, session, alias projection, CSRF and logout in the Plane across a Gateway restart", async () => {
+    rig = await startRemoteRig({ publicRemote: true });
+    const mask = process.umask(0o077);
+    try {
+      await rig.built.app.listenPublicRemote!();
+    } finally { process.umask(mask); }
+    const cfg = rig.config.api.publicRemote!;
+    const planeSocketPath = cfg.transport.socketPath;
+    opts = { ...opts, planeSocketPath, oidcAuthorizationEndpoint: `${rig.issuer.issuer}/authorize`, oidcClientId: rig.issuer.clientId };
+    rig.config.repoAllowlist.push(rig.home);
+    rig.config.mcp.repos.example = rig.home;
+    gateway = await startPublicGateway(opts);
+    expect(lstatSync(opts.socketPath).mode & 0o7777).toBe(0o660);
+    expect((await drive("GET", SESSION, ORIGIN)).status).toBe(401);
+    const forged = ["Forwarded", "for=198.51.100.1", "X-Forwarded-For", "198.51.100.1", "X-Forwarded-Proto", "http",
+      "X-Forwarded-Host", "evil.invalid", "X-Remote-User", fake, "Tailscale-User-Login", fake, "Authorization", `Bearer ${fake}`];
+    const login = await drive("GET", LOGIN, forged);
+    expect(login.status).toBe(303);
+    const loginCookie = cookieOf(login.headers["set-cookie"], "__Host-acp_login")!;
+    const idp = await fetch(login.headers.location!, { redirect: "manual" });
+    const redirect = new URL(idp.headers.get("location")!);
+    expect(redirect.origin).toBe(API);
+    const callback = await drive("GET", redirect.pathname + redirect.search, ["Cookie", loginCookie]);
+    expect(callback.status).toBe(303);
+    expect(callback.headers.location).toBe(`${WEB}/`);
+    expect(callback.headers["set-cookie"]).toEqual([
+      expect.stringMatching(/^__Host-acp_remote_session=.+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=\d+$/),
+      "__Host-acp_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+    ]);
+    expect((await drive("GET", redirect.pathname + redirect.search, ["Cookie", loginCookie])).status).toBe(400);
+    const session = cookieOf(callback.headers["set-cookie"], "__Host-acp_remote_session")!;
+    const signedIn = [...ORIGIN, "Cookie", session];
+    const me = await drive("GET", SESSION, signedIn);
+    expect(me.status).toBe(200);
+    expect(me.headers["access-control-allow-origin"]).toBe(WEB);
+    expect(me.headers["access-control-allow-credentials"]).toBe("true");
+    const { csrfToken, grants } = JSON.parse(me.body);
+    expect(grants).toEqual(["tasks.read"]);
+    const aliases = await drive("GET", WORKSPACE, signedIn);
+    expect(aliases.status).toBe(200);
+    expect(JSON.parse(aliases.body)).toEqual({ workspace: "personal", repoAllowlist: ["example"] });
+    expect(aliases.body).not.toContain(rig.home);
+    expect((await drive("GET", WORKSPACE, ["Origin", "https://evil.example.invalid", "Cookie", session])).status).toBe(403);
+
+    const readPreflight = await drive("OPTIONS", WORKSPACE, [...ORIGIN, "Access-Control-Request-Method", "GET"]);
+    expect(readPreflight.status).toBe(204);
+    expect(readPreflight.headers["access-control-allow-methods"]).toBe("GET");
+    expect(readPreflight.headers["access-control-allow-headers"]).toBeUndefined();
+    const writePreflight = await drive("OPTIONS", "/api/auth/activity", [...ORIGIN, "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "X-CSRF-Token"]);
+    expect(writePreflight.status).toBe(204);
+    expect(writePreflight.headers["access-control-allow-methods"]).toBe("POST");
+    expect(writePreflight.headers["access-control-allow-headers"]).toBe("x-csrf-token");
+    expect((await drive("POST", "/api/auth/activity", [...signedIn, "X-CSRF-Token", fake])).status).toBe(403);
+    expect((await drive("POST", "/api/auth/activity", [...signedIn, "X-CSRF-Token", csrfToken])).status).toBe(200);
+
+    const tailnet = await ownerSession(rig);
+    expect((await viaProxy(rig, "GET", SESSION, sameOrigin(session))).status).toBe(401);
+    expect((await drive("GET", SESSION, [...ORIGIN, "Cookie", tailnet.cookie])).status).toBe(401);
+
+    await gateway.close();
+    expect(existsSync(opts.socketPath)).toBe(false);
+    expect(existsSync(planeSocketPath)).toBe(true);
+    gateway = await startPublicGateway(opts);
+    expect((await drive("GET", WORKSPACE, signedIn)).status).toBe(200);
+    expect((await drive("POST", "/api/auth/logout", signedIn)).status).toBe(403);
+    const logout = await drive("POST", "/api/auth/logout", [...signedIn, "X-CSRF-Token", csrfToken]);
+    expect(logout.status).toBe(204);
+    expect(logout.headers["set-cookie"]).toEqual(["__Host-acp_remote_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"]);
+    expect((await drive("GET", WORKSPACE, signedIn)).status).toBe(401);
+    expect((await viaProxy(rig, "GET", SESSION, sameOrigin(tailnet.cookie))).status).toBe(200);
+
+    // Prove the privileged TCP endpoint is live while a missing UDS still returns 502.
+    const local = `http://127.0.0.1:${rig.localPort}${WORKSPACE}`;
+    expect((await fetch(local, { headers: rig.bearer() })).status).toBe(200);
+    await gateway.close();
+    gateway = await startPublicGateway({ ...opts, planeSocketPath: join(dirname(planeSocketPath), "missing.sock") });
+    expect((await drive("GET", SESSION, ORIGIN)).status).toBe(502);
+    expect((await fetch(local, { headers: rig.bearer() })).status).toBe(200);
+  }, 30_000);
+
+  it("builds canonical headers and denies malformed requests before forwarding", async () => {
+    const seen: string[][] = [];
+    await listener((req, res) => {
+      seen.push(req.rawHeaders);
+      res.writeHead(401, { "content-type": "application/json; charset=utf-8" }).end("{}");
+    });
+    const stripped = ["Authorization", `Bearer ${fake}`, "Forwarded", "for=198.51.100.1", "X-Forwarded-For", "198.51.100.1",
+      "X-Forwarded-Proto", "http", "Tailscale-User-Login", fake, "X-Remote-User", fake, "Accept", "*/*"];
+    expect((await drive("GET", WORKSPACE, [...ORIGIN, ...stripped])).status).toBe(401);
+    expect(seen).toEqual([["host", HOST, "x-forwarded-host", HOST, "x-forwarded-proto", "https", "x-forwarded-for", IP, "connection", "close", "origin", WEB]]);
+
+    for (const [method, path, headers, status] of [
+      ["GET", WORKSPACE, ["Host", HOST], 400], ["GET", WORKSPACE, ["host", "evil.invalid"], 400],
+      ["GET", WORKSPACE, ["X-Acp-Ingress-Client-Ip", IP], 400],
+      ["GET", WORKSPACE, ["X-Forwarded-For", IP, "x-forwarded-for", IP], 400],
+      ["GET", WORKSPACE, [...ORIGIN, ...ORIGIN], 400],
+      ["GET", WORKSPACE, ["Cookie", `__Host-acp_remote_session=${fake}; __Host-acp_remote_session=${fake}`], 400],
+      ["GET", WORKSPACE, ["Cookie", `__Host-acp_session=${fake}`], 400],
+      ["GET", WORKSPACE, ["Connection", "close, X-CSRF-Token"], 400],
+      ["GET", WORKSPACE, ["Content-Length", "1"], 400], ["GET", WORKSPACE, ["Transfer-Encoding", "chunked"], 400],
+      ["POST", "/api/auth/activity", ["Content-Type", "application/json"], 400],
+      ["GET", WORKSPACE, ["X-CSRF-Token", fake], 400],
+      ["HEAD", WORKSPACE, [], 404], ["POST", WORKSPACE, [], 404],
+      ["GET", "/api/tasks", [], 404], ["POST", "/api/tasks/123/start", [], 404],
+      ["GET", "/api/tasks/123/events/stream", [], 404], ["POST", "/api/auth/public-remote/revoke-all", [], 404],
+      ["GET", "/api/auth/bootstrap", [], 404], ["GET", "/%61pi/workspace", [], 404], ["GET", "/api//workspace", [], 404],
+      ["GET", `${API}${WORKSPACE}`, [], 404], ["GET", `${WORKSPACE}?access_token=${fake}`, [], 400],
+      ["GET", CALLBACK, [], 400], ["GET", `${CALLBACK}?code=${fake}&state=a&state=b`, [], 400],
+      ["GET", `${CALLBACK}?code=${fake}&st%61te=a`, [], 400], ["GET", `${CALLBACK}?code=%FF&state=a`, [], 400],
+      ["GET", `${CALLBACK}?code=${fake}&state=a&return_to=elsewhere`, [], 400],
+      ["OPTIONS", "/api/tasks", [...ORIGIN, "Access-Control-Request-Method", "GET"], 404],
+      ["OPTIONS", WORKSPACE, [...ORIGIN, "Access-Control-Request-Method", "POST"], 404],
+      ["OPTIONS", WORKSPACE, [...ORIGIN, "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "authorization"], 403],
+    ] as const) {
+      expect((await drive(method, path, [...headers])).status, `${method} ${status}`).toBe(status);
+    }
+    expect((await viaGateway(opts.socketPath, "GET", LOGIN, [], ["Host", HOST, "X-Forwarded-For", IP])).status).toBe(403);
+    expect((await viaGateway(opts.socketPath, "GET", LOGIN, [], ["Host", HOST, "X-Acp-Ingress-Client-Ip", `${IP}, 198.51.100.2`])).status).toBe(403);
+    expect((await viaGateway(opts.socketPath, "GET", LOGIN, [], ["Host", "evil.invalid", "X-Acp-Ingress-Client-Ip", IP])).status).toBe(421);
+
+    const rawHeaders = `Host: ${HOST}\r\nX-Acp-Ingress-Client-Ip: ${IP}\r\n`;
+    const wire = `GET ${WORKSPACE} HTTP/1.1\r\n${rawHeaders}`;
+    expect(await rawRequest(opts.socketPath, `${wire}Content-Length: 0\r\nContent-Length: 0\r\n\r\n`)).toMatch(/^HTTP\/1.1 400/);
+    expect(await rawRequest(opts.socketPath, `${wire}Content-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`)).toMatch(/^HTTP\/1.1 400/);
+    expect(await rawRequest(opts.socketPath, `${wire}Expect: 100-continue\r\n\r\n`)).toMatch(/^HTTP\/1.1 400/);
+    expect(await rawRequest(opts.socketPath, `${wire}Upgrade: websocket\r\nConnection: upgrade\r\n\r\n`)).toMatch(/^HTTP\/1.1 400/);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("returns generic errors for invalid upstream headers, cookies, redirects and incomplete responses", async () => {
+    const callbackPath = `${CALLBACK}?code=${fake}&state=${fake}`;
+    const cookie = `__Host-acp_remote_session=${fake}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=60`;
+    const clear = "__Host-acp_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0";
+    let mode = 0;
+    await listener((_req, res) => {
+      switch (mode) {
+        case 0: res.writeHead(303, { location: `https://evil.invalid/?code=${fake}`, "set-cookie": [cookie, clear] }).end(); break;
+        case 1: res.writeHead(303, { location: `${WEB}/?code=${fake}`, "set-cookie": [cookie, clear] }).end(); break;
+        case 2: res.writeHead(303, { location: `${WEB}/`, "set-cookie": [`${cookie}; Domain=example.invalid`, clear] }).end(); break;
+        case 3: res.writeHead(303, { location: `${WEB}/`, "set-cookie": [cookie, cookie, clear] }).end(); break;
+        case 4: res.writeHead(303, { location: `${opts.oidcAuthorizationEndpoint}/other?state=${fake}` }).end(); break;
+        case 5: res.writeHead(200, { "content-type": "application/json; charset=utf-8", "x-unreviewed": fake }).end("{}"); break;
+        case 6: res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" }).end("{}"); break;
+        case 7: res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": "10" }).end("{}"); break;
+        case 8: res.writeHead(200, { "content-type": "text/event-stream" }).end("data: {}\n\n"); break;
+        default: res.writeHead(200, { "content-type": "application/json; charset=utf-8" }).end(" ".repeat(65537));
+      }
+    });
+    for (mode = 0; mode < 10; mode++) {
+      const answer = await drive("GET", mode < 4 ? callbackPath : mode === 4 ? LOGIN : WORKSPACE, ORIGIN);
+      expect(answer.status, `response case ${mode}`).toBe(502);
+      expect(answer.headers.location).toBeUndefined();
+      expect(answer.headers["set-cookie"]).toBeUndefined();
+      expect(answer.headers["access-control-allow-origin"]).toBeUndefined();
+      expect(answer.body).toBe('{"error":"Plane unavailable"}');
+    }
+  });
+
+  it("preserves occupied paths, rejects unsafe config and never dials a TCP endpoint", async () => {
+    await expect(startPublicGateway({ ...opts, planeSocketPath: "http://127.0.0.1:4444" })).rejects.toThrow("filesystem socket path");
+    await expect(startPublicGateway({ ...opts, planeSocketPath: opts.socketPath })).rejects.toThrow("separate directories");
+    await expect(startPublicGateway({ ...opts, oidcAuthorizationEndpoint: "https://issuer.example.invalid/authorize?" })).rejects.toThrow("OIDC redirect");
+    chmodSync(dirname(opts.socketPath), 0o770);
+    await expect(startPublicGateway(opts)).rejects.toThrow("Unsafe Gateway socket directory");
+    chmodSync(dirname(opts.socketPath), 0o750);
+    writeFileSync(opts.socketPath, "occupied");
+    await expect(startPublicGateway(opts)).rejects.toThrow("EADDRINUSE");
+    expect(lstatSync(opts.socketPath).isFile()).toBe(true);
+    rmSync(opts.socketPath);
+    const privileged = createServer((_req, res) => res.end("privileged"));
+    let connections = 0;
+    privileged.on("connection", () => { connections++; });
+    await new Promise<void>((resolve) => privileged.listen(0, "127.0.0.1", resolve));
+    try {
+      gateway = await startPublicGateway(opts);
+      expect((await drive("GET", LOGIN)).status).toBe(502);
+      writeFileSync(opts.planeSocketPath, "unavailable", { mode: 0o660 });
+      expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+      rmSync(opts.planeSocketPath);
+      const fixturePath = join(dirname(opts.planeSocketPath), "disposable.sock");
+      const fixture = createServer();
+      await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(fixturePath, resolve));
+      try {
+        chmodSync(fixturePath, 0o660);
+        linkSync(fixturePath, opts.planeSocketPath);
+      } finally { await new Promise<void>((resolve) => fixture.close(() => resolve())); }
+      expect(lstatSync(opts.planeSocketPath).isSocket()).toBe(true);
+      expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+      expect(connections).toBe(0);
+    } finally { await new Promise<void>((resolve) => privileged.close(() => resolve())); }
+  });
+
+  it("drains an active exchange on shutdown and aborts upstream on client disconnect", async () => {
+    const socketClosed: Promise<unknown>[] = [];
+    let release: (() => void) | undefined;
+    await listener((req, res) => {
+      socketClosed.push(once(req.socket, "close"));
+      release = () => res.writeHead(200, { "content-type": "application/json; charset=utf-8" }).end("{}");
+    });
+    const abandoned = createConnection(opts.socketPath);
+    abandoned.on("error", () => undefined);
+    abandoned.write(`GET ${WORKSPACE} HTTP/1.1\r\nHost: ${HOST}\r\nX-Acp-Ingress-Client-Ip: ${IP}\r\n\r\n`);
+    await expect.poll(() => socketClosed.length).toBe(1);
+    abandoned.destroy();
+    await socketClosed[0];
+
+    const active = drive("GET", WORKSPACE, ORIGIN);
+    await expect.poll(() => socketClosed.length).toBe(2);
+    const done = gateway!.close();
+    expect(gateway!.close()).toBe(done);
+    release!();
+    expect((await active).status).toBe(200);
+    await done;
+    await socketClosed[1];
+    expect(existsSync(opts.socketPath)).toBe(false);
+
+    gateway = await startPublicGateway(opts);
+    const stalled = drive("GET", WORKSPACE, ORIGIN).catch((error: NodeJS.ErrnoException) => error.code);
+    await expect.poll(() => socketClosed.length).toBe(3);
+    await gateway.close();
+    expect(await stalled).toBe("ECONNRESET");
+    await socketClosed[2];
+    expect(existsSync(opts.socketPath)).toBe(false);
+  }, 15_000);
+
+  it("starts the standalone process, emits no auth inputs and removes the socket on SIGTERM", async () => {
+    const requireApi = createRequire(new URL("../../api/package.json", import.meta.url));
+    const main = fileURLToPath(new URL("../src/public-main.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", requireApi.resolve("tsx"), main], {
+      env: {
+        ACP_PUBLIC_GATEWAY_SOCKET: opts.socketPath, ACP_PUBLIC_GATEWAY_INGRESS_GID: String(opts.ingressGroupId),
+        ACP_PUBLIC_PLANE_SOCKET: opts.planeSocketPath, ACP_PUBLIC_API_ORIGIN: API, ACP_PUBLIC_WEB_ORIGIN: WEB,
+        ACP_PUBLIC_OIDC_AUTHORIZE_URL: opts.oidcAuthorizationEndpoint, ACP_PUBLIC_OIDC_CLIENT_ID: opts.oidcClientId,
+      }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exited = once(child, "close");
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    try {
+      await expect.poll(() => output, { timeout: 10_000 }).toMatch(/Public Gateway listening/);
+      const answer = await drive("GET", `${CALLBACK}?code=${fake}&state=${fake}`, ["Authorization", fake, "Cookie", `__Host-acp_login=${fake}.${fake}`]);
+      expect(answer.status).toBe(502);
+      child.kill("SIGTERM");
+      expect(await exited).toEqual([0, null]);
+      expect(output).toBe("Public Gateway listening on its ingress socket\n");
+      expect(existsSync(opts.socketPath)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }, 20_000);
+});
