@@ -171,6 +171,8 @@
   right: 12px;
   top: 40px;
   max-width: min(440px, calc(100% - 24px));
+  max-height: min(70vh, 620px);
+  overflow: auto;
   padding: 8px 12px;
   background: var(--sv-panel);
   border: 1px solid var(--sv-line);
@@ -179,8 +181,30 @@
 }
 .sv-help p { margin: 0 0 6px; }
 .sv-help dl { margin: 0 0 6px; }
-.sv-help dl div { display: grid; grid-template-columns: 7ch 1fr; gap: 8px; }
+.sv-help dl div { display: grid; grid-template-columns: minmax(7ch, 15ch) 1fr; gap: 8px; }
 .sv-help dd { margin: 0; }
+
+.sv-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--sv-panel);
+}
+.sv-shortcuts button {
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid var(--sv-line);
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--sv-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.sv-shortcuts button:hover:not(:disabled), .sv-shortcuts button:focus-visible { border-color: var(--sv-accent); }
+.sv-shortcuts button:focus-visible { outline: 2px solid var(--sv-accent); outline-offset: 1px; }
+.sv-shortcuts button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .overview-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
 .overview-toggle button {
@@ -201,6 +225,10 @@
   .sv-procs td, .sv-procs th button { padding-inline: 6px; }
   .sv-procs .sv-wide { display: none; }
   .sv-detail .sv-meta { display: flex; flex-wrap: wrap; }
+  .sv-shortcuts { gap: 6px; }
+  .sv-shortcuts button { min-height: 44px; flex: 1 0 calc(25% - 6px); padding-inline: 8px; }
+  .sv-help { left: 8px; right: 8px; top: 8px; max-width: none; max-height: 75vh; }
+  .sv-help dl div { grid-template-columns: minmax(8ch, 13ch) 1fr; }
 }
 
 .sv-repository { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
