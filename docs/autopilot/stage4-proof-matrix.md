@@ -62,7 +62,17 @@ The date is when the evidence was produced.
 - **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. A second G15 item whose acceptance runs the repo gates would close the first.
 - **The live plane is 196 commits behind main** (see `g15-first-loop.md`, deployed revisions). Rows driven against the old build should be re-confirmed after the next redeploy if the change touches `autopilot.ts`.
 
-Exclusions are not decided here. The handoff reconcile suggests naming G16, G19 and G26 with reasons, as Phase 7b did; that is the owner's call.
+## Proposed V1 exclusions
+
+**Proposed by Claude, pending itay's sign-off. Not accepted.** Nothing below changes a row's status, and Stage 4 and G15 are not complete. If itay accepts, record the decision with a date in the Status column of each row and in `p0-7-replacement-drill`.
+
+| # | Proposal | Reason |
+|---|---|---|
+| G16 | Exclude from V1 | No recorded evidence, and a real three-item night is not needed for daily use: the backlog has no queue of night-eligible `oci-loop` items to run it on. Revisit when the queue is routinely more than one item deep. |
+| G19 | Exclude from V1 | No recorded evidence beyond unit tests, and not needed for daily use. Revisit before any run that depends on a provisioning wait. |
+| G26 | Named exclusion **until re-run** | The host FAIL of 2026-11-13 was fixed in `36d952d` (#169) but not re-driven with a skill and a profile MCP server together. Re-run it after the plane is redeployed to current main, then replace the exclusion with the result. |
+
+**Not proposed for exclusion:** G1 (three-item window) and G3 (`kill -9` in each attempt state) stay OPEN as real gaps. A second G15 run with full-gate acceptance is queued as backlog item `g15-second-run-full-gates`; it is not started and needs an approval-free window and a redeployed plane first.
 
 ## Maintenance
 
