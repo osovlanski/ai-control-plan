@@ -210,7 +210,10 @@ export function createGateway(opts: GatewayOptions): { app: FastifyInstance; oid
     }
     if (rule.stream && upstream.body) {
       audit({ at: new Date().toISOString(), actor: hash(found.key).slice(0, 16), operation: rule.name, outcome: `http_${upstream.status}` });
-      reply.hijack(); reply.raw.writeHead(upstream.status, { "content-type": "text/event-stream", "cache-control": "no-store", "connection": "keep-alive", "x-accel-buffering": "no", ...(upstream.headers.get("x-control-plane-api-version") ? { "x-control-plane-api-version": upstream.headers.get("x-control-plane-api-version")! } : {}) });
+      // `hijack()` bypasses Fastify's normal header serializer, so repeat the exact CORS
+      // headers here. Without this, credentialed browser EventSource fails even though JSON
+      // requests pass the same-origin/CORS hook.
+      reply.hijack(); reply.raw.writeHead(upstream.status, { "content-type": "text/event-stream", "cache-control": "no-store", "connection": "keep-alive", "x-accel-buffering": "no", "access-control-allow-origin": appUrl.origin, "access-control-allow-credentials": "true", "vary": "Origin", ...(upstream.headers.get("x-control-plane-api-version") ? { "x-control-plane-api-version": upstream.headers.get("x-control-plane-api-version")! } : {}) });
       const reader = upstream.body.getReader();
       try { while (true) { const { done, value } = await reader.read(); if (done) break; if (!reply.raw.write(value)) await new Promise<void>((resolve) => reply.raw.once("drain", resolve)); } }
       finally { lease.streams = Math.max(0, lease.streams - 1); reply.raw.end(); }

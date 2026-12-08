@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "pnpm exec tsx src/main.ts",
     "typecheck": "pnpm exec tsc --noEmit",
-    "test": "pnpm exec vitest run"
+    "test": "pnpm exec vitest run",
+    "test:browser": "pnpm --filter @agent-plane/web build:public-gateway && pnpm exec playwright test --config playwright.config.ts"
   },
   "dependencies": {
     "@agent-plane/core": "workspace:*",
@@ -15,6 +16,7 @@
   "devDependencies": {
     "@agent-plane/api": "workspace:*",
     "@agent-plane/cli": "workspace:*",
+    "@playwright/test": "^1.55.0",
     "@types/node": "22.20.1",
     "vitest": "3.2.7"
   }

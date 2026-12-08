@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { startFakeIssuer } from "@agent-plane/oidc/testing";
-import { createGateway } from "../src/gateway.js";
+import { createGateway, type GatewayOptions } from "../src/gateway.js";
 import { loadConfig } from "../../api/src/config.js";
 import { credentialPath, readCredential, rotateNamedCredential } from "../../api/src/auth/credential-file.js";
 import { openDb } from "../../api/src/db/index.js";
@@ -56,12 +56,13 @@ describe("local public-web gateway proof", () => {
     const gatewayPort = (reserve.address() as AddressInfo).port; await new Promise<void>((resolve, reject) => reserve.close((err) => err ? reject(err) : resolve()));
     const gatewayOrigin = `http://127.0.0.1:${gatewayPort}`;
     const appOrigin = APP;
-    const { app } = createGateway({
+    const gatewayOptions: GatewayOptions = {
       appOrigin, apiOrigin: gatewayOrigin, upstreamOrigin: planeOrigin, upstreamToken: credential.secret, upstreamCapabilities: credential.capabilities,
       repositories: { personal: repo }, owner: { issuer: issuer.issuer, subject: "FAKE-owner-sub-not-real" },
       oidc: { issuer: issuer.issuer, clientId: issuer.clientId, clientSecret: issuer.clientSecret }, allowLocalPrototype: true,
       audit: (event) => auditEntries.push(event),
-    });
+    };
+    const { app } = createGateway(gatewayOptions);
     gatewayApp = app;
     await app.listen({ host: "127.0.0.1", port: gatewayPort });
 
@@ -136,6 +137,8 @@ describe("local public-web gateway proof", () => {
 
     const csrfRefused = await app.inject({ method: "POST", url: `/api/tasks/${taskId}/cancel`, headers: browserHeaders, payload: {} });
     expect(csrfRefused.statusCode).toBe(403);
+    const operatorRoute = await app.inject({ method: "POST", url: "/api/autopilot/start", headers: { ...browserHeaders, "x-csrf-token": csrf }, payload: {} });
+    expect(operatorRoute.statusCode).toBe(404);
 
     issuer.loginAs = { sub: "FAKE-unpinned-user-not-real" };
     const otherLogin = await app.inject({ method: "GET", url: "/api/auth/login", headers: { host: `127.0.0.1:${gatewayPort}` } });
@@ -148,5 +151,24 @@ describe("local public-web gateway proof", () => {
     expect(credential.capabilities).not.toContain("commands.write");
     expect(JSON.stringify(auditEntries)).not.toContain("complete a fake action");
     expect(auditEntries.some((event) => event.operation === "approval.respond")).toBe(true);
+
+    // Disposable rollback rehearsal: stop the gateway while the fake Plane remains available,
+    // then restore the same gateway config. A process restart must invalidate the old browser
+    // cookie, and the existing task/run remains readable without creating a second run.
+    await gatewayApp.close(); gatewayApp = undefined;
+    let gatewayUnreachable = false;
+    try { await fetch(`${gatewayOrigin}/api/auth/session`, { headers: browserHeaders }); } catch { gatewayUnreachable = true; }
+    expect(gatewayUnreachable).toBe(true);
+    const planeReadWhileGatewayStopped = await fetch(`${planeOrigin}/api/tasks/${taskId}`, { headers: { authorization: `Bearer ${credential.secret}` } });
+    expect(planeReadWhileGatewayStopped.status).toBe(200);
+    expect((await planeReadWhileGatewayStopped.json() as { runs: unknown[] }).runs).toHaveLength(1);
+
+    const restored = createGateway(gatewayOptions); await restored.oidc.ready(); gatewayApp = restored.app;
+    await gatewayApp.listen({ host: "127.0.0.1", port: gatewayPort });
+    const oldBrowserSession = await fetch(`${gatewayOrigin}/api/auth/session`, { headers: { origin: appOrigin, cookie } });
+    expect(oldBrowserSession.status).toBe(401);
+    const taskAfterRollback = await fetch(`${planeOrigin}/api/tasks/${taskId}`, { headers: { authorization: `Bearer ${credential.secret}` } });
+    expect(taskAfterRollback.status).toBe(200);
+    expect((await taskAfterRollback.json() as { runs: unknown[] }).runs).toHaveLength(1);
   });
 });
