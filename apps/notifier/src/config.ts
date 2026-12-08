@@ -35,7 +35,7 @@ export interface NotifierConfig {
   plane: { url: string; credentialFile: string };
   pollSeconds: number;
   stateFile: string;
-  /** Optional origin of the operator's Web UI; a message then carries `<webBaseUrl>/tasks/<id>`. */
+  /** Optional origin of the operator's Web UI; a message then carries `<webBaseUrl>/#/missions/<id>`. */
   webBaseUrl?: string;
   notify: { needsYou: boolean; morningReport: boolean };
   sinks: SinkConfig[];
@@ -48,14 +48,27 @@ export class ConfigError extends Error {
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 export const isLoopbackHost = (host: string): boolean => LOOPBACK.has(host.replace(/^\[|\]$/g, ""));
 
-export function expandHome(path: string, home = homedir()): string {
+/**
+ * `~/x` is the home directory; `$CREDENTIALS_DIRECTORY/x` is the directory systemd fills from the
+ * unit's `LoadCredential=` lines (setup/systemd/aos-notifier.service).
+ */
+export function expandHome(path: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+  if (path.startsWith("$CREDENTIALS_DIRECTORY/")) {
+    const dir = env.CREDENTIALS_DIRECTORY;
+    if (!dir) throw new ConfigError("a path uses $CREDENTIALS_DIRECTORY, but it is not set (run under systemd with LoadCredential=)");
+    return resolve(dir, path.slice("$CREDENTIALS_DIRECTORY/".length));
+  }
   return path === "~" ? home : path.startsWith("~/") ? resolve(home, path.slice(2)) : path;
 }
 
-/** Throws unless `path` is a regular file (not a symlink) owned by this user with mode 0600 or tighter. */
+/**
+ * Throws unless `path` is a regular file (not a symlink) with no group or other bits, owned by this
+ * user or by root (systemd's `LoadCredential=` copies are root's on some versions).
+ */
 export function assertPrivateFile(path: string, what: string): void {
   const s = lstatSync(path);
-  if (!s.isFile() || s.isSymbolicLink() || (process.getuid && s.uid !== process.getuid()) || (s.mode & 0o077) !== 0) {
+  const uid = process.getuid?.();
+  if (!s.isFile() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid && s.uid !== 0) || (s.mode & 0o077) !== 0) {
     throw new ConfigError(`Unsafe ${what} ${path}: it must be a regular file you own; run: chmod 600 ${path}`);
   }
 }
@@ -112,7 +125,7 @@ function parseSink(raw: unknown, index: number): SinkConfig {
   throw new ConfigError(`${where}.kind must be ntfy or smtp`);
 }
 
-export function parseConfig(raw: unknown, home = homedir()): NotifierConfig {
+export function parseConfig(raw: unknown, home = homedir(), env: NodeJS.ProcessEnv = process.env): NotifierConfig {
   if (!isObject(raw)) throw new ConfigError("config must be a JSON object");
   const plane = raw.plane;
   if (!isObject(plane)) throw new ConfigError("plane must be an object");
@@ -120,11 +133,11 @@ export function parseConfig(raw: unknown, home = homedir()): NotifierConfig {
   if (planeUrl.protocol !== "http:" || !isLoopbackHost(planeUrl.hostname) || planeUrl.pathname !== "/" || planeUrl.search || planeUrl.username) {
     throw new ConfigError("plane.url must be the plane's loopback origin, e.g. http://127.0.0.1:4176");
   }
-  const credentialFile = expandHome(str(plane, "credentialFile", "plane"), home);
+  const credentialFile = expandHome(str(plane, "credentialFile", "plane"), home, env);
   if (!isAbsolute(credentialFile)) throw new ConfigError("plane.credentialFile must be an absolute path");
   const pollSeconds = raw.pollSeconds ?? 30;
   if (typeof pollSeconds !== "number" || !Number.isFinite(pollSeconds) || pollSeconds < 5 || pollSeconds > 3600) throw new ConfigError("pollSeconds must be between 5 and 3600");
-  const stateFile = expandHome(str(raw, "stateFile", "config"), home);
+  const stateFile = expandHome(str(raw, "stateFile", "config"), home, env);
   if (!isAbsolute(stateFile)) throw new ConfigError("stateFile must be an absolute path");
   const webBaseUrl = optStr(raw, "webBaseUrl", "config");
   if (webBaseUrl !== undefined) {
@@ -148,11 +161,13 @@ export function parseConfig(raw: unknown, home = homedir()): NotifierConfig {
   };
 }
 
-export function loadConfig(path: string, home = homedir()): NotifierConfig {
+export function loadConfig(path: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): NotifierConfig {
   assertPrivateFile(path, "notifier config");
   let raw: unknown;
-  try { raw = JSON.parse(readFileSync(path, "utf8")); } catch (e) {
-    throw new ConfigError(`notifier config ${path} is not JSON: ${e instanceof Error ? e.message : String(e)}`);
+  try { raw = JSON.parse(readFileSync(path, "utf8")); } catch {
+    // Never append the parser's message: on Node 22 it quotes the text around the error, which in
+    // this file is a password or a topic URL, and the journal would keep it.
+    throw new ConfigError(`notifier config ${path} is not valid JSON (the parser's detail is withheld because it quotes file content)`);
   }
-  return parseConfig(raw, home);
+  return parseConfig(raw, home, env);
 }

@@ -21,6 +21,11 @@ export interface PollDeps {
   webBaseUrl?: string;
   now: () => Date;
   log: (line: string) => void;
+  /**
+   * Called after every change to `state`, before the next plane read or send, so a record never
+   * waits on a later step that can fail. main.ts writes the state file here.
+   */
+  persist?: () => void;
 }
 
 export interface PollResult {
@@ -93,6 +98,7 @@ async function deliver(key: string, rule: string, message: Message, d: PollDeps,
   if (done.size > 0) {
     d.state.sent[key] = { rule, sinks: [...done].sort(), at: d.now().toISOString() };
     result.changed = true;
+    d.persist?.();
   }
 }
 
@@ -106,6 +112,7 @@ export async function pollOnce(d: PollDeps): Promise<PollResult> {
     for (const key of Object.keys(d.state.sent)) {
       if (key.startsWith("task:") && !needing.has(key.slice(5))) { delete d.state.sent[key]; result.changed = true; }
     }
+    if (result.changed) d.persist?.();
     for (const [id, rule] of needing) await deliver(`task:${id}`, rule, needsYouMessage(id, rule, d.webBaseUrl), d, result);
   }
 
@@ -114,7 +121,7 @@ export async function pollOnce(d: PollDeps): Promise<PollResult> {
     if (report.window?.closed) await deliver(`report:${report.window.id}`, "closed", reportMessage(report, d.webBaseUrl), d, result);
     const before = Object.keys(d.state.sent).length;
     pruneReports(d.state);
-    if (Object.keys(d.state.sent).length !== before) result.changed = true;
+    if (Object.keys(d.state.sent).length !== before) { result.changed = true; d.persist?.(); }
   }
 
   return result;

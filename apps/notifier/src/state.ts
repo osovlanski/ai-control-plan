@@ -15,11 +15,20 @@ export const REPORT_KEYS_KEPT = 30;
 
 export const emptyState = (): NotifierState => ({ version: 1, sent: {} });
 
-export function readState(path: string): NotifierState {
+/**
+ * Reads the state file. A file that does not parse (a torn write on a full disk, a hand edit) is
+ * moved aside to `<path>.corrupt-<time>` and the notifier starts empty, rather than exiting into a
+ * restart loop. Starting empty can repeat a message for a task that still needs you: at-least-once.
+ */
+export function readState(path: string, now = new Date(), log: (line: string) => void = () => undefined): NotifierState {
   if (!existsSync(path)) return emptyState();
-  const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<NotifierState>;
-  if (raw.version !== 1 || !raw.sent || typeof raw.sent !== "object") throw new Error(`notifier state file ${path} is not a version 1 state file`);
-  return { version: 1, sent: raw.sent };
+  let raw: Partial<NotifierState> | undefined;
+  try { raw = JSON.parse(readFileSync(path, "utf8")) as Partial<NotifierState>; } catch { raw = undefined; }
+  if (raw && raw.version === 1 && raw.sent && typeof raw.sent === "object" && !Array.isArray(raw.sent)) return { version: 1, sent: raw.sent };
+  const aside = `${path}.corrupt-${now.toISOString().replace(/[:.]/g, "-")}`;
+  renameSync(path, aside);
+  log(`state file ${path} was not a version 1 state file; moved it to ${aside} and started empty`);
+  return emptyState();
 }
 
 export function writeState(path: string, state: NotifierState): void {

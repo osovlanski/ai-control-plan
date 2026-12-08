@@ -68,7 +68,7 @@ class SmtpConversation {
 
   constructor(private socket: Socket) { this.attach(socket); }
 
-  attach(socket: Socket): void {
+  private attach(socket: Socket): void {
     this.socket = socket;
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => this.onData(chunk));
@@ -76,7 +76,17 @@ class SmtpConversation {
     socket.on("close", () => this.push(new Error("connection closed")));
   }
 
-  detach(): void { this.socket.removeAllListeners("data"); this.socket.removeAllListeners("error"); this.socket.removeAllListeners("close"); }
+  /**
+   * Stops reading the plaintext socket before a STARTTLS upgrade. Anything the peer sent after its
+   * 220 (a buffered partial line, a queued reply) arrived unprotected and could be injected by
+   * anyone on the path, so it is never carried into the TLS conversation: the upgrade fails instead.
+   */
+  detachForUpgrade(): void {
+    this.socket.removeAllListeners("data"); this.socket.removeAllListeners("error"); this.socket.removeAllListeners("close");
+    const leftover = this.buffer.length > 0 || this.pending.length > 0 || this.replies.length > 0;
+    this.buffer = ""; this.pending = []; this.replies = []; this.waiters = [];
+    if (leftover) throw new Error("STARTTLS: the server sent data after its 220 in plaintext; refusing to upgrade");
+  }
 
   private push(r: Reply | Error): void {
     const w = this.waiters.shift();
@@ -143,28 +153,30 @@ export function formatMail(c: SmtpSinkConfig, m: Message, now = new Date(), id =
   return lines.map((l) => (l.startsWith(".") ? `.${l}` : l)).join("\r\n");
 }
 
-export function smtpSink(c: SmtpSinkConfig, timeoutMs = 30_000): Sink {
+/** `tls` is for tests only (a private CA); the config cannot set it, so production uses the system CAs. */
+export function smtpSink(c: SmtpSinkConfig, timeoutMs = 30_000, tls: { ca?: string | Buffer } = {}): Sink {
   return {
     name: c.name,
     async send(m) {
       let socket: Socket | undefined;
       try {
-        socket = c.security === "tls" ? tlsConnect({ host: c.host, port: c.port, servername: c.host }) : netConnect({ host: c.host, port: c.port });
+        socket = c.security === "tls" ? tlsConnect({ host: c.host, port: c.port, servername: c.host, ...tls }) : netConnect({ host: c.host, port: c.port });
         socket.setTimeout(timeoutMs, () => socket?.destroy(new Error("timed out")));
         await waitConnect(socket, c.security === "tls" ? "secureConnect" : "connect");
-        const conv = new SmtpConversation(socket);
+        let conv = new SmtpConversation(socket);
         await conv.expect([220], "greeting");
         const helo = "aos-notifier.localhost";
         let ehlo = await conv.command(`EHLO ${helo}`, [250], "EHLO");
         if (c.security === "starttls") {
           if (!ehlo.lines.some((l) => /^STARTTLS\b/i.test(l))) throw new Error("server does not offer STARTTLS");
           await conv.command("STARTTLS", [220], "STARTTLS");
-          conv.detach();
-          const secure = tlsConnect({ socket, servername: c.host });
+          conv.detachForUpgrade();
+          const secure = tlsConnect({ socket, servername: c.host, ...tls });
           await waitConnect(secure, "secureConnect");
           socket = secure;
           socket.setTimeout(timeoutMs, () => socket?.destroy(new Error("timed out")));
-          conv.attach(secure);
+          // A fresh conversation: every reply from here on was read over the verified TLS session.
+          conv = new SmtpConversation(secure);
           ehlo = await conv.command(`EHLO ${helo}`, [250], "EHLO after STARTTLS");
         }
         if (c.username !== undefined && c.password !== undefined) {

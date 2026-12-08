@@ -43,7 +43,7 @@ async function main(): Promise<number> {
   // The secret is re-read every poll, so a rotation needs no restart.
   const plane = planeReader(config.plane.url, () => readNotifierSecret(config.plane.credentialFile).secret);
   readNotifierSecret(config.plane.credentialFile); // fail fast on a missing or over-privileged credential
-  const state = readState(config.stateFile);
+  const state = readState(config.stateFile, new Date(), log);
   log(`aos-notifier started: ${sinks.length} sink(s) [${sinks.map((s) => s.name).join(", ")}], poll every ${config.pollSeconds}s`);
 
   let stopping = false;
@@ -52,12 +52,21 @@ async function main(): Promise<number> {
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
 
+  // `dirty` survives a failed write: the next poll writes again before it reads the plane, so a
+  // recorded send reaches disk even when nothing new happens after it.
+  let dirty = false;
+  const persist = () => {
+    dirty = true;
+    try { writeState(config.stateFile, state); dirty = false; }
+    catch (e) { log(`state write failed (will retry): ${e instanceof Error ? e.message : String(e)}`); }
+  };
+
   for (;;) {
     let ok = true;
     try {
-      const r = await pollOnce({ plane, sinks, state, notify: config.notify, ...(config.webBaseUrl ? { webBaseUrl: config.webBaseUrl } : {}), now: () => new Date(), log });
-      if (r.changed) writeState(config.stateFile, state);
-      ok = r.failed.length === 0;
+      if (dirty) persist();
+      const r = await pollOnce({ plane, sinks, state, notify: config.notify, ...(config.webBaseUrl ? { webBaseUrl: config.webBaseUrl } : {}), now: () => new Date(), log, persist });
+      ok = r.failed.length === 0 && !dirty;
     } catch (e) {
       ok = false;
       log(`poll failed: ${e instanceof Error ? e.message : String(e)}`);

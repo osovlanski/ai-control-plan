@@ -54,9 +54,11 @@ export interface PlaneReader {
 
 export function planeReader(origin: string, secret: () => string, fetchImpl: typeof fetch = fetch): PlaneReader {
   async function get(path: string, signal?: AbortSignal): Promise<unknown> {
+    // Outside the try: a credential problem (rotated to write grants, removed) must keep its own reason.
+    const bearer = secret();
     let res: Response;
     try {
-      res = await fetchImpl(`${origin}${path}`, { method: "GET", signal, redirect: "error", headers: { authorization: `Bearer ${secret()}`, accept: "application/json" } });
+      res = await fetchImpl(`${origin}${path}`, { method: "GET", signal, redirect: "error", headers: { authorization: `Bearer ${bearer}`, accept: "application/json" } });
     } catch (e) {
       throw new PlaneReadError(`GET ${path}: no answer from the plane (${e instanceof Error ? e.name : "error"})`);
     }

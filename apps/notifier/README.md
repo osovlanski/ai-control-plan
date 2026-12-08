@@ -5,7 +5,7 @@ loopback with a read-only (`tasks.read`) credential and sends one message per ta
 `needs-you` and one per closed Autopilot window, to ntfy and/or SMTP.
 
 Operator guide, config and boundaries: [docs/autopilot/notifier.md](../../docs/autopilot/notifier.md).
-Unit: [setup/systemd/aos-notifier.service](../../setup/systemd/aos-notifier.service).
+Unit: [setup/systemd/aos-notifier.service](../../setup/systemd/aos-notifier.service) (system unit, own user, runs `dist/` from `pnpm build`).
 
 ```
 node --import tsx src/main.ts [--config <path>] [--once] [--test]
