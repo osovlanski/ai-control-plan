@@ -68,7 +68,7 @@ export async function startPublicGateway(opts: PublicGatewayOptions, signal?: Ab
     if (!Number.isInteger(id) || id < 0 || id >= 2 ** 32 - 1) throw new Error("Invalid Gateway socket owner or group ID");
   }
   const gatewayUserId = process.getuid!();
-  protectedDirectory(opts.socketPath, gatewayUserId, opts.ingressGroupId, signal);
+  protectedDirectory(opts.socketPath, gatewayUserId, opts.ingressGroupId);
   const api = httpsOrigin(opts.apiOrigin);
   const web = httpsOrigin(opts.webOrigin);
   const authorize = new URL(opts.oidcAuthorizationEndpoint);
