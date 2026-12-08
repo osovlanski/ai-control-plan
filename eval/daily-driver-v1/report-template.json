@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-08T00:00:00.000Z",
+  "releaseSha": null,
+  "evidenceClasses": {
+    "synthetic": {
+      "status": "NOT RUN",
+      "suites": [],
+      "note": "Local fake-only tests. A PASS is not real-browser, deployed-ingress, provider, OCI or seven-day operational evidence."
+    },
+    "operational": {
+      "status": "BLOCKED",
+      "g15": "BLOCKED",
+      "g17": "PASS",
+      "g18": "PASS",
+      "sevenDayTrial": "NOT RUN",
+      "note": "G17/G18 are recorded as passed in the current backlog. G15 final uninterrupted operational evidence is pending. The seven-day public trial has not started."
+    }
+  },
+  "journeys": [
+    {
+      "id": "create-mission",
+      "title": "Create a mission",
+      "measurable": "One authenticated owner request creates exactly one task; the returned ID is readable from the CLI.",
+      "suite": "gateway-workflow",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "preview-route",
+      "title": "Preview and select routing",
+      "measurable": "Route preview succeeds with the dedicated route grant; the recorded route is visible before start.",
+      "suite": "gateway-workflow",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "execute-reconnect",
+      "title": "Execute and reconnect",
+      "measurable": "A dropped event stream reconnects to the same task and run; no second start is issued.",
+      "suite": "gateway-workflow",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "respond-approval",
+      "title": "Respond to an approval",
+      "measurable": "Approval is explicit and reflected once in task state; the task does not cross the boundary before approval.",
+      "suite": "gateway-workflow",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "inspect-result-verification",
+      "title": "Inspect result and verification",
+      "measurable": "Result readback includes the stored verdict and reports current, stale, superseded, or unrecorded verification accurately.",
+      "suite": "result-verification",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "recover-interrupted-execution",
+      "title": "Recover interrupted execution",
+      "measurable": "Only a crash-recovery-offered session can be restarted, once, on the same assistant and profile digest.",
+      "suite": "interrupted-recovery",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "receive-needs-you-notification",
+      "title": "Receive a needs-you notification",
+      "measurable": "A fake sink receives one approval notification; repeated polls/restart do not duplicate it, and task text is omitted.",
+      "suite": "needs-you-notification",
+      "status": "NOT RUN",
+      "evidence": []
+    },
+    {
+      "id": "inspect-provider-cost-failures",
+      "title": "Inspect provider cost and failures",
+      "measurable": "Provider status/failure summaries remain bounded and usage is attributed and reconciled to the correct run.",
+      "suite": "provider-cost-failures",
+      "status": "NOT RUN",
+      "evidence": []
+    }
+  ],
+  "suites": [],
+  "trial": {
+    "status": "NOT RUN",
+    "startDate": null,
+    "endDate": null,
+    "ownerGoNoGo": "NOT RUN",
+    "days": [
+      {
+        "day": 1,
+        "date": null,
+        "exercise": "Access and read-only",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "reads": 10,
+          "unauthorizedAccepted": 0,
+          "http5xx": 0,
+          "publicPlaneReachable": false,
+          "phoneHorizontalOverflow": false
+        }
+      },
+      {
+        "day": 2,
+        "date": null,
+        "exercise": "Real task intake",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "tasksCreated": 2,
+          "runsStarted": 2,
+          "duplicateRuns": 0,
+          "cliReadbacksMatched": 2,
+          "hiddenRetries": 0,
+          "unapprovedWrites": 0
+        }
+      },
+      {
+        "day": 3,
+        "date": null,
+        "exercise": "Approval",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "approvalTasks": 2,
+          "approved": 1,
+          "denied": 1,
+          "duplicateDecisions": 0,
+          "deniedRunsPastBoundary": 0,
+          "secretLeaks": 0
+        }
+      },
+      {
+        "day": 4,
+        "date": null,
+        "exercise": "Mobile and reconnect",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "sameTaskRunAfterReconnect": true,
+          "duplicateRuns": 0,
+          "stateReconciledSeconds": 30,
+          "explicitApproval": true
+        }
+      },
+      {
+        "day": 5,
+        "date": null,
+        "exercise": "Recovery and limits",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "revokedSessionRequestsAccepted": 0,
+          "streamCloseSeconds": 2,
+          "rateLimitStatus": [
+            429,
+            503
+          ],
+          "ingressDisableSeconds": 120
+        }
+      },
+      {
+        "day": 6,
+        "date": null,
+        "exercise": "Reliability and budget",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "ordinaryTasks": 5,
+          "observedAvailabilityPercent": 99,
+          "lostTasks": 0,
+          "lostApprovals": 0,
+          "unboundedGrowth": false,
+          "withinApprovedMonthlyCap": true
+        }
+      },
+      {
+        "day": 7,
+        "date": null,
+        "exercise": "Review and continue decision",
+        "status": "NOT RUN",
+        "observed": {},
+        "evidence": [],
+        "notes": "",
+        "thresholds": {
+          "realTasksTotal": 10,
+          "cliParityPercent": 100,
+          "approvalAccountingPercent": 100,
+          "duplicateRuns": 0,
+          "unauthorizedSuccesses": 0,
+          "secretLeaks": 0,
+          "ownerGoNoGo": "NOT RUN"
+        }
+      }
+    ]
+  },
+  "releaseBlockers": [
+    {
+      "id": "g15",
+      "status": "BLOCKED",
+      "detail": "Capture a fresh unattended OCI run from approved window opening through draft PR publication; current final operational evidence remains pending."
+    },
+    {
+      "id": "deployment-security",
+      "status": "NOT RUN",
+      "detail": "Public ingress/security review, real-browser auth/CORS/SSE and mobile checks, owner-domain/plan eligibility, capacity budgets, credential rotation and rollback rehearsal remain release gates."
+    },
+    {
+      "id": "trial-authorization",
+      "status": "NOT RUN",
+      "detail": "Start the seven-day trial only after preflight gates pass and the owner explicitly approves the limited canary."
+    }
+  ]
+}
