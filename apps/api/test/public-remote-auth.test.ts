@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import type * as NodeFs from "node:fs";
 import { chmodSync, chownSync, existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createRequire } from "node:module";
@@ -13,7 +14,7 @@ import {
 } from "./helpers/remote-rig.js";
 
 vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
+  const fs = await importOriginal<typeof NodeFs>();
   return { ...fs, chownSync: vi.fn(fs.chownSync) };
 });
 
