@@ -12,10 +12,28 @@ import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 
 let rig: Rig | undefined;
+const pendingCandidateLaunches = new Set<Promise<void>>();
+const pendingSessionSettlements = new Set<Promise<void>>();
 afterEach(async () => {
-  if (rig) stopExitWatches(rig.db);
-  await rig?.close();
+  const running = rig;
   rig = undefined;
+  if (running) {
+    try {
+      running.built.scheduler.stop();
+      const bridge = (running.built.orchestrator as unknown as { harnessBridge: { markPlaneOwnsTerminal(sessionId: string): void } }).harnessBridge;
+      const liveSessions = running.db.prepare("SELECT id FROM runs WHERE execution_request_id IS NOT NULL AND ended_at IS NULL").all() as { id: string }[];
+      for (const { id } of liveSessions) bridge.markPlaneOwnsTerminal(id);
+      const openTasks = running.db.prepare("SELECT id FROM tasks WHERE state IN ('RUNNING', 'WAITING_INPUT')").all() as { id: string }[];
+      for (const task of openTasks) await running.built.orchestrator.cancelTask(task.id);
+      await running.built.orchestrator.shutdown();
+      while (pendingCandidateLaunches.size > 0 || pendingSessionSettlements.size > 0) {
+        await Promise.all([...pendingCandidateLaunches, ...pendingSessionSettlements]);
+      }
+    } finally {
+      stopExitWatches(running.db);
+      await running.close();
+    }
+  }
   vi.restoreAllMocks();
 });
 
@@ -34,6 +52,34 @@ async function boot(opts: { enforce?: boolean; limit?: number; harnessCandidates
   for (const id of ["fake-a", "fake-c", "fake-d"]) Object.defineProperty(rig.built.registry.adapter(id as never), "scopedSpawn", { value: true });
   setExitEvidence(rig.db, new FakeExitEvidence());
   configureExitProofs(rig.db, { watchMs: 5 });
+  const lifecycle = rig.built.orchestrator as unknown as {
+    harnessBridge: { start: (input: unknown, onSettled: (result: unknown, sessionId: string) => void | Promise<void>) => unknown };
+    launchGrantedCandidate: (attemptId: string) => Promise<void>;
+  };
+  const bridge = lifecycle.harnessBridge;
+  const start = bridge.start.bind(bridge);
+  vi.spyOn(bridge, "start").mockImplementation((input, onSettled) => {
+    let finish!: () => void;
+    const settled = new Promise<void>((resolve) => { finish = resolve; });
+    pendingSessionSettlements.add(settled);
+    try {
+      return start(input, async (result, sessionId) => {
+        try { await onSettled(result, sessionId); }
+        finally { finish(); pendingSessionSettlements.delete(settled); }
+      });
+    } catch (error) {
+      finish();
+      pendingSessionSettlements.delete(settled);
+      throw error;
+    }
+  });
+  const launchCandidate = lifecycle.launchGrantedCandidate.bind(lifecycle);
+  vi.spyOn(lifecycle, "launchGrantedCandidate").mockImplementation((attemptId) => {
+    const launch = launchCandidate(attemptId);
+    pendingCandidateLaunches.add(launch);
+    void launch.then(() => pendingCandidateLaunches.delete(launch), () => pendingCandidateLaunches.delete(launch));
+    return launch;
+  });
   return rig;
 }
 
