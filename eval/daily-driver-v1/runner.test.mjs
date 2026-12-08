@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { JOURNEYS, makeReport, STATUSES, validateReport } from "./runner.mjs";
+import { JOURNEYS, makeReport, STATUSES, SUITES, validateReport } from "./runner.mjs";
 
 test("initial report carries eight journeys and seven NOT RUN days without converting operational evidence", () => {
   const report = makeReport({ generatedAt: "2026-12-08T10:00:00.000Z", releaseSha: "abcdef1" });
@@ -22,8 +22,9 @@ test("report validation rejects invalid states and missing journeys", () => {
   assert.ok(errors.some((error) => error.includes("trial.days[2].status")));
 });
 
-test("all eight measurable journeys map to the existing deterministic suite inventory", () => {
+test("all eight measurable journeys map to the existing deterministic suite inventory and browser proof is included", () => {
   assert.equal(JOURNEYS.length, 8);
   assert.ok(JOURNEYS.every((journey) => journey.suite));
+  assert.ok(SUITES.some((suite) => suite.id === "gateway-browser" && suite.kind === "browser" && suite.files.includes("test/browser.e2e.ts")));
   assert.deepEqual(STATUSES, ["PASS", "FAIL", "BLOCKED", "SKIPPED", "NOT RUN"]);
 });

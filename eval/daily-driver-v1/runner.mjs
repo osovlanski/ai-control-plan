@@ -9,6 +9,14 @@ export const STATUSES = ["PASS", "FAIL", "BLOCKED", "SKIPPED", "NOT RUN"];
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const SUITES = [
   {
+    id: "gateway-browser",
+    kind: "browser",
+    package: "@agent-plane/gateway-poc",
+    files: ["test/browser.e2e.ts"],
+    journeys: [],
+    tests: ["real Chromium with fake OIDC and temporary Plane/repository fixtures proves login, split-origin session cookies, CSRF, mission creation/deep link, credentialed SSE, scoped denial and sign-out"],
+  },
+  {
     id: "gateway-workflow",
     package: "@agent-plane/gateway-poc",
     files: ["test/gateway.test.ts"],
@@ -63,7 +71,7 @@ export function makeReport({ generatedAt = new Date().toISOString(), releaseSha 
     generatedAt,
     releaseSha,
     evidenceClasses: {
-      synthetic: { status: "NOT RUN", suites: [], note: "Local fake-only tests. A PASS is not real-browser, deployed-ingress, provider, OCI or seven-day operational evidence." },
+      synthetic: { status: "NOT RUN", suites: [], note: "Local fake-only tests, including a real Chromium browser against fake OIDC and temporary Plane/repository fixtures. A PASS is not deployed-ingress, real-provider, OCI or seven-day operational evidence." },
       operational: { status: "BLOCKED", g15: "BLOCKED", g17: "PASS", g18: "PASS", sevenDayTrial: "NOT RUN", note: "G17/G18 are recorded as passed in the current backlog. G15 final uninterrupted operational evidence is pending. The seven-day public trial has not started." },
     },
     journeys: JOURNEYS.map((j) => ({ ...j, status: "NOT RUN", evidence: [] })),
@@ -125,13 +133,21 @@ export function validateReport(report) {
   return errors;
 }
 
-function runChild(args, cwd) {
+function runChild(args, cwd, { browserEnvironment = false } = {}) {
   return new Promise((resolveResult) => {
     const startedAt = new Date().toISOString();
     const started = Date.now();
-    const child = spawn("corepack", args, { cwd, stdio: "ignore", shell: false });
+    const child = spawn("corepack", args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    let output = "";
+    const append = (chunk) => { output = `${output}${chunk}`.slice(-12_000); };
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
     child.once("error", (error) => resolveResult({ status: "BLOCKED", startedAt, completedAt: new Date().toISOString(), durationMs: Date.now() - started, exitCode: null, reason: `could not start corepack: ${error.code ?? error.message}` }));
-    child.once("close", (code, signal) => resolveResult({ status: code === 0 ? "PASS" : "FAIL", startedAt, completedAt: new Date().toISOString(), durationMs: Date.now() - started, exitCode: code, ...(signal ? { signal } : {}) }));
+    child.once("close", (code, signal) => {
+      const browserMissing = browserEnvironment && /Executable doesn't exist|browserType\.launch:.*executable|Please run the following command to download new browsers|playwright install/i.test(output);
+      const status = code === 0 ? "PASS" : browserMissing ? "BLOCKED" : "FAIL";
+      resolveResult({ status, startedAt, completedAt: new Date().toISOString(), durationMs: Date.now() - started, exitCode: code, ...(signal ? { signal } : {}), ...(browserMissing ? { reason: "Playwright Chromium is not installed or could not be launched in this environment; run `corepack pnpm exec playwright install chromium` and retry." } : {}) });
+    });
   });
 }
 
@@ -139,9 +155,11 @@ export async function runSynthetic({ log = (line) => process.stderr.write(`${lin
   const report = makeReport();
   report.suites = [];
   for (const suite of SUITES) {
-    const args = ["pnpm", "--filter", suite.package, "exec", "vitest", "run", ...suite.files];
+    const args = suite.kind === "browser"
+      ? ["pnpm", "--filter", suite.package, "test:browser"]
+      : ["pnpm", "--filter", suite.package, "exec", "vitest", "run", ...suite.files];
     log(`Running synthetic suite: ${suite.id}`);
-    const result = await runChild(args, ROOT);
+    const result = await runChild(args, ROOT, { browserEnvironment: suite.kind === "browser" });
     report.suites.push({ id: suite.id, status: result.status, command: `corepack ${args.join(" ")}`, files: suite.files, journeys: suite.journeys, tests: suite.tests, ...result });
   }
   const syntheticStatus = report.suites.some((s) => s.status === "FAIL") ? "FAIL" : report.suites.some((s) => s.status === "BLOCKED") ? "BLOCKED" : "PASS";
@@ -173,7 +191,7 @@ async function main(argv) {
     return;
   }
   const report = await runSynthetic();
-  report.suites.push({ id: "real-provider-browser-cloud-and-live-host", status: "SKIPPED", reason: "The deterministic harness never makes real provider calls, opens a browser, changes cloud/OCI state, or deploys public ingress." });
+  report.suites.push({ id: "real-provider-cloud-and-live-host", status: "SKIPPED", reason: "The deterministic harness never makes real provider calls, changes cloud/OCI state, or deploys public ingress." });
   const errors = validateReport(report);
   if (errors.length) throw new Error(`generated report is invalid: ${errors.join("; ")}`);
   const json = `${JSON.stringify(report, null, 2)}\n`;
