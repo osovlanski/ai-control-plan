@@ -1,13 +1,16 @@
-import { lstatSync, realpathSync, chmodSync, chownSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { createServer, request, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, normalize } from "node:path";
 import type { Duplex } from "node:stream";
+import { listenProtectedUnix } from "@agent-plane/core/protected-unix-listener";
 import { RESPONSE_LIMIT, validateRequest, validateResponse } from "./public-contract.js";
 
 export interface PublicGatewayOptions {
   socketPath: string;
   ingressGroupId: number;
   planeSocketPath: string;
+  planeUserId: number;
+  planeGroupId: number;
   apiOrigin: string;
   webOrigin: string;
   oidcAuthorizationEndpoint: string;
@@ -29,11 +32,11 @@ function httpsOrigin(value: string): URL {
   return url;
 }
 
-function protectedDirectory(path: string, group?: number) {
+function protectedDirectory(path: string, uid: number, gid: number) {
   const dir = dirname(path);
   const entry = lstatSync(dir);
   if (realpathSync(dir) !== dir || !entry.isDirectory() || (entry.mode & 0o7777) !== 0o750) throw new Error("Unsafe Gateway socket directory");
-  if (group !== undefined && (entry.uid !== process.getuid!() || entry.gid !== group)) throw new Error("Incorrect ingress directory ownership");
+  if (entry.uid !== uid || entry.gid !== gid) throw new Error("Incorrect socket directory ownership");
   for (let parent = dirname(dir); ; parent = dirname(parent)) {
     const ancestor = lstatSync(parent);
     if ((ancestor.uid !== 0 && ancestor.uid !== entry.uid) || ((ancestor.mode & 0o022) !== 0 && (ancestor.mode & 0o1000) === 0)) {
@@ -41,7 +44,6 @@ function protectedDirectory(path: string, group?: number) {
     }
     if (dirname(parent) === parent) break;
   }
-  return entry;
 }
 
 function checkSocket(path: string, uid: number, gid: number) {
@@ -57,13 +59,16 @@ function reject(res: ServerResponse, status: number) {
   res.end(status === 502 ? '{"error":"Plane unavailable"}' : '{"error":"request rejected"}');
 }
 
-export async function startPublicGateway(opts: PublicGatewayOptions): Promise<{ close: () => Promise<void> }> {
+export async function startPublicGateway(opts: PublicGatewayOptions, signal?: AbortSignal): Promise<{ close: () => Promise<void> }> {
   if (process.platform !== "linux") throw new Error("Public Gateway requires Linux");
   socketPath(opts.socketPath);
   socketPath(opts.planeSocketPath);
   if (dirname(opts.socketPath) === dirname(opts.planeSocketPath)) throw new Error("Gateway and Plane sockets require separate directories");
-  if (!Number.isInteger(opts.ingressGroupId) || opts.ingressGroupId < 0 || opts.ingressGroupId >= 2 ** 32 - 1) throw new Error("Invalid ingress group ID");
-  const ingress = protectedDirectory(opts.socketPath, opts.ingressGroupId);
+  for (const id of [opts.ingressGroupId, opts.planeUserId, opts.planeGroupId]) {
+    if (!Number.isInteger(id) || id < 0 || id >= 2 ** 32 - 1) throw new Error("Invalid Gateway socket owner or group ID");
+  }
+  const gatewayUserId = process.getuid!();
+  protectedDirectory(opts.socketPath, gatewayUserId, opts.ingressGroupId, signal);
   const api = httpsOrigin(opts.apiOrigin);
   const web = httpsOrigin(opts.webOrigin);
   const authorize = new URL(opts.oidcAuthorizationEndpoint);
@@ -87,8 +92,8 @@ export async function startPublicGateway(opts: PublicGatewayOptions): Promise<{ 
     if (typeof checked === "number") return reject(res, checked);
 
     try {
-      const directory = protectedDirectory(opts.planeSocketPath);
-      checkSocket(opts.planeSocketPath, directory.uid, directory.gid);
+      protectedDirectory(opts.planeSocketPath, opts.planeUserId, opts.planeGroupId);
+      checkSocket(opts.planeSocketPath, opts.planeUserId, opts.planeGroupId);
     } catch {
       return reject(res, 502);
     }
@@ -150,26 +155,13 @@ export async function startPublicGateway(opts: PublicGatewayOptions): Promise<{ 
   server.on("connect", (_req, socket) => badConnection(socket));
   server.on("upgrade", (_req, socket) => badConnection(socket));
 
-  await new Promise<void>((resolve, rejectBind) => {
-    server.once("error", rejectBind);
-    // Linux creates the pathname during listen(). Begin owner-only before granting the ingress group.
-    const mask = process.umask(0o177);
-    try { server.listen({ path: opts.socketPath, exclusive: true }, resolve); } finally { process.umask(mask); }
-  });
-  try {
-    chownSync(opts.socketPath, ingress.uid, ingress.gid);
-    chmodSync(opts.socketPath, 0o660);
-    checkSocket(opts.socketPath, ingress.uid, ingress.gid);
-    ready = true;
-  } catch (cause) {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    throw cause;
-  }
+  const cleanupSocket = await listenProtectedUnix(server, opts.socketPath, gatewayUserId, opts.ingressGroupId, signal);
+  ready = true;
 
   return {
     close: () => closing ??= new Promise<void>((resolve) => {
       const timer = setTimeout(() => server.closeAllConnections(), SHUTDOWN_TIMEOUT);
       server.close(() => { clearTimeout(timer); resolve(); });
-    }),
+    }).finally(cleanupSocket),
   };
 }
