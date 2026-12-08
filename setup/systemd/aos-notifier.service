@@ -1,0 +1,26 @@
+# aos-notifier: "needs you" push for the operator (docs/autopilot/notifier.md).
+# A systemd --user unit for the plane user. Install by hand:
+#   install -D -m 0644 setup/systemd/aos-notifier.service ~/.config/systemd/user/aos-notifier.service
+#   systemctl --user daemon-reload && systemctl --user enable --now aos-notifier
+# It only reads the plane over loopback with a tasks.read credential and sends to the sinks in
+# its own 0600 config. It never writes to the plane, its database or the plane's config.
+[Unit]
+Description=aos: needs-you notifier (reads the plane, pushes to ntfy/SMTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Optional, no secret belongs here: AOS_REPO_DIR=/abs/path to the checkout (default
+# ~/ai-control-plan) and AOS_NOTIFIER_CONFIG=/abs/path (default ~/.config/aos/notifier.json).
+EnvironmentFile=-%h/.config/aos/notifier.env
+ExecStart=/usr/bin/env bash -c 'cd "$${AOS_REPO_DIR:-%h/ai-control-plan}/apps/notifier" && exec node --import tsx src/main.ts'
+Restart=on-failure
+RestartSec=30
+# Config, credential and state are owner-only; the state file this writes stays that way.
+UMask=0077
+NoNewPrivileges=yes
+Nice=10
+
+[Install]
+WantedBy=default.target
