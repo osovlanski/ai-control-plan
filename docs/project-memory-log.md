@@ -1288,3 +1288,8 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-08 — Needs-you notifier, PR #381 (SHIPPED, not installed)
 
 - #381 merged `apps/notifier`, which polls task and Autopilot report state with a read-only named credential and announces tasks that need the owner through ntfy or SMTP. It is not installed on the OCI box. Install it only after G15 verification. The systemd unit's runtime is unverified until its first start there. Open follow-up: a per-task cooldown for repeated `limit-paused` announcements. G15 and Stage 4 are not complete.
+
+## 2026-12-08 — Remote workspace paths are projected as aliases (PROPOSED until merged)
+
+- On the Plane's existing remote-auth listener, `/api/workspace.repoAllowlist` returns configured `mcp.repos` aliases rather than host paths. Remote task creation resolves those aliases server-side; the local listener keeps its existing path contract. The regression test verifies remote aliases, raw-path refusal, and local compatibility.
+- This hardens the Plane remote-auth surface but does not close public-gateway finding B6 yet: the #373 local prototype still proxies the local API. Keep it unexposed until a stateless gateway delegates through the remote-auth boundary and the remaining review findings are closed.
