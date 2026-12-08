@@ -101,12 +101,37 @@ describe("backup script module (D-11 local half)", () => {
     db.prepare("UPDATE autopilot_state SET stop_reason = 'after-backup' WHERE id = 1").run();
 
     // A process holding the database open refuses the restore (the plane is still up).
-    const holder = spawn(process.execPath, ["-e", `require("fs").openSync(${JSON.stringify(rig.config.dbPath)}, "r"); setTimeout(() => {}, 60000)`], { stdio: "ignore" });
+    const holder = spawn(process.execPath, ["-e", `require("fs").openSync(${JSON.stringify(rig.config.dbPath)}, "r"); process.send("database-open"); setInterval(() => {}, 60000)`], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
     try {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          holder.off("message", onMessage);
+          holder.off("error", onError);
+          holder.off("exit", onExit);
+        };
+        const onMessage = (message: unknown) => {
+          cleanup();
+          if (message === "database-open") resolve();
+          else reject(new Error(`unexpected holder message: ${String(message)}`));
+        };
+        const onError = (error: Error) => { cleanup(); reject(error); };
+        const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+          cleanup();
+          reject(new Error(`holder exited before opening the database (code ${String(code)}, signal ${String(signal)})`));
+        };
+        holder.once("message", onMessage);
+        holder.once("error", onError);
+        holder.once("exit", onExit);
+      });
       expect(holdersOf(rig.config.dbPath)).toContain(holder.pid);
       expect(() => restoreBackup({ dbPath: rig!.config.dbPath, workspaceDir: rig!.config.dir, backupPath: taken.path })).toThrow(/hold .* open: stop the plane first/);
-    } finally { holder.kill(); }
+    } finally {
+      const exited = holder.exitCode !== null || holder.signalCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => holder.once("exit", () => resolve()));
+      holder.kill();
+      await exited;
+    }
     expect(existsSync(join(rig.config.dir, RESTORE_MARKER_FILE))).toBe(false);
 
     // A tampered copy is refused before anything changes.
