@@ -140,7 +140,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await page.keyboard.press("Escape");
   await expect(shell.getByRole("dialog", { name: "Keys" })).toHaveCount(0);
 
-  await expect(shortcuts.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
   await page.keyboard.press("a");
   await h.waitForState(ids.approval, "COMPLETED");
   await expect(rowOf(page, ids.approval)).toContainText("COMPLETED");
@@ -316,7 +316,7 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await cmd.press("Enter");
   await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
   await expect(shell.getByRole("region", { name: "Selected task inspector" })).toContainText(ids.approval);
-  await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
+  await expect(shortcuts.getByRole("button", { name: "Approve" })).toBeEnabled();
 
   await cmd.fill(":task deny");
   await cmd.press("Enter");
