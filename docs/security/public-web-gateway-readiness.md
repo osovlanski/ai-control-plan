@@ -2,7 +2,7 @@
 
 **Status:** implementation preparation only. PR #373 is a loopback-only architecture prototype; no production gateway, public ingress, DNS, TLS, Vercel project, OCI change, or live credential is approved by this document.
 
-**Proposed topology:** Vercel static Web frontend → TLS OCI gateway → Plane remote-auth listener on the same OCI host over a permission-restricted Unix socket. Plane remains the OIDC/session authority; the gateway is a stateless route allowlist and does not hold a Plane bearer. Keep SQLite, scheduler, providers, CLI credentials, and execution on their current private host. Use placeholder origins `https://app.example.invalid` and `https://api.example.invalid` until a domain is supplied and deployment is explicitly approved.
+**Proposed topology:** Vercel static Web frontend → OCI TLS ingress → stateless Gateway → dedicated public Plane remote-auth listener on the same OCI host over a permission-restricted Unix socket. Plane remains the OIDC/session authority; the gateway is a stateless route allowlist and does not hold a Plane bearer. Keep SQLite, scheduler, providers, CLI credentials, and execution on their current private host. Use placeholder origins `https://app.example.invalid` and `https://api.example.invalid` until a domain is supplied and deployment is explicitly approved.
 
 ## What the current evidence says
 
@@ -67,7 +67,7 @@ This is the V1 gateway's maximum surface. Any additional UI request needs a revi
 | Cancel task | `POST /api/tasks/:id/cancel` | `tasks.cancel` | Explicit user action |
 | Any other API route or method | `*` | none | Deny; never proxy through |
 
-Use the exact service grants above. Do not grant `commands.write`, broad operator/Autopilot grants, configuration writes, schedule controls, registry mutation, MCP administration, or session input delivery.
+Configure the public Plane listener with the exact grants above; do not issue a Gateway bearer. Do not grant `commands.write`, broad operator/Autopilot grants, configuration writes, schedule controls, registry mutation, MCP administration, or session input delivery.
 
 ## Request and stream budgets
 
@@ -92,7 +92,7 @@ These are reviewable starting caps, not demonstrated capacity. Before any public
 - OIDC: fixed issuer, client ID and callback on the API origin; validate state, nonce, PKCE, issuer, audience and exact owner pin. Never accept a return URL from a request. OIDC provider logout/token revocation is not a substitute for invalidating the local session.
 - Proposed gateway: do not provision a Plane API bearer for the gateway. It forwards the browser's Plane-owned cookie and CSRF header through the OS-restricted socket, strips caller-supplied Authorization and identity headers, and applies the deny-by-default operation map. This removes a second reusable Plane credential and keeps the #381 notifier key separate.
 - Plane OIDC client secret: keep it in a protected Plane-only file. Rehearse replacement and Plane restart on the disposable host, then verify new login works, the retired secret is rejected by the IdP, and old browser sessions are explicitly revoked through the local operator recovery path.
-- Gateway TLS key: store it only in the gateway service's protected certificate directory. Rehearse certificate renewal/reload and rollback without altering Plane state.
+- Ingress TLS key: store it only in the separate TLS ingress service's protected certificate directory. Rehearse certificate renewal/reload and rollback without altering Plane state.
 - Emergency response: disable public ingress first, revoke Plane browser sessions through local recovery, replace/withdraw the affected OIDC or TLS key, and verify that no old session succeeds. Record timestamps and key identifiers, never key values. These procedures are proposals until the disposable rehearsal passes.
 - The local POC still owns an in-memory session and accepts an upstream token. Neither mechanism is carried into the proposed production topology.
 
@@ -108,7 +108,7 @@ corepack pnpm --filter @agent-plane/gateway-poc test
 CHROMIUM_PATH=/path/to/chromium corepack pnpm --filter @agent-plane/gateway-poc test:browser
 ```
 
-Expected assertions include wrong/unauthenticated browser access rejection, exact owner OIDC callback, session cookie properties, exact-origin CORS, CSRF rejection/acceptance, task deep-link parsing, authenticated SSE, denied out-of-surface operation, OIDC secret/session revocation evidence, no secret/goal in audit, and a gateway stop/restore with the existing Plane/task/run intact and old browser session invalidated. The proposed production gateway has no reusable Plane service key.
+Expected assertions include wrong/unauthenticated browser access rejection, exact owner OIDC callback, session cookie properties, exact-origin CORS, CSRF rejection/acceptance, task deep-link parsing, authenticated SSE, denied out-of-surface operation, OIDC secret/session revocation evidence, no secret/goal in audit, and a gateway stop/restore with the existing Plane/task/run intact and old browser session invalidated. The proposed production gateway has no reusable Plane service key. Replace Gateway bearer rotation with UDS access withdrawal and connection termination; retain existing named-key regression tests for local credentials.
 
 **Earlier local evidence:** `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test` passed on the #387 worktree. The API suite passed 2,680 tests (85 skipped); Web passed 214, CLI passed 89, and the committed gateway fake integration passed 1/1. The browser spec and production-gateway Web build completed, but that local browser scenario could not execute because `/usr/bin/chromium` pointed to a missing `/usr/lib/chromium/chromium` and Playwright's pinned browser download returned HTTP 403. The focused API grant/rotation suite passed 22/22, and gateway typecheck passed. The later #393 Chromium CI run closes the browser execution gap for fake OIDC on sibling HTTPS test origins only; real IdP and production-host behavior remain unverified.
 
@@ -121,10 +121,25 @@ Local evidence does not prove the OCI ingress firewall, DNS, public TLS, Vercel 
 ## Remaining Vercel, OCI, DNS and TLS steps
 
 1. **Finish implementation gates:** add positive and negative authorization tests for every table row; implement the Unix-socket transport and deny direct access; add aggregate/start/stream lifetime limits and tests; protect Plane OIDC and gateway TLS credentials; review headers, redirects, audit retention, error redaction and Plane-owned session revocation. Update this document from evidence, not intention.
-2. **Disposable host rehearsal:** create an isolated, non-production Linux host or local VM with no provider secrets and a temporary Plane DB. Install gateway as a dedicated unprivileged service from an immutable artifact; expose only a loopback gateway port behind a test ingress; prove Plane/API port is unreachable from an external test client; exercise TLS renewal and stop/restore rollback; collect commands, SHA, redacted logs, listener/port scan, session/key revocation and task/run readback. Destroy the host after evidence capture.
+2. **Disposable host rehearsal:** create an isolated, non-production Linux host or local VM with no provider secrets and a temporary Plane DB. Install gateway as a dedicated unprivileged service from an immutable artifact; expose only a restricted ingress-to-Gateway Unix socket behind a test TLS ingress; prove Plane/API port is unreachable from an external test client; exercise TLS renewal and stop/restore rollback; collect commands, SHA, redacted logs, listener/port scan, session/key revocation and task/run readback. Destroy the host after evidence capture.
 3. **Vercel project preparation:** only after the owner confirms Hobby eligibility for personal/non-commercial use and usage limits, create a dedicated project from this repository, set root/build/output settings for the Web package, build with `VITE_API_BASE_URL=https://api.example.invalid`, and verify the generated static assets contain no secret. Do not add a Vercel API function or rewrite.
-4. **OCI gateway preparation:** choose a dedicated gateway service user, immutable artifact, protected TLS/config files, systemd units, health checks, logs/metrics, restricted Plane Unix socket and ingress/firewall allowlist. Give the gateway account no Plane database, provider, CLI or local API access. Measure host CPU/RAM/disk/WAL headroom and confirm recent backup/restore evidence before any canary.
+4. **OCI gateway preparation:** choose a dedicated gateway service user, immutable artifact, protected ingress-only TLS and Plane-only OIDC files, systemd units, health checks, logs/metrics, restricted Plane Unix socket and ingress/firewall allowlist. Give the gateway account no Plane database, provider, CLI or local API access. Measure host CPU/RAM/disk/WAL headroom and confirm recent backup/restore evidence before any canary.
 5. **DNS/TLS (not authorized yet):** after a real domain is supplied and explicit approval is given, add the Vercel app hostname CNAME and the OCI API hostname A/AAAA or chosen ingress target. Issue automatic-renewal TLS certificates for both; redirect HTTP to HTTPS; verify certificate chain/hostname/renewal and set HSTS only after HTTPS is stable. Do not put real names or records in the repository.
 6. **Canary approval:** submit the exact artifact SHA, Vercel project, host, ports, ingress rules, DNS changes, TLS method, cost cap, test evidence and rollback operator commands for approval before changing production OCI, publishing Vercel, or making either hostname public.
 
-Rollback order after an approved canary: disable the ingress rule first; verify the public API is unreachable and the Plane remains private; revoke Plane browser sessions through local recovery; stop the gateway only; restore the prior gateway artifact/config and TLS key; leave Plane, scheduler, backups, heartbeat and active task state intact; restore the previous static frontend separately if needed. Verify via local CLI readback and port reachability. A gateway rollback must never restore or replace the Plane database for an ingress-only change.
+Rollback order after an approved canary: disable the ingress rule first; verify the public API is unreachable and the Plane remains private; revoke Plane browser sessions through local recovery; stop the gateway only; restore the prior gateway artifact/config and, separately if needed, ingress TLS configuration; leave Plane, scheduler, backups, heartbeat and active task state intact; restore the previous static frontend separately if needed. Verify via local CLI readback and port reachability. A gateway rollback must never restore or replace the Plane database for an ingress-only change.
+
+## Architecture review resolution (proposed; owner acceptance required)
+
+The normative trust contract is the colocated transport section of `docs/adr/remote-auth-design.md`. This matrix does not authorize runtime changes.
+
+| Finding | Required acceptance evidence |
+|---|---|
+| Private Tailscale coexistence | Separate public UDS and existing private TCP listeners; separate origins, session audiences and proxy validators. Cross-transport cookies, state and forged identity headers fail; private CLI and Tailscale regression passes. |
+| Local API isolation | Dedicated Gateway account, AF_UNIX-only confinement, private network namespace, restricted mounts and no inherited TCP descriptors. Prove the actual service cannot connect to private/local TCP or unexpected sockets. UDS ACLs alone are insufficient. |
+| Credential lifecycle | No Gateway bearer; prove protected Plane-only OIDC and ingress-only TLS loading, isolated rotation, public session revocation, socket access withdrawal and termination of existing connections. Owner must accept this replacement gate. |
+| Client IP | Single TLS ingress derives IP from network peer and overwrites headers; Gateway accepts only restricted ingress UDS and validates canonical metadata. Spoofed/duplicate headers fail closed. |
+| Budgets | Global and per-IP admission before bounded keyed-cookie-digest accounting; no raw cookie storage. Plane owns authoritative session/start/active-run limits, including restart reconciliation. Test churn, caps, maximum SSE lifetime, revocation and cleanup. |
+| Gateway compromise | Plane independently denies unreviewed operations and grants even on its authenticated public socket; private grants never leak into public policy. |
+
+The private Tailscale listener stays unchanged. Production uses the existing Plane Secure, HttpOnly, host-only SameSite=Strict cookie policy; POC Lax is not the production policy. The ingress owns TLS; Gateway receives no TLS private key. Public listener and shared auth/config implementation require owner coordination before edits. All host evidence remains pending; no deployment is authorized.
