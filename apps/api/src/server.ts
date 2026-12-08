@@ -92,6 +92,7 @@ import { renderHandoffMd } from "./render/handoff.js";
 import { renderProgressMd } from "./render/progress.js";
 import { isApiRequest } from "./auth/request-target.js";
 import { registerAuth, type SessionMap } from "./auth/index.js";
+import { remoteAuthFor } from "./auth/remote/index.js";
 import { CodexAdapter } from "@agent-plane/adapters";
 import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
@@ -482,24 +483,26 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     now: now().toISOString(),
   }));
 
-  app.get("/api/workspace", read.tasks, (req) => ({
-    workspace: config.workspace,
-    assistants: Object.keys(config.assistants),
-    // The private local UI can use configured paths directly. Remote Web gets only configured
-    // aliases; its task-create route resolves those aliases server-side before validating paths.
-    repoAllowlist: req.cred?.kind === "remote"
+  app.get("/api/workspace", read.tasks, (req) => {
+    const repoAllowlist = req.cred?.kind === "remote"
       ? Object.entries(config.mcp.repos).filter(([, path]) => repoAllowed(path)).map(([alias]) => alias)
-      : config.repoAllowlist,
-    failover: config.failover,
-    sync: config.sync,
-    scheduler: { enabled: scheduler.enabled },
-    // Advertised so a client can tell "capability off" from "request failed"
-    // without probing a route that does not exist.
-    sessionInput: { enabled: config.sessionInput.enabled },
-    composer: { enabled: config.composer.enabled, requireRevision: config.composer.requireRevision },
-    // 2.14: the repository aliases a narrow credential may create in, and whether tasks get a Web link.
-    mcp: { repos: Object.keys(config.mcp.repos), webOrigin: config.mcp.webOrigin ?? null },
-  }));
+      : config.repoAllowlist;
+    if (remoteAuthFor(req.raw)?.publicListener) return { workspace: config.workspace, repoAllowlist };
+
+    return {
+      workspace: config.workspace,
+      assistants: Object.keys(config.assistants),
+      repoAllowlist,
+      failover: config.failover,
+      sync: config.sync,
+      scheduler: { enabled: scheduler.enabled },
+      // Advertised so a client can tell "capability off" from "request failed" without probing.
+      sessionInput: { enabled: config.sessionInput.enabled },
+      composer: { enabled: config.composer.enabled, requireRevision: config.composer.requireRevision },
+      // 2.14: the repository aliases a narrow credential may create in, and whether tasks get a Web link.
+      mcp: { repos: Object.keys(config.mcp.repos), webOrigin: config.mcp.webOrigin ?? null },
+    };
+  });
 
   // ---- Assistants / registry ----
 

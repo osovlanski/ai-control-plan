@@ -6,7 +6,7 @@ import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { CredentialStore } from "./credential-file.js";
 import { parseBootstrapToken, verifyBootstrapSignature } from "./bootstrap-token.js";
-import { REMOTE_SESSION_RULE, isRemoteRequest, registerRemoteAuth } from "./remote/index.js";
+import { REMOTE_SESSION_RULE, isRemoteRequest, registerRemoteAuth, remoteAuthFor } from "./remote/index.js";
 import { isApiRequest, isOriginForm } from "./request-target.js";
 
 // `listener` scopes a route to one listener (B2, D-B): the other answers 404 before any auth.
@@ -21,13 +21,12 @@ export function registerAuth(app:FastifyInstance, deps:{config:ResolvedConfig;cr
   const {config,credentials,sessions,db,now}=deps; const origin=`http://${config.api.host}:${config.api.port}`;
   app.addContentTypeParser("application/x-www-form-urlencoded",{parseAs:"string"},(_req,body,done)=>{try{done(null,Object.fromEntries(new URLSearchParams(body as string)))}catch(e){done(e as Error)}});
   app.addHook("onRoute", route=>{ const path=String(route.url); if(path.startsWith("/api/") && route.config?.auth===undefined) throw new Error(`Route ${String(route.method)} ${path} must declare config.auth`); const methods=Array.isArray(route.method)?route.method.map(String):[String(route.method)]; if(route.config?.auth===null && !methods.every(m=>PUBLIC_ROUTES.has(`${m==="HEAD"?"GET":m} ${path}`))) throw new Error(`Only ${[...PUBLIC_ROUTES].join(", ")} may use config.auth=null`); });
-  // B2: the remote listener's gate. Undefined without `api.remote`, and then no request is ever remote.
-  // Every boot revokes remote sessions a previous process minted, whether or not remote mode is still configured.
-  const remote=registerRemoteAuth(app,{config,db,now}); if(!remote) db.prepare("UPDATE remote_sessions SET revoked_at = ?, revoked_reason = 'restart' WHERE revoked_at IS NULL").run(now().getTime());
+  registerRemoteAuth(app, { config, db, now });
   app.addHook("onRequest",async(req,reply)=>{
     // C1: absolute-form (`GET http://host/api/x`) and `*` targets are refused on both listeners before anything else.
     if(!isOriginForm(req.raw.url)) return reply.code(400).send({error:"bad request target"});
-    if(isRemoteRequest(req.raw)) return remote ? remote.onRequest(req,reply) : reply.code(404).send({error:"not found"});
+    const remote = remoteAuthFor(req.raw);
+    if (remote) return remote.onRequest(req, reply);
     // C1: the matched route decides, not the raw target (`/%61pi/tasks` routes to `/api/tasks`).
     if(!isApiRequest(req)) return; if(req.routeOptions.config?.listener==="remote") return reply.code(404).send({error:"not found"}); const rule=req.routeOptions.config?.auth; if(rule===null) return;
     const cred=await authenticate(req,credentials,sessions,now,operateSecretPath(config.dir));
@@ -55,7 +54,7 @@ export function registerAuth(app:FastifyInstance, deps:{config:ResolvedConfig;cr
     return reply.code(303).header("location",`${origin}/`).header("set-cookie",`__Host-acp_session=${sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${config.api.auth.sessionTtlSeconds}`).header("referrer-policy","no-referrer").header("cache-control","no-store").send();
   });
   // B2: which side the browser is on. The local answer carries no secret; the remote one carries the CSRF token.
-  app.get("/api/auth/session",{config:{auth:{require:REMOTE_SESSION_RULE}}},async(req,reply)=>{ if(isRemoteRequest(req.raw)&&remote) return remote.describe(req,reply); return reply.header("cache-control","no-store").send({mode:"local"}); });
+  app.get("/api/auth/session",{config:{auth:{require:REMOTE_SESSION_RULE}}},async(req,reply)=>{ const remote = remoteAuthFor(req.raw); if(remote) return remote.describe(req,reply); return reply.header("cache-control","no-store").send({mode:"local"}); });
   const sweep=setInterval(()=>db.prepare("DELETE FROM bootstrap_jti WHERE expires_at <= ?").run(Math.floor(now().getTime()/1000)),60_000); sweep.unref(); app.addHook("onClose",()=>clearInterval(sweep));
 }
 async function authenticate(req:FastifyRequest,store:CredentialStore,sessions:SessionMap,now:()=>Date,operatePath:string):Promise<AuthenticatedCredential|null>{

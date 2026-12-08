@@ -3,7 +3,7 @@ import { ensureCredential } from "./auth/credential-file.js";
 import { accountCatalogProblems, type AccountCatalog } from "./modules/account-catalog.js";
 import { resolveAccounts, type ResolvedAccountsConfig } from "./modules/accounts.js";
 import { DEFAULT_MAX_SUBTASKS } from "./modules/subtasks.js";
-import { resolveRemoteAuth, type RemoteAuthConfig } from "./auth/remote/config.js";
+import { resolvePublicRemoteAuth, resolveRemoteAuth, type PublicRemoteAuthConfig, type RemoteAuthConfig } from "./auth/remote/config.js";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
@@ -53,6 +53,7 @@ export interface WorkspaceConfig {
      * remote listener. The local listener above is unchanged either way (D-B). See auth/remote/config.ts.
      */
     remote?: RemoteAuthConfig;
+    publicRemote?: PublicRemoteAuthConfig;
   };
   /** Assistant environments this workspace instance may route to. */
   assistants: Record<string, AssistantConfig>;
@@ -815,15 +816,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
   }, configPath);
   const admission = resolveAdmission(file.scheduler?.admission, resources, execution.agentUser?.worktreesRoot ?? dir, configPath);
 
-  // `api.remote` is parsed strictly on its own; it never rides the permissive `...file.api` spread.
-  const { remote: rawRemote, ...fileApi } = (file.api ?? {}) as Partial<WorkspaceConfig["api"]> & { remote?: unknown };
+  // Remote listeners are parsed strictly outside the permissive `...file.api` spread.
+  const { remote: rawRemote, publicRemote: rawPublicRemote, ...fileApi }: Partial<WorkspaceConfig["api"]> = file.api ?? {};
   const remoteProblems: string[] = [];
-  const remote = resolveRemoteAuth(rawRemote, { localPort: fileApi.port ?? defaults.api.port, configDir: dir, workspace, fileWorkspace: file.workspace }, remoteProblems);
+  const remoteContext = { localPort: fileApi.port ?? defaults.api.port, configDir: dir, workspace, fileWorkspace: file.workspace };
+  const remote = resolveRemoteAuth(rawRemote, remoteContext, remoteProblems);
+  const publicRemote = resolvePublicRemoteAuth(rawPublicRemote, remoteContext, remoteProblems);
+  if (remote && publicRemote) {
+    const privateOrigins = [remote.canonicalOrigin, remote.webOrigin].map((origin) => new URL(origin).hostname);
+    if ([publicRemote.canonicalOrigin, publicRemote.webOrigin].some((origin) => privateOrigins.includes(new URL(origin).hostname))) {
+      remoteProblems.push("api.publicRemote hosts must differ from api.remote hosts (browser cookies are scoped by host)");
+    }
+  }
   if (remoteProblems.length) throw new Error(`Invalid config at ${configPath}:\n  - ${remoteProblems.join("\n  - ")}`);
 
   const config: WorkspaceConfig = {
     workspace: file.workspace ?? workspace,
-    api: { ...defaults.api, ...fileApi, auth: { ...defaults.api.auth, ...file.api?.auth }, ...(remote ? { remote } : {}) },
+    api: { ...defaults.api, ...fileApi, auth: { ...defaults.api.auth, ...file.api?.auth }, ...(remote ? { remote } : {}), ...(publicRemote ? { publicRemote } : {}) },
     assistants: file.assistants ?? defaults.assistants,
     repoAllowlist: file.repoAllowlist ?? defaults.repoAllowlist,
     policy: { ...defaults.policy, ...file.policy },

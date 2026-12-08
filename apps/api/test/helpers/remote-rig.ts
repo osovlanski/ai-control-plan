@@ -7,7 +7,7 @@
  * test/remote-auth.test.ts and apps/web/e2e/remote-auth.spec.ts.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -67,6 +67,7 @@ export interface RigOptions {
   limits?: Record<string, number>;
   /** Optional exact sibling Web origin for split-origin CORS acceptance cases. */
   webOrigin?: string;
+  publicRemote?: boolean;
   /** Start the remote listener (default true). */
   listen?: boolean;
   /** Reuse a home/DB (restart case). */
@@ -90,7 +91,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   const doc = (parse(readFileSync(configPath, "utf8")) ?? {}) as Record<string, unknown>;
   doc.assistants = { "fake-claude": { provider: "fake" } };
   if (opts.approvalMode) doc.policy = { approvalMode: opts.approvalMode };
-  doc.api = {
+  const api = {
     port: localPort,
     remote: {
       port: remotePort, canonicalOrigin, ...(opts.webOrigin ? { webOrigin: opts.webOrigin } : {}),
@@ -101,13 +102,31 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
       ...(opts.limits ? { limits: opts.limits } : {}),
     },
   };
+  if (opts.publicRemote) {
+    const dir = join(home, "public");
+    const groupId = process.getgid!() || 65534;
+    mkdirSync(dir, { mode: 0o750 });
+    chownSync(dir, process.getuid!(), groupId);
+    const credential = readCredential(credentialPath(first.dir));
+    credential.secrets[0]!.secret = "FAKE-local-bearer-not-real";
+    writeFileSync(credentialPath(first.dir), JSON.stringify(credential));
+    doc.api = {
+      ...api,
+      publicRemote: {
+        canonicalOrigin: "https://api.example.invalid", webOrigin: "https://app.example.invalid",
+        transport: { kind: "trusted-unix-proxy", socketPath: join(dir, "plane.sock"), groupId },
+        identity: api.remote.identity, grants: ["tasks.read"],
+      },
+    };
+  } else {
+    doc.api = api;
+  }
   writeFileSync(configPath, stringify(doc), "utf8");
   const config = loadConfig({ AGENT_PLANE_HOME: home });
   const db = openDb(config.dbPath);
   const built = buildServer({ config, db, now: () => clock.now });
   built.registry.init();
   await built.app.listen({ host: "127.0.0.1", port: localPort });
-  if (opts.listen !== false) await built.app.listenRemote!();
 
   const certDir = mkdtempSync(join(tmpdir(), "acp-remote-cert-"));
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
@@ -115,6 +134,7 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
   const cert = readFileSync(join(certDir, "cert.pem"), "utf8");
   const key = readFileSync(join(certDir, "key.pem"), "utf8");
   rmSync(certDir, { recursive: true, force: true });
+  if (opts.listen !== false) await built.app.listenRemote!();
   const proxyOptions: ProxyOptions = {};
   const authority = `${CANONICAL_HOST}:${proxyPort}`;
   const proxy = createHttpsServer({ key, cert }, (req, res) => {

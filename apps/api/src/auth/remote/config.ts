@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, normalize, resolve } from "node:path";
 import { COMMAND_CAPABILITIES, OBSERVABILITY_CAPABILITIES, TASK_COMMAND_CAPABILITIES } from "@agent-plane/core";
 
 /**
@@ -39,6 +39,23 @@ export interface RemoteAuthConfig {
   limits: RemoteLimits;
 }
 
+/** Public Phase 2A exposes the auth flow and the workspace alias projection. */
+export interface PublicRemoteAuthConfig extends Omit<RemoteAuthConfig, "port" | "transport"> {
+  transport: { kind: "trusted-unix-proxy"; socketPath: string; groupId: number };
+}
+
+type RemoteConfigContext = { localPort: number; configDir: string; workspace: string; fileWorkspace: unknown };
+
+export function resolveRemoteAuth(raw: unknown, ctx: RemoteConfigContext, problems: string[]): RemoteAuthConfig | undefined {
+  const cfg = resolveRemoteListener(raw, ctx, problems, false);
+  return cfg && "port" in cfg ? cfg : undefined;
+}
+
+export function resolvePublicRemoteAuth(raw: unknown, ctx: RemoteConfigContext, problems: string[]): PublicRemoteAuthConfig | undefined {
+  const cfg = resolveRemoteListener(raw, ctx, problems, true);
+  return cfg && !("port" in cfg) ? cfg : undefined;
+}
+
 /** The callback is fixed; the redirect URI is always `${canonicalOrigin}${REMOTE_CALLBACK_PATH}`. */
 export const REMOTE_CALLBACK_PATH = "/api/auth/callback";
 
@@ -55,16 +72,16 @@ const LOOPBACK_PEERS = new Set(["127.0.0.1", "::1"]);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Returns the parsed block, or undefined when `api.remote` is absent. Problems are appended, never thrown. */
-export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; configDir: string; workspace: string; fileWorkspace: unknown }, problems: string[]): RemoteAuthConfig | undefined {
+function resolveRemoteListener(raw: unknown, ctx: RemoteConfigContext, problems: string[], publicListener: boolean): RemoteAuthConfig | PublicRemoteAuthConfig | undefined {
   if (raw === undefined) return undefined;
-  const p = (msg: string) => { problems.push(`api.remote${msg}`); };
+  const p = (msg: string) => { problems.push(`api.${publicListener ? "publicRemote" : "remote"}${msg}`); };
   if (!isRecord(raw)) { p(" must be a mapping"); return undefined; }
   const before = problems.length;
   const keys = (v: Record<string, unknown>, at: string, known: string[]) => {
     const unknown = Object.keys(v).filter((k) => !known.includes(k));
     if (unknown.length) p(`${at} has unknown key(s): ${unknown.join(", ")}`);
   };
-  keys(raw, "", ["port", "canonicalOrigin", "webOrigin", "transport", "identity", "grants", "session", "limits"]);
+  keys(raw, "", ["canonicalOrigin", "webOrigin", "transport", "identity", "grants", "session", "limits", ...(publicListener ? [] : ["port"])]);
 
   // The workspace identity a remote session is bound to is the boot-selected directory; a YAML label
   // that disagrees with it is refused rather than trusted.
@@ -73,8 +90,10 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
   }
 
   const port = raw.port;
-  if (!Number.isInteger(port) || (port as number) < 1 || (port as number) > 65535) p(".port must be 1-65535");
-  else if (port === ctx.localPort) p(".port must differ from api.port: the remote listener never shares the local one");
+  if (!publicListener) {
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) p(".port must be 1-65535");
+    else if (port === ctx.localPort) p(".port must differ from api.port: the remote listener never shares the local one");
+  }
 
   let canonicalOrigin = "";
   if (typeof raw.canonicalOrigin !== "string") p(".canonicalOrigin must be an https origin");
@@ -103,7 +122,24 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
   }
 
   let transport: RemoteAuthConfig["transport"] = { kind: "trusted-proxy", peers: [], tailscaleUserLogin: "" };
-  if (!isRecord(raw.transport)) p(".transport must be { kind, peers, tailscaleUserLogin }");
+  let unixTransport: PublicRemoteAuthConfig["transport"] | undefined;
+  if (publicListener) {
+    const t = raw.transport;
+    if (!isRecord(t)) p(".transport must be { kind, socketPath, groupId }");
+    else {
+      keys(t, ".transport", ["kind", "socketPath", "groupId"]);
+      if (t.kind !== "trusted-unix-proxy") p(".transport.kind must be trusted-unix-proxy");
+      const { socketPath, groupId } = t;
+      if (typeof socketPath !== "string" || !isAbsolute(socketPath) || normalize(socketPath) !== socketPath ||
+        socketPath.endsWith("/") || socketPath.includes("\0") || Buffer.byteLength(socketPath) > 107) {
+        p(".transport.socketPath must be a normalized absolute Linux socket path (at most 107 bytes)");
+      } else if (typeof groupId !== "number" || !Number.isInteger(groupId) || groupId < 1 || groupId > 0xffff_fffe) {
+        p(".transport.groupId must be a positive Linux group ID");
+      } else {
+        unixTransport = { kind: "trusted-unix-proxy", socketPath, groupId };
+      }
+    }
+  } else if (!isRecord(raw.transport)) p(".transport must be { kind, peers, tailscaleUserLogin }");
   else {
     const t = raw.transport;
     keys(t, ".transport", ["kind", "peers", "tailscaleUserLogin"]);
@@ -144,9 +180,10 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
   }
 
   let grants: string[] = [];
+  const grantable = publicListener ? ["tasks.read"] : REMOTE_GRANTABLE;
   if (!Array.isArray(raw.grants) || raw.grants.length === 0) p(".grants must list at least one capability (no implicit *)");
   else {
-    for (const g of raw.grants) if (typeof g !== "string" || !REMOTE_GRANTABLE.includes(g)) p(`.grants entry ${JSON.stringify(g)} is not grantable remotely (allowed: ${REMOTE_GRANTABLE.join(", ")})`);
+    for (const g of raw.grants) if (typeof g !== "string" || !grantable.includes(g)) p(`.grants entry ${JSON.stringify(g)} is not grantable remotely (allowed: ${grantable.join(", ")})`);
     if (new Set(raw.grants).size !== raw.grants.length) p(".grants has duplicates");
     grants = raw.grants.filter((g): g is string => typeof g === "string");
   }
@@ -181,7 +218,9 @@ export function resolveRemoteAuth(raw: unknown, ctx: { localPort: number; config
   }
 
   if (problems.length > before) return undefined;
-  return { port: port as number, canonicalOrigin, webOrigin, transport, identity, grants, session, limits };
+  const common = { canonicalOrigin, webOrigin, identity, grants, session, limits };
+  if (publicListener) return unixTransport && { ...common, transport: unixTransport };
+  return { ...common, port: port as number, transport };
 }
 
 function issuerUrl(value: unknown, p: (m: string) => void): string {

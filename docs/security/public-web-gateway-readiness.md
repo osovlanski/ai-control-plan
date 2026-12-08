@@ -48,7 +48,7 @@ The POC's current controls are sufficient only for its local fake-only threat mo
 | Request flood, expensive starts or stream exhaustion | Prototype has a 64 KiB body cap and process-local login/read/write/stream counters. | Add bounded global and per-session request, task-start, active-run, stream-count and maximum-stream-lifetime controls at the gateway and ingress. Prove caps under concurrent load and define alerts/disable-starts behavior. |
 | Gateway outage or bad release | Fake integration stops and restarts the gateway while the fake Plane remains available; it verifies old in-memory sessions fail. | On a disposable host, verify Plane, SQLite, scheduler and active run remain intact; disable ingress, restore the prior gateway artifact/config, revoke Plane browser sessions and prove public API unreachability. No real production OCI evidence exists. |
 
-**Decision:** Keep the gateway non-deployable until the proposed Unix-socket transport is implemented and tested. The current remote listener is Tailscale-specific; the local POC's in-memory OIDC/session implementation is not the production session authority. Production direction is a stateless constrained gateway that preserves Plane-owned OIDC/session checks and has no Plane bearer. The socket ACL, canonical proxy-header contract and direct-access denial are specified in `docs/adr/remote-auth-design.md` as a proposal, not shipped behavior.
+Phase 2A adds the opt-in Plane Unix listener for browser auth and the workspace alias projection. The gateway process, public task operations and disposable-host confinement evidence are still required before deployment. The production direction is a stateless constrained gateway that preserves Plane-owned OIDC and session checks without a Plane bearer. See the [remote-auth ADR](../adr/remote-auth-design.md#colocated-oci-gateway-transport).
 
 ## Operation-to-capability contract
 
@@ -129,7 +129,7 @@ Local evidence does not prove the OCI ingress firewall, DNS, public TLS, Vercel 
 
 Rollback order after an approved canary: disable the ingress rule first; verify the public API is unreachable and the Plane remains private; revoke Plane browser sessions through local recovery; stop the gateway only; restore the prior gateway artifact/config and, separately if needed, ingress TLS configuration; leave Plane, scheduler, backups, heartbeat and active task state intact; restore the previous static frontend separately if needed. Verify via local CLI readback and port reachability. A gateway rollback must never restore or replace the Plane database for an ingress-only change.
 
-## Architecture review resolution (proposed; owner acceptance required)
+## Architecture review resolution
 
 The normative trust contract is the colocated transport section of `docs/adr/remote-auth-design.md`. This matrix does not authorize runtime changes.
 
@@ -137,9 +137,9 @@ The normative trust contract is the colocated transport section of `docs/adr/rem
 |---|---|
 | Private Tailscale coexistence | Separate public UDS and existing private TCP listeners; separate origins, session audiences and proxy validators. Cross-transport cookies, state and forged identity headers fail; private CLI and Tailscale regression passes. |
 | Local API isolation | Dedicated Gateway account, AF_UNIX-only confinement, private network namespace, restricted mounts and no inherited TCP descriptors. Prove the actual service cannot connect to private/local TCP or unexpected sockets. UDS ACLs alone are insufficient. |
-| Credential lifecycle | No Gateway bearer; prove protected Plane-only OIDC and ingress-only TLS loading, isolated rotation, public session revocation, socket access withdrawal and termination of existing connections. Owner must accept this replacement gate. |
+| Credential lifecycle | No Gateway bearer; prove protected Plane-only OIDC and ingress-only TLS loading, isolated rotation, public session revocation, socket access withdrawal and termination of existing connections. |
 | Client IP | Single TLS ingress derives IP from network peer and overwrites headers; Gateway accepts only restricted ingress UDS and validates canonical metadata. Spoofed/duplicate headers fail closed. |
 | Budgets | Global and per-IP admission before bounded keyed-cookie-digest accounting; no raw cookie storage. Plane owns authoritative session/start/active-run limits, including restart reconciliation. Test churn, caps, maximum SSE lifetime, revocation and cleanup. |
 | Gateway compromise | Plane independently denies unreviewed operations and grants even on its authenticated public socket; private grants never leak into public policy. |
 
-The private Tailscale listener stays unchanged. Production uses the existing Plane Secure, HttpOnly, host-only SameSite=Strict cookie policy; POC Lax is not the production policy. The ingress owns TLS; Gateway receives no TLS private key. Public listener and shared auth/config implementation require owner coordination before edits. All host evidence remains pending; no deployment is authorized.
+The private Tailscale listener stays unchanged. Production uses the existing Plane Secure, HttpOnly, host-only SameSite=Strict cookie policy; POC Lax is not the production policy. The ingress owns TLS; Gateway receives no TLS private key. Disposable-host evidence remains pending. Deployment requires separate approval.
