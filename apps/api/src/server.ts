@@ -1822,7 +1822,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.get<{ Params: { id: string } }>("/api/tasks/:id/events/stream", read.stream, (req, reply) => {
     const row = tasks.get(req.params.id);
     if (!row) return reply.status(404).send({ error: "not found" });
-    sseHeaders(reply);
+    sseHeaders(reply, req.cred?.kind === "remote" && req.headers.origin === config.api.remote?.webOrigin ? req.headers.origin : undefined);
     send(reply, { kind: "state", state: { state: row.state, phase: row.activity_phase ?? undefined, wait: scheduler.condition(row.id), schedulerEnabled: scheduler.enabled, stage: stages.of(row.id) } });
     const unsubscribe = bus.subscribe(req.params.id, (payload) => send(reply, payload));
     req.raw.on("close", unsubscribe);
@@ -2319,12 +2319,13 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   return { holdBoot, releaseBoot, app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
 }
 
-function sseHeaders(reply: FastifyReply): void {
+function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {
   reply.raw.writeHead(200, {
     "content-type": "text/event-stream",
-    "cache-control": "no-cache",
+    "cache-control": "no-store",
     connection: "keep-alive",
     "x-accel-buffering": "no",
+    ...(corsOrigin ? { "access-control-allow-origin": corsOrigin, "access-control-allow-credentials": "true", vary: "Origin" } : {}),
   });
   reply.raw.write(":ok\n\n");
 }
