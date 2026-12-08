@@ -113,6 +113,8 @@ describe("named MCP credential", () => {
     expect(next.capabilities).toEqual(["tasks.read", "tasks.create", "tasks.start"]);
     expect(readCredential(namedCredentialPath(config.dir, "mcp")).secrets.find((x) => x.kid === mcp.kid)!.notAfter).not.toBeNull();
     expect(readCredential(credentialPath(config.dir))).toEqual(mainAfter);
+    // A running API observes an atomic named-credential rotation on its next request.
+    expect((await call("GET", "/api/tasks", bearer(mcp.secret))).status).toBe(401);
     expect((await call("GET", "/api/tasks", bearer(next.secret))).status).toBe(200);
     expect((await call("GET", "/api/tasks", main())).status).toBe(200);
   });

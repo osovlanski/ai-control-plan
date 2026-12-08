@@ -86,14 +86,30 @@ export function rotateNamedCredential(dir: string, name: string, graceSeconds: n
 
 export class CredentialStore {
   private file: CredentialFile; private named: CredentialSecret[]; private reloadPromise?: Promise<void>; private lastReload=0;
+  private fingerprint: string;
   /** `namedDir`: also accept the named credential files in that directory (the server passes its config dir). */
-  constructor(readonly path:string, readonly now:()=>Date=()=>new Date(), readonly namedDir?:string) { this.file=readCredential(path); this.named=this.readNamed(); }
+  constructor(readonly path:string, readonly now:()=>Date=()=>new Date(), readonly namedDir?:string) { this.file=readCredential(path); this.named=this.readNamed(); this.fingerprint=this.sourceFingerprint(); }
+  private sourceFingerprint():string {
+    const of = (path:string) => { try { const s=lstatSync(path); return `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`; } catch { return "missing"; } };
+    // Named credentials are atomically replaced in one directory. Its metadata changes on add,
+    // replace and removal, so an already-running API notices rotations without restarting Plane.
+    return `${of(this.path)}|${this.namedDir?of(this.namedDir):""}`;
+  }
+  private refreshIfChanged():void {
+    const fingerprint=this.sourceFingerprint(); if(fingerprint===this.fingerprint) return;
+    try { this.file=readCredential(this.path); this.named=this.readNamed(); }
+    catch {
+      // A malformed or inaccessible credential source must not leave its previous key usable.
+      this.file={version:1,secrets:[]}; this.named=[];
+    }
+    this.fingerprint=this.sourceFingerprint();
+  }
   private readNamed():CredentialSecret[]{ return this.namedDir ? namedCredentialPaths(this.namedDir).flatMap(p=>readCredential(p).secrets) : []; }
   /** The main file's secrets only (what the CLI, `open` and the browser use). */
   all(){ return this.file.secrets; }
-  active(){ return [...this.file.secrets,...this.named].filter(s=>isActive(s,this.now())); }
+  active(){ this.refreshIfChanged(); return [...this.file.secrets,...this.named].filter(s=>isActive(s,this.now())); }
   byKid(kid:string){ return this.active().find(s=>s.kid===kid); }
   /** A main-file secret only: bootstrap never mints a browser session from a named credential. */
-  mainByKid(kid:string){ return this.file.secrets.find(s=>s.kid===kid&&isActive(s,this.now())); }
+  mainByKid(kid:string){ this.refreshIfChanged(); return this.file.secrets.find(s=>s.kid===kid&&isActive(s,this.now())); }
   async reloadOnMiss():Promise<void>{ if(this.reloadPromise) return this.reloadPromise; const wait=Math.max(0,250-(Date.now()-this.lastReload)); this.reloadPromise=new Promise(r=>setTimeout(r,wait)).then(()=>{this.file=readCredential(this.path);this.named=this.readNamed();this.lastReload=Date.now();}).finally(()=>{this.reloadPromise=undefined;}); return this.reloadPromise; }
 }
