@@ -298,8 +298,8 @@ merge must not accidentally enable remote mode.
 | --- | --- |
 | `api.auth.mode: local | remote` | Absent means local; unknown/malformed value is an error. No ambient environment override, CLI bypass or generic `allowNonLoopback`. |
 | `api.host`, `api.port` | Existing defaults/refusal retained in local mode. Non-loopback allowed only with explicit remote mode and every remote dependency validated before listen. Remote mode may bind loopback for testing/approved ingress. |
-| `api.auth.remote.canonicalOrigin` | Required normalized HTTPS API origin, independent of bind host. |
-| `api.auth.remote.browserOrigin` | Required exact HTTPS frontend origin; equal to canonical origin for one-origin topology. One extra exact origin for B; no previews. |
+| `api.remote.canonicalOrigin` | Required normalized HTTPS API origin, independent of bind host. |
+| `api.remote.webOrigin` | Optional exact normalized HTTPS frontend origin; defaults to `canonicalOrigin`. Split-origin use must be a controlled same-site sibling; no previews. |
 | `api.auth.remote.transport` | Explicit `direct-tls` with readable protected certificate/key references, or `trusted-proxy` with nonempty explicit peer addresses/CIDRs and fixed header contract. No permissive default trust. |
 | `api.auth.remote.identity` | Required pinned issuer, client ID, protected client-secret reference if needed, fixed callback path and nonempty exact owner `(issuer, subject, workspaceId, grants)` mapping. Validate issuer match and supported flow/algorithms; no dynamic issuer input. |
 | `api.auth.remote.session` | Explicit positive bounded absolute/idle TTL, idle <= absolute, restart revocation policy; no infinite lifetime. |
@@ -455,7 +455,8 @@ own (unknown keys anywhere are errors) and never rides the permissive `api` merg
 api:
   remote:
     port: <loopback port, not api.port>
-    canonicalOrigin: https://<box>.<tailnet>.ts.net   # browser + API origin, no path
+    canonicalOrigin: https://<box>.<tailnet>.ts.net   # API origin and fixed callback, no path
+    webOrigin: https://<app>.<controlled-domain>      # optional; exact Vercel Web origin, same-site sibling only
     transport: { kind: trusted-proxy, peers: ["127.0.0.1"], tailscaleUserLogin: <owner's tailnet login> }
     identity:
       issuer: https://accounts.google.com
@@ -524,7 +525,7 @@ the owner's retention decision (question 7).
 | Canonical proxy | yes | test "canonical proxy contract" ×2 |
 | Limits / secrecy | yes | test "limits and secrecy" ×2 |
 | Local / remote configuration | yes | test "local and remote coexistence" ×2; existing `auth.test.ts`, `auth.spec.ts` unchanged |
-| Two-origin B browser matrix | not applicable: topology C (one origin) chosen | — |
+| Two-origin B browser matrix | real-browser case added for Vercel-style sibling origins; blocked in the current worktree because its Chromium shim is broken and download returns 403 | `apps/web/e2e/split-origin-remote-auth.spec.ts` |
 
 ### A9. Left for B3 (owner, on the box)
 
@@ -532,3 +533,28 @@ Create the Google Web OAuth client with the fixed redirect URI, obtain the owner
 band, write the secret file (mode 600), add `api.remote`, set `mcp.webOrigin` to the same
 canonical origin so MCP Web links open the private link, restart, then point Tailscale Serve
 (HTTPS, tailnet only, never Funnel) at the remote port. None of that is done by B2.
+
+### Vercel split-origin API contract (implementation preparation)
+
+The Plane remote-auth listener supports an optional `api.remote.webOrigin`, an exact normalized
+HTTPS origin for the static Web app. It defaults to `canonicalOrigin` and does not change the
+current one-origin/Tailscale Serve behavior. In a split deployment, `canonicalOrigin` remains the
+API authority and fixed OIDC callback origin; successful login and error-page links return to
+`webOrigin`. The Web origin must be an owner-controlled sibling site so the existing `Secure;
+SameSite=Strict` session cookie is eligible for credentialed browser requests. Unrelated-site
+cookies and Vercel preview origins are not supported.
+
+The remote listener sends credentialed CORS headers only for that exact origin. Its unauthenticated
+preflight route accepts only `GET`, `HEAD` or `POST` and the explicit `content-type`,
+`x-csrf-token` and `last-event-id` request headers. It returns no session data and does not refresh
+idle expiry. Every unsafe API request still requires the exact configured Origin and the session's
+CSRF token. The raw SSE response carries the matching allow-origin/credentials headers; SSE remains
+read-only and session-authenticated. No wildcard, reflected origin, URL token, or browser bearer is
+introduced.
+
+This contract is verified by real-socket API tests for allowed and hostile origins, preflight,
+CSRF-protected creation and SSE response headers. It is not yet production-browser evidence. The
+Vercel-to-OCI gateway remains unimplemented: it must be a stateless private reverse proxy to the
+Plane remote listener, with a separately reviewed upstream trust contract. The current trusted
+proxy contract is Tailscale Serve only; do not claim the proxy-to-Plane hop or the public gateway is
+production-ready based on this change.
