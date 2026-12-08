@@ -269,7 +269,6 @@ test("deny and cancel confirm inline; n backs out", async ({ context }) => {
   await page.keyboard.press("d");
   await expect(status).toContainText(`deny`);
   await expect(status).toContainText("[y/n]");
-  await shell.locator(".sv-status").click();
   await page.keyboard.press("n");
   await expect(status).toContainText("deny not sent");
   expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
@@ -322,6 +321,7 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await expect(shell.locator(".sv-status")).toContainText("deny ");
   await expect(shell.locator(".sv-status")).toContainText("[y/n]");
   expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
+  await shell.locator(".sv-status").click();
   await page.keyboard.press("n");
   await expect(shell.locator(".sv-status")).toContainText("deny not sent");
   await shortcuts.getByRole("button", { name: "Approve" }).click();
