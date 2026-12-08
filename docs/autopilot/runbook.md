@@ -124,6 +124,56 @@ plane or the network is down while it should be working. Stopping the autopilot 
 `paused` row so stopped time is never counted as a gap. The report shows `silence` and `failed`
 gaps, or "not tracked" if the key is missing.
 
+### G17 outage drill
+
+This drill proves the dead-man's switch end to end (plan §G, G17): stop the Plane for 20 minutes
+inside a window and confirm that the alert arrives, then confirm the recovery. It passed on
+2026-12-06. Only itay runs it, and only in a window approved for the drill. `<plane-unit>` is the
+Plane's systemd user unit on the box.
+
+1. **Verify a fresh ping.** In the check's dashboard, the last ping must be newer than one
+   `intervalMs` (10 min) and the check must be up. On the box, `GET /api/autopilot/report` (or the
+   morning report) must show recent pings with 0 failed. If the last ping is stale, fix that first:
+   the drill would then measure the old silence, not the outage.
+2. **Verify an idle approved window.** `GET /api/autopilot` must show `status: running` (the
+   heartbeat only pings while not `stopped`), an open `window`, and no `attempt` in flight. If
+   something is running, `drain` and wait for it to settle, or pick another window. Do not stop the
+   autopilot for the drill: a stop writes a `paused` row and the drill would test nothing.
+3. **Schedule the automatic restart first.** Before you stop anything, arm a one-shot timer that
+   starts the Plane again 20 minutes later, so recovery does not depend on you or on your SSH
+   session:
+
+   ```sh
+   systemd-run --user --on-active=20min --unit=aos-g17-restart systemctl --user start <plane-unit>
+   systemctl --user list-timers aos-g17-restart.timer    # armed, about 20 min left
+   ```
+
+4. **Start the controlled 20-minute Plane outage.** Note the time, then
+   `systemctl --user stop <plane-unit>`. Leave the network and the host up: the drill tests the
+   Plane going silent, not the box.
+5. **Confirm the DOWN email.** The monitor's deadline runs from the **last successful ping**, not
+   from the moment you stopped the Plane: the alert is due at last ping + period + grace. With a
+   10-minute period and a few minutes of grace, expect the DOWN email roughly 10 to 15 minutes
+   after the last ping, which can be well before 20 minutes into the outage. In the 2026-12-06
+   drill the Plane stopped at 11:18:55 UTC and the DOWN email arrived at 11:26:42 UTC, under 8
+   minutes later, because the last ping was already a few minutes old. No email by last ping +
+   period + grace is a FAIL.
+6. **Verify the restarted API.** When the timer fires, check `systemctl --user status <plane-unit>`,
+   then `GET /api/autopilot` on `localhost:<port>`: it must answer, and `status` must still be
+   `running` (the state survives a restart). In the drill the timer started the Plane at
+   11:39:03 UTC and the API listened at 11:39:13 UTC.
+7. **Confirm the UP email.** The first ping after a restart is sent one `intervalMs` after the
+   Plane starts, not at once, so the UP email comes about 10 minutes after the restart (11:49:10
+   UTC in the drill). Then watch two more pings arrive at the 10-minute cadence. The report for
+   the window shows the outage as a `silence` gap.
+8. **Clean up.** `systemctl --user list-timers` must no longer list `aos-g17-restart`. Record the
+   stop, DOWN email, restart, API-listening and UP email times in the Stage 4 backlog entry, not
+   in this runbook. Never paste the check URL or its ping key anywhere: it is a secret.
+
+If the restart timer did not fire, start the Plane by hand and record the drill as FAIL. If no
+DOWN email arrives, the drill FAILs whatever happens next: check the check's period, grace and
+email integration before trying again.
+
 ## 6. What waits for you
 
 | You see | Meaning | You do |
