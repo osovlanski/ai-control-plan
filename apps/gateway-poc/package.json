@@ -1,0 +1,21 @@
+{
+  "name": "@agent-plane/gateway-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm exec tsx src/main.ts",
+    "typecheck": "pnpm exec tsc --noEmit",
+    "test": "pnpm exec vitest run"
+  },
+  "dependencies": {
+    "@agent-plane/core": "workspace:*",
+    "@agent-plane/oidc": "workspace:*",
+    "fastify": "5.12.1"
+  },
+  "devDependencies": {
+    "@agent-plane/api": "workspace:*",
+    "@agent-plane/cli": "workspace:*",
+    "@types/node": "22.20.1",
+    "vitest": "3.2.7"
+  }
+}

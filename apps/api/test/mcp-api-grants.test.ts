@@ -316,6 +316,17 @@ describe("the narrow credential reaches nothing but read, create and start (acce
   });
 });
 
+describe("dedicated browser route-preview grant", () => {
+  it("allows route preview without granting other task writes", async () => {
+    await boot();
+    const taskId = (await call("POST", "/api/tasks", main(), { goal: "route grant", repoPath: repo })).body.taskId as string;
+    const scoped = rotateNamedCredential(config.dir, "gateway-route", 0, ["tasks.read", "tasks.route"]);
+    expect((await call("POST", `/api/tasks/${taskId}/route`, bearer(scoped.secret), {})).status).toBe(200);
+    expect((await call("POST", `/api/tasks/${taskId}/cancel`, bearer(scoped.secret), {})).status).toBe(403);
+    expect((await call("POST", `/api/tasks/${taskId}/start`, bearer(scoped.secret), {})).status).toBe(403);
+  });
+});
+
 describe("GET /api/workspace advertises the aliases and the Web origin", () => {
   it("lists alias names, never alias paths", async () => {
     await boot();

@@ -17,6 +17,7 @@ import {
 import { CompositionPanel } from "./Composition.js";
 import { VerificationChecks, VerificationVerdict } from "./VerificationChecks.js";
 import { Button, Card, StateBadge, tokens } from "./ui.jsx";
+import { apiUrl } from "./api-origin.js";
 
 type Tab = "activity" | "usage" | "routing" | "provenance" | "composition" | "progress" | "handoff" | "compare" | "sessions";
 
@@ -50,7 +51,7 @@ export function openTaskEventStream(
   onMessage: (message: MessageEvent<string>) => void,
   handlers: { onOpen?: () => void; onError?: (source: EventSource) => void } = {},
 ): EventSource {
-  const source = new EventSource(`/api/tasks/${taskId}/events/stream`, { withCredentials: true });
+  const source = new EventSource(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/events/stream`), { withCredentials: true });
   let probed = false;
   source.onerror = () => {
     if (source.readyState === EventSource.CLOSED && !probed) {
@@ -520,7 +521,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
             </div>
           ))}
           <p style={{ marginTop: "1rem", fontSize: "0.82rem", color: tokens.muted }}>
-            <a href={`/api/tasks/${taskId}/files/progress.md`} target="_blank" rel="noreferrer">
+            <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/progress.md`)} target="_blank" rel="noopener">
               View rendered progress.md →
             </a>
           </p>
@@ -641,7 +642,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
 
           {checkpoints.length > 0 && (
             <p style={{ marginTop: "1rem", fontSize: "0.82rem", color: tokens.muted }}>
-              <a href={`/api/tasks/${taskId}/files/handoff.md`} target="_blank" rel="noreferrer">
+              <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/handoff.md`)} target="_blank" rel="noopener">
                 View the handoff package the next assistant would receive →
               </a>
             </p>
