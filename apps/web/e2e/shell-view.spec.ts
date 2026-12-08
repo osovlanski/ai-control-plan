@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 6274)
-Total output lines: 431
-
 /**
  * Shell view (parts A, B1 and B2): the Overview as a Linux-style shell, driven keyboard-only against the
  * real in-process API. Two fake assistants, one running task, one awaiting approval and one waiting.
@@ -132,7 +129,172 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await page.keyboard.press("k");
   await expect(rowOf(page, ids.approval)).toHaveAttribute("aria-selected", "true");
 
-  a…2274 tokens truncated…valuate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
+  await expect(shell.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shell.getByRole("region", { name: "Event log" })).toBeVisible();
+
+  await page.keyboard.press("?");
+  await expect(shell.getByRole("dialog", { name: "Keys" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shell.getByRole("dialog", { name: "Keys" })).toHaveCount(0);
+
+  await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
+  await page.keyboard.press("a");
+  await h.waitForState(ids.approval, "COMPLETED");
+  await expect(rowOf(page, ids.approval)).toContainText("COMPLETED");
+  await expect(cells(ids.approval).nth(2)).toHaveText("done");
+  await expect(cells(ids.approval).nth(2)).toHaveAttribute("title", "terminal");
+  await expect(cells(ids.approval).nth(11)).toHaveText("Push the release branch [FAKE:APPROVAL]");
+  await expect(top).toContainText("0 need you");
+
+  // Keys do not fire from the command line; Esc leaves it.
+  await page.keyboard.press("/");
+  const cmd = shell.getByRole("textbox", { name: /agentic-os \[.*\]\$/ });
+  await expect(cmd).toBeFocused();
+  await page.keyboard.type("jk fix the flaky schedule-queue test");
+  await expect(cmd).toHaveValue("jk fix the flaky schedule-queue test");
+  await expect(rowOf(page, ids.approval)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Tab");
+  const preview = shell.getByLabel("Route preview");
+  await expect(preview).toContainText("route →");
+  const created = h.built.tasks.list().find(t => t.goal === "jk fix the flaky schedule-queue test")!;
+  expect(created.state).not.toBe("RUNNING");
+  await expect(cmd).toBeFocused();
+  await page.screenshot({ path: info.outputPath("shell-preview-1280.png") });
+  await page.keyboard.press("Enter");
+  await expect(shell.locator(".sv-status")).toContainText(`started ${created.id}`);
+  await expect(cmd).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(cmd).not.toBeFocused();
+
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Shell view" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Shell", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", async ({ context }, info) => {
+  const api = await h.privileged();
+  // A checkpoint on the running task gives the files tab something to list.
+  const made = await api.post(`/api/tasks/${ids.running}/checkpoint`);
+  expect(made.ok()).toBe(true);
+  // The plane's K9 read, scripted at the route as operator-closure.spec does: the fake's own observation needs a sampler tick.
+  const observation: TaskContext = {
+    status: "known", sessionId: "es_tabs",
+    observation: { sequence: 2, observedAt: "2026-11-06T07:00:00Z", occupancyTokens: 82_000, occupancySource: "provider-reported",
+      effectiveWindowTokens: 180_000, effectiveWindowSource: "provider-reported", pressure: 0.46, freshness: "live",
+      breakdown: [{ category: "system", tokens: 4_000 }, { category: "messages", tokens: 78_000 }] },
+    autoCompaction: { observed: true, count: 1 },
+  };
+  await context.route(`**/api/tasks/${ids.running}/context`, route => route.fulfill({ json: observation }));
+  const page = await h.openApp(context);
+  const shell = await openShell(page);
+  await page.locator("body").click({ position: { x: 1, y: 1 } });
+  const tabs = shell.getByRole("tablist", { name: "Detail tabs" });
+  const selected = () => tabs.locator('[aria-selected="true"]');
+  await expect(selected()).toHaveText(/1\s*log/);
+  await expect(shell.getByRole("region", { name: "Event log" })).toContainText("approval.requested");
+
+  // Select the running task, then 2: verify. The task's run has not ended, so there is no result yet, and nothing is invented.
+  await page.keyboard.press("j");
+  await expect(rowOf(page, ids.running)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("2");
+  await expect(selected()).toHaveText(/2\s*verify/);
+  const verify = shell.getByRole("region", { name: "Verification" });
+  await expect(verify).toBeVisible();
+  await expect(verify).toContainText("no verification result yet");
+  await page.screenshot({ path: info.outputPath("tabs-verify-1280.png") });
+
+  // 3: files. Branch, changed files and the checkpoint with its git ref.
+  await page.keyboard.press("3");
+  await expect(selected()).toHaveText(/3\s*files/);
+  const files = shell.getByRole("region", { name: "Files" });
+  await expect(files).toContainText("branch");
+  await expect(files.getByRole("list", { name: "Checkpoints" }).getByRole("listitem")).toHaveCount(1);
+  await expect(files.getByRole("list", { name: "Checkpoints" })).toContainText((await made.json()).id);
+
+  // 4: ctx. The scripted 0.46 observation, shown as the plane sent it.
+  await page.keyboard.press("4");
+  await expect(selected()).toHaveText(/4\s*ctx/);
+  const ctx = shell.getByRole("region", { name: "Context" });
+  await expect(ctx.getByLabel("Context observation")).toContainText("46%");
+  await expect(ctx.getByLabel("Context observation")).toContainText("provider-reported");
+  await expect(ctx.getByLabel("Context observation")).toContainText("live");
+  await expect(ctx.getByLabel("Context observation")).toContainText("observed ×1");
+  await expect(ctx.getByRole("list", { name: "Context breakdown" })).toContainText("messages 78k");
+  // The CTX column reads the same observation.
+  await expect(rowOf(page, ids.running).getByRole("cell").nth(8)).toHaveText("46%");
+  // Stale: the percent stays but is dimmed, as in the column.
+  observation.observation!.freshness = "stale";
+  await expect(ctx.getByLabel("Context observation")).toContainText("stale", { timeout: 10_000 });
+  await page.screenshot({ path: info.outputPath("tabs-ctx-1280.png") });
+
+  // The tab holds while the selection moves; the other task has its own ctx read.
+  await page.keyboard.press("j");
+  await expect(selected()).toHaveText(/4\s*ctx/);
+  await page.keyboard.press("k");
+
+  // Enter opens the Inspector from any tab; a number key leaves it for that tab; Esc goes back, then to the log.
+  await page.keyboard.press("Enter");
+  await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shell.getByRole("region", { name: "Context" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("2");
+  await expect(shell.getByRole("region", { name: "Verification" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(selected()).toHaveText(/1\s*log/);
+  await expect(shell.getByRole("region", { name: "Event log" })).toBeVisible();
+
+  // Keys do not fire from the command line.
+  await page.keyboard.press("/");
+  await page.keyboard.type("3 files");
+  await expect(selected()).toHaveText(/1\s*log/);
+  await page.keyboard.press("Escape");
+  // The help names the tab keys.
+  await page.keyboard.press("?");
+  await expect(shell.getByRole("dialog", { name: "Keys" })).toContainText("detail tab: log, verify, files, ctx");
+  await page.keyboard.press("Escape");
+  await api.dispose();
+});
+
+test("deny and cancel confirm inline; n backs out", async ({ context }) => {
+  const page = await h.openApp(context);
+  const shell = await openShell(page);
+  await expect(rowOf(page, ids.approval)).toHaveAttribute("aria-selected", "true");
+  await page.locator("body").click({ position: { x: 1, y: 1 } });
+  await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
+  const status = shell.locator(".sv-status");
+  await page.keyboard.press("d");
+  await expect(status).toContainText(`deny`);
+  await expect(status).toContainText("[y/n]");
+  await page.keyboard.press("n");
+  await expect(status).toContainText("deny not sent");
+  expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
+  await page.keyboard.press("d");
+  await page.keyboard.press("y");
+  await h.waitForState(ids.approval, "FAILED");
+
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  const target = await shell.getByRole("region", { name: "Process list" }).locator('[aria-selected="true"] .sv-pid').innerText();
+  const id = target.replace(/^▸\s*/, "").trim();
+  expect([ids.running, ids.waiting]).toContain(id);
+  await page.keyboard.press("c");
+  await expect(status).toContainText(`cancel ${id}? [y/n]`);
+  await page.keyboard.press("Escape");
+  await expect(status).toContainText("cancel not sent");
+  await page.keyboard.press("c");
+  await page.keyboard.press("y");
+  await h.waitForState(id, "CANCELLED");
+});
+
+test("command parity, fail-closed input, and touch controls at 390px", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shell = await openShell(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(shell.getByRole("region", { name: "Process list" }).getByRole("row")).toHaveCount(4);
   const shortcuts = shell.getByRole("navigation", { name: "Shell shortcuts" });
   await expect(shortcuts.getByRole("button", { name: "New goal" })).toBeVisible();
