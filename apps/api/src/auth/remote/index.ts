@@ -124,6 +124,10 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     if (isApiRequest(req) && !reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
   });
 
+  // Registration is authenticated/remote so the central route guard keeps its fail-closed
+  // invariant. The remote onRequest gate answers valid preflight before requiring a session.
+  app.options("/api/*", { config: { auth: { require: REMOTE_SESSION_RULE }, listener: "remote" as const } }, async (_req, reply) => reply.code(404).send({ error: "not found" }));
+
   const unauthenticated = (reply: FastifyReply) => reply.code(401).header("X-Control-Plane-Api-Version", CONTROL_PLANE_API_VERSION)
     .send({ error: "unauthenticated", mode: "remote", login: "/api/auth/login" });
   const tooMany = (reply: FastifyReply, retryAfter: number) => reply.code(429).header("retry-after", String(retryAfter)).send({ error: "rate limited" });
@@ -131,7 +135,7 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     .header("content-type", "text/html; charset=utf-8").header("cache-control", "no-store").header("referrer-policy", "no-referrer")
     .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
     .header("set-cookie", `${REMOTE_LOGIN_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`)
-    .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><body style="font-family:system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1>${escapeHtml(title)}</h1>${body}<p><a href="/">Back to Agentic OS</a></p></body>`);
+    .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><body style="font-family:system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1>${escapeHtml(title)}</h1>${body}<p><a href="${escapeHtml(cfg.webOrigin)}/">Back to Agentic OS</a></p></body>`);
 
   /** Persistent login budget (survives restart). Store failure fails closed. */
   const loginBudget = (req: FastifyRequest, reply: FastifyReply): FastifyReply | undefined => {
@@ -191,7 +195,7 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     registerSecret(s.handle); registerSecret(s.csrf);
     csrfTokens.set(s.id, s.csrf);
     audit("callback", "owner", { session: s.id });
-    return reply.code(303).header("location", `${cfg.canonicalOrigin}/`).header("cache-control", "no-store").header("referrer-policy", "no-referrer")
+    return reply.code(303).header("location", `${cfg.webOrigin}/`).header("cache-control", "no-store").header("referrer-policy", "no-referrer")
       .header("set-cookie", [
         `${REMOTE_SESSION_COOKIE}=${s.handle}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${cfg.session.absoluteTtlSeconds}`,
         `${REMOTE_LOGIN_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
@@ -240,6 +244,14 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
       return reply.code(403).header("cache-control", "no-store").send({ error: "forbidden" });
     }
     clientAddresses.set(req.raw, contract.clientAddress);
+    const requestOrigin = req.headers.origin;
+    if (requestOrigin === cfg.webOrigin) {
+      reply.header("access-control-allow-origin", cfg.webOrigin)
+        .header("access-control-allow-credentials", "true")
+        .header("vary", "Origin");
+    } else if (requestOrigin !== undefined) {
+      reply.header("vary", "Origin");
+    }
     // C1: the matched route decides (find-my-way decodes `/%61pi/…` to `/api/…`); unmatched targets
     // that could read as /api/ are gated too, before the 404.
     if (!isApiRequest(req)) return undefined; // the SPA shell and its assets carry no data
@@ -248,10 +260,32 @@ export function registerRemoteAuth(app: FastifyInstance, deps: { config: { dir: 
     if (routeCfg?.listener === "local" || (routeCfg?.auth === null && routeCfg.listener !== "remote")) return reply.code(404).send({ error: "not found" });
     if (routeCfg?.auth === null) return undefined; // login + callback: their own transaction checks and budget
 
+    if (req.method === "OPTIONS") {
+      if (req.headers.origin !== cfg.webOrigin) return reply.code(403).send({ error: "origin rejected" });
+      const method = req.headers["access-control-request-method"]?.toUpperCase();
+      if (!method || !["GET", "HEAD", "POST"].includes(method)) return reply.code(403).send({ error: "method rejected" });
+      const requestedHeaders = (req.headers["access-control-request-headers"] ?? "").split(",").map((header) => header.trim().toLowerCase()).filter(Boolean);
+      const allowedHeaders = new Set(["content-type", "x-csrf-token", "last-event-id"]);
+      if (requestedHeaders.some((header) => !allowedHeaders.has(header))) return reply.code(403).send({ error: "header rejected" });
+      return reply.code(204)
+        .header("access-control-allow-methods", "GET, HEAD, POST, OPTIONS")
+        .header("access-control-allow-headers", "content-type, x-csrf-token, last-event-id")
+        .header("access-control-max-age", "600")
+        .header("vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
+        .send();
+    }
+
     // Origin before anything else: a hostile Origin is never overridden by Fetch Metadata.
     const origin = req.headers.origin;
     const unsafe = !SAFE_METHODS.has(req.method);
-    if (origin !== undefined ? origin !== cfg.canonicalOrigin : (unsafe || req.headers["sec-fetch-site"] !== "same-origin")) {
+    const rawPath = (req.raw.url ?? "/").split("?")[0]!;
+    const sameSiteMarkdownNavigation = req.method === "GET"
+      && /^\/api\/tasks\/[A-Za-z0-9_-]{1,128}\/files\/(progress|handoff)\.md$/.test(rawPath)
+      && origin === undefined
+      && req.headers["sec-fetch-site"] === "same-site"
+      && req.headers["sec-fetch-mode"] === "navigate"
+      && req.headers["sec-fetch-dest"] === "document";
+    if (origin !== undefined ? origin !== cfg.webOrigin : (unsafe || (req.headers["sec-fetch-site"] !== "same-origin" && !sameSiteMarkdownNavigation))) {
       return reply.code(403).send({ error: "cross-origin" });
     }
     // Only the remote session cookie authenticates here: never a bearer, never a local cookie.
