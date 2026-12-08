@@ -14,6 +14,7 @@ import {
 import { readSession, readVerification, usePendingApprovals, useProcessDetails, useTabRead } from "./reads.js";
 import { DetailTabs, TAB_REGION, type FilesData, type VerifyData } from "./DetailTabs.js";
 import { TABS, lastRunId, type TabId } from "./tabs.js";
+import { completeShellInput, parseShellInput, SHELL_COMMANDS, type ShellCommand } from "./commands.js";
 
 /** What Tab showed for the current command line. Enter runs exactly this. */
 const NO_SESSIONS: SessionSummary[] = [];
@@ -154,16 +155,62 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
     return p;
   };
 
+  const runCommand = async (command: ShellCommand) => {
+    switch (command.kind) {
+      case "help": setHelp(true); setStatus("Commands start with : · plain text creates a mission goal"); return;
+      case "status":
+        setStatus(`${rows.length} task${rows.length === 1 ? "" : "s"} · ${needYou} need you${current ? ` · selected ${current.pid} ${current.state}` : " · no task selected"}${unavailable.length ? ` · unavailable: ${unavailable.join(", ")}` : error ? ` · task read failed: ${error}` : ""}`);
+        return;
+      case "list":
+        list.current?.focus(); setStatus(`${rows.length} task${rows.length === 1 ? "" : "s"} · ${needYou} need you`); return;
+      case "inbox": {
+        const first = rows.find(row => row.state === "NEEDS-YOU");
+        if (first) { setSelectedId(first.pid); setInspecting(false); setStatus(`selected ${first.pid} · pending approval`); }
+        else setStatus("inbox empty · no task needs your attention");
+        return;
+      }
+      case "show": {
+        const row = rows.find(item => item.pid === command.id);
+        if (!row) { setStatus(`task ${command.id} is not in the current task list; refresh and try again`); return; }
+        setSelectedId(row.pid); setInspecting(true); setStatus(`showing ${row.pid}`); return;
+      }
+      case "new":
+      case "route": {
+        setLine(command.goal); setBusy(true);
+        try { await runPreview(command.goal); setStatus(command.kind === "route" ? "route preview ready · Enter starts after review" : "task preview ready · Enter starts after review"); }
+        catch (e) { setStatus(`preview: ${(e as Error).message}`); }
+        finally { setBusy(false); }
+        return;
+      }
+      case "approve": approve(); return;
+      case "deny": askDeny(); return;
+      case "stop":
+        if (!current) setStatus("select a task before stopping it");
+        else setConfirm({ kind: "cancel", taskId: current.pid });
+        return;
+      case "refresh": refresh(); setStatus("refreshing task and event snapshot…"); return;
+    }
+  };
+
   const tab = async () => {
-    const goal = line.trim();
-    if (!goal || busy) return;
+    const value = line.trim();
+    if (!value || busy) return;
+    if (value.startsWith(":")) {
+      const completion = completeShellInput(value);
+      if (completion) { setLine(completion); setStatus("command completed · press Enter to run"); }
+      else setStatus("no command completion · try :help");
+      return;
+    }
     setBusy(true);
-    try { await runPreview(goal); setStatus(""); } catch (e) { setStatus(`preview: ${(e as Error).message}`); } finally { setBusy(false); }
+    try { await runPreview(value); setStatus(""); } catch (e) { setStatus(`preview: ${(e as Error).message}`); } finally { setBusy(false); }
   };
 
   const enter = async () => {
-    const goal = line.trim();
-    if (!goal || busy) return;
+    const parsed = parseShellInput(line);
+    if (parsed.kind === "empty" || busy) return;
+    if (parsed.kind === "invalid") { setStatus(`${parsed.message} No task was created.`); return; }
+    if (parsed.kind === "command") { await runCommand(parsed.command); return; }
+    const goal = parsed.goal;
     if ((goal === "y" || goal === "n") && focused && current) {
       setLine("");
       if (goal === "y") approve(); else askDeny();
@@ -326,14 +373,23 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
       <label htmlFor="sv-cmd-input">agentic-os [{repoName ?? "no repo: route only"}]$</label>
       <input id="sv-cmd-input" ref={input} value={line} autoComplete="off" spellCheck={false} readOnly={busy}
         aria-describedby="sv-cmd-help"
-        placeholder="describe a goal · Tab previews the route · Enter runs"
+        placeholder=":help · type a goal · Tab previews the route"
         onChange={e => { setLine(e.target.value); if (preview && e.target.value.trim() !== preview.goal) setPreview(null); }}
         onKeyDown={e => {
           if (e.key === "Tab" && !e.shiftKey && line.trim()) { e.preventDefault(); void tab(); }
           if (e.key === "Escape") { e.preventDefault(); input.current?.blur(); list.current?.focus(); }
         }} />
-      <span id="sv-cmd-help" className="sv-hint">[Tab] route preview</span>
+      <span id="sv-cmd-help" className="sv-hint">{line.trimStart().startsWith(":") ? "[Tab] complete command" : "[Tab] route preview"}</span>
     </form>
+    <nav className="sv-shortcuts" aria-label="Shell shortcuts">
+      <button type="button" onClick={() => input.current?.focus()}>New goal</button>
+      <button type="button" onClick={() => void runCommand({ kind: "list" })}>Tasks</button>
+      <button type="button" onClick={() => void runCommand({ kind: "inbox" })}>Inbox</button>
+      <button type="button" onClick={() => void runCommand({ kind: "approve" })} disabled={!focused || busy}>Approve</button>
+      <button type="button" onClick={() => void runCommand({ kind: "deny" })} disabled={!focused || busy}>Deny</button>
+      <button type="button" onClick={() => void runCommand({ kind: "stop" })} disabled={!current || busy}>Stop</button>
+      <button type="button" onClick={() => void runCommand({ kind: "help" })}>Help</button>
+    </nav>
     {preview && <div className="sv-preview-pane"><p className="sv-preview" aria-label="Route preview">
       route → <b>{preview.chosen ?? "no eligible assistant"}</b> · {preview.rule}{preview.composition && ` · ${preview.composition}`} · task {preview.taskId}
     </p>
@@ -345,7 +401,9 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
     <div className="sv-status" role="status">{confirmText || status} {restartOffered && current && snapshot?.detail.id === current.pid && <Restart key={restartOffered.key} taskId={current.pid} busy={busy || restartOffered.checking} onRestart={() => { void act(`restart ${current.pid}`, () => api.restart(current.pid)); }} />}</div>
 
     {help && <div className="sv-help" role="dialog" aria-label="Keys">
-      <p><b>keys</b> <span className="sv-muted">· Esc closes</span></p>
+      <p><b>commands</b> <span className="sv-muted">· Esc closes · plain text remains a goal</span></p>
+      <dl>{SHELL_COMMANDS.map(command => <div key={command.name}><dt><kbd>{command.usage}</kbd></dt><dd>{command.description}</dd></div>)}</dl>
+      <p><b>keys</b></p>
       <dl>{KEYMAP.map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
       <p className="sv-muted">Keys do nothing while the command line has focus, except Esc. In the command line, <kbd>y</kbd> or <kbd>n</kbd> then Enter answers the focused approval.</p>
     </div>}

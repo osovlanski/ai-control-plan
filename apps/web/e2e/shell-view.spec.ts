@@ -269,6 +269,7 @@ test("deny and cancel confirm inline; n backs out", async ({ context }) => {
   await page.keyboard.press("d");
   await expect(status).toContainText(`deny`);
   await expect(status).toContainText("[y/n]");
+  await shell.locator(".sv-status").click();
   await page.keyboard.press("n");
   await expect(status).toContainText("deny not sent");
   expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
@@ -288,6 +289,64 @@ test("deny and cancel confirm inline; n backs out", async ({ context }) => {
   await page.keyboard.press("c");
   await page.keyboard.press("y");
   await h.waitForState(id, "CANCELLED");
+});
+
+test("command parity, fail-closed input, and touch controls at 390px", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shell = await openShell(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const shortcuts = shell.getByRole("navigation", { name: "Shell shortcuts" });
+  await expect(shortcuts.getByRole("button", { name: "New goal" })).toBeVisible();
+  for (const label of ["Tasks", "Inbox", "Approve", "Deny", "Stop", "Help"]) {
+    await expect(shortcuts.getByRole("button", { name: label })).toBeVisible();
+  }
+  const heights = await shortcuts.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
+  expect(heights.every(height => height >= 44)).toBe(true);
+
+  const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
+  await cmd.fill(":task ap");
+  await cmd.press("Tab");
+  await expect(cmd).toHaveValue(":task approve");
+  await cmd.fill(":task ls");
+  await cmd.press("Enter");
+  await expect(shell.locator(".sv-status")).toContainText("3 tasks · 1 need you");
+  await cmd.fill(":task show ");
+  await page.keyboard.type(ids.approval);
+  await cmd.press("Enter");
+  await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
+  await expect(shell.getByRole("region", { name: "Selected task inspector" })).toContainText(ids.approval);
+
+  await cmd.fill(":task deny");
+  await cmd.press("Enter");
+  await expect(shell.locator(".sv-status")).toContainText("deny ");
+  await expect(shell.locator(".sv-status")).toContainText("[y/n]");
+  expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
+  await page.keyboard.press("n");
+  await expect(shell.locator(".sv-status")).toContainText("deny not sent");
+  await shortcuts.getByRole("button", { name: "Approve" }).click();
+  await h.waitForState(ids.approval, "COMPLETED");
+
+  const countBeforeRefusal = h.built.tasks.list().length;
+  await cmd.fill(":ssh production rm -rf /");
+  await cmd.press("Enter");
+  await expect(shell.locator(".sv-status")).toContainText("Unsupported or incomplete command");
+  await expect(shell.locator(".sv-status")).toContainText("No task was created");
+  expect(h.built.tasks.list()).toHaveLength(countBeforeRefusal);
+
+  await shortcuts.getByRole("button", { name: "New goal" }).click();
+  await expect(cmd).toBeFocused();
+  await cmd.fill(":task new Mobile shell parity check");
+  await cmd.press("Enter");
+  await expect(shell.getByLabel("Route preview")).toContainText("route →");
+  const created = h.built.tasks.list().find(task => task.goal === "Mobile shell parity check");
+  expect(created).toBeDefined();
+  expect(created!.state).not.toBe("RUNNING");
+  await cmd.press("Enter");
+  await expect(shell.locator(".sv-status")).toContainText(`started ${created!.id}`);
+  await h.waitForState(created!.id, "COMPLETED");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("shell-command-390.png"), fullPage: true });
 });
 
 for (const scheme of ["light", "dark"] as const) test(`follows the ${scheme} system theme at 1280 and 390`, async ({ context }, info) => {
