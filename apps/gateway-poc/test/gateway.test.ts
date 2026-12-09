@@ -33,6 +33,7 @@ describe("local public-web gateway proof", () => {
     root = undefined;
   });
 
+  // The HTTP, OIDC and stop/restore steps can exceed Vitest’s default on a single CPU.
   it("owner-authenticates, creates and starts a task, approves explicitly, reconnects to the same run, rejects unauthenticated access, and supports CLI-style readback", async () => {
     root = mkdtempSync(join(tmpdir(), "gateway-poc-"));
     const planeHome = join(root, "plane"); const repo = join(root, "repo");
@@ -170,5 +171,5 @@ describe("local public-web gateway proof", () => {
     const taskAfterRollback = await fetch(`${planeOrigin}/api/tasks/${taskId}`, { headers: { authorization: `Bearer ${credential.secret}` } });
     expect(taskAfterRollback.status).toBe(200);
     expect((await taskAfterRollback.json() as { runs: unknown[] }).runs).toHaveLength(1);
-  });
+  }, 15_000);
 });

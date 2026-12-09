@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./protected-unix-listener": "./src/protected-unix-listener.ts"
+    "./protected-unix-listener": "./src/protected-unix-listener.ts",
+    "./public-mission-reads": "./src/public-mission-reads.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

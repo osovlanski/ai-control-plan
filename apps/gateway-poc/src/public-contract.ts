@@ -1,5 +1,6 @@
 import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { isIP } from "node:net";
+import { publicMissionRead, type PublicMissionRead } from "@agent-plane/core/public-mission-reads";
 
 export const CALLBACK = "/api/auth/callback";
 const LOGIN = "/api/auth/login";
@@ -35,6 +36,9 @@ interface PublicRequest {
   target: string;
   origin?: string;
   preflightMethod?: string;
+  read?: PublicMissionRead;
+  address: string;
+  sessionCandidate?: string;
   headers: Record<string, string>;
 }
 
@@ -94,7 +98,8 @@ export function validateRequest(req: IncomingMessage, cfg: PublicHttpConfig): Pu
 
   const question = target.indexOf("?");
   const path = question < 0 ? target : target.slice(0, question);
-  const expected = METHODS.get(path);
+  const read = publicMissionRead(path);
+  const expected = read ? "GET" : METHODS.get(path);
   if (!expected) return 404;
   const preflight = method === "OPTIONS";
   const navigation = path === LOGIN || path === CALLBACK;
@@ -138,7 +143,9 @@ export function validateRequest(req: IncomingMessage, cfg: PublicHttpConfig): Pu
     if (!preflight) headers[name] = value;
   }
   if (method === "POST") headers["content-length"] = "0";
-  return { method, path, target, origin, preflightMethod: preflight ? expected : undefined, headers };
+  const sessionCandidate = read && cookie ? cookie.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1) : undefined;
+  return { method, path, target, origin, preflightMethod: preflight ? expected : undefined, headers, read, address, sessionCandidate };
 }
 
 const AUTHORIZE_FIELDS = new Set([
@@ -248,8 +255,8 @@ export function validateResponse(res: IncomingMessage, req: PublicRequest, cfg: 
   const preflightHeaders = ["access-control-allow-methods", "access-control-allow-headers", "access-control-max-age"];
   if (req.preflightMethod && status === 204) {
     if (acao === undefined || vary !== "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
-      || h.get("access-control-allow-methods") !== "GET, HEAD, POST, OPTIONS"
-      || h.get("access-control-allow-headers") !== "content-type, x-csrf-token, last-event-id"
+      || h.get("access-control-allow-methods") !== (req.read ? "GET" : "GET, HEAD, POST, OPTIONS")
+      || h.get("access-control-allow-headers") !== (req.read ? undefined : "content-type, x-csrf-token, last-event-id")
       || h.get("access-control-max-age") !== "600") return undefined;
     headers.vary = vary;
     headers["access-control-allow-methods"] = req.preflightMethod;

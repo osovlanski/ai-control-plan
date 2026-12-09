@@ -68,6 +68,8 @@ export interface RigOptions {
   /** Optional exact sibling Web origin for split-origin CORS acceptance cases. */
   webOrigin?: string;
   publicRemote?: boolean;
+  publicGrants?: string[];
+  publicLimits?: Record<string, number>;
   /** Start the remote listener (default true). */
   listen?: boolean;
   /** Reuse a home/DB (restart case). */
@@ -115,7 +117,8 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
       publicRemote: {
         canonicalOrigin: "https://api.example.invalid", webOrigin: "https://app.example.invalid",
         transport: { kind: "trusted-unix-proxy", socketPath: join(dir, "plane.sock"), groupId },
-        identity: api.remote.identity, grants: ["tasks.read"],
+        identity: api.remote.identity, grants: opts.publicGrants ?? ["tasks.read"],
+        ...(opts.publicLimits ? { limits: opts.publicLimits } : {}),
       },
     };
   } else {

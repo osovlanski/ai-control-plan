@@ -2,6 +2,10 @@ import { realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CONTROL_PLANE_API_VERSION, capabilityGranted, registerSecret } from "@agent-plane/core";
+import {
+  PublicMissionAdmission, publicMissionError, publicMissionRead, validPublicMissionBody,
+  type PublicMissionRead,
+} from "@agent-plane/core/public-mission-reads";
 import { OidcClient, ownerPinMatches } from "@agent-plane/oidc";
 import type { Db } from "../../db/index.js";
 import { REMOTE_CALLBACK_PATH, readPrivateFile, type PublicRemoteAuthConfig, type RemoteAuthConfig } from "./config.js";
@@ -73,10 +77,20 @@ const PUBLIC_AUTH_ROUTES = new Set([
 ]);
 const CALLBACK_QUERY = new Set(["state", "code", "error", "error_description", "error_uri", "scope", "authuser", "prompt", "hd", "iss"]);
 
-function publicRouteAccepted(req: FastifyRequest): boolean {
+function publicRouteAccepted(req: FastifyRequest, read?: PublicMissionRead): boolean {
   const [path, query] = (req.raw.url ?? "").split(/\?(.*)/s);
   const method = req.method === "OPTIONS" ? req.headers["access-control-request-method"] : req.method;
-  if (!PUBLIC_AUTH_ROUTES.has(`${method} ${path}`)) return false;
+  if (read) {
+    if (method !== "GET" || query !== undefined || req.raw.httpVersion !== "1.1") return false;
+    if (req.headers["x-csrf-token"] !== undefined || req.headers["access-control-request-headers"] !== undefined) return false;
+    if (req.method === "OPTIONS" ? req.headers.cookie !== undefined : req.headers["access-control-request-method"] !== undefined) return false;
+  } else if (!PUBLIC_AUTH_ROUTES.has(`${method} ${path}`)) return false;
+  if (req.method === "OPTIONS") {
+    const requested = req.headers["access-control-request-headers"];
+    if (path === "/api/auth/login" || path === REMOTE_CALLBACK_PATH
+      || req.headers.cookie !== undefined || req.headers["x-csrf-token"] !== undefined
+      || (method === "POST" ? requested?.toLowerCase() !== "x-csrf-token" : requested !== undefined)) return false;
+  }
   if (query !== undefined) {
     if (req.method !== "GET" || path !== REMOTE_CALLBACK_PATH || !query || /%(?![0-9a-f]{2})/i.test(query)) return false;
     const seen = new Set<string>();
@@ -123,10 +137,22 @@ export function registerRemoteAuth(app: FastifyInstance, deps: {
   if (remote) createRemoteAuth(app, db, now, config.dir, remote);
   if (publicRemote) createRemoteAuth(app, db, now, config.dir, publicRemote);
 
-  app.addHook("onSend", async (req, reply) => {
-    if (!isRemoteRequest(req.raw)) return;
+  app.addHook("onSend", async (req, reply, payload) => {
+    const remote = remoteAuthFor(req.raw);
+    if (!remote) return;
     reply.header("x-frame-options", "DENY").header("referrer-policy", "no-referrer").header("x-content-type-options", "nosniff");
     if (isApiRequest(req) && !reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
+    const read = remote.publicListener && publicMissionRead((req.raw.url ?? "").split("?")[0]!);
+    if (!read || (req.method === "OPTIONS" && reply.statusCode === 204)) return;
+    // Replace internal errors, and refuse any accidental widening of a successful projection.
+    if (reply.statusCode === 200 && typeof payload === "string") {
+      try {
+        if (validPublicMissionBody(read, JSON.parse(payload))) return;
+      } catch { /* Report a generic contract failure below. */ }
+    }
+    const status = [400, 401, 403, 404, 429].includes(reply.statusCode) ? reply.statusCode : 500;
+    reply.code(status).type("application/json; charset=utf-8");
+    return JSON.stringify(publicMissionError(status));
   });
 
   const publicRoute = { config: { auth: null, listener: "remote" as const }, logLevel: "silent" as const };
@@ -151,6 +177,7 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
   const clientSecret = () => { const v = readPrivateFile(cfg.identity.clientSecretFile).trim(); registerSecret(v); return v; };
   const oidc = new OidcClient({ issuer: cfg.identity.issuer, clientId: cfg.identity.clientId, clientSecret, redirectUri: `${cfg.canonicalOrigin}${REMOTE_CALLBACK_PATH}`, now });
   const windows = new Windows(now);
+  const missionAdmission = publicListener ? new PublicMissionAdmission() : undefined;
   /** CSRF tokens in protected memory for delivery by GET /api/auth/session; the DB holds only their hash. */
   const csrfTokens = new Map<string, string>();
   const streams = new Map<string, Set<ServerResponse>>();
@@ -198,11 +225,18 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
       await oidc.ready();
       if (closing) throw new Error("remote listener is closing");
       let ready = false;
-      const listener = createServer((req, res) => {
+      const listener = createServer(publicListener ? {
+        maxHeaderSize: 16 * 1024, headersTimeout: 10_000, requestTimeout: 10_000, connectionsCheckingInterval: 1000,
+      } : {}, (req, res) => {
         if (publicListener && (!ready || closing)) { req.socket.destroy(); return; }
+        if (publicListener) res.shouldKeepAlive = false;
         remoteRequests.set(req, auth);
         app.routing(req, res);
       });
+      if (publicListener) {
+        listener.maxHeadersCount = 0;
+        listener.maxConnections = 64;
+      }
       server = listener;
       try {
         cleanupSocket = (await bind(listener)) ?? undefined;
@@ -354,7 +388,8 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
       app.log.warn({ event: "remote_auth", action: "proxy", outcome: "rejected", reason: contract.reason }, "remote request outside the proxy contract");
       return reply.code(403).header("cache-control", "no-store").send({ error: "forbidden" });
     }
-    if (publicListener && !publicRouteAccepted(req)) {
+    const read = publicListener ? publicMissionRead((req.raw.url ?? "").split("?")[0]!) : undefined;
+    if (publicListener && !publicRouteAccepted(req, read)) {
       return reply.code(404).send({ error: "not found" });
     }
     clientAddresses.set(req.raw, contract.clientAddress);
@@ -366,16 +401,28 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
     } else if (requestOrigin !== undefined) {
       reply.header("vary", "Origin");
     }
+    if (read) {
+      const retry = missionAdmission!.admit(now().getTime(), contract.clientAddress);
+      if (retry !== undefined) return tooMany(reply, retry);
+    }
     // C1: the matched route decides (find-my-way decodes `/%61pi/…` to `/api/…`); unmatched targets
     // that could read as /api/ are gated too, before the 404.
     if (!isApiRequest(req)) return undefined; // the SPA shell and its assets carry no data
     const path = req.routeOptions.url ?? req.url.split("?")[0]!;
     const routeCfg = req.routeOptions.config as { auth?: null | { require: string }; listener?: "local" | "remote" } | undefined;
     if (routeCfg?.listener === "local" || (routeCfg?.auth === null && routeCfg.listener !== "remote")) return reply.code(404).send({ error: "not found" });
+    if (read && req.method !== "OPTIONS" && (path !== read.template || routeCfg?.auth?.require !== read.grant)) {
+      return reply.code(404).send({ error: "not found" });
+    }
     if (routeCfg?.auth === null) return undefined; // login + callback: their own transaction checks and budget
 
     if (req.method === "OPTIONS") {
       if (req.headers.origin !== cfg.webOrigin) return reply.code(403).send({ error: "origin rejected" });
+      if (read) return reply.code(204)
+        .header("access-control-allow-methods", "GET")
+        .header("access-control-max-age", "600")
+        .header("vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers")
+        .send();
       const method = req.headers["access-control-request-method"]?.toUpperCase();
       if (!method || !["GET", "HEAD", "POST"].includes(method)) return reply.code(403).send({ error: "method rejected" });
       const requestedHeaders = (req.headers["access-control-request-headers"] ?? "").split(",").map((header) => header.trim().toLowerCase()).filter(Boolean);
@@ -411,7 +458,7 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
     const row = check.row;
     const rule = routeCfg?.auth;
     if (rule === undefined) return undefined; // unknown /api path: the 404 handler answers an authenticated caller
-    if (rule.require !== REMOTE_SESSION_RULE && !capabilityGranted(cfg.grants, rule.require)) return reply.code(403).send({ error: `${rule.require} required` });
+    if (rule.require !== REMOTE_SESSION_RULE && !(publicListener ? cfg.grants.includes(rule.require) : capabilityGranted(cfg.grants, rule.require))) return reply.code(403).send({ error: `${rule.require} required` });
     if (unsafe) {
       const token = req.headers["x-csrf-token"];
       if (typeof token !== "string" || !store.csrfMatches(row, token)) return reply.code(403).send({ error: "csrf" });

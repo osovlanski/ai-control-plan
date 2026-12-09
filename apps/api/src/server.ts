@@ -92,6 +92,7 @@ import { renderHandoffMd } from "./render/handoff.js";
 import { renderProgressMd } from "./render/progress.js";
 import { isApiRequest } from "./auth/request-target.js";
 import { registerAuth, type SessionMap } from "./auth/index.js";
+import { publicMissions } from "./auth/remote/public-missions.js";
 import { remoteAuthFor } from "./auth/remote/index.js";
 import { CodexAdapter } from "@agent-plane/adapters";
 import { CredentialStore, credentialPath } from "./auth/credential-file.js";
@@ -968,8 +969,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
 
+  const missions = publicMissions(db, config);
   // `?parentTaskId=` lists one parent's subtasks; the row shape is unchanged (the task-stage contract is vendored).
   app.get<{ Querystring: { parentTaskId?: string } }>("/api/tasks", read.tasks, (req, reply) => {
+    if (remoteAuthFor(req.raw)?.publicListener) return missions.list();
     const parentFilter = req.query.parentTaskId;
     if (parentFilter !== undefined && (typeof parentFilter !== "string" || !parentFilter)) return reply.status(400).send({ error: "parentTaskId must be a task id" });
     const stageOf = stages.all();
@@ -989,6 +992,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id", read.tasks, (req, reply) => {
+    if (remoteAuthFor(req.raw)?.publicListener) {
+      return missions.task(req.params.id, req.cred?.capabilities.includes("verification.read") === true)
+        ?? reply.code(404).send({ error: "not found" });
+    }
     const row = tasks.get(req.params.id);
     if (!row) return reply.status(404).send({ error: "not found" });
     const runs = db
@@ -1832,6 +1839,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/routing", read.routing, (req, reply) => {
+    if (remoteAuthFor(req.raw)?.publicListener) return missions.routing(req.params.id) ?? reply.code(404).send({ error: "not found" });
     const row = tasks.get(req.params.id);
     if (!row) return reply.status(404).send({ error: "not found" });
     return routingHistory(db, req.params.id);
@@ -2053,6 +2061,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/verification", read.verification, (req, reply) => {
+    if (remoteAuthFor(req.raw)?.publicListener) return missions.verification(req.params.id) ?? reply.code(404).send({ error: "not found" });
     const run = db.prepare(
       "SELECT id, execution_request_id FROM runs WHERE id = ?",
     ).get(req.params.id) as { id: string; execution_request_id: string | null } | undefined;

@@ -48,7 +48,39 @@ The POC's current controls are sufficient only for its local fake-only threat mo
 | Request flood, expensive starts or stream exhaustion | Prototype has a 64 KiB body cap and process-local login/read/write/stream counters. | Add bounded global and per-session request, task-start, active-run, stream-count and maximum-stream-lifetime controls at the gateway and ingress. Prove caps under concurrent load and define alerts/disable-starts behavior. |
 | Gateway outage or bad release | Fake integration stops and restarts the gateway while the fake Plane remains available; it verifies old in-memory sessions fail. | On a disposable host, verify Plane, SQLite, scheduler and active run remain intact; disable ingress, restore the prior gateway artifact/config, revoke Plane browser sessions and prove public API unreachability. No real production OCI evidence exists. |
 
-Phase 2A adds the opt-in Plane Unix listener for browser auth and the workspace alias projection. The gateway process, public task operations and disposable-host confinement evidence are still required before deployment. The production direction is a stateless constrained gateway that preserves Plane-owned OIDC and session checks without a Plane bearer. See the [remote-auth ADR](../adr/remote-auth-design.md#colocated-oci-gateway-transport).
+Phases 2A, 2B and 2B.1 delivered the opt-in Plane Unix listener, bearer-free Gateway, and protected socket startup and peer ownership checks. Phase 2C.1 adds a development read surface. Deployment still requires disposable-host confinement and ingress evidence. [Remote-auth ADR](../adr/remote-auth-design.md#colocated-oci-gateway-transport)
+
+## Phase 2C.1 development read matrix
+
+The Gateway accepts these exact HTTP/1.1 routes with zero request body bytes. Only the OIDC callback accepts a query string. The Plane requires a public-audience OIDC session and checks the listed grant exactly from `api.publicRemote.grants`. This setting accepts `tasks.read`, `routing.read`, and `verification.read` as independent grants. Task IDs are canonical `AG-` IDs, and verification uses canonical Harness `es_` session UUIDs.
+
+| Method and path | Required capability | Public response and scope |
+|---|---|---|
+| `GET /api/auth/login`, `GET /api/auth/callback` | None | Existing OIDC transaction and reviewed redirects/cookies |
+| `GET /api/auth/session` | Public session | Existing session description and the public session's grants |
+| `POST /api/auth/activity`, `POST /api/auth/logout` | Public session and CSRF | Existing idle-expiry response or logout |
+| `GET /api/workspace` | `tasks.read` | Existing workspace label and repository aliases |
+| `GET /api/tasks` | `tasks.read` | Up to 100 newest published missions by creation time, with `id`, repository alias, state, and creation/update timestamps |
+| `GET /api/tasks/:id` | `tasks.read` | The same mission fields plus `verificationSessionId`, populated only with `verification.read` and an eligible Harness session |
+| `GET /api/tasks/:id/routing` | `routing.read` | Task ID and latest decision timestamp, whether a candidate was selected, and a fixed rule category. Decision is null until recorded |
+| `GET /api/sessions/:id/verification` | `verification.read` | Session and task IDs, most recent recorded verification state and stored boolean verdict. Result is null before any recorded run. The verdict is null until available |
+| `OPTIONS` on session, activity, logout, workspace and the four mission reads | None | Exact Web Origin and the matching method. POST preflight requires `x-csrf-token`. GET preflight requires no requested headers |
+| All other methods and routes | None | Denied, including HEAD, task creation, route recording, start, cancellation, approval responses, event history, SSE, and task Markdown |
+
+Membership comes from the current workspace database and an exact `mcp.repos` alias whose path also appears in the workspace's repository allowlist. Repo-less tasks and child-path matches are outside scope. For verification, the run and accepted execution request must belong to the same task and point to a recorded repository identity for that published repository in the database workspace. An untargeted legacy execution request is outside scope. The Plane returns the same 404 for unknown and out-of-scope resources.
+
+The projections omit mission goal and constraint text, raw paths, provider session references, assistant/model configuration, route explanations and candidates, verification commands, check output and artifacts. The Gateway checks the exact JSON fields, enums and requested IDs before sending the bounded response. The Plane checks its projection even on direct UDS calls. Both hops admit at most 480 mission read attempts per minute and 180 per canonical client IP. The Gateway also admits at most 120 per process-keyed candidate-cookie digest. The Plane enforces its configured authenticated-session read limit, 120 per minute by default. Rejected attempts return 429 with `Retry-After`. Polling leaves the idle deadline unchanged.
+
+### Client read dependencies
+
+| Consumer | Existing reads | Coverage in this phase |
+|---|---|---|
+| Web mission list and board | `/api/workspace`, `/api/tasks`, assistants, cooldowns, task detail and task sessions | Aliases and projected list/detail are available. The board currently expects the richer private task shape, including goal and execution data. |
+| Web mission inspection | Task detail, routing, sessions, individual session detail, events/SSE, checkpoints, handoffs, comparison, context, composition, provenance and task links | Projected task detail, routing and verification are available. Existing inspection panels rely on additional routes and private response shapes. |
+| Spotlight | Static destination search. Selecting a destination mounts its usual screen | No Spotlight endpoint. Destination screens retain their existing dependencies. |
+| Command Shell | The board's list feeds `:status`, `:task ls` and `:inbox`. `:task show` and inspection tabs use selected-task snapshots, task/session detail, approvals, events, verification, context, composition budget and checkpoints | The four public reads provide metadata for a future public-mode client. Existing command and screen parity is deferred. |
+
+The operation table below records the broader V1 design. The Phase 2C.1 allowlist above is the surface implemented here.
 
 ## Operation-to-capability contract
 
