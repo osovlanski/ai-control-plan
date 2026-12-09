@@ -11,6 +11,9 @@
 # - Acceptance commands come from this file at origin/main, never from the task worktree.
 #
 # Reconciled ai-control-plan on 2026-12-01 at cc9438360b3f29f7341c9551c0967aa5329932c4.
+# Reconciled again on 2026-12-09 at 5081995: G15 passed (#380 loop shape, #404 full gates), so
+# g15-first-loop-live, g15-second-run-full-gates and p0-4-acceptance-runner left the list
+# (evidence in docs/autopilot/g15-first-loop.md). No oci-loop item is queued after this.
 version: 1
 items:
   # ── Stage 3: the first autonomous loop ──────────────────────────────────────────────
@@ -40,31 +43,7 @@ items:
     source: "plan §F stage 3 P0-3; thread started 2026-11-13"
     notes: "Shipped in code (#172). Recorded 2026-11-13 on an isolated scratch plane: G20 PASS, G8 at the gate with real probes PASS; G8 through an autopilot task was BLOCKED then because no route created an attempt. That blocker is gone: the dispatcher shipped (P0-6) and attempt 17 launched on the deployed box, which shows the gate admitted an idle host. Still unrecorded against the deployed host: the refusal path (a task refused with host_busy and autopilot.parked while the agent slice is busy, launching again once it is clear) and the close timer ending a live scope at the window end. Smallest remaining step: one owner-operated refusal check and one window close on the deployed plane; both need itay's approval for a live window, so they stay pending the operator decision."
 
-  - id: p0-4-acceptance-runner
-    title: "Verify the shipped acceptance runner on OCI"
-    phase: "auto-copilot stage 3 (P0-4)"
-    repo: ai-control-plan
-    size: M
-    depends_on: []
-    files: ["apps/api/src/modules/acceptance-run.ts"]
-    lane: owner
-    profile: best-quality
-    night: false
-    source: "plan §F stage 3 P0-4; PROJECT_MEMORY 2026-11-12 finding (uncommitted checkpoint)"
-    notes: "Shipped (#175). Live evidence now exists: attempt 17 (draft PR #270) ran acceptance on the box and recorded PASSED for install, typecheck, lint and test on d82790e, with commands from origin/main at c5eca71. Existing tests cover G10, G25 and G28. Not shown by the PR body: that the run used the deployed accept-as-agent wrapper on the isolated snapshot with the offline writable set. Smallest remaining step, read-only: copy the attempt-17 acceptance run record (wrapper, snapshot path, writable set, exit codes) into the G15 audit doc, then close this item with G15."
 
-  - id: g15-first-loop-live
-    title: "G15: one real item end to end on OCI to a draft PR with no human step"
-    phase: "auto-copilot stage 3 exit"
-    repo: ai-control-plan
-    size: M
-    depends_on: [p0-1-oci-config, p0-3-host-gate, p0-a2-host-drive]
-    files: ["docs/autopilot/g15-first-loop.md"]
-    lane: owner
-    profile: auto
-    night: false
-    source: "plan §F stage 3 exit (G15, then G3, G12, G29)"
-    notes: "G15 remains open. Attempt 17 for legacy-run-cli-version ran acceptance (install, typecheck, lint, test) successfully on d82790e using commands from c5eca71, and published draft PR #270, since merged as b4fae0a. The live attempt is published and final. Another window was opened and an operator release succeeded during the run, so this attempt cannot prove unattended delivery. On 2026-12-06 the live scope at ff630a97d66c42d50b4fdffea1a0bfacf2e26d08 omitted backup-wrapper-json-output. Its queued status was a prior selection snapshot because a stopped tick exits before selection. The earlier canary attempt was cancelled before a session started. No night-eligible item remained on main at the evidence review. To close G15, identify a real night-eligible oci-loop item with acceptance and capture a fresh run in an approved window from window open through draft PR publication, with no operator intervention."
 
   # ── Owner steps and decisions carried from P0-A ─────────────────────────────────────
   - id: p0-a2-host-drive
@@ -105,14 +84,14 @@ items:
     profile: best-quality
     night: false
     source: "plan §F stage 4, §C.5; decisions D-11, D-14"
-    notes: "D-11 scheduled off-host backup PASS on 2026-12-06. The timer trigger and service start both recorded 03:50:31 UTC. SQLite integrity was ok, JSON parsing and hook execution succeeded, and the service exited 0 after uploading the encrypted backup. A subsequent instance-principal HeadObject returned the upload ETag. The exact deployed revision of #351 remains unverified. The Plane reported three successful heartbeats at a ten-minute interval with zero failures. D-14/G17 PASS on 2026-12-06. In an approved window, the Plane stopped at 11:18:55 UTC. Healthchecks.io delivered DOWN at 11:26:42 UTC. The recovery timer started the Plane at 11:39:03 UTC, and the API listened at 11:39:13 UTC. Healthchecks.io delivered UP at 11:49:10 UTC after the first recovery ping. Two subsequent pings confirmed the ten-minute cadence. The replacement-host drill is tracked separately."
+    notes: "D-11 scheduled off-host backup PASS on 2026-12-06. The timer trigger and service start both recorded 03:50:31 UTC. SQLite integrity was ok, JSON parsing and hook execution succeeded, and the service exited 0 after uploading the encrypted backup. A subsequent instance-principal HeadObject returned the upload ETag. The deployed revision of #351 was later confirmed: the backup checkout contained 5e7202b from 2026-12-05 (docs/autopilot/g15-first-loop.md, deployed revisions). The Plane reported three successful heartbeats at a ten-minute interval with zero failures. D-14/G17 PASS on 2026-12-06. In an approved window, the Plane stopped at 11:18:55 UTC. Healthchecks.io delivered DOWN at 11:26:42 UTC. The recovery timer started the Plane at 11:39:03 UTC, and the API listened at 11:39:13 UTC. Healthchecks.io delivered UP at 11:49:10 UTC after the first recovery ping. Two subsequent pings confirmed the ten-minute cadence. The replacement-host drill is tracked separately."
 
   - id: p0-7-replacement-drill
     title: "Replacement-host restore drill with token rotation (G18), then all of G0-G29"
     phase: "auto-copilot stage 4 exit"
     repo: ai-control-plan
     size: M
-    depends_on: [p0-7-restore-reconcile, g15-first-loop-live]
+    depends_on: [p0-7-restore-reconcile]
     files: ["docs/autopilot/runbook.md"]
     lane: owner
     profile: auto
@@ -120,48 +99,6 @@ items:
     source: "plan §F stage 4, §G"
     notes: "G18 PASS for the 2026-12-05 replacement-host drill. The final OCI backup was transferred to EC2 and restored. GitHub reconciliation completed in 173.414 seconds from backup time, with nine refs, a marker match for PR #270 and zero problems. A read-only query on the EC2 SQLite database confirmed that the complete report's current digest was read at 11:50:35.542 UTC, 425.518 seconds after the backup at 11:43:30.024 UTC, clearing the restore gate. The operator secret was replaced and the revoked old GitHub write token's push dry run failed with HTTP 401 and exit 128. Stage 4 exit still requires the full G0-G29 proof matrix."
 
-  - id: g15-second-run-full-gates
-    title: "G15 second run: a docs-only item whose acceptance runs the full repo gates"
-    phase: "auto-copilot stage 4 (G15 caveat)"
-    repo: ai-control-plan
-    size: S
-    depends_on: []
-    files: ["docs/autopilot/runbook.md"]
-    lane: oci-loop
-    profile: auto
-    night: true
-    source: "docs/autopilot/stage4-proof-matrix.md, G15 caveat: the first G15 run (#380) accepted on a four-phrase grep"
-    notes: "Closes the G15 caveat. Do not start it until two things hold. (1) The plane is redeployed to current main: the live plane was 196 commits behind main at the first G15 run (g15-first-loop.md, deployed revisions). (2) itay opens an approval-free window, so no operator release, requeue or approval happens during the run and the unattended claim holds. Work item: add one short subsection, 'Reading an acceptance run record', to docs/autopilot/runbook.md. It says where the run record lives, that the wrapper, snapshot, writable set and exit codes are recorded per command, and that tree hash before and after must be equal. Docs only, no secrets, no host names, no ports. The point of the item is the acceptance: install, typecheck, lint and test must all pass in the offline snapshot, not a grep. Night is true so the dispatcher can pick the item, but it is only started by itay's own window-open call with the operator secret, so the window gate stays his. Open it with a short window and maxItems 2, only while the plane is at current main and the egress gap is still open. Capture evidence from window open to draft PR in docs/autopilot/g15-first-loop.md afterwards (owner step)."
-    acceptance:
-      commands:
-        - run: "pnpm install --offline --frozen-lockfile"
-          replaySafe: true
-          timeoutSec: 900
-          criterion: "Dependencies install offline from the pre-filled store."
-        - run: "pnpm typecheck"
-          replaySafe: true
-          timeoutSec: 1800
-          criterion: "The workspace type-checks."
-        - run: "pnpm lint"
-          replaySafe: true
-          timeoutSec: 1800
-          criterion: "The workspace lints clean."
-        - run: "pnpm test"
-          replaySafe: true
-          timeoutSec: 2700
-          criterion: "Every unit test passes."
-        - run: "grep -Fq 'Reading an acceptance run record' docs/autopilot/runbook.md"
-          replaySafe: true
-          timeoutSec: 15
-          criterion: "The runbook carries the new subsection."
-      writable:
-        - "node_modules"
-        - "apps/api/node_modules"
-        - "apps/web/node_modules"
-        - "packages/core/node_modules"
-        - "packages/adapters/node_modules"
-        - "eval/node_modules"
-        - file: docs/autopilot/runbook.md
 
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
