@@ -51,7 +51,7 @@ export function startSignIn(): void {
   location.assign(apiUrl("/api/auth/login"));
 }
 
-function restoreReturnHash(): void {
+export function restoreReturnHash(): void {
   try {
     const hash = sessionStorage.getItem(RETURN_KEY);
     sessionStorage.removeItem(RETURN_KEY);

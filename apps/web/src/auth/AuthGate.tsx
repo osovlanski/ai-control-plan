@@ -28,8 +28,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   </>;
 }
 
-export function SignIn({ reason }: { reason: "signin" | "expired" | "signedout" }) {
-  const lead = reason === "expired" ? "Your session ended. Sign in again to continue." : reason === "signedout" ? "You are signed out." : "This private link needs the owner's sign-in.";
+export function SignIn({ reason, publicMode = false }: { reason: "signin" | "expired" | "signedout"; publicMode?: boolean }) {
+  const lead = reason === "expired" ? "Your session ended. Sign in again to continue." : reason === "signedout" ? "You are signed out."
+    : publicMode ? "Sign in to view published missions." : "This private link needs the owner's sign-in.";
   return <main className="remote-signin">
     <div className="remote-signin-card">
       <div className="os-mark" aria-hidden="true" />

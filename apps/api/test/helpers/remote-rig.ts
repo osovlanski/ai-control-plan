@@ -69,6 +69,7 @@ export interface RigOptions {
   webOrigin?: string;
   publicRemote?: boolean;
   publicGrants?: string[];
+  publicOrigins?: { canonicalOrigin: string; webOrigin: string };
   publicLimits?: Record<string, number>;
   /** Start the remote listener (default true). */
   listen?: boolean;
@@ -115,10 +116,11 @@ export async function startRemoteRig(opts: RigOptions = {}): Promise<RemoteRig> 
     doc.api = {
       ...api,
       publicRemote: {
-        canonicalOrigin: "https://api.example.invalid", webOrigin: "https://app.example.invalid",
+        ...(opts.publicOrigins ?? { canonicalOrigin: "https://api.example.invalid", webOrigin: "https://app.example.invalid" }),
         transport: { kind: "trusted-unix-proxy", socketPath: join(dir, "plane.sock"), groupId },
         identity: api.remote.identity, grants: opts.publicGrants ?? ["tasks.read"],
         ...(opts.publicLimits ? { limits: opts.publicLimits } : {}),
+        ...(opts.session ? { session: opts.session } : {}),
       },
     };
   } else {

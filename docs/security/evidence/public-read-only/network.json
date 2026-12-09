@@ -1,0 +1,408 @@
+{
+  "1440px desktop": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/workspace",
+      "GET /api/tasks",
+      "POST /api/auth/activity",
+      "GET /api/tasks/AG-mxfx8cfy1",
+      "GET /api/tasks/AG-mxfx8cfy1/routing",
+      "GET /api/sessions/es_00000000-0000-0000-0000-000000000001/verification",
+      "GET /api/workspace",
+      "GET /api/tasks",
+      "POST /api/auth/logout",
+      "GET /api/auth/session"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 200
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/activity",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfx8cfy1",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfx8cfy1/routing",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/activity",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/sessions/es_00000000-0000-0000-0000-000000000001/verification",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 200
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/logout",
+        "status": 204
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/logout",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      }
+    ],
+    "unexpected": []
+  },
+  "390px mobile": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/workspace",
+      "GET /api/tasks",
+      "POST /api/auth/activity",
+      "GET /api/tasks/AG-mxfx9bky5",
+      "GET /api/tasks/AG-mxfx9bky5/routing",
+      "GET /api/sessions/es_00000000-0000-0000-0000-000000000001/verification",
+      "GET /api/workspace",
+      "GET /api/tasks",
+      "POST /api/auth/logout",
+      "GET /api/auth/session"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 200
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/activity",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfx9bky5",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfx9bky5/routing",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/activity",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/sessions/es_00000000-0000-0000-0000-000000000001/verification",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 200
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/logout",
+        "status": 204
+      },
+      {
+        "method": "POST",
+        "path": "/api/auth/logout",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      }
+    ],
+    "unexpected": []
+  },
+  "Rate limit and unavailable Plane": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/tasks/AG-mxfxbm2bl",
+      "GET /api/workspace",
+      "GET /api/tasks",
+      "POST /api/auth/activity",
+      "GET /api/tasks",
+      "GET /api/auth/session"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfxbm2bl",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 429,
+        "retryAfter": "54"
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 429,
+        "retryAfter": "54"
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/activity",
+        "status": 502
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 502
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 502
+      }
+    ],
+    "unexpected": []
+  },
+  "Routing-only deep link": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/tasks/AG-mxfxa0j39/routing",
+      "POST /api/auth/activity"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfxa0j39/routing",
+        "status": 200
+      },
+      {
+        "method": "OPTIONS",
+        "path": "/api/auth/activity",
+        "status": 204
+      }
+    ],
+    "unexpected": []
+  },
+  "Idle deadline without polling": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/workspace",
+      "GET /api/tasks"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 200
+      }
+    ],
+    "unexpected": []
+  },
+  "Tasks-only grant and server expiry": {
+    "browserRequests": [
+      "GET /api/auth/session",
+      "GET /api/auth/login",
+      "GET /api/auth/callback",
+      "GET /api/auth/session",
+      "GET /api/tasks/AG-mxfxailwd",
+      "GET /api/workspace",
+      "GET /api/tasks"
+    ],
+    "ingress": [
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/login",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/callback",
+        "status": 303
+      },
+      {
+        "method": "GET",
+        "path": "/api/auth/session",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks/AG-mxfxailwd",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/workspace",
+        "status": 401
+      },
+      {
+        "method": "GET",
+        "path": "/api/tasks",
+        "status": 401
+      }
+    ],
+    "unexpected": []
+  }
+}

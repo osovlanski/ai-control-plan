@@ -9,13 +9,15 @@ import "./styles/command-center.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
+import { publicReadOnlyMode } from "./api-origin.js";
+import { PublicApp } from "./public/PublicApp.js";
 import { AuthGate } from "./auth/AuthGate.js";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <AuthGate>
+    {publicReadOnlyMode ? <PublicApp /> : <AuthGate>
       <App />
-    </AuthGate>
+    </AuthGate>}
   </StrictMode>,
 );
 
@@ -27,3 +29,4 @@ import "./styles/composition.css";
 import "./styles/shell-view.css";
 import "./styles/calm-overview.css";
 import "./styles/navigation.css";
+import "./styles/public.css";

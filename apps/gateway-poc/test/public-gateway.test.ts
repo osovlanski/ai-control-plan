@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cookieOf, ownerSession, sameOrigin, startRemoteRig, viaProxy, type Answer } from "../../api/test/helpers/remote-rig.js";
 import { credentialPath } from "../../api/src/auth/credential-file.js";
 import { connect } from "../../cli/src/client.js";
+import { missionFixtureTime, seedMissions, sessionId } from "./public-mission-fixture.js";
 import { startPublicGateway, type PublicGatewayOptions } from "../src/public-gateway.js";
 
 const API = "https://api.example.invalid";
@@ -43,54 +44,6 @@ function viaGateway(socketPath: string, method: string, path: string, headers: s
 function viaPlane(socketPath: string, method: string, path: string, headers: string[] = [], ip = IP) {
   return viaGateway(socketPath, method, path, headers, ["Host", HOST, "X-Forwarded-Host", HOST,
     "X-Forwarded-Proto", "https", "X-Forwarded-For", ip]);
-}
-
-const sessionId = (n: number) => `es_00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
-const time = "2026-12-09T00:00:00.000Z";
-
-function seedMissions(rig: Awaited<ReturnType<typeof startRemoteRig>>) {
-  const { db, home, config, built } = rig;
-  const repo = join(home, "repo");
-  const privateRepo = join(home, "private-repo");
-  config.repoAllowlist.push(repo, privateRepo);
-  config.mcp.repos.example = repo;
-  const { taskId } = built.tasks.create({ goal: `private transcript ${fake} ${repo}`, repoPath: repo });
-  const hidden = built.tasks.create({ goal: fake, repoPath: privateRepo }).taskId;
-  const childPath = built.tasks.create({ goal: fake, repoPath: join(repo, "nested") }).taskId;
-  const withoutRepo = built.tasks.create({ goal: fake }).taskId;
-  db.prepare(`INSERT INTO routing_decisions (task_id, chosen_assistant_id, explanation, at) VALUES (?, 'fake-claude', ?, ?)`)
-    .run(taskId, JSON.stringify({ ruleFired: `prefer-same: ${fake}`, candidates: [{ internalConfig: repo }] }), time);
-  db.prepare("INSERT INTO workspace_identities VALUES (1, 'test-workspace', ?)").run(time);
-  db.prepare("INSERT INTO repository_identities VALUES (?, 'test-workspace', ?, NULL, ?)").run("visible", join(repo, ".git"), time);
-  db.prepare("INSERT INTO repository_identities VALUES (?, 'test-workspace', ?, NULL, ?)").run("hidden", join(privateRepo, ".git"), time);
-  for (const [n, task, requestTask, repository] of [
-    [1, taskId, taskId, "visible"], [2, hidden, hidden, "hidden"],
-    [3, taskId, hidden, "visible"], [4, taskId, taskId, "hidden"],
-  ] as const) {
-    const requestId = `request-${n}`;
-    db.prepare(`INSERT INTO execution_requests
-      (id, task_id, attempt, assistant_id, routing_decision_ref, request_fingerprint, fingerprint_algorithm, prompt_source,
-       rendered_prompt_digest, policy, verification, origin, canonical_projection, created_at, target_kind, workspace_id, repository_id)
-      VALUES (?, ?, 1, 'fake-claude', 'decision', 'fingerprint', 'algorithm', 'fresh', 'digest',
-       '{}', '[]', '{"kind":"fresh"}', '{}', ?, 'repository', 'test-workspace', ?)`)
-      .run(requestId, requestTask, time, repository);
-    db.prepare(`INSERT INTO runs (id, task_id, assistant_id, provider_session_ref, state, started_at, ended_at, execution_request_id, session_state)
-      VALUES (?, ?, 'fake-claude', ?, 'ENDED_OK', ?, ?, ?, 'COMPLETED')`)
-      .run(sessionId(n), task, fake, time, time, requestId);
-  }
-  const id = "plan-one";
-  const fingerprintAlgorithm = "sha256-canonical-verification-plan-v1";
-  const plan = { schemaVersion: 1, planRevisionId: id, revision: 1, planFingerprint: "fingerprint",
-    fingerprintAlgorithm, checks: [{ command: fake }], decisions: [] };
-  db.prepare(`INSERT INTO verification_plan_revisions (id, session_id, execution_request_id, revision, plan_fingerprint,
-    fingerprint_algorithm, plan, reason, created_at) VALUES (?, ?, 'request-1', 1, 'fingerprint', ?, ?, 'initial', ?)`)
-    .run(id, sessionId(1), fingerprintAlgorithm, JSON.stringify(plan), time);
-  db.prepare(`INSERT INTO verification_runs (id, session_id, execution_request_id, plan_revision_id,
-    state, claim_token, claimed_at, evaluation, artifacts, created_at, updated_at)
-    VALUES ('verification-one', ?, 'request-1', ?, 'completed', ?, ?, ?, ?, ?, ?)`)
-    .run(sessionId(1), id, fake, time, JSON.stringify({ passed: true, checks: [{ transcript: fake }] }),
-      JSON.stringify([{ path: privateRepo }]), time, time);
-  return { taskId, hidden, childPath, withoutRepo, repo };
 }
 
 function rawRequest(socketPath: string, input: string): Promise<string> {
@@ -178,7 +131,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     const row = plane.built.tasks.get(taskId)!;
     const summary = { id: taskId, repository: "example", state: "CREATED", createdAt: row.created_at, updatedAt: row.updated_at };
     const bodies = [[summary], { ...summary, verificationSessionId: sessionId(1) },
-      { taskId, decision: { at: time, selected: true, rule: "prefer-same" } },
+      { taskId, decision: { at: missionFixtureTime, selected: true, rule: "prefer-same" } },
       { sessionId: sessionId(1), taskId, result: { state: "completed", passed: true } }];
     const tailnet = await ownerSession(plane);
     for (const send of [drive, direct]) {
@@ -298,7 +251,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
   }, 20_000);
 
   it("bounds Gateway admission by cookie digest, canonical client IP and instance under churn", async () => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(time));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(missionFixtureTime));
     let forwarded = 0;
     try {
       await listener((_req, res) => {
@@ -317,7 +270,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       for (let i = 182; i < 480; i++) expect((await send(`2001:db8::${i}`, `FAKE-${i}-not-real`)).status).toBe(401);
       expect(forwarded).toBe(478);
       expect((await send("2001:db8::1", "FAKE-global-not-real")).status).toBe(429);
-      clock.mockReturnValue(Date.parse(time) + 60_000);
+      clock.mockReturnValue(Date.parse(missionFixtureTime) + 60_000);
       expect((await send(IP, fake)).status).toBe(401);
       expect(forwarded).toBe(479);
     } finally { clock.mockRestore(); }
@@ -325,7 +278,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
 
   it("rejects unexpected successful and error payloads from the pinned Plane socket", async () => {
     const task = "/api/tasks/AG-one";
-    const body = { id: "AG-one", repository: "example", state: "CREATED", createdAt: time, updatedAt: time, verificationSessionId: null };
+    const body = { id: "AG-one", repository: "example", state: "CREATED", createdAt: missionFixtureTime, updatedAt: missionFixtureTime, verificationSessionId: null };
     let payload = JSON.stringify(body);
     let status = 200;
     await listener((_req, res) => res.writeHead(status, { "content-type": "application/json; charset=utf-8" }).end(payload));
@@ -390,10 +343,13 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     expect(readPreflight.status).toBe(204);
     expect(readPreflight.headers["access-control-allow-methods"]).toBe("GET");
     expect(readPreflight.headers["access-control-allow-headers"]).toBeUndefined();
-    const writePreflight = await drive("OPTIONS", "/api/auth/activity", [...ORIGIN, "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "X-CSRF-Token"]);
-    expect(writePreflight.status).toBe(204);
-    expect(writePreflight.headers["access-control-allow-methods"]).toBe("POST");
-    expect(writePreflight.headers["access-control-allow-headers"]).toBe("x-csrf-token");
+    for (const path of ["/api/auth/activity", "/api/auth/logout"]) {
+      const preflight = await drive("OPTIONS", path, [...ORIGIN, "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "X-CSRF-Token"]);
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers["access-control-allow-methods"]).toBe("POST");
+      expect(preflight.headers["access-control-allow-headers"]).toBe("x-csrf-token");
+      expect(preflight.headers["set-cookie"]).toBeUndefined();
+    }
     expect((await drive("POST", "/api/auth/activity", [...signedIn, "X-CSRF-Token", fake])).status).toBe(403);
     expect((await drive("POST", "/api/auth/activity", [...signedIn, "X-CSRF-Token", csrfToken])).status).toBe(200);
 

@@ -80,6 +80,14 @@ The projections omit mission goal and constraint text, raw paths, provider sessi
 | Spotlight | Static destination search. Selecting a destination mounts its usual screen | No Spotlight endpoint. Destination screens retain their existing dependencies. |
 | Command Shell | The board's list feeds `:status`, `:task ls` and `:inbox`. `:task show` and inspection tabs use selected-task snapshots, task/session detail, approvals, events, verification, context, composition budget and checkpoints | The four public reads provide metadata for a future public-mode client. Existing command and screen parity is deferred. |
 
+### Phase 2C.1b Web mode
+
+Set `VITE_WEB_MODE=public-read-only` and `VITE_API_BASE_URL=https://api.example.invalid` at Web build time. The second value must be the exact HTTPS Gateway origin. The public client uses the existing mission navigation, register rows and Spotlight, with projected mission metadata, routing and verification. Its reads run on navigation or explicit retry. Session activity uses the reviewed auth operation on real input, and the browser clears mission data when the session expires.
+
+A session with `routing.read` alone can open a known mission link. Discovering missions and their verification session IDs requires `tasks.read`. A session with only `verification.read` has no way to discover a verification session ID through the public Web. The split-origin Gateway does not expose the `Retry-After` response header to browser JavaScript, so the UI shows a wait-and-retry message when it receives a 429.
+
+Run the Chromium scenario on Linux with `pnpm --filter @agent-plane/web test:e2e public-read-only.spec.ts`. It builds the public Web, uses temporary persistence and fake OIDC, and serves test HTTPS sibling origins. The API TLS fixture forwards to the real Gateway Unix socket, which connects to the real Plane Unix socket. Playwright attaches viewport screenshots and an allowlist-checked capture of request methods, paths and statuses.
+
 The operation table below records the broader V1 design. The Phase 2C.1 allowlist above is the surface implemented here.
 
 ## Operation-to-capability contract

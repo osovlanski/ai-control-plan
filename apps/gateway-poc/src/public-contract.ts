@@ -220,7 +220,8 @@ export function validateResponse(res: IncomingMessage, req: PublicRequest, cfg: 
     headers.location = location;
   } else if (location !== undefined) return undefined;
   const cookies = res.headers["set-cookie"] ?? [];
-  if ((req.preflightMethod && cookies.length) || !validSetCookies(cookies, req.path, status)) return undefined;
+  // Preflight never sets a cookie. Logout clears it only on the actual POST.
+  if (req.preflightMethod ? cookies.length > 0 : !validSetCookies(cookies, req.path, status)) return undefined;
   if (cookies.length) headers["set-cookie"] = cookies;
 
   const type = h.get("content-type");

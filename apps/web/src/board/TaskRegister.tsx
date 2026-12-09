@@ -56,21 +56,8 @@ export function TaskRegister({
               aria-pressed={selectedId === t.id}
               onClick={() => onSelect(t.id)}
             >
-              <span className="row-index">{String(i + 1).padStart(2, "0")}</span>
-              <span className="row-goal">
-                <strong>{t.goal}</strong>
-                <small>
-                  {t.id} · {t.profile}
-                </small>
-              </span>
-              <span className={`state-text tone-${s.tone}`}>
-                {s.label}
-                <small>{t.state}</small>
-              </span>
-              <time dateTime={t.updatedAt}>
-                {new Date(t.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              </time>
-              <span aria-hidden="true">↗</span>
+              <TaskRegisterRow index={i} title={t.goal} subtitle={`${t.id} · ${t.profile}`}
+                state={t.state} description={s} updatedAt={t.updatedAt} />
             </button>
           );
         })}
@@ -78,4 +65,26 @@ export function TaskRegister({
       </div>
     </section>
   );
+}
+
+
+export function TaskRegisterRow({ index, title, subtitle, state, description, updatedAt }: {
+  index?: number;
+  title: string;
+  subtitle: string;
+  state: string;
+  description: ReturnType<typeof describeState>;
+  updatedAt: string;
+}) {
+  return <>
+    {index !== undefined && <span className="row-index">{String(index + 1).padStart(2, "0")}</span>}
+    <span className="row-goal"><strong>{title}</strong><small>{subtitle}</small></span>
+    <span className={`state-text tone-${description.tone}`}>
+      {description.label}<small>{state}</small>
+    </span>
+    <time dateTime={updatedAt}>
+      {new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+    </time>
+    <span aria-hidden="true">↗</span>
+  </>;
 }
