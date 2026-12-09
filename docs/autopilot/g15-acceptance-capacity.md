@@ -48,6 +48,37 @@ The host was heavily CPU-contended. The test scope and aggregate samples do not 
 processes competed with it or what fraction of the wall time a larger host would recover.
 Memory and I/O pressure were also present. There is no representative-load margin yet.
 
+## Cloud emulation of the acceptance limits
+
+December 9, 2026, at `5081995`, in a four-core x86 cloud container (cgroup v1), nothing run on OCI.
+The root `pnpm test` ran with the scope's own limits: one CPU (`cpuset`) and a 1500 MB memory cap.
+
+| Run | Wall time | Notes |
+|---|---:|---|
+| `apps/api`, four cores | 259 s | 184 files, 2,777 tests, 85 skipped |
+| `apps/api`, one core | 820 s | collect 162 s, tests 615 s |
+| Root `pnpm test`, one core, 1500 MB cap | 1,075 s | 86% of the core busy, peak 951 MB, no cap hits |
+| `apps/api`, one core, `unshare --net` with only `lo` | 774 s | no added waiting; 495 failures were this container's loopback git helper, not the namespace |
+
+`apps/api` is 76% of the root suite (822 s), `apps/cli` 166 s, every other package under 25 s.
+No single test dominates: 30 tests over one second add up to 83 s.
+
+Reconciling with the OCI run: the box spent 1,431 s of scope CPU time where the cloud run spent
+911 s of busy CPU, so the Neoverse-N1 core is about 1.6 times slower per CPU second. The test scope
+got only 54% of its one CPU over 44 minutes, which is a second factor of about 1.6. Together they
+explain the 2.5 times gap (1,075 s against 2,649 s). So the suite is CPU-bound; the earlier
+"not CPU-bound" reading used the Vitest parent process, which is idle while forked workers run.
+The contention in the host samples above (steal, run queue, swap) is what to remove or measure
+next. A read-only idle snapshot taken later (load 0.03, no memory or I/O pressure, 0.6% lifetime
+steal) shows the host is quiet between runs, so the competing load is present during acceptance
+only. Do not run other heavy work on the box during a full-gate acceptance.
+
+Timeout guidance, kept with the measured margin: a full-gate item should set `pnpm test` to
+`timeoutSec: 5400` (2.0 times the 2,649 s measured) and open a window of at least 120 minutes
+(about 53 minutes of acceptance was measured, so 5400 s plus typecheck, lint and install fits).
+Commands, assertions and the offline rule stay unchanged. Re-measure on the box with no competing
+load before shortening it.
+
 ## Next measurement
 
 1. On a disposable Linux host, run the reviewed checkpoint through the unmodified acceptance
