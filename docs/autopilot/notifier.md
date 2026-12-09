@@ -197,9 +197,14 @@ could not read `/home` or `/etc/aos-notifier` nor write `/opt` or `/etc`
 with ntfy failing, SMTP took the new message once and ntfy alone was retried until it worked;
 group- or other-readable config, credential or directory, and a credential with `commands.write`,
 were each refused with the unit left failed and not restarted; a `SIGKILL` was restarted; the
-journal and every delivered message held no `FAKE-*-not-real` marker; RSS and CPU were measured
-over 10 minutes. Raw captures are outside the repo, in the project's
-`notifier-activation/` evidence folder.
+journal and every delivered message held no `FAKE-*-not-real` marker; `install.sh rollback --apply`
+removed the unit, `/etc/aos-notifier` and `/opt/aos-notifier`, kept the state so a re-install sent
+nothing again, and `--purge-state` removed it. Over 40 minutes at a 5 s poll (6x the default rate,
+958 plane reads, no new messages) the process used 2.1 s of CPU (0.09% of one core); RSS rose from
+about 66 MB and levelled off near 81 MB after 25 minutes. A 100,000-poll run of the poll path with
+the V8 heap capped at 16 MB neither ran out of memory nor grew (live heap about 9 MB), so the early
+climb is deferred garbage collection, not a leak. Raw captures are outside the repo, in the
+project's `notifier-activation/` evidence folder.
 
 Live: none. Nothing has been installed on the OCI host.
 
