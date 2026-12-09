@@ -2,6 +2,8 @@
 
 **Status:** Architecture accepted for a local prototype; no public deployment authorized.
 
+**Implementation update (2026-12-09):** See the [Public Web Gateway readiness roadmap](../security/public-web-gateway-readiness.md) for the merged read-only implementation and current acceptance gates. The [colocated transport ADR](remote-auth-design.md#colocated-oci-gateway-transport) specifies the bearer-free Unix-socket design and supersedes this proposal's Gateway service credential and rollback assumptions.
+
 **Date:** 2026-12-07
 
 **Scope:** One owner, one Agentic OS workspace, public browser access, mobile browser support. The production execution Plane and its SQLite database stay on OCI. This is not a multi-tenant service.
