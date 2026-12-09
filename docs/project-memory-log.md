@@ -1297,3 +1297,8 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-08 — Split-origin remote-auth API contract (PROPOSED until merged)
 
 - `api.remote.webOrigin` can name one exact HTTPS frontend origin while `canonicalOrigin` remains the API/OIDC callback origin. The remote listener provides credentialed exact-origin CORS/preflight and raw SSE headers; CSRF and Plane-owned session checks remain in force. Cross-site cookies, previews and the Vercel-to-OCI gateway hop remain unverified; #373 is still local-only.
+
+## 2026-12-09 — Acceptance install EPERM on workspace bin files (SHIPPED)
+
+- The second G15 unattended window (`apw_9a6f5741`) failed acceptance on its first command, `pnpm install --offline --frozen-lockfile`, exit 255, `EPERM: chmod .../apps/cli/bin/aos.mjs`. pnpm links a workspace package's `bin` into each dependent's `node_modules/.bin` and then chmods the target 0755 (fix-bin). chmod(2) needs the file's owner, and the snapshot's tracked files belong to the plane user. It first showed with `apps/cli`, the first workspace package with a `bin` that another package (`apps/gateway-poc`) depends on.
+- Fix: after `lockDown`, the plane opens each bin target's directory for one plane-built step run as the agent through the same offline executor (unit `-0`), which copies the file and renames the copy over it, then closes the directory and checks the bytes match. The tree hash drops permission bits and change time for those files only. Content, size and inode are still compared, so an in-place write that restores the bytes is the one change to a bin target it no longer catches.

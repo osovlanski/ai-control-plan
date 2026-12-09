@@ -11,7 +11,8 @@
  *    reservation commit must be an ancestor of that SHA (§C.2.2).
  * 3. **A fresh snapshot per run.** `git worktree add --detach <sha>` into a new directory for
  *    every `run_no`, never reused. Tracked files are made read-only (0440, 0550 when executable;
- *    directories 2550); only the item's declared `writable` paths are 2770.
+ *    directories 2550); only the item's declared `writable` paths are 2770. Workspace `bin` targets
+ *    are then copied by the agent user, so a frozen install's chmod of them is the owner's.
  * 4. **Offline.** Commands run through an `AcceptanceExecutor` that must declare itself offline.
  *    The production one is `setup/accept-as-agent`: root makes a network namespace with only
  *    `lo` up, then drops to `aos-agent:aos`, in its own systemd scope with `RuntimeMaxSec`.
@@ -20,6 +21,7 @@
  *    charged to the attempt's runtime budget like a provider session.
  * 6. **Tree hash before and after.** Every tracked path's mode, size, content hash, inode and
  *    change time; any difference (even a write that restored the bytes) makes the run `blocked`.
+ *    Workspace `bin` targets drop permission bits and change time (pnpm chmods them).
  * 7. **Replay-safe rule.** A run cut by a crash may be replaced by a new `run_no` on a new
  *    snapshot only when every command is `replaySafe`; otherwise the attempt is `blocked` and the
  *    effects the plane cannot know are listed for itay.
@@ -142,7 +144,7 @@ export async function readTrustedAcceptance(source: { repoPath: string; ref?: st
  * symlink), inode and ctime. ctime cannot be set by the writer, so a write that restores the
  * original bytes still changes the fingerprint (G28).
  */
-export function hashTrackedTree(root: string, paths: readonly string[]): { hash: string; entries: Map<string, string> } {
+export function hashTrackedTree(root: string, paths: readonly string[], binTargets: ReadonlySet<string> = new Set()): { hash: string; entries: Map<string, string> } {
   const entries = new Map<string, string>();
   const all = createHash("sha256");
   for (const p of [...paths].sort()) {
@@ -150,7 +152,12 @@ export function hashTrackedTree(root: string, paths: readonly string[]): { hash:
     try {
       const st = lstatSync(join(root, p), { bigint: true });
       const content = st.isSymbolicLink() ? Buffer.from(readlinkSync(join(root, p))) : st.isFile() ? readFileSync(join(root, p)) : Buffer.alloc(0);
-      entry = `${st.mode.toString(8)}:${st.size}:${createHash("sha256").update(content).digest("hex")}:${st.ino}:${st.ctimeNs}`;
+      const sha = createHash("sha256").update(content).digest("hex");
+      // A workspace bin target (see `handBinTargetsToAgent`): pnpm's chmod 0755 changes its permission bits
+      // and change time, nothing else. Type, size, content and inode are still compared.
+      entry = binTargets.has(p) && st.isFile()
+        ? `bin:${st.size}:${sha}:${st.ino}`
+        : `${st.mode.toString(8)}:${st.size}:${sha}:${st.ino}:${st.ctimeNs}`;
     } catch {
       entry = "missing";
     }
@@ -233,6 +240,11 @@ function lexists(p: string): boolean {
  * opens, never the package itself. No workspace file: nothing derived.
  */
 export function workspaceNodeModules(snapshot: string): string[] {
+  return ["node_modules", ...workspacePackageDirs(snapshot).map((r) => `${r}/node_modules`)];
+}
+
+/** The snapshot's workspace package directories (not the root), as `workspaceNodeModules` describes them. */
+function workspacePackageDirs(snapshot: string): string[] {
   let globs: string[];
   try {
     const doc = parseYaml(readFileSync(join(snapshot, "pnpm-workspace.yaml"), "utf8")) as { packages?: unknown } | null;
@@ -259,7 +271,74 @@ export function workspaceNodeModules(snapshot: string): string[] {
     }
   };
   walk("", 0);
-  return ["node_modules", ...found.sort().map((r) => `${r}/node_modules`)];
+  return found.sort();
+}
+
+/**
+ * Tracked files a workspace package's `bin` field names (G15 ninth run, apps/cli). A frozen install links
+ * them into each dependent's `node_modules/.bin` and then chmods the target to 0755 (pnpm's fix-bin).
+ * chmod(2) is the file owner's alone, so with the tree owned by the plane user the agent's install
+ * fails with EPERM. Only safe relative paths inside their package that are tracked regular files with
+ * no symlink on the way qualify; anything else is left alone (and fails the install as before).
+ * `directories.bin` is not followed.
+ */
+export function workspaceBinTargets(snapshot: string, tracked: ReadonlySet<string>): string[] {
+  const out = new Set<string>();
+  for (const dir of workspacePackageDirs(snapshot)) {
+    let bin: unknown;
+    try { bin = (JSON.parse(readFileSync(join(snapshot, dir, "package.json"), "utf8")) as { bin?: unknown } | null)?.bin; } catch { continue; }
+    const rels = typeof bin === "string" ? [bin] : bin && typeof bin === "object" ? Object.values(bin as Record<string, unknown>) : [];
+    for (const r of rels) {
+      if (typeof r !== "string") continue;
+      const rel = safeRelative(`${dir}/${r}`);
+      if (!rel || !rel.startsWith(`${dir}/`) || !tracked.has(rel)) continue;
+      const parts = rel.split("/");
+      let ok = true;
+      for (let i = 1; i <= parts.length && ok; i++) {
+        const st = lstatOrUndefined(join(snapshot, ...parts.slice(0, i)));
+        ok = !!st && !st.isSymbolicLink() && (i === parts.length ? st.isFile() : st.isDirectory());
+      }
+      if (ok) out.add(rel);
+    }
+  }
+  return [...out].sort();
+}
+
+/** Suffix of the agent's temporary copy of a bin target, next to it. */
+const BIN_COPY_SUFFIX = ".aos-agent-copy";
+
+/**
+ * Give the agent user its own copy of each workspace bin target, so the install's chmod is the owner's.
+ * After `lockDown`: each target's directory opens (2770) for one command, run through the executor as
+ * the agent, offline, that copies the file and renames the copy over it; then the directory goes back
+ * to its mode. The plane owns those directories, so it can close them again; nothing else of the tree
+ * opens. The copy must have the bytes the plane checked out, or the run does not start.
+ * What the agent may do to the file afterwards is what the tree hash sees: content, size and inode;
+ * its permission bits and change time are left to pnpm (see `hashTrackedTree`). A write that restores
+ * the bytes in place is the one change to these files the hash no longer sees.
+ */
+async function handBinTargetsToAgent(snapshot: string, targets: readonly string[], run: (command: string) => Promise<AcceptanceExecResult>): Promise<void> {
+  if (targets.length === 0) return;
+  const digest = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
+  const before = new Map(targets.map((t) => [t, digest(join(snapshot, t))]));
+  for (const t of targets) if (lexists(join(snapshot, t + BIN_COPY_SUFFIX))) throw new Error(`bin target ${t} has a ${BIN_COPY_SUFFIX} sibling already`);
+  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+  const command = ["set -e", ...targets.map((t) => `cp -- ${q(t)} ${q(t + BIN_COPY_SUFFIX)} && mv -f -- ${q(t + BIN_COPY_SUFFIX)} ${q(t)}`)].join("\n");
+  const dirs = [...new Set(targets.map((t) => dirname(join(snapshot, t))))];
+  const modes = new Map(dirs.map((d) => [d, lstatSync(d).mode & 0o7777]));
+  let result: AcceptanceExecResult;
+  try {
+    for (const d of dirs) chmodSync(d, 0o2770);
+    result = await run(command);
+  } finally {
+    for (const [d, m] of modes) chmodSync(d, m);
+  }
+  if (result.exitCode !== 0) throw new Error(`could not hand the workspace bin targets to the agent (exit ${result.exitCode ?? result.signal}): ${result.output.slice(-500)}`);
+  for (const [t, sha] of before) {
+    const st = lstatOrUndefined(join(snapshot, t));
+    if (!st?.isFile() || digest(join(snapshot, t)) !== sha) throw new Error(`bin target ${t} changed while it was handed to the agent`);
+    if (lexists(join(snapshot, t + BIN_COPY_SUFFIX))) throw new Error(`bin target ${t} left a ${BIN_COPY_SUFFIX} copy`);
+  }
 }
 
 /** Every existing component of each relative path must be a real directory (or the leaf, a real file or dir), never a symlink. */
@@ -628,12 +707,15 @@ export class AcceptanceRunner {
       }
       lockDown(snapshot, writable, spec.writableFiles);
       const paths = await trackedPaths(snapshot);
-      const before = hashTrackedTree(snapshot, paths);
+      const binTargets = workspaceBinTargets(snapshot, new Set(paths));
+      await handBinTargetsToAgent(snapshot, binTargets, (command) => this.prepare(runId, snapshot, command, deadlineAtMs));
+      const bins = new Set(binTargets);
+      const before = hashTrackedTree(snapshot, paths, bins);
       this.db.prepare("UPDATE acceptance_runs SET state = 'running', tree_before = ? WHERE id = ?").run(before.hash, runId);
 
       const outcome = await this.runCommands(runId, snapshot, commands, deadlineAtMs);
 
-      const after = hashTrackedTree(snapshot, paths);
+      const after = hashTrackedTree(snapshot, paths, bins);
       treeAfter = after.hash;
       if (after.hash !== before.hash) treeDiff = paths.filter((p) => before.entries.get(p) !== after.entries.get(p)).slice(0, 20);
 
@@ -660,6 +742,15 @@ export class AcceptanceRunner {
       if (!FINAL_ATTEMPT.includes(current.state)) this.setAttempt(attemptId, verdict.attempt, verdict.attemptReason);
     })();
     return { started: true, run: this.run(runId)!, attemptState: this.attemptRow(attemptId)!.state };
+  }
+
+  /** A plane-built step run as the agent before the commands: unit `-0`, at most 60 s and never past the deadline. */
+  private async prepare(runId: string, cwd: string, command: string, deadlineAtMs: number): Promise<AcceptanceExecResult> {
+    const timeoutMs = Math.min(60_000, deadlineAtMs - this.now().getTime());
+    if (timeoutMs < 1000) throw new Error("no time left before the deadline to prepare the snapshot");
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    try { return await this.d.executor.exec({ unit: `acc-${runId.slice(4, 16)}-0`, cwd, command, timeoutMs }, abort.signal); } finally { clearTimeout(timer); }
   }
 
   private async runCommands(runId: string, cwd: string, commands: CommandRecord[], deadlineAtMs: number):
@@ -723,6 +814,7 @@ export class AcceptanceRunner {
     for (const r of rows) {
       const run = this.toRun(r);
       const short = run.id.slice(4, 16);
+      await this.d.executor.stop(`acc-${short}-0`); // the preparing step, if the crash came during it
       for (const [i, c] of run.commands.entries()) if (c.status === "running") await this.d.executor.stop(`acc-${short}-${i + 1}`);
       const started = run.commands.filter((c) => c.status !== "pending");
       const replaySafe = run.commands.every((c) => c.replaySafe);

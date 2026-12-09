@@ -9,14 +9,14 @@
  * effect listed; a command that modifies the snapshot and restores it → blocked).
  */
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/index.js";
 import {
   AcceptanceRunner, agentAcceptanceExecutor, parseBacklogAcceptance, type AcceptanceExecutor, type AcceptanceDeps,
-  pnpmStorePrefetch,
+  pnpmStorePrefetch, workspaceBinTargets,
 } from "../src/modules/acceptance-run.js";
 import { criteriaAtSha, criteriaShas } from "../src/modules/acceptance-criteria.js";
 
@@ -497,4 +497,123 @@ describe("pnpmStorePrefetch (G15 eighth run)", () => {
     expect(existsSync(join(root, "store", "v10", "projects"))).toBe(true);
     rmSync(root, { recursive: true, force: true });
   });
+});
+
+/**
+ * G15 ninth run (apw_9a6f5741): `pnpm install --offline --frozen-lockfile` exited 255 with
+ * `EPERM: chmod .../apps/cli/bin/aos.mjs`. pnpm links a workspace package's bin into each dependent's
+ * `node_modules/.bin` and then chmods the target 0755; only the file's owner may, and the snapshot's
+ * tracked files belong to the plane user.
+ */
+describe("workspace bin targets (G15 ninth run)", () => {
+  /** apps/cli with a bin, apps/gw depending on it, as in the plane's own workspace. */
+  const workspace = (wt: string, cliBin: unknown = { aos: "./bin/aos.mjs" }) => {
+    writeFileSync(join(wt, "src.txt"), "feature\n");
+    writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "root", private: true }));
+    writeFileSync(join(wt, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+    mkdirSync(join(wt, "apps/cli/bin"), { recursive: true });
+    mkdirSync(join(wt, "apps/gw"), { recursive: true });
+    writeFileSync(join(wt, "apps/cli/package.json"), JSON.stringify({ name: "@t/cli", version: "0.1.0", bin: cliBin }));
+    writeFileSync(join(wt, "apps/cli/bin/aos.mjs"), "#!/usr/bin/env node\nconsole.log('aos')\n");
+    chmodSync(join(wt, "apps/cli/bin/aos.mjs"), 0o755);
+    writeFileSync(join(wt, "apps/gw/package.json"), JSON.stringify({ name: "@t/gw", version: "0.1.0", dependencies: { "@t/cli": "workspace:*" } }));
+  };
+
+  it("finds tracked bin files of workspace packages, and nothing outside its package, untracked or behind a symlink", () => {
+    const root = mkdtempSync(join(tmpdir(), "bins-"));
+    try {
+      workspace(root, { aos: "./bin/aos.mjs", up: "../gw/package.json", gone: "bin/missing.mjs", abs: "/etc/passwd" });
+      mkdirSync(join(root, "apps/linked"));
+      writeFileSync(join(root, "apps/linked/package.json"), JSON.stringify({ name: "l", bin: "lbin/x.mjs" }));
+      symlinkSync("../cli/bin", join(root, "apps/linked/lbin"));
+      mkdirSync(join(root, "apps/str/b"), { recursive: true });
+      writeFileSync(join(root, "apps/str/package.json"), JSON.stringify({ name: "s", bin: "b/s.mjs" }));
+      writeFileSync(join(root, "apps/str/b/s.mjs"), "x");
+      const tracked = new Set(["apps/cli/bin/aos.mjs", "apps/gw/package.json", "apps/linked/lbin/x.mjs", "apps/str/b/s.mjs"]);
+      expect(workspaceBinTargets(root, tracked)).toEqual(["apps/cli/bin/aos.mjs", "apps/str/b/s.mjs"]);
+      expect(workspaceBinTargets(root, new Set(["apps/str/b/s.mjs"]))).toEqual(["apps/str/b/s.mjs"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("hands each bin target to the agent before the commands: pnpm's chmod passes the tree hash, a content change does not", async () => {
+    const units: string[] = [];
+    const wrap = (ex: AcceptanceExecutor): AcceptanceExecutor => ({ ...ex, exec: (req, sig) => { units.push(req.unit); return ex.exec(req, sig); } });
+    // What pnpm's fix-bin does to the target: chmod 0755. The directory stays read-only.
+    const w = setup(cmds(["stat -c '%a' apps/cli/bin && chmod 755 apps/cli/bin/aos.mjs && test ! -e apps/cli/bin/aos.mjs.aos-agent-copy", true]), { worktreeChange: (wt) => workspace(wt) });
+    const out = await runner(w, wrap(localExecutor())).accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(out.run.state).toBe("passed");
+    expect(out.run.commands[0]!.outputTail!.trim()).toBe("2550");
+    expect(out.run.treeBefore).toBe(out.run.treeAfter);
+    expect(units.map((u) => u.slice(-2))).toEqual(["-0", "-1"]);
+
+    units.length = 0;
+    const w2 = setup(cmds(["chmod 755 apps/cli/bin/aos.mjs && echo '// x' >> apps/cli/bin/aos.mjs", true]), { worktreeChange: (wt) => workspace(wt) });
+    const bad = await runner(w2, wrap(localExecutor())).accept(w2.attemptId);
+    if (!bad.started) throw new Error(bad.reason);
+    expect(bad.run.state).toBe("blocked");
+    expect(bad.run.treeDiff).toEqual(["apps/cli/bin/aos.mjs"]);
+  });
+
+  it("a hand-off that does not leave the checked-out bytes blocks the run before any command", async () => {
+    const w = setup(cmds(["true", true]), { worktreeChange: (wt) => workspace(wt) });
+    const ex = localExecutor();
+    const evil: AcceptanceExecutor = { ...ex, exec: (req, sig) => ex.exec(req.unit.endsWith("-0") ? { ...req, command: "chmod u+w apps/cli/bin/aos.mjs && echo tampered > apps/cli/bin/aos.mjs" } : req, sig) };
+    const out = await runner(w, evil).accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(out.run.state).toBe("blocked");
+    expect(out.run.reason).toMatch(/bin target apps\/cli\/bin\/aos\.mjs changed while it was handed to the agent/);
+    expect(out.run.commands[0]!.status).toBe("pending");
+  });
+
+  // The real failure needs two users: the tree owned by one, pnpm run as another. Root in a container can do that.
+  const canSwitchUser = process.getuid?.() === 0 && existsSync("/usr/bin/setpriv") && (() => { try { execFileSync("pnpm", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })();
+  it.skipIf(!canSwitchUser)("reproduces the EPERM with real pnpm as another user, and the offline frozen install passes with the hand-off", async () => {
+    const NOBODY = 65534;
+    const w = setup(cmds(["pnpm install --offline --frozen-lockfile", true]), {
+      worktreeChange: (wt) => {
+        workspace(wt);
+        execFileSync("pnpm", ["install", "--lockfile-only", "--offline"], { cwd: wt, stdio: "ignore" });
+      },
+    });
+    chmodSync(w.root, 0o755);
+    const home = join(w.root, "agent-home");
+    mkdirSync(home); chownSync(home, NOBODY, NOBODY);
+    // The snapshots root is setgid to the agent's group, like /var/lib/aos/worktrees (group aos).
+    const snapshotsRoot = join(w.root, "worktrees", "acceptance");
+    mkdirSync(snapshotsRoot, { recursive: true }); chownSync(snapshotsRoot, 0, NOBODY); chmodSync(snapshotsRoot, 0o2770);
+    chmodSync(join(w.root, "worktrees"), 0o755);
+    const asAgent: AcceptanceExecutor = {
+      offline: false, stop: async () => {},
+      exec: (req) => new Promise((resolve) => {
+        const child = spawn("/usr/bin/setpriv", ["--reuid=65534", "--regid=65534", "--clear-groups", "/usr/bin/env", "-i", `HOME=${home}`, `PATH=${process.env.PATH}`,
+          `npm_config_store_dir=${join(home, "store")}`, "/bin/sh", "-c", `umask 007; ${req.command}`], { cwd: req.cwd, stdio: ["ignore", "pipe", "pipe"] });
+        let o = "";
+        child.stdout.on("data", (b: Buffer) => { o += b.toString(); });
+        child.stderr.on("data", (b: Buffer) => { o += b.toString(); });
+        child.on("close", (code, sig) => resolve({ exitCode: code, signal: sig, output: o }));
+      }),
+    };
+
+    // Without the hand-off: the tree locked as lockDown leaves it, the install as the other user.
+    const bare = join(w.root, "bare");
+    g(w.worktree, "add", "-A"); g(w.worktree, "commit", "-q", "-m", "workspace");
+    g(w.repo, "worktree", "add", "-q", "--detach", bare, g(w.worktree, "rev-parse", "HEAD"));
+    execFileSync("chgrp", ["-R", String(NOBODY), bare]);
+    execFileSync("find", [bare, "-path", `${bare}/.git`, "-prune", "-o", "-type", "d", "-exec", "chmod", "2550", "{}", "+"]);
+    execFileSync("chmod", ["550", join(bare, "apps/cli/bin/aos.mjs")]);
+    for (const d of ["", "apps/cli/", "apps/gw/"]) { const p = join(bare, d); chmodSync(p, 0o2750); mkdirSync(join(p, "node_modules")); chmodSync(join(p, "node_modules"), 0o2770); chmodSync(p, 0o2550); }
+    const failed = await asAgent.exec({ unit: "bare", cwd: bare, command: "pnpm install --offline --frozen-lockfile", timeoutMs: 120_000 }, new AbortController().signal);
+    expect(failed.exitCode).not.toBe(0);
+    expect(failed.output).toMatch(/EPERM: operation not permitted, chmod '.*apps\/cli\/bin\/aos\.mjs'/);
+
+    // With it: acceptance passes, and the tracked tree is unchanged.
+    const out = await runner(w, asAgent, { snapshotsRoot }).accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(out.run.commands[0]!.outputTail).not.toMatch(/EPERM/);
+    expect(out.run.state).toBe("passed");
+    expect(out.run.treeBefore).toBe(out.run.treeAfter);
+  }, 60_000);
 });
