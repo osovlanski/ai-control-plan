@@ -64,38 +64,81 @@ export const JOURNEYS = [
   { id: "inspect-provider-cost-failures", title: "Inspect provider cost and failures", measurable: "Provider status/failure summaries remain bounded and usage is attributed and reconciled to the correct run.", suite: "provider-cost-failures" },
 ];
 
+const evidence = (kind, reference) => ({ kind, reference });
+const pr = (number) => evidence("merged-pr", `https://github.com/osovlanski/ai-control-plan/pull/${number}`);
+const readiness = "docs/autopilot/personal-daily-driver-v1-readiness.md";
+const gateway = "docs/security/public-web-gateway-readiness.md";
+const blocker = (id, status, detail, reference) => ({ id, status, detail, evidence: [evidence("repository-record", reference)] });
+
+const makeReleaseBlockers = () => [
+  blocker("production-isolation", "FAIL", "Verify effective agent egress and narrow sudo after the rollback deadline.", readiness),
+  blocker("production-recoverability", "FAIL", "Verify a post-G15 encrypted off-host backup, restore, reconciliation and fencing.", readiness),
+  blocker("host-lifecycle", "BLOCKED", "Verify deployed #408 and live scope termination, exit evidence, recovery and safe refusal. Keep G1 multi-item scope gated.", readiness),
+  blocker("acceptance-capacity", "BLOCKED", "The G15 test command ran in 44m09s with about 51 seconds to deadline. Collect comparable stock full-gate timings and resource margins under representative load.", "docs/autopilot/g15-acceptance-capacity.md"),
+  blocker("operator-attention", "BLOCKED", "Record the manual inbox/report operating decision or approved notifier activation with external delivery, restart dedupe and retry evidence. Web links require origin approval.", "docs/autopilot/notifier.md"),
+  blocker("public-read-only-host", "BLOCKED", "Complete disposable-host acceptance including service identities, socket access withdrawal, TCP denial, ingress/IdP, rollback and bounded load.", gateway),
+  blocker("public-write-and-sse", "BLOCKED", "Keep writes and SSE held until scope is approved and each route and stream passes independent acceptance.", gateway),
+  blocker("deployment-security", "NOT RUN", "Review intended HTTPS deployment, desktop and phone, domain and plan eligibility, spend, credential rotation, monitoring and emergency disable.", gateway),
+  blocker("trial-authorization", "NOT RUN", "Record explicit owner authorization for the full public Daily Driver canary after preflight. Read-only approval applies only to the read-only scope.", "docs/adr/public-web-daily-driver-v1.md#seven-day-acceptance-plan"),
+];
+
 const makeDay = (day, exercise, thresholds) => ({ day, date: null, exercise, status: "NOT RUN", observed: {}, evidence: [], notes: "" , thresholds });
 export function makeReport({ generatedAt = new Date().toISOString(), releaseSha = null } = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt,
     releaseSha,
     evidenceClasses: {
-      synthetic: { status: "NOT RUN", suites: [], note: "Local fake-only tests, including a real Chromium browser against fake OIDC and temporary Plane/repository fixtures. A PASS is not deployed-ingress, real-provider, OCI or seven-day operational evidence." },
-      operational: { status: "BLOCKED", g15: "BLOCKED", g17: "PASS", g18: "PASS", sevenDayTrial: "NOT RUN", note: "G17/G18 are recorded as passed in the current backlog. G15 final uninterrupted operational evidence is pending. The seven-day public trial has not started." },
+      implementation: {
+        status: "PASS",
+        note: "Merged Public Gateway Phase 2C.1b scope: projected mission reads and public session operations. Mission creation, routing writes, starts, approvals, event history and SSE remain held.",
+        evidence: [pr(400), pr(401), pr(403), pr(413)],
+      },
+      synthetic: {
+        status: "NOT RUN",
+        suites: [],
+        note: "This invocation runs the legacy Gateway prototype and existing fake integration suites. The recorded fixtures below are independent of the invocation status.",
+        recorded: [
+          { id: "public-read-only", status: "PASS", note: "Six Chromium cases with fake OIDC, split HTTPS origins, temporary SQLite and both Unix sockets.", evidence: [pr(403), pr(413)] },
+          { id: "g1-g3", status: "PASS", note: "Isolated window accounting and six-state crash drills. Stage 4 rows remain TEST ONLY.", evidence: [pr(407), pr(408)] },
+          { id: "notifier-local", status: "PASS", note: "Local loopback and systemd unit verification. Production activation and external delivery are pending.", evidence: [pr(411)] },
+        ],
+      },
+      disposableHost: {
+        status: "BLOCKED",
+        note: "Public read-only rehearsal awaits the shared Linux host handoff and passing receipts on a pinned revision.",
+        evidence: [evidence("repository-record", gateway), pr(413)],
+      },
+      operational: {
+        status: "FAIL",
+        g15: "PASS",
+        g17: "PASS",
+        g18: "PASS",
+        note: "December 9 baseline. The full-gate G15 run published a draft without a recorded intervening write; the request log lacks caller identity. Production readiness failed the host isolation and backup freshness checks.",
+        evidence: [pr(402), pr(404), pr(405), pr(406), pr(409), pr(410), evidence("repository-record", "docs/autopilot/stage4-proof-matrix.md")],
+      },
     },
     journeys: JOURNEYS.map((j) => ({ ...j, status: "NOT RUN", evidence: [] })),
     suites: [],
+    ownerApprovedExclusions: [],
     trial: {
+      scope: "public-daily-driver-v1",
+      canaryApproval: null,
       status: "NOT RUN",
       startDate: null,
       endDate: null,
       ownerGoNoGo: "NOT RUN",
       days: [
-        makeDay(1, "Access and read-only", { reads: 10, unauthorizedAccepted: 0, http5xx: 0, publicPlaneReachable: false, phoneHorizontalOverflow: false }),
-        makeDay(2, "Real task intake", { tasksCreated: 2, runsStarted: 2, duplicateRuns: 0, cliReadbacksMatched: 2, hiddenRetries: 0, unapprovedWrites: 0 }),
-        makeDay(3, "Approval", { approvalTasks: 2, approved: 1, denied: 1, duplicateDecisions: 0, deniedRunsPastBoundary: 0, secretLeaks: 0 }),
+        makeDay(1, "Access and read-only", { reads: 10, unauthorizedAccepted: 0, expiredSessionRequestsAccepted: 0, http5xx: 0, publicPlaneReachable: false, phoneHorizontalOverflow: false }),
+        makeDay(2, "Real task intake", { tasksCreated: 2, runsStarted: 2, duplicateRuns: 0, cliRoutePreviewsMatched: 2, cliReadbacksMatched: 2, hiddenRetries: 0, unapprovedWrites: 0 }),
+        makeDay(3, "Approval", { approvalTasks: 2, approved: 1, denied: 1, duplicateDecisions: 0, decisionsMatchedInUiAndCli: 2, auditOperationAndResultRecorded: true, deniedRunsPastBoundary: 0, secretLeaks: 0 }),
         makeDay(4, "Mobile and reconnect", { sameTaskRunAfterReconnect: true, duplicateRuns: 0, stateReconciledSeconds: 30, explicitApproval: true }),
-        makeDay(5, "Recovery and limits", { revokedSessionRequestsAccepted: 0, streamCloseSeconds: 2, rateLimitStatus: [429, 503], ingressDisableSeconds: 120 }),
+        makeDay(5, "Recovery and limits", { revokedSessionRequestsAccepted: 0, expiredSessionRequestsAccepted: 0, streamCloseSeconds: 2, rateLimitStatus: [429, 503], ingressDisableSeconds: 120 }),
         makeDay(6, "Reliability and budget", { ordinaryTasks: 5, observedAvailabilityPercent: 99, lostTasks: 0, lostApprovals: 0, unboundedGrowth: false, withinApprovedMonthlyCap: true }),
         makeDay(7, "Review and continue decision", { realTasksTotal: 10, cliParityPercent: 100, approvalAccountingPercent: 100, duplicateRuns: 0, unauthorizedSuccesses: 0, secretLeaks: 0, ownerGoNoGo: "NOT RUN" }),
       ],
     },
-    releaseBlockers: [
-      { id: "g15", status: "BLOCKED", detail: "Capture a fresh unattended OCI run from approved window opening through draft PR publication; current final operational evidence remains pending." },
-      { id: "deployment-security", status: "NOT RUN", detail: "Public ingress/security review, real-browser auth/CORS/SSE and mobile checks, owner-domain/plan eligibility, capacity budgets, credential rotation and rollback rehearsal remain release gates." },
-      { id: "trial-authorization", status: "NOT RUN", detail: "Start the seven-day trial only after preflight gates pass and the owner explicitly approves the limited canary." },
-    ],
+    releaseBlockers: makeReleaseBlockers(),
   };
 }
 
@@ -103,12 +146,41 @@ export function validateReport(report) {
   const errors = [];
   const add = (path, message) => errors.push(`${path}: ${message}`);
   if (!report || typeof report !== "object" || Array.isArray(report)) return ["$: expected an object"];
-  if (report.schemaVersion !== 1) add("schemaVersion", "must equal 1");
+  if (report.schemaVersion !== 2) add("schemaVersion", "must equal 2");
   if (typeof report.generatedAt !== "string" || Number.isNaN(Date.parse(report.generatedAt))) add("generatedAt", "must be an ISO timestamp");
   if (report.releaseSha !== null && (typeof report.releaseSha !== "string" || !/^[0-9a-f]{7,40}$/i.test(report.releaseSha))) add("releaseSha", "must be null or a 7–40 character git SHA");
   const checkStatus = (value, path) => { if (!STATUSES.includes(value)) add(path, `must be one of ${STATUSES.join(", ")}`); };
-  checkStatus(report.evidenceClasses?.synthetic?.status, "evidenceClasses.synthetic.status");
-  for (const key of ["status", "g15", "g17", "g18", "sevenDayTrial"]) checkStatus(report.evidenceClasses?.operational?.[key], `evidenceClasses.operational.${key}`);
+  const hasText = (value) => typeof value === "string" && value.trim().length > 0;
+  const checkReferences = (entries, path) => {
+    if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !hasText(entry?.kind) || !hasText(entry?.reference))) {
+      add(path, "must include evidence with a kind and reference");
+    }
+  };
+  const checkRecord = (record, path) => {
+    checkStatus(record?.status, `${path}.status`);
+    if (!hasText(record?.note)) add(`${path}.note`, "must describe the scope and result");
+    checkReferences(record?.evidence, `${path}.evidence`);
+  };
+  const classes = report.evidenceClasses;
+  for (const key of ["implementation", "disposableHost", "operational"]) checkRecord(classes?.[key], `evidenceClasses.${key}`);
+  for (const key of ["g15", "g17", "g18"]) checkStatus(classes?.operational?.[key], `evidenceClasses.operational.${key}`);
+  checkStatus(classes?.synthetic?.status, "evidenceClasses.synthetic.status");
+  if (!Array.isArray(classes?.synthetic?.recorded)) add("evidenceClasses.synthetic.recorded", "must be an array");
+  else classes.synthetic.recorded.forEach((record, i) => {
+    if (!hasText(record?.id)) add(`evidenceClasses.synthetic.recorded[${i}].id`, "must identify the fixture");
+    checkRecord(record, `evidenceClasses.synthetic.recorded[${i}]`);
+  });
+  const checkOwnerDecision = (decision, path) => {
+    for (const key of ["scope", "reason", "approvedBy", "reference"]) {
+      if (!hasText(decision?.[key])) add(`${path}.${key}`, "must be nonempty");
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(decision?.approvedOn ?? "")) add(`${path}.approvedOn`, "must be a date (YYYY-MM-DD)");
+  };
+  if (!Array.isArray(report.ownerApprovedExclusions)) add("ownerApprovedExclusions", "must be an array");
+  else report.ownerApprovedExclusions.forEach((decision, i) => {
+    checkOwnerDecision(decision, `ownerApprovedExclusions[${i}]`);
+    if (!hasText(decision?.id)) add(`ownerApprovedExclusions[${i}].id`, "must identify the excluded gate or capability");
+  });
   if (!Array.isArray(report.journeys)) add("journeys", "must be an array");
   else {
     const ids = report.journeys.map((j) => j?.id);
@@ -120,16 +192,51 @@ export function validateReport(report) {
   }
   if (!Array.isArray(report.suites)) add("suites", "must be an array");
   else report.suites.forEach((suite, i) => checkStatus(suite?.status, `suites[${i}].status`));
-  checkStatus(report.trial?.status, "trial.status");
-  checkStatus(report.trial?.ownerGoNoGo, "trial.ownerGoNoGo");
-  if (!Array.isArray(report.trial?.days) || report.trial.days.length !== 7) add("trial.days", "must contain exactly seven day records");
-  else report.trial.days.forEach((day, i) => {
+  const trial = report.trial;
+  checkStatus(trial?.status, "trial.status");
+  checkStatus(trial?.ownerGoNoGo, "trial.ownerGoNoGo");
+  if (trial?.scope !== "public-daily-driver-v1") add("trial.scope", "must equal public-daily-driver-v1");
+  if (trial?.canaryApproval !== null || trial?.startDate) {
+    checkOwnerDecision(trial?.canaryApproval, "trial.canaryApproval");
+    if (trial?.canaryApproval?.scope !== trial?.scope) add("trial.canaryApproval.scope", "must authorize the full trial scope");
+  }
+  if (!Array.isArray(trial?.days) || trial.days.length !== 7) add("trial.days", "must contain exactly seven day records");
+  else trial.days.forEach((day, i) => {
     if (day?.day !== i + 1) add(`trial.days[${i}].day`, `must equal ${i + 1}`);
     checkStatus(day?.status, `trial.days[${i}].status`);
     if (!Array.isArray(day?.evidence)) add(`trial.days[${i}].evidence`, "must be an array");
+    if (day?.status === "PASS") {
+      if (!day.date || !Object.keys(day.observed ?? {}).length) add(`trial.days[${i}]`, "PASS requires a date and observations");
+      checkReferences(day.evidence, `trial.days[${i}].evidence`);
+    }
   });
   if (!Array.isArray(report.releaseBlockers)) add("releaseBlockers", "must be an array");
-  else report.releaseBlockers.forEach((blocker, i) => checkStatus(blocker?.status, `releaseBlockers[${i}].status`));
+  else {
+    for (const { id } of makeReleaseBlockers()) {
+      if (report.releaseBlockers.filter((gate) => gate?.id === id).length !== 1) {
+        add("releaseBlockers", `must include exactly one ${id} gate`);
+      }
+    }
+    report.releaseBlockers.forEach((gate, i) => {
+      checkStatus(gate?.status, `releaseBlockers[${i}].status`);
+      checkReferences(gate?.evidence, `releaseBlockers[${i}].evidence`);
+    });
+  }
+  if (trial?.ownerGoNoGo === "PASS") {
+    if (trial.status !== "PASS") add("trial.ownerGoNoGo", "go requires a passing full trial");
+    if (classes?.operational?.status !== "PASS" || classes?.disposableHost?.status !== "PASS" ||
+        !Array.isArray(report.releaseBlockers) || report.releaseBlockers.some((gate) => gate?.status !== "PASS")) {
+      add("trial.ownerGoNoGo", "go requires passing host and operational readiness and cleared release blockers");
+    }
+  }
+  if (trial?.status === "PASS" || trial?.ownerGoNoGo === "PASS") {
+    if (!trial.startDate || !trial.endDate || !report.releaseSha || !trial.canaryApproval) {
+      add("trial", "PASS requires dates, a release SHA and full canary approval");
+    }
+    if (!Array.isArray(trial.days) || trial.days.length !== 7 || trial.days.some((day) => day?.status !== "PASS")) {
+      add("trial.days", "all seven days must pass for full trial acceptance");
+    }
+  }
   return errors;
 }
 

@@ -1,20 +1,128 @@
 {
-  "schemaVersion": 1,
-  "generatedAt": "2026-12-08T00:00:00.000Z",
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T00:00:00.000Z",
   "releaseSha": null,
   "evidenceClasses": {
+    "implementation": {
+      "status": "PASS",
+      "note": "Merged Public Gateway Phase 2C.1b scope: projected mission reads and public session operations. Mission creation, routing writes, starts, approvals, event history and SSE remain held.",
+      "evidence": [
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/400"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/401"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/403"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/413"
+        }
+      ]
+    },
     "synthetic": {
       "status": "NOT RUN",
       "suites": [],
-      "note": "Local fake-only tests. A PASS is not real-browser, deployed-ingress, provider, OCI or seven-day operational evidence."
+      "note": "This invocation runs the legacy Gateway prototype and existing fake integration suites. The recorded fixtures below are independent of the invocation status.",
+      "recorded": [
+        {
+          "id": "public-read-only",
+          "status": "PASS",
+          "note": "Six Chromium cases with fake OIDC, split HTTPS origins, temporary SQLite and both Unix sockets.",
+          "evidence": [
+            {
+              "kind": "merged-pr",
+              "reference": "https://github.com/osovlanski/ai-control-plan/pull/403"
+            },
+            {
+              "kind": "merged-pr",
+              "reference": "https://github.com/osovlanski/ai-control-plan/pull/413"
+            }
+          ]
+        },
+        {
+          "id": "g1-g3",
+          "status": "PASS",
+          "note": "Isolated window accounting and six-state crash drills. Stage 4 rows remain TEST ONLY.",
+          "evidence": [
+            {
+              "kind": "merged-pr",
+              "reference": "https://github.com/osovlanski/ai-control-plan/pull/407"
+            },
+            {
+              "kind": "merged-pr",
+              "reference": "https://github.com/osovlanski/ai-control-plan/pull/408"
+            }
+          ]
+        },
+        {
+          "id": "notifier-local",
+          "status": "PASS",
+          "note": "Local loopback and systemd unit verification. Production activation and external delivery are pending.",
+          "evidence": [
+            {
+              "kind": "merged-pr",
+              "reference": "https://github.com/osovlanski/ai-control-plan/pull/411"
+            }
+          ]
+        }
+      ]
+    },
+    "disposableHost": {
+      "status": "BLOCKED",
+      "note": "Public read-only rehearsal awaits the shared Linux host handoff and passing receipts on a pinned revision.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/security/public-web-gateway-readiness.md"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/413"
+        }
+      ]
     },
     "operational": {
-      "status": "BLOCKED",
-      "g15": "BLOCKED",
+      "status": "FAIL",
+      "g15": "PASS",
       "g17": "PASS",
       "g18": "PASS",
-      "sevenDayTrial": "NOT RUN",
-      "note": "G17/G18 are recorded as passed in the current backlog. G15 final uninterrupted operational evidence is pending. The seven-day public trial has not started."
+      "note": "December 9 baseline. The full-gate G15 run published a draft without a recorded intervening write; the request log lacks caller identity. Production readiness failed the host isolation and backup freshness checks.",
+      "evidence": [
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/402"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/404"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/405"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/406"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/409"
+        },
+        {
+          "kind": "merged-pr",
+          "reference": "https://github.com/osovlanski/ai-control-plan/pull/410"
+        },
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/stage4-proof-matrix.md"
+        }
+      ]
     }
   },
   "journeys": [
@@ -84,7 +192,10 @@
     }
   ],
   "suites": [],
+  "ownerApprovedExclusions": [],
   "trial": {
+    "scope": "public-daily-driver-v1",
+    "canaryApproval": null,
     "status": "NOT RUN",
     "startDate": null,
     "endDate": null,
@@ -101,6 +212,7 @@
         "thresholds": {
           "reads": 10,
           "unauthorizedAccepted": 0,
+          "expiredSessionRequestsAccepted": 0,
           "http5xx": 0,
           "publicPlaneReachable": false,
           "phoneHorizontalOverflow": false
@@ -118,6 +230,7 @@
           "tasksCreated": 2,
           "runsStarted": 2,
           "duplicateRuns": 0,
+          "cliRoutePreviewsMatched": 2,
           "cliReadbacksMatched": 2,
           "hiddenRetries": 0,
           "unapprovedWrites": 0
@@ -136,6 +249,8 @@
           "approved": 1,
           "denied": 1,
           "duplicateDecisions": 0,
+          "decisionsMatchedInUiAndCli": 2,
+          "auditOperationAndResultRecorded": true,
           "deniedRunsPastBoundary": 0,
           "secretLeaks": 0
         }
@@ -165,6 +280,7 @@
         "notes": "",
         "thresholds": {
           "revokedSessionRequestsAccepted": 0,
+          "expiredSessionRequestsAccepted": 0,
           "streamCloseSeconds": 2,
           "rateLimitStatus": [
             429,
@@ -212,19 +328,103 @@
   },
   "releaseBlockers": [
     {
-      "id": "g15",
+      "id": "production-isolation",
+      "status": "FAIL",
+      "detail": "Verify effective agent egress and narrow sudo after the rollback deadline.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/personal-daily-driver-v1-readiness.md"
+        }
+      ]
+    },
+    {
+      "id": "production-recoverability",
+      "status": "FAIL",
+      "detail": "Verify a post-G15 encrypted off-host backup, restore, reconciliation and fencing.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/personal-daily-driver-v1-readiness.md"
+        }
+      ]
+    },
+    {
+      "id": "host-lifecycle",
       "status": "BLOCKED",
-      "detail": "Capture a fresh unattended OCI run from approved window opening through draft PR publication; current final operational evidence remains pending."
+      "detail": "Verify deployed #408 and live scope termination, exit evidence, recovery and safe refusal. Keep G1 multi-item scope gated.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/personal-daily-driver-v1-readiness.md"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-capacity",
+      "status": "BLOCKED",
+      "detail": "The G15 test command ran in 44m09s with about 51 seconds to deadline. Collect comparable stock full-gate timings and resource margins under representative load.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/g15-acceptance-capacity.md"
+        }
+      ]
+    },
+    {
+      "id": "operator-attention",
+      "status": "BLOCKED",
+      "detail": "Record the manual inbox/report operating decision or approved notifier activation with external delivery, restart dedupe and retry evidence. Web links require origin approval.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/autopilot/notifier.md"
+        }
+      ]
+    },
+    {
+      "id": "public-read-only-host",
+      "status": "BLOCKED",
+      "detail": "Complete disposable-host acceptance including service identities, socket access withdrawal, TCP denial, ingress/IdP, rollback and bounded load.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/security/public-web-gateway-readiness.md"
+        }
+      ]
+    },
+    {
+      "id": "public-write-and-sse",
+      "status": "BLOCKED",
+      "detail": "Keep writes and SSE held until scope is approved and each route and stream passes independent acceptance.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/security/public-web-gateway-readiness.md"
+        }
+      ]
     },
     {
       "id": "deployment-security",
       "status": "NOT RUN",
-      "detail": "Public ingress/security review, real-browser auth/CORS/SSE and mobile checks, owner-domain/plan eligibility, capacity budgets, credential rotation and rollback rehearsal remain release gates."
+      "detail": "Review intended HTTPS deployment, desktop and phone, domain and plan eligibility, spend, credential rotation, monitoring and emergency disable.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/security/public-web-gateway-readiness.md"
+        }
+      ]
     },
     {
       "id": "trial-authorization",
       "status": "NOT RUN",
-      "detail": "Start the seven-day trial only after preflight gates pass and the owner explicitly approves the limited canary."
+      "detail": "Record explicit owner authorization for the full public Daily Driver canary after preflight. Read-only approval applies only to the read-only scope.",
+      "evidence": [
+        {
+          "kind": "repository-record",
+          "reference": "docs/adr/public-web-daily-driver-v1.md#seven-day-acceptance-plan"
+        }
+      ]
     }
   ]
 }
