@@ -1,7 +1,7 @@
 # aos-notifier: "needs you" messages
 
-Status: code in PR #381, not installed on any host. Package: `apps/notifier`. Unit:
-`setup/systemd/aos-notifier.service` (system unit, own transient user).
+PR #381 shipped `apps/notifier` and `setup/systemd/aos-notifier.service`. The OCI
+reference host had no notifier unit at the December 9 readiness check.
 
 The plane has no push channel of its own. `aos inbox`, the Web Overview and the MCP `list_tasks`
 only answer when you ask. The notifier is a small sidecar that asks for you and sends a message
@@ -41,8 +41,9 @@ never read into a message or the log. With `webBaseUrl` set, a message also carr
   database.
 - **Its own state.** De-duplication lives in its own JSON file (`/var/lib/aos-notifier/state.json`,
   0600 in a 0700 directory), never in the plane database. The file is written after every send,
-  before the next plane read, so a restart never repeats a message that went out; a failed write
-  is retried before the next poll. Each record names the sinks that took the message: a sink that
+  before the next plane read. A normal restart with that record on disk suppresses the repeat.
+  A crash after a sink accepts a message and before its record reaches disk can cause a repeat.
+  A failed state write is retried before the next poll. Each record names the sinks that took the message: a sink that
   failed is retried alone, and one that worked is never repeated. If every sink fails, nothing is
   recorded and the next poll tries again. A state file that does not parse is moved aside to
   `state.json.corrupt-<time>` and the notifier starts empty (a still-waiting task is announced once
@@ -57,7 +58,10 @@ never read into a message or the log. With `webBaseUrl` set, a message also carr
 
 ## Setup (operator)
 
-All of this is an owner step on the host; nothing here runs on install of the repo.
+These are owner steps. Before minting the credential or starting the unit, agree on the reviewed
+revision, the approved ntfy topic or SMTP recipient, the test notification, and the rollback
+operator. Stage the build and verify the unit in a disposable systemd environment with fake
+credentials and loopback sinks first.
 
 1. Mint a read-only credential for it. This writes `api-credential.notifier.json` beside the
    plane's own credential and does not touch any other:
@@ -75,7 +79,6 @@ All of this is an owner step on the host; nothing here runs on install of the re
      "plane": { "url": "http://127.0.0.1:<plane port>", "credentialFile": "$CREDENTIALS_DIRECTORY/plane-credential.json" },
      "pollSeconds": 30,
      "stateFile": "/var/lib/aos-notifier/state.json",
-     "webBaseUrl": "https://<your private Web origin>",
      "notify": { "needsYou": true, "morningReport": true },
      "sinks": [
        { "kind": "ntfy", "name": "phone", "topicUrl": "https://ntfy.sh/<long random topic>" },
@@ -91,7 +94,8 @@ All of this is an owner step on the host; nothing here runs on install of the re
    - `smtp`: `security` is `tls` (implicit, usually 465) or `starttls` (usually 587). `none` is
      allowed only to a loopback host. Authentication is `AUTH PLAIN`, only over TLS.
    - `pollSeconds` is 5 to 3600 (default 30). `notify` switches default to `true`.
-   - `webBaseUrl` is optional. Leave it out if a link should not travel through the sink.
+   - Omit `webBaseUrl` until the owner approves an origin and the Web thread confirms the
+     `/#/missions/<taskId>` route for an authenticated recipient.
    - Paths may start with `~/` (home) or `$CREDENTIALS_DIRECTORY/` (the unit's credential copies).
 
 3. Build, install and start (needs sudo; `node` must be on the system PATH, not only under a
@@ -104,26 +108,60 @@ All of this is an owner step on the host; nothing here runs on install of the re
    sudo install -m 0600 notifier.json /etc/aos-notifier/notifier.json
    sudo install -m 0600 ~/.agent-plane/personal/api-credential.notifier.json /etc/aos-notifier/
    sudo install -m 0644 setup/systemd/aos-notifier.service /etc/systemd/system/
-   sudo systemctl daemon-reload && sudo systemctl enable --now aos-notifier
-   journalctl -u aos-notifier -f
+   sudo systemctl daemon-reload
+   sudo systemctl start aos-notifier
    ```
 
-4. Before step 3, check the sinks without reading the plane: `--test` sends one test message
-   through every sink and reads nothing else. Run it as yourself against a 0600 copy of the config:
-   `node apps/notifier/dist/main.js --config <copy> --test`.
+   Before starting the unit in step 3, use the approved sink and a 0600 copy of the config for
+   `node apps/notifier/dist/main.js --config <copy> --test`. This sends one test message to
+   each configured sink without polling the Plane. Confirm receipt with the owner.
 
 `--once` polls one time and exits 0 when every send worked and the state was written.
 
-Not verified on a real host yet: the `DynamicUser`/`LoadCredential` combination and the sandbox
-options were checked with `systemd-analyze verify` and `systemd-analyze security` (systemd 255)
-only. Run `systemctl status aos-notifier` after the first start.
+## Activation evidence
 
-## Revoking
+Run the protocol with temporary state and separate loopback sinks in the disposable environment
+first. On the reference host, use an owner-approved harmless needs-you task and the approved sink.
+Confirm the poll stays read-only and receives the expected task and report. Record delivery time
+and task ID with the owner's receipt, and check the body and journal for sensitive task or
+approval data. Keep destination URLs, credentials and screenshots with private operator evidence.
 
-Rotate the named credential to a short grace, or delete `api-credential.notifier.json` from the
-plane's directory: the plane then refuses the copy the notifier holds. Stop the unit with
-`sudo systemctl disable --now aos-notifier`. After a deliberate rotation, copy the new file to
-`/etc/aos-notifier/` and `sudo systemctl restart aos-notifier`.
+1. Confirm the system unit runs as a distinct transient user with the credential files supplied
+   by systemd and state owned by that user. Check a harmless fixture outside its allowed
+   filesystem and confirm it cannot be read. Check an HTTP poll with the named `tasks.read`
+   credential and verify the credential's grant set via Plane metadata.
+2. Wait for a successful delivery and persisted state, restart the unit while the task still
+   needs attention, and observe at least two polls. Confirm the sink receives no duplicate.
+   In the two-sink fixture, refuse the first send at one sink and recover it on a later poll.
+   Verify the healthy sink sees one message and the recovering sink sees one successful
+   delivery. Keep the external recipient ambiguity after a crash in the handover.
+3. Record at least ten idle polls and one delivery cycle. Capture elapsed time, poll interval,
+   CPU time delta, memory and task count. Capture restart count and failed deliveries, and
+   surface unavailable accounting fields as such.
+4. When the verification passes and the owner approves persistence on boot, enable the unit
+   with `sudo systemctl enable aos-notifier`.
+
+```sh
+systemctl show aos-notifier -p ActiveState,SubState,DynamicUser,MainPID,NRestarts \
+  -p CPUUsageNSec,MemoryCurrent,MemoryPeak,TasksCurrent
+journalctl -u aos-notifier --since '<activation time>' --no-pager
+```
+
+## Rollback and revocation
+
+1. Stop and disable the notifier with `sudo systemctl disable --now aos-notifier`. Check that it
+   is inactive and preserve its protected state file for a later normal restart. Clear the state
+   only if the owner accepts repeating the notices for tasks still waiting.
+2. Revoke the notifier's named Plane credential and any notifier-specific sink credential.
+   Rotation with a grace period leaves the old Plane credential valid until expiry. For
+   immediate revocation, move `api-credential.notifier.json` out of the Plane credential
+   directory and confirm revocation with a protected read request from the old copy until the
+   Plane refuses it. Remove the deployed service copy after verification. Leave other Plane
+   credentials in place.
+3. If restoring a previous build, restore the matching root-owned files and unit, reload
+   systemd and repeat the startup and protected credential checks before re-enabling. If
+   uninstalling, remove the reviewed unit and its configuration from service locations and
+   run `sudo systemctl daemon-reload`.
 
 ## Not covered
 
