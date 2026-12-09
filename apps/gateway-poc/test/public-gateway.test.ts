@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cookieOf, ownerSession, sameOrigin, startRemoteRig, viaProxy, type Answer } from "../../api/test/helpers/remote-rig.js";
 import { credentialPath } from "../../api/src/auth/credential-file.js";
 import { connect } from "../../cli/src/client.js";
-import { seedMissions, sessionId } from "./public-mission-fixture.js";
+import { missionFixtureTime, seedMissions, sessionId } from "./public-mission-fixture.js";
 import { startPublicGateway, type PublicGatewayOptions } from "../src/public-gateway.js";
 
 const API = "https://api.example.invalid";
@@ -131,7 +131,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     const row = plane.built.tasks.get(taskId)!;
     const summary = { id: taskId, repository: "example", state: "CREATED", createdAt: row.created_at, updatedAt: row.updated_at };
     const bodies = [[summary], { ...summary, verificationSessionId: sessionId(1) },
-      { taskId, decision: { at: time, selected: true, rule: "prefer-same" } },
+      { taskId, decision: { at: missionFixtureTime, selected: true, rule: "prefer-same" } },
       { sessionId: sessionId(1), taskId, result: { state: "completed", passed: true } }];
     const tailnet = await ownerSession(plane);
     for (const send of [drive, direct]) {
@@ -251,7 +251,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
   }, 20_000);
 
   it("bounds Gateway admission by cookie digest, canonical client IP and instance under churn", async () => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(time));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(missionFixtureTime));
     let forwarded = 0;
     try {
       await listener((_req, res) => {
@@ -270,7 +270,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       for (let i = 182; i < 480; i++) expect((await send(`2001:db8::${i}`, `FAKE-${i}-not-real`)).status).toBe(401);
       expect(forwarded).toBe(478);
       expect((await send("2001:db8::1", "FAKE-global-not-real")).status).toBe(429);
-      clock.mockReturnValue(Date.parse(time) + 60_000);
+      clock.mockReturnValue(Date.parse(missionFixtureTime) + 60_000);
       expect((await send(IP, fake)).status).toBe(401);
       expect(forwarded).toBe(479);
     } finally { clock.mockRestore(); }
@@ -278,7 +278,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
 
   it("rejects unexpected successful and error payloads from the pinned Plane socket", async () => {
     const task = "/api/tasks/AG-one";
-    const body = { id: "AG-one", repository: "example", state: "CREATED", createdAt: time, updatedAt: time, verificationSessionId: null };
+    const body = { id: "AG-one", repository: "example", state: "CREATED", createdAt: missionFixtureTime, updatedAt: missionFixtureTime, verificationSessionId: null };
     let payload = JSON.stringify(body);
     let status = 200;
     await listener((_req, res) => res.writeHead(status, { "content-type": "application/json; charset=utf-8" }).end(payload));
