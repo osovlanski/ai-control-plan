@@ -9,7 +9,8 @@ const destinations: SpotlightDestination[] = [
   ...NAVIGATION.system.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "" })),
 ];
 
-export function Spotlight({ onClose, onNavigate }: {
+export function Spotlight({ onClose, onNavigate, items = destinations }: {
+  items?: readonly SpotlightDestination[];
   onClose: () => void;
   onNavigate: (destination: SpotlightDestination) => void;
 }) {
@@ -21,9 +22,9 @@ export function Spotlight({ onClose, onNavigate }: {
   const [activeIndex, setActiveIndex] = useState(0);
   const results = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return destinations;
-    return destinations.filter(item => `${item.label} ${item.group} ${item.keywords}`.toLowerCase().includes(normalized));
-  }, [query]);
+    if (!normalized) return items;
+    return items.filter(item => `${item.label} ${item.group} ${item.keywords}`.toLowerCase().includes(normalized));
+  }, [items, query]);
 
   useEffect(() => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
