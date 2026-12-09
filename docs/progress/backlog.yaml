@@ -13,7 +13,8 @@
 # Reconciled ai-control-plan on 2026-12-01 at cc9438360b3f29f7341c9551c0967aa5329932c4.
 # Reconciled again on 2026-12-09 at 5081995: G15 passed (#380 loop shape, #404 full gates), so
 # g15-first-loop-live, g15-second-run-full-gates and p0-4-acceptance-runner left the list
-# (evidence in docs/autopilot/g15-first-loop.md). No oci-loop item is queued after this.
+# (evidence in docs/autopilot/g15-first-loop.md). Then one night-eligible docs item was queued
+# (runbook-not-built-yet-refresh); the first real use of `night: true`.
 version: 1
 items:
   # ── Stage 3: the first autonomous loop ──────────────────────────────────────────────
@@ -99,6 +100,54 @@ items:
     source: "plan §F stage 4, §G"
     notes: "G18 PASS for the 2026-12-05 replacement-host drill. The final OCI backup was transferred to EC2 and restored. GitHub reconciliation completed in 173.414 seconds from backup time, with nine refs, a marker match for PR #270 and zero problems. A read-only query on the EC2 SQLite database confirmed that the complete report's current digest was read at 11:50:35.542 UTC, 425.518 seconds after the backup at 11:43:30.024 UTC, clearing the restore gate. The operator secret was replaced and the revoked old GitHub write token's push dry run failed with HTTP 401 and exit 128. Stage 4 exit still requires the full G0-G29 proof matrix."
 
+
+  # ── Overnight docs hygiene ──────────────────────────────────────────────────────────
+  - id: runbook-not-built-yet-refresh
+    title: "Refresh the runbook's 'Not built yet' section to match the Stage 4 proof matrix"
+    phase: "auto-copilot stage 4 (docs hygiene)"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["docs/autopilot/runbook.md"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "docs/autopilot/runbook.md 'Not built yet' still lists work that shipped: sudo narrowing (S2 applied 2026-12-09), the replacement-host drill (G18 PASS) and G15 live (PASS)"
+    notes: "Docs only: edit only the closing section 'Not built yet' of docs/autopilot/runbook.md. No code, no config, no secrets, no host names or ports, and no live-host step. Take the facts from docs/autopilot/stage4-proof-matrix.md and docs/autopilot/least-privilege-plan.md, never from memory. Remove what has shipped. List what is still open: the backup timer install and off-host destination (D-11) only if the matrix or setup/README.md still says it is open (check, do not assume), the matrix rows that are not PASS (G16 OPEN; PARTIAL rows G0, G21, G26 pending a live run), and that Codex as a fallback lane is P1-0 and not part of this loop. Link the matrix instead of copying its table. Keep the section under 12 lines. Full gates run in the offline snapshot, so the item needs a 120-minute window on the OCI host; itay opens it and types the operator secret."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "! grep -Fq 'narrowing the plane user' docs/autopilot/runbook.md"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The runbook no longer lists the shipped sudo narrowing as not built."
+        - run: "grep -Fq 'stage4-proof-matrix.md' docs/autopilot/runbook.md"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The runbook points at the proof matrix."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: docs/autopilot/runbook.md
 
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
