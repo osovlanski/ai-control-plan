@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, normalize, resolve } from "node:path";
+import { PUBLIC_MISSION_GRANTS } from "@agent-plane/core/public-mission-reads";
 import { COMMAND_CAPABILITIES, OBSERVABILITY_CAPABILITIES, TASK_COMMAND_CAPABILITIES } from "@agent-plane/core";
 
 /**
@@ -39,7 +40,7 @@ export interface RemoteAuthConfig {
   limits: RemoteLimits;
 }
 
-/** Public Phase 2A exposes the auth flow and the workspace alias projection. */
+/** The isolated public listener has its own grants and socket, independent of the tailnet. */
 export interface PublicRemoteAuthConfig extends Omit<RemoteAuthConfig, "port" | "transport"> {
   transport: { kind: "trusted-unix-proxy"; socketPath: string; groupId: number };
 }
@@ -180,7 +181,7 @@ function resolveRemoteListener(raw: unknown, ctx: RemoteConfigContext, problems:
   }
 
   let grants: string[] = [];
-  const grantable = publicListener ? ["tasks.read"] : REMOTE_GRANTABLE;
+  const grantable = publicListener ? PUBLIC_MISSION_GRANTS : REMOTE_GRANTABLE;
   if (!Array.isArray(raw.grants) || raw.grants.length === 0) p(".grants must list at least one capability (no implicit *)");
   else {
     for (const g of raw.grants) if (typeof g !== "string" || !grantable.includes(g)) p(`.grants entry ${JSON.stringify(g)} is not grantable remotely (allowed: ${grantable.join(", ")})`);

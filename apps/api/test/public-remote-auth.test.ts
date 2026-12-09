@@ -62,10 +62,11 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     ]) {
       expect((await viaUnix(socketPath, "GET", "/api/auth/login", headers)).status).toBe(403);
     }
-    for (const path of ["/", "/api/tasks", "/api/auth/bootstrap", "/%61pi/auth/login", "/api/auth/login?next=ignored", "/api/auth/callback?state=1&state=2&code=3"]) {
+    expect((await viaUnix(socketPath, "GET", "/api/tasks", fromWeb)).status).toBe(401);
+    for (const path of ["/", "/api/auth/bootstrap", "/%61pi/auth/login", "/api/auth/login?next=ignored", "/api/auth/callback?state=1&state=2&code=3"]) {
       expect((await viaUnix(socketPath, "GET", path)).status).toBe(404);
     }
-    expect((await viaUnix(socketPath, "OPTIONS", "/api/tasks", [...fromWeb, "Access-Control-Request-Method", "GET"])).status).toBe(404);
+    expect((await viaUnix(socketPath, "OPTIONS", "/api/tasks", [...fromWeb, "Access-Control-Request-Method", "HEAD"])).status).toBe(404);
     const preflight = await viaUnix(socketPath, "OPTIONS", "/api/workspace", [...fromWeb, "Access-Control-Request-Method", "GET"]);
     expect(preflight.status).toBe(204);
     expect(preflight.headers["access-control-allow-origin"]).toBe(WEB);

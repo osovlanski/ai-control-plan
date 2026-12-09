@@ -80,7 +80,8 @@ no Content-Length or the literal `Content-Length: 0`.
 | GET | `/api/auth/callback` | The same headers plus an OIDC query with one state and either one code or one error. Known provider fields are checked individually |
 | GET | `/api/auth/session`, `/api/workspace` | Optional Plane cookies, exact Web Origin and browser Fetch Metadata |
 | POST | `/api/auth/activity`, `/api/auth/logout` | Same headers plus the Plane CSRF token |
-| OPTIONS | `/api/auth/session`, `/api/workspace`, `/api/auth/activity`, `/api/auth/logout` | Exact Web Origin, the matching request method and `x-csrf-token` on POST preflights |
+| GET | `/api/tasks`, `/api/tasks/:id`, `/api/tasks/:id/routing`, `/api/sessions/:id/verification` | Public session cookie, exact Web Origin or same-origin Fetch Metadata, and the Plane grant for the route |
+| OPTIONS | `/api/auth/session`, `/api/workspace`, `/api/auth/activity`, `/api/auth/logout`, and the four mission reads | Exact Web Origin, the matching request method and `x-csrf-token` on POST preflights |
 
 Only the callback accepts a query string. The two recognized input cookies are
 `__Host-acp_login` and `__Host-acp_remote_session`. The Gateway narrows the Plane's
@@ -93,7 +94,9 @@ from its logs.
 
 The implementation allows one exchange per ingress connection, caps simultaneous
 connections at 64, and applies a 10-second upstream deadline and a 5-second shutdown
-drain. Task operations and SSE are reserved for later phases.
+drain. The Plane and Gateway enforce bounded read admission. See the
+[Phase 2C.1 matrix](../../docs/security/public-web-gateway-readiness.md#phase-2c1-development-read-matrix)
+for grants, response fields and client dependencies. Public task mutations and SSE are deferred.
 
 ### Reproduce the development acceptance
 
