@@ -1,7 +1,11 @@
 # aos-notifier: "needs you" messages
 
-PR #381 shipped `apps/notifier` and `setup/systemd/aos-notifier.service`. The OCI
-reference host had no notifier unit at the December 9 readiness check.
+Status: PR #381 shipped `apps/notifier` and `setup/systemd/aos-notifier.service`. The OCI
+reference host had no notifier unit at the December 9 readiness check. An install and rollback
+script, `apps/notifier/scripts/install.sh`, has been driven in a disposable systemd 255 container
+with a fake plane and fake ntfy/SMTP sinks (see "Verification"). **Not installed on any real
+host.** The delivery channel (ntfy or SMTP), the `notifier` credential and the install are owner
+decisions. The unit is a system unit with its own transient user.
 
 The plane has no push channel of its own. `aos inbox`, the Web Overview and the MCP `list_tasks`
 only answer when you ask. The notifier is a small sidecar that asks for you and sends a message
@@ -41,16 +45,18 @@ never read into a message or the log. With `webBaseUrl` set, a message also carr
   database.
 - **Its own state.** De-duplication lives in its own JSON file (`/var/lib/aos-notifier/state.json`,
   0600 in a 0700 directory), never in the plane database. The file is written after every send,
-  before the next plane read. A normal restart with that record on disk suppresses the repeat.
-  A crash after a sink accepts a message and before its record reaches disk can cause a repeat.
-  A failed state write is retried before the next poll. Each record names the sinks that took the message: a sink that
+  before the next plane read, so a normal restart does not repeat a message that went out; a
+  failed write is retried before the next poll. A crash can still repeat one (see "Delivery
+  guarantee"). Each record names the sinks that took the message: a sink that
   failed is retried alone, and one that worked is never repeated. If every sink fails, nothing is
   recorded and the next poll tries again. A state file that does not parse is moved aside to
   `state.json.corrupt-<time>` and the notifier starts empty (a still-waiting task is announced once
   more).
 - **SMTP over TLS only.** `tls` validates the server certificate against the system CAs.
   `starttls` refuses a server that does not offer it, refuses the upgrade if the server sent
-  anything after its `220` in plaintext, and trusts only replies read over the TLS session.
+  anything after its `220` in plaintext, and trusts only replies read over the TLS session. A
+  username and password are refused with `security: none`, so `AUTH` is never sent in plaintext,
+  even to a loopback relay.
 - **No secrets in logs.** Logs (the journal) carry keys such as `task:<id>`, the rule and the sink
   name. The ntfy topic URL is itself a secret for an open topic, so errors name the sink, never the
   URL. SMTP errors never quote the `AUTH` line. A config file that is not valid JSON is reported
@@ -70,9 +76,10 @@ credentials and loopback sinks first.
    pnpm --filter @agent-plane/api rotate --name notifier --capabilities tasks.read
    ```
 
-2. Write the config as `/etc/aos-notifier/notifier.json` (root, 0600, in a 0700 directory) and
-   copy the credential next to it. The notifier refuses a config or credential file that group or
-   others can read.
+2. Write the config as a `0600` file anywhere you like (`notifier.json` below); step 3 copies it,
+   with the credential, to `/etc/aos-notifier/` (root, `0600` files in a `0700` directory). The
+   unit refuses a source that group or others can read. Pick the sinks you decided on: one is
+   enough, and the ntfy and SMTP entries below are both examples.
 
    ```json
    {
@@ -98,25 +105,60 @@ credentials and loopback sinks first.
      `/#/missions/<taskId>` route for an authenticated recipient.
    - Paths may start with `~/` (home) or `$CREDENTIALS_DIRECTORY/` (the unit's credential copies).
 
-3. Build, install and start (needs sudo; `node` must be on the system PATH, not only under a
-   home directory such as nvm, because `ProtectHome` hides it):
+3. Build, then install with the script. It prints its plan and changes nothing without
+   `--apply`; with `--apply` it needs root:
 
    ```
    pnpm --filter @agent-plane/notifier build
-   sudo install -d -m 0755 /opt/aos-notifier && sudo cp -r apps/notifier/dist/. /opt/aos-notifier/
-   sudo install -d -m 0700 /etc/aos-notifier
-   sudo install -m 0600 notifier.json /etc/aos-notifier/notifier.json
-   sudo install -m 0600 ~/.agent-plane/personal/api-credential.notifier.json /etc/aos-notifier/
-   sudo install -m 0644 setup/systemd/aos-notifier.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl start aos-notifier
+   apps/notifier/scripts/install.sh install --config notifier.json \
+     --credential ~/.agent-plane/personal/api-credential.notifier.json            # plan only
+   sudo apps/notifier/scripts/install.sh install --config notifier.json \
+     --credential ~/.agent-plane/personal/api-credential.notifier.json --apply
+   journalctl -u aos-notifier -f
    ```
 
-   Before starting the unit in step 3, use the approved sink and a 0600 copy of the config for
-   `node apps/notifier/dist/main.js --config <copy> --test`. This sends one test message to
-   each configured sink without polling the Plane. Confirm receipt with the owner.
+   What `--apply` does, in order:
+   - Prints the step 1 mint as an owner step. It never mints or revokes a credential.
+   - Preflight: `node` 22 or later on the system PATH (`/usr/local/bin` or `/usr/bin`; a node under
+     a home directory, such as nvm, is hidden by `ProtectHome`), systemd 250 or later, a built
+     `dist/`, and regular files for `--config` and `--credential`.
+   - Copies both to `/etc/aos-notifier/` (root, `0700`) as root `0600` files, then runs
+     `main.js --check-sources` on the copies (below). Stops if it fails.
+   - Puts the compiled code in root-owned `/opt/aos-notifier` (the previous copy is kept as
+     `/opt/aos-notifier.prev` until the next install).
+   - Installs the unit, runs `systemd-analyze verify`, `daemon-reload` and `restart`, waits for
+     `aos-notifier started` and fails if the unit is not active. It does not enable the unit at
+     boot unless you add `--enable`: do that after the activation evidence below passes and the
+     owner approves persistence on boot.
+
+4. Before step 3, check the sinks without reading the plane: `--test` sends one test message
+   through every sink and reads nothing else. Run it as yourself against a 0600 copy of the config:
+   `node apps/notifier/dist/main.js --config <copy> --test`.
 
 `--once` polls one time and exits 0 when every send worked and the state was written.
+
+### Source check on every start
+
+systemd copies a `LoadCredential=` file into the unit's private credential directory as
+root:root `0440` with an ACL for the service user, whatever the source's mode, so the notifier
+cannot tell a group-readable source from a private one. The unit therefore runs, as root and
+before every start (`ExecStartPre=+`):
+
+```
+node /opt/aos-notifier/main.js --check-sources --config /etc/aos-notifier/notifier.json \
+  --credential /etc/aos-notifier/api-credential.notifier.json
+```
+
+It refuses (exit 2, the unit stays failed and is not restarted) a source that is not a regular
+root-owned file with no group or other bits, a directory with group or other bits, a config that
+does not parse, and a credential without `tasks.read` or with any grant that is not `*.read`. Fix
+the file and run `sudo systemctl reset-failed aos-notifier && sudo systemctl start aos-notifier`.
+Inside the sandbox the notifier accepts only those systemd copies: read-only, no other bits, group
+bits only with the root group, inside `$CREDENTIALS_DIRECTORY`. Anywhere else it still requires
+`0600`.
+
+The unit restarts only after a signal or crash (`Restart=on-abnormal`). A plane or sink outage
+never stops the process: the poll loop logs it and retries.
 
 ## Activation evidence
 
@@ -139,7 +181,7 @@ approval data. Keep destination URLs, credentials and screenshots with private o
    CPU time delta, memory and task count. Capture restart count and failed deliveries, and
    surface unavailable accounting fields as such.
 4. When the verification passes and the owner approves persistence on boot, enable the unit
-   with `sudo systemctl enable aos-notifier`.
+   with `sudo systemctl enable aos-notifier` (or re-run the install with `--enable`).
 
 ```sh
 systemctl show aos-notifier -p ActiveState,SubState,DynamicUser,MainPID,NRestarts \
@@ -149,19 +191,63 @@ journalctl -u aos-notifier --since '<activation time>' --no-pager
 
 ## Rollback and revocation
 
-1. Stop and disable the notifier with `sudo systemctl disable --now aos-notifier`. Check that it
-   is inactive and preserve its protected state file for a later normal restart. Clear the state
-   only if the owner accepts repeating the notices for tasks still waiting.
-2. Revoke the notifier's named Plane credential and any notifier-specific sink credential.
-   Rotation with a grace period leaves the old Plane credential valid until expiry. For
-   immediate revocation, move `api-credential.notifier.json` out of the Plane credential
-   directory and confirm revocation with a protected read request from the old copy until the
-   Plane refuses it. Remove the deployed service copy after verification. Leave other Plane
-   credentials in place.
-3. If restoring a previous build, restore the matching root-owned files and unit, reload
-   systemd and repeat the startup and protected credential checks before re-enabling. If
-   uninstalling, remove the reviewed unit and its configuration from service locations and
-   run `sudo systemctl daemon-reload`.
+```
+apps/notifier/scripts/install.sh rollback                 # plan only
+sudo apps/notifier/scripts/install.sh rollback --apply    # add --purge-state to drop the de-dup record
+```
+
+It disables and stops the unit, removes the unit file, `/etc/aos-notifier` (the config with the
+sink secrets and the credential copy) and `/opt/aos-notifier`. The de-duplication state in
+`/var/lib/private/aos-notifier` is kept unless `--purge-state`, so a re-install does not repeat
+messages already sent.
+
+Revoking the credential is an owner step on the plane user's side, printed by the script and not
+run: move `api-credential.notifier.json` out of the plane's credential directory. Rotation with a
+grace period leaves the old secret valid until it expires, so moving the file is the immediate
+revocation. The running plane notices the change on its next request (it watches the credential
+directory), so no plane restart is needed; confirm with one read using the old copy until the
+plane refuses it. Leave other plane credentials in place. Retire the sink side too if the channel is dropped: delete the ntfy topic or
+token, or the SMTP app password.
+
+To go back to the previous build instead of uninstalling, the last install kept it as
+`/opt/aos-notifier.prev`: move it back, restore the matching unit, `daemon-reload`, and repeat
+the startup and source checks before re-enabling.
+
+To rotate instead of revoke: run the step 1 command again (the old secret keeps working for the
+plane's rotation grace), copy the new file to `/etc/aos-notifier/` with `install -m 0600`, and
+`sudo systemctl restart aos-notifier`.
+
+## Delivery guarantee
+
+At least once per sink, not exactly once. A message goes out, then its record is written. A crash
+or kill between the two (a window of a few milliseconds), or a state write that keeps failing
+until the process stops, repeats that message after the restart. A state file that does not parse
+is moved aside and the notifier starts empty, which repeats one message for every task still
+waiting. Neither ntfy nor SMTP gives the notifier an idempotency key it could use to close this
+window, so exactly-once delivery is not claimed. The other direction is covered: a message is
+recorded only after a sink accepted it, so nothing is dropped as "sent" when it was not.
+
+## Verification
+
+Isolated (2026-12-09): an Ubuntu 24.04 container booted with systemd 255 as PID 1, no
+nss-systemd, a fake plane on loopback (goal, approval payload, output and effect text all
+`FAKE-*-not-real`), a fake ntfy and a fake SMTP server. Installed with `install.sh --apply`, then:
+the process ran as a transient UID with no capabilities, `NoNewPrivileges` and a seccomp filter,
+could not read `/home` or `/etc/aos-notifier` nor write `/opt` or `/etc`
+(`systemd-analyze security` 1.3); each sink got each message once; a restart repeated nothing;
+with ntfy failing, SMTP took the new message once and ntfy alone was retried until it worked;
+group- or other-readable config, credential or directory, and a credential with `commands.write`,
+were each refused with the unit left failed and not restarted; a `SIGKILL` was restarted; the
+journal and every delivered message held no `FAKE-*-not-real` marker; `install.sh rollback --apply`
+removed the unit, `/etc/aos-notifier` and `/opt/aos-notifier`, kept the state so a re-install sent
+nothing again, and `--purge-state` removed it. Over 40 minutes at a 5 s poll (6x the default rate,
+958 plane reads, no new messages) the process used 2.1 s of CPU (0.09% of one core); RSS rose from
+about 66 MB and levelled off near 81 MB after 25 minutes. A 100,000-poll run of the poll path with
+the V8 heap capped at 16 MB neither ran out of memory nor grew (live heap about 9 MB), so the early
+climb is deferred garbage collection, not a leak. Raw captures are outside the repo, in the
+project's `notifier-activation/` evidence folder.
+
+Live: none. Nothing has been installed on the OCI host.
 
 ## Not covered
 
