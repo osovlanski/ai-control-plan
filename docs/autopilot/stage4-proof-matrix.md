@@ -37,7 +37,7 @@ The date is when the evidence was produced.
 | G12 | Publication on fake GitHub: delayed push, stale lookup, 401 | PASS | `autopilot-publications.test.ts` (G12). Live push and PR create, one mutation each, no duplicates (#380) | 2026-12-08 |
 | G13 | Closed PR, merged PR, branch moved, head changed, wrong base, missing marker | PASS | `autopilot-publications.test.ts` (G13) | 2026-12-08 |
 | G14 | Stale restore after a push and a PR; a deleted worktree | TEST ONLY | `autopilot-restore.test.ts` (boots stopped, start refused until a complete report is read, refs, PRs, worktrees and attempts reconciled). The G18 restore on a replacement host matched nine refs and the PR #270 marker with zero problems, but that was not this experiment | 2026-12-08 |
-| G15 | Real Claude: one item end to end to a draft PR, no human step | PASS | `g15-first-loop.md`. Loop shape only: #380's acceptance was a four-phrase `grep` | 2026-12-08 |
+| G15 | Real Claude: one item end to end to a draft PR, no human step | PASS | `g15-first-loop.md`. First run (#380): loop shape, acceptance was a four-phrase `grep`. Second run (#404, 2026-12-09): acceptance ran install, typecheck, lint and test in the offline snapshot, all exit 0, tree hash equal, no write call after window open. `pnpm test` took 44 min 9 s of a 45 min timeout | 2026-12-09 |
 | G16 | Real night: 3 items queued at 22:50; morning report shows 3 outcomes | OPEN | No record; windows to date allow one item and the queue has had at most one night-eligible item | open |
 | G17 | Plane stopped 20 min inside a window; external alert received | PASS | Backlog `p0-7-restore-reconcile` and log 2026-12-06: plane stopped 11:18:55Z, DOWN delivered 11:26:42Z, restarted 11:39:03Z, UP delivered 11:49:10Z, 10-minute cadence after. Delivery times are as recorded in the backlog; not re-checked from the host | 2026-12-06 |
 | G18 | Replacement-host restore drill; old host's token revoked | PASS | Backlog `p0-7-replacement-drill` and log 2026-12-06: restore on EC2, reconciliation in 173.4 s, nine refs, marker match for #270, zero problems, report read at +425.5 s, old token's push dry run HTTP 401 | 2026-12-05 |
@@ -59,7 +59,7 @@ The date is when the evidence was produced.
 - **Written and unit-tested, not driven on the host** (13 rows, the largest block): G2, G4, G5, G6, G9, G14, G19, G22 to G25, G27, G28. Each needs the plan's live experiment, or the owner may record a named exclusion with a reason.
 - **Needs real work:** G1 (three-item window), G3 (crash in each state), G16 (a real night with three items). G16 also needs a queue of night-eligible `oci-loop` items, which the backlog does not have.
 - **G26** needs one more run with a skill and a profile MCP server, plus a restart during it.
-- **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. A second G15 item whose acceptance runs the repo gates would close the first.
+- **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. The second G15 run (#404, 2026-12-09, `g15-first-loop.md`) closed the first caveat. #404 was merged by the owner afterwards.
 - **The live plane is 196 commits behind main** (see `g15-first-loop.md`, deployed revisions). Rows driven against the old build should be re-confirmed after the next redeploy if the change touches `autopilot.ts`.
 
 ## Proposed V1 exclusions
@@ -72,7 +72,7 @@ The date is when the evidence was produced.
 | G19 | Exclude from V1 | No recorded evidence beyond unit tests, and not needed for daily use. Revisit before any run that depends on a provisioning wait. |
 | G26 | Named exclusion **until re-run** | The host FAIL of 2026-11-13 was fixed in `36d952d` (#169) but not re-driven with a skill and a profile MCP server together. Re-run it after the plane is redeployed to current main, then replace the exclusion with the result. |
 
-**Not proposed for exclusion:** G1 (three-item window) and G3 (`kill -9` in each attempt state) stay OPEN as real gaps. A second G15 run with full-gate acceptance is queued as backlog item `g15-second-run-full-gates`; it is not started and needs an approval-free window and a redeployed plane first.
+**Not proposed for exclusion:** G1 (three-item window) and G3 (`kill -9` in each attempt state) stay OPEN as real gaps. The second G15 run with full-gate acceptance (`g15-second-run-full-gates`) passed on 2026-12-09 as #404.
 
 ## Maintenance
 
