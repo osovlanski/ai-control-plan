@@ -6,19 +6,20 @@ Design: `docs/agentic-os-auto-copilot-plan.md` §C.0. Evidence from the spike:
 
 The boundary: for a task created with `runAs: "agent"`, nothing that came from the repository or
 from a provider runs as the plane user, and nothing running as `aos-agent` can reach the plane's
-files, its API, Cockpit, or the network beyond HTTPS.
+files, its API, Cockpit, or the network beyond HTTPS to Anthropic's published ranges
+(`docs/autopilot/least-privilege-plan.md`).
 
 | File | Installed as | What it is |
 |---|---|---|
 | `run-as-agent` | `/usr/local/lib/aos/run-as-agent` (root, 0755) | the one command the plane may run as `aos-agent`; starts a `systemd-run --user --scope` bounded by `RuntimeMaxSec`, or stops one |
 | `accept-as-agent` | `/usr/local/lib/aos/accept-as-agent` (root, 0755) | P0-4 acceptance: run as root, makes a network namespace with only `lo` up (`unshare --net`), then drops to `aos-agent:aos` (`setpriv`, no capabilities, `no_new_privs`) in a system scope `aos-accept-<id>` bounded by `RuntimeMaxSec`; or stops one. Root does the namespace because `kernel.apparmor_restrict_unprivileged_userns=1` refuses an unprivileged one |
 | `sudoers.d/aos` | `/etc/sudoers.d/aos` (root, 0440) | `ubuntu ALL=(aos-agent:aos) NOPASSWD:` `run-as-agent` only, plus `ubuntu ALL=(root) NOPASSWD:` `accept-as-agent` only, `env_reset` |
-| `aos-agent-net.nft`, `aos-agent-net.service` | `/usr/local/lib/aos/`, `/etc/systemd/system/` | egress rules for uid 1002, loaded at boot |
+| `aos-agent-net.nft`, `aos-agent-net.service` | `/usr/local/lib/aos/`, `/etc/systemd/system/` | egress rules for uid 1002, loaded at boot: DNS to the stub, HTTPS to Anthropic's fixed ranges only, everything else refused |
 | `aos-setup` | `/usr/local/lib/aos/aos-setup` | idempotent install of everything above, plus user, group and directories |
 | `aos-status` | `/usr/local/lib/aos/aos-status` | read-only check, exit 1 on any gap |
 | `rollback.sh` | `/usr/local/lib/aos/rollback.sh` | reverts sudoers + nft only |
 | `teardown.sh` | not installed | full removal, by hand only; deletes `aos-agent`'s Claude login |
-| `sudoers.d/aos-operator` | **not installed** | proposal that narrows the plane user's own sudo; see below |
+| `sudoers.d/aos-operator` | **not installed**; when applied, as `/etc/sudoers.d/90-cloud-init-users` | proposal that narrows the plane user's own sudo; see below |
 | `aos-close` | `/usr/local/lib/aos/aos-close` (root, 0755) | P0-3: at an autopilot window's close, stops every `aos-run-*.scope` and checks the slice is empty |
 | `aos-close.service`, `aos-close.timer` | `/etc/systemd/user/` (root, 0644), enabled `--global`, `ConditionUser=aos-agent` | P0-3: runs `aos-close` every minute in `aos-agent`'s own user manager; works with the plane dead |
 
@@ -147,9 +148,17 @@ plane user is root, so the agent boundary protects the plane from `aos-agent` bu
 from anything that runs as `ubuntu` (the plane itself, or an agent session on this box).
 
 `sudoers.d/aos-operator` replaces the cloud-init rule with: sudo for everything **with ubuntu's
-password**, and no-password sudo only for `aos-setup`, `aos-status` and `rollback.sh` (the
-root-owned copies under `/usr/local/lib/aos`). Root stays reachable for a human, and no process
-on the box holds the password.
+password**, and no-password sudo only for the read-only `aos-status` (the root-owned copy under
+`/usr/local/lib/aos`, no arguments). The plane's two lines in `/etc/sudoers.d/aos` stay as they
+are. Root stays reachable for a human, and no process on the box holds the password. `aos-setup`
+and `rollback.sh` now need the password too (2026-12-09): nothing automated calls them, and a
+no-password `rollback.sh` let any `ubuntu` process remove the agent boundary.
+
+It must be installed **as** `/etc/sudoers.d/90-cloud-init-users`. Under its own name it would sit
+next to the cloud-init file and leave its NOPASSWD ALL in force; under a name that sorts after
+`aos` its password-gated `ALL` would override the plane's NOPASSWD lines. First confirm which file
+holds the grant: `sudo grep -rn NOPASSWD /etc/sudoers /etc/sudoers.d/`. Full plan, inventory and
+container validation: `docs/autopilot/least-privilege-plan.md`.
 
 Consequences to accept first:
 
@@ -186,8 +195,13 @@ so it does not come back on reboot; it would on a re-provisioned instance.
   in the worktree but cannot run `git` there. Cloning the repository into the `aos` tree is P0-6.
 - Every agent task's worktree is in one group-writable tree, so an agent run can touch another
   agent task's worktree. Runs are serial for the first loop (`oci-heavy: 1`).
-- The egress rule allows any HTTPS host, not only the provider and GitHub (plan §C.0 row
-  "Network egress"); acceptance with no network is the acceptance runner's (§C.2.7).
+- Egress (2026-12-09 rule): HTTPS only to Anthropic's fixed ranges (`160.79.104.0/23`,
+  `153.61.224.0/22`, `2607:6bc0::/48`). The agent's Claude login refreshes its token at
+  `platform.claude.com`, which must resolve inside them on the box; check before applying. DNS to
+  the stub stays open (a residual exfiltration channel). Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+  `DISABLE_AUTOUPDATER=1` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` in aos-agent's
+  `~/.claude/settings.json` `env`, so the CLI does not call hosts it can no longer reach. Before this
+  rule, any HTTPS host was allowed. Acceptance with no network is `accept-as-agent`'s (§C.2.7).
 - Live session input and the K3 quota probe read the plane user's `~/.claude`, which holds no
   login for an agent run. Both stay off for agent tasks.
 - Not tested: a reboot (does `aos-agent-net.service` load before the first agent run).

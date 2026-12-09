@@ -1,14 +1,25 @@
 # /etc/sudoers.d/90-cloud-init-users  (0440 root:root) — REPLACES the cloud-init file of that name.
+# The repo name "aos-operator" is only the source name. Install it UNDER THE NAME
+# 90-cloud-init-users: installed as /etc/sudoers.d/aos-operator it would sit NEXT TO the
+# cloud-init file, and that file's `ubuntu ALL=(ALL) NOPASSWD:ALL` would still grant root.
 # NOT installed by aos-setup. Applying it is itay's decision and needs his explicit OK:
-# see setup/README.md, "Narrowing the plane user's sudo".
+# see setup/README.md, "Narrowing the plane user's sudo", and docs/autopilot/least-privilege-plan.md.
 #
 # Today cloud-init gives the plane user `ubuntu ALL=(ALL) NOPASSWD:ALL`, so anything running as
 # ubuntu (the plane, an agent session on this box) is root, and the aos-agent boundary only
 # protects against aos-agent. After this file:
 #   - root still exists for a human: `sudo` asks for ubuntu's password, which only itay knows
 #     and which no process on the box holds;
-#   - without a password, ubuntu can run only the three root-owned recovery tools below.
-# The three paths are root-owned copies under /usr/local/lib/aos. They take no arguments that
-# name a file to run, and aos-setup installs from its own root-owned directory only.
+#   - without a password, ubuntu keeps the two plane lines of /etc/sudoers.d/aos (run-as-agent
+#     as aos-agent:aos, accept-as-agent as root) and the read-only aos-status below. Nothing else.
+#
+# aos-setup and rollback.sh are NOT no-password any more (rev 2026-12-09): nothing automated calls
+# them (the `at` safety net already runs as root), and a no-password rollback.sh let any process
+# running as ubuntu delete /etc/sudoers.d/aos and the agent's egress table without the password.
+#
+# Order matters: sudo applies the LAST matching rule. "90-cloud-init-users" sorts before "aos",
+# so the NOPASSWD lines in /etc/sudoers.d/aos win over the password-gated ALL below; inside this
+# file the NOPASSWD line comes after the ALL line for the same reason. Do not rename this file
+# to sort after "aos".
 ubuntu ALL=(ALL) ALL
-ubuntu ALL=(root) NOPASSWD: /usr/local/lib/aos/aos-setup "", /usr/local/lib/aos/aos-setup --no-net, /usr/local/lib/aos/aos-status "", /usr/local/lib/aos/rollback.sh ""
+ubuntu ALL=(root) NOPASSWD: /usr/local/lib/aos/aos-status ""
