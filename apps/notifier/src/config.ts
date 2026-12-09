@@ -3,9 +3,9 @@
  * and SMTP needs a password), so it must be a regular file owned by this user with no group or
  * other bits (0600), the same rule the plane applies to its credential file.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 
 export interface NtfySinkConfig {
   kind: "ntfy";
@@ -49,27 +49,61 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 export const isLoopbackHost = (host: string): boolean => LOOPBACK.has(host.replace(/^\[|\]$/g, ""));
 
 /**
+ * The home directory, looked up only when a path needs it. Under `DynamicUser=` with no
+ * nss-systemd there is no passwd entry, and `os.homedir()` throws ENOENT, so a config whose paths are
+ * all absolute must never ask for it.
+ */
+export type HomeDir = string | (() => string);
+const homeOf = (home: HomeDir): string => (typeof home === "function" ? home() : home);
+
+/**
  * `~/x` is the home directory; `$CREDENTIALS_DIRECTORY/x` is the directory systemd fills from the
  * unit's `LoadCredential=` lines (setup/systemd/aos-notifier.service).
  */
-export function expandHome(path: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+export function expandHome(path: string, home: HomeDir = homedir, env: NodeJS.ProcessEnv = process.env): string {
   if (path.startsWith("$CREDENTIALS_DIRECTORY/")) {
     const dir = env.CREDENTIALS_DIRECTORY;
     if (!dir) throw new ConfigError("a path uses $CREDENTIALS_DIRECTORY, but it is not set (run under systemd with LoadCredential=)");
     return resolve(dir, path.slice("$CREDENTIALS_DIRECTORY/".length));
   }
-  return path === "~" ? home : path.startsWith("~/") ? resolve(home, path.slice(2)) : path;
+  return path === "~" ? homeOf(home) : path.startsWith("~/") ? resolve(homeOf(home), path.slice(2)) : path;
+}
+
+/** True when `path`'s directory is the unit's `$CREDENTIALS_DIRECTORY` (compared after resolving links). */
+function inCredentialsDirectory(path: string, env: NodeJS.ProcessEnv): boolean {
+  const dir = env.CREDENTIALS_DIRECTORY;
+  if (!dir || !isAbsolute(dir)) return false;
+  try { return realpathSync(dirname(path)) === realpathSync(dir); } catch { return false; }
 }
 
 /**
  * Throws unless `path` is a regular file (not a symlink) with no group or other bits, owned by this
- * user or by root (systemd's `LoadCredential=` copies are root's on some versions).
+ * user or by root.
+ *
+ * One exception: a copy that systemd made under `$CREDENTIALS_DIRECTORY` (`LoadCredential=`). systemd
+ * 255 writes those as root:root 0440 and grants the service user through an ACL, so the group bits
+ * show the ACL mask, not a readable group. There the rule is: owned by root or this user, no write
+ * bits, no other bits, and group bits only with the root group or this user's own group. The source file systemd copied from is
+ * checked strictly, as root, by `--check-sources` (the unit's `ExecStartPre=+`).
  */
-export function assertPrivateFile(path: string, what: string): void {
+export function assertPrivateFile(path: string, what: string, env: NodeJS.ProcessEnv = process.env): void {
   const s = lstatSync(path);
   const uid = process.getuid?.();
-  if (!s.isFile() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid && s.uid !== 0) || (s.mode & 0o077) !== 0) {
-    throw new ConfigError(`Unsafe ${what} ${path}: it must be a regular file you own; run: chmod 600 ${path}`);
+  const owned = uid === undefined || s.uid === uid || s.uid === 0;
+  if (s.isFile() && !s.isSymbolicLink() && owned) {
+    if ((s.mode & 0o077) === 0) return;
+    const gid = process.getgid?.();
+    if (inCredentialsDirectory(path, env) && (s.mode & 0o222) === 0 && (s.mode & 0o007) === 0 && (s.gid === 0 || s.gid === gid)) return;
+  }
+  throw new ConfigError(`Unsafe ${what} ${path}: it must be a regular file you own; run: chmod 600 ${path}`);
+}
+
+/** Throws unless `path` is a real directory (not a symlink) owned by this user or root with no group or other bits. */
+export function assertPrivateDirectory(path: string, what: string): void {
+  const s = lstatSync(path);
+  const uid = process.getuid?.();
+  if (!s.isDirectory() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid && s.uid !== 0) || (s.mode & 0o077) !== 0) {
+    throw new ConfigError(`Unsafe ${what} ${path}: it must be a directory you own; run: chmod 700 ${path}`);
   }
 }
 
@@ -114,6 +148,7 @@ function parseSink(raw: unknown, index: number): SinkConfig {
     const username = optStr(raw, "username", where);
     const password = optStr(raw, "password", where);
     if ((username === undefined) !== (password === undefined)) throw new ConfigError(`${where}: give both username and password, or neither`);
+    if (security === "none" && username !== undefined) throw new ConfigError(`${where}: username and password need security tls or starttls; AUTH is never sent in plaintext`);
     const from = str(raw, "from", where);
     const to = raw.to;
     if (!Array.isArray(to) || to.length === 0 || !to.every((t) => typeof t === "string" && /^[^\s<>@]+@[^\s<>@]+$/.test(t))) {
@@ -125,7 +160,7 @@ function parseSink(raw: unknown, index: number): SinkConfig {
   throw new ConfigError(`${where}.kind must be ntfy or smtp`);
 }
 
-export function parseConfig(raw: unknown, home = homedir(), env: NodeJS.ProcessEnv = process.env): NotifierConfig {
+export function parseConfig(raw: unknown, home: HomeDir = homedir, env: NodeJS.ProcessEnv = process.env): NotifierConfig {
   if (!isObject(raw)) throw new ConfigError("config must be a JSON object");
   const plane = raw.plane;
   if (!isObject(plane)) throw new ConfigError("plane must be an object");
@@ -161,8 +196,8 @@ export function parseConfig(raw: unknown, home = homedir(), env: NodeJS.ProcessE
   };
 }
 
-export function loadConfig(path: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): NotifierConfig {
-  assertPrivateFile(path, "notifier config");
+export function loadConfig(path: string, home: HomeDir = homedir, env: NodeJS.ProcessEnv = process.env): NotifierConfig {
+  assertPrivateFile(path, "notifier config", env);
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(path, "utf8")); } catch {
     // Never append the parser's message: on Node 22 it quotes the text around the error, which in

@@ -5,14 +5,8 @@
 # It runs compiled JS from a root-owned directory, not from a writable checkout, and reads its
 # config and its own read-only plane credential through LoadCredential= copies that only it sees.
 #
-# Install (owner step, see docs/autopilot/notifier.md "Setup"):
-#   pnpm --filter @agent-plane/notifier build
-#   sudo install -d -m 0755 /opt/aos-notifier && sudo cp -r apps/notifier/dist/. /opt/aos-notifier/
-#   sudo install -d -m 0700 /etc/aos-notifier
-#   sudo install -m 0600 <notifier.json> /etc/aos-notifier/notifier.json
-#   sudo install -m 0600 ~/.agent-plane/personal/api-credential.notifier.json /etc/aos-notifier/
-#   sudo install -m 0644 setup/systemd/aos-notifier.service /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now aos-notifier
+# Install and rollback (owner steps): apps/notifier/scripts/install.sh, described in
+# docs/autopilot/notifier.md "Setup". It prints its plan and changes nothing without --apply.
 [Unit]
 Description=aos: needs-you notifier (reads the plane, pushes to ntfy/SMTP)
 Wants=network-online.target
@@ -29,10 +23,20 @@ StateDirectoryMode=0700
 LoadCredential=notifier.json:/etc/aos-notifier/notifier.json
 LoadCredential=plane-credential.json:/etc/aos-notifier/api-credential.notifier.json
 Environment=AOS_NOTIFIER_CONFIG=%d/notifier.json
+# systemd copies a credential as root:root 0440 with an ACL for the service user, whatever the
+# source's mode, so the notifier cannot see a group-readable source. This check runs as root ("+",
+# outside the sandbox) on the sources before every start and refuses one that group or others can
+# read, or a credential that holds more than *.read grants.
+ExecStartPre=+/usr/bin/env node /opt/aos-notifier/main.js --check-sources --config /etc/aos-notifier/notifier.json --credential /etc/aos-notifier/api-credential.notifier.json
 # node must be on the system PATH (/usr/local/bin or /usr/bin): a node under a home directory
 # (nvm) is hidden by ProtectHome.
 ExecStart=/usr/bin/env node /opt/aos-notifier/main.js
-Restart=on-failure
+# on-abnormal: restart after a signal, a crash or a watchdog kill, not after a clean non-zero exit.
+# The notifier exits non-zero only for a setup error (an unsafe or invalid config, a missing or
+# over-privileged credential; exit 2), and ExecStartPre= refuses unsafe sources the same way. A
+# restart cannot fix those, so the unit stays failed and says why instead of retrying every 30s.
+# A plane or sink outage never exits: the poll loop logs it and tries again.
+Restart=on-abnormal
 RestartSec=30
 UMask=0077
 Nice=10
