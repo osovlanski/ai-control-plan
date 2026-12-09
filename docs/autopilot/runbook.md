@@ -98,6 +98,29 @@ with charges left, with a current attestation.
   and overshoot, charges, stop reason, unresolved remote effects, heartbeat gaps and attestation age.
   Read "Unresolved remote effects" first: every line there waits for you.
 
+### Reading an acceptance run record
+
+The run record is a row of the plane's `acceptance_runs` table, one per `runNo`. Read it with
+`GET /api/autopilot/attempts/<id>/acceptance` (`tasks.read`). Never take the agent's own summary
+as proof that acceptance passed.
+
+- **Per run:** `sha` (the checkpoint that was tested), `sourceRef` and `sourceSha` (the trusted
+  backlog the commands were read from), `snapshotPath` (the fresh read-only snapshot, never
+  reused), `writable` (the declared writable set; everything else was read-only), `deadlineAt`
+  with `deadlineBound` (`budget` or `window`), `state` and `reason`.
+- **Per command (`commands`):** the command text, `replaySafe`, `status`, `exitCode` or
+  `signal`, start and end times and an output tail. Every command runs through the offline
+  wrapper (`setup/accept-as-agent`). The wrapper is not a field in the record, so check the host's
+  `sudo` log for `accept-as-agent run` in the run's time span. A `passed` command has exit code 0.
+  Any other exit code ends the run `failed` at that command.
+- **Tree hash:** `treeBefore` and `treeAfter` must be equal. A difference, even a write that
+  restored the bytes, makes the run `blocked`, and `treeDiff` lists the paths that changed.
+  `unknownEffects` lists what a cut run may have done that the plane cannot know.
+
+A run counts as a pass only when its `state` is `passed`, every command is `passed` with exit code
+0, and the tree hash is unchanged. Check that the commands are the item's whole acceptance list
+(for a gate item: install, typecheck, lint and test), not just one `grep`.
+
 ## 4. Stop
 
 ```sh
