@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type RequestListener, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
@@ -63,7 +63,8 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
     for (const dir of [ingressDir, upstreamDir]) { mkdirSync(dir); chmodSync(dir, 0o750); }
     opts = {
       socketPath: join(ingressDir, "gateway.sock"), ingressGroupId: process.getgid!(),
-      planeSocketPath: join(upstreamDir, "plane.sock"), apiOrigin: API, webOrigin: WEB,
+      planeSocketPath: join(upstreamDir, "plane.sock"), planeUserId: process.getuid!(), planeGroupId: process.getgid!(),
+      apiOrigin: API, webOrigin: WEB,
       oidcAuthorizationEndpoint: "https://issuer.example.invalid/authorize", oidcClientId: "FAKE-client-not-real",
     };
   });
@@ -90,13 +91,10 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
 
   it("keeps OIDC, session, alias projection, CSRF and logout in the Plane across a Gateway restart", async () => {
     rig = await startRemoteRig({ publicRemote: true });
-    const mask = process.umask(0o077);
-    try {
-      await rig.built.app.listenPublicRemote!();
-    } finally { process.umask(mask); }
+    await rig.built.app.listenPublicRemote!();
     const cfg = rig.config.api.publicRemote!;
     const planeSocketPath = cfg.transport.socketPath;
-    opts = { ...opts, planeSocketPath, oidcAuthorizationEndpoint: `${rig.issuer.issuer}/authorize`, oidcClientId: rig.issuer.clientId };
+    opts = { ...opts, planeSocketPath, planeGroupId: cfg.transport.groupId, oidcAuthorizationEndpoint: `${rig.issuer.issuer}/authorize`, oidcClientId: rig.issuer.clientId };
     rig.config.repoAllowlist.push(rig.home);
     rig.config.mcp.repos.example = rig.home;
     gateway = await startPublicGateway(opts);
@@ -280,6 +278,67 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
     } finally { await new Promise<void>((resolve) => privileged.close(() => resolve())); }
   });
 
+  it("refuses a live socket when the pinned Plane UID or GID differs", async () => {
+    let routed = 0;
+    await listener((_req, res) => {
+      routed++;
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" }).end("{}");
+    });
+    expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(200);
+    expect(routed).toBe(1);
+    for (const pins of [{ planeUserId: opts.planeUserId + 1 }, { planeGroupId: opts.planeGroupId + 1 }]) {
+      await gateway!.close();
+      gateway = await startPublicGateway({ ...opts, ...pins });
+      expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+      expect(routed).toBe(1);
+    }
+    await gateway!.close();
+    gateway = await startPublicGateway(opts);
+    const otherGroup = process.getgroups!().find((gid) => gid !== opts.planeGroupId);
+    if (otherGroup !== undefined) {
+      chownSync(opts.planeSocketPath, opts.planeUserId, otherGroup);
+      expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+      expect(routed).toBe(1);
+    }
+  });
+
+  it("publishes exactly one listener during competing starts and cleans up on close", async () => {
+    const longParent = join(root, "i".repeat(104 - Buffer.byteLength(root)));
+    mkdirSync(longParent);
+    chmodSync(longParent, 0o750);
+    opts.socketPath = join(longParent, "g");
+    expect(Buffer.byteLength(opts.socketPath)).toBe(107);
+    const mask = process.umask(0);
+    try {
+      const first = startPublicGateway(opts);
+      expect(existsSync(opts.socketPath)).toBe(false);
+      const second = startPublicGateway(opts);
+      const results = await Promise.allSettled([first, second]);
+      const listeners = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      [gateway] = listeners;
+      await Promise.all(listeners.slice(1).map((extra) => extra.close()));
+      expect(listeners).toHaveLength(1);
+      expect(results).toContainEqual(expect.objectContaining({
+        status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("EADDRINUSE") }),
+      }));
+      expect(lstatSync(opts.socketPath).mode & 0o7777).toBe(0o660);
+      expect(process.umask()).toBe(0);
+      expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+      await gateway!.close();
+      expect(readdirSync(dirname(opts.socketPath))).toEqual([]);
+    } finally { process.umask(mask); }
+  });
+
+  it("cleans the ingress stage when shutdown aborts initialization", async () => {
+    const shutdown = new AbortController();
+    const startup = startPublicGateway(opts, shutdown.signal);
+    shutdown.abort();
+    await expect(startup).rejects.toMatchObject({ name: "AbortError" });
+    expect(readdirSync(dirname(opts.socketPath))).toEqual([]);
+    gateway = await startPublicGateway(opts);
+    expect((await drive("GET", WORKSPACE, ORIGIN)).status).toBe(502);
+  });
+
   it("drains an active exchange on shutdown and aborts upstream on client disconnect", async () => {
     const socketClosed: Promise<unknown>[] = [];
     let release: (() => void) | undefined;
@@ -320,6 +379,7 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
       env: {
         ACP_PUBLIC_GATEWAY_SOCKET: opts.socketPath, ACP_PUBLIC_GATEWAY_INGRESS_GID: String(opts.ingressGroupId),
         ACP_PUBLIC_PLANE_SOCKET: opts.planeSocketPath, ACP_PUBLIC_API_ORIGIN: API, ACP_PUBLIC_WEB_ORIGIN: WEB,
+        ACP_PUBLIC_PLANE_UID: String(opts.planeUserId), ACP_PUBLIC_PLANE_GID: String(opts.planeGroupId),
         ACP_PUBLIC_OIDC_AUTHORIZE_URL: opts.oidcAuthorizationEndpoint, ACP_PUBLIC_OIDC_CLIENT_ID: opts.oidcClientId,
       }, stdio: ["ignore", "pipe", "pipe"],
     });

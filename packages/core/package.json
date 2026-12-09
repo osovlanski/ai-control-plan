@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./protected-unix-listener": "./src/protected-unix-listener.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

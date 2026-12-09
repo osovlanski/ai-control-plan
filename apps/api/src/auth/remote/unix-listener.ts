@@ -1,6 +1,7 @@
-import { chmodSync, chownSync, lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { dirname } from "node:path";
+import { listenProtectedUnix } from "@agent-plane/core/protected-unix-listener";
 import type { PublicRemoteAuthConfig } from "./config.js";
 
 type UnixTransport = PublicRemoteAuthConfig["transport"];
@@ -24,26 +25,7 @@ function checkDirectory({ socketPath, groupId }: UnixTransport): void {
   }
 }
 
-export function listenUnix(server: Server, transport: UnixTransport): Promise<void> {
+export function listenUnix(server: Server, transport: UnixTransport, signal: AbortSignal): Promise<() => void> {
   checkDirectory(transport);
-  const { socketPath, groupId } = transport;
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    // Never unlink an existing pathname. A live listener, stale socket or other file blocks bind.
-    server.listen(socketPath, () => {
-      server.off("error", reject);
-      try {
-        const uid = process.getuid!();
-        chownSync(socketPath, uid, groupId);
-        chmodSync(socketPath, 0o660);
-        const entry = lstatSync(socketPath);
-        if (!entry.isSocket() || entry.uid !== uid || entry.gid !== groupId || (entry.mode & 0o7777) !== 0o660) {
-          throw new Error("public remote socket permissions could not be established");
-        }
-        resolve();
-      } catch (err) {
-        server.close(() => reject(err));
-      }
-    });
-  });
+  return listenProtectedUnix(server, transport.socketPath, process.getuid!(), transport.groupId, signal);
 }

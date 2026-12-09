@@ -34,6 +34,8 @@ installed. The variables contain public identifiers and local paths.
 export ACP_PUBLIC_GATEWAY_SOCKET=/run/example-gateway/ingress.sock
 export ACP_PUBLIC_GATEWAY_INGRESS_GID=12345
 export ACP_PUBLIC_PLANE_SOCKET=/run/example-plane-public/plane.sock
+export ACP_PUBLIC_PLANE_UID=12346
+export ACP_PUBLIC_PLANE_GID=12347
 export ACP_PUBLIC_API_ORIGIN=https://api.example.invalid
 export ACP_PUBLIC_WEB_ORIGIN=https://app.example.invalid
 export ACP_PUBLIC_OIDC_AUTHORIZE_URL=https://issuer.example.invalid/authorize
@@ -42,7 +44,9 @@ pnpm --filter @agent-plane/api exec tsx ../gateway-poc/src/public-main.ts
 ```
 
 Match the origins and public OIDC client ID to the Plane's `api.publicRemote` configuration.
-Pin the authorization endpoint to the absolute URL advertised by the configured issuer.
+Set the Plane UID to the Plane service account and the Plane GID to its configured
+`api.publicRemote.transport.groupId`. The Gateway checks both IDs on the Plane directory
+and socket before each relay. Pin the authorization endpoint to the absolute URL advertised by the configured issuer.
 Use `NODE_ENV=development` for a loopback HTTP fake authorization endpoint.
 The Gateway contacts the Plane over its public Unix socket. OIDC discovery and token exchange,
 session state, workspace grants, Origin enforcement and CSRF validation remain in the Plane.
@@ -52,9 +56,11 @@ The legacy loopback POC has a separate entry point and fake-only setup.
 
 The ingress terminates HTTPS on the exact configured API authority and connects to the
 Gateway's dedicated filesystem Unix socket over HTTP/1.1. The Gateway account owns the
-precreated directory in mode `0750` with the dedicated ingress group. The Gateway creates
-the socket owner-only, then verifies its owner, group and mode `0660` before handling
-requests. A preexisting entry blocks startup. The Plane socket belongs in a separate
+precreated directory in mode `0750` with the dedicated ingress group. Both services
+require Linux with `/proc/self/fd`, `setfacl` from the `acl` package on the service PATH, and POSIX default ACL and hard-link support on the socket filesystem.
+Each binds at mode `0600` in a private staging directory and publishes the socket
+only after checking its owner, group and mode `0660`. Process umasks are untouched.
+A preexisting entry blocks publication. The Plane socket belongs in a separate
 protected directory using the Plane's gateway group as described in the
 [remote-auth ADR](../../docs/adr/remote-auth-design.md#colocated-oci-gateway-transport).
 
@@ -101,9 +107,8 @@ pnpm typecheck && pnpm lint && pnpm test
 
 The focused tests use temporary SQLite and socket paths, a fake loopback OIDC issuer,
 fake credentials, and the real Gateway and Plane HTTP listeners. They include a standalone
-process test for redaction and SIGTERM. The Phase 2A Plane applies its final socket mode
-after binding. Use a restrictive Plane umask for the development exercise and precreate
-its directory in mode `0750`. Startup permission and process confinement still need
-disposable-host acceptance, including separate accounts, TCP denial at the OS level, and
-socket-access withdrawal. Load acceptance, live IdP/browser and deployed ingress behavior,
+process test for redaction and SIGTERM. The permission tests exercise a permissive umask,
+an injected ownership initialization failure, an occupied path and mismatched Plane identity.
+Precreate each socket directory in mode `0750`. Disposable-host acceptance still covers
+separate accounts, process confinement, TCP denial and socket-access withdrawal. Load acceptance, live IdP/browser and deployed ingress behavior,
 and rollback on a deployment host remain future gates.

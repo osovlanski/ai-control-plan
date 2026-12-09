@@ -168,31 +168,66 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
   const sweep = setInterval(() => { for (const id of streams.keys()) if (!store.byId(id).ok) closeStreams(id); }, 1000);
   sweep.unref();
   let server: Server | undefined;
+  let cleanupSocket: (() => void) | undefined;
+  let starting: Promise<Server> | undefined;
   let closing = false;
+  const shutdown = new AbortController();
   app.addHook("onClose", async () => {
     closing = true;
+    shutdown.abort(new Error("remote listener is closing"));
     clearInterval(sweep);
-    if (server) { const s = server; server = undefined; s.closeAllConnections(); await new Promise<void>((r) => s.close(() => r())); }
+    // Discovery checks closing again before it binds. Wait only for an actual bind.
+    if (server) {
+      await starting?.catch(() => undefined);
+      const listener = server;
+      if (!listener) return;
+      server = undefined;
+      await new Promise<void>((resolve) => {
+        listener.close(() => resolve());
+        listener.closeAllConnections();
+      });
+      cleanupSocket?.();
+    }
   });
 
-  const startServer = async (bind: (listener: Server) => Promise<void>): Promise<Server> => {
-    await oidc.ready();
+  const startServer = async (bind: (listener: Server) => Promise<void | (() => void)>): Promise<Server> => {
     if (closing) throw new Error("remote listener is closing");
+    if (starting) return starting;
     if (server) return server;
-    const listener = createServer((req, res) => {
-      remoteRequests.set(req, auth);
-      app.routing(req, res);
-    });
-    await bind(listener);
-    server = listener;
-    return listener;
+    starting = (async () => {
+      await oidc.ready();
+      if (closing) throw new Error("remote listener is closing");
+      let ready = false;
+      const listener = createServer((req, res) => {
+        if (publicListener && (!ready || closing)) { req.socket.destroy(); return; }
+        remoteRequests.set(req, auth);
+        app.routing(req, res);
+      });
+      server = listener;
+      try {
+        cleanupSocket = (await bind(listener)) ?? undefined;
+      } catch (error) {
+        server = undefined;
+        throw error;
+      }
+      if (closing) throw new Error("remote listener is closing");
+      ready = true;
+      return listener;
+    })();
+    try {
+      return await starting;
+    } finally {
+      starting = undefined;
+    }
   };
 
   if ("port" in cfg) {
     app.decorate("listenRemote", async () => {
       const listener = await startServer((s) => new Promise<void>((resolve, reject) => {
-        s.once("error", reject);
-        s.listen(cfg.port, "127.0.0.1", () => { s.off("error", reject); resolve(); });
+        const onListening = () => { s.off("error", onError); resolve(); };
+        const onError = (error: Error) => { s.off("listening", onListening); reject(error); };
+        s.once("error", onError);
+        s.listen(cfg.port, "127.0.0.1", onListening);
       }));
       const port = (listener.address() as { port: number }).port;
       app.log.info({ event: "remote_auth", action: "listen", port }, "remote listener ready (loopback; Tailscale Serve target)");
@@ -200,7 +235,7 @@ function createRemoteAuth(app: FastifyInstance, db: Db, now: () => Date, dir: st
     });
   } else {
     app.decorate("listenPublicRemote", async () => {
-      await startServer((s) => listenUnix(s, cfg.transport));
+      await startServer((s) => listenUnix(s, cfg.transport, shutdown.signal));
       app.log.info({ event: "remote_auth", action: "listen" }, "public remote listener ready (Unix socket)");
     });
   }

@@ -1,12 +1,22 @@
-import { chmodSync, existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import type * as NodeFs from "node:fs";
+import { chmodSync, chownSync, existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import {
   CANONICAL_HOST, cookieOf, oidcLogin, ownerSession, sameOrigin, startRemoteRig, viaProxy,
   type Answer, type RemoteRig,
 } from "./helpers/remote-rig.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  return { ...fs, chownSync: vi.fn(fs.chownSync) };
+});
 
 const API = "api.example.invalid";
 const WEB = "https://app.example.invalid";
@@ -28,13 +38,13 @@ function viaUnix(socketPath: string, method: string, path: string, headers: stri
 
 describe.skipIf(process.platform !== "linux")("public remote auth over a real Unix socket", () => {
   let rig: RemoteRig | undefined;
-  afterEach(async () => { await rig?.close(); rig = undefined; });
+  afterEach(async () => { vi.restoreAllMocks(); await rig?.close(); rig = undefined; });
 
   it("binds with restricted permissions, preserves the private/local listeners and refuses unreviewed traffic", async () => {
     rig = await startRemoteRig({ publicRemote: true });
     const { socketPath, groupId } = rig.config.api.publicRemote!.transport;
     expect(existsSync(socketPath)).toBe(false);
-    await rig.built.app.listenPublicRemote!();
+    await Promise.all([rig.built.app.listenPublicRemote!(), rig.built.app.listenPublicRemote!()]);
 
     const socket = lstatSync(socketPath);
     expect(socket.isSocket()).toBe(true);
@@ -69,6 +79,75 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     expect((await fetch(`${local}/api/workspace`, { headers: rig.bearer() })).status).toBe(200);
     await rig.built.app.close();
     expect(existsSync(socketPath)).toBe(false);
+  }, 30_000);
+
+  it("starts at 0600 with an inherited umask of 000, fails closed on chown and retries", async () => {
+    rig = await startRemoteRig({ publicRemote: true });
+    const { socketPath } = rig.config.api.publicRemote!.transport;
+    const router = vi.spyOn(rig.built.app, "routing");
+    const ownership = vi.mocked(chownSync);
+    const savedMask = process.umask(0);
+    try {
+      ownership.mockImplementationOnce((stage) => {
+        expect(lstatSync(stage).mode & 0o7777).toBe(0o600);
+        expect(process.umask()).toBe(0);
+        expect(existsSync(socketPath)).toBe(false);
+        throw new Error("fixture chown failure");
+      });
+      await expect(rig.built.app.listenPublicRemote!()).rejects.toThrow("fixture chown failure");
+      await expect(viaUnix(socketPath, "GET", "/api/auth/login")).rejects.toMatchObject({ code: "ENOENT" });
+      expect(router).not.toHaveBeenCalled();
+      expect(readdirSync(dirname(socketPath))).toEqual([]);
+      const file = join(dirname(socketPath), "mask-probe");
+      writeFileSync(file, "");
+      expect(lstatSync(file).mode & 0o777).toBe(0o666);
+      unlinkSync(file);
+      await rig.built.app.listenPublicRemote!();
+      expect(process.umask()).toBe(0);
+      expect((await viaUnix(socketPath, "GET", "/api/auth/login")).status).toBe(303);
+      await rig.built.app.close();
+      expect(readdirSync(dirname(socketPath))).toEqual([]);
+    } finally { process.umask(savedMask); }
+  }, 30_000);
+
+  it("does not leave a public listener behind when shutdown races startup", async () => {
+    rig = await startRemoteRig({ publicRemote: true });
+    const { socketPath } = rig.config.api.publicRemote!.transport;
+    const start = rig.built.app.listenPublicRemote!();
+    const finished = Promise.allSettled([start, rig.built.app.close()]);
+    expect((await finished)[1]?.status).toBe("fulfilled");
+    expect(readdirSync(dirname(socketPath))).toEqual([]);
+    await expect(rig.built.app.listenPublicRemote!()).rejects.toThrow("closing");
+    await expect(viaUnix(socketPath, "GET", "/api/auth/login")).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  it("serves the real Plane entry point with a permissive inherited umask and removes its socket on SIGTERM", async () => {
+    rig = await startRemoteRig({ publicRemote: true });
+    await rig.built.app.close();
+    const { socketPath } = rig.config.api.publicRemote!.transport;
+    const require = createRequire(import.meta.url);
+    const main = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+    const child = spawn("/bin/sh", ["-c", 'umask 000; exec "$@"', "plane-fixture", process.execPath, "--import", require.resolve("tsx"), main], {
+      env: { PATH: process.env.PATH, NODE_ENV: "test", AGENT_PLANE_HOME: rig.home, AGENT_PLANE_PROVIDER_SCOPES: "off" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exited = once(child, "close");
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    try {
+      await expect.poll(() => output, { timeout: 15_000 }).toContain("public remote listener ready");
+      expect(lstatSync(socketPath).mode & 0o7777).toBe(0o660);
+      expect((await viaUnix(socketPath, "GET", "/api/auth/login")).status).toBe(303);
+      expect((await viaProxy(rig, "GET", "/api/auth/login")).status).toBe(303);
+      const cli = await fetch(`http://127.0.0.1:${rig.localPort}/api/workspace`, { headers: rig.bearer() });
+      expect(cli.status).toBe(200);
+      child.kill("SIGTERM");
+      expect(await exited).toEqual([0, null]);
+      expect(readdirSync(dirname(socketPath))).toEqual([]);
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+    }
   }, 30_000);
 
   it("isolates callback transactions, sessions, CSRF and revocation between audiences", async () => {
