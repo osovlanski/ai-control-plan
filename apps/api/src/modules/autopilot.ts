@@ -889,10 +889,41 @@ export class AutopilotService {
    * `running` by a crash moved by where their task is. Called after Harness recovery has settled
    * every session, and before the scheduler dispatches anything.
    */
-  reconcileOnBoot(): void {
+  reconcileOnBoot(resumeOffered?: (sessionId: string) => boolean): void {
     this.syncRuntime();
-    for (const r of this.db.prepare("SELECT task_id FROM autopilot_attempts WHERE state = 'running' AND task_id IS NOT NULL").all() as { task_id: string }[]) {
+    for (const r of this.db.prepare("SELECT id, task_id FROM autopilot_attempts WHERE state = 'running' AND task_id IS NOT NULL").all() as { id: string; task_id: string }[]) {
       this.afterSettle(r.task_id);
+      if (resumeOffered) this.suspendResumeOffered(r.id, resumeOffered);
     }
+  }
+
+  /**
+   * G3 (§C.2.1, §C.5): boot after a crash mid-session. Harness recovery offered the dead plane's
+   * session for resume, so its `runs` row stays live and `afterSettle` leaves the attempt `running`
+   * though nothing runs. When every live session of a `running` attempt is such an offer, the
+   * session was cut, as by a window close: the attempt is `suspended` (the same rule
+   * `suspendLostSession` applies after a restore), and each lost session gets its runtime row now,
+   * counted from its start to the boot or its deadline, whichever is earlier. That is an upper
+   * bound: on the host the scope cannot outlive the deadline (`RuntimeMaxSec`), and the plane
+   * cannot know when the session stopped. Nothing launches here; a resume goes through the restart
+   * route and the launch check, which charges a window at most once.
+   */
+  private suspendResumeOffered(attemptId: string, resumeOffered: (sessionId: string) => boolean): boolean {
+    return this.db.transaction((): boolean => {
+      const attempt = this.row(attemptId);
+      if (attempt?.state !== "running") return false;
+      const live = this.db.prepare(`SELECT s.session_id, s.deadline_at, r.started_at FROM autopilot_sessions s JOIN runs r ON r.id = s.session_id
+        WHERE s.attempt_id = ? AND r.ended_at IS NULL`).all(attemptId) as Array<{ session_id: string; deadline_at: string; started_at: string | null }>;
+      if (!live.length || !live.every((s) => resumeOffered(s.session_id))) return false;
+      const nowMs = this.now().getTime();
+      for (const s of live) {
+        const end = Math.min(nowMs, Date.parse(s.deadline_at));
+        const ms = s.started_at ? end - Date.parse(s.started_at) : 0;
+        this.db.prepare("INSERT OR IGNORE INTO autopilot_runtime(session_id, attempt_id, ms, recorded_at) VALUES(?,?,?,?)")
+          .run(s.session_id, attemptId, Number.isFinite(ms) ? Math.max(0, ms) : 0, this.iso());
+      }
+      this.setState(attemptId, "suspended", "plane restarted mid-session; recovery offered a resume");
+      return true;
+    })();
   }
 }
