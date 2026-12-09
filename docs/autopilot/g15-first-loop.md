@@ -136,7 +136,7 @@ Collected 2026-12-09 on the OCI reference host, read-only, while the owner watch
 
 - After the window opened, the plane received no write request. The only non-GET request from 08:50Z to the end of the run was the window-open `POST /api/autopilot/windows` at 08:59:25Z, before the window opened at 09:02:25Z. There was no release, requeue, resolve, dispatch, start, stop, second window, approval or session input.
 - Two limits on that claim. The request log has no caller identity (see the first run's Findings, point 5). And attempts 1 and 2 of this item failed earlier the same day, in a different window, for an infrastructure reason (below); they are not part of this run, and the requeue count of attempt 3 is empty.
-- #404 is a draft and is not merged. This document does not claim the item is done.
+- #404 was published as a draft and merged by the owner on 2026-12-09 (merge `61ae64d`). The merge is the owner's decision after the run and is not part of the G15 evidence.
 
 ## Attempt under test
 
@@ -149,7 +149,7 @@ Collected 2026-12-09 on the OCI reference host, read-only, while the owner watch
 | Acceptance run | `acr_4e10403b-c6ed-406a-b35e-f9b8a06cd35a`, run 1, runtime 53 min 26 s, state `passed` |
 | Tested commit | `7e30b7c15c70a0c3d7fb168dd95751415da82aac`; commands read from `origin/main` at `e523fbe2494ad58f8c1d743bd8d34142995380cc` |
 | Tree hash | `treeBefore` = `treeAfter` = `67c66c1a2b3706475689a92e27206fef62a0a3760961ef13ba5354e2f85fc6da` |
-| Publication | `pub_ff6a45b8-1e22-4a43-b6da-bb9af7159490`, state `published`, PR #404 (draft, base `main`, head `os/g15-second-run-full-gates`, one file changed, +23 lines in `docs/autopilot/runbook.md`) |
+| Publication | `pub_ff6a45b8-1e22-4a43-b6da-bb9af7159490`, state `published`, PR #404 (draft, base `main`, head `os/g15-second-run-full-gates`, one file changed, +23 lines in `docs/autopilot/runbook.md`; merged by the owner afterwards) |
 
 ## Window
 

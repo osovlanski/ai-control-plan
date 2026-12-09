@@ -59,7 +59,7 @@ The date is when the evidence was produced.
 - **Written and unit-tested, not driven on the host** (13 rows, the largest block): G2, G4, G5, G6, G9, G14, G19, G22 to G25, G27, G28. Each needs the plan's live experiment, or the owner may record a named exclusion with a reason.
 - **Needs real work:** G1 (three-item window), G3 (crash in each state), G16 (a real night with three items). G16 also needs a queue of night-eligible `oci-loop` items, which the backlog does not have.
 - **G26** needs one more run with a skill and a profile MCP server, plus a restart during it.
-- **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. The second G15 run (#404, 2026-12-09, `g15-first-loop.md`) closed the first caveat. #404 is a draft and not merged.
+- **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. The second G15 run (#404, 2026-12-09, `g15-first-loop.md`) closed the first caveat. #404 was merged by the owner afterwards.
 - **The live plane is 196 commits behind main** (see `g15-first-loop.md`, deployed revisions). Rows driven against the old build should be re-confirmed after the next redeploy if the change touches `autopilot.ts`.
 
 ## Proposed V1 exclusions
