@@ -4,7 +4,7 @@ One row per experiment in `docs/agentic-os-auto-copilot-plan.md` §G. The plan's
 
 **Stage 4 is not complete.** Of 30 rows, 13 are PASS, 1 is PARTIAL, 13 are TEST ONLY and 3 are OPEN. No row is currently FAIL, but G26 was FAIL on the host and has been only partly re-driven.
 
-Compiled 2026-12-08 from the repo at `b08a036` (#382), the host evidence in `g15-first-loop.md`, the P0-A2 and P0-3 drive results, the Stage 4 backlog notes and the project-memory log. Tests were re-run in this pass: `autopilot-core`, `autopilot-dispatch`, `autopilot-publications`, `acceptance-run`, `host-admission`, `agent-user`, `autopilot-restore` and `autopilot-heartbeat` (8 files, 148 tests, all passing). Re-run before relying on a TEST ONLY row.
+Reconciled 2026-12-09 at `5081995` (#405) against the OCI host, read-only: no row changed status. Compiled 2026-12-08 from the repo at `b08a036` (#382), the host evidence in `g15-first-loop.md`, the P0-A2 and P0-3 drive results, the Stage 4 backlog notes and the project-memory log. Tests were re-run in this pass: `autopilot-core`, `autopilot-dispatch`, `autopilot-publications`, `acceptance-run`, `host-admission`, `agent-user`, `autopilot-restore` and `autopilot-heartbeat` (8 files, 148 tests, all passing). Re-run before relying on a TEST ONLY row.
 
 ## Status words
 
@@ -60,7 +60,8 @@ The date is when the evidence was produced.
 - **Needs real work:** G1 (three-item window), G3 (crash in each state), G16 (a real night with three items). G16 also needs a queue of night-eligible `oci-loop` items, which the backlog does not have.
 - **G26** needs one more run with a skill and a profile MCP server, plus a restart during it.
 - **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. The second G15 run (#404, 2026-12-09, `g15-first-loop.md`) closed the first caveat. #404 was merged by the owner afterwards.
-- **The live plane is 196 commits behind main** (see `g15-first-loop.md`, deployed revisions). Rows driven against the old build should be re-confirmed after the next redeploy if the change touches `autopilot.ts`.
+- **Deployed revision (2026-12-09, read on the host):** the live plane runs `1f675a4` (#402 merge), started 08:22:27Z, `NRestarts=0`, 64 migrations (last `064_remote_auth_audience.sql`). Main at `5081995` differs from it only in the public gateway, Web, core public-mission types and docs; nothing under `apps/api/src/modules`, `apps/api/src/db/migrations` or `setup/` changed, so the rows above hold for the live build. The 196-commits-behind note from the first G15 run no longer applies.
+- **G21 egress, as configured on 2026-12-09:** acceptance commands run through `accept-as-agent` (a network namespace with only `lo`); the installed wrapper is byte-identical to `setup/accept-as-agent`, and the #404 acceptance went through it (six `accept-as-agent run` calls). Agent *sessions* still run under the `aos_agent_net` rule, which accepts TCP 443 to any address. This is configuration, not a re-drive of G21 step 4, so G21's caveat stands.
 
 ## Proposed V1 exclusions
 

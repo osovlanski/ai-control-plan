@@ -189,6 +189,10 @@ Window open to PR create: 55 min 32 s. Of that, 53 min 26 s was acceptance.
 
 None during the run. The plane was redeployed to `1f675a4` (the fix for the failure below) and its unit started at 08:22:27Z, before the window was created; `NRestarts=0` and there is no `Server listening` line after 08:30Z. Heartbeat pings were sent every 10 minutes from 09:02:32Z to 09:52:32Z with no gap.
 
+## Acceptance run record (closes backlog item `p0-4-acceptance-runner`)
+
+Read 2026-12-09 from `acceptance_runs` (run `acr_4e10403b`, read-only). State `passed`; commands taken from `origin/main` at `e523fbe`; snapshot path recorded; tree hash before equals after; no tree diff and no unknown effects. The writable set was the eleven workspace `node_modules` directories plus the one file `docs/autopilot/runbook.md`. Each of the five commands carries its own exit code, timeout and replay flag. The system journal shows six `accept-as-agent run` calls between 09:00Z and 10:00Z, so the run used the installed wrapper (byte-identical to `setup/accept-as-agent`), which runs every command in a network namespace with only `lo`.
+
 ## What failed first, and why (not part of the pass)
 
 Attempts 1 and 2 ran earlier on 2026-12-09, in window `apw_9a6f5741` (07:10:47Z to 08:40:47Z, max 2). Both ended `failed` in acceptance on the first command, `pnpm install --offline --frozen-lockfile`, exit 255: `EPERM: chmod` on `apps/cli/bin/aos.mjs`. The new `apps/cli` package has a bin file, `pnpm install` chmods it, and in the snapshot that file belongs to the plane user and is read-only to the agent user. The runner derived writable `node_modules` directories only. Both charges of that window were spent, and no PR was made. #402 fixed it. Only this full-gate acceptance could have shown the gap; the grep-only run could not.
