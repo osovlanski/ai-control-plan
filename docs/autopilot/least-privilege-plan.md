@@ -1,6 +1,15 @@
 # Least privilege and egress hardening plan (2026-12-09)
 
-Status: **plan, validated in a disposable container. Nothing here is applied to the OCI host.**
+Status: **S1 and S2 applied on the OCI host on 2026-12-09** (owner-run on the box, output pasted in the
+project thread; no Claude host access). S1, the agent egress table, was applied at 11:10Z, removed by a
+timed rollback and re-applied at 20:47Z; a `claude -p` call as `aos-agent` returned and `example.com` was
+refused. S2, the sudo narrowing, was installed at 21:15Z: with the password cache cleared both probes
+required a password, the plane's two wrapper lines and `aos-status` still ran without one, and the
+timed restore job was removed (`sudo atq` empty). The old file is kept as `/root/90-cloud-init-users.bak`.
+Still owed: a live autopilot run that launches an agent task and its acceptance without a password
+prompt (S3 and the G0 row in the proof matrix). The original plan text follows.
+
+Original status: plan, validated in a disposable container.
 Applying either change is itay's decision (blocker B5 in the post-G15 V1 readiness plan): ship V1
 with the current open egress and blanket sudo, or harden first. This document does not accept
 any risk on his behalf.
