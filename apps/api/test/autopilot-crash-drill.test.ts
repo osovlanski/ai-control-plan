@@ -41,6 +41,8 @@ interface State {
   publications: Array<{ id: string; attempt_id: string; state: string; reason: string | null; pr_number: number | null }>;
   mutations: Array<{ publication_id: string; kind: string; outcome: string | null }>;
   recovery: string[];
+  /** Pool claims not yet released, with their execution attempt's state. */
+  claims: Array<{ resource: string; state: string }>;
 }
 
 function readState(root: string): State {
@@ -57,6 +59,7 @@ function readState(root: string): State {
       acceptance: all("SELECT id, attempt_id, state, reason, snapshot_path, unknown_effects_json FROM acceptance_runs ORDER BY started_at"),
       publications: all("SELECT id, attempt_id, state, reason, pr_number FROM autopilot_publications"),
       mutations: all("SELECT publication_id, kind, outcome FROM autopilot_publication_mutations ORDER BY id"),
+      claims: all("SELECT c.resource, a.state FROM resource_claims c JOIN execution_attempts a ON a.attempt_id = c.attempt_id WHERE c.released_at IS NULL"),
       recovery: (all<{ summary: string }>("SELECT summary FROM events WHERE type = 'recovery.decision' ORDER BY rowid")).map((r) => r.summary),
     };
   } finally {
@@ -222,7 +225,7 @@ describe("G3: kill -9 with the attempt in each state, then restart", { timeout: 
     expect(r.after.charges.filter((c) => c.attempt_id === a.id)).toHaveLength(1);
   });
 
-  it("running (live session, provider started, charged): no second provider start, charge unchanged, the loop is held", async () => {
+  it("running (live session, provider started, charged): suspended at boot with the lost session's runtime, no second provider start, charge unchanged, the loop is held", async () => {
     const r = await run("running");
     const a0 = itemA(r.atCrash)[0]!;
     expect(a0.state).toBe("running");
@@ -234,23 +237,34 @@ describe("G3: kill -9 with the attempt in each state, then restart", { timeout: 
     // Harness recovery took the dead plane's lease and offered a resume; the task waits for a person.
     expect(r.after.recovery).toEqual(expect.arrayContaining([expect.stringContaining("lease_taken_over"), expect.stringContaining("resume_offered")]));
     expect(r.after.tasks.find((t) => t.id === a.task_id)!.state).toBe("WAITING_INPUT");
+    // §C.2.1/§C.5: the session was cut, so the attempt is suspended (non-final) and the lost
+    // session's time is counted once, under its own key.
+    expect(r.done.bootState[0]).toEqual({ state: "suspended", reason: "plane restarted mid-session; recovery offered a resume" });
+    expect(a).toMatchObject({ state: "suspended", reason: "plane restarted mid-session; recovery offered a resume" });
+    const session = r.after.sessions.find((s) => s.attempt_id === a.id)!;
+    expect(r.after.runtime.filter((x) => x.session_id === session.session_id)).toHaveLength(1);
+    expect(r.after.runtime.find((x) => x.session_id === session.session_id)!.ms).toBeGreaterThan(0);
     // Invariant 1: nothing else is reserved while this attempt is non-final.
     expect(r.after.attempts).toHaveLength(1);
     expect(count(r, "github.createRef.sent", 2)).toBe(0);
   });
 
-  // FINDING (G3 `running`): §C.2.1/§C.5 want an attempt whose session did not survive reconciled
-  // (`suspendLostSession` → `suspended`, with the lost session's runtime row written). A plain
-  // crash restart leaves it `running`, with the session's `runs` row still ACTIVE and no runtime
-  // row, because recovery's `resume_offered` keeps the session live and `afterSettle` stops at
-  // `liveSession`. This test asserts the plan's rule and is expected to fail until the plane does it;
-  // once it passes, vitest reports it and `.fails` must be removed.
-  it.fails("running: the attempt is reconciled at boot (not left `running`) and the lost session's runtime is recorded", async () => {
-    const r = await run("running");
-    const a = itemA(r.after)[0]!;
-    expect(a.state).not.toBe("running");
-    const session = r.after.sessions.find((s) => s.attempt_id === a.id)!;
-    expect(r.after.runtime.map((x) => x.session_id)).toContain(session.session_id);
+  it("running, then itay restarts the task: the old session is released, but the pool claim is held until its exit is proven, so nothing starts", async () => {
+    const r = await run("running", { DRILL_RESTART: "1" }, "running-restart");
+    expect(itemA(r.atCrash)[0]!.state).toBe("running");
+    expect(r.ledger.find((e) => e.kind === "operator.restart.answer")!.status).toBe(200);
+    const a = invariants(r, true);
+    // The release cancelled the offered session (its checkpoint committed), and the task went back to the pool.
+    expect(r.after.recovery).toEqual(expect.arrayContaining([expect.stringContaining("cancelled — checkpoint committed")]));
+    expect(r.after.runs.filter((x) => x.task_id === a.task_id).map((x) => x.state)).toEqual(["CANCELLED"]);
+    expect(r.after.tasks.find((t) => t.id === a.task_id)!.state).toBe("WAITING_RESOURCE");
+    // This rig has no host exit evidence, so the dead incarnation's attempt stays `stopping` and keeps
+    // its `oci-heavy` claim: nothing proves its provider exited. On the host, the scope's cgroup is
+    // that proof. Until then no second provider starts and nothing more is charged.
+    expect(r.after.claims).toEqual([expect.objectContaining({ resource: "oci-heavy", state: "stopping" })]);
+    expect(count(r, "provider.start", 2)).toBe(0);
+    expect(r.after.charges).toEqual(r.atCrash.charges);
+    expect(a.state).toBe("suspended");
   });
 
   it("accepting, every command replay-safe: the run is `crashed`, its scopes stopped and snapshot removed, a new run passes", async () => {

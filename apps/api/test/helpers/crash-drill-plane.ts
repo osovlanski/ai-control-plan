@@ -16,6 +16,7 @@
  * - `DRILL_FREEZE` (life 1) where to freeze; see `FreezePoint`.
  * - `DRILL_UNSAFE` `1`: the backlog's acceptance command is declared not replay-safe.
  * - `DRILL_RESOLVE` (life 2) `retry`: once the attempt holds in `publish_uncertain`, itay's resolve.
+ * - `DRILL_RESTART` (life 2) `1`: once the attempt holds in `suspended`, itay's `POST /api/tasks/:id/restart`.
  *
  * Output: `FROZEN <point>` when life 1 is ready to be killed; `DONE <json>` when life 2 is settled.
  * Every external effect (provider start, create-ref, PR create, push, acceptance exec, scope stop)
@@ -48,6 +49,7 @@ const LIFE = process.env.DRILL_LIFE === "2" ? 2 : 1;
 const FREEZE = (LIFE === 1 ? process.env.DRILL_FREEZE : undefined) as FreezePoint | undefined;
 const UNSAFE = process.env.DRILL_UNSAFE === "1";
 const RESOLVE = process.env.DRILL_RESOLVE;
+const RESTART = process.env.DRILL_RESTART === "1";
 if (!ROOT) throw new Error("DRILL_ROOT is required");
 
 const GIT_ENV = {
@@ -339,9 +341,16 @@ if (LIFE === 1) {
       resolved = true;
       continue;
     }
+    if (a.state === "suspended" && RESTART && !resolved && stable >= 3) {
+      ledger("operator.restart", { taskId: a.taskId });
+      const res = await built.app.inject({ method: "POST", url: `/api/tasks/${a.taskId}/restart`, headers: rig.auth() });
+      ledger("operator.restart.answer", { status: res.statusCode });
+      resolved = true;
+      continue;
+    }
     stable = a.state === last ? stable + 1 : 0;
     last = a.state;
-    if (stable >= 8 && !(RESOLVE === "retry" && !resolved)) break; // held: nothing moves it without itay
+    if (stable >= 8 && !((RESOLVE === "retry" || RESTART) && !resolved)) break; // held: nothing moves it without itay
   }
   await built.dispatcher.idle();
   const out = {
