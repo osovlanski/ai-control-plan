@@ -3,9 +3,9 @@
 Status: PR #381 shipped `apps/notifier` and `setup/systemd/aos-notifier.service`. The OCI
 reference host had no notifier unit at the December 9 readiness check. An install and rollback
 script, `apps/notifier/scripts/install.sh`, has been driven in a disposable systemd 255 container
-with a fake plane and fake ntfy/SMTP sinks (see "Verification"). **Not installed on any real
-host.** The delivery channel (ntfy or SMTP), the `notifier` credential and the install are owner
-decisions. The unit is a system unit with its own transient user.
+with a fake plane and fake ntfy/SMTP sinks (see "Verification"). **Installed on the OCI host on
+2026-12-09** by the owner, with the ntfy sink, and enabled at boot (see "Live"). The delivery
+channel, the `notifier` credential and any reinstall remain owner decisions. The unit is a system unit with its own transient user.
 
 The plane has no push channel of its own. `aos inbox`, the Web Overview and the MCP `list_tasks`
 only answer when you ask. The notifier is a small sidecar that asks for you and sends a message
@@ -247,7 +247,11 @@ the V8 heap capped at 16 MB neither ran out of memory nor grew (live heap about 
 climb is deferred garbage collection, not a leak. Raw captures are outside the repo, in the
 project's `notifier-activation/` evidence folder.
 
-Live: none. Nothing has been installed on the OCI host.
+Live, 2026-12-09 (owner-run on the box, output pasted in the project thread; no Claude host access):
+installed on the OCI host with the ntfy sink. `systemctl restart aos-notifier` followed by a 40 s wait
+logged 0 new sends (restart deduplication held), and `systemctl enable aos-notifier` linked it into
+`multi-user.target`. Stale `waiting-input` tasks were then cleared by the owner. Not yet observed live:
+a delivery for a new waiting task after the cleanup, and per-sink retry against a real outage.
 
 ## Not covered
 

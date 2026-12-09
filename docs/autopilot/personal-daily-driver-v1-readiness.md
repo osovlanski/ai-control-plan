@@ -4,6 +4,19 @@ Evidence collected December 9, 2026, against main at `63c61c0`. **FAIL for unatt
 The reference host has no active agent egress table and the Plane account retains passwordless
 global sudo. The latest verified backup predates the successful G15 window.
 
+**Evening update, 2026-12-09 (owner-run on the box, output pasted in the project thread; no Claude
+host access).** Three findings below are superseded; the verdict stays FAIL until the open items pass.
+
+- Egress: the agent table was re-applied at 20:47Z and holds (S1). Sudo: the plane user's passwordless
+  ALL grant was narrowed at 21:15Z (S2). See [least-privilege-plan.md](least-privilege-plan.md).
+- Backup: a manual backup at 21:41:21Z had integrity `ok`, last migration `064_remote_auth_audience.sql`,
+  and its encrypted off-host upload completed. The evidence job's HeadObject check of it was not re-run.
+- Notifier: installed on the host with the ntfy sink, enabled at boot; a restart sent no duplicate.
+  See [notifier.md](notifier.md).
+- Still open: proof that the running Plane includes #408 (it ran `1f675a4` at the morning check and no
+  later deploy is recorded); a live autopilot run that launches an agent task and its acceptance with
+  no password prompt (G0); the acceptance-network probe (G21); a restore drill of a 064 backup.
+
 [Stage 4](stage4-proof-matrix.md) requires all 30 proof experiments. G15, G17 and G18 have
 recorded passes. The table below proposes a V1 scope of one item per explicitly authorized
 window for private personal use. Public Web and ingress are tracked by Codex.
