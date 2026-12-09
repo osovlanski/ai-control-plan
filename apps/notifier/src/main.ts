@@ -48,7 +48,10 @@ async function main(): Promise<number> {
     return 0;
   }
   const path = values.config ?? process.env.AOS_NOTIFIER_CONFIG ?? join(homedir(), ".config", "aos", "notifier.json");
-  const config = loadConfig(path);
+  // --test reads nothing from the plane, so the plane credential path (usually under
+  // $CREDENTIALS_DIRECTORY, which only exists under systemd) is never opened: let it resolve.
+  const env = values.test && !process.env.CREDENTIALS_DIRECTORY ? { ...process.env, CREDENTIALS_DIRECTORY: "/nonexistent" } : process.env;
+  const config = loadConfig(path, undefined, env);
   const sinks: Sink[] = buildSinks(config.sinks);
 
   if (values.test) {

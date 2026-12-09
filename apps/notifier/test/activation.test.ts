@@ -5,7 +5,7 @@
  * notifier's own 0600 rule refused. Every secret is FAKE-*-not-real.
  */
 import { describe, expect, it } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { assertPrivateFile, ConfigError, expandHome, loadConfig, parseConfig } from "../src/config.js";
@@ -97,5 +97,29 @@ describe("--check-sources (the unit's ExecStartPre=+)", () => {
     expect(r.status).toBe(2);
     expect(r.stdout + r.stderr).toContain(message);
     expect(r.stdout + r.stderr).not.toMatch(/FAKE-[A-Za-z0-9-]*-not-real/);
+  });
+});
+
+describe("--test outside systemd", () => {
+  const main = resolve(__dirname, "../src/main.ts");
+  it("sends the test message without $CREDENTIALS_DIRECTORY set", async () => {
+    const { createServer } = await import("node:http");
+    const got: string[] = [];
+    const srv = createServer((req, res) => { got.push(String(req.headers.title)); res.writeHead(200).end("{}"); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const port = (srv.address() as { port: number }).port;
+      const config = writePrivate(join(tempDir(), "notifier.json"), {
+        ...base, sinks: [{ kind: "ntfy", name: "phone", topicUrl: `http://127.0.0.1:${port}/FAKE-topic-not-real` }],
+      });
+      const r = await new Promise<{ status: number | null; out: string }>((done) => {
+        const c = spawn(process.execPath, ["--import", "tsx", main, "--config", config, "--test"], { env: { PATH: process.env.PATH } });
+        let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
+        c.on("close", (status) => done({ status, out }));
+      });
+      expect(r.status).toBe(0);
+      expect(r.out).toContain("test sent via phone");
+      expect(got).toEqual(["aos: notifier test"]);
+    } finally { srv.close(); }
   });
 });
