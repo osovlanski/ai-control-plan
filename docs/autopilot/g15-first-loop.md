@@ -125,3 +125,91 @@ journalctl --user -u agent-plane-operator.service --since "2026-12-06 11:30" --u
 systemctl --user show agent-plane-operator.service -p ExecMainStartTimestamp,NRestarts
 git -C <operator checkout> rev-parse HEAD; git -C <backup checkout> rev-parse HEAD
 ```
+
+# G15 second run: full-gate acceptance (PR #404)
+
+Collected 2026-12-09 on the OCI reference host, read-only, while the owner watched. The plane database was opened only as `file:<db>?mode=ro`. No hostnames, ports, tokens or transcripts are recorded here. This run closes the caveat in the first run's verdict: its acceptance was a four-phrase `grep`.
+
+## Verdict
+
+**PASS.** Item `g15-second-run-full-gates`, attempt 3, went from reservation to draft PR #404 inside the second approved window. Its acceptance ran the repository's own gates in the offline snapshot: `pnpm install --offline --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` and `pnpm test` all exited 0, then the `grep` for the new runbook subsection passed. The tree hash before and after acceptance is equal.
+
+- After the window opened, the plane received no write request. The only non-GET request from 08:50Z to the end of the run was the window-open `POST /api/autopilot/windows` at 08:59:25Z, before the window opened at 09:02:25Z. There was no release, requeue, resolve, dispatch, start, stop, second window, approval or session input.
+- Two limits on that claim. The request log has no caller identity (see the first run's Findings, point 5). And attempts 1 and 2 of this item failed earlier the same day, in a different window, for an infrastructure reason (below); they are not part of this run, and the requeue count of attempt 3 is empty.
+- #404 is a draft and is not merged. This document does not claim the item is done.
+
+## Attempt under test
+
+| Field | Value |
+|---|---|
+| Item | `g15-second-run-full-gates`, lane `oci-loop`, attempt 3 |
+| Attempt id | `apa_5fece407-92b5-4d73-a714-49abe3a7e999` |
+| Reservation | `fff05728-d97b-47cd-a802-42d56ccfa40b` at `e946c634a7407166cade3f4152a9dca0a41e8fba` |
+| Session | `es_944366f0-6f6e-4a12-8936-916bb064429f`, runtime 40.0 s |
+| Acceptance run | `acr_4e10403b-c6ed-406a-b35e-f9b8a06cd35a`, run 1, runtime 53 min 26 s, state `passed` |
+| Tested commit | `7e30b7c15c70a0c3d7fb168dd95751415da82aac`; commands read from `origin/main` at `e523fbe2494ad58f8c1d743bd8d34142995380cc` |
+| Tree hash | `treeBefore` = `treeAfter` = `67c66c1a2b3706475689a92e27206fef62a0a3760961ef13ba5354e2f85fc6da` |
+| Publication | `pub_ff6a45b8-1e22-4a43-b6da-bb9af7159490`, state `published`, PR #404 (draft, base `main`, head `os/g15-second-run-full-gates`, one file changed, +23 lines in `docs/autopilot/runbook.md`) |
+
+## Window
+
+| | |
+|---|---|
+| Window id | `apw_9cae42d3-fd32-4374-9bcb-dc91a087da77` |
+| Created | 2026-12-09T08:59:25Z by `POST /api/autopilot/windows` with the operator secret |
+| Opens / closes | 09:02:25Z / 10:32:25Z, max 2 items |
+| Charged | once, at 09:03:47.438Z, the moment the session was admitted |
+| Acceptance deadline | 10:30:25Z, bound `window` |
+
+The operator secret was rotated at 07:03Z the same day, before the window was created, because the stored hash did not match any key the owner held. The rotation touched no other state.
+
+## Timeline (UTC)
+
+| Time | Event | Source |
+|---|---|---|
+| 08:59:25 | window created | request log |
+| 09:02:25 | window opens | clock |
+| 09:02:48 | attempt `reserving`, then wait attached 09:02:52 | `autopilot_attempts`, `scheduler_events` 1160 |
+| 09:03:44 | dispatch reserved, resource `oci-heavy` claimed | `scheduler_events` 1161-1162 |
+| 09:03:47 | session started, window charged | `scheduler_events` 1163-1165, `autopilot_window_charges` |
+| 09:04:26 | session ended, resource released, attempt settled | `scheduler_events` 1166-1167 |
+| 09:04:27 | acceptance run 1 started | `acceptance_runs` |
+| 09:04:34 - 09:05:40 | `pnpm install --offline --frozen-lockfile`: exit 0 (1 min 7 s) | `commands_json` |
+| 09:05:40 - 09:11:54 | `pnpm typecheck`: exit 0 (6 min 14 s) | `commands_json` |
+| 09:11:54 - 09:13:38 | `pnpm lint`: exit 0 (1 min 44 s) | `commands_json` |
+| 09:13:38 - 09:57:47 | `pnpm test`: exit 0 (**44 min 9 s**, timeout 45 min) | `commands_json` |
+| 09:57:47 | `grep -Fq 'Reading an acceptance run record' docs/autopilot/runbook.md`: exit 0 | `commands_json` |
+| 09:57:53 | acceptance `passed`, tree hash equal; publication created | `acceptance_runs`, `autopilot_publications` |
+| 09:57:54 / 09:57:57 | push settled ok / PR create settled ok, PR #404 | `autopilot_publication_mutations` 5-6 |
+| 09:57:59 | attempt `published`, final | `autopilot_attempts` |
+
+Window open to PR create: 55 min 32 s. Of that, 53 min 26 s was acceptance.
+
+## Restarts
+
+None during the run. The plane was redeployed to `1f675a4` (the fix for the failure below) and its unit started at 08:22:27Z, before the window was created; `NRestarts=0` and there is no `Server listening` line after 08:30Z. Heartbeat pings were sent every 10 minutes from 09:02:32Z to 09:52:32Z with no gap.
+
+## What failed first, and why (not part of the pass)
+
+Attempts 1 and 2 ran earlier on 2026-12-09, in window `apw_9a6f5741` (07:10:47Z to 08:40:47Z, max 2). Both ended `failed` in acceptance on the first command, `pnpm install --offline --frozen-lockfile`, exit 255: `EPERM: chmod` on `apps/cli/bin/aos.mjs`. The new `apps/cli` package has a bin file, `pnpm install` chmods it, and in the snapshot that file belongs to the plane user and is read-only to the agent user. The runner derived writable `node_modules` directories only. Both charges of that window were spent, and no PR was made. #402 fixed it. Only this full-gate acceptance could have shown the gap; the grep-only run could not.
+
+## Findings
+
+1. **`pnpm test` passed with 51 seconds to spare.** It took 44 min 9 s against the item's 2700 s timeout. The suite is slow, not CPU-bound: the main vitest process had used about 27 s of CPU after 35 minutes. A slower night fails on the timeout alone. Raise the timeout in the backlog item, or find why the suite is this slow under the agent user.
+2. **The first attempts burned a whole window on one infrastructure error.** With `maxItems` 2, two failures end the window. A gate item needs a window long enough for 53 minutes of acceptance plus the session; 90 minutes was enough here.
+3. **The no-intervention claim is still the request log's.** The log has no caller identity, which the first run already noted.
+
+## Reproduce (read-only)
+
+```
+sqlite3 'file:<plane home>/agent-plane.db?mode=ro' \
+  "select id,attempt_no,state,reason,created_at,final_at,requeued_at from autopilot_attempts where id like 'apa_5fece407%';
+   select id,run_no,state,sha,source_sha,tree_before,tree_after,deadline_at,started_at,ended_at from acceptance_runs where id like 'acr_4e10403b%';
+   select commands_json from acceptance_runs where id like 'acr_4e10403b%';
+   select * from autopilot_window_charges where window_id like 'apw_9cae42d3%';
+   select * from autopilot_publication_mutations where publication_id like 'pub_ff6a45b8%';
+   select id,type,at from scheduler_events where id between 1160 and 1167 order by id;"
+journalctl --user -u agent-plane-operator.service --since "2026-12-09 08:50" -o cat \
+  | jq -R -c 'fromjson? | select(.req.method != null and .req.method != "GET") | {t:(.time/1000|todate), m:.req.method, u:.req.url}'
+gh api repos/osovlanski/ai-control-plan/pulls/404 --jq '{draft,state,head:.head.ref,files:.changed_files}'
+```
