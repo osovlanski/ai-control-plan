@@ -47,6 +47,9 @@ acceptance:
 ```
 
 - Commands are read from this file at `origin/main`, never from the task worktree.
+- A full-gate item (install, typecheck, lint, `pnpm test`) needs `timeoutSec: 5400` on `pnpm test`
+  and a window of at least 120 minutes on the OCI host; the measured run took 2,649 s for `pnpm test`
+  (see `docs/autopilot/g15-acceptance-capacity.md`).
 - `replaySafe` is required on every command, never implied. Mark it `true` only when re-running
   the command after a crash cannot repeat an effect outside the writable paths. A run that crashed
   during a command that is not replay-safe is `blocked`.
