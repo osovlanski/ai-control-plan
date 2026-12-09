@@ -7,8 +7,10 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cookieOf, ownerSession, sameOrigin, startRemoteRig, viaProxy, type Answer } from "../../api/test/helpers/remote-rig.js";
+import { credentialPath } from "../../api/src/auth/credential-file.js";
+import { connect } from "../../cli/src/client.js";
 import { startPublicGateway, type PublicGatewayOptions } from "../src/public-gateway.js";
 
 const API = "https://api.example.invalid";
@@ -38,6 +40,59 @@ function viaGateway(socketPath: string, method: string, path: string, headers: s
   });
 }
 
+function viaPlane(socketPath: string, method: string, path: string, headers: string[] = [], ip = IP) {
+  return viaGateway(socketPath, method, path, headers, ["Host", HOST, "X-Forwarded-Host", HOST,
+    "X-Forwarded-Proto", "https", "X-Forwarded-For", ip]);
+}
+
+const sessionId = (n: number) => `es_00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+const time = "2026-12-09T00:00:00.000Z";
+
+function seedMissions(rig: Awaited<ReturnType<typeof startRemoteRig>>) {
+  const { db, home, config, built } = rig;
+  const repo = join(home, "repo");
+  const privateRepo = join(home, "private-repo");
+  config.repoAllowlist.push(repo, privateRepo);
+  config.mcp.repos.example = repo;
+  const { taskId } = built.tasks.create({ goal: `private transcript ${fake} ${repo}`, repoPath: repo });
+  const hidden = built.tasks.create({ goal: fake, repoPath: privateRepo }).taskId;
+  const childPath = built.tasks.create({ goal: fake, repoPath: join(repo, "nested") }).taskId;
+  const withoutRepo = built.tasks.create({ goal: fake }).taskId;
+  db.prepare(`INSERT INTO routing_decisions (task_id, chosen_assistant_id, explanation, at) VALUES (?, 'fake-claude', ?, ?)`)
+    .run(taskId, JSON.stringify({ ruleFired: `prefer-same: ${fake}`, candidates: [{ internalConfig: repo }] }), time);
+  db.prepare("INSERT INTO workspace_identities VALUES (1, 'test-workspace', ?)").run(time);
+  db.prepare("INSERT INTO repository_identities VALUES (?, 'test-workspace', ?, NULL, ?)").run("visible", join(repo, ".git"), time);
+  db.prepare("INSERT INTO repository_identities VALUES (?, 'test-workspace', ?, NULL, ?)").run("hidden", join(privateRepo, ".git"), time);
+  for (const [n, task, requestTask, repository] of [
+    [1, taskId, taskId, "visible"], [2, hidden, hidden, "hidden"],
+    [3, taskId, hidden, "visible"], [4, taskId, taskId, "hidden"],
+  ] as const) {
+    const requestId = `request-${n}`;
+    db.prepare(`INSERT INTO execution_requests
+      (id, task_id, attempt, assistant_id, routing_decision_ref, request_fingerprint, fingerprint_algorithm, prompt_source,
+       rendered_prompt_digest, policy, verification, origin, canonical_projection, created_at, target_kind, workspace_id, repository_id)
+      VALUES (?, ?, 1, 'fake-claude', 'decision', 'fingerprint', 'algorithm', 'fresh', 'digest',
+       '{}', '[]', '{"kind":"fresh"}', '{}', ?, 'repository', 'test-workspace', ?)`)
+      .run(requestId, requestTask, time, repository);
+    db.prepare(`INSERT INTO runs (id, task_id, assistant_id, provider_session_ref, state, started_at, ended_at, execution_request_id, session_state)
+      VALUES (?, ?, 'fake-claude', ?, 'ENDED_OK', ?, ?, ?, 'COMPLETED')`)
+      .run(sessionId(n), task, fake, time, time, requestId);
+  }
+  const id = "plan-one";
+  const fingerprintAlgorithm = "sha256-canonical-verification-plan-v1";
+  const plan = { schemaVersion: 1, planRevisionId: id, revision: 1, planFingerprint: "fingerprint",
+    fingerprintAlgorithm, checks: [{ command: fake }], decisions: [] };
+  db.prepare(`INSERT INTO verification_plan_revisions (id, session_id, execution_request_id, revision, plan_fingerprint,
+    fingerprint_algorithm, plan, reason, created_at) VALUES (?, ?, 'request-1', 1, 'fingerprint', ?, ?, 'initial', ?)`)
+    .run(id, sessionId(1), fingerprintAlgorithm, JSON.stringify(plan), time);
+  db.prepare(`INSERT INTO verification_runs (id, session_id, execution_request_id, plan_revision_id,
+    state, claim_token, claimed_at, evaluation, artifacts, created_at, updated_at)
+    VALUES ('verification-one', ?, 'request-1', ?, 'completed', ?, ?, ?, ?, ?, ?)`)
+    .run(sessionId(1), id, fake, time, JSON.stringify({ passed: true, checks: [{ transcript: fake }] }),
+      JSON.stringify([{ path: privateRepo }]), time, time);
+  return { taskId, hidden, childPath, withoutRepo, repo };
+}
+
 function rawRequest(socketPath: string, input: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
@@ -49,7 +104,7 @@ function rawRequest(socketPath: string, input: string): Promise<string> {
   });
 }
 
-describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real Unix sockets", () => {
+describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix sockets", () => {
   let root: string;
   let opts: PublicGatewayOptions;
   let gateway: Awaited<ReturnType<typeof startPublicGateway>> | undefined;
@@ -88,6 +143,207 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
     gateway = await startPublicGateway(opts);
   }
   const drive = (method: string, path: string, headers?: string[]) => viaGateway(opts.socketPath, method, path, headers);
+
+  async function startReads(grants: string[], limits?: Record<string, number>) {
+    rig = await startRemoteRig({ publicRemote: true, publicGrants: grants, publicLimits: limits });
+    await rig.built.app.listenPublicRemote!();
+    const transport = rig.config.api.publicRemote!.transport;
+    opts = { ...opts, planeSocketPath: transport.socketPath, planeGroupId: transport.groupId,
+      oidcAuthorizationEndpoint: `${rig.issuer.issuer}/authorize`, oidcClientId: rig.issuer.clientId };
+    gateway = await startPublicGateway(opts);
+    return rig;
+  }
+
+  async function browserCookie() {
+    const login = await drive("GET", LOGIN);
+    expect(login.status).toBe(303);
+    const idp = await fetch(login.headers.location!, { redirect: "manual" });
+    const redirect = new URL(idp.headers.get("location")!);
+    const result = await drive("GET", redirect.pathname + redirect.search,
+      ["Cookie", cookieOf(login.headers["set-cookie"], "__Host-acp_login")!]);
+    expect(result.status).toBe(303);
+    return cookieOf(result.headers["set-cookie"], "__Host-acp_remote_session")!;
+  }
+
+  it("projects the four reads and enforces workspace, repository and session membership on both sockets", async () => {
+    const plane = await startReads(["tasks.read", "routing.read", "verification.read"]);
+    const { taskId, hidden, childPath, withoutRepo, repo } = seedMissions(plane);
+    const task = `/api/tasks/${taskId}`;
+    const verification = `/api/sessions/${sessionId(1)}/verification`;
+    const paths = ["/api/tasks", task, `${task}/routing`, verification];
+    const cookie = await browserCookie();
+    const signedIn = [...ORIGIN, "Cookie", cookie];
+    const direct = (method: string, path: string, headers?: string[]) => viaPlane(opts.planeSocketPath, method, path, headers);
+
+    const row = plane.built.tasks.get(taskId)!;
+    const summary = { id: taskId, repository: "example", state: "CREATED", createdAt: row.created_at, updatedAt: row.updated_at };
+    const bodies = [[summary], { ...summary, verificationSessionId: sessionId(1) },
+      { taskId, decision: { at: time, selected: true, rule: "prefer-same" } },
+      { sessionId: sessionId(1), taskId, result: { state: "completed", passed: true } }];
+    const tailnet = await ownerSession(plane);
+    for (const send of [drive, direct]) {
+      for (const [i, path] of paths.entries()) {
+        const response = await send("GET", path, signedIn);
+        expect(response.status, path).toBe(200);
+        expect(JSON.parse(response.body)).toEqual(bodies[i]);
+        expect(response.body).not.toContain(fake);
+        expect(response.body).not.toContain(plane.home);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect((await send("GET", path, ORIGIN)).status).toBe(401);
+        expect((await send("GET", path, [...ORIGIN, "Cookie", tailnet.cookie])).status).toBe(401);
+        expect((await send("HEAD", path, signedIn)).status).toBe(404);
+        expect((await send("POST", path, signedIn)).status).toBe(404);
+        expect((await send("GET", `${path}?parentTaskId=${hidden}`, signedIn)).status).toBe(send === drive ? 400 : 404);
+        const preflight = await send("OPTIONS", path, [...ORIGIN, "Access-Control-Request-Method", "GET"]);
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers["access-control-allow-methods"]).toBe("GET");
+        expect(preflight.headers["access-control-allow-headers"]).toBeUndefined();
+        expect((await send("OPTIONS", path, [...ORIGIN, "Access-Control-Request-Method", "POST"])).status).toBe(404);
+        expect((await send("OPTIONS", path, [...ORIGIN, "Access-Control-Request-Method", "GET",
+          "Access-Control-Request-Headers", "Last-Event-Id"])).status).toBe(send === drive ? 403 : 404);
+      }
+      for (const id of [hidden, childPath, withoutRepo, "AG-absent"]) {
+        expect((await send("GET", `/api/tasks/${id}`, signedIn)).status).toBe(404);
+        expect((await send("GET", `/api/tasks/${id}/routing`, signedIn)).status).toBe(404);
+      }
+      for (const n of [2, 3, 4, 5]) {
+        expect((await send("GET", `/api/sessions/${sessionId(n)}/verification`, signedIn)).status).toBe(404);
+      }
+      for (const path of [`${task}/events`, `${task}/events/stream`, `${task}/files/progress.md`, `${task}/context`,
+        `${task}/sessions`, `${task}/provenance`, `${task}/estimate`, "/api/meta", "/api/assistants",
+        "/%61pi/tasks", `${task}/`, `${task}%2frouting`, `/api/tasks/%41G-${taskId.slice(3)}`]) {
+        expect((await send("GET", path, signedIn)).status, path).toBe(404);
+      }
+      for (const action of ["route", "start", "cancel", "input"]) {
+        expect((await send("POST", `${task}/${action}`, signedIn)).status).toBe(404);
+      }
+    }
+    const authorization = ["Authorization", plane.bearer().authorization!];
+    expect((await drive("GET", task, [...ORIGIN, ...authorization])).status).toBe(401);
+    expect((await direct("GET", task, [...ORIGIN, ...authorization])).status).toBe(403);
+    expect((await direct("GET", task, [...ORIGIN, "Cookie", `__Host-acp_session=${fake}`])).status).toBe(404);
+    expect((await viaProxy(plane, "GET", task, sameOrigin(cookie))).status).toBe(401);
+    const privateRead = await viaProxy(plane, "GET", task, sameOrigin(tailnet.cookie));
+    expect(privateRead.status).toBe(200);
+    expect(JSON.parse(privateRead.body)).toMatchObject({ id: taskId, repo_path: repo, runs: expect.arrayContaining([expect.objectContaining({ provider_session_ref: fake })]) });
+    expect(JSON.parse((await viaProxy(plane, "GET", verification, sameOrigin(tailnet.cookie))).body)).toHaveProperty("revisions");
+    const cli = connect("tasks.read", { api: `http://127.0.0.1:${plane.localPort}`, credential: credentialPath(plane.config.dir) });
+    expect(await cli.request("GET", "/api/tasks")).toEqual(expect.arrayContaining([expect.objectContaining({ id: hidden })]));
+    expect(await cli.request("GET", task)).toMatchObject({ id: taskId, repo_path: repo });
+
+    plane.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(fake, taskId);
+    for (const send of [drive, direct]) {
+      const malformed = await send("GET", task, signedIn);
+      expect(malformed.status).toBe(500);
+      expect(JSON.parse(malformed.body)).toEqual({ error: "mission read unavailable" });
+    }
+
+    const other = await startRemoteRig({ publicRemote: true });
+    try {
+      await other.built.app.listenPublicRemote!();
+      expect((await viaPlane(other.config.api.publicRemote!.transport.socketPath, "GET", "/api/tasks", signedIn)).status).toBe(401);
+      // Even a valid session row in this DB is rejected if its workspace differs.
+      plane.db.prepare("UPDATE remote_sessions SET workspace_id = 'different-workspace' WHERE audience LIKE 'public:%'").run();
+      expect((await drive("GET", "/api/tasks", signedIn)).status).toBe(401);
+    } finally { await other.close(); }
+  }, 30_000);
+
+  it.each([
+    { grants: ["tasks.read"], expected: [200, 200, 403, 403] },
+    { grants: ["routing.read"], expected: [403, 403, 200, 403] },
+    { grants: ["verification.read"], expected: [403, 403, 403, 200] },
+  ])("requires each public grant independently: $grants", async ({ grants, expected }) => {
+    const plane = await startReads(grants);
+    const { taskId } = seedMissions(plane);
+    const signedIn = [...ORIGIN, "Cookie", await browserCookie()];
+    const paths = ["/api/tasks", `/api/tasks/${taskId}`, `/api/tasks/${taskId}/routing`, `/api/sessions/${sessionId(1)}/verification`];
+    for (const [i, path] of paths.entries()) {
+      const proxied = await drive("GET", path, signedIn);
+      const direct = await viaPlane(opts.planeSocketPath, "GET", path, signedIn);
+      expect(proxied.status, path).toBe(expected[i]);
+      expect(direct.status, path).toBe(expected[i]);
+      if (i === 1 && expected[i] === 200) expect(JSON.parse(proxied.body).verificationSessionId).toBeNull();
+    }
+  }, 15_000);
+
+  it("enforces the Plane session budget across direct and proxied reads without touching idle expiry", async () => {
+    const plane = await startReads(["tasks.read"], { readsPerMinutePerSession: 2 });
+    const signedIn = [...ORIGIN, "Cookie", await browserCookie()];
+    const read = () => viaPlane(opts.planeSocketPath, "GET", "/api/tasks", signedIn);
+    const sessionRow = () => plane.db.prepare("SELECT last_interactive_at FROM remote_sessions WHERE audience LIKE 'public:%'").get();
+    const before = sessionRow();
+    plane.clock.now = new Date(plane.clock.now.getTime() + 1000);
+    expect((await read()).status).toBe(200);
+    expect((await drive("GET", "/api/tasks", signedIn)).status).toBe(200);
+    for (const result of [await read(), await drive("GET", "/api/tasks", signedIn)]) {
+      expect(result.status).toBe(429);
+      expect(result.headers["retry-after"]).toMatch(/^[1-9][0-9]?$/);
+    }
+    expect(sessionRow()).toEqual(before);
+    plane.clock.now = new Date(plane.clock.now.getTime() + 60_000);
+    expect((await read()).status).toBe(200);
+  }, 15_000);
+
+  it("bounds unauthenticated direct Plane reads by IP and instance before session lookup", async () => {
+    const plane = await startReads(["tasks.read"]);
+    const direct = (ip: string) => viaPlane(opts.planeSocketPath, "GET", "/api/tasks", ORIGIN, ip);
+    for (let i = 0; i < 180; i++) expect((await direct(IP)).status).toBe(401);
+    const limited = await direct("::ffff:c000:021f");
+    expect(limited.status).toBe(429);
+    expect(limited.headers["retry-after"]).toMatch(/^[1-9][0-9]?$/);
+    for (let i = 181; i < 480; i++) expect((await direct(`2001:db8::${i}`)).status).toBe(401);
+    expect((await direct("2001:db8::1")).status).toBe(429);
+    plane.clock.now = new Date(plane.clock.now.getTime() + 60_000);
+    expect((await direct(IP)).status).toBe(401);
+  }, 20_000);
+
+  it("bounds Gateway admission by cookie digest, canonical client IP and instance under churn", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(time));
+    let forwarded = 0;
+    try {
+      await listener((_req, res) => {
+        forwarded++;
+        res.writeHead(401, { "content-type": "application/json; charset=utf-8" }).end('{"error":"unauthenticated"}');
+      });
+      const send = (ip: string, cookie: string) => viaGateway(opts.socketPath, "GET", "/api/tasks",
+        [...ORIGIN, "Cookie", `__Host-acp_remote_session=${cookie}`], ["Host", HOST, "X-Acp-Ingress-Client-Ip", ip]);
+      for (let i = 0; i < 120; i++) expect((await send(IP, fake)).status).toBe(401);
+      const limited = await send("192.0.2.33", fake);
+      expect(limited.status).toBe(429);
+      expect(limited.headers["retry-after"]).toBe("60");
+      expect(limited.headers["access-control-allow-origin"]).toBe(WEB);
+      for (let i = 120; i < 180; i++) expect((await send("::ffff:c000:021f", `FAKE-${i}-not-real`)).status).toBe(401);
+      expect((await send(IP, "FAKE-over-limit-not-real")).status).toBe(429);
+      for (let i = 182; i < 480; i++) expect((await send(`2001:db8::${i}`, `FAKE-${i}-not-real`)).status).toBe(401);
+      expect(forwarded).toBe(478);
+      expect((await send("2001:db8::1", "FAKE-global-not-real")).status).toBe(429);
+      clock.mockReturnValue(Date.parse(time) + 60_000);
+      expect((await send(IP, fake)).status).toBe(401);
+      expect(forwarded).toBe(479);
+    } finally { clock.mockRestore(); }
+  }, 20_000);
+
+  it("rejects unexpected successful and error payloads from the pinned Plane socket", async () => {
+    const task = "/api/tasks/AG-one";
+    const body = { id: "AG-one", repository: "example", state: "CREATED", createdAt: time, updatedAt: time, verificationSessionId: null };
+    let payload = JSON.stringify(body);
+    let status = 200;
+    await listener((_req, res) => res.writeHead(status, { "content-type": "application/json; charset=utf-8" }).end(payload));
+    expect((await drive("GET", task, ORIGIN)).status).toBe(200);
+    for (const invalid of [
+      JSON.stringify({ ...body, goal: fake }), JSON.stringify({ ...body, id: "AG-other" }),
+      JSON.stringify({ ...body, repository: "/private/repo" }), JSON.stringify({ ...body, state: fake }),
+      JSON.stringify({ ...body, verificationSessionId: fake }), payload.replace('"id":', `"id":"${fake}","id":`),
+    ]) {
+      payload = invalid;
+      const response = await drive("GET", task, ORIGIN);
+      expect(response.status).toBe(502);
+      expect(response.body).not.toContain(fake);
+    }
+    status = 500;
+    payload = JSON.stringify({ error: fake });
+    expect((await drive("GET", task, ORIGIN)).status).toBe(502);
+  });
 
   it("keeps OIDC, session, alias projection, CSRF and logout in the Plane across a Gateway restart", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -189,14 +445,14 @@ describe.skipIf(process.platform !== "linux")("Phase 2B public Gateway over real
       ["POST", "/api/auth/activity", ["Content-Type", "application/json"], 400],
       ["GET", WORKSPACE, ["X-CSRF-Token", fake], 400],
       ["HEAD", WORKSPACE, [], 404], ["POST", WORKSPACE, [], 404],
-      ["GET", "/api/tasks", [], 404], ["POST", "/api/tasks/123/start", [], 404],
+      ["GET", "/api/tasks?", [], 400], ["POST", "/api/tasks/123/start", [], 404],
       ["GET", "/api/tasks/123/events/stream", [], 404], ["POST", "/api/auth/public-remote/revoke-all", [], 404],
       ["GET", "/api/auth/bootstrap", [], 404], ["GET", "/%61pi/workspace", [], 404], ["GET", "/api//workspace", [], 404],
       ["GET", `${API}${WORKSPACE}`, [], 404], ["GET", `${WORKSPACE}?access_token=${fake}`, [], 400],
       ["GET", CALLBACK, [], 400], ["GET", `${CALLBACK}?code=${fake}&state=a&state=b`, [], 400],
       ["GET", `${CALLBACK}?code=${fake}&st%61te=a`, [], 400], ["GET", `${CALLBACK}?code=%FF&state=a`, [], 400],
       ["GET", `${CALLBACK}?code=${fake}&state=a&return_to=elsewhere`, [], 400],
-      ["OPTIONS", "/api/tasks", [...ORIGIN, "Access-Control-Request-Method", "GET"], 404],
+      ["OPTIONS", "/api/tasks", [...ORIGIN, "Access-Control-Request-Method", "HEAD"], 404],
       ["OPTIONS", WORKSPACE, [...ORIGIN, "Access-Control-Request-Method", "POST"], 404],
       ["OPTIONS", WORKSPACE, [...ORIGIN, "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "authorization"], 403],
     ] as const) {

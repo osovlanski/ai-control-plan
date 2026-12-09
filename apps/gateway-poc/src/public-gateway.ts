@@ -1,8 +1,10 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { createServer, request, type ServerResponse } from "node:http";
 import { dirname, isAbsolute, normalize } from "node:path";
 import type { Duplex } from "node:stream";
 import { listenProtectedUnix } from "@agent-plane/core/protected-unix-listener";
+import { PublicMissionAdmission, validPublicMissionBody, validPublicMissionError } from "@agent-plane/core/public-mission-reads";
 import { RESPONSE_LIMIT, validateRequest, validateResponse } from "./public-contract.js";
 
 export interface PublicGatewayOptions {
@@ -51,10 +53,22 @@ function checkSocket(path: string, uid: number, gid: number) {
   if (!entry.isSocket() || entry.uid !== uid || entry.gid !== gid || (entry.mode & 0o7777) !== 0o660) throw new Error("Unsafe Gateway socket");
 }
 
-function reject(res: ServerResponse, status: number) {
+function addressKey(address: string): string {
+  if (!address.includes(":")) return address;
+  const host = new URL(`http://[${address}]/`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (!mapped) return host;
+  const high = parseInt(mapped[1]!, 16);
+  const low = parseInt(mapped[2]!, 16);
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+}
+
+function reject(res: ServerResponse, status: number, retry?: number, origin?: string) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8", "connection": "close",
     "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+    ...(retry === undefined ? {} : { "retry-after": String(retry) }),
+    ...(origin ? { "access-control-allow-origin": origin, "access-control-allow-credentials": "true", vary: "Origin" } : {}),
   });
   res.end(status === 502 ? '{"error":"Plane unavailable"}' : '{"error":"request rejected"}');
 }
@@ -80,6 +94,8 @@ export async function startPublicGateway(opts: PublicGatewayOptions, signal?: Ab
 
   const cfg = { api, web, authorize, clientId: opts.oidcClientId };
   const handled = new WeakSet<Duplex>();
+  const readAdmission = new PublicMissionAdmission();
+  const cookieKey = randomBytes(32);
   let closing: Promise<void> | undefined;
   let ready = false;
   const server = createServer({ maxHeaderSize: 16 * 1024, headersTimeout: REQUEST_TIMEOUT, requestTimeout: REQUEST_TIMEOUT, connectionsCheckingInterval: 1000 }, (req, res) => {
@@ -90,6 +106,12 @@ export async function startPublicGateway(opts: PublicGatewayOptions, signal?: Ab
     if (!ready || closing) return reject(res, 503);
     const checked = validateRequest(req, cfg);
     if (typeof checked === "number") return reject(res, checked);
+    if (checked.read) {
+      const candidate = checked.sessionCandidate;
+      const digest = candidate && createHmac("sha256", cookieKey).update(candidate).digest("hex");
+      const retry = readAdmission.admit(Date.now(), addressKey(checked.address), digest);
+      if (retry !== undefined) return reject(res, 429, retry, checked.origin);
+    }
 
     try {
       protectedDirectory(opts.planeSocketPath, opts.planeUserId, opts.planeGroupId);
@@ -131,9 +153,20 @@ export async function startPublicGateway(opts: PublicGatewayOptions, signal?: Ab
         clearTimeout(deadline);
         if (!response.complete || response.rawTrailers.length) return fail();
         if (res.destroyed || res.headersSent) return;
+        const body = Buffer.concat(chunks);
+        if (checked.read && response.statusCode !== 204) {
+          const raw = body.toString("utf8");
+          try {
+            const data: unknown = JSON.parse(raw);
+            const valid = response.statusCode === 200 ? validPublicMissionBody(checked.read, data)
+              : validPublicMissionError(response.statusCode!, data);
+            // Only canonical JSON is part of the Plane contract. This also rejects duplicate keys.
+            if (!valid || !body.equals(Buffer.from(JSON.stringify(data)))) return fail();
+          } catch { return fail(); }
+        }
         if (response.statusCode !== 204) headers["content-length"] = bytes;
         res.writeHead(response.statusCode!, { ...headers, connection: "close" });
-        res.end(Buffer.concat(chunks));
+        res.end(body);
       });
     });
     upstream.end();
