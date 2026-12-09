@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # aos-notifier install and rollback (docs/autopilot/notifier.md "Setup" and "Rollback").
 #
-#   install.sh install  --config <notifier.json> --credential <api-credential.notifier.json> [--repo <checkout>] [--apply]
+#   install.sh install  --config <notifier.json> --credential <api-credential.notifier.json> [--repo <checkout>] [--enable] [--apply]
 #   install.sh rollback [--purge-state] [--apply]
 #
-# Without --apply it prints the plan and changes nothing. With --apply it must run as root (sudo).
+# Without --apply it prints the plan and changes nothing. install starts the unit but enables it at
+# boot only with --enable (after the activation evidence passes and the owner approves). With --apply it must run as root (sudo).
 # It never mints or revokes the plane credential: those are owner steps on the plane user's side,
 # printed here and not run. It never reads the plane database or the plane's own credential.
 set -euo pipefail
@@ -16,12 +17,12 @@ OPT_DIR=/opt/aos-notifier
 # DynamicUser= keeps StateDirectory= under /var/lib/private and links /var/lib/aos-notifier to it.
 STATE_DIRS=(/var/lib/private/aos-notifier /var/lib/aos-notifier)
 
-usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 
 [ $# -ge 1 ] || usage
 ACTION=$1; shift
-APPLY=0; CONFIG=; CREDENTIAL=; PURGE_STATE=0
+APPLY=0; CONFIG=; CREDENTIAL=; PURGE_STATE=0; ENABLE=0
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 while [ $# -gt 0 ]; do
   case $1 in
@@ -30,6 +31,7 @@ while [ $# -gt 0 ]; do
     --credential) CREDENTIAL=${2:?}; shift ;;
     --repo) REPO=${2:?}; shift ;;
     --purge-state) PURGE_STATE=1 ;;
+    --enable) ENABLE=1 ;;
     -h|--help) usage ;;
     *) die "unknown argument $1" ;;
   esac
@@ -89,8 +91,8 @@ install)
   run install -m 0644 -o root -g root "$SRC_UNIT" "$UNIT_PATH"
   run systemd-analyze verify "$UNIT_PATH"
   run systemctl daemon-reload
-  run systemctl enable "$UNIT"
   run systemctl restart "$UNIT"
+  if [ "$ENABLE" = 1 ]; then run systemctl enable "$UNIT"; else echo "   not enabled at boot (add --enable once the activation evidence passes)"; fi
 
   echo "== 6. Check"
   if [ "$APPLY" = 1 ]; then
@@ -127,8 +129,9 @@ rollback)
     echo "   kept at ${STATE_DIRS[0]} (re-install resumes without repeating messages); --purge-state removes it"
   fi
   echo "== 5. Revoke the credential (owner step, as the plane user)"
-  owner_step "rm ~/.agent-plane/personal/api-credential.notifier.json"
+  owner_step "mv ~/.agent-plane/personal/api-credential.notifier.json <a private place outside that directory>"
   echo "   The running plane drops a removed named credential on its next request; no plane restart."
+  echo "   Confirm with one read using the old copy until the plane refuses it. Leave other credentials alone."
   echo "   Also revoke the sink side if the channel is retired: delete the ntfy topic or token, or the SMTP app password."
   ;;
 *) usage ;;

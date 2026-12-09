@@ -2,9 +2,9 @@
 
 One row per experiment in `docs/agentic-os-auto-copilot-plan.md` §G. The plan's rule is: **overall PASS only when all thirty pass.** Stage 4 exit is the whole matrix (backlog item `p0-7-replacement-drill`), so this table is the checklist.
 
-**Stage 4 is not complete.** Of 30 rows, 13 are PASS, 1 is PARTIAL, 13 are TEST ONLY and 3 are OPEN. No row is currently FAIL, but G26 was FAIL on the host and has been only partly re-driven.
+**Stage 4 is incomplete.** Of 30 rows, 11 are PASS, 3 are PARTIAL, 15 are TEST ONLY and 1 is OPEN. The current host isolation findings and the proposed V1 release decisions are in [Personal Daily Driver V1 readiness](personal-daily-driver-v1-readiness.md).
 
-Reconciled 2026-12-09 at `5081995` (#405) against the OCI host, read-only: no row changed status. Compiled 2026-12-08 from the repo at `b08a036` (#382), the host evidence in `g15-first-loop.md`, the P0-A2 and P0-3 drive results, the Stage 4 backlog notes and the project-memory log. Tests were re-run in this pass: `autopilot-core`, `autopilot-dispatch`, `autopilot-publications`, `acceptance-run`, `host-admission`, `agent-user`, `autopilot-restore` and `autopilot-heartbeat` (8 files, 148 tests, all passing). Re-run before relying on a TEST ONLY row.
+Reconciled on 2026-12-09 against main at `63c61c0` (#408), the #406 reconciliation, the isolated G1 and G3 drills (#407 and #408), the B5 plan (#409) and a read-only check of the deployed host. The 148 targeted tests cited by #406 were run in that earlier reconciliation.
 
 ## Status words
 
@@ -22,10 +22,10 @@ The date is when the evidence was produced.
 
 | # | Experiment (short) | Status | Evidence | Date |
 |---|---|---|---|---|
-| G0 | Isolation, provider path: agent user cannot read secrets or call operator routes | PASS | `p0-a2-host-drive-results.md` (G0): every read refused, loopback dropped, `autopilot.operate` routes 403 for the ordinary credential. The plane user still has blanket sudo (open owner decision), which the drive did not test | 2026-11-12 |
-| G1 | 3 items from an empty queue in one window; a 4th refused "window count" | OPEN | The refusal exists (`autopilot.ts`, "window count"); no test or drive runs three items and a refused fourth. No `oci-loop` item has been night-eligible since #270 except the single #380 item | open |
+| G0 | Isolation, provider path: agent user cannot read secrets or call operator routes | PARTIAL | The [November host drive](p0-a2-host-drive-results.md) refused the tested reads and ordinary-credential operator routes. The December 9 check found the active agent egress table absent and the Plane user still granted passwordless ALL. Repeat the isolation drive after the owner restores and verifies the boundary. | 2026-12-09 |
+| G1 | 3 items from an empty queue in one window; a 4th refused "window count" | TEST ONLY | [#407 isolated drill](g1-window-limit-evidence.md): three serial launches and charges, fourth refused at selection and launch checks, no leaked reservations or claims. OCI drive pending. | 2026-12-09 |
 | G2 | `/start` with compare/race (legacy and composed), replay, `/restart`, handoff, failover, K11 | TEST ONLY | `apps/api/test/autopilot-core.test.ts` (lifecycle invariants, typed refusals). No live drive of handoff, failover or K11 continuation under the autopilot | 2026-12-08 |
-| G3 | `kill -9` the plane with an attempt in each of six states, then restart | OPEN | No record. The G20 drive killed the plane once, during a running session (see G20). The #380 run had no crash | open |
+| G3 | `kill -9` the plane with an attempt in each of six states, then restart | TEST ONLY | [#408 isolated drill](g3-crash-drill.md): all six states with the boot reconciliation fix. Live scope deadline, exit evidence and safe continuation remain to be driven. The running Plane predates #408. | 2026-12-09 |
 | G4 | Recovered reservation after 07:00 or with the autopilot stopped is refused before any adapter call | TEST ONLY | `autopilot-core.test.ts` (typed refusals at the early check, G4 and G22) | 2026-12-08 |
 | G5 | Launch at 06:50; session ends by 07:00 minus grace; attempt suspended; resumed next window | TEST ONLY | `autopilot-core.test.ts` (windows and attempt budget). No live window-cut run | 2026-12-08 |
 | G6 | Continuation and failover inside one attempt stay within the attempt budget | TEST ONLY | `autopilot-core.test.ts` (one budget across sessions) | 2026-12-08 |
@@ -43,7 +43,7 @@ The date is when the evidence was produced.
 | G18 | Replacement-host restore drill; old host's token revoked | PASS | Backlog `p0-7-replacement-drill` and log 2026-12-06: restore on EC2, reconciliation in 173.4 s, nine refs, marker match for #270, zero problems, report read at +425.5 s, old token's push dry run HTTP 401 | 2026-12-05 |
 | G19 | Final check during provisioning and while queued for a slot; replayed request gets a recomputed deadline | TEST ONLY | `autopilot-core.test.ts` (the final check, after provisioning) | 2026-12-08 |
 | G20 | Kill the plane during a real running session; scope stopped by the close timer; slice empty | PASS | `p0-3-host-drive-results.md`: plane `kill -9` at 18:42:52Z, close timer stopped the scope at 18:59:00Z, `aos-close: slice empty`. The `RuntimeMaxSec` variant was not run | 2026-11-13 |
-| G21 | Isolation, repository path: modified test and acceptance command cannot reach plane files, loopback or network | PASS | `p0-a2-host-drive-results.md` (G21): task check skipped for the agent user, every read refused, loopback dropped. Step 4, "acceptance has no network", was deferred to the acceptance runner and no re-drive is recorded; the drive notes that HTTPS to any host was still open at the agent user's egress rule | 2026-11-12 |
+| G21 | Isolation, repository path: modified test and acceptance command cannot reach plane files, loopback or network | PARTIAL | The [November host drive](p0-a2-host-drive-results.md) skipped the native verifier, refused the tested reads and dropped host loopback. #404 used the offline wrapper. The full acceptance denial probe is outstanding and the active agent egress table was absent at the December 9 recheck. | 2026-12-09 |
 | G22 | Each refusal reason on repeated sweeps: no claim leak, `autoWakes` unchanged | TEST ONLY | `autopilot-core.test.ts` (typed refusals, G4 and G22) | 2026-12-08 |
 | G23 | Lineage: stale local HEAD; verified SHA not descending from the reservation; restore after publication | TEST ONLY | `autopilot-dispatch.test.ts` and `autopilot-publications.test.ts` (G23). Live reuse of a stale reservation was fixed during the #270 attempts | 2026-12-08 |
 | G24 | Lifecycle: two concurrent reconciliations; crash between create-ref and task insert; final attempt's task | TEST ONLY | `autopilot-core.test.ts` and `autopilot-dispatch.test.ts` (G24) | 2026-12-08 |
@@ -55,25 +55,10 @@ The date is when the evidence was produced.
 
 ## What this says
 
-- **Proven on the host:** G0, G7 (once), G8 (gate), G15, G17, G18, G20, G21 (with the deferred step), and the live halves of G10 to G12.
-- **Written and unit-tested, not driven on the host** (13 rows, the largest block): G2, G4, G5, G6, G9, G14, G19, G22 to G25, G27, G28. Each needs the plan's live experiment, or the owner may record a named exclusion with a reason.
-- **Needs real work:** G1 (three-item window), G3 (crash in each state), G16 (a real night with three items). G16 also needs a queue of night-eligible `oci-loop` items, which the backlog does not have.
-- **G26** needs one more run with a skill and a profile MCP server, plus a restart during it.
-- **G15 caveat** (grep-only acceptance) and **G21 caveat** (acceptance with no network) are the two PASS rows most likely to be challenged. The second G15 run (#404, 2026-12-09, `g15-first-loop.md`) closed the first caveat. #404 was merged by the owner afterwards.
-- **Deployed revision (2026-12-09, read on the host):** the live plane runs `1f675a4` (#402 merge), started 08:22:27Z, `NRestarts=0`, 64 migrations (last `064_remote_auth_audience.sql`). Main at `5081995` differs from it only in the public gateway, Web, core public-mission types and docs; nothing under `apps/api/src/modules`, `apps/api/src/db/migrations` or `setup/` changed, so the rows above hold for the live build. The 196-commits-behind note from the first G15 run no longer applies.
-- **G21 egress, as configured on 2026-12-09:** acceptance commands run through `accept-as-agent` (a network namespace with only `lo`); the installed wrapper is byte-identical to `setup/accept-as-agent`, and the #404 acceptance went through it (six `accept-as-agent run` calls). Agent *sessions* still run under the `aos_agent_net` rule, which accepts TCP 443 to any address. This is configuration, not a re-drive of G21 step 4, so G21's caveat stands.
-
-## Proposed V1 exclusions
-
-**Proposed by Claude, pending itay's sign-off. Not accepted.** Nothing below changes a row's status, and Stage 4 and G15 are not complete. If itay accepts, record the decision with a date in the Status column of each row and in `p0-7-replacement-drill`.
-
-| # | Proposal | Reason |
-|---|---|---|
-| G16 | Exclude from V1 | No recorded evidence, and a real three-item night is not needed for daily use: the backlog has no queue of night-eligible `oci-loop` items to run it on. Revisit when the queue is routinely more than one item deep. |
-| G19 | Exclude from V1 | No recorded evidence beyond unit tests, and not needed for daily use. Revisit before any run that depends on a provisioning wait. |
-| G26 | Named exclusion **until re-run** | The host FAIL of 2026-11-13 was fixed in `36d952d` (#169) but not re-driven with a skill and a profile MCP server together. Re-run it after the plane is redeployed to current main, then replace the exclusion with the result. |
-
-**Not proposed for exclusion:** G1 (three-item window) and G3 (`kill -9` in each attempt state) stay OPEN as real gaps. The second G15 run with full-gate acceptance (`g15-second-run-full-gates`) passed on 2026-12-09 as #404.
+- #406 retired `p0-4-acceptance-runner`, `g15-first-loop-live` and `g15-second-run-full-gates` from the active backlog. [#404 evidence](g15-first-loop.md#g15-second-run-full-gate-acceptance-pr-404) closes G15, including the earlier grep-only acceptance caveat. G17 and G18 retain their December proof.
+- G8 proved the host predicate with real probes and G20 proved the close timer on the scratch Plane. Current-service refusal and the `RuntimeMaxSec` recovery path still need evidence for V1.
+- The running Plane at the December 9 check was `1f675a4` (#402), started at 08:22:27 UTC, with zero unit restarts and 64 applied migrations. The #408 recovery fix and #409 repository changes are on main. A #409 rules file was on disk, while the egress unit was disabled and its table absent in the running kernel. See the [dated checks](personal-daily-driver-v1-readiness.md#read-only-host-evidence).
+- Full Stage 4 still requires all 30 experiments. The [V1 release decisions](personal-daily-driver-v1-readiness.md#owner-decisions) propose scope limits for G16, G19 and G26. Owner decisions belong with the V1 scope and leave the experiment verdicts intact.
 
 ## Maintenance
 

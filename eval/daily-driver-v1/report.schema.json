@@ -1,39 +1,61 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agentic-os.invalid/schemas/daily-driver-v1-report-v1.json",
+  "$id": "https://agentic-os.invalid/schemas/daily-driver-v1-report-v2.json",
   "title": "Personal Daily Driver V1 acceptance report",
   "type": "object",
-  "required": ["schemaVersion", "generatedAt", "releaseSha", "evidenceClasses", "journeys", "suites", "trial", "releaseBlockers"],
+  "required": ["schemaVersion", "generatedAt", "releaseSha", "evidenceClasses", "journeys", "suites", "trial", "releaseBlockers", "ownerApprovedExclusions"],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "generatedAt": { "type": "string", "format": "date-time" },
     "releaseSha": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-fA-F]{7,40}$" }, { "type": "null" }] },
     "evidenceClasses": {
-      "type": "object", "required": ["synthetic", "operational"], "additionalProperties": false,
+      "type": "object", "required": ["implementation", "synthetic", "disposableHost", "operational"], "additionalProperties": false,
       "properties": {
+        "implementation": { "$ref": "#/$defs/referencedVerdict" },
+        "disposableHost": { "$ref": "#/$defs/referencedVerdict" },
         "synthetic": { "$ref": "#/$defs/evidenceClass" },
         "operational": {
-          "type": "object", "required": ["status", "g15", "g17", "g18", "sevenDayTrial", "note"], "additionalProperties": false,
-          "properties": { "status": { "$ref": "#/$defs/status" }, "g15": { "$ref": "#/$defs/status" }, "g17": { "$ref": "#/$defs/status" }, "g18": { "$ref": "#/$defs/status" }, "sevenDayTrial": { "$ref": "#/$defs/status" }, "note": { "type": "string" } }
+          "type": "object", "required": ["status", "g15", "g17", "g18", "note", "evidence"], "additionalProperties": false,
+          "properties": { "status": { "$ref": "#/$defs/status" }, "g15": { "$ref": "#/$defs/status" }, "g17": { "$ref": "#/$defs/status" }, "g18": { "$ref": "#/$defs/status" }, "evidence": { "$ref": "#/$defs/references" }, "note": { "type": "string" } }
         }
       }
     },
     "journeys": { "type": "array", "items": { "$ref": "#/$defs/journey" } },
     "suites": { "type": "array", "items": { "$ref": "#/$defs/suite" } },
+    "ownerApprovedExclusions": { "type": "array", "items": { "$ref": "#/$defs/exclusion" } },
     "trial": {
-      "type": "object", "required": ["status", "startDate", "endDate", "ownerGoNoGo", "days"], "additionalProperties": false,
-      "properties": { "status": { "$ref": "#/$defs/status" }, "startDate": { "type": ["string", "null"], "format": "date" }, "endDate": { "type": ["string", "null"], "format": "date" }, "ownerGoNoGo": { "$ref": "#/$defs/status" }, "days": { "type": "array", "minItems": 7, "maxItems": 7, "items": { "$ref": "#/$defs/day" } } }
+      "type": "object", "required": ["scope", "canaryApproval", "status", "startDate", "endDate", "ownerGoNoGo", "days"], "additionalProperties": false,
+      "properties": { "scope": { "const": "public-daily-driver-v1" }, "canaryApproval": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ownerDecision", "properties": { "scope": { "const": "public-daily-driver-v1" } } }] }, "status": { "$ref": "#/$defs/status" }, "startDate": { "type": ["string", "null"], "format": "date" }, "endDate": { "type": ["string", "null"], "format": "date" }, "ownerGoNoGo": { "$ref": "#/$defs/status" }, "days": { "type": "array", "minItems": 7, "maxItems": 7, "items": { "$ref": "#/$defs/day" } } }
     },
     "releaseBlockers": { "type": "array", "items": { "$ref": "#/$defs/blocker" } }
   },
   "$defs": {
     "status": { "enum": ["PASS", "FAIL", "BLOCKED", "SKIPPED", "NOT RUN"] },
-    "evidenceClass": { "type": "object", "required": ["status", "suites", "note"], "additionalProperties": false, "properties": { "status": { "$ref": "#/$defs/status" }, "suites": { "type": "array", "items": { "type": "object", "required": ["id", "status"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "status": { "$ref": "#/$defs/status" } } } }, "note": { "type": "string" } } },
+    "evidenceClass": { "type": "object", "required": ["status", "suites", "note", "recorded"], "additionalProperties": false, "properties": { "recorded": { "type": "array", "items": { "$ref": "#/$defs/referencedVerdict", "required": ["id"], "properties": { "id": { "type": "string", "minLength": 1 } } } }, "status": { "$ref": "#/$defs/status" }, "suites": { "type": "array", "items": { "type": "object", "required": ["id", "status"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "status": { "$ref": "#/$defs/status" } } } }, "note": { "type": "string" } } },
+    "referencedVerdict": {
+      "type": "object", "required": ["status", "note", "evidence"],
+      "properties": { "status": { "$ref": "#/$defs/status" }, "note": { "type": "string", "minLength": 1 }, "evidence": { "$ref": "#/$defs/references" } }
+    },
+    "ownerDecision": {
+      "type": "object", "required": ["scope", "reason", "approvedBy", "approvedOn", "reference"],
+      "properties": {
+        "scope": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 1 },
+        "approvedBy": { "type": "string", "minLength": 1 }, "approvedOn": { "type": "string", "format": "date" },
+        "reference": { "type": "string", "minLength": 1 }
+      }
+    },
+    "exclusion": {
+      "$ref": "#/$defs/ownerDecision", "required": ["id"], "properties": { "id": { "type": "string", "minLength": 1 } }
+    },
+    "references": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "required": ["kind", "reference"], "properties": { "kind": { "type": "string", "minLength": 1 }, "reference": { "type": "string", "minLength": 1 } } }
+    },
     "evidence": { "type": "object", "required": ["kind"], "properties": { "kind": { "type": "string" }, "suiteId": { "type": "string" }, "files": { "type": "array", "items": { "type": "string" } }, "testDescription": { "type": "string" }, "reference": { "type": "string" }, "sha256": { "type": "string" } }, "additionalProperties": true },
     "journey": { "type": "object", "required": ["id", "title", "measurable", "suite", "status", "evidence"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "measurable": { "type": "string" }, "suite": { "type": "string" }, "status": { "$ref": "#/$defs/status" }, "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } } } },
     "suite": { "type": "object", "required": ["id", "status"], "properties": { "id": { "type": "string" }, "status": { "$ref": "#/$defs/status" }, "command": { "type": "string" }, "files": { "type": "array", "items": { "type": "string" } }, "journeys": { "type": "array", "items": { "type": "string" } }, "tests": { "type": "array", "items": { "type": "string" } }, "startedAt": { "type": "string", "format": "date-time" }, "completedAt": { "type": "string", "format": "date-time" }, "durationMs": { "type": "number", "minimum": 0 }, "exitCode": { "type": ["integer", "null"] }, "reason": { "type": "string" }, "signal": { "type": "string" } }, "additionalProperties": true },
     "day": { "type": "object", "required": ["day", "date", "exercise", "status", "observed", "evidence", "notes", "thresholds"], "additionalProperties": false, "properties": { "day": { "type": "integer", "minimum": 1, "maximum": 7 }, "date": { "type": ["string", "null"], "format": "date" }, "exercise": { "type": "string" }, "status": { "$ref": "#/$defs/status" }, "observed": { "type": "object" }, "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } }, "notes": { "type": "string" }, "thresholds": { "type": "object" } } },
-    "blocker": { "type": "object", "required": ["id", "status", "detail"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "status": { "$ref": "#/$defs/status" }, "detail": { "type": "string" } } }
+    "blocker": { "type": "object", "required": ["id", "status", "detail", "evidence"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "status": { "$ref": "#/$defs/status" }, "detail": { "type": "string" }, "evidence": { "$ref": "#/$defs/references" } } }
   },
   "additionalProperties": false
 }

@@ -1,10 +1,11 @@
 # aos-notifier: "needs you" messages
 
-Status: code merged (#381); install and rollback script added and driven in a disposable systemd 255
-container with a fake plane and fake ntfy/SMTP sinks. **Not installed on any real host.** The
-delivery channel (ntfy or SMTP), the `notifier` credential and the install are owner decisions.
-Package: `apps/notifier`. Unit: `setup/systemd/aos-notifier.service` (system unit, own transient
-user). Install script: `apps/notifier/scripts/install.sh`.
+Status: PR #381 shipped `apps/notifier` and `setup/systemd/aos-notifier.service`. The OCI
+reference host had no notifier unit at the December 9 readiness check. An install and rollback
+script, `apps/notifier/scripts/install.sh`, has been driven in a disposable systemd 255 container
+with a fake plane and fake ntfy/SMTP sinks (see "Verification"). **Not installed on any real
+host.** The delivery channel (ntfy or SMTP), the `notifier` credential and the install are owner
+decisions. The unit is a system unit with its own transient user.
 
 The plane has no push channel of its own. `aos inbox`, the Web Overview and the MCP `list_tasks`
 only answer when you ask. The notifier is a small sidecar that asks for you and sends a message
@@ -51,11 +52,11 @@ never read into a message or the log. With `webBaseUrl` set, a message also carr
   recorded and the next poll tries again. A state file that does not parse is moved aside to
   `state.json.corrupt-<time>` and the notifier starts empty (a still-waiting task is announced once
   more).
-- **SMTP over TLS only.** `tls` validates the server certificate against the system CAs. A
+- **SMTP over TLS only.** `tls` validates the server certificate against the system CAs.
+  `starttls` refuses a server that does not offer it, refuses the upgrade if the server sent
+  anything after its `220` in plaintext, and trusts only replies read over the TLS session. A
   username and password are refused with `security: none`, so `AUTH` is never sent in plaintext,
   even to a loopback relay.
-  `starttls` refuses a server that does not offer it, refuses the upgrade if the server sent
-  anything after its `220` in plaintext, and trusts only replies read over the TLS session.
 - **No secrets in logs.** Logs (the journal) carry keys such as `task:<id>`, the rule and the sink
   name. The ntfy topic URL is itself a secret for an open topic, so errors name the sink, never the
   URL. SMTP errors never quote the `AUTH` line. A config file that is not valid JSON is reported
@@ -63,7 +64,10 @@ never read into a message or the log. With `webBaseUrl` set, a message also carr
 
 ## Setup (operator)
 
-All of this is an owner step on the host; nothing here runs on install of the repo.
+These are owner steps. Before minting the credential or starting the unit, agree on the reviewed
+revision, the approved ntfy topic or SMTP recipient, the test notification, and the rollback
+operator. Stage the build and verify the unit in a disposable systemd environment with fake
+credentials and loopback sinks first.
 
 1. Mint a read-only credential for it. This writes `api-credential.notifier.json` beside the
    plane's own credential and does not touch any other:
@@ -82,7 +86,6 @@ All of this is an owner step on the host; nothing here runs on install of the re
      "plane": { "url": "http://127.0.0.1:<plane port>", "credentialFile": "$CREDENTIALS_DIRECTORY/plane-credential.json" },
      "pollSeconds": 30,
      "stateFile": "/var/lib/aos-notifier/state.json",
-     "webBaseUrl": "https://<your private Web origin>",
      "notify": { "needsYou": true, "morningReport": true },
      "sinks": [
        { "kind": "ntfy", "name": "phone", "topicUrl": "https://ntfy.sh/<long random topic>" },
@@ -98,7 +101,8 @@ All of this is an owner step on the host; nothing here runs on install of the re
    - `smtp`: `security` is `tls` (implicit, usually 465) or `starttls` (usually 587). `none` is
      allowed only to a loopback host. Authentication is `AUTH PLAIN`, only over TLS.
    - `pollSeconds` is 5 to 3600 (default 30). `notify` switches default to `true`.
-   - `webBaseUrl` is optional. Leave it out if a link should not travel through the sink.
+   - Omit `webBaseUrl` until the owner approves an origin and the Web thread confirms the
+     `/#/missions/<taskId>` route for an authenticated recipient.
    - Paths may start with `~/` (home) or `$CREDENTIALS_DIRECTORY/` (the unit's credential copies).
 
 3. Build, then install with the script. It prints its plan and changes nothing without
@@ -122,8 +126,10 @@ All of this is an owner step on the host; nothing here runs on install of the re
      `main.js --check-sources` on the copies (below). Stops if it fails.
    - Puts the compiled code in root-owned `/opt/aos-notifier` (the previous copy is kept as
      `/opt/aos-notifier.prev` until the next install).
-   - Installs the unit, runs `systemd-analyze verify`, `daemon-reload`, `enable` and `restart`,
-     waits for `aos-notifier started` and fails if the unit is not active.
+   - Installs the unit, runs `systemd-analyze verify`, `daemon-reload` and `restart`, waits for
+     `aos-notifier started` and fails if the unit is not active. It does not enable the unit at
+     boot unless you add `--enable`: do that after the activation evidence below passes and the
+     owner approves persistence on boot.
 
 4. Before step 3, check the sinks without reading the plane: `--test` sends one test message
    through every sink and reads nothing else. Run it as yourself against a 0600 copy of the config:
@@ -154,7 +160,36 @@ bits only with the root group, inside `$CREDENTIALS_DIRECTORY`. Anywhere else it
 The unit restarts only after a signal or crash (`Restart=on-abnormal`). A plane or sink outage
 never stops the process: the poll loop logs it and retries.
 
-## Rollback
+## Activation evidence
+
+Run the protocol with temporary state and separate loopback sinks in the disposable environment
+first. On the reference host, use an owner-approved harmless needs-you task and the approved sink.
+Confirm the poll stays read-only and receives the expected task and report. Record delivery time
+and task ID with the owner's receipt, and check the body and journal for sensitive task or
+approval data. Keep destination URLs, credentials and screenshots with private operator evidence.
+
+1. Confirm the system unit runs as a distinct transient user with the credential files supplied
+   by systemd and state owned by that user. Check a harmless fixture outside its allowed
+   filesystem and confirm it cannot be read. Check an HTTP poll with the named `tasks.read`
+   credential and verify the credential's grant set via Plane metadata.
+2. Wait for a successful delivery and persisted state, restart the unit while the task still
+   needs attention, and observe at least two polls. Confirm the sink receives no duplicate.
+   In the two-sink fixture, refuse the first send at one sink and recover it on a later poll.
+   Verify the healthy sink sees one message and the recovering sink sees one successful
+   delivery. Keep the external recipient ambiguity after a crash in the handover.
+3. Record at least ten idle polls and one delivery cycle. Capture elapsed time, poll interval,
+   CPU time delta, memory and task count. Capture restart count and failed deliveries, and
+   surface unavailable accounting fields as such.
+4. When the verification passes and the owner approves persistence on boot, enable the unit
+   with `sudo systemctl enable aos-notifier` (or re-run the install with `--enable`).
+
+```sh
+systemctl show aos-notifier -p ActiveState,SubState,DynamicUser,MainPID,NRestarts \
+  -p CPUUsageNSec,MemoryCurrent,MemoryPeak,TasksCurrent
+journalctl -u aos-notifier --since '<activation time>' --no-pager
+```
+
+## Rollback and revocation
 
 ```
 apps/notifier/scripts/install.sh rollback                 # plan only
@@ -167,10 +202,16 @@ sink secrets and the credential copy) and `/opt/aos-notifier`. The de-duplicatio
 messages already sent.
 
 Revoking the credential is an owner step on the plane user's side, printed by the script and not
-run: `rm ~/.agent-plane/personal/api-credential.notifier.json`. The running plane notices the
-removed named credential on its next request (it watches the credential directory), so no plane
-restart is needed. Retire the sink side too if the channel is dropped: delete the ntfy topic or
+run: move `api-credential.notifier.json` out of the plane's credential directory. Rotation with a
+grace period leaves the old secret valid until it expires, so moving the file is the immediate
+revocation. The running plane notices the change on its next request (it watches the credential
+directory), so no plane restart is needed; confirm with one read using the old copy until the
+plane refuses it. Leave other plane credentials in place. Retire the sink side too if the channel is dropped: delete the ntfy topic or
 token, or the SMTP app password.
+
+To go back to the previous build instead of uninstalling, the last install kept it as
+`/opt/aos-notifier.prev`: move it back, restore the matching unit, `daemon-reload`, and repeat
+the startup and source checks before re-enabling.
 
 To rotate instead of revoke: run the step 1 command again (the old secret keeps working for the
 plane's rotation grace), copy the new file to `/etc/aos-notifier/` with `install -m 0600`, and

@@ -687,7 +687,9 @@ export class Orchestrator {
     this.assetTelemetry?.backfill();
     this.memoryProposals?.backfill();
     // P0-2: runtime rows and `running` attempts left by a crash, now that every session is settled.
-    this.autopilot?.reconcileOnBoot();
+    // G3: a `running` attempt whose session recovery offered for resume is suspended, not left running.
+    const recovery = this.harnessRecovery;
+    this.autopilot?.reconcileOnBoot(recovery?.isResumeOffered ? (sid) => recovery.isResumeOffered!(sid) : undefined);
     return reconciled;
   }
 
