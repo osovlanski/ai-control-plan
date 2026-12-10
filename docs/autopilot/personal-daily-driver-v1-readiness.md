@@ -13,9 +13,19 @@ host access).** Three findings below are superseded; the verdict stays FAIL unti
   and its encrypted off-host upload completed. The evidence job's HeadObject check of it was not re-run.
 - Notifier: installed on the host with the ntfy sink, enabled at boot; a restart sent no duplicate.
   See [notifier.md](notifier.md).
-- Still open: proof that the running Plane includes #408 (it ran `1f675a4` at the morning check and no
-  later deploy is recorded); a live autopilot run that launches an agent task and its acceptance with
-  no password prompt (G0); a restore drill of a 064 backup. The acceptance-network probe (G21) passed on 2026-12-10: see the matrix.
+- Still open at the time of the evening update: proof that the running Plane includes #408, a live
+  autopilot run with no password prompt (G0), the acceptance-network probe (G21), a restore drill of a 064 backup.
+
+**Morning update, 2026-12-10 (owner-run on the box, output pasted in the project thread; no Claude
+host access).** This records evidence. The verdict above is the reconcile thread's call, not changed here.
+
+- #408 is deployed: the Plane runs `1008f03` since 2026-12-09 22:16Z, `NRestarts=0`. Main differs from it only by docs and `scripts/` plus one line in `setup/README.md`.
+- G0 live run: window `apw_06527433` (01:00 to 03:00Z) ran `runbook-not-built-yet-refresh` through the wrappers after S2 with no password prompt. See the matrix.
+- G21: the owner-run probe passed (68 pass, 0 fail, 0 warn). See [g21-acceptance-probe.md](g21-acceptance-probe.md) and the matrix.
+- The ten checks of [daily-readiness.md](daily-readiness.md) §1 were healthy at 08:45Z: heartbeat 8 minutes old with `ok=1`; backup `20261210T035030Z` with integrity `ok`, migration 064 and the off-host copy; evidence job and both timers on schedule; no non-final attempt; the last window closed; backlog `PASS` with one night-eligible item; only the two known September approvals pending.
+- Notifier: live deliveries observed (see [notifier.md](notifier.md)).
+- Found and fixed: 17 duplicate user schedules `nightly retro` (cron `30 2 * * *` UTC) created 17 tasks every night that parked at `WAITING_INPUT` and sent about 17 pushes. The owner disabled all 17 and cancelled the 17 parked tasks (HTTP 200 each); no waiting task remained.
+- Still open: a restore drill of a 064 backup (one now exists).
 
 [Stage 4](stage4-proof-matrix.md) requires all 30 proof experiments. G15, G17 and G18 have
 recorded passes. The table below proposes a V1 scope of one item per explicitly authorized

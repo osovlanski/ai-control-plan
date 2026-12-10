@@ -250,8 +250,9 @@ project's `notifier-activation/` evidence folder.
 Live, 2026-12-09 (owner-run on the box, output pasted in the project thread; no Claude host access):
 installed on the OCI host with the ntfy sink. `systemctl restart aos-notifier` followed by a 40 s wait
 logged 0 new sends (restart deduplication held), and `systemctl enable aos-notifier` linked it into
-`multi-user.target`. Stale `waiting-input` tasks were then cleared by the owner. Not yet observed live:
-a delivery for a new waiting task after the cleanup, and per-sink retry against a real outage.
+`multi-user.target`. Stale `waiting-input` tasks were then cleared by the owner.
+
+Live, 2026-12-10 (owner-run, output pasted in the project thread): no restart since 2026-12-09 21:27Z. At 02:30Z the notifier sent one `needs you` message for each of 17 new `waiting-input` tasks, and at 03:00Z one `morning report ready` for window `apw_06527433`, each once (journal, and the ntfy server's own message list agreed: no duplicates). The owner's phone received them after subscribing to the topic in the ntfy app. The tasks came from 17 duplicate `nightly retro` schedules, since disabled; every one of them parked, so a burst like that sends one push per task. The installed build predates the `--test` change (it failed with `$CREDENTIALS_DIRECTORY is not set`); `CREDENTIALS_DIRECTORY=/nonexistent` works around it until the next install. Not observed: per-sink retry against a real outage.
 
 ## Not covered
 
