@@ -14,7 +14,8 @@
 # Reconciled again on 2026-12-09 at 5081995: G15 passed (#380 loop shape, #404 full gates), so
 # g15-first-loop-live, g15-second-run-full-gates and p0-4-acceptance-runner left the list
 # (evidence in docs/autopilot/g15-first-loop.md). Then one night-eligible docs item was queued
-# (runbook-not-built-yet-refresh); the first real use of `night: true`.
+# (runbook-not-built-yet-refresh); the first real use of `night: true`. It shipped as #422.
+# Reconciled 2026-12-10 at 40d6119 for the V1 trial: three trial items queued (v1-trial-plan.md).
 version: 1
 items:
   # ── Stage 3: the first autonomous loop ──────────────────────────────────────────────
@@ -102,8 +103,10 @@ items:
 
 
   # ── Overnight docs hygiene ──────────────────────────────────────────────────────────
-  - id: runbook-not-built-yet-refresh
-    title: "Refresh the runbook's 'Not built yet' section to match the Stage 4 proof matrix"
+  # V1 seven-day trial items (docs/autopilot/v1-trial-plan.md section 3). One per window, in this
+  # order. runbook-not-built-yet-refresh shipped as #422 and left the list.
+  - id: runbook-g0-pass-refresh
+    title: "Runbook 'Not built yet': G0 is PASS since the 2026-12-10 host probe"
     phase: "auto-copilot stage 4 (docs hygiene)"
     repo: ai-control-plan
     size: S
@@ -112,8 +115,8 @@ items:
     lane: oci-loop
     profile: auto
     night: true
-    source: "docs/autopilot/runbook.md 'Not built yet' still lists work that shipped: sudo narrowing (S2 applied 2026-12-09), the replacement-host drill (G18 PASS) and G15 live (PASS)"
-    notes: "Docs only: edit only the closing section 'Not built yet' of docs/autopilot/runbook.md. No code, no config, no secrets, no host names or ports, and no live-host step. Take the facts from docs/autopilot/stage4-proof-matrix.md and docs/autopilot/least-privilege-plan.md, never from memory. Remove what has shipped. List what is still open: the backup timer install and off-host destination (D-11) only if the matrix or setup/README.md still says it is open (check, do not assume), the matrix rows that are not PASS (G16 OPEN; PARTIAL rows G0, G21, G26 pending a live run), and that Codex as a fallback lane is P1-0 and not part of this loop. Link the matrix instead of copying its table. Keep the section under 12 lines. Full gates run in the offline snapshot, so the item needs a 120-minute window on the OCI host; itay opens it and types the operator secret."
+    source: "docs/autopilot/runbook.md 'Not built yet' says 'G0 and G26 are PARTIAL'; docs/autopilot/stage4-proof-matrix.md has G0 PASS since #429"
+    notes: "Docs only: edit only the closing section 'Not built yet' of docs/autopilot/runbook.md. Take the facts from docs/autopilot/stage4-proof-matrix.md, never from memory: say which rows are not PASS today (read the matrix's status column) and link the matrix instead of copying it. Keep the rest of the section as it is and the section under 12 lines. No code, no config, no secrets, no host names or ports. Full gates run in the offline snapshot: a window of at least 120 minutes."
     acceptance:
       commands:
         - run: "pnpm install --offline --frozen-lockfile"
@@ -132,14 +135,14 @@ items:
           replaySafe: true
           timeoutSec: 5400
           criterion: "Every unit test passes."
-        - run: "! grep -Fq 'narrowing the plane user' docs/autopilot/runbook.md"
+        - run: "! grep -Fq 'G0 and G26 are PARTIAL' docs/autopilot/runbook.md"
           replaySafe: true
           timeoutSec: 15
-          criterion: "The runbook no longer lists the shipped sudo narrowing as not built."
+          criterion: "The runbook no longer calls G0 PARTIAL."
         - run: "grep -Fq 'stage4-proof-matrix.md' docs/autopilot/runbook.md"
           replaySafe: true
           timeoutSec: 15
-          criterion: "The runbook points at the proof matrix."
+          criterion: "The runbook still points at the proof matrix."
       writable:
         - "node_modules"
         - "apps/api/node_modules"
@@ -148,6 +151,100 @@ items:
         - "packages/adapters/node_modules"
         - "eval/node_modules"
         - file: docs/autopilot/runbook.md
+
+  - id: daily-driver-readme-since-baseline
+    title: "Daily Driver V1 README: say what changed since its December 9 baseline"
+    phase: "auto-copilot stage 4 (docs hygiene)"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["eval/daily-driver-v1/README.md"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "eval/daily-driver-v1/README.md baseline table says operational readiness FAIL and 'Owner-approved exclusions: None recorded'; #425 recorded the exclusions and #429 the final release gate"
+    notes: "Docs only: edit only eval/daily-driver-v1/README.md. Keep the December 9 baseline table as a dated record and add a short 'Since the baseline' paragraph under it (at most 8 lines) that links docs/autopilot/personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10 and its 'Decided 2026-12-10' section, and says the restricted private trial is not the public-daily-driver-v1 trial this report's schema describes. Take every fact from those docs, never from memory. Do not change runner.mjs, the schema or the template. Full gates: a window of at least 120 minutes."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "node --test eval/daily-driver-v1/runner.test.mjs"
+          replaySafe: true
+          timeoutSec: 300
+          criterion: "The report runner's own tests still pass."
+        - run: "grep -Fq 'personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10' eval/daily-driver-v1/README.md"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The README links the final release gate."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: eval/daily-driver-v1/README.md
+
+  - id: qcq-05-hold-tests
+    title: "Lift the #330 review's hold, quota-at-window, held-slot and boot-replay cases into the suite"
+    phase: "Quality, Cost & Quota (test debt)"
+    repo: ai-control-plan
+    size: M
+    depends_on: []
+    files: ["apps/api/test/qcq-05-holds.test.ts"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "#330 review follow-up (2026-12-02): cases driven by a review probe, not in the suite; the probe passed 14/14 on main 40d6119"
+    notes: "Tests only: add one new file, apps/api/test/qcq-05-holds.test.ts, and change nothing under apps/api/src. Build on the helpers and fake clock style of apps/api/test/qcq-05-window.test.ts (deferToWindow start, Date-only fake timers, fake adapters). Cases: (Q1) a deferred start that meets a pending approval at the window is held in WAITING_INPUT with pause_kind intervention_required, keeps no reserved dispatch, stays held across a restart and scheduler ticks with no provider entry; after the approval is cleared POST /api/tasks/:id/start answers 409 and POST /api/tasks/:id/handoff runs it exactly once; Harness and legacy. (Q2) a provider-reset cooldown on the confirmed assistant at the window re-parks with the window bound kept, starts nothing on any assistant before the reset, and runs once on the confirmed assistant after it. (r3) with maxConcurrentProviderStarts 1 and another session holding the slot, a deferred start queued at the slot is refused at the commit when the window closes or an approval is pending (attempt dropped, exit_proof never_entered, reason recommendation_window_closed or pending_approval), and starts once in the positive control. (replay) a window-start dispatch that crashed after routing (dispatch phase reserved with a routing decision) is replayed at boot: with an approval pending before the replay, or one added during the replay's preparation, the task is held in WAITING_INPUT with one pending_approval refusal (outcome held) and no adapter start, Harness and legacy; the positive control starts once on the confirmed assistant. If a case shows behaviour that differs from this description, do not change the source: write the test for what the code does, mark it with a comment naming the difference, and say so in the PR body. Full gates: a window of at least 120 minutes."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "test -f apps/api/test/qcq-05-holds.test.ts"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The new test file exists."
+        - run: "grep -Fq 'handoff' apps/api/test/qcq-05-holds.test.ts && grep -Fq 'maxConcurrentProviderStarts' apps/api/test/qcq-05-holds.test.ts"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The file covers the handoff exit and the held start slot."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: apps/api/test/qcq-05-holds.test.ts
 
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
