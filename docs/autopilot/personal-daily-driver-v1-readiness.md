@@ -15,7 +15,7 @@ host access).** Three findings below are superseded; the verdict stays FAIL unti
   See [notifier.md](notifier.md).
 - Still open: proof that the running Plane includes #408 (it ran `1f675a4` at the morning check and no
   later deploy is recorded); a live autopilot run that launches an agent task and its acceptance with
-  no password prompt (G0); the acceptance-network probe (G21); a restore drill of a 064 backup.
+  no password prompt (G0); a restore drill of a 064 backup. The acceptance-network probe (G21) passed on 2026-12-10: see the matrix.
 
 [Stage 4](stage4-proof-matrix.md) requires all 30 proof experiments. G15, G17 and G18 have
 recorded passes. The table below proposes a V1 scope of one item per explicitly authorized
