@@ -25,7 +25,8 @@ host access).** This records evidence. The verdict above is the reconcile thread
 - The ten checks of [daily-readiness.md](daily-readiness.md) §1 were healthy at 08:45Z: heartbeat 8 minutes old with `ok=1`; backup `20261210T035030Z` with integrity `ok`, migration 064 and the off-host copy; evidence job and both timers on schedule; no non-final attempt; the last window closed; backlog `PASS` with one night-eligible item; only the two known September approvals pending.
 - Notifier: live deliveries observed (see [notifier.md](notifier.md)).
 - Found and fixed: 17 duplicate user schedules `nightly retro` (cron `30 2 * * *` UTC) created 17 tasks every night that parked at `WAITING_INPUT` and sent about 17 pushes. The owner disabled all 17 and cancelled the 17 parked tasks (HTTP 200 each); no waiting task remained.
-- Still open: a restore drill of a 064 backup (one now exists).
+- The 064 restore drill passed on a scratch plane (details in [daily-readiness.md](daily-readiness.md) §3). The billing attestation in the restored data expires 2026-12-14 08:51Z.
+- Still open: nothing from this thread's list; the trial GO call and the owner's scope sign-off sit with the reconcile thread.
 
 [Stage 4](stage4-proof-matrix.md) requires all 30 proof experiments. G15, G17 and G18 have
 recorded passes. The table below proposes a V1 scope of one item per explicitly authorized
