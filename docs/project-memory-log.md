@@ -1285,9 +1285,9 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 - #373 merged as a loopback-only prototype (`apps/gateway-poc`). Its security review returned FAIL and blockers B1-B6 are still open: open event streams survive logout or expiry, repository scope is enforced only on task creation, the OIDC state is not bound to the browser, the session cookie lacks Secure and the `__Host-` prefix, the login limiter shares one bucket behind a proxy, and `/api/workspace` leaks host paths. It must not be deployed or exposed until the V1.1 redesign lands, which moves sessions into the plane's remote-auth store and leaves the gateway stateless. Findings are in the project files under `reviews/pr373/`.
 
-## 2026-12-08 — Needs-you notifier, PR #381 (SHIPPED, not installed)
+## 2026-12-08 — Needs-you notifier, PR #381 (SHIPPED; installed on OCI 2026-12-09)
 
-- #381 merged `apps/notifier`, which polls task and Autopilot report state with a read-only named credential and announces tasks that need the owner through ntfy or SMTP. It is not installed on the OCI box. Install it only after G15 verification. The systemd unit's runtime is unverified until its first start there. Open follow-up: a per-task cooldown for repeated `limit-paused` announcements. G15 and Stage 4 are not complete.
+- #381 merged `apps/notifier`, which polls task and Autopilot report state with a read-only named credential and announces tasks that need the owner through ntfy or SMTP. It was installed on the OCI box with the ntfy sink on 2026-12-09 and live pushes were received on 2026-12-10 (`docs/autopilot/notifier.md`). Open follow-up: a per-task cooldown for repeated `limit-paused` announcements. G15 and Stage 4 are not complete.
 
 ## 2026-12-08 — G15 evidence for PR #380 and the Stage 4 proof matrix (SHIPPED, docs only)
 
@@ -1302,3 +1302,9 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 
 - The second G15 unattended window (`apw_9a6f5741`) failed acceptance on its first command, `pnpm install --offline --frozen-lockfile`, exit 255, `EPERM: chmod .../apps/cli/bin/aos.mjs`. pnpm links a workspace package's `bin` into each dependent's `node_modules/.bin` and then chmods the target 0755 (fix-bin). chmod(2) needs the file's owner, and the snapshot's tracked files belong to the plane user. It first showed with `apps/cli`, the first workspace package with a `bin` that another package (`apps/gateway-poc`) depends on.
 - Fix: after `lockDown`, the plane opens each bin target's directory for one plane-built step run as the agent through the same offline executor (unit `-0`), which copies the file and renames the copy over it, then closes the directory and checks the bytes match. The tree hash drops permission bits and change time for those files only. Content, size and inode are still compared, so an in-place write that restores the bytes is the one change to a bin target it no longer catches.
+
+## 2026-12-10 — V1 final release gate: private trial GO on condition, V1.1 NO-GO (SHIPPED, docs only)
+
+- The restricted private V1 (one item per authorized window, launched directly; G16 and G26 deferred; G19 limited to that workflow; private Tailscale Web) is GO for a seven-day trial. The condition, `scripts/probe-g0-provider-isolation.sh` printing PASS on the host, was met at 09:35Z (64 and 21 passes, 0 failures); G0 is PASS in the matrix (13 PASS, 1 PARTIAL, 15 TEST ONLY, 1 OPEN). Verdict and evidence: `docs/autopilot/personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10`.
+- Residual accepted by itay for the trial (2026-12-10): a Plane crash during a live running attempt is not driven on the host (G3 stays TEST ONLY). Billing attestation expires 2026-12-14 08:51Z, inside the trial.
+- Public Gateway (#373, V1.1) is NO-GO and is not part of this release. Host-only drills go to a disposable host: `docs/autopilot/disposable-host-handoff.md`.
