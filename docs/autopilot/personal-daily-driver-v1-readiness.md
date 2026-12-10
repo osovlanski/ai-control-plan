@@ -1,8 +1,13 @@
 # Personal Daily Driver V1 readiness
 
-Evidence collected December 9, 2026, against main at `63c61c0`. **FAIL for unattended V1.**
-The reference host has no active agent egress table and the Plane account retains passwordless
-global sudo. The latest verified backup predates the successful G15 window.
+**Final release gate, 2026-12-10: GO for the seven-day private trial of the restricted V1 scope,
+once the G0 provider-path probe prints PASS on the host.** See [Final release gate](#final-release-gate-2026-12-10).
+Public Gateway (V1.1) is a separate release and is **NO-GO**.
+
+History. Evidence collected December 9, 2026, against main at `63c61c0` gave **FAIL for unattended
+V1**: the host had no active agent egress table, the Plane account kept passwordless global sudo,
+and the latest verified backup predated the G15 window. The updates below record how each finding
+was closed; the December 9 host evidence further down is kept as it was observed.
 
 **Evening update, 2026-12-09 (owner-run on the box, output pasted in the project thread; no Claude
 host access).** Three findings below are superseded; the verdict stays FAIL until the open items pass.
@@ -26,7 +31,81 @@ host access).** This records evidence. The verdict above is the reconcile thread
 - Notifier: live deliveries observed (see [notifier.md](notifier.md)).
 - Found and fixed: 17 duplicate user schedules `nightly retro` (cron `30 2 * * *` UTC) created 17 tasks every night that parked at `WAITING_INPUT` and sent about 17 pushes. The owner disabled all 17 and cancelled the 17 parked tasks (HTTP 200 each); no waiting task remained.
 - The 064 restore drill passed on a scratch plane (details in [daily-readiness.md](daily-readiness.md) §3). The billing attestation in the restored data expires 2026-12-14 08:51Z.
-- Still open: nothing from this thread's list; the trial GO call and the owner's scope sign-off sit with the reconcile thread.
+- Still open after the morning update: the G0 secret-read and operator-route repeat. The scope sign-off is recorded below (decided 2026-12-10) and the trial call is the final release gate.
+
+## Final release gate (2026-12-10)
+
+Reconciled against main at `2cb1e54` (#428), the deployed Plane `1008f03` (main differs only in docs,
+`scripts/` and one `setup/README.md` line), the matrix and the owner-run host captures cited above.
+No Claude session had host access; every host fact here is an owner paste.
+
+**Verdict: GO** for seven days of real use of the restricted private V1, on the condition in G0
+below. The scope is the one decided on 2026-12-10: one item per explicitly authorized window,
+launched directly, no multi-item nights, no profile combining a skill and an MCP server, private
+Tailscale Web only. Stage 4 stays incomplete (12 PASS, 2 PARTIAL, 15 TEST ONLY, 1 OPEN); the trial
+does not change any row.
+
+| Area | Status for the trial | Evidence |
+|---|---|---|
+| G0 provider-path isolation | **Condition.** The live run proved the wrappers launch after S1 and S2 with no password. The secret-read and operator-route repeat is now a script: [g0-provider-probe.md](g0-provider-probe.md). It passed in a container rig (with a failing negative control); it has not run on the host. GO takes effect when it prints `G0 PROBE VERDICT: PASS` there. A FAIL is a NO-GO. | matrix G0 |
+| G21 repository-path isolation | Ready | Owner-run probe 68/0/0, matrix G21 PASS |
+| G19, restricted workflow | Ready for one directly launched item; queued and replayed launches stay excluded | See [G19 restricted workflow](#g19-restricted-workflow) |
+| G3, G8, G20 lifecycle | Ready with one named residual | See [Lifecycle](#lifecycle-g3-g8-g20) |
+| Backup and restore | Ready | Nightly 03:50Z backup with integrity `ok`, migration 064 and the off-host copy; the 064 restore drill passed on a scratch plane ([daily-readiness.md](daily-readiness.md) §3) |
+| Heartbeat | Ready | 8 minutes old with `ok=1` at the 08:45Z check; G17 alert path PASS on 2026-12-06 |
+| Notifier | Ready | ntfy sink live, `needs you` and morning-report pushes received on the phone, no duplicates ([notifier.md](notifier.md)). Per-sink retry against a real outage is not observed |
+| Billing attestation | **Expires 2026-12-14 08:51Z**, inside the trial | After that a launch parks `billing_expired` (fail-safe, typed). Re-attest before the first window after it (runbook §2) |
+| Acceptance capacity | Ready with margin rules | Full-gate items carry `timeoutSec: 5400` on `pnpm test` and need a window of at least 120 minutes ([g15-acceptance-capacity.md](g15-acceptance-capacity.md)); the 01:00-03:00Z window run passed |
+| Noise | Fixed | 17 duplicate `nightly retro` schedules disabled, their tasks cancelled |
+
+### G19 restricted workflow
+
+The approved exclusion keeps G19 only for a single item launched directly, with a proven stop,
+deadline and refusal path. What is proven, and where:
+
+- **Single item, launched directly.** Window `apw_06527433` (`maxItems` 1) launched
+  `runbook-not-built-yet-refresh` once (attempt `apa_a6a5d23d`, `published`, PR #422), no slot wait, no replay.
+- **Stop.** `POST /api/autopilot/stop` with `now` cancels the running session through
+  `scheduler.cancel` and stops acceptance (`apps/api/src/server.ts`, stop route). On the host a
+  cancel removed the agent scope within 2 s (November 12, [p0-a2 results](p0-a2-host-drive-results.md)),
+  and the close timer stopped a scope with the Plane killed (G20). The route itself against a live
+  autopilot attempt is TEST ONLY (G25).
+- **Deadline.** Every agent scope carries `RuntimeMaxSec` from `run-as-agent` (observed on the host),
+  and `aos-close` stops every agent scope at the window's close without the Plane (G20 PASS). The
+  deadline handed to the session is TEST ONLY (G5); the `RuntimeMaxSec` cut itself was not observed live.
+- **Refusal.** The host gate refuses `host_busy` with real probes in all four G8 cases; a restored
+  plane refused start until the report was read (064 drill); the operator routes refuse the
+  ordinary credential (G0 probe, part B). The other typed refusals are TEST ONLY (G4, G22).
+
+Judgement: enough for one directly launched item a night. The stop and the deadline each have two
+independent bounds that were seen working on the host. Out of scope until evidence: a launch that
+waited for a slot, a replayed request, a start during provisioning (the G19 experiment itself).
+
+### Lifecycle (G3, G8, G20)
+
+- #408 (boot reconciliation of a `running` attempt) is deployed: the Plane runs `1008f03`.
+- G8 PASS and G20 PASS stand. G3 stays TEST ONLY: the six-state `kill -9` drill ran against a real
+  child process, not on the host.
+- **Residual:** a Plane crash during a live running attempt has not been driven on the host
+  (host exit evidence and reconciliation of that attempt). The earlier proposal listed it as
+  required before unattended execution. For a one-item trial it is bounded: the scope dies at
+  `RuntimeMaxSec` or the window close without the Plane (G20), #408 suspends the attempt at boot,
+  `NRestarts` has stayed 0, and daily check 7 (non-final attempts) shows a stuck attempt each morning.
+  Accepting this residual for the trial is an owner decision; the live drill belongs on the
+  disposable host ([disposable-host-handoff.md](disposable-host-handoff.md)).
+
+### Minimum owner actions
+
+1. Run the G0 probe on the host as the plane user and paste the output ([g0-provider-probe.md](g0-provider-probe.md)).
+2. Re-attest billing before the first window after 2026-12-14 08:51Z.
+3. Each trial night: one window, `maxItems` 1, at least 120 minutes; the five-minute check of
+   [daily-readiness.md](daily-readiness.md) §1 the next morning.
+
+### Not part of this release: Public Gateway (V1.1)
+
+**NO-GO.** The #373 gateway is merged as a local-only prototype with review findings B1 to B6 open.
+It must not be deployed or exposed until the V1.1 redesign passes review. Public mutations and SSE
+stay held. The V1 phone path is the private Tailscale Web link. Nothing in this gate is evidence for V1.1.
 
 [Stage 4](stage4-proof-matrix.md) requires all 30 proof experiments. G15, G17 and G18 have
 recorded passes. The table below proposes a V1 scope of one item per explicitly authorized
@@ -61,6 +140,8 @@ Stage 4 still needs all thirty rows.
 - **Public mutations and SSE stay held**, and the #373 gateway stays local-only until the V1.1 redesign.
 
 ## Read-only host evidence
+
+As observed on December 9, before S1, S2 and the #408 deploy; kept for the record. Current state is in the updates at the top and in the final release gate.
 
 - The Plane service was active with zero unit restarts. Its working-directory checkout was clean
   at `1f675a4` (#402) and the process started at 08:22:27 UTC. The live ledger had 64 migrations

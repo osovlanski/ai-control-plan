@@ -6,8 +6,10 @@ timed rollback and re-applied at 20:47Z; a `claude -p` call as `aos-agent` retur
 refused. S2, the sudo narrowing, was installed at 21:15Z: with the password cache cleared both probes
 required a password, the plane's two wrapper lines and `aos-status` still ran without one, and the
 timed restore job was removed (`sudo atq` empty). The old file is kept as `/root/90-cloud-init-users.bak`.
-Still owed: a live autopilot run that launches an agent task and its acceptance without a password
-prompt (S3 and the G0 row in the proof matrix). The original plan text follows.
+The live autopilot run that this status waited for happened on 2026-12-10 (window `apw_06527433`,
+draft PR #422): the agent and acceptance wrappers launched with no password prompt, and S3 is recorded
+in the G0 and G21 rows of the proof matrix (G21 PASS; G0 waits for the host run of
+[g0-provider-probe.md](g0-provider-probe.md)). The original plan text follows.
 
 Original status: plan, validated in a disposable container.
 Applying either change is itay's decision (blocker B5 in the post-G15 V1 readiness plan): ship V1
