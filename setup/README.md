@@ -121,7 +121,7 @@ it runs after each backup with `$1` the new `.db` and `$2` its `.json` manifest 
 credential. It is refused unless it is a regular file, not a symlink, owned by the user, executable
 and not group/world-writable. A nonzero exit or more than `AOS_BACKUP_HOOK_TIMEOUT` seconds (1800)
 fails the unit; the local copy stays. Copy the `.db` and `.json` together, and encrypt client side
-before they leave the box (D-11). The destination is still itay's decision.
+before they leave the box (D-11). The destination is still itay's decision. On the reference host the timer and an encrypted off-host hook are installed and working: the 2026-12-09 scheduled run and two manual runs (21:41Z, 22:15Z) each uploaded an encrypted copy.
 
 ## The operator secret (itay only)
 
