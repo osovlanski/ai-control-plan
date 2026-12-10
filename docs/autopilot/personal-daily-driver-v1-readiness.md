@@ -37,6 +37,18 @@ window for private personal use. Public Web and ingress are tracked by Codex.
 
 The owner decides V1 scope and exclusions. Every Stage 4 experiment retains its evidence status.
 
+### Decided 2026-12-10
+
+itay approved these V1 scope exclusions in the project thread. They limit what V1 promises; they
+do not change any experiment's status in the [proof matrix](stage4-proof-matrix.md), and full
+Stage 4 still needs all thirty rows.
+
+- **G16 deferred.** No real multi-item nights in V1. Revisit when the queue warrants it.
+- **G26 deferred.** No profile that combines a skill and an MCP server until the composed recovery drill passes.
+- **G19 deferred except for one restricted workflow:** a single item, launched directly, with a proven stop, deadline and refusal path. Queued or replayed launches stay out of scope until there is evidence.
+- **Multi-item windows stay off.** One item per explicitly authorized window; G1 stays TEST ONLY.
+- **Public mutations and SSE stay held**, and the #373 gateway stays local-only until the V1.1 redesign.
+
 ## Read-only host evidence
 
 - The Plane service was active with zero unit restarts. Its working-directory checkout was clean
