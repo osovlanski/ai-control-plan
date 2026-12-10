@@ -221,7 +221,7 @@ Shipped and no longer listed here: the sudo narrowing (S2, applied 2026-12-09, s
 [least-privilege-plan.md](least-privilege-plan.md)), the replacement-host drill (G18 PASS) and G15 live (PASS).
 Still open, per the [Stage 4 proof matrix](stage4-proof-matrix.md), which holds the evidence:
 
-- Installing the nightly backup timer on the box and choosing the off-host destination (D-11), still itay's decision (`setup/README.md`).
+- Nothing for the backup timer or the off-host copy on the reference host: both are installed and working (see `setup/README.md`). The destination stays itay's choice on any other host.
 - G16 (a real night of three items) is OPEN; the TEST ONLY rows still need a host drive.
 - G0, G21 and G26 are PARTIAL until a live run: G0 and S3 need an agent task and its acceptance launched with no password prompt.
 - Codex as a fallback lane is P1-0 and is not part of this loop.
