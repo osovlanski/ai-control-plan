@@ -1,6 +1,6 @@
 # G21 acceptance-namespace probe
 
-Row G21 of [the proof matrix](stage4-proof-matrix.md) stays PARTIAL until an acceptance-style command has been shown, on the host, unable to reach plane files, loopback or the network. `accept-as-agent` was only exercised by real acceptance runs (#404) and by a container test (#409). This is the direct probe.
+Row G21 of [the proof matrix](stage4-proof-matrix.md) was PARTIAL until an acceptance-style command has been shown, on the host, unable to reach plane files, loopback or the network. `accept-as-agent` was only exercised by real acceptance runs (#404) and by a container test (#409). This is the direct probe.
 
 `scripts/probe-g21-acceptance-isolation.sh` starts one command through the installed wrapper, exactly as the plane does (`sudo -n -- accept-as-agent run <id> 120 <cwd> -- /bin/sh -c …`). The command runs as `aos-agent` in the wrapper's namespace and tries, and must be refused:
 
