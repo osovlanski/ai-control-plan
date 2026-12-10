@@ -1,6 +1,6 @@
 # G0 provider-path probe
 
-Row G0 of [the proof matrix](stage4-proof-matrix.md) is PARTIAL. The live window on 2026-12-10 showed that the wrappers launch after S1 and S2 with no password prompt. It did not repeat the secret-read and operator-route checks of the [November drive](p0-a2-host-drive-results.md) under the new rules. This probe repeats them. The [final release gate](personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10) makes the V1 trial GO conditional on a PASS here.
+Row G0 of [the proof matrix](stage4-proof-matrix.md) was PARTIAL until this probe passed on the host (2026-12-10 09:35Z, recorded in the row). The live window on 2026-12-10 showed that the wrappers launch after S1 and S2 with no password prompt. It did not repeat the secret-read and operator-route checks of the [November drive](p0-a2-host-drive-results.md) under the new rules. This probe repeats them. The [final release gate](personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10) made the V1 trial GO conditional on a PASS here; the condition was met.
 
 `scripts/probe-g0-provider-isolation.sh` has two parts.
 

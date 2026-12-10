@@ -1,7 +1,7 @@
 # Personal Daily Driver V1 readiness
 
-**Final release gate, 2026-12-10: GO for the seven-day private trial of the restricted V1 scope,
-once the G0 provider-path probe prints PASS on the host.** See [Final release gate](#final-release-gate-2026-12-10).
+**Final release gate, 2026-12-10: GO for the seven-day private trial of the restricted V1 scope.**
+The G0 provider-path probe printed PASS on the host at 09:35Z. See [Final release gate](#final-release-gate-2026-12-10).
 Public Gateway (V1.1) is a separate release and is **NO-GO**.
 
 History. Evidence collected December 9, 2026, against main at `63c61c0` gave **FAIL for unattended
@@ -39,15 +39,15 @@ Reconciled against main at `2cb1e54` (#428), the deployed Plane `1008f03` (main 
 `scripts/` and one `setup/README.md` line), the matrix and the owner-run host captures cited above.
 No Claude session had host access; every host fact here is an owner paste.
 
-**Verdict: GO** for seven days of real use of the restricted private V1, on the condition in G0
-below. The scope is the one decided on 2026-12-10: one item per explicitly authorized window,
+**Verdict: GO** for seven days of real use of the restricted private V1. The one condition (the G0
+host probe) was met at 09:35Z. The scope is the one decided on 2026-12-10: one item per explicitly authorized window,
 launched directly, no multi-item nights, no profile combining a skill and an MCP server, private
-Tailscale Web only. Stage 4 stays incomplete (12 PASS, 2 PARTIAL, 15 TEST ONLY, 1 OPEN); the trial
+Tailscale Web only. Stage 4 stays incomplete (13 PASS, 1 PARTIAL, 15 TEST ONLY, 1 OPEN); the trial
 does not change any row.
 
 | Area | Status for the trial | Evidence |
 |---|---|---|
-| G0 provider-path isolation | **Condition.** The live run proved the wrappers launch after S1 and S2 with no password. The secret-read and operator-route repeat is now a script: [g0-provider-probe.md](g0-provider-probe.md). It passed in a container rig (with a failing negative control); it has not run on the host. GO takes effect when it prints `G0 PROBE VERDICT: PASS` there. A FAIL is a NO-GO. | matrix G0 |
+| G0 provider-path isolation | Ready. The owner ran [g0-provider-probe.md](g0-provider-probe.md) on the host at 09:35Z as the plane user (wrapper byte-identical to main's copy, S2 in force, 41 plane files named, 12 host listeners): part A 64 pass, 0 fail, 0 warn; part B 21 pass, 0 fail, autopilot state unchanged. The matrix row is PASS. | matrix G0 |
 | G21 repository-path isolation | Ready | Owner-run probe 68/0/0, matrix G21 PASS |
 | G19, restricted workflow | Ready for one directly launched item; queued and replayed launches stay excluded | See [G19 restricted workflow](#g19-restricted-workflow) |
 | G3, G8, G20 lifecycle | Ready with one named residual | See [Lifecycle](#lifecycle-g3-g8-g20) |
@@ -96,9 +96,8 @@ waited for a slot, a replayed request, a start during provisioning (the G19 expe
 
 ### Minimum owner actions
 
-1. Run the G0 probe on the host as the plane user and paste the output ([g0-provider-probe.md](g0-provider-probe.md)).
-2. Re-attest billing before the first window after 2026-12-14 08:51Z.
-3. Each trial night: one window, `maxItems` 1, at least 120 minutes; the five-minute check of
+1. Re-attest billing before the first window after 2026-12-14 08:51Z.
+2. Each trial night: one window, `maxItems` 1, at least 120 minutes; the five-minute check of
    [daily-readiness.md](daily-readiness.md) §1 the next morning.
 
 ### Not part of this release: Public Gateway (V1.1)
