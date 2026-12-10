@@ -1306,5 +1306,5 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-10 — V1 final release gate: private trial GO on condition, V1.1 NO-GO (SHIPPED, docs only)
 
 - The restricted private V1 (one item per authorized window, launched directly; G16 and G26 deferred; G19 limited to that workflow; private Tailscale Web) is GO for a seven-day trial once `scripts/probe-g0-provider-isolation.sh` prints PASS on the host. A FAIL there is a NO-GO. Verdict and evidence: `docs/autopilot/personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10`.
-- Named residual, owner's to accept: a Plane crash during a live running attempt is not driven on the host (G3 stays TEST ONLY). Billing attestation expires 2026-12-14 08:51Z, inside the trial.
+- Residual accepted by itay for the trial (2026-12-10): a Plane crash during a live running attempt is not driven on the host (G3 stays TEST ONLY). Billing attestation expires 2026-12-14 08:51Z, inside the trial.
 - Public Gateway (#373, V1.1) is NO-GO and is not part of this release. Host-only drills go to a disposable host: `docs/autopilot/disposable-host-handoff.md`.

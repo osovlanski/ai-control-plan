@@ -91,8 +91,8 @@ waited for a slot, a replayed request, a start during provisioning (the G19 expe
   required before unattended execution. For a one-item trial it is bounded: the scope dies at
   `RuntimeMaxSec` or the window close without the Plane (G20), #408 suspends the attempt at boot,
   `NRestarts` has stayed 0, and daily check 7 (non-final attempts) shows a stuck attempt each morning.
-  Accepting this residual for the trial is an owner decision; the live drill belongs on the
-  disposable host ([disposable-host-handoff.md](disposable-host-handoff.md)).
+  itay accepted this residual for the seven-day trial on 2026-12-10 (decision card in the project
+  thread); the live drill belongs on the disposable host ([disposable-host-handoff.md](disposable-host-handoff.md)).
 
 ### Minimum owner actions
 
