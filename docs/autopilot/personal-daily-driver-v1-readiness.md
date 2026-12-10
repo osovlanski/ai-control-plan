@@ -100,6 +100,9 @@ waited for a slot, a replayed request, a start during provisioning (the G19 expe
 2. Each trial night: one window, `maxItems` 1, at least 120 minutes; the five-minute check of
    [daily-readiness.md](daily-readiness.md) §1 the next morning.
 
+The trial itself (start criteria, candidate items, daily evidence, stop conditions, the end-of-trial
+GO/NO-GO) is planned in [v1-trial-plan.md](v1-trial-plan.md).
+
 ### Not part of this release: Public Gateway (V1.1)
 
 **NO-GO.** The #373 gateway is merged as a local-only prototype with review findings B1 to B6 open.
