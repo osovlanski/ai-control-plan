@@ -208,12 +208,12 @@ function chooseByProfile(req: RouteRequest, eligible: RoutingExplanation["candid
     }
     case "auto":
     default: {
-      // Config order is the preference order; quota headroom breaks ties when known.
-      const sorted = [...eligible].sort((a, b) => (a.quota?.usedPercent ?? 0) - (b.quota?.usedPercent ?? 0));
+      // Eligible observations are below 100%. Unobserved candidates sort last, with ties in config order.
+      const sorted = [...eligible].sort((a, b) => (a.quota?.usedPercent ?? 100) - (b.quota?.usedPercent ?? 100));
       const chosen = sorted[0]!.assistantId;
       return {
         candidates: evaluated,
-        ruleFired: "auto: config preference order, quota headroom tie-break",
+        ruleFired: "auto: observed quota headroom first, config preference order for ties",
         chosen,
       };
     }
@@ -357,9 +357,13 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
       (account.source === "declared" && accountOf(denied.assistant_id).key === account.key));
     const modelFailures = new Map<string, string>();
     const policyFailures: string[] = [];
-    if ((costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
+    if ((deps.config.composer.enabled || costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
       !runtimeKindFor(a.provider)?.approvalModes.includes(approval)) {
       policyFailures.push(`runtime cannot enforce ${approval} approval mode`);
+    }
+    if (deps.config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&
+      !deps.config.composer.policy.permitPartial && !deps.config.composer.policy.permitAmbient) {
+      policyFailures.push("profile is partial and partial is not permitted");
     }
     if (denial) {
       policyFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
