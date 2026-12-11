@@ -26,6 +26,7 @@ import { budgetLines, fmtMs, STAGE_LABELS, specRows } from "../../web/src/compos
 import { liveSessions, pendingApprovals } from "../../web/src/task-reconcile.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
+import { taskRepository } from "./task-repo.js";
 
 export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start" | "context.read";
 
@@ -97,10 +98,13 @@ Read:
                                API 2.30; routing.read)
 
 Write:
-  new "<goal>" [--idempotency-key <key>]
+  new "<goal>" [--repo <alias-or-path>] [--run-as agent] [--idempotency-key <key>]
                                create an unstarted task (POST /api/tasks; commands.write).
+                               --repo takes an mcp.repos alias or allowlisted absolute path.
+                               The working directory is never used as the repository.
+                               --run-as agent requires a repository and a configured agent user.
                                Prints the task ID, or {"taskId":"…"} with --json. For an
-                               ambiguous failure, retry with the reported key, same goal,
+                               ambiguous failure, retry with the reported key, same arguments,
                                plane and credential within the key's retention window.
   route <id> [--assistant <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
@@ -575,6 +579,14 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (suppliedKey !== undefined && (command !== "new" || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
     return usage("--idempotency-key goes with task new and accepts 16–128 letters, digits or ._:-");
   }
+  const repo = values.repo;
+  if (repo !== undefined && (command !== "new" || !repo.trim())) {
+    return usage("--repo goes with task new and requires an mcp.repos alias or allowlisted absolute path");
+  }
+  const runAs = values["run-as"];
+  if (runAs !== undefined && (command !== "new" || runAs !== "agent")) {
+    return usage("--run-as goes with task new and accepts only agent");
+  }
   if (values.to !== undefined && (command !== "handoff" || !values.to.trim() || values.to !== values.to.trim())) {
     return usage("--to requires an assistant id and goes with task handoff");
   }
@@ -604,7 +616,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         const idempotencyKey = suppliedKey ?? randomUUID();
         try {
           const receipt = await client.request<{ taskId?: unknown } | null>("POST", "/api/tasks", {
-            body: { goal: arg!.trim(), idempotencyKey },
+            body: { goal: arg!.trim(), idempotencyKey, ...taskRepository(repo), runAs },
           });
           if (typeof receipt?.taskId !== "string" || !receipt.taskId.trim()) {
             throw new PlaneError("POST /api/tasks did not answer with a task ID");
@@ -614,7 +626,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           if (e instanceof PlaneError && e.status !== undefined && e.status >= 400 && e.status < 500 &&
             e.reason !== "idempotency_in_progress" && e.status !== 408 && e.status !== 429) throw e;
           const detail = e instanceof Error ? e.message : String(e);
-          throw new PlaneError(`Task creation could not be confirmed: ${detail}. Retry with --idempotency-key ${idempotencyKey} and the same goal, plane and credential.`);
+          throw new PlaneError(`Task creation could not be confirmed: ${detail}. Retry with --idempotency-key ${idempotencyKey} and the same arguments, plane and credential.`);
         }
         return 0;
       }
@@ -1195,6 +1207,8 @@ function parse(argv: string[]) {
       digest: { type: "string" },
       request: { type: "string" },
       "idempotency-key": { type: "string" },
+      repo: { type: "string" },
+      "run-as": { type: "string" },
       recorded: { type: "boolean" },
       breakdown: { type: "boolean" },
       api: { type: "string" },
