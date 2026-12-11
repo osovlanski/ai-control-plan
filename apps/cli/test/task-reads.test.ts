@@ -62,9 +62,9 @@ it.each([{ harness: false, action: "approve" }, { harness: true, action: "deny" 
     const ask = rows.find(row => row.type === "approval.requested")!;
     const requestId = (ask.payload as { requestId: string }).requestId;
     expect(JSON.parse((await cli("approvals", taskId, "--json")).stdout)).toEqual({
-      taskId, approvals: [{ requestId, summary: ask.summary }],
+      taskId, approvals: [{ requestId, summary: ask.summary, input: "rm -rf ./dist" }],
     });
-    expect((await cli("approvals", taskId)).stdout).toContain(`${requestId} · ${ask.summary}`);
+    expect((await cli("approvals", taskId)).stdout).toContain(`${requestId} · ${ask.summary}\nTool input:\nrm -rf ./dist`);
     await expect(cli(action, taskId)).rejects.toMatchObject({
       code: 2, stdout: "", stderr: expect.stringContaining("requires an explicit --request"),
     });
@@ -80,6 +80,31 @@ it.each([{ harness: false, action: "approve" }, { harness: true, action: "deny" 
     });
   }, 30_000,
 );
+
+it("shows an exact file path and truncates tool input only past 500 characters", async () => {
+  plane = await bootPlane();
+  const { taskId } = plane.built.tasks.create({ goal: "Read the fixture [FAKE:APPROVAL]" });
+  const requested = awaitEvent(taskId, "approval.requested");
+  await start(taskId);
+  await requested;
+  const path = "folder with spaces/" + "é".repeat(500 - "folder with spaces/".length);
+  for (const suffix of ["", "x"]) {
+    const listed = await task(["approvals", taskId], {
+      async fetchImpl(input, init) {
+        const response = await fetch(input, init);
+        if (!new URL(String(input)).pathname.endsWith("/events")) return response;
+        const events = await response.json() as TaskEvent[];
+        return Response.json(events.map(event => event.type !== "approval.requested" ? event : {
+          ...event, summary: "Allow Read?", payload: { ...event.payload, input: { file_path: path + suffix } },
+        }));
+      },
+    });
+    expect(listed.code, listed.err).toBe(0);
+    expect(listed.out.split("\n").slice(1)).toEqual([
+      "Tool input:", path, ...(suffix ? ["[Tool input truncated after 500 characters]"] : []),
+    ]);
+  }
+});
 
 it("reports a lost approval response without submitting the decision again", async () => {
   plane = await bootPlane();

@@ -10,6 +10,7 @@ import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
 import { runModels, USAGE as MODELS_USAGE } from "./models.js";
 import { AUTOPILOT_USAGE, runOperatorRead, SCHEDULE_USAGE } from "./operator-reads.js";
 import { runRetro } from "./retro.js";
+import { runGoal, USAGE as RUN_USAGE } from "./run.js";
 import { runRuntimes, USAGE as RUNTIMES_USAGE } from "./runtimes.js";
 import { runSession, USAGE as SESSION_USAGE } from "./session.js";
 import { runShell, USAGE as SHELL_USAGE } from "./shell.js";
@@ -19,10 +20,11 @@ import { runTask, USAGE as TASK_USAGE } from "./task.js";
 export const USAGE = `usage: aos <group> [<command>] [options]
 
 Groups:
+  run         create, review, start and follow one task
   shell       interactive mission browser
   inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
-  task        task inspection and actions: ls, show, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, comparison, composition, routing, provenance, estimate, new, route, compose, start, run-now, stop
+  task        task inspection and actions: ls, show, status, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, comparison, composition, routing, provenance, estimate, new, route, compose, start, run-now, stop
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
   autopilot   state, morning report, attempt acceptance and cited retro reads
@@ -31,6 +33,8 @@ Groups:
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
+
+${RUN_USAGE}
 
 ${SHELL_USAGE}
 
@@ -54,6 +58,14 @@ ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "run") {
+    return runGoal(rest, {
+      connect,
+      input: process.stdin,
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
   if (group === "inbox") {
     return runInbox(rest, {
       connect,
