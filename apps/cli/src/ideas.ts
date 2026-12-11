@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, redactSecrets, type MissionIdea, type MissionIdeaDraft, type MissionIdeaTaskLink, type SaveMissionIdea } from "@agent-plane/core";
 import { PlaneError, type ConnectOptions, type PlaneClient } from "./client.js";
+import { taskRepository } from "./task-repo.js";
 
 interface IdeasDeps {
   connect(capability: "commands.write", options: ConnectOptions): PlaneClient;
@@ -17,7 +18,8 @@ export const USAGE = `usage: aos ideas <command> [options]
   ls [--stage <stage>] [--search <text>]  list saved ideas, newest first
   show <id>               display a saved idea by its exact ID
   tasks <idea-id> [--json]  list linked tasks and their recorded idea revisions
-  create-task <idea-id> [--json] [--idempotency-key <key>]  create an unstarted task from a ready idea
+  create-task <idea-id> --repo <alias-or-path> [--json] [--idempotency-key <key>]
+                          create an unstarted task from a ready idea
   preview <id>            preview a mission from a saved idea without creating it
   add --title <text> --goal <text> [draft options]
   edit <id> [--revision <n>] [draft options]
@@ -32,8 +34,9 @@ Options: --json, --api <origin>, --credential <path>, -h, --help
 Routes: GET ${PATH}, PUT ${PATH}/:id (both require commands.write).
 GET ${TASK_LINKS_PATH} requires commands.write and tasks.read.
 The commands.write credential also authorizes POST /api/tasks.
+Create-task requires an mcp.repos alias or allowlisted absolute path via --repo.
 Create-task generates a key unless you pass --idempotency-key. For an ambiguous
-failure, retry with the same key on the same plane and credential. A changed
+failure, retry with the same key and repository on the same plane and credential. A changed
 idea revision conflicts if the original request committed. The plane retains
 keys for seven days.
 Exit codes: 0 ok, 1 failure (including missing idea), 2 usage.`;
@@ -53,6 +56,7 @@ function parse(argv: string[]) {
       revision: { type: "string" },
       id: { type: "string" },
       "idempotency-key": { type: "string" },
+      repo: { type: "string" },
       json: { type: "boolean" },
       api: { type: "string" },
       credential: { type: "string" },
@@ -115,6 +119,11 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
   if (suppliedKey !== undefined && (!creatingTask || !/^[A-Za-z0-9._:-]{16,128}$/.test(suppliedKey))) {
     return usage("--idempotency-key goes with create-task and accepts 16–128 letters, digits or ._:-");
   }
+  const repo = values.repo;
+  if (creatingTask && !repo?.trim()) {
+    return usage("aos ideas create-task requires --repo <mcp.repos alias or allowlisted absolute path>");
+  }
+  if (repo !== undefined && !creatingTask) return usage("--repo goes with ideas create-task");
   const revision = values.revision === undefined ? undefined : Number(values.revision);
   if (revision !== undefined && (command !== "edit" || !/^[1-9]\d*$/.test(values.revision!) || !Number.isSafeInteger(revision) || revision >= Number.MAX_SAFE_INTEGER)) {
     return usage("--revision accepts a positive revision number and goes with edit");
@@ -173,6 +182,7 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
             profile: "auto",
             sourceIdea: { ideaId: preview.ideaId, revision: preview.revision },
             idempotencyKey: taskKey,
+            ...taskRepository(repo),
           },
         });
         if (typeof created?.taskId !== "string" || !created.taskId.trim()) {
@@ -226,7 +236,7 @@ export async function runIdeas(argv: string[], deps: IdeasDeps): Promise<number>
       ? ` Retry with the same arguments and --id ${createId}.` : "";
     const status = err instanceof PlaneError ? err.status : undefined;
     const taskRetry = taskKey && (status === undefined || status < 300 || status >= 500 || status === 409)
-      ? ` To retry, use --idempotency-key ${taskKey} with the same idea, plane and credential. If input changed, check aos ideas tasks before creating again.`
+      ? ` To retry, use --idempotency-key ${taskKey} with the same idea, repository, plane and credential. If input changed, check aos ideas tasks before creating again.`
       : "";
     deps.err(redactSecrets(stripVTControlCharacters(`aos ideas ${command}: ${detail}${retry}${taskRetry}`)));
     return 1;

@@ -8,7 +8,7 @@ import { credentialPath, rotateCredential } from "../../api/src/auth/credential-
 import { api } from "../../web/src/api.js";
 import { httpClient } from "../src/client.js";
 import { runIdeas } from "../src/ideas.js";
-import { bearer, bootPlane, type Plane } from "./helpers.js";
+import { bearer, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
@@ -61,10 +61,27 @@ it("rejects invalid options before connecting and shows help without a credentia
   expect(await runIdeas(["create-task"], deps)).toBe(2);
   expect(await runIdeas(["create-task", "id", "--idempotency-key", "short"], deps)).toBe(2);
   expect(await runIdeas(["show", "id", "--idempotency-key", randomUUID()], deps)).toBe(2);
+  expect(await runIdeas(["show", "id", "--repo", "test-repo"], deps)).toBe(2);
   expect(await runIdeas(["--help"], deps)).toBe(0);
   expect(deps.out).toHaveBeenCalledWith(expect.stringContaining("tasks <idea-id> [--json]"));
   expect(deps.out).toHaveBeenCalledWith(expect.stringContaining("commands.write"));
   expect(deps.connect).not.toHaveBeenCalled();
+});
+
+it("refuses to create a task from a coding idea without --repo before any request", async () => {
+  const id = randomUUID();
+  const codingIdea = { id, stage: "ready_to_plan", goal: "Implement parser diagnostics" };
+  const fetchImpl = vi.fn(async () => Response.json([codingIdea]));
+  const deps = {
+    connect: vi.fn().mockReturnValue(httpClient("http://127.0.0.1:44176", "FAKE-cli-not-real", fetchImpl)),
+    out: vi.fn(),
+    err: vi.fn(),
+  };
+  expect(await runIdeas(["create-task", id], deps)).toBe(2);
+  expect(await runIdeas(["create-task", id, "--repo", "  "], deps)).toBe(2);
+  expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("requires --repo"));
+  expect(deps.connect).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
 });
 
 it("the real aos bin lists only the exact idea's task links with their saved revisions", async () => {
@@ -112,7 +129,12 @@ it("the real aos bin lists only the exact idea's task links with their saved rev
 }, 30_000);
 
 it("prints the generated key when the task committed but its response was lost", async () => {
-  const running = plane = await bootPlane();
+  const repoPath = "/demo/idea-repo";
+  const running = plane = await bootPlane(TWO_FAKES + `
+repoAllowlist: [${repoPath}]
+mcp:
+  repos: { test-repo: ${repoPath} }
+`);
   const id = randomUUID();
   const secret = bearer(running);
   const client = httpClient(running.origin, secret);
@@ -121,9 +143,10 @@ it("prints the generated key when the task committed but its response was lost",
     success: "A report exists", question: "", referenceUrl: "" };
   await client.request("PUT", path, { body: { ...draft, stage: "idea", expectedRevision: 0 } });
   const deps = { connect: vi.fn().mockReturnValue(client), out: vi.fn(), err: vi.fn() };
-  expect(await runIdeas(["create-task", "missing"], deps)).toBe(1);
+  const args = ["create-task", id, "--repo", "test-repo"];
+  expect(await runIdeas(["create-task", "missing", "--repo", "test-repo"], deps)).toBe(1);
   expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("No mission idea"));
-  expect(await runIdeas(["create-task", id], deps)).toBe(1);
+  expect(await runIdeas(args, deps)).toBe(1);
   expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("requires ready_to_plan"));
   expect(running.built.tasks.list()).toHaveLength(0);
 
@@ -131,6 +154,9 @@ it("prints the generated key when the task committed but its response was lost",
   const lossyClient = httpClient(running.origin, secret, async (url, init) => {
     const response = await fetch(url, init);
     if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ repo: "test-repo", sourceIdea: { ideaId: id, revision: 2 } });
+      expect(body).not.toHaveProperty("repoPath");
       expect(response.status).toBe(201);
       await response.text();
       throw new Error("Simulated response loss");
@@ -138,7 +164,7 @@ it("prints the generated key when the task committed but its response was lost",
     return response;
   });
   deps.connect.mockReturnValueOnce(lossyClient);
-  expect(await runIdeas(["create-task", id, "--json"], deps)).toBe(1);
+  expect(await runIdeas([...args, "--json"], deps)).toBe(1);
   expect(deps.out).not.toHaveBeenCalled();
   const error: string = deps.err.mock.lastCall?.[0];
   expect(error).toContain("Simulated response loss");
@@ -146,13 +172,14 @@ it("prints the generated key when the task committed but its response was lost",
   expect(key).toBeDefined();
   const committed = running.built.tasks.list();
   expect(committed).toHaveLength(1);
-  expect(await runIdeas(["create-task", id, "--json", "--idempotency-key", key!], deps)).toBe(0);
+  expect(committed[0]?.repo_path).toBe(repoPath);
+  expect(await runIdeas([...args, "--json", "--idempotency-key", key!], deps)).toBe(0);
   expect(JSON.parse(deps.out.mock.lastCall?.[0])).toEqual({ taskId: committed[0]?.id });
   expect(running.built.tasks.list()).toHaveLength(1);
 
   rotateCredential(credentialPath(join(running.home, "personal")), 60, ["tasks.create"]);
   deps.connect.mockReturnValue(httpClient(running.origin, bearer(running)));
-  expect(await runIdeas(["create-task", id], deps)).toBe(1);
+  expect(await runIdeas(args, deps)).toBe(1);
   expect(deps.err).toHaveBeenLastCalledWith(expect.stringContaining("HTTP 403: commands.write required"));
   expect(running.built.tasks.list()).toHaveLength(1);
 });

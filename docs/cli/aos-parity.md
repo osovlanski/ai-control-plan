@@ -22,10 +22,18 @@ workspace uses only fake assistants and runs in Harness single mode.
 ```sh
 demo_home=$(mktemp -d)
 mkdir -p "$demo_home/personal"
-cat > "$demo_home/personal/config.yaml" <<'YAML'
+demo_repo="$demo_home/demo-repo"
+git init -q --initial-branch=main "$demo_repo"
+git -C "$demo_repo" -c user.name='AOS Demo' -c user.email='aos-demo@example.com' \
+  commit -qm 'Initialize demo repository' --allow-empty
+cat > "$demo_home/personal/config.yaml" <<YAML
 api:
   host: 127.0.0.1
   port: 44176
+repoAllowlist: ["$demo_repo"]
+mcp:
+  repos:
+    demo: "$demo_repo"
 assistants:
   fake-a:
     provider: fake
@@ -49,7 +57,7 @@ export AGENT_PLANE_WORKSPACE=personal
 node apps/cli/bin/aos.mjs ideas add --title 'Parser documentation' \
   --goal 'Document the parser entry points' --stage ready_to_plan \
   --success 'List the public entry points' --json
-node apps/cli/bin/aos.mjs ideas create-task '<idea-id>' --json
+node apps/cli/bin/aos.mjs ideas create-task '<idea-id>' --repo demo --json
 node apps/cli/bin/aos.mjs task route '<task-id>' --assistant fake-b
 node apps/cli/bin/aos.mjs task start '<task-id>'
 node apps/cli/bin/aos.mjs task events '<task-id>' --follow
@@ -65,6 +73,14 @@ request the assistant from the preview, pass `--assistant fake-b` to
 The fake run reaches `COMPLETED`, `task verdict` reports
 `Verification: PASSED` for the demo fixture, and `task show` lists the
 source idea at revision 1. Stop the API with Ctrl-C when finished.
+
+To create a task directly in a workspace with an agent user configured, run
+`aos task new "Implement parser diagnostics" --repo <alias-or-path> --run-as agent`.
+Both creation commands accept an `mcp.repos` alias or an allowlisted absolute
+repository path via `--repo`. Supply it explicitly. The CLI never uses the
+working directory as the repository. `ideas create-task` requires `--repo`
+because saved ideas lack a task type. `--run-as agent` is available on
+`task new` and requires a repository. Creation leaves the task unstarted.
 
 ## Findings F1 to F7
 
@@ -88,13 +104,14 @@ Columns:
 | Sign in from the launcher (`auth.ts`) | `POST /api/auth/bootstrap` | `pnpm --filter api open` | — (stays a browser flow) | V |
 | Workspace header (`App.tsx`, `NewTask.tsx`) | `GET /api/workspace`, `/api/meta`, `/api/health` | **`aos status`** | — | P0 |
 | Scheduler readout (`App.tsx`, `readouts.tsx`) | `GET /api/scheduler/status` | **`aos status`** | — | P0 |
-| New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | **`aos task new "<goal>" [--json] [--idempotency-key <key>]`** (`commands.write`). Creates an unstarted task from a goal. | — | P0 |
+| New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | **`aos task new "<goal>" [--repo <alias-or-path>] [--run-as agent] [--json] [--idempotency-key <key>]`** (`commands.write`). Creates an unstarted task from a goal. | — | P0 |
 | Route preview (`NewTask`, `ShellView`) | `POST /api/tasks/:id/route` | **`aos task route <id> [--assistant <id>] [--json]`** (`commands.write`). Each successful preview records a routing decision and leaves the task and its runs untouched. | — | P0 |
 | Composition preview (`NewTask`) | `POST /api/tasks/:id/compose` | **`aos task compose <id> [--json]`** (`commands.write`). Shows the plan and the digest for `task start --digest` when composition succeeds. | — | P1 |
 | Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | **`aos task start <id> [--assistant <id>] [--digest <sha256:…>] [--json]`** (`tasks.start`). The plane routes at start. Pass a reviewed composition digest to confirm it. Retry with the same arguments, plane and credential to replay the initial start. | — | P0 |
 | Compare / race (`NewTask`) | `POST /api/tasks/:id/parallel` | — | `aos task compare\|race <id> <a> <b>` | P1 |
 | Saved planning drafts (Missions → Ideas) | `GET /api/mission-ideas` | **`aos ideas ls [--stage <stage>]`**, **`aos ideas show <id>`**; both support `--json` and use the workspace credential with `commands.write` | — | P1 |
 | Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | **`aos ideas add\|edit`** with a client UUID and expected revision | — | P1 |
+| Create a task from a ready idea | `POST /api/tasks` | **`aos ideas create-task <idea-id> --repo <alias-or-path>`** (`commands.write`). Records the source idea and revision. | — | P1 |
 | Mission list / attention (`useBoard`, `Overview.tsx:29`) | `GET /api/tasks` | **`aos task ls [--attention] [--state] [--stage]`** (`--attention` = the plane's stage `needs-you`) | — | P0 |
 | Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | — | P0 |
 | Context readout (`TaskDetail`) | `GET /api/tasks/:id/context` | **`aos task context <id> [--json]`** (`context.read`). Displays the plane's observation, freshness, and continuation state when available. | — | P0 |
