@@ -1,6 +1,14 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AssistantId, CapabilityManifest } from "@agent-plane/core";
-import { route, type RouteCandidate, type RouteRequest } from "../src/modules/router.js";
+import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { openDb } from "../src/db/index.js";
+import { CooldownStore } from "../src/modules/cooldown.js";
+import { Registry } from "../src/modules/registry.js";
+import { route, routeTask, type RouteCandidate, type RouteRequest } from "../src/modules/router.js";
+import { TaskStore } from "../src/modules/tasks.js";
 import type { AssistantScore } from "../src/modules/telemetry.js";
 
 function manifest(overrides: {
@@ -153,6 +161,81 @@ describe("router", () => {
       candidate("codex", manifest({ usedPercent: 10 })),
     ]);
     expect(byHeadroom.chosen).toBe("codex");
+  });
+
+  it("auto ranks observed quota ahead of unobserved quota", () => {
+    const result = route(baseReq(), [
+      candidate("codex", manifest({ reportsLimits: false })),
+      candidate("claude", manifest({ usedPercent: 55 })),
+    ]);
+    expect(result.chosen).toBe("claude");
+    expect(result.candidates[0]).toMatchObject({ passedFilters: true, quota: undefined });
+    expect(result.candidates[1]?.quota?.usedPercent).toBe(55);
+  });
+});
+
+describe("composer routing policy", () => {
+  function routeWithComposer(
+    approvalMode: ResolvedConfig["policy"]["approvalMode"],
+    policy: Partial<Pick<ResolvedConfig["composer"]["policy"], "permitPartial" | "permitAmbient">> = {},
+  ) {
+    const home = mkdtempSync(join(tmpdir(), "router-composer-"));
+    const db = openDb(":memory:");
+    try {
+      const config = loadConfig({ AGENT_PLANE_HOME: home });
+      config.composer.enabled = true;
+      Object.assign(config.composer.policy, policy);
+      config.policy.approvalMode = approvalMode;
+      config.assistants = {
+        "personal-codex": { provider: "openai" },
+        "personal-claude": { provider: "anthropic" },
+      };
+      expect(config.models.costRouting).toBeUndefined();
+
+      const registry = new Registry(db, config);
+      registry.init();
+      const update = db.prepare("UPDATE assistants SET manifest = ? WHERE id = ?");
+      for (const [assistantId, provider, provisioning] of [
+        ["personal-codex", "openai", "partial"],
+        ["personal-claude", "anthropic", "full"],
+      ] as const) {
+        const observed = manifest({});
+        update.run(JSON.stringify({ ...observed, assistantId, provider, harness: { provisioning } }), assistantId);
+      }
+      const tasks = new TaskStore(db);
+      const task = tasks.create({ goal: "What is 1+1?" });
+      const cooldowns = new CooldownStore(db);
+      return routeTask({ db, config, registry, tasks, cooldowns }, task.taskId, "intake").explanation;
+    } finally {
+      db.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  it("filters unsupported approval modes without cost routing", () => {
+    const result = routeWithComposer("prompt-on-escalation", { permitPartial: true });
+    expect(result.candidates.find((c) => c.assistantId === "personal-codex")).toMatchObject({
+      passedFilters: false,
+      filterFailures: ["runtime cannot enforce prompt-on-escalation approval mode"],
+    });
+    expect(result.chosen).toBe("personal-claude");
+  });
+
+  it("filters a partial profile when neither partial nor ambient is permitted", () => {
+    const result = routeWithComposer("auto-approve");
+    expect(result.candidates.find((c) => c.assistantId === "personal-codex")).toMatchObject({
+      passedFilters: false,
+      filterFailures: ["profile is partial and partial is not permitted"],
+    });
+    expect(result.chosen).toBe("personal-claude");
+  });
+
+  it.each(["permitPartial", "permitAmbient"] as const)("keeps a partial profile eligible with %s", (permit) => {
+    const result = routeWithComposer("auto-approve", { [permit]: true });
+    expect(result.candidates.find((c) => c.assistantId === "personal-codex")).toMatchObject({
+      passedFilters: true,
+      filterFailures: [],
+    });
   });
 });
 

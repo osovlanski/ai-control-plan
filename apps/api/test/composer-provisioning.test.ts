@@ -96,17 +96,21 @@ describe("the revision binds the profile the run verifies", () => {
 });
 
 describe("partial needs permitPartial or permitAmbient; no profile needs permitAmbient", () => {
-  it("Codex (fake) partial with neither permitted: isolation_unavailable, and the decision says why", async () => {
-    rig = await bootRig({ assistants: CODEX, configure: (c) => { c.composer.policy.permitAmbient = false; } });
-    const body = await preview(rig.built.tasks.create({ goal: GOAL, repoPath: rig.repo }).taskId);
-    expect(body.outcome).toEqual({ status: "failed", reason: "isolation_unavailable" });
-    const stage = policyStage(body);
-    expect(stage.filters.map((f) => f.filter)).toEqual(["partial_not_permitted", "isolation_unavailable"]);
-    expect(stage.why).toContain("the profile is partial and partial is not permitted");
-    // The candidate survives the text guard: visible scopes name home paths, so they are counted.
-    expect(stage.candidates.find((c) => c.ref === "provisioning:isolated")!.evidence).toEqual([
-      "fake-codex prepares a partial codex profile", "4 machine-global or workspace scope(s) stay visible",
-    ]);
+  it("routing excludes the only Codex (fake) when neither partial nor ambient is permitted", async () => {
+    rig = await bootRig({ assistants: CODEX, configure: (c) => { c.composer.policy.permitAmbient = false; c.composer.policy.permitPartial = false; } });
+    const { taskId } = rig.built.tasks.create({ goal: GOAL, repoPath: rig.repo });
+    expect((await preview(taskId)).outcome).toEqual({ status: "failed", reason: "no_candidate" });
+
+    const routing = await rig.built.app.inject({ method: "GET", url: `/api/tasks/${taskId}/routing`, headers: rig.auth() });
+    expect(routing.statusCode).toBe(200);
+    expect(routing.json()).toMatchObject([{
+      chosen: null,
+      explanation: { candidates: [{
+        assistantId: "fake-codex",
+        passedFilters: false,
+        filterFailures: expect.arrayContaining(["profile is partial and partial is not permitted"]),
+      }] },
+    }]);
   });
 
   it("Codex (fake) partial with permitPartial: the revision binds partial and the run verifies it", async () => {

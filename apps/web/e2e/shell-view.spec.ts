@@ -336,16 +336,22 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await expect(shell.locator(".sv-status")).toContainText("No task was created");
   expect(h.built.tasks.list()).toHaveLength(countBeforeRefusal);
 
+  // Give the quick fake more observed headroom than the long-running fake-a (62% used).
+  h.db.prepare(
+    `INSERT INTO quota_snapshots (assistant_id, window, used_percent, source, observed_at)
+     VALUES (?, '5h', 20, 'provider-api', ?)`,
+  ).run(B, h.clock.current.toISOString());
+
   await shortcuts.getByRole("button", { name: "New goal" }).click();
   await expect(cmd).toBeFocused();
   await cmd.fill(":task new Mobile shell parity check");
   await cmd.press("Enter");
-  await expect(shell.getByLabel("Route preview")).toContainText("route →");
+  await expect(shell.getByLabel("Route preview")).toContainText(`route → ${B}`);
   const created = h.built.tasks.list().find(task => task.goal === "Mobile shell parity check");
   expect(created).toBeDefined();
   expect(created!.state).not.toBe("RUNNING");
   await cmd.press("Enter");
-  await expect(shell.locator(".sv-status")).toContainText(`started ${created!.id}`);
+  await expect(shell.locator(".sv-status")).toContainText(`started ${created!.id} on ${B}`);
   await h.waitForState(created!.id, "COMPLETED");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("shell-command-390.png"), fullPage: true });
