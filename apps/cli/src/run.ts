@@ -69,7 +69,7 @@ function resultText(result: Awaited<ReturnType<typeof readTaskStatus>>): string 
 }
 
 function shellWord(word: string): string {
-  return /^[\w.\/:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
+  return /^[\w./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
 }
 
 function approvalCommand(action: string, taskId: string, requestId: string, opts: TaskConnectOptions): string {

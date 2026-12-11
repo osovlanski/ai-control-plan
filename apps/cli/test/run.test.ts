@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ModelRecommendation } from "@agent-plane/core";
 import { assembleBundle, type BundleRequest } from "../../api/src/bundle-contract.js";
+import type * as RouterModule from "../../api/src/modules/router.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER } from "../../api/src/registry-contract.js";
 import type { CompositionPreview } from "../../web/src/api.js";
 import { aos, bootPlane, type Plane } from "./helpers.js";
@@ -16,7 +17,7 @@ import { aos, bootPlane, type Plane } from "./helpers.js";
 // Supply the outcome of the K13 telemetry gate so the real composer can apply it in this fixture.
 const k13 = vi.hoisted(() => ({ apply: false }));
 vi.mock("../../api/src/modules/router.js", async importOriginal => {
-  const router = await importOriginal<typeof import("../../api/src/modules/router.js")>();
+  const router = await importOriginal<typeof RouterModule>();
   return {
     ...router,
     explainRoute(...args: Parameters<typeof router.explainRoute>) {
