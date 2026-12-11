@@ -1312,3 +1312,7 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 ## 2026-12-11 Interactive tasks cannot start under the live policy (PROPOSED)
 
 Owner-created CLI tasks fail before execution. The router skips its approval-mode filter when no cost routing is configured, and it ranks unobserved quota as 0% used, so Codex wins. Codex then fails stage 5: it cannot honor `prompt-on-escalation`, and its profile is always partial. Even routed to Claude, a task without a repository gets 422 `no_repository` under `requireRevision`, and the CLI cannot set a repository or `runAs`. The autopilot path is unaffected: it is Claude-only on the agent lane. G0 and G21 cover the agent lane only. Findings, remediation order and approvals: `docs/autopilot/p0-daily-driver-readiness.md`. Do not fix this by loosening `approvalMode`, `permitPartial` or `permitAmbient`.
+
+## 2026-12-11 Owner-run 1+1 on the agent lane (SHIPPED, owner-run evidence)
+
+A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, composed a full isolated profile, ran as `aos-agent` and completed with verification passed. This proves the secure interactive path for one task, not the two original tasks and not the CLI alone. Details: `docs/autopilot/p0-daily-driver-readiness.md#step-a-result-2026-12-11`.

@@ -1,6 +1,6 @@
 # P0 daily-driver execution-readiness blocker (2026-12-11)
 
-Status: **PROPOSED**. This is an investigation. Nothing was applied: no config change, no restart,
+Status: **PROPOSED**, with one owner-run result (see [Step A result](#step-a-result-2026-12-11)). This is an investigation. Nothing was applied: no config change, no restart,
 no task started, no scheduling change. Both tasks (`AG-mxj12p8t3`, `AG-mxj1cfkd4`) and their
 attempt rows are untouched.
 
@@ -247,3 +247,26 @@ The CLI already labels K13 as shadow: `assistant default (K13 shadow suggests pe
 not applied)`. That is correct and not a routing defect. The routing defect is R1 (the approval
 filter is skipped, and unknown quota ranks as headroom), not K13. A clearer label would say which
 rule chose the assistant and that Codex won on unobserved quota.
+
+## Step A result (2026-12-11)
+
+Owner-run on the box at 15:04Z, output pasted in the project thread (no Claude host access). The
+owner created a new task through `POST /api/tasks` with goal `What is 1+1?`, `repoPath`
+`/var/lib/aos/repos/ai-control-plan` and `runAs: "agent"`, then ran `aos task route`, `compose` and `start`.
+
+- Task `AG-mxj42pck5`. Routing decision #352 chose `personal-claude`; `personal-codex` was filtered
+  "cannot launch as the agent user", as §2 predicted.
+- Composition `CR-AG-mxj42pck5-1`: composed, `prompt-on-escalation`, provisioning `full` (isolated), profile
+  `sha256:b02996b6...`. The owner started it with the previewed digest `sha256:3e5d1797...`.
+- Run `es_d554feb0-...`: `provisioning.verified`, Claude Code 2.1.322 (`claude-opus-5-5`), answer "2", tokens
+  8830 in / 130 out, `verification.result` passed (the three project checks were skipped for an agent task),
+  profile disposed, task `COMPLETED`, run as agent.
+
+**Verdict: PASS for the secure 1+1 path, on a new agent-lane task.** This was not the existing task
+`AG-mxj1cfkd4`, which is still unstarted and cannot be bound (R3). It also does not show that Codex can run, that
+a repository-less task can start, or that a plane-lane run works. Findings from the run: the composer chose
+Opus by default for a trivial prompt (no complexity signal, K13 in shadow), and the CLI has no repository,
+run-as or model flag, so the run needed a raw API call.
+
+Updated §10: interactive execution works on the agent lane for an owner-created, repository-bound task started
+through the API. It is still NOT READY through the CLI alone. Acceptance target 2 (the shell mission) has not run.
