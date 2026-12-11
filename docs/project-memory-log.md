@@ -1308,3 +1308,11 @@ Measured on the box, same 200 calls, Jev (`jev-1.13`), 159 judged, 0 fallbacks: 
 - The restricted private V1 (one item per authorized window, launched directly; G16 and G26 deferred; G19 limited to that workflow; private Tailscale Web) is GO for a seven-day trial. The condition, `scripts/probe-g0-provider-isolation.sh` printing PASS on the host, was met at 09:35Z (64 and 21 passes, 0 failures); G0 is PASS in the matrix (13 PASS, 1 PARTIAL, 15 TEST ONLY, 1 OPEN). Verdict and evidence: `docs/autopilot/personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10`.
 - Residual accepted by itay for the trial (2026-12-10): a Plane crash during a live running attempt is not driven on the host (G3 stays TEST ONLY). Billing attestation expires 2026-12-14 08:51Z, inside the trial.
 - Public Gateway (#373, V1.1) is NO-GO and is not part of this release. Host-only drills go to a disposable host: `docs/autopilot/disposable-host-handoff.md`.
+
+## 2026-12-11 Interactive tasks cannot start under the live policy (PROPOSED)
+
+Owner-created CLI tasks fail before execution. The router skips its approval-mode filter when no cost routing is configured, and it ranks unobserved quota as 0% used, so Codex wins. Codex then fails stage 5: it cannot honor `prompt-on-escalation`, and its profile is always partial. Even routed to Claude, a task without a repository gets 422 `no_repository` under `requireRevision`, and the CLI cannot set a repository or `runAs`. The autopilot path is unaffected: it is Claude-only on the agent lane. G0 and G21 cover the agent lane only. Findings, remediation order and approvals: `docs/autopilot/p0-daily-driver-readiness.md`. Do not fix this by loosening `approvalMode`, `permitPartial` or `permitAmbient`.
+
+## 2026-12-11 Owner-run 1+1 on the agent lane (SHIPPED, owner-run evidence)
+
+A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, composed a full isolated profile, ran as `aos-agent` and completed with verification passed. This proves the secure interactive path for one task, not the two original tasks and not the CLI alone. Details: `docs/autopilot/p0-daily-driver-readiness.md#step-a-result-2026-12-11`.
