@@ -3,6 +3,7 @@ import fastifyStatic from "@fastify/static";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
   AUTOPILOT_OPERATE_CAPABILITY,
@@ -731,6 +732,32 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       return reply.status(400).send({ error: "limit must be a positive number" });
     }
     return { promptRates: toolGatePromptRates(db, { limit }) };
+  });
+
+  // Read-only pass S1 (docs/security/read-only-pass-proposal.md): shadow verdicts. Counts under
+  // `decisions.read`; the review list carries the persisted (redacted) command, so it needs
+  // `events.read`, the capability that already reads that text. API 2.39.
+  const readOnlyPassSince = (since: unknown): { ok: true; since?: string } | { ok: false } => {
+    if (since === undefined) return { ok: true };
+    if (typeof since !== "string" || Number.isNaN(Date.parse(since))) return { ok: false };
+    return { ok: true, since: new Date(since).toISOString() };
+  };
+  app.get<{ Querystring: { since?: string } }>("/api/decisions/read-only-pass", decisionsRead, (req, reply) => {
+    const since = readOnlyPassSince(req.query?.since);
+    if (!since.ok) return reply.status(400).send({ error: "since must be an ISO date" });
+    const killed = existsSync(join(config.dir, READ_ONLY_PASS_KILL_FILE));
+    return readOnlyPassSummary(db, { mode: config.decisions.readOnlyPass.mode, killed, ...(since.since ? { since: since.since } : {}) });
+  });
+  app.get<{ Querystring: { verdict?: string; limit?: string; since?: string } }>("/api/decisions/read-only-pass/review", read.events, (req, reply) => {
+    const verdict = req.query?.verdict ?? "read-only";
+    if (verdict !== "read-only" && verdict !== "not-read-only" && verdict !== "precondition") {
+      return reply.status(400).send({ error: "verdict must be read-only | not-read-only | precondition" });
+    }
+    const limit = req.query?.limit !== undefined ? Number(req.query.limit) : 100;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) return reply.status(400).send({ error: "limit must be an integer from 1 to 500" });
+    const since = readOnlyPassSince(req.query?.since);
+    if (!since.ok) return reply.status(400).send({ error: "since must be an ISO date" });
+    return { rows: readOnlyPassReview(db, { verdict, limit, ...(since.since ? { since: since.since } : {}) }) };
   });
 
   // ---- Autopilot (P0-A2: who may call; P0-2: the core) ----

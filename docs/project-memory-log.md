@@ -1333,3 +1333,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Not built. Two real runs were cancelled on 2026-12-12 while waiting on approval.
 - The limit is enforced in four places, and all four must move together: the session runner (`timeout.hardMs` from `startedAtMs`, also in `timeoutGuard`, verification and recovery), the orchestrator's legacy `setTimeout`s, the Codex app-server timer (`env.maxRuntimeMs`), and the agent lane's systemd `RuntimeMaxSec` set by `setup/run-as-agent`. The last one needs a new privileged wrapper verb, so the change needs a Plane redeploy of the wrapper.
+
+## 2026-12-12 — Read-only pass stage S1, shadow only (PROPOSED)
+
+- API 2.39, migration 065 (`read_only_pass_records`). `decisions.readOnlyPass.mode` is `off` (default) or `shadow`; `applied` is refused at config load until owner decision D1 (docs/security/read-only-pass-proposal.md §9). Shadow records one row per pre-exec Bash approval and never changes the verdict: every prompt still pauses for a human. Kill file `read-only-pass.disabled` in the workspace dir stops recording without a restart. Plane-lane tasks record `precondition:plane-lane`; only agent-lane (`run_as` agent) Claude tasks can reach `read-only`.
