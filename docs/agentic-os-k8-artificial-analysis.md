@@ -297,6 +297,16 @@ Only those three identifier fields are copied, each single-line and capped at
 120 characters. Scores, speeds, prices and every other row field stay out:
 this is a diagnostic, not the payload.
 
+When a row passes the exact model ID and creator ID join but produces zero
+priors, the refresh detail breaks down the existing `unmatched` total into
+`unknown-id` and `matched-without-priors`. The breakdown includes aggregate
+reason counts for coding and speed across the exact matches with zero priors.
+`missing` means every recognized field for the metric was absent or null.
+`invalid` means the available values could not supply a usable number.
+`noBenchmarkRelease` means a finite coding value was available and the response
+lacked the benchmark methodology version needed to use it. Each row contributes
+one reason per dimension. The breakdown stores counts only.
+
 Rules for the next `AA_MODEL_MAP` change:
 
 1. **Grounded, not guessed.** Each `aaId` is copied from the `id` field of a
