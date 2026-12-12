@@ -69,3 +69,11 @@ Implement step 2 behind an offline entry point using the merged fixtures. Own pr
 ### Codex planner · after 3
 
 Implement step 4 as a pure preview with synthetic prompts and the existing estimate semantics. Show one trivial single-run case and one split case with different eligible models, including handoff cost. Leave dispatch, persistence and approval paths untouched.
+
+## Step 1a implementation notes
+
+[Internal records](../packages/core/src/operator-records.ts) and [synthetic fixtures](../packages/core/test/fixtures/operator-records.ts) provide the common input for discovery and offline lab work. Use the exported guards on sanitized JSON before ingestion. Reject invalid batches before evaluation. The guards check shapes and consistency only. Producers must independently establish source trust and supply opaque local identifiers. Never forward raw provider JSON, credentials or identifiers derived from credentials. Rotate the login revision when identity changes. Use canonical UTC timestamps with milliseconds.
+
+Call `operatorEvidence(target, observations, nowMs, effort)` with all current records in scope, including denials. The helper ignores unrelated, malformed, expired and future records. A fresh denial wins over launch blocks. A block wins over positive evidence. A positive needs both access and launch support in one record. Pass null for provider default. An explicit effort needs matching runtime or owner evidence. A verified result alone cannot authorize a trial, approval or dispatch. A proposal's approval reference must be checked independently against the current scope and policy.
+
+The synthetic fixtures reproduce three distinctions from the December inventory. A cached selector stays unknown even if advertised efforts exist. A different execution lane can block the same selector for multiple reasons. A completed run can establish access while reported effort and spend remain unknown. Fixtures never certify live access.
