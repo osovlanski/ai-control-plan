@@ -129,7 +129,7 @@ function recordedLines(r: RecordedEstimate, n: number): string[] {
 
 /**
  * The short estimate the conversational shell shows beside a preview: duration, tokens, the spend
- * lines and the advisory recommendation, each as served. Pure, like `estimateText`.
+ * lines and the scheduling window, when available. Pure, like `estimateText`.
  */
 export function estimateSummaryLines(t: TaskEstimate): string[] {
   const e = t.estimate;
@@ -139,7 +139,9 @@ export function estimateSummaryLines(t: TaskEstimate): string[] {
     `  duration:           ${range(e.durationMs.range, minutes)}`,
     `  tokens in / out:    ${range(e.tokens.input, count)} · ${range(e.tokens.output, count)}`,
     ...spendLines(e.spend),
-    `  recommendation:     ${r.action}${r.startAt ? ` at ${r.startAt}` : ""}`,
+    r.action === "run-in-window"
+      ? `  optional scheduled window${r.startAt ? ` opens at ${r.startAt}` : " available"}. Confirm to request an immediate start.`
+      : `  recommendation:     ${r.action}${r.startAt ? ` at ${r.startAt}` : ""}`,
   ];
 }
 

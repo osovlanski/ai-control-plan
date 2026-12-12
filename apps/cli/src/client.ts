@@ -19,13 +19,25 @@ export interface PlaneClient {
   /**
    * A GET of a server-sent-event route. `onFrame` gets each `data:` frame's parsed JSON; returning
    * `true` closes the stream, as does aborting `signal`. Resolves when either stops it or the
-   * plane ends the stream.
+   * plane ends the stream or the connection drops. An HTTP failure that is safe to retry
+   * also ends this attempt.
    */
   stream(path: string, onFrame: (frame: unknown) => boolean | void | Promise<boolean | void>, signal?: AbortSignal): Promise<"stopped" | "ended">;
 }
 
 export class PlaneError extends Error {
   constructor(message: string, readonly status?: number, readonly reason?: string) { super(message); this.name = "PlaneError"; }
+}
+
+class PlaneConnectionError extends PlaneError {}
+
+export function retryableRead(error: unknown): boolean {
+  return error instanceof PlaneConnectionError
+    || (error instanceof PlaneError && retryableStatus(error.status));
+}
+
+function retryableStatus(status?: number): boolean {
+  return status !== undefined && [408, 429, 500, 502, 503, 504].includes(status);
 }
 
 /** The plane refuses a non-loopback bind (remote mode is not built), so a bearer never leaves this host. */
@@ -50,7 +62,7 @@ export function selectSecret(secrets: readonly CredentialSecret[], capability: s
 export function httpClient(origin: string, secret: string, fetchImpl: typeof fetch = fetch): PlaneClient {
   const base = assertLoopbackOrigin(origin).origin;
   const fail = (method: string, path: string, e: unknown) =>
-    new PlaneError(`${method} ${path}: no answer from ${base} (${redactSecrets(e instanceof Error ? e.message : String(e))}). Is the plane running?`);
+    new PlaneConnectionError(`${method} ${path}: no answer from ${base} (${redactSecrets(e instanceof Error ? e.message : String(e))}). Is the plane running?`);
   const httpError = (method: string, path: string, res: Response, text: string) => {
     let body: { error?: unknown; reason?: unknown } | undefined;
     try { body = JSON.parse(text); } catch { /* keep the HTTP status */ }
@@ -69,50 +81,56 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
     } catch (e) {
       throw fail(method, path, e);
     }
-    const text = await res.text();
+    const text = await res.text().catch((e: unknown) => { throw fail(method, path, e); });
     if (!res.ok) throw httpError(method, path, res, text);
     return { res, text };
   }
   return {
     async stream(path, onFrame, signal) {
       const controller = new AbortController();
-      if (signal?.aborted) return "stopped";
-      signal?.addEventListener("abort", () => controller.abort(), { once: true });
-      let res: Response;
+      const streamSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+      if (streamSignal.aborted) return "stopped";
       try {
-        res = await fetchImpl(`${base}${path}`, { method: "GET", signal: controller.signal, headers: { authorization: `Bearer ${secret}`, accept: "text/event-stream" } });
-      } catch (e) {
-        if (controller.signal.aborted) return "stopped";
-        throw fail("GET", path, e);
-      }
-      if (!res.ok) throw httpError("GET", path, res, await res.text());
-      if (!res.body) throw new PlaneError(`GET ${path}: HTTP ${res.status} with no stream body`, res.status);
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      try {
-        for (;;) {
-          let chunk: ReadableStreamReadResult<Uint8Array>;
-          try { chunk = await reader.read(); } catch (e) {
-            if (controller.signal.aborted) return "stopped";
-            throw fail("GET", path, e);
+        let res: Response;
+        try {
+          res = await fetchImpl(`${base}${path}`, {
+            method: "GET", signal: streamSignal,
+            headers: { authorization: `Bearer ${secret}`, accept: "text/event-stream" },
+          });
+        } catch {
+          return streamSignal.aborted ? "stopped" : "ended";
+        }
+        if (streamSignal.aborted) return "stopped";
+        if (retryableStatus(res.status)) return "ended";
+        if (!res.ok) throw httpError("GET", path, res, await res.text().catch(() => ""));
+        if (!res.body) throw new PlaneError(`GET ${path}: HTTP ${res.status} with no stream body`, res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        try {
+          while (!streamSignal.aborted) {
+            const chunk = await reader.read().catch(() => undefined);
+            if (streamSignal.aborted) return "stopped";
+            if (!chunk || chunk.done) return "ended";
+            buffer += decoder.decode(chunk.value, { stream: true });
+            let boundary: RegExpExecArray | null;
+            while (!streamSignal.aborted && (boundary = /\r?\n\r?\n/.exec(buffer))) {
+              const block = buffer.slice(0, boundary.index);
+              buffer = buffer.slice(boundary.index + boundary[0].length);
+              const data = block.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+              if (!data) continue; // a comment (":ok") or keep-alive
+              let frame: unknown;
+              try { frame = JSON.parse(data); } catch { throw new PlaneError(`GET ${path}: a stream frame that is not JSON`); }
+              if (await onFrame(frame) === true) return "stopped";
+            }
           }
-          if (chunk.done) return "ended";
-          buffer += decoder.decode(chunk.value, { stream: true });
-          let cut: number;
-          while ((cut = buffer.indexOf("\n\n")) >= 0) {
-            const block = buffer.slice(0, cut);
-            buffer = buffer.slice(cut + 2);
-            const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
-            if (!data) continue; // a comment (":ok") or keep-alive
-            let frame: unknown;
-            try { frame = JSON.parse(data); } catch { throw new PlaneError(`GET ${path}: a stream frame that is not JSON`); }
-            if (await onFrame(frame) === true) return "stopped";
-          }
+          return "stopped";
+        } finally {
+          controller.abort();
+          await reader.cancel().catch(() => undefined);
         }
       } finally {
         controller.abort();
-        await reader.cancel().catch(() => undefined);
       }
     },
     async markdown(path) {

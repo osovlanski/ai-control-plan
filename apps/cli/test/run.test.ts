@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as ModelSelectionModule from "../../api/src/modules/model-selection.js";
 import type { CompositionPreview } from "../../web/src/api.js";
+import { droppingProxy } from "./dropping-proxy.js";
 import { bootComposedPlane, type ComposedPlane } from "./composed-plane.js";
 import { aos, type Plane } from "./helpers.js";
 
@@ -58,7 +59,8 @@ function cli(...args: string[]) {
 
 it("runs on the agent lane from a reviewed default through a live approval to the final result", async () => {
   const repo = await boot();
-  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--run-as", "agent");
+  const proxy = await droppingProxy(plane!.origin);
+  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--run-as", "agent", "--api", proxy.origin);
   try {
     await vi.waitFor(() => expect(run.stdout()).toContain("Start this composition? [y/N]"), { timeout: 25_000 });
     const { id: taskId } = plane!.built.tasks.list()[0]!;
@@ -82,8 +84,11 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     expect(pending).toMatchObject({ code: 0, stderr: "" });
     expect(pending.stdout).toContain("stage needs-you (awaiting-approval)");
     expect(pending.stdout).toMatch(/Pending approvals: 1\nLast event: .*guard\.decision.*provider requested an approval\nVerdict: unavailable/);
+    proxy.drop();
     run.child.stdin.end("y\n");
     const result = await run.closed;
+    expect(proxy.resumes).toHaveLength(1);
+    expect(result.stdout.match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
     expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
     expect(result.stdout).toMatch(/run\.started[\s\S]*approval\.requested[\s\S]*verification\.result/);
     expect(result.stdout).toMatch(new RegExp(`Task ${taskId} · COMPLETED\\nVerdict: passed\\nChecks: .*\\nRun: es_\\S+\\nTokens: 1200 in / 450 out\\nBranch: \\S+\\n$`));
@@ -94,6 +99,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
   } finally {
     run.child.kill();
     await run.closed;
+    await proxy.close();
   }
 }, 75_000);
 
@@ -112,6 +118,42 @@ it.each([
   expect(result.stdout).not.toContain("Start this composition?");
   expect(result.stdout).toContain(`· ${state}\nVerdict:`);
   expect(plane!.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision });
+}, 75_000);
+
+it("reattaches to a detached task and resumes after the approval stream is cut", async () => {
+  await boot();
+  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--yes");
+  run.child.stdin.end("d\n");
+  const detached = await run.closed;
+  expect(detached, detached.stderr).toMatchObject({ code: 0, stderr: "" });
+  const { id } = plane!.built.tasks.list()[0]!;
+  expect(detached.stdout).toContain(`Reattach with aos task attach ${id}`);
+  expect(plane!.built.tasks.get(id)?.state).toBe("RUNNING");
+  expect(plane!.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: null });
+
+  const proxy = await droppingProxy(plane!.origin);
+  const attach = cli("task", "attach", id, "--api", proxy.origin);
+  try {
+    const prompt = "Approve [y], deny [n], or detach [d, default]?";
+    await vi.waitFor(() => expect(attach.stdout()).toContain(prompt), { timeout: 25_000 });
+    expect(attach.stdout()).toContain("Tool input:\nrm -rf ./dist");
+    proxy.drop();
+    attach.child.stdin.end("y\n");
+    const result = await attach.closed;
+    expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
+    expect(proxy.resumes).toHaveLength(1);
+    expect(JSON.parse(proxy.resumes[0]!)).toEqual({ [plane!.db.prepare("SELECT id FROM runs").pluck().get() as string]: expect.any(Number) });
+    expect(result.stdout.split(prompt)).toHaveLength(2);
+    expect(result.stdout.match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
+    expect(result.stdout.match(/ {2}verification\.result {2}/g)).toHaveLength(1);
+    expect(result.stdout).toContain(`Task ${id} · COMPLETED\nVerdict: passed`);
+    expect(plane!.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: "approved" });
+    expect(plane!.db.prepare("SELECT COUNT(*) FROM runs").pluck().get()).toBe(1);
+  } finally {
+    attach.child.kill();
+    await attach.closed;
+    await proxy.close();
+  }
 }, 75_000);
 
 it("leaves the task created on a blank confirmation", async () => {

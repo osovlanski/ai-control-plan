@@ -175,7 +175,7 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
     try {
       output(`Request: ${goal}\nRepository: ${repo}${args["run-as"] ? ` · run as ${args["run-as"]}` : ""}`);
       const signal = watch.signal;
-      const outcome = await driveGoal(goal, { repo, runAs: args["run-as"], conversational: true }, child, options, {
+      await driveGoal(goal, { repo, runAs: args["run-as"], conversational: true }, child, options, {
         print: output,
         ask: prompt => {
           // Require an answer entered after the preview or approval is shown.
@@ -185,7 +185,6 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
         },
         signal,
       });
-      if (outcome.kind === "detached") output(`Task ${outcome.taskId} is still on the plane. Open it from /missions to follow it again.`);
     } catch (e) {
       if (closed.signal.aborted) return;
       const detail = e instanceof Error ? e.message : String(e);

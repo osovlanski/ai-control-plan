@@ -1,13 +1,11 @@
-import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import { specRows } from "../../web/src/composition-format.js";
-import { verificationCheckView } from "../../web/src/orbital.js";
 import { PlaneError } from "./client.js";
 import { checkEstimate, estimateSummaryLines } from "./estimate.js";
 import { compositionModelSelection, modelLines } from "./model-readout.js";
-import { answerApproval, composedDigest, composeTask, createTask, routeTask, startTask, startText } from "./task-actions.js";
-import { approvalText, followTask, readApprovals, readTaskStatus, type TaskConnectOptions, type TaskDeps } from "./task.js";
+import { composedDigest, composeTask, createTask, routeTask, startTask, startText } from "./task-actions.js";
+import { driveAttachedTask, taskExitCode, withTaskInput, type TaskIo, type TaskObservation, type TaskConnectOptions, type TaskDeps } from "./task.js";
 
 export const USAGE = `usage: aos run "<goal>" --repo <alias|path> [--run-as agent] [--assistant <id>] [--model <id>] [--yes]
 
@@ -53,30 +51,6 @@ function previewText(preview: Composition, digest: string, assistant?: string): 
   ].join("\n");
 }
 
-function resultText(result: Awaited<ReturnType<typeof readTaskStatus>>): string {
-  const checks = result.verification?.checks.map(check => `${check.name} ${verificationCheckView(check).label}`).join(" · ");
-  const count = (value: unknown) => typeof value === "number" ? value : "unknown";
-  return [
-    `Task ${result.taskId} · ${result.state}`,
-    `Verdict: ${result.verdict?.label ?? "unavailable"}`,
-    `Checks: ${checks || (result.verification ? "none" : "unavailable")}`,
-    `Run: ${result.runId ?? "none"}`,
-    `Tokens: ${count(result.usage?.inputTokens)} in / ${count(result.usage?.outputTokens)} out`,
-    `Branch: ${result.branch ?? "none recorded"}`,
-  ].join("\n");
-}
-
-function shellWord(word: string): string {
-  return /^[\w./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
-}
-
-function approvalCommand(action: string, taskId: string, requestId: string, opts: TaskConnectOptions): string {
-  const words = ["aos", "task", action, taskId, "--request", requestId];
-  if (opts.api) words.push("--api", opts.api);
-  if (opts.credential) words.push("--credential", opts.credential);
-  return words.map(shellWord).join(" ");
-}
-
 export type GoalOptions = {
   repo: string;
   runAs?: string;
@@ -88,18 +62,7 @@ export type GoalOptions = {
   conversational?: boolean;
 };
 
-export interface GoalIo {
-  print(text: string): void;
-  /** The operator's answer; null (or empty) when the operator cancelled with EOF or Ctrl+C. */
-  ask(prompt: string): Promise<string | null>;
-  /** Aborting it stops following the run; the run itself continues on the plane. */
-  signal?: AbortSignal;
-}
-
-export type GoalOutcome =
-  | { kind: "declined"; taskId: string }
-  | { kind: "detached"; taskId: string; result: Awaited<ReturnType<typeof readTaskStatus>> }
-  | { kind: "finished"; taskId: string; result: Awaited<ReturnType<typeof readTaskStatus>> };
+export type GoalOutcome = { kind: "declined"; taskId: string } | TaskObservation;
 
 function candidateLines(route: Awaited<ReturnType<typeof routeTask>>): string[] {
   return route.candidates.map(candidate =>
@@ -123,7 +86,7 @@ async function estimateLines(deps: TaskDeps, opts: TaskConnectOptions, taskId: s
  * result and verification. `aos run` and the conversational `aos shell` both drive this; every
  * write is a plane route under the credential's own capabilities.
  */
-export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDeps, opts: TaskConnectOptions, io: GoalIo): Promise<GoalOutcome> {
+export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDeps, opts: TaskConnectOptions, io: TaskIo): Promise<GoalOutcome> {
   const { print, ask } = io;
   const selection = { assistant: options.assistant, model: options.model };
   const writer = deps.connect("commands.write", opts);
@@ -179,39 +142,7 @@ export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDe
   }
   print(startText(await startTask(starter, taskId, selection, digest)));
 
-  let detached = false;
-  const prompted = new Set<string>();
-  await followTask(taskId, false, { ...deps, signal: io.signal }, opts, print, async state => {
-    if (state.stage?.rule !== "awaiting-approval") return state.stage?.value === "needs-you";
-    const approvals = await readApprovals(taskId, deps, opts);
-    for (const approval of approvals) {
-      const { requestId } = approval;
-      if (prompted.has(requestId)) continue;
-      prompted.add(requestId);
-      print(`Approval required · ${approvalText(approval)}`);
-      print([approvalCommand("approve", taskId, requestId, opts), approvalCommand("deny", taskId, requestId, opts)].join("\n"));
-      const answer = async (prompt: string) => (await ask(prompt))?.trim().toLowerCase();
-      let choice = await answer("Approve [y], deny [n], or detach [d, default]?");
-      while (choice && !["y", "n", "d"].includes(choice)) {
-        choice = await answer("Enter y, n, or d.");
-      }
-      if (!choice || choice === "d" || io.signal?.aborted) {
-        detached = true;
-        print("Detached with the approval pending.");
-        return true;
-      }
-      await answerApproval(writer, taskId, requestId, choice === "y");
-    }
-    return false;
-  });
-  if (io.signal?.aborted && !detached) {
-    detached = true;
-    print("Detached. The run continues on the plane.");
-  }
-
-  const result = await readTaskStatus(taskId, deps, opts);
-  print(resultText(result));
-  return { kind: detached ? "detached" : "finished", taskId, result };
+  return driveAttachedTask(taskId, deps, opts, io);
 }
 
 export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.ReadableStream }): Promise<number> {
@@ -221,7 +152,8 @@ export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.R
   const { values, positionals: [goal, ...extra] } = parsed;
   if (values.help) { deps.out(USAGE); return 0; }
   if (!goal?.trim() || extra.length) return usage('aos run needs one nonblank goal. Quote goals containing spaces.');
-  if (!values.repo?.trim()) return usage("--repo is required");
+  const repo = values.repo;
+  if (!repo?.trim()) return usage("--repo is required");
   if (values["run-as"] !== undefined && values["run-as"] !== "agent") return usage("--run-as accepts only agent");
   for (const flag of ["assistant", "model"] as const) {
     const value = values[flag];
@@ -229,29 +161,14 @@ export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.R
   }
 
   const opts = { api: values.api, credential: values.credential };
-  const print = (text: string) => deps.out(redactSecrets(stripVTControlCharacters(text)));
-  let input: ReturnType<typeof createInterface> | undefined;
-  let lines: ReturnType<ReturnType<typeof createInterface>[typeof Symbol.asyncIterator]> | undefined;
-  async function ask(prompt: string) {
-    lines ??= (input = createInterface({ input: deps.input, terminal: false, crlfDelay: Infinity }))[Symbol.asyncIterator]();
-    print(prompt);
-    const line = await lines.next();
-    return line.done ? "" : line.value.trim().toLowerCase();
-  }
-
   try {
-    const outcome = await driveGoal(goal.trim(), {
-      repo: values.repo, runAs: values["run-as"], assistant: values.assistant, model: values.model, yes: values.yes,
-    }, deps, opts, { print, ask });
-    if (outcome.kind !== "finished") return 0;
-    const { result } = outcome;
-    return result.state === "COMPLETED" && (!result.verdict || result.verdict.label === "passed") ? 0 : 1;
+    return await withTaskInput(deps, async io => taskExitCode(await driveGoal(goal.trim(), {
+      repo, runAs: values["run-as"], assistant: values.assistant, model: values.model, yes: values.yes,
+    }, deps, opts, io)));
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     const drift = e instanceof PlaneError && ["route_changed", "composition_drift"].includes(e.reason ?? "");
     deps.err(redactSecrets(stripVTControlCharacters(`aos run: ${detail}${drift ? " Preview the existing task again before confirming a new digest." : ""}`)));
     return 1;
-  } finally {
-    input?.close();
   }
 }

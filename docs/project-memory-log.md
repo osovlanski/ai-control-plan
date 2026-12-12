@@ -1320,3 +1320,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 ## 2026-12-12 — Model selection readouts (PROPOSED)
 
 - API 2.36 adds model selection provenance to route, composition preview, estimate routing, and the task's run records. A shadow suggestion belongs to the routing decision that produced it. A later preview cannot change the suggestion shown for an existing run. The estimate's display provenance is independent of its historical cohort inputs.
+
+## 2026-12-12 — CLI follow resume (PROPOSED)
+
+- API 2.37 adds `since-seq` to the existing `events.read` task history route. The CLI subscribes to `events.stream` first and catches up from durable history under the separate read grant. This also works with older planes that ignore the cursor because the follower deduplicates by run ID and sequence.

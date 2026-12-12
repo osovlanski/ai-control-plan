@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { connect } from "../src/client.js";
 import { runInbox } from "../src/inbox.js";
 import { runShell } from "../src/shell.js";
+import { droppingProxy } from "./dropping-proxy.js";
 import { bootComposedPlane } from "./composed-plane.js";
 import { bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
@@ -189,9 +190,15 @@ it("leaves the task created when the operator declines after an unavailable esti
   }
 }, 25_000);
 
-it("reviews a re-route, confirms its digest, and follows live approval through the result", async () => {
+it("confirms a re-route for immediate start and reconnects after the live approval stream drops", async () => {
   const { plane, repo, close } = await bootComposedPlane(["fake", "fake-alt"]);
-  const shell = openShell(plane, ["--repo", "fixture", "--run-as", "agent"]);
+  const proxy = await droppingProxy(plane.origin);
+  const windowStart = "2026-12-13T09:00:00.000Z";
+  const shell = openShell({ ...plane, origin: proxy.origin }, ["--repo", "fixture", "--run-as", "agent"], async (url, init) => {
+    const response = await fetch(url, init);
+    if (!response.ok || !new URL(String(url)).pathname.endsWith("/estimate")) return response;
+    return Response.json({ ...await response.json(), recommendation: { action: "run-in-window", startAt: windowStart } });
+  });
   const goal = "Review the fixture [FAKE:APPROVAL]";
   try {
     await shell.see(MISSION);
@@ -207,6 +214,8 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
     expect(initial).toContain("  fake: eligible");
     expect(initial).toContain("  fake-alt: eligible");
     expect(initial).toContain(`Estimate (ADVISORY, low / typical / high): ${first} · confidence`);
+    expect(initial).toContain(`optional scheduled window opens at ${windowStart}. Confirm to request an immediate start.`);
+    expect(initial).not.toContain("recommendation:     run-in-window");
 
     shell.clear();
     shell.write("a missing");
@@ -234,9 +243,12 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
     expect(requestId).toBeDefined();
     expect(plane.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: null });
     expect(shell.requests.some(request => request.path.endsWith("/input"))).toBe(false);
+    proxy.drop();
     shell.write("y");
     await shell.see(`Task ${id} · COMPLETED\nVerdict: passed`);
     expect(shell.text()).toMatch(/run\.started[\s\S]*approval\.requested[\s\S]*verification\.result[\s\S]*Verdict: passed\nChecks: .+\nRun: es_\S+\nTokens: 1200 in \/ 450 out\nBranch: \S+/);
+    expect(proxy.resumes).toHaveLength(1);
+    expect(shell.text().match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
     const base = `/api/tasks/${id}`;
     const paths = [`${base}/estimate?assistant=${assistant}`, `${base}/start`, `${base}/events/stream`, `${base}/input`];
     expect(shell.requests.filter(request => paths.includes(request.path))).toEqual([
@@ -244,6 +256,7 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
       { method: "POST", path: `${base}/start`, body: { assistantId: assistant, idempotencyKey: expect.any(String), confirm: { compositionDigest: digest } } },
       { method: "GET", path: `${base}/events/stream`, body: undefined },
       { method: "POST", path: `${base}/input`, body: { kind: "approval", requestId, approved: true } },
+      { method: "GET", path: `${base}/events/stream`, body: undefined },
     ]);
     expect(plane.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: "approved" });
     shell.write("/quit");
@@ -251,6 +264,7 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
     expect(shell.errors).toEqual([]);
   } finally {
     await shell.close();
+    await proxy.close();
     await close();
   }
 }, 25_000);
