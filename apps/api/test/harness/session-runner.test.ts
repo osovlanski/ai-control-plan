@@ -1512,6 +1512,15 @@ describe("the provider-reported effort on the run row (P1-5)", () => {
     expect(effortOf()).toEqual({ v: "high", s: "run.started" });
   });
 
+  it("preserves client settings on the event only, outside the run's effort cohort", async () => {
+    const clientReasoningEffort = { value: "high", source: "codex-app-server.thread/start", scope: "thread" };
+    const result = await new SessionRunner(deps(startedAdapter([{ clientReasoningEffort }]))).run(request());
+    expect(result.terminalState).toBe("COMPLETED");
+    const started = events(sessionOf()).find(e => e.type === "run.started");
+    expect(JSON.parse(started!.payload!)).toEqual({ clientReasoningEffort });
+    expect(effortOf()).toEqual({ v: null, s: null });
+  });
+
   it("is write-once: a later run.started cannot rewrite the first report", async () => {
     await new SessionRunner(deps(startedAdapter([{ effort: "medium" }, { effort: "max" }]))).run(request());
     expect(effortOf()).toEqual({ v: "medium", s: "run.started" });
@@ -1591,6 +1600,12 @@ describe("the planned effort applied at launch (P1-5 follow-up, models.selection
     const { adapter } = capturing({ effort: "medium" });
     await new SessionRunner(deps(adapter, { plannedEffort: () => "max" })).run(request());
     expect(effortOf()).toEqual({ v: "medium", s: "run.started" });
+  });
+
+  it("a next-request client setting does not overwrite the effort applied by Plane", async () => {
+    const { adapter } = capturing({ clientReasoningEffort: { value: "low", source: "claude-code.system/init", scope: "next-request" } });
+    await new SessionRunner(deps(adapter, { plannedEffort: () => "max" })).run(request());
+    expect(effortOf()).toEqual({ v: "max", s: "applied" });
   });
 
   it("a plan that names nothing hands no effort", async () => {
