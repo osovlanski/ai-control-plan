@@ -20,7 +20,7 @@ import type { CatalogObservation, CatalogSource } from './model-catalog.js';
  *     promises the fields below.)
  *   - auth: a single `x-api-key` request header (no OAuth, no signing, no body)
  *   - response root: `{ tier, intelligence_index_version, pagination, data[] }`
- *       - `intelligence_index_version` — a NUMBER, major.minor (e.g. 4.1); the
+ *       - `intelligence_index_version` — a number (e.g. 4.1 or 5); the
  *         methodology release every `evaluations.*` index belongs to
  *       - `pagination` — `{ page, page_size, total_pages, has_more }`; the client
  *         follows `has_more` up to `AA_MAX_PAGES` (below)
@@ -28,7 +28,8 @@ import type { CatalogObservation, CatalogSource } from './model-catalog.js';
  *     `slug` (display/diagnostic only), `model_creator { id, name }`,
  *     `release_date` (the MODEL's release date, or null — NOT a benchmark
  *     publication date), `evaluations.artificial_analysis_coding_index`,
- *     `performance.median_output_tokens_per_second`
+ *     `performance.median_output_tokens_per_second` (legacy),
+ *     `performance_v3.mean_output_tokens_per_second`
  *   - the free tier is rate-limited; the effective limit is returned in the
  *     `X-RateLimit-*` response headers and its published value has changed
  *     between AA announcements, so no fixed number is asserted here. This client
@@ -45,7 +46,7 @@ import type { CatalogObservation, CatalogSource } from './model-catalog.js';
  *
  * This source receives ONLY `{ fetch }` (I-M3): it structurally cannot see a
  * task, prompt, repository, transcript, usage or routing decision, so none can
- * leak. It supplies PRIOR evidence about model intelligence only — it never
+ * leak. It supplies PRIOR evidence about model performance only — it never
  * chooses a model, never writes price evidence, never grants availability.
  */
 
@@ -55,11 +56,23 @@ export const AA_ATTRIBUTION = 'Artificial Analysis — https://artificialanalysi
 /** Hard cap on paginated requests per refresh — bounds a broken `has_more`. */
 export const AA_MAX_PAGES = 20;
 /**
- * `/language/models/free` reports speed at AA's default measurement (medium
+ * Legacy `performance` reports speed at AA's default measurement (medium
  * prompt length, ~1k tokens) — the endpoint takes no `prompt_type`, so the
  * configuration is fixed and recorded verbatim, not guessed per row.
  */
 export const AA_SPEED_CONFIGURATION = 'prompt_length=medium (AA free-tier default)';
+const AA_SPEED_MEASUREMENTS = {
+  legacy: {
+    metric: 'median_output_tokens_per_second',
+    release: 'aa-speed-measurement',
+    configuration: AA_SPEED_CONFIGURATION,
+  },
+  v3: {
+    metric: 'mean_output_tokens_per_second',
+    release: 'aa-speed-measurement-v3',
+    configuration: 'statistic=mean (AA free-tier performance_v3)',
+  },
+};
 
 /**
  * Fixed absolute scales for `aa-normalization-v1`. Provider-neutral: they are
@@ -94,19 +107,12 @@ const AA_DIAGNOSTIC_CREATOR = 'anthropic';
  * here, or whose creator does not match the listed one, is left unmatched (§13),
  * never attached to a near-named model.
  *
- * Reasoning / effort variants: AA benchmarks those as SEPARATE model `id`s
- * (e.g. a distinct id for a "…max" configuration), so the exact-id join here
- * cannot pull a variant's score onto the base model — a variant id is simply
- * absent from this table and its row is unmatched. That is the intended
- * behaviour: a wrong benchmark attribution is worse than a missing prior.
+ * AA benchmarks reasoning and effort variants as separate model `id`s.
+ * Each reviewed effort row records its configuration on the prior. Variants
+ * without a reviewed entry stay unmatched.
  *
- * NOTE (2026-11-07): the first live refresh mapped 0 of 726 rows. The `aaId`
- * values below are slug-shaped guesses, not AA's stable ids, so they cannot
- * join; they stay only until a grounded change replaces them. Every new `aaId`
- * and `aaCreatorId` MUST be copied from the grounding list a refresh records
- * (`AA_DIAGNOSTIC_LIMIT`, K8 doc §17.2), never from a slug or a mirror. AA's
- * plain 5.5 slug is the max-effort row. A wrong `aaId` yields an unmatched row,
- * never a misattribution (the id-exact join + creator gate rule that out).
+ * Every new `aaId` and `aaCreatorId` comes from the refresh grounding list
+ * (`AA_DIAGNOSTIC_LIMIT`, K8 doc §17.2). AA's plain 5.5 slug is the max-effort row.
  */
 export interface AaModelMapEntry {
   /** AA's stable model `id`. The join authority. */
@@ -133,8 +139,8 @@ export interface AaModelMapEntry {
 }
 export type AaEffort = 'max' | 'xhigh' | 'high' | 'medium' | 'low';
 /**
- * One AA effort row for a seeded Anthropic model (grounded 2026-11-19 from the
- * refresh grounding list; `aaCreatorId` is the creator id that list recorded).
+ * One AA effort row for an Anthropic model (grounded in the refresh lists;
+ * `aaCreatorId` is the creator id those lists recorded).
  * The catalog identity is the model the AA row names, with the effort kept on the
  * prior rather than in the identity, so an effort-specific score reaches only a
  * candidate whose runs reported that effort (P1-5; K8 doc §17a).
@@ -173,6 +179,9 @@ export const AA_MODEL_MAP: AaModelMapEntry[] = [
   aaEffortRow('9d7d72cd-d95d-45a0-b109-4ad292c9aabd', 'claude-fable-5-1-high', 'claude-fable-5-1', 'high'),
   aaEffortRow('3b7de71c-e034-4591-8ca6-6b6be2fa471f', 'claude-fable-5-1-medium', 'claude-fable-5-1', 'medium'),
   aaEffortRow('05776db7-f5c0-40f7-b824-079160f8cfa8', 'claude-fable-5-1-low', 'claude-fable-5-1', 'low'),
+  // Grounded from the v5 free-tier read, with the effort named by each row.
+  aaEffortRow('0c9b4e05-9259-42cc-b40e-d6acbbeaa7e8', 'claude-fable-5-2-medium', 'claude-fable-5-2', 'medium'),
+  aaEffortRow('20829974-af06-497e-9f42-77fb958d43b9', 'claude-haiku-5-5-high', 'claude-haiku-5-5', 'high'),
   // Claude Opus 5.5: AA scores each effort as its own id.
   aaEffortRow('2f3c4dc9-a450-4303-8697-0237257cf08f', 'claude-opus-5-5', 'claude-opus-5-5', 'max'),
   aaEffortRow('4416ca93-fde6-4b7b-abbc-3a6be109cc3d', 'claude-opus-5-5-low', 'claude-opus-5-5', 'low'),
@@ -251,6 +260,7 @@ interface AaRow {
   model_creator?: AaCreator | null;
   evaluations?: AaEvaluations | null;
   performance?: AaPerformance | null;
+  performance_v3?: unknown;
   // AA also returns `pricing.*` here. K8 deliberately does not read it:
   // external benchmark price is never price authority (§21).
 }
@@ -293,10 +303,10 @@ function isDiagnosticCreator(row: AaRow): boolean {
   return [c?.id, c?.slug, c?.name].some((v) => str(v)?.toLowerCase() === AA_DIAGNOSTIC_CREATOR);
 }
 
-/** Preserve the first finite value across documented fields and existing fallbacks. */
-function readMetric(...values: unknown[]): number | 'missing' | 'invalid' {
+/** Preserve the first usable value across documented fields and existing fallbacks. */
+function readMetric(values: unknown[], minimum = -Infinity): number | 'missing' | 'invalid' {
   for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'number' && Number.isFinite(value) && value >= minimum) return value;
   }
   return values.every((value) => value === undefined || value === null) ? 'missing' : 'invalid';
 }
@@ -304,22 +314,30 @@ function readMetric(...values: unknown[]): number | 'missing' | 'invalid' {
 /** The coding index, from the documented `evaluations` location (flat fallback for resilience). */
 function readCodingIndex(row: AaRow) {
   const evals = row.evaluations ?? undefined;
-  return readMetric(
+  return readMetric([
     evals?.artificial_analysis_coding_index,
     evals?.coding_index,
     (row as Record<string, unknown>).artificial_analysis_coding_index,
-  );
+  ]);
 }
 
-/** Output speed, from the documented `performance.median_output_tokens_per_second`. */
-function readSpeed(row: AaRow) {
-  return readMetric(
+/** Legacy output speed, from `performance.median_output_tokens_per_second`. */
+function readMedianSpeed(row: AaRow) {
+  return readMetric([
     row.performance?.median_output_tokens_per_second,
     (row as Record<string, unknown>).median_output_tokens_per_second,
-  );
+  ], 0);
 }
 
-/** The intelligence-index methodology version — a documented ROOT field, number major.minor. */
+/** The v3 mean is a separate measurement, with no legacy field aliases. */
+function readV3MeanSpeed(row: AaRow) {
+  const performance = row.performance_v3;
+  if (performance === undefined || performance === null) return 'missing';
+  if (typeof performance !== 'object' || Array.isArray(performance)) return 'invalid';
+  return readMetric([(performance as Record<string, unknown>).mean_output_tokens_per_second], 0);
+}
+
+/** The intelligence-index methodology version from the response root. */
 function readIndexVersion(body: AaBody): string | undefined {
   const raw = body.intelligence_index_version;
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
@@ -434,6 +452,7 @@ export function parseAaBody(
   const noPriorReasons = {
     coding: { missing: 0, invalid: 0, noBenchmarkRelease: 0 },
     speed: { missing: 0, invalid: 0 },
+    speedV3: { missing: 0, invalid: 0 },
   };
   const diagRows: AaUnmatchedRow[] = [];
   const diagCreatorIds: string[] = [];
@@ -494,22 +513,26 @@ export function parseAaBody(
     }
 
     // --- speed: identified by its measurement configuration, not the index --
-    const speedRaw = readSpeed(row);
+    const speedMedian = readMedianSpeed(row);
+    const speedMean = readV3MeanSpeed(row);
+    const speedRaw = typeof speedMedian === 'number' ? speedMedian : speedMean;
     if (typeof speedRaw === 'number') {
       const normalized = normalizeBenchmark({ value: speedRaw, direction: 'higher', scaleMax: AA_SPEED_SCALE_MAX });
       if (normalized !== undefined) {
-        priors.push(speedPrior(id, slug, speedRaw, normalized, modelReleaseDate, observedAt, nowMs, target.effort));
+        const measurement = typeof speedMedian === 'number' ? 'legacy' : 'v3';
+        priors.push(speedPrior(id, slug, speedRaw, normalized, measurement, modelReleaseDate, observedAt, nowMs, target.effort));
       }
     }
 
     if (priors.length === 0) {
       // Keep the legacy rollup and expose this subset separately. Each row
-      // contributes one reason per dimension, with no source values recorded.
+      // contributes one reason per dimension and a v3 reason, with no source
+      // values recorded.
       matchedWithoutPriors += 1;
       const codingReason = typeof codingRaw === 'number' ? (release ? 'invalid' : 'noBenchmarkRelease') : codingRaw;
-      const speedReason = typeof speedRaw === 'number' ? 'invalid' : speedRaw;
       noPriorReasons.coding[codingReason] += 1;
-      noPriorReasons.speed[speedReason] += 1;
+      noPriorReasons.speed[speedMedian === 'missing' && speedMean === 'missing' ? 'missing' : 'invalid'] += 1;
+      noPriorReasons.speedV3[speedMean === 'missing' ? 'missing' : 'invalid'] += 1;
       continue;
     }
     mapped += 1;
@@ -598,18 +621,20 @@ function speedPrior(
   aaSlug: string | undefined,
   value: number,
   normalized: number,
+  measurement: keyof typeof AA_SPEED_MEASUREMENTS,
   modelReleaseDate: string | undefined,
   observedAt: string,
   nowMs: number,
   effort?: AaEffort,
 ): BenchmarkPrior {
+  const { metric, release, configuration } = AA_SPEED_MEASUREMENTS[measurement];
   const provenance: Provenance = {
     source: 'external:artificial-analysis',
     tier: 'external-benchmark',
     observedAt,
     benchmark: {
-      release: 'aa-speed-measurement',
-      configuration: effort ? `${AA_SPEED_CONFIGURATION}; effort=${effort}` : AA_SPEED_CONFIGURATION,
+      release,
+      configuration: effort ? `${configuration}; effort=${effort}` : configuration,
       category: 'speed',
       ...(aaSlug ? { sourceSlug: aaSlug } : {}),
       ...(modelReleaseDate ? { modelReleaseDate } : {}),
@@ -620,7 +645,7 @@ function speedPrior(
   return {
     dimension: 'speed',
     normalized,
-    raw: { metric: 'median_output_tokens_per_second', value, unit: 'tokens/second' },
+    raw: { metric, value, unit: 'tokens/second' },
     sourceModelId: aaId,
     normalizationVersion: AA_NORMALIZATION_VERSION,
     provenance,

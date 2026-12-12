@@ -31,13 +31,14 @@ import { ModelCatalogService } from '../src/modules/model-catalog.js';
 import { randomBytes } from 'node:crypto';
 import { atomicWriteCredential, credentialPath, readCredential } from '../src/auth/credential-file.js';
 import fixture from './fixtures/artificial-analysis-models.json' with { type: 'json' };
+import v5Fixture from './fixtures/artificial-analysis-models-v5.json' with { type: 'json' };
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = 'fake-a' as AssistantId;
 let clock = new Date('2030-01-01T00:00:00Z');
 const now = () => clock;
 /** A placeholder credential value — not a real key, not token-shaped. */
-const FAKE_KEY = 'aa-test-placeholder';
+const FAKE_KEY = 'FAKE-aa-api-key-not-real';
 
 async function boot(sources: CatalogSource[] = [], fetchImpl?: typeof globalThis.fetch) {
   home = mkdtempSync(join(tmpdir(), 'k8-aa-'));
@@ -507,6 +508,85 @@ describe('missing values', () => {
   });
 });
 
+describe('v5 free-tier performance', () => {
+  const mapped = v5Fixture.data[0]!;
+  const parse = (rows: unknown[]) =>
+    parseAaBody({ ...v5Fixture, data: rows }, now().toISOString(), now().getTime());
+
+  it('refreshes the catalog offline and exposes the v3 mean with its own provenance', async () => {
+    const collect = createArtificialAnalysisSource({ apiKey: FAKE_KEY, now });
+    const fetchFixture: typeof globalThis.fetch = async (url) => {
+      expect(url).toBe(`${AA_ENDPOINT}?page=1`);
+      return Response.json(v5Fixture);
+    };
+    await boot([collect], fetchFixture);
+    const attempts = await built.modelCatalog.refresh();
+    expect(attempts.find((attempt) => attempt.source === 'artificial-analysis')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('1 page(s); 2 rows: 1 mapped, 1 unmatched; anthropic unmatched 1'),
+    });
+
+    const modelKey = 'anthropic:claude-opus-5-5';
+    const detail = await built.app.inject({ method: 'GET', url: `/api/models/${modelKey}`, headers: headers() });
+    expect(detail.statusCode).toBe(200);
+    const evidence = detail.json().evidence.find((row: { source: string }) => row.source === 'external:artificial-analysis');
+    const priors = evidence.observation.benchmarks;
+    expect(priors).toMatchObject([{
+      dimension: 'speed',
+      normalized: 0.5,
+      normalizationVersion: 'aa-normalization-v1',
+      raw: { metric: 'mean_output_tokens_per_second', value: 100, unit: 'tokens/second' },
+      sourceModelId: mapped.id,
+      provenance: {
+        source: 'external:artificial-analysis',
+        tier: 'external-benchmark',
+        attribution: 'Artificial Analysis — https://artificialanalysis.ai/',
+        benchmark: {
+          release: 'aa-speed-measurement-v3',
+          configuration: 'statistic=mean (AA free-tier performance_v3); effort=max',
+          category: 'speed',
+          sourceSlug: mapped.slug,
+        },
+      },
+    }]);
+    expect(priors[0].provenance.benchmark.publishedAt).toBeUndefined();
+    const entry = built.modelCatalog.list().find((model) => model.modelKey === modelKey);
+    expect(entry?.benchmarkPriors).toEqual(priors);
+    expect(entry?.availableVia).toEqual([]);
+  });
+
+  it.each([
+    { performance: { median_output_tokens_per_second: 88 } },
+    { median_output_tokens_per_second: 88 },
+  ])('prefers a usable legacy median to a v3 mean (%j)', (legacy) => {
+    const { observations } = parse([{ ...mapped, ...legacy }]);
+    expect(observations[0]?.benchmarks).toMatchObject([{
+      raw: { metric: 'median_output_tokens_per_second', value: 88 },
+      provenance: { benchmark: { release: 'aa-speed-measurement', configuration: `${AA_SPEED_CONFIGURATION}; effort=max` } },
+    }]);
+  });
+
+  it.each(['88', -88])('uses the v3 mean when the legacy median is invalid (%j)', (median) => {
+    const { observations } = parse([{ ...mapped, performance: { median_output_tokens_per_second: median } }]);
+    expect(observations[0]?.benchmarks).toMatchObject([{ raw: { metric: 'mean_output_tokens_per_second', value: 100 } }]);
+  });
+
+  it('counts v3 absence and invalid values without persisting their contents', () => {
+    const { observations, detail, unmatchedAnthropic } = parse([
+      { ...mapped, performance_v3: null },
+      { ...mapped, performance_v3: { mean_output_tokens_per_second: null } },
+      { ...mapped, performance_v3: { mean_output_tokens_per_second: Infinity } },
+      { ...mapped, performance_v3: { mean_output_tokens_per_second: -100 } },
+      { ...mapped, performance_v3: { mean_output_tokens_per_second: 'FAKE-v3-throughput-not-real' } },
+      { ...mapped, performance_v3: 123.4567 },
+    ]);
+    expect(observations).toEqual([]);
+    expect(unmatchedAnthropic.total).toBe(0);
+    expect(detail).toBe('6 rows: 0 mapped, 6 unmatched; 0 unknown-id, 6 matched-without-priors (included in unmatched) ' +
+      'reasons={"coding":{"missing":6,"invalid":0,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":4},"speedV3":{"missing":2,"invalid":4}}');
+  });
+});
+
 describe('exact matches without usable priors', () => {
   const mapped = AA_MODEL_MAP[0]!;
   const row = { id: mapped.aaId, model_creator: { id: mapped.aaCreatorId, name: 'Anthropic' } };
@@ -523,7 +603,7 @@ describe('exact matches without usable priors', () => {
     expect(observations).toEqual([]);
     expect(unmatchedAnthropic.total).toBe(0);
     expect(detail).toBe('4 rows: 0 mapped, 4 unmatched; 0 unknown-id, 4 matched-without-priors (included in unmatched) ' +
-      'reasons={"coding":{"missing":2,"invalid":2,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":2}}');
+      'reasons={"coding":{"missing":2,"invalid":2,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":2},"speedV3":{"missing":4,"invalid":0}}');
   });
 
   it('keeps the existing fallbacks and emits a prior whenever one dimension is usable', () => {
@@ -556,7 +636,7 @@ describe('exact matches without usable priors', () => {
     expect(report.status).toBe('ok');
     expect(report.detail).toContain(`${data.length} rows: 1 mapped, ${matchedWithoutPriors + 1} unmatched, 1 creator-mismatch, ` +
       `${matchedWithoutPriors + 1} coding priors skipped (no benchmark release); 1 unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
-      `reasons={"coding":{"missing":0,"invalid":0,"noBenchmarkRelease":${matchedWithoutPriors}},"speed":{"missing":0,"invalid":${matchedWithoutPriors}}}`);
+      `reasons={"coding":{"missing":0,"invalid":0,"noBenchmarkRelease":${matchedWithoutPriors}},"speed":{"missing":0,"invalid":${matchedWithoutPriors}},"speedV3":{"missing":${matchedWithoutPriors},"invalid":0}}`);
     expect(report.detail).toContain('anthropic unmatched 2 (listed 2, cap 200)');
     expect(report.detail).toContain('unknown-id-row');
     expect(report.detail).toContain('wrong-creator-row');
@@ -788,19 +868,40 @@ describe('grounded AA effort rows', () => {
     ...over,
   });
 
-  it('every effort row is a distinct id under the recorded creator and names a seeded Anthropic model', () => {
-    expect(efforts).toHaveLength(25);
+  it('every effort row is a distinct id under the recorded Anthropic creator', () => {
+    expect(efforts).toHaveLength(27);
     expect(new Set(AA_MODEL_MAP.map((m) => m.aaId)).size).toBe(AA_MODEL_MAP.length);
     for (const m of efforts) {
       expect(m.aaCreatorId).toBe(CREATOR);
       expect(m.provider).toBe('anthropic');
-      expect(['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-sonnet-5']).toContain(m.modelId);
+      expect(['claude-fable-5-1', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-sonnet-5']).toContain(m.modelId);
       expect(m.aaId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
       expect(m.evidence).toContain(`${m.effort}-effort`);
     }
     // One row per effort per model: no model has the same effort twice.
     const seen = new Set(efforts.map((m) => `${m.modelId}/${m.effort}`));
     expect(seen.size).toBe(efforts.length);
+  });
+
+  it('grounds the v5 Fable 5.2 medium and Haiku 5.5 high rows without establishing catalog identities', async () => {
+    const data = [
+      aaRow('0c9b4e05-9259-42cc-b40e-d6acbbeaa7e8', { slug: 'claude-fable-5-2-medium' }),
+      aaRow('20829974-af06-497e-9f42-77fb958d43b9', { slug: 'claude-haiku-5-5-high' }),
+    ];
+    const body = { intelligence_index_version: 5, data };
+    const { observations } = parseAaBody(body, now().toISOString(), now().getTime());
+    expect(observations.map((observation) => [
+      observation.provider,
+      observation.modelId,
+      observation.benchmarks?.[0]?.provenance.benchmark?.configuration,
+    ])).toEqual([
+      ['anthropic', 'claude-fable-5-2', 'effort=medium'],
+      ['anthropic', 'claude-haiku-5-5', 'effort=high'],
+    ]);
+    await boot([aaFixtureSource(body)]);
+    await built.modelCatalog.refresh();
+    expect(built.modelCatalog.resolve('anthropic:claude-fable-5-2').entry).toBeUndefined();
+    expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry).toBeUndefined();
   });
 
   it('maps each effort row to its model and tags the prior with that effort, never blending efforts', () => {
