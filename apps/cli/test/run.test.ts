@@ -1,17 +1,11 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
-import { assembleBundle, type BundleRequest } from "../../api/src/bundle-contract.js";
 import type * as ModelSelectionModule from "../../api/src/modules/model-selection.js";
-import { computeSnapshotDigest, REGISTRY_VERSION_HEADER } from "../../api/src/registry-contract.js";
 import type { CompositionPreview } from "../../web/src/api.js";
-import { aos, bootPlane, type Plane } from "./helpers.js";
+import { bootComposedPlane, type ComposedPlane } from "./composed-plane.js";
+import { aos, type Plane } from "./helpers.js";
 
 // Control K13's result while the real router, composer and CLI carry its provenance.
 const k13 = vi.hoisted(() => ({ mode: undefined as "shadow" | "applied" | undefined }));
@@ -34,7 +28,6 @@ vi.mock("../../api/src/modules/model-selection.js", async importOriginal => {
 });
 
 const BIN = fileURLToPath(new URL("../bin/aos.mjs", import.meta.url));
-const TOKEN = "FAKE-registry-not-real";
 let composed: ComposedPlane | undefined;
 let plane: Plane | undefined;
 

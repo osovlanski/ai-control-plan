@@ -135,7 +135,7 @@ export function estimateSummaryLines(t: TaskEstimate): string[] {
   const e = t.estimate;
   const r = t.recommendation;
   return [
-    `Estimate (ADVISORY, low / typical / high): confidence ${e.confidence} · ${e.evidence.sampleSize} comparable run(s)`,
+    `Estimate (ADVISORY, low / typical / high): ${e.subject.assistantId ?? "no eligible assistant"} · confidence ${e.confidence} · ${e.evidence.sampleSize} comparable run(s)`,
     `  duration:           ${range(e.durationMs.range, minutes)}`,
     `  tokens in / out:    ${range(e.tokens.input, count)} · ${range(e.tokens.output, count)}`,
     ...spendLines(e.spend),

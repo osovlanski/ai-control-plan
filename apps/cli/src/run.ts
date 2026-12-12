@@ -30,12 +30,16 @@ function parse(argv: string[]) {
   });
 }
 
-function previewText(preview: Awaited<ReturnType<typeof composeTask>>, digest: string): string {
+type Composition = Awaited<ReturnType<typeof composeTask>>;
+
+function compositionAssistant(preview: Composition): string | undefined {
+  const model = preview.specDraft!.model.primary.id;
+  const ref = preview.decision.stages.find(s => s.stage === "harness_model")?.chosen[0];
+  return ref?.endsWith(`/${model}`) ? ref.slice(0, -model.length - 1) : ref;
+}
+
+function previewText(preview: Composition, digest: string, assistant?: string): string {
   const spec = preview.specDraft!;
-  const model = spec.model.primary.id;
-  const stage = preview.decision.stages.find(s => s.stage === "harness_model");
-  const ref = stage?.chosen[0];
-  const assistant = ref?.endsWith(`/${model}`) ? ref.slice(0, -model.length - 1) : ref;
   const rows = specRows(spec);
   const caps = rows.filter(row => row.label.endsWith(" cap"));
   const provisioning = spec.provisioning;
@@ -132,11 +136,12 @@ export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDe
     // A route makes the initial assistant choice visible. Compose independently evaluates the
     // same inputs and its own chosen assistant is part of the digest we show and confirm.
     print(`Route: ${route.chosen ?? "no eligible assistant"} · ${route.ruleFired}`);
-    if (options.conversational) print(candidateLines(route).join("\n"));
+    if (options.conversational && route.candidates.length) print(candidateLines(route).join("\n"));
     const composed = await composeTask(writer, taskId, selection);
     const digest = composedDigest(composed);
-    print(previewText(composed, digest));
-    if (options.conversational) print((await estimateLines(deps, opts, taskId, selection.assistant)).join("\n"));
+    const assistant = compositionAssistant(composed);
+    print(previewText(composed, digest, assistant));
+    if (options.conversational) print((await estimateLines(deps, opts, taskId, assistant)).join("\n"));
     return digest;
   };
 
@@ -145,17 +150,21 @@ export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDe
     const prompt = options.conversational
       ? "Start this composition? [y start, n keep it created, a <assistant> re-route]"
       : "Start this composition? [y/N]";
-    for (;;) {
+    while (!io.signal?.aborted) {
       const answer = (await ask(prompt))?.trim() ?? "";
       const reroute = options.conversational ? /^a\s+(\S+)$/i.exec(answer) : null;
+      if (options.conversational && answer && !reroute && !/^[yn]$/i.test(answer)) {
+        print("Enter y to start, n to keep the task created, or a <assistant> to re-route.");
+        continue;
+      }
       if (!reroute && answer.toLowerCase() === "y" && digest) break;
       if (!reroute && answer.toLowerCase() === "y") {
         print("No reviewed composition to start. Answer a <assistant> to re-route, or n.");
         continue;
       }
       if (!reroute) {
-        print(`Task ${taskId} · CREATED. Start declined.`);
-        return { kind: "declined", taskId };
+        digest = undefined;
+        break;
       }
       selection.assistant = reroute[1];
       try { digest = await preview(); } catch (e) {
@@ -164,7 +173,11 @@ export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDe
       }
     }
   }
-  print(startText(await startTask(starter, taskId, selection, digest!)));
+  if (!digest || io.signal?.aborted) {
+    print(`Task ${taskId} · CREATED. Start declined.`);
+    return { kind: "declined", taskId };
+  }
+  print(startText(await startTask(starter, taskId, selection, digest)));
 
   let detached = false;
   const prompted = new Set<string>();
@@ -182,7 +195,7 @@ export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDe
       while (choice && !["y", "n", "d"].includes(choice)) {
         choice = await answer("Enter y, n, or d.");
       }
-      if (!choice || choice === "d") {
+      if (!choice || choice === "d" || io.signal?.aborted) {
         detached = true;
         print("Detached with the approval pending.");
         return true;

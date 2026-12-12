@@ -21,7 +21,7 @@ export const USAGE = `usage: aos <group> [<command>] [options]
 
 Groups:
   run         create, review, start and follow one task
-  shell       interactive mission browser
+  shell       interactive mission browser and task requests
   inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
   task        task inspection and actions: ls, show, status, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, events, verdict, comparison, composition, routing, provenance, estimate, new, route, compose, start, run-now, stop

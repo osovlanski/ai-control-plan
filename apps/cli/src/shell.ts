@@ -26,7 +26,7 @@ Capabilities: tasks.read, sessions.read, events.read, events.stream; for request
 commands.write, tasks.start and routing.read; /status also reads schedules.read.
 Exit codes: 0 ok, 1 failure, 2 usage.`;
 
-export const SHELL_HELP = `Commands:
+const SHELL_HELP = `Commands:
   <request>              create a task from plain language, preview it, and ask before starting
   <number>               open a listed mission (w watch, r refresh, b back)
   /missions              list recent missions
@@ -44,7 +44,7 @@ conversation history. Use aos task for every other task action.`;
 const COMMANDS = ["help", "missions", "inbox", "status", "repo", "quit", "exit"] as const;
 type Command = typeof COMMANDS[number];
 
-export type ShellInput =
+type ShellInput =
   | { kind: "empty" }
   | { kind: "key"; key: string }
   | { kind: "select"; index: number }
@@ -58,7 +58,7 @@ export type ShellInput =
  * browser meaning; a slash command is never turned into a task goal, and neither is a line that
  * asks for a shell command, because the shell runs no process of its own.
  */
-export function classifyInput(line: string, keys: readonly string[]): ShellInput {
+function classifyInput(line: string, keys: readonly string[]): ShellInput {
   const text = line.trim();
   if (!text) return { kind: "empty" };
   if (keys.includes(text.toLowerCase())) return { kind: "key", key: text.toLowerCase() };
@@ -69,8 +69,8 @@ export function classifyInput(line: string, keys: readonly string[]): ShellInput
     return command ? { kind: "command", command, arg: arg.trim() } : { kind: "unknown-command", text: `/${name}` };
   }
   if (/^[!$]/.test(text)) return { kind: "refused", reason: "The shell does not run shell commands. Describe the work as a request instead." };
-  if (text.length < 3 || /^\d+$/.test(text)) return { kind: "refused", reason: `Unknown key ${JSON.stringify(text)}. Type /help for commands.` };
-  return { kind: "goal", goal: text.replace(/\s+/g, " ") };
+  if (text.length === 1 || /^\d+$/.test(text)) return { kind: "refused", reason: `Unknown key ${JSON.stringify(text)}. Type /help for commands.` };
+  return { kind: "goal", goal: text };
 }
 
 type ShellDeps = TaskDeps & Pick<StatusDeps, "connect"> & { input: NodeJS.ReadStream; output: NodeJS.WriteStream };
@@ -106,7 +106,8 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
   }
 
   const output = (text: string) => deps.out(redactSecrets(stripVTControlCharacters(text)));
-  const child = { connect: deps.connect, out: output, err: deps.err };
+  const error = (text: string) => deps.err(redactSecrets(stripVTControlCharacters(text)));
+  const child = { connect: deps.connect, out: output, err: error };
   const options = { api: args.api, credential: args.credential };
   const flags = [
     ...(args.api === undefined ? [] : ["--api", args.api]),
@@ -125,8 +126,10 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
   });
   terminal.on("close", () => { closed.abort(); watch?.abort(); waiter?.(null); waiter = undefined; });
   terminal.on("SIGINT", () => {
-    if (watch) watch.abort();
-    else terminal.close();
+    if (watch) {
+      queued.length = 0;
+      watch.abort();
+    } else terminal.close();
   });
   const read = (prompt: string, signal?: AbortSignal): Promise<string | null> => {
     if (closed.signal.aborted || signal?.aborted) return Promise.resolve(null);
@@ -171,17 +174,23 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
     watch = new AbortController();
     try {
       output(`Request: ${goal}\nRepository: ${repo}${args["run-as"] ? ` · run as ${args["run-as"]}` : ""}`);
+      const signal = watch.signal;
       const outcome = await driveGoal(goal, { repo, runAs: args["run-as"], conversational: true }, child, options, {
         print: output,
-        ask: prompt => read(`${prompt} > `, watch?.signal),
-        signal: watch.signal,
+        ask: prompt => {
+          // Require an answer entered after the preview or approval is shown.
+          queued.length = 0;
+          if (terminal.line) terminal.write(null, { ctrl: true, name: "u" });
+          return read(`${prompt} > `, signal);
+        },
+        signal,
       });
       if (outcome.kind === "detached") output(`Task ${outcome.taskId} is still on the plane. Open it from /missions to follow it again.`);
     } catch (e) {
       if (closed.signal.aborted) return;
       const detail = e instanceof Error ? e.message : String(e);
       const drift = e instanceof PlaneError && ["route_changed", "composition_drift"].includes(e.reason ?? "");
-      deps.err(redactSecrets(stripVTControlCharacters(`aos shell: ${detail}${drift ? " Preview the task again with aos task compose before confirming a new digest." : ""}`)));
+      error(`aos shell: ${detail}${drift ? " Preview the task again with aos task compose before confirming a new digest." : ""}`);
     } finally {
       watch = undefined;
     }
@@ -262,7 +271,7 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
     return 0;
   } catch (err) {
     if (closed.signal.aborted) return 0;
-    deps.err(redactSecrets(stripVTControlCharacters(`aos shell: ${err instanceof Error ? err.message : String(err)}`)));
+    error(`aos shell: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   } finally {
     terminal.close();
