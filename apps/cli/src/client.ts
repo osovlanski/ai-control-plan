@@ -21,7 +21,7 @@ export interface PlaneClient {
    * `true` closes the stream, as does aborting `signal`. Resolves when either stops it or the
    * plane ends the stream.
    */
-  stream(path: string, onFrame: (frame: unknown) => boolean | void, signal?: AbortSignal): Promise<"stopped" | "ended">;
+  stream(path: string, onFrame: (frame: unknown) => boolean | void | Promise<boolean | void>, signal?: AbortSignal): Promise<"stopped" | "ended">;
 }
 
 export class PlaneError extends Error {
@@ -107,7 +107,7 @@ export function httpClient(origin: string, secret: string, fetchImpl: typeof fet
             if (!data) continue; // a comment (":ok") or keep-alive
             let frame: unknown;
             try { frame = JSON.parse(data); } catch { throw new PlaneError(`GET ${path}: a stream frame that is not JSON`); }
-            if (onFrame(frame) === true) return "stopped";
+            if (await onFrame(frame) === true) return "stopped";
           }
         }
       } finally {

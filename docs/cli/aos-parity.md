@@ -105,9 +105,9 @@ Columns:
 | Workspace header (`App.tsx`, `NewTask.tsx`) | `GET /api/workspace`, `/api/meta`, `/api/health` | **`aos status`** | — | P0 |
 | Scheduler readout (`App.tsx`, `readouts.tsx`) | `GET /api/scheduler/status` | **`aos status`** | — | P0 |
 | New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | **`aos task new "<goal>" [--repo <alias-or-path>] [--run-as agent] [--json] [--idempotency-key <key>]`** (`commands.write`). Creates an unstarted task from a goal. | — | P0 |
-| Route preview (`NewTask`, `ShellView`) | `POST /api/tasks/:id/route` | **`aos task route <id> [--assistant <id>] [--json]`** (`commands.write`). Each successful preview records a routing decision and leaves the task and its runs untouched. | — | P0 |
-| Composition preview (`NewTask`) | `POST /api/tasks/:id/compose` | **`aos task compose <id> [--json]`** (`commands.write`). Shows the plan and the digest for `task start --digest` when composition succeeds. | — | P1 |
-| Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | **`aos task start <id> [--assistant <id>] [--digest <sha256:…>] [--json]`** (`tasks.start`). The plane routes at start. Pass a reviewed composition digest to confirm it. Retry with the same arguments, plane and credential to replay the initial start. | — | P0 |
+| Route preview (`NewTask`, `ShellView`) | `POST /api/tasks/:id/route` | **`aos task route <id> [--assistant <id>] [--model <id>] [--json]`** (`commands.write`). Records a routing decision. With `--model`, also previews the composition that evaluates the override. | — | P0 |
+| Composition preview (`NewTask`) | `POST /api/tasks/:id/compose` | **`aos task compose <id> [--assistant <id>] [--model <id>] [--json]`** (`commands.write`). Shows the plan and the digest for `task start --digest` when composition succeeds. | — | P1 |
+| Run (`NewTask`, `ShellView`) | `POST /api/tasks/:id/start` | **`aos task start <id> [--assistant <id>] [--model <id>] [--digest <sha256:…>] [--json]`** (`tasks.start`). The plane routes at start. Pass a reviewed composition digest to confirm it. Retry with the same arguments, plane and credential to replay the initial start. | — | P0 |
 | Compare / race (`NewTask`) | `POST /api/tasks/:id/parallel` | — | `aos task compare\|race <id> <a> <b>` | P1 |
 | Saved planning drafts (Missions → Ideas) | `GET /api/mission-ideas` | **`aos ideas ls [--stage <stage>]`**, **`aos ideas show <id>`**; both support `--json` and use the workspace credential with `commands.write` | — | P1 |
 | Create, edit or move a planning draft | `PUT /api/mission-ideas/:id` | **`aos ideas add\|edit`** with a client UUID and expected revision | — | P1 |
@@ -128,6 +128,7 @@ Columns:
 | Approve / deny (`TaskDetail`, `ShellView`, `MissionShell`) | `POST /api/tasks/:id/input` | **`aos task approve\|deny <id> --request <rid> [--json]`** (`commands.write`). Use `task approvals` to find the request ID. | — | P0 |
 | Cancel (`TaskDetail`, `Inspector`, `ShellView`) | `POST /api/tasks/:id/cancel` | **`aos task stop <id> [--json]`** (`commands.write`). Check the resulting state with `task show`. | — | P0 |
 | Run now (`Inspector`, `ShellView`) | `GET /api/tasks/:id/wait`, `POST /api/tasks/:id/run-now`, `GET /api/tasks/:id` | **`aos task run-now <id> [--json]`** (`tasks.read`, `commands.write`). Sends the observed wait generation and reports the dispatch phase and task state. | — | P1 |
+| Task status | Task detail, events and the last run’s verification | **`aos task status <id> [--json]`**. State, stage, pending approval count, last event and verdict. | — | P0 |
 | Inspect a task's wait | `GET /api/tasks/:id/wait` | **`aos task wait <id> [--json]`** (`tasks.read`). Shows the condition, open dispatch, and resource status. | — | P0 |
 | Attach wait (`Inspector`) | `POST /api/tasks/:id/wait` | — | `aos task wait <id> --until <iso> [--quota]` (proposed write flags) | P1 |
 | Checkpoint, list checkpoints (`TaskDetail`, `ShellView`) | `POST /api/tasks/:id/checkpoint`, `GET …/checkpoints` | **`aos task checkpoint <id> [--list] [--json]`**. Creating uses `commands.write`. Listing uses `tasks.read`. | — | P1 |
@@ -175,3 +176,5 @@ Columns:
 1. This file lists every route that `apps/web/src/api.ts` and `TaskDetail.tsx` call, each with a CLI command or an explicit V, C or owner reason. A test that fails when a web call has no row is part of p1-3, not of this document.
 2. Each P0 row gets an observed-call parity test, from both the web client and the CLI, against a real plane.
 3. Each command's `--help` lists its route, the capability it needs, `--json` and the exit codes: 0 ok, 1 failure, 2 usage; `--watch` adds 3 (waiting on you) and 4 (blocked).
+
+The [one-command run guide](aos-run.md) covers `aos run`, confirmation and in-place approvals.
