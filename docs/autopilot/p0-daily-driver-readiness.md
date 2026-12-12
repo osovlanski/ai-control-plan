@@ -270,3 +270,26 @@ run-as or model flag, so the run needed a raw API call.
 
 Updated §10: interactive execution works on the agent lane for an owner-created, repository-bound task started
 through the API. It is still NOT READY through the CLI alone. Acceptance target 2 (the shell mission) has not run.
+
+## Interactive acceptance (2026-12-12)
+
+Owner-run on the box, output pasted in the project thread (no Claude host access), plane still on `1008f03`, CLI from a
+worktree of `main` after #431-#436 merged.
+
+- **`aos run`** (#434) drove two shell-mission attempts on the agent lane. Both reached the provider and edited files, then
+  were cancelled at exactly 30 minutes (`DEFAULT_MAX_RUNTIME_MS`, `orchestrator.ts:282`): approval waits count against the
+  wall clock, and the preview printed "Runtime cap: no cap". An earlier attempt failed at login (`aos-agent`
+  Claude login expired; `platform.claude.com` reachable, so not the network table; owner re-logged in).
+- **Work was recovered** from the task branch checkpoint (`183a7a2`) and finished by Codex as #436 (CI green).
+- **`aos shell` live drive, 12:44Z:** a typed prompt `What is 1+1?` created task `AG-mxkep9pya`, previewed the route
+  (Codex filtered "cannot launch as the agent user"), the composition and an advisory estimate, started only on `y`,
+  streamed events, and ended `COMPLETED`, verdict passed, 6331 in / 97 out. `/status` and `/missions` worked.
+- **Not exercised:** `/help`, `/inbox`, an approval prompt inside the shell, the `!`/`$` refusal and `a <id>` re-route
+  (covered by CI tests only).
+
+**Verdict.** Acceptance target 1 (secure 1+1): PASS, twice (`AG-mxj42pck5`, `AG-mxkep9pya`), on new agent-lane tasks; the
+two original tasks stay unstarted and unbindable. Acceptance target 2 (Conversational AOS Shell V1): built and merged,
+core flow PASS live, listed items above not yet driven live. Interactive execution is READY on the agent lane for
+repository-bound tasks, through `aos run` or `aos shell`, with these open items: the 30-minute limit is not shown and
+counts approval waits; every tool call asks (no safe read-only auto-approve exists); the `aos-agent` login needs an
+owner re-login when it expires; the event stream drops after about a minute and cannot be reattached.
