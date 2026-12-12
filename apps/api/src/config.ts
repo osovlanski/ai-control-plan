@@ -239,6 +239,12 @@ export interface WorkspaceConfig {
      * prompts. `read-only` removes that one prompt and nothing else.
      */
     mcpTools?: Record<string, Record<string, McpToolAccess>>;
+    /**
+     * Read-only pass (docs/security/read-only-pass-proposal.md). `off` (default) records nothing.
+     * `shadow` classifies every pre-exec tool call and records the verdict; it never answers or
+     * changes an approval. `applied` is not built (stage S3) and is refused at load.
+     */
+    readOnlyPass?: { mode?: "off" | "shadow" | "applied" };
   };
   /**
    * Durable session-addressed conversational input (docs/contracts/session-input.md).
@@ -611,6 +617,8 @@ export interface ResolvedDecisionsConfig {
   sites: { "tool-gate": { mode: "shadow" | "applied" } };
   /** Null-prototype maps of own keys only; empty when nothing is declared. */
   mcpTools: McpToolPolicy;
+  /** Stage S1 only: `applied` is refused at load. */
+  readOnlyPass: { mode: "off" | "shadow" };
 }
 
 export interface ResolvedRegistryConfig {
@@ -1098,9 +1106,22 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
     discoveryProvider: discovery,
     sites: { "tool-gate": { mode: toolGateMode } },
     mcpTools: resolveMcpTools(file?.mcpTools, configPath),
+    readOnlyPass: { mode: resolveReadOnlyPassMode(file?.readOnlyPass, configPath) },
     ...(file?.typesafeApiKeyRef !== undefined ? { typesafeApiKeyRef: file.typesafeApiKeyRef } : {}),
     ...(route !== undefined ? { typesafeRoute: route } : {}),
   };
+}
+
+/** Read-only pass mode. `applied` would remove prompts and needs an owner decision (proposal D1) plus stage S3. */
+function resolveReadOnlyPassMode(file: unknown, configPath: string): "off" | "shadow" {
+  if (file === undefined) return "off";
+  if (typeof file !== "object" || file === null || Array.isArray(file)) throw new Error(`${configPath}: decisions.readOnlyPass must be a mapping`);
+  const mode = (file as { mode?: unknown }).mode ?? "off";
+  if (mode === "applied") {
+    throw new Error(`${configPath}: decisions.readOnlyPass.mode applied is not built (stage S3 needs the owner decision D1 in docs/security/read-only-pass-proposal.md); use shadow`);
+  }
+  if (mode !== "off" && mode !== "shadow") throw new Error(`${configPath}: decisions.readOnlyPass.mode must be off | shadow, got ${JSON.stringify(mode)}`);
+  return mode;
 }
 
 /**

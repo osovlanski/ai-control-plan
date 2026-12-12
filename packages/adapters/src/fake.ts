@@ -336,6 +336,14 @@ export class FakeAdapter implements AgentAdapter {
     const wantsApproval = this.script.approvalAfter !== undefined || run.prompt.includes("[FAKE:APPROVAL]");
     const approvalAfter = this.script.approvalAfter ?? 2;
 
+    // Read-only pass S1: `[FAKE:BASH:<command>]` asks for approval of one Bash call per marker,
+    // shaped as Claude's `canUseTool` request, so the pre-exec hook sees a real command line.
+    for (const m of run.prompt.matchAll(/\[FAKE:BASH:([^\]]+)\]/g)) {
+      if (state.cancelled) return this.finish(state, emit, false, "cancelled");
+      const approved = await this.requestApproval(runId as string, state, emit, { tool: "Bash", command: m[1]! });
+      if (!approved) return this.finish(state, emit, false, "denied");
+    }
+
     let i = 0;
     for (const event of this.script.events) {
       if (state.cancelled) return this.finish(state, emit, false, "cancelled");
@@ -418,12 +426,13 @@ export class FakeAdapter implements AgentAdapter {
     runId: string,
     state: FakeRunState,
     emit: (e: EmittedEvent) => void,
+    call: { tool: string; command: string } = { tool: "shell", command: "rm -rf ./dist" },
   ): Promise<boolean> {
     const requestId = `apr_fake_${Math.random().toString(36).slice(2, 8)}`;
     emit({
       type: "approval.requested",
-      summary: "Fake tool wants to run `rm -rf ./dist`",
-      payload: { requestId, tool: "shell", input: { command: "rm -rf ./dist" } },
+      summary: `Fake tool wants to run \`${call.command}\``,
+      payload: { requestId, tool: call.tool, input: { command: call.command } },
     });
     return new Promise((resolve) => {
       state.pendingApproval = { requestId, resolve };

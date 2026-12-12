@@ -164,9 +164,11 @@ changes an answer.
 
 ### 6.3 The allowlist grammar
 
-The pass does **not** reuse "no floor fired". It reads the command with the floors' own shell
-reader, exported from `tool-floors.ts` so there is one tokenizer, then matches each simple command
-against a spec.
+The pass does **not** reuse "no floor fired". It reads the command with its own **strict lexer**
+(`packages/core/src/read-only-pass.ts`) and matches each simple command against a spec. The floors'
+reader is permissive by design: it reads everything and marks what it cannot know, and it does not
+keep the joiners the re-emit needs. The strict lexer admits only the subset below, so the words it
+returns are the words bash sees. The argv differential test checks that claim against real bash.
 
 ```ebnf
 line      = list ;                                  (* at most 2 KiB, printable ASCII + space/tab only *)
@@ -246,8 +248,10 @@ listed. Package scripts run repository code. That is a different class: see S5 a
   on its own, and the pass applies only if **every** element passes.
 - **Env:** no assignment prefix, no `env`, no `export`. Inherited variables that change git
   (`GIT_DIR`, `GIT_CONFIG_*`, `GIT_EXTERNAL_DIFF`) are neutralised by re-emit: each git
-  invocation is prefixed `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_EXTERNAL_DIFF -u GIT_CONFIG_PARAMETERS
-  -u GIT_CONFIG_COUNT GIT_CONFIG_NOSYSTEM=1 GIT_PAGER=cat`. The S0 probe also proves A-env: an
+  invocation is prefixed `/usr/bin/env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_EXTERNAL_DIFF
+  -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_CONFIG_GLOBAL GIT_PAGER=cat GIT_OPTIONAL_LOCKS=0`.
+  `GIT_OPTIONAL_LOCKS=0` stops `git status` from refreshing (writing) the index. System config is
+  kept: it is root-owned and may hold the `safe.directory` entry the agent user needs. The S0 probe also proves A-env: an
   `export` in one Claude Bash call does not persist into the next.
 - **cwd:** the re-emitted line starts with `cd -- '<worktree>' &&`, so a relative path means the same
   thing to the classifier and to bash (T7).
@@ -348,8 +352,8 @@ If the record write fails, the call prompts.
 
 - **Config:** `decisions.readOnlyPass.mode: off | shadow | applied` (default `off`, restart to
   change). `applied` is refused at load unless `execution.agentUser` is configured.
-- **Runtime kill, no restart:** the plane checks for `~/.agent-plane/<workspace>/read-only-pass.disabled`
-  on every decision (one `stat`). If the file exists, the mode is `off`. It works when the API is
+- **Runtime kill, no restart:** the plane checks for `read-only-pass.disabled` in the workspace
+  directory (`~/.agent-plane/<workspace>/`) on every decision (one `stat`). If the file exists, the mode is `off`. It works when the API is
   wedged. A later `aos decisions pass off` can write the same file through an operator-capability route.
 - **Per-session budget:** at most 120 passes per session and 30 in any 5 minutes. Past either, the
   session prompts as today and records `budget`. This bounds a runaway loop without hiding it.
@@ -386,7 +390,7 @@ session on OCI (owner-run, like the 2026-12-11 1+1).
 | Stage | What | Behaviour change | Exit to the next stage |
 |---|---|---|---|
 | **S0** probes | `scripts/probe-read-only-pass.sh` on OCI (read-only) plus a cloud spike that drives `updatedInput` on a fake worktree | none | A-cwd, A-env and `updatedInput` all PASS. Any FAIL redesigns §6.4 or §6.7 before S1. |
-| **S1** shadow | Core classifier, records table, shadow wiring at pre-exec, read route, `off` by default, itay sets `shadow` | none (log only) | At least 100 distinct pre-exec Bash calls over at least 3 agent-lane sessions, and the differential test green |
+| **S1** shadow (built, see §12) | Core classifier, records table, shadow wiring at pre-exec, read routes, `off` by default, itay sets `shadow` | none (log only) | At least 100 distinct pre-exec Bash calls over at least 3 agent-lane sessions, and the differential test green |
 | **S2** review | A report lists every would-pass command (redacted) and every would-prompt command by reason. itay marks wrong passes. Any wrong pass is a spec fix plus a test. | none | 0 wrong passes in the last 100, and itay's D1 recorded |
 | **S3** applied, agent lane | Re-emit, answer, budget, kill file, composition line, plan lane-table line | prompts removed for passed argv only | 7 days: no trip wire fired, and itay confirms the prompt count dropped |
 | **S4** enforcement (optional, host) | Passed commands run under a read-only mount and network namespace through a new `run-as-agent` verb | a misclassified write fails with EROFS | Host work: review at the security tier, OCI drive, itay's host OK (D4) |
@@ -429,3 +433,25 @@ clock" slice also edits `approvalFlow`. Land one of them first, then rebase the 
   and whether this Claude Code build already auto-allows some read-only Bash commands without calling
   `canUseTool` (if it does, those never reach the plane, and S1 counts only the rest).
 - Unknown until S1: what share of the agent lane's prompts the v1 table would pass.
+
+## 12. Stage S1 as built
+
+- `packages/core/src/read-only-pass.ts`: `classifyReadOnly` (strict lexer, the v1 table, fixed
+  reason codes) and `reemitReadOnly`. S1 hashes the re-emitted line and never hands it to a provider.
+- `apps/api/src/modules/read-only-pass.ts`: `ReadOnlyPassShadow.observe`, called from the tool
+  gate's `evaluate` at the pre-exec hook after the gate's verdict is computed. It records one row in
+  `read_only_pass_records` (migration 065) with verdict `read-only`, `not-read-only` or
+  `precondition`. Preconditions recorded: `not-shell`, `plane-lane`, `adapter` (the assistant's
+  provider is not `anthropic`), `approval-mode`, `no-worktree` (includes repository-less scratch
+  tasks), `path-outside-worktree`, `path-unreadable`, `git-dir` (the worktree's `.git` is not a
+  regular file), `binary` (not root-owned, or group- or world-writable) and `budget`. A thrown error
+  is a warning; the gate verdict is returned unchanged.
+- Not in S1: the aos-agent git config scan from §6.6. The plane user may not be able to read the
+  agent's home, so S3 decides where that check runs (S0 probe).
+- Config: `decisions.readOnlyPass.mode: off | shadow` (default `off`). `applied` is refused at load
+  and names D1.
+- Routes (API 2.39): `GET /api/decisions/read-only-pass` (`decisions.read`) gives counts by verdict,
+  reason and spec, the mode and the kill switch state. `GET /api/decisions/read-only-pass/review`
+  (`events.read`) lists rows of one verdict with the command its `approval.requested` event persisted.
+- The fake adapter's `[FAKE:BASH:<command>]` marker requests approval of one Bash call per marker, so
+  the hook can be driven through a running plane with no credentials.
