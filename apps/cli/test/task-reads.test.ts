@@ -713,6 +713,14 @@ describe("aos task reads against a real plane", () => {
 
     const once = await task(["events", id, "--json"]);
     expect(JSON.parse(once.out)).toEqual((await plane.built.app.inject({ method: "GET", url: `/api/tasks/${id}/events`, headers: auth() })).json());
+    const full = JSON.parse(once.out) as TaskEvent[];
+    const cursor = full[0]!;
+    const path = `/api/tasks/${id}/events`;
+    const query = new URLSearchParams({ "since-seq": JSON.stringify({ [cursor.run_id]: cursor.seq }) });
+    const resumed = await plane.built.app.inject({ method: "GET", url: `${path}?${query}`, headers: auth() });
+    expect(resumed.statusCode, resumed.body).toBe(200);
+    expect(resumed.json()).toEqual(full.filter(event => event.run_id !== cursor.run_id || event.seq > cursor.seq));
+    expect((await plane.built.app.inject({ method: "GET", url: `${path}?since-seq=%7B%22run%22%3A-1%7D`, headers: auth() })).statusCode).toBe(400);
     const text = await task(["events", id]);
     expect(text.out).toMatch(/approval\.requested/);
     // A done task: backlog, then the plane's connect-time state frame ends it.
