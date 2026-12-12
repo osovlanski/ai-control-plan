@@ -284,12 +284,18 @@ worktree of `main` after #431-#436 merged.
 - **`aos shell` live drive, 12:44Z:** a typed prompt `What is 1+1?` created task `AG-mxkep9pya`, previewed the route
   (Codex filtered "cannot launch as the agent user"), the composition and an advisory estimate, started only on `y`,
   streamed events, and ended `COMPLETED`, verdict passed, 6331 in / 97 out. `/status` and `/missions` worked.
-- **Not exercised:** `/help`, `/inbox`, an approval prompt inside the shell, the `!`/`$` refusal and `a <id>` re-route
+- **Not exercised at 12:44Z:** `/help`, `/inbox`, an approval prompt inside the shell, the `!`/`$` refusal and `a <id>` re-route
   (covered by CI tests only).
+- **After the redeploy to `8ffab5c` (12:55Z), second live drive, 13:02Z:** `What is 2+2?` created `AG-mxkfbnuk1`, `COMPLETED`, verdict
+  passed, 6341 in / 135 out. The preview now shows the plane's own reasons for each refused candidate ("runtime cannot enforce
+  prompt-on-escalation approval mode, profile is partial and partial is not permitted, cannot launch as the agent user"), the
+  rule "observed quota headroom first", `Model: opus (default, no selection applied)` and `K13 suggests ... (shadow, not applied)`
+  on separate lines. `/help`, `/inbox` and `/quit` ran. Still not driven live: an approval prompt inside the shell (a 2+2 needs
+  none), the `!`/`$` refusal and `a <id>` re-route. The estimate still reads "run-in-window" for a task started at once.
 
 **Verdict.** Acceptance target 1 (secure 1+1): PASS, twice (`AG-mxj42pck5`, `AG-mxkep9pya`), on new agent-lane tasks; the
 two original tasks stay unstarted and unbindable. Acceptance target 2 (Conversational AOS Shell V1): built and merged,
-core flow PASS live, listed items above not yet driven live. Interactive execution is READY on the agent lane for
+core flow PASS live (twice, before and after the redeploy); an in-shell approval prompt, the `!`/`$` refusal and `a <id>` are not yet driven live. Interactive execution is READY on the agent lane for
 repository-bound tasks, through `aos run` or `aos shell`, with these open items: the 30-minute limit is not shown and
 counts approval waits; every tool call asks (no safe read-only auto-approve exists); the `aos-agent` login needs an
 owner re-login when it expires; the event stream drops after about a minute and cannot be reattached.
