@@ -1,0 +1,78 @@
+{
+  "asOf": "2026-12-12T13:00:00.000Z",
+  "previous": [
+    {"version": 1, "workspace": "fixture", "provider": "anthropic", "assistantId": "fake-claude", "accountGroup": "claude-a", "accountKind": "subscription", "runAs": "agent", "selector": "sonnet", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+    {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+    {"version": 1, "workspace": "fixture", "provider": "anthropic", "assistantId": "fake-claude", "accountGroup": "claude-a", "accountKind": "subscription", "runAs": "agent", "selector": "opus", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+    {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"}
+  ],
+  "fixtures": [
+    {
+      "provider": "openai",
+      "advertisements": [
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "codex-a-cache", "source": "cli-cache", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+        },
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-b", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "codex-b-cache", "source": "cli-cache", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+        },
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.3-astra", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "astra-cache", "source": "cli-cache", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": ["high", "ultra"], "effortSource": "advertised"
+        },
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "agent", "selector": "gpt-6.3-astra", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "astra-agent-manifest", "source": "manifest", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "blocked", "blockers": ["approval-mode", "partial-profile", "agent-user"], "supportedEfforts": [], "effortSource": "unknown"
+        },
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "codex-a-cache", "source": "cli-cache", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+        }
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "advertisements": [
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "anthropic", "assistantId": "fake-claude", "accountGroup": "claude-a", "accountKind": "subscription", "runAs": "agent", "selector": "opus", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "claude-manifest", "source": "manifest", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+        }
+      ]
+    },
+    {
+      "provider": "bedrock",
+      "advertisements": [
+        {
+          "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "bedrock", "assistantId": "fake-bedrock", "accountGroup": "bedrock-a", "accountKind": "api", "runAs": "plane", "selector": "example-nova", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+          "evidenceId": "bedrock-catalog", "source": "catalog", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+          "access": "unknown", "launch": "unknown", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+        }
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-a", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+      "evidenceId": "codex-a-run", "source": "same-login-run", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+      "access": "verified", "launch": "supported", "blockers": [], "supportedEfforts": ["high"], "effortSource": "runtime"
+    },
+    {
+      "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "openai", "assistantId": "fake-codex", "accountGroup": "codex-b", "accountKind": "subscription", "runAs": "plane", "selector": "gpt-6.2-sol", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+      "evidenceId": "codex-b-denial", "source": "provider-denial", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+      "access": "denied", "launch": "blocked", "blockers": ["auth"], "supportedEfforts": [], "effortSource": "unknown"
+    },
+    {
+      "version": 1, "target": {"version": 1, "workspace": "fixture", "provider": "anthropic", "assistantId": "fake-claude", "accountGroup": "claude-a", "accountKind": "subscription", "runAs": "agent", "selector": "opus", "loginRevision": "fixture-login-1", "runtimeRevision": "fixture-runtime-1"},
+      "evidenceId": "claude-attestation", "source": "owner-attestation", "observedAt": "2026-12-12T12:00:00.000Z", "expiresAt": "2026-12-13T12:00:00.000Z",
+      "access": "verified", "launch": "supported", "blockers": [], "supportedEfforts": [], "effortSource": "unknown"
+    }
+  ]
+}
