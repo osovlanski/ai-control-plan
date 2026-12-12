@@ -32,6 +32,24 @@ describe("offline Operator V2 discovery", () => {
     expect([...report.added, ...report.unchanged].flatMap(row => row.observations).every(isOperatorObservation)).toBe(true);
   });
 
+  it("retains same-login CLI access at low without claiming Plane launch or agent access", () => {
+    const cache = discoverOperatorModels(fixture).added.find(row =>
+      row.target.selector === "gpt-6.3-astra" && row.target.runAs === "plane")!.observations[0]!;
+    // Synthetic evidence of a CLI run outside Plane. Runtime settings do not establish provider-reported effort.
+    const cli = {
+      ...cache, evidenceId: "codex-cli-only", source: "same-login-run", access: "verified",
+      launch: "unknown", supportedEfforts: ["low"], effortSource: "runtime",
+    };
+    const report = discoverOperatorModels({ ...fixture, observations: [...fixture.observations, cli] });
+    const plane = report.added.find(row => row.target.selector === cache.target.selector && row.target.runAs === "plane")!;
+    expect(plane.observations).toContainEqual(cli);
+    expect(plane.evidence).toBe("unknown");
+    expect(operatorEvidence(plane.target, plane.observations, now, "low")).toBe("unknown");
+    const agent = report.added.find(row => row.target.selector === cache.target.selector && row.target.runAs === "agent")!;
+    expect(agent.evidence).toBe("blocked");
+    expect(agent.observations).not.toContainEqual(cli);
+  });
+
   it("deduplicates repeat fixtures and produces a stable snapshot diff", () => {
     const expected = discoverOperatorModels(fixture);
     const repeated = discoverOperatorModels({
