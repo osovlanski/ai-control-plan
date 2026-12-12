@@ -1009,12 +1009,20 @@ export function buildServer(deps: ServerDeps): BuiltServer {
            r.started_at, r.ended_at,
            -- K7: requested and served identity are separate facts; NULL resolved
            -- means the provider reported none, not that it matched the request.
-           r.model_requested, r.model_resolved, r.model_resolved_source,
+           r.model_requested, r.model_requested_source, r.model_resolved, r.model_resolved_source,
            r.effort_reported, r.effort_reported_source,
+           json_extract(rd.explanation, '$.modelSelection.source') AS route_model_source,
+           CASE WHEN json_extract(rd.explanation, '$.modelRecommendation.mode') = 'shadow'
+             THEN json_extract(rd.explanation, '$.modelRecommendation.recommended') END AS shadow_model,
            a.provider AS serving_provider, r.composition_revision_id
          FROM runs r ${effectiveUsageJoin("r")}
          LEFT JOIN assistants a ON a.id = r.assistant_id
-         WHERE r.task_id = ? ORDER BY r.started_at`,
+         LEFT JOIN execution_requests req ON req.id = r.execution_request_id
+         LEFT JOIN execution_attempts ea ON ea.session_id = r.id
+         LEFT JOIN dispatches d ON d.dispatch_id = r.dispatch_id
+         LEFT JOIN routing_decisions rd ON rd.id = COALESCE(NULLIF(CAST(req.routing_decision_ref AS INTEGER), 0), ea.routing_decision_id, d.routing_decision_id)
+           AND rd.task_id = r.task_id AND rd.chosen_assistant_id = r.assistant_id
+         WHERE r.task_id = ? ORDER BY r.started_at, r.rowid`,
       )
       .all(req.params.id) as Array<Record<string, unknown> & { usage: string | null }>;
     const { parent_task_id: parentTaskId, ...rowFields } = row;
@@ -1025,13 +1033,18 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       subtaskIds: subtasks.childIds(row.id),
       ...(isNarrow(req) ? {} : { sourceIdea: missionIdeas.sourceFor(row.id) }),
       envelope: JSON.parse(row.envelope) as unknown,
-      runs: runs.map(({ model_requested, model_resolved, model_resolved_source, effort_reported, effort_reported_source, serving_provider, composition_revision_id, ...r }) => ({
+      runs: runs.map(({ model_requested, model_requested_source, model_resolved, model_resolved_source,
+        route_model_source, shadow_model, effort_reported, effort_reported_source, serving_provider, composition_revision_id, ...r }) => ({
         ...r,
         // M1: the immutable composition revision this run executed, or null (every pre-M1 run).
         compositionRevisionId: composition_revision_id ?? null,
         usage: r.usage ? (JSON.parse(r.usage as string) as unknown) : null,
         modelIdentity: {
           requestedSelector: model_requested ?? null,
+          requestedSource: model_requested_source === "revision"
+            ? route_model_source === "cost-routing" || route_model_source === "account-catalog" ? route_model_source : "default"
+            : model_requested_source ?? (model_requested == null ? "default" : "unrecorded"),
+          shadowSuggestion: shadow_model ?? undefined,
           resolvedModelId: model_resolved ?? null,
           resolvedSource: model_resolved_source ?? "unknown",
           servingProvider: serving_provider ?? null,

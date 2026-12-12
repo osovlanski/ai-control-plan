@@ -42,6 +42,24 @@
         },
         "whatIf": {
           "type": "boolean"
+        },
+        "modelSelection": {
+          "type": "object",
+          "required": ["selector", "source"],
+          "additionalProperties": false,
+          "properties": {
+            "selector": {
+              "type": ["string", "null"],
+              "minLength": 1
+            },
+            "source": {
+              "enum": ["default", "task-override", "stage-override", "k13-applied", "cost-routing", "account-catalog", "unrecorded"]
+            },
+            "shadowSuggestion": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },

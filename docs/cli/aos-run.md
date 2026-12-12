@@ -19,7 +19,7 @@ aos task status AG-…
 aos task approvals AG-…
 ```
 
-`status` shows state, stage, pending approval count, last event and verdict on one screen. `approvals` shows each pending request's tool input, including the command or file path. Input longer than 500 characters is truncated with a note. Both reads support `--json`.
+`status` shows state, stage, pending approval count, last event, verdict, and the latest run's requested model and selection source on one screen. `approvals` shows each pending request's tool input, including the command or file path. Input longer than 500 characters is truncated with a note. Both reads support `--json`.
 
 ## Preview or pin a model
 
@@ -29,6 +29,16 @@ aos task compose AG-… --assistant personal-claude --model sonnet
 aos task start AG-… --assistant personal-claude --model sonnet --digest <reviewed-digest>
 ```
 
-`aos run` also accepts `--model <id>`. The model override changes the composition digest, so use a digest reviewed with the same overrides. The preview identifies a default, an applied K13 choice or an override. A K13 shadow suggestion leaves the selection unchanged. `task route --model` records the assistant route and previews the composition, which evaluates the model override. `task start --model` without an explicit digest previews the composition and uses its digest for the start.
+`aos run` also accepts `--model <id>`. The model override changes the composition digest, so use a digest reviewed with the same overrides.
+
+Route, compose, estimate, run, and status use the same model labels.
+
+- `Model: opus (default, no selection applied)` names the manifest default.
+- `Model: sonnet (pinned by you)` names an explicit model override.
+- `Model: haiku (K13 choice applied)` names a selector committed by K13.
+
+A shadow suggestion appears on its own line, for example `K13 suggests personal-claude/haiku (shadow, not applied)`. The `Model:` line identifies the selected model. Status shows any shadow suggestion from the decision recorded for the latest run.
+
+`task route --model` records the assistant route and previews the composition, which evaluates the model override. `task start --model` without an explicit digest previews the composition and uses its digest for the start.
 
 Use `--api <origin>` and `--credential <path>` to select a different local plane and credential file.

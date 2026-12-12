@@ -28,7 +28,7 @@ import { delimiter, join } from "node:path";
 import {
   composerInputsDigest, OVERRIDE_ACTOR, runComposer, TASK_KINDS, toApprovalMode, type AgentSpec, type BudgetCaps, type ComposeResult, type ComposerAsset,
   type ComposerConfig, type ComposerInputs, type ComposerOptIn, type ComposerOutcome, type ComposerOverrides, type ConfirmInput, type RegistryView,
-  type RoutingExplanation, type TaskIntent, type TaskKind,
+  type ModelReadout, type RoutingExplanation, type TaskIntent, type TaskKind,
 } from "@agent-plane/core";
 import type { ApprovalMode, ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
@@ -77,6 +77,7 @@ export interface ComposerServiceDeps extends RouteDeps {
 export interface PreviewResponse {
   decision: ComposeResult["decision"];
   specDraft: ComposeResult["specDraft"] | null;
+  modelSelection?: ModelReadout;
   compositionDigest: string | null;
   outcome: ComposerOutcome;
   attemptId: string;
@@ -406,6 +407,7 @@ export class ComposerService implements DispatchComposer {
     return {
       decision: result.decision,
       specDraft: result.specDraft ?? null,
+      modelSelection: harnessModel.modelSelection(),
       compositionDigest: result.compositionDigest ?? null,
       outcome,
       attemptId: attempt.id,

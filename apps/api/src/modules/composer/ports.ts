@@ -15,7 +15,7 @@ import {
   harnessForProvider, HARNESS_APPROVAL_MODES_BY_KIND, ProvisioningError, type AgentSpec, type ProvisioningPort, type ProvisioningPredictRequest, type ProvisioningPrediction, type ApprovalMode, type AssistantId, type BundlePort, type BundlePortResult, type BundleRenderDraft,
   type CapabilityManifest, type Harness, type HarnessModelCandidate, type HarnessModelChoice, type HarnessModelFilter,
   type HarnessModelPort, type HarnessModelProjection, type HarnessModelRequest, type ModelPrice, type ModelPrecedenceSource, type ModelSource, type RoutingExplanation,
-  pickModel,
+  pickModel, shadowModelSuggestion, type ModelReadout,
 } from "@agent-plane/core";
 import type { BundledComposition, RenderedBundle } from "../bundle-request.js";
 import { modelPrice } from "../model-selection.js";
@@ -110,6 +110,7 @@ export interface PinnedRoute { routingDecisionId: number; explanation: RoutingEx
 export class RouteHarnessModelPort implements HarnessModelPort {
   private readonly routed = new Map<string, Routed>();
   private used: Routed | undefined;
+  private usedChoice: HarnessModelChoice | undefined;
 
   constructor(
     private readonly deps: RouteDeps,
@@ -148,13 +149,26 @@ export class RouteHarnessModelPort implements HarnessModelPort {
     this.checkTask(request.taskId);
     const routed = this.routeFor(request.override?.assistantId, request.override?.model);
     // The pipeline calls without the override first and with it last: the last call is the one used.
+    const projection = this.project(routed, request.override);
     this.used = routed;
-    return this.project(routed, request.override);
+    this.usedChoice = projection.chosen;
+    return projection;
   }
 
   /** The routing explanation of the outcome the composition used; undefined when stage 2 never ran. */
   usedExplanation(): (RoutingExplanation & { origin: string }) | undefined {
     return this.used?.explanation;
+  }
+
+  /** Model display for the exact stage-2 outcome used by the preview. */
+  modelSelection(): ModelReadout | undefined {
+    const explanation = this.usedExplanation();
+    const choice = this.usedChoice;
+    if (!choice) return undefined;
+    const source = choice.modelSource === "intent-override" ? "task-override"
+      : choice.modelSource !== "manifest-first" ? choice.modelSource
+      : explanation?.costModel ? "cost-routing" : explanation?.accountModel ? "account-catalog" : "default";
+    return { selector: choice.modelId, source, shadowSuggestion: shadowModelSuggestion(explanation?.modelRecommendation) };
   }
 
   /** Persists the one routing row for the outcome used, through routeTask's own path. A pinned route is already persisted. */

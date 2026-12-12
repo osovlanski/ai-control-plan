@@ -175,7 +175,10 @@
 // 2.34 (additive, personal-daily-driver-gateway): route preview, task cancellation and approval
 // response have dedicated grants; existing `commands.write` remains a compatibility umbrella.
 // 2.35 (additive): GET /api/provider-lab/status exposes the saved scheduled Provider Lab summary to `models.read`.
-export const CONTROL_PLANE_API_VERSION = "2.35";
+// 2.36 (additive): route and compose expose modelSelection, estimate exposes routing.modelSelection,
+// and task detail adds requestedSource and shadowSuggestion to each run's modelIdentity.
+// The readouts identify the selector and its source separately from K13's advisory suggestion.
+export const CONTROL_PLANE_API_VERSION = "2.36";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

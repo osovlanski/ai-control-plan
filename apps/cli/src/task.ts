@@ -12,18 +12,19 @@
  * and the UI read one verification identically and neither recomputes it.
  */
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { redactSecrets, type Dispatch, type WaitCondition } from "@agent-plane/core";
+import { redactSecrets, type Dispatch, type ModelReadout, type WaitCondition } from "@agent-plane/core";
 import type { Scheduler } from "../../api/src/modules/scheduler.js";
 import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
   Continuation, HandoffProvenance, JoinSource, RoutingDecisionRef, RunProvenance, RunUsage, TaskProvenance,
 } from "../../api/src/modules/provenance.js";
-import type { Comparison, CompositionBudget, CompositionHistory, CompositionPreview, RoutingExplanation, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
+import type { Comparison, CompositionBudget, CompositionHistory, SessionDetail, SessionSummary, TaskDetail, TaskEvent, TaskSummary, VerificationEvidence, VerificationView } from "../../web/src/api.js";
 // Pure, type-only-importing helpers of the web UI: the same verdict and check wording.
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { budgetLines, fmtMs, STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
 import { liveSessions, pendingApprovals, type PendingApproval } from "../../web/src/task-reconcile.js";
 import { PlaneError, type PlaneClient } from "./client.js";
+import { compositionModelSelection, modelLines, routeModelSelection } from "./model-readout.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, startTask, startText } from "./task-actions.js";
 
@@ -48,7 +49,7 @@ Read:
                                GET /api/tasks/:id/provenance, GET /api/tasks for the stage;
                                tasks.read, sessions.read). --json adds "stage" and "provenance"
                                to the served detail, including sourceIdea when available.
-  status <id>                  state, stage, pending approvals, last event and verification verdict
+  status <id>                  state, stage, pending approvals, last event, verification verdict, and model
                                (tasks.read, events.read, sessions.read for run verification)
   wait <id>                    wait condition, open dispatch and resource status
                                (GET /api/tasks/:id/wait; tasks.read)
@@ -419,21 +420,16 @@ export function verdictText(v: TaskVerdict): string {
     ...(v.evidence ? [evidenceText(v.evidence)] : []), ...(checks.length ? [table(checks)] : ["  no checks"])].join("\n");
 }
 
-type RoutingDecision = { chosen: string | null; at: string; explanation: RoutingExplanation };
+type RouteResponse = Awaited<ReturnType<typeof routeTask>>;
+type RoutingDecision = { chosen: string | null; at: string; explanation: RouteResponse };
 
-function routingExplanationText(chosen: string | null | undefined, explanation: RoutingExplanation, showModel = true): string {
-  const recommendation = explanation.modelRecommendation;
+function routingExplanationText(chosen: string | null | undefined, explanation: RouteResponse, showModel = true): string {
   return [
     `${chosen ?? "no assistant chosen"} · ${explanation.ruleFired}`,
     explanation.origin && `  Origin: ${explanation.origin}`,
     explanation.userOverride && `  Override: ${explanation.userOverride}`,
     explanation.tieBreaker && `  Tie-break: ${explanation.tieBreaker}`,
-    showModel && chosen && (recommendation?.applied
-      ? `  Model: ${recommendation.applied.label} (K13 choice applied)`
-      : recommendation?.execution?.decidedBy === "operator-override"
-        ? `  Model: ${recommendation.execution.requestedModelSelector} (operator override)`
-        : "  Model: assistant default (default, no selection applied)"),
-    showModel && !recommendation?.applied && recommendation?.recommended && `  K13 shadow suggestion: ${recommendation.recommended}`,
+    ...(showModel && chosen ? modelLines(routeModelSelection(explanation)) : []),
     ...(explanation.candidates ?? []).map(candidate =>
       `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`),
   ].filter(Boolean).join("\n");
@@ -480,14 +476,16 @@ function waitReadoutText(readout: TaskWaitReadout): string {
   return stripVTControlCharacters(lines.join("\n"));
 }
 
-function compositionPreviewText(preview: CompositionPreview, model?: string): string {
+function compositionPreviewText(preview: Awaited<ReturnType<typeof composeTask>>): string {
   const { outcome, compositionDigest, decision, specDraft } = preview;
   const status = outcome.status === "composed" ? outcome.status : `${outcome.status} · ${outcome.reason}`;
   const lines = [`Composition: ${status}`, `Digest: ${compositionDigest ?? "unavailable"}`];
-  if (model !== undefined) lines.push(`Model override: ${model} (changes the composition digest)`);
+  lines.push(...modelLines(compositionModelSelection(preview)));
   if (outcome.status === "failed" && outcome.detail) lines.push(`Detail: ${outcome.detail}`);
   if (specDraft) {
-    lines.push("", ...specRows(specDraft).map(({ label, value, method }) =>
+    const fallbacks = specDraft.model.fallbacks.map(model => model.id);
+    if (fallbacks.length) lines.push(`Model fallbacks: ${fallbacks.join(", ")}`);
+    lines.push("", ...specRows(specDraft).filter(row => row.label !== "Model").map(({ label, value, method }) =>
       `${label}: ${value}${method ? ` (${method})` : ""}`));
   }
   lines.push("", ...decision.stages.map(({ stage, chosen, why }) =>
@@ -956,7 +954,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
       }
       case "compose": {
         const preview = await composeTask(deps.connect("commands.write", opts), arg!, values);
-        print(values.json ? json(preview) : compositionPreviewText(preview, values.model));
+        print(values.json ? json(preview) : compositionPreviewText(preview));
         return 0;
       }
       case "route": {
@@ -966,7 +964,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         print(values.json ? json(preview ? { routing: explanation, composition: preview } : explanation) :
           stripVTControlCharacters([
             `Task ${arg} · ${routingExplanationText(explanation.chosen, explanation, !preview)}`,
-            ...(preview ? [compositionPreviewText(preview, values.model)] : []),
+            ...(preview ? [compositionPreviewText(preview)] : []),
             "Routing decision recorded. No run started.",
           ].join("\n")));
         return 0;
@@ -999,7 +997,15 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
 
 export type TaskConnectOptions = { api?: string; credential?: string };
 
-type TaskStatusDetail = TaskDetail & { stage?: TaskSummary["stage"] | null; pendingApprovals?: number };
+type TaskStatusRun = TaskDetail["runs"][number] & {
+  modelIdentity?: { requestedSource?: ModelReadout["source"]; shadowSuggestion?: string };
+};
+
+type TaskStatusDetail = Omit<TaskDetail, "runs"> & {
+  runs: TaskStatusRun[];
+  stage?: TaskSummary["stage"] | null;
+  pendingApprovals?: number;
+};
 
 async function taskDetail(taskId: string, deps: TaskDeps, opts: TaskConnectOptions): Promise<TaskStatusDetail> {
   try {
@@ -1059,8 +1065,12 @@ export async function readTaskStatus(taskId: string, deps: TaskDeps, opts: TaskC
   const verdict = await readVerdict(taskId, detail, deps, opts, events);
   const pending = detail.pendingApprovals ?? (await readApprovals(taskId, deps, opts, detail, events)).length;
   const run = detail.runs.at(-1);
+  const identity = run?.modelIdentity;
+  const modelSelection: ModelReadout | undefined = identity && (identity.requestedSelector || identity.requestedSource)
+    ? { selector: identity.requestedSelector, source: identity.requestedSource ?? "unrecorded", shadowSuggestion: identity.shadowSuggestion }
+    : undefined;
   return {
-    taskId, state: detail.state, stage: verdict.stage, pendingApprovals: pending, lastEvent: events.at(-1) ?? null,
+    taskId, modelSelection, state: detail.state, stage: verdict.stage, pendingApprovals: pending, lastEvent: events.at(-1) ?? null,
     verification: verdict.verification, verdict: verdict.verdict,
     runId: run?.id ?? null, usage: run?.usage ?? null, branch: detail.branch,
   };
@@ -1073,6 +1083,7 @@ function taskStatusText(status: Awaited<ReturnType<typeof readTaskStatus>>): str
     `Pending approvals: ${status.pendingApprovals}`,
     `Last event: ${event ? eventLine({ ...event, runId: event.run_id }) : "none"}`,
     `Verdict: ${status.verdict?.label ?? "unavailable"}`,
+    ...modelLines(status.modelSelection),
   ].join("\n");
 }
 

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { CompositionPreview, RoutingExplanation } from "../../web/src/api.js";
+import type { ModelReadout } from "@agent-plane/core";
+import type { PreviewResponse } from "../../api/src/modules/composer/service.js";
+import type { RoutingExplanation } from "../../web/src/api.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { taskRepository } from "./task-repo.js";
 
@@ -32,8 +34,10 @@ export async function createTask(client: PlaneClient, goal: string, repo?: strin
   }
 }
 
-export async function routeTask(client: PlaneClient, taskId: string, selection: TaskSelection): Promise<RoutingExplanation> {
-  let explanation: RoutingExplanation;
+type RouteResponse = RoutingExplanation & { modelSelection?: ModelReadout };
+
+export async function routeTask(client: PlaneClient, taskId: string, selection: TaskSelection): Promise<RouteResponse> {
+  let explanation: RouteResponse;
   try {
     explanation = await client.request("POST", `/api/tasks/${encodeURIComponent(taskId)}/route`, {
       body: { assistantId: selection.assistant, ...modelOverride(selection) },
@@ -45,8 +49,8 @@ export async function routeTask(client: PlaneClient, taskId: string, selection: 
   return explanation;
 }
 
-export async function composeTask(client: PlaneClient, taskId: string, selection: TaskSelection): Promise<CompositionPreview> {
-  let preview: CompositionPreview;
+export async function composeTask(client: PlaneClient, taskId: string, selection: TaskSelection): Promise<PreviewResponse> {
+  let preview: PreviewResponse;
   try {
     preview = await client.request("POST", `/api/tasks/${encodeURIComponent(taskId)}/compose`, { body: modelOverride(selection, true) });
   } catch (e) {
@@ -64,7 +68,7 @@ export async function composeTask(client: PlaneClient, taskId: string, selection
   return preview;
 }
 
-export function composedDigest(preview: CompositionPreview): string {
+export function composedDigest(preview: PreviewResponse): string {
   if (preview.outcome.status === "composed" && preview.compositionDigest) return preview.compositionDigest;
   const detail = preview.outcome.status === "composed" ? "digest unavailable" : preview.outcome.reason;
   const why = preview.outcome.status === "failed" ? preview.outcome.detail : undefined;

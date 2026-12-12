@@ -39,6 +39,7 @@ import {
   redactEvent,
   pickModel,
   redactText,
+  stageModelSource,
   type ModelPrecedenceSource,
 } from "@agent-plane/core";
 import { worktreesRoot, type ApprovalMode, type ResolvedConfig } from "../config.js";
@@ -370,7 +371,7 @@ export class Orchestrator {
 
   /**
    * The bound revision's `model.primary`, and the model its stage 2 records as an operator override
-   * (the decision moved this assistant's model). With `refuse`, a `model.primary` the assistant does
+   * (stage 2 recorded the override as the winning source). With `refuse`, a `model.primary` the assistant does
    * not offer throws, unless that stage 2 records an operator override to exactly it.
    */
   private boundRevision(compositionRevisionId: string | undefined, assistantId: AssistantId | undefined, refuse: boolean): { model?: string; stageOverride?: string; maxCostUsd?: number } | undefined {
@@ -380,12 +381,15 @@ export class Orchestrator {
     if (!row) throw new Error(`Bound revision ${compositionRevisionId} does not exist`);
     const spec = JSON.parse(row.spec_json) as AgentSpec;
     const model = spec.model?.primary?.id || undefined;
-    const override = this.stageOverride(compositionRevisionId);
+    const stage = this.harnessModelDecision(compositionRevisionId);
+    const override = stage?.override;
     const ref = `${assistantId}/`;
     const modelOf = (refs: readonly string[] | undefined) => refs?.find((r) => r.startsWith(ref))?.slice(ref.length);
     const to = modelOf(override?.to);
     const from = modelOf(override?.from);
-    const stageOverride = to !== undefined && from !== undefined && to !== from ? to : undefined;
+    const source = model ? stageModelSource(stage?.why, model) : undefined;
+    const stageOverride = source === 'stage-override' && to === model ? to
+      : source === undefined && to !== undefined && from !== undefined && to !== from ? to : undefined;
     if (refuse && model) {
       const offered = this.registry.manifest(assistantId)?.core.models ?? [];
       if (offered.length && !offered.some((m) => m.id === model) && !(override?.to.includes(`${ref}${model}`) ?? false)) {
@@ -395,11 +399,11 @@ export class Orchestrator {
     return { ...(model ? { model } : {}), ...(stageOverride ? { stageOverride } : {}), maxCostUsd: spec.policy.budget.max_cost_usd };
   }
 
-  private stageOverride(compositionRevisionId: string): { from: readonly string[]; to: readonly string[] } | undefined {
+  private harnessModelDecision(compositionRevisionId: string) {
     const row = this.db.prepare('SELECT decision_json FROM composition_decisions WHERE composition_revision_id = ?')
       .get(compositionRevisionId) as { decision_json: string } | undefined;
     if (!row) return undefined;
-    return (JSON.parse(row.decision_json) as CompositionDecision).stages.find((s) => s.stage === 'harness_model')?.override ?? undefined;
+    return (JSON.parse(row.decision_json) as CompositionDecision).stages.find((s) => s.stage === 'harness_model');
   }
 
   /**

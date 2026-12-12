@@ -1316,3 +1316,7 @@ Owner-created CLI tasks fail before execution. The router skips its approval-mod
 ## 2026-12-11 Owner-run 1+1 on the agent lane (SHIPPED, owner-run evidence)
 
 A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, composed a full isolated profile, ran as `aos-agent` and completed with verification passed. This proves the secure interactive path for one task, not the two original tasks and not the CLI alone. Details: `docs/autopilot/p0-daily-driver-readiness.md#step-a-result-2026-12-11`.
+
+## 2026-12-12 — Model selection readouts (PROPOSED)
+
+- API 2.36 adds model selection provenance to route, composition preview, estimate routing, and the task's run records. A shadow suggestion belongs to the routing decision that produced it. A later preview cannot change the suggestion shown for an existing run. The estimate's display provenance is independent of its historical cohort inputs.
