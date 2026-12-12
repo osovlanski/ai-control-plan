@@ -1327,4 +1327,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 ## 2026-12-12 — Effective run limit in composition previews (PROPOSED)
 
-- API 2.38 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline. Whether they should pause it remains open in `docs/cli/aos-run.md`.
+- API 2.38 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline.
+
+## 2026-12-12 — Approval waits will pause the run clock (PROPOSED)
+
+- Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Not built. Two real runs were cancelled on 2026-12-12 while waiting on approval.
+- The limit is enforced in four places, and all four must move together: the session runner (`timeout.hardMs` from `startedAtMs`, also in `timeoutGuard`, verification and recovery), the orchestrator's legacy `setTimeout`s, the Codex app-server timer (`env.maxRuntimeMs`), and the agent lane's systemd `RuntimeMaxSec` set by `setup/run-as-agent`. The last one needs a new privileged wrapper verb, so the change needs a Plane redeploy of the wrapper.
