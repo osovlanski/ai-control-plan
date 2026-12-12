@@ -4,11 +4,14 @@ import { expect, it, vi } from "vitest";
 import { connect } from "../src/client.js";
 import { runInbox } from "../src/inbox.js";
 import { runShell } from "../src/shell.js";
-import { bootPlane, TWO_FAKES } from "./helpers.js";
+import { bootComposedPlane } from "./composed-plane.js";
+import { bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
 
-it("selects a mission, cancels live follow, returns to the list and exits", async () => {
-  const plane = await bootPlane();
-  const taskId = plane.built.tasks.create({ goal: "Inspect the parser" }).taskId;
+const MISSION = "Mission [number, i inbox, r refresh, q quit]";
+const CONFIRM = "Start this composition? [y start, n keep it created, a <assistant> re-route]";
+const APPROVAL = "Approve [y], deny [n], or detach [d, default]?";
+
+function openShell(plane: Plane, args: string[] = [], fetchImpl: typeof fetch = fetch) {
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
   let output = "";
   const tty = Object.assign(new Writable({
@@ -16,8 +19,8 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
   }), { isTTY: true, columns: 100 });
   // readline only needs the input raw-mode seam and the output width/TTY flag.
   const errors: string[] = [];
-  const requests: string[] = [];
-  const promise = runShell([], {
+  const requests: Array<{ method?: string; path: string; body?: unknown }> = [];
+  const promise = runShell(args, {
     input: input as unknown as NodeJS.ReadStream,
     output: tty as unknown as NodeJS.WriteStream,
     out: text => { output += `${text}\n`; },
@@ -26,15 +29,35 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
       ...options,
       env: { AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin },
       fetchImpl: async (url, init) => {
-        requests.push(`${init?.method} ${new URL(String(url)).pathname}`);
-        const response = await fetch(url, init);
-        if (new URL(String(url)).pathname !== "/api/tasks") return response;
-        const tasks = await response.json() as Record<string, unknown>[];
-        return Response.json(tasks.map(task => ({ ...task, stage: { value: "needs-you", rule: "awaiting-approval" } })));
+        const { pathname, search } = new URL(String(url));
+        requests.push({
+          method: init?.method, path: pathname + search,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+        return fetchImpl(url, init);
       },
     }),
   });
-  const see = (text: string) => vi.waitFor(() => expect(stripVTControlCharacters(output)).toContain(text));
+  const text = () => stripVTControlCharacters(output);
+  return {
+    input, promise, errors, requests, text,
+    write: (line: string) => input.write(`${line}\r`),
+    clear: () => { output = ""; },
+    see: (value: string) => vi.waitFor(() => expect(text()).toContain(value), { timeout: 5_000 }),
+    async close() { input.end(); await promise; },
+  };
+}
+
+it("selects a mission, cancels live follow, returns to the list and exits", async () => {
+  const plane = await bootPlane();
+  const taskId = plane.built.tasks.create({ goal: "Inspect the parser" }).taskId;
+  const shell = openShell(plane, [], async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(String(url)).pathname !== "/api/tasks") return response;
+    const tasks = await response.json() as Record<string, unknown>[];
+    return Response.json(tasks.map(task => ({ ...task, stage: { value: "needs-you", rule: "awaiting-approval" } })));
+  });
+  const { see, input, promise, errors } = shell;
   try {
     await see("Mission [number, i inbox, r refresh, q quit]");
     await see(taskId);
@@ -43,13 +66,13 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
     input.write("i\r");
     await see("Session input is disabled.");
     await see("Inbox [number, b back, r refresh, q quit]");
-    output = "";
+    shell.clear();
     input.write("1\r");
     await see("No Harness sessions recorded");
     await see("Mission [w watch, r refresh, b back, q quit]");
     input.write("w\r");
     await see("-- state");
-    output = "";
+    shell.clear();
     input.write("\u0003");
     await see("Mission [w watch, r refresh, b back, q quit]");
     input.write("b\r");
@@ -59,12 +82,11 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
     input.write("q\r");
     await expect(promise).resolves.toBe(0);
     expect(errors).toEqual([]);
-    expect(requests).toContain(`GET /api/tasks/${taskId}/events/stream`);
-    expect(requests.every(request => request.startsWith("GET "))).toBe(true);
+    expect(shell.requests).toContainEqual({ method: "GET", path: `/api/tasks/${taskId}/events/stream`, body: undefined });
+    expect(shell.requests.every(request => request.method === "GET")).toBe(true);
     expect(input.setRawMode).toHaveBeenLastCalledWith(false);
   } finally {
-    input.end();
-    await promise;
+    await shell.close();
     await plane.close();
   }
 });
@@ -98,3 +120,165 @@ it("keeps the attention list and reports a failed delivery read as incomplete", 
     await plane.close();
   }
 });
+
+it("handles operator commands and refuses escapes without creating a task", async () => {
+  const plane = await bootPlane();
+  const shell = openShell(plane);
+  try {
+    await shell.see(MISSION);
+    shell.write("/help");
+    await shell.see("/missions              list recent missions");
+    shell.write("/status");
+    await shell.see("Plane DEGRADED · workspace personal");
+    await shell.see("the scheduler is enabled but not armed");
+    shell.write("/inbox");
+    await shell.see("Missions needing attention");
+    await shell.see("Inbox [number, b back, r refresh, q quit]");
+    shell.clear();
+    shell.write("/missions");
+    await shell.see(MISSION);
+    shell.write("/unknown");
+    await shell.see("Unknown command /unknown. Type /help for commands.");
+    for (const prefix of ["!", "$"]) {
+      shell.clear();
+      shell.write(`${prefix} echo harmless`);
+      await shell.see("The shell does not run shell commands.");
+    }
+    shell.write("Review the fixture");
+    await shell.see("No repository is set for new requests.");
+    shell.write("/quit");
+    await expect(shell.promise).resolves.toBe(0);
+    expect(shell.errors).toEqual([]);
+    expect(plane.built.tasks.list()).toEqual([]);
+    expect(shell.requests.every(request => request.method === "GET")).toBe(true);
+  } finally {
+    await shell.close();
+    await plane.close();
+  }
+}, 25_000);
+
+it("leaves the task created when the operator declines after an unavailable estimate", async () => {
+  const { plane, repo, close } = await bootComposedPlane();
+  const shell = openShell(plane, [], (url, init) =>
+    new URL(String(url)).pathname.endsWith("/estimate")
+      ? Promise.resolve(Response.json({ error: "temporary failure" }, { status: 503 }))
+      : fetch(url, init));
+  try {
+    await shell.see(MISSION);
+    shell.write(`/repo ${repo}`);
+    await shell.see(`Repository for new requests: ${repo}`);
+    // Type ahead during preview. This y cannot confirm a digest the operator has yet to see.
+    shell.write("Review the fixture\ry");
+    await shell.see("Estimate: unavailable");
+    await shell.see(CONFIRM);
+    const { id } = plane.built.tasks.list()[0]!;
+    expect(plane.built.tasks.get(id)).toMatchObject({ state: "CREATED", repo_path: repo });
+    expect(shell.text()).toMatch(/Route: fake.*\n[\s\S]*Digest: sha256:[a-f0-9]{64}\nEstimate: unavailable.*503/);
+    shell.write("n");
+    await shell.see(`Task ${id} · CREATED. Start declined.`);
+    shell.write("/quit");
+    await expect(shell.promise).resolves.toBe(0);
+    expect(shell.errors).toEqual([]);
+    expect(shell.requests.filter(request => request.method === "POST").map(request => request.path)).toEqual([
+      "/api/tasks", `/api/tasks/${id}/route`, `/api/tasks/${id}/compose`,
+    ]);
+    expect(plane.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+  } finally {
+    await shell.close();
+    await close();
+  }
+}, 25_000);
+
+it("reviews a re-route, confirms its digest, and follows live approval through the result", async () => {
+  const { plane, repo, close } = await bootComposedPlane(["fake", "fake-alt"]);
+  const shell = openShell(plane, ["--repo", "fixture", "--run-as", "agent"]);
+  const goal = "Review the fixture [FAKE:APPROVAL]";
+  try {
+    await shell.see(MISSION);
+    shell.write(goal);
+    await shell.see(CONFIRM);
+    const { id } = plane.built.tasks.list()[0]!;
+    expect(plane.built.tasks.get(id)).toMatchObject({ state: "CREATED", goal, repo_path: repo, run_as: "agent" });
+    const initial = shell.text();
+    const first = /^Assistant: (fake(?:-alt)?)$/m.exec(initial)?.[1];
+    const firstDigest = /^Digest: (sha256:[a-f0-9]{64})$/m.exec(initial)?.[1];
+    expect(first).toBeDefined();
+    expect(firstDigest).toBeDefined();
+    expect(initial).toContain("  fake: eligible");
+    expect(initial).toContain("  fake-alt: eligible");
+    expect(initial).toContain(`Estimate (ADVISORY, low / typical / high): ${first} · confidence`);
+
+    shell.clear();
+    shell.write("a missing");
+    await shell.see("Re-route to missing failed");
+    await shell.see(CONFIRM);
+    shell.write("y");
+    await shell.see("No reviewed composition to start");
+    expect(shell.requests.some(request => request.path.endsWith("/start"))).toBe(false);
+
+    const assistant = first === "fake" ? "fake-alt" : "fake";
+    shell.clear();
+    shell.write(`a ${assistant}`);
+    await shell.see(CONFIRM);
+    const digest = /^Digest: (sha256:[a-f0-9]{64})$/m.exec(shell.text())?.[1];
+    expect(digest).toBeDefined();
+    expect(digest).not.toBe(firstDigest);
+    expect(shell.text()).toContain(`Assistant: ${assistant}`);
+    expect(shell.text()).toContain(`Estimate (ADVISORY, low / typical / high): ${assistant} · confidence`);
+    expect(shell.requests.some(request => request.path.endsWith("/start"))).toBe(false);
+    expect(plane.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+
+    shell.write("y");
+    await shell.see(APPROVAL);
+    const requestId = /Approval required · (apr_\w+)/.exec(shell.text())?.[1];
+    expect(requestId).toBeDefined();
+    expect(plane.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: null });
+    expect(shell.requests.some(request => request.path.endsWith("/input"))).toBe(false);
+    shell.write("y");
+    await shell.see(`Task ${id} · COMPLETED\nVerdict: passed`);
+    expect(shell.text()).toMatch(/run\.started[\s\S]*approval\.requested[\s\S]*verification\.result[\s\S]*Verdict: passed\nChecks: .+\nRun: es_\S+\nTokens: 1200 in \/ 450 out\nBranch: \S+/);
+    const base = `/api/tasks/${id}`;
+    const paths = [`${base}/estimate?assistant=${assistant}`, `${base}/start`, `${base}/events/stream`, `${base}/input`];
+    expect(shell.requests.filter(request => paths.includes(request.path))).toEqual([
+      { method: "GET", path: `${base}/estimate?assistant=${assistant}`, body: undefined },
+      { method: "POST", path: `${base}/start`, body: { assistantId: assistant, idempotencyKey: expect.any(String), confirm: { compositionDigest: digest } } },
+      { method: "GET", path: `${base}/events/stream`, body: undefined },
+      { method: "POST", path: `${base}/input`, body: { kind: "approval", requestId, approved: true } },
+    ]);
+    expect(plane.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: "approved" });
+    shell.write("/quit");
+    await expect(shell.promise).resolves.toBe(0);
+    expect(shell.errors).toEqual([]);
+  } finally {
+    await shell.close();
+    await close();
+  }
+}, 25_000);
+
+it("detaches with Ctrl+C at an approval and returns to a working prompt", async () => {
+  const { plane, close } = await bootComposedPlane();
+  const shell = openShell(plane, ["--repo", "fixture"]);
+  try {
+    await shell.see(MISSION);
+    shell.clear();
+    shell.write("Review the fixture [FAKE:APPROVAL]");
+    await shell.see(CONFIRM);
+    shell.write("y");
+    await shell.see(APPROVAL);
+    const { id } = plane.built.tasks.list()[0]!;
+    shell.input.write("\u0003");
+    await shell.see("Detached with the approval pending.");
+    await shell.see(MISSION);
+    shell.write("/inbox");
+    await shell.see(`1. ${id} · awaiting-approval`);
+    expect(plane.built.tasks.get(id)?.state).toBe("RUNNING");
+    expect(plane.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: null });
+    expect(shell.requests.some(request => request.path.endsWith("/input"))).toBe(false);
+    shell.write("/quit");
+    await expect(shell.promise).resolves.toBe(0);
+    expect(shell.errors).toEqual([]);
+  } finally {
+    await shell.close();
+    await close();
+  }
+}, 25_000);

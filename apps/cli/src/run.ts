@@ -4,6 +4,7 @@ import { redactSecrets } from "@agent-plane/core";
 import { specRows } from "../../web/src/composition-format.js";
 import { verificationCheckView } from "../../web/src/orbital.js";
 import { PlaneError } from "./client.js";
+import { checkEstimate, estimateSummaryLines } from "./estimate.js";
 import { compositionModelSelection, modelLines } from "./model-readout.js";
 import { answerApproval, composedDigest, composeTask, createTask, routeTask, startTask, startText } from "./task-actions.js";
 import { approvalText, followTask, readApprovals, readTaskStatus, type TaskConnectOptions, type TaskDeps } from "./task.js";
@@ -29,12 +30,16 @@ function parse(argv: string[]) {
   });
 }
 
-function previewText(preview: Awaited<ReturnType<typeof composeTask>>, digest: string): string {
+type Composition = Awaited<ReturnType<typeof composeTask>>;
+
+function compositionAssistant(preview: Composition): string | undefined {
+  const model = preview.specDraft!.model.primary.id;
+  const ref = preview.decision.stages.find(s => s.stage === "harness_model")?.chosen[0];
+  return ref?.endsWith(`/${model}`) ? ref.slice(0, -model.length - 1) : ref;
+}
+
+function previewText(preview: Composition, digest: string, assistant?: string): string {
   const spec = preview.specDraft!;
-  const model = spec.model.primary.id;
-  const stage = preview.decision.stages.find(s => s.stage === "harness_model");
-  const ref = stage?.chosen[0];
-  const assistant = ref?.endsWith(`/${model}`) ? ref.slice(0, -model.length - 1) : ref;
   const rows = specRows(spec);
   const caps = rows.filter(row => row.label.endsWith(" cap"));
   const provisioning = spec.provisioning;
@@ -72,6 +77,143 @@ function approvalCommand(action: string, taskId: string, requestId: string, opts
   return words.map(shellWord).join(" ");
 }
 
+export type GoalOptions = {
+  repo: string;
+  runAs?: string;
+  assistant?: string;
+  model?: string;
+  /** Skip the start confirmation (aos run --yes). Tool approvals are always asked. */
+  yes?: boolean;
+  /** Conversational shell: print eligible candidates and the advisory estimate, and accept `a <id>`. */
+  conversational?: boolean;
+};
+
+export interface GoalIo {
+  print(text: string): void;
+  /** The operator's answer; null (or empty) when the operator cancelled with EOF or Ctrl+C. */
+  ask(prompt: string): Promise<string | null>;
+  /** Aborting it stops following the run; the run itself continues on the plane. */
+  signal?: AbortSignal;
+}
+
+export type GoalOutcome =
+  | { kind: "declined"; taskId: string }
+  | { kind: "detached"; taskId: string; result: Awaited<ReturnType<typeof readTaskStatus>> }
+  | { kind: "finished"; taskId: string; result: Awaited<ReturnType<typeof readTaskStatus>> };
+
+function candidateLines(route: Awaited<ReturnType<typeof routeTask>>): string[] {
+  return route.candidates.map(candidate =>
+    `  ${candidate.assistantId}: ${candidate.passedFilters ? "eligible" : candidate.filterFailures.join(", ") || "ineligible"}`);
+}
+
+async function estimateLines(deps: TaskDeps, opts: TaskConnectOptions, taskId: string, assistant?: string): Promise<string[]> {
+  const query = assistant ? `?${new URLSearchParams({ assistant })}` : "";
+  try {
+    const body = await deps.connect("routing.read", opts)
+      .request<unknown>("GET", `/api/tasks/${encodeURIComponent(taskId)}/estimate${query}`);
+    return estimateSummaryLines(checkEstimate(body, taskId));
+  } catch (e) {
+    return [`Estimate: unavailable (${e instanceof Error ? e.message : String(e)})`];
+  }
+}
+
+/**
+ * One goal from prompt to result: create the task, show its route and composition, ask before
+ * starting the reviewed digest, follow its events with explicit tool approvals, then read the
+ * result and verification. `aos run` and the conversational `aos shell` both drive this; every
+ * write is a plane route under the credential's own capabilities.
+ */
+export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDeps, opts: TaskConnectOptions, io: GoalIo): Promise<GoalOutcome> {
+  const { print, ask } = io;
+  const selection = { assistant: options.assistant, model: options.model };
+  const writer = deps.connect("commands.write", opts);
+  const starter = deps.connect("tasks.start", opts);
+  const taskId = await createTask(writer, goal, options.repo, options.runAs);
+  print(`Task ${taskId}`);
+
+  const preview = async () => {
+    const route = await routeTask(writer, taskId, selection);
+    // A route makes the initial assistant choice visible. Compose independently evaluates the
+    // same inputs and its own chosen assistant is part of the digest we show and confirm.
+    print(`Route: ${route.chosen ?? "no eligible assistant"} · ${route.ruleFired}`);
+    if (options.conversational && route.candidates.length) print(candidateLines(route).join("\n"));
+    const composed = await composeTask(writer, taskId, selection);
+    const digest = composedDigest(composed);
+    const assistant = compositionAssistant(composed);
+    print(previewText(composed, digest, assistant));
+    if (options.conversational) print((await estimateLines(deps, opts, taskId, assistant)).join("\n"));
+    return digest;
+  };
+
+  let digest: string | undefined = await preview();
+  if (!options.yes) {
+    const prompt = options.conversational
+      ? "Start this composition? [y start, n keep it created, a <assistant> re-route]"
+      : "Start this composition? [y/N]";
+    while (!io.signal?.aborted) {
+      const answer = (await ask(prompt))?.trim() ?? "";
+      const reroute = options.conversational ? /^a\s+(\S+)$/i.exec(answer) : null;
+      if (options.conversational && answer && !reroute && !/^[yn]$/i.test(answer)) {
+        print("Enter y to start, n to keep the task created, or a <assistant> to re-route.");
+        continue;
+      }
+      if (!reroute && answer.toLowerCase() === "y" && digest) break;
+      if (!reroute && answer.toLowerCase() === "y") {
+        print("No reviewed composition to start. Answer a <assistant> to re-route, or n.");
+        continue;
+      }
+      if (!reroute) {
+        digest = undefined;
+        break;
+      }
+      selection.assistant = reroute[1];
+      try { digest = await preview(); } catch (e) {
+        digest = undefined;
+        print(`Re-route to ${reroute[1]} failed: ${e instanceof Error ? e.message : String(e)}. Nothing was started.`);
+      }
+    }
+  }
+  if (!digest || io.signal?.aborted) {
+    print(`Task ${taskId} · CREATED. Start declined.`);
+    return { kind: "declined", taskId };
+  }
+  print(startText(await startTask(starter, taskId, selection, digest)));
+
+  let detached = false;
+  const prompted = new Set<string>();
+  await followTask(taskId, false, { ...deps, signal: io.signal }, opts, print, async state => {
+    if (state.stage?.rule !== "awaiting-approval") return state.stage?.value === "needs-you";
+    const approvals = await readApprovals(taskId, deps, opts);
+    for (const approval of approvals) {
+      const { requestId } = approval;
+      if (prompted.has(requestId)) continue;
+      prompted.add(requestId);
+      print(`Approval required · ${approvalText(approval)}`);
+      print([approvalCommand("approve", taskId, requestId, opts), approvalCommand("deny", taskId, requestId, opts)].join("\n"));
+      const answer = async (prompt: string) => (await ask(prompt))?.trim().toLowerCase();
+      let choice = await answer("Approve [y], deny [n], or detach [d, default]?");
+      while (choice && !["y", "n", "d"].includes(choice)) {
+        choice = await answer("Enter y, n, or d.");
+      }
+      if (!choice || choice === "d" || io.signal?.aborted) {
+        detached = true;
+        print("Detached with the approval pending.");
+        return true;
+      }
+      await answerApproval(writer, taskId, requestId, choice === "y");
+    }
+    return false;
+  });
+  if (io.signal?.aborted && !detached) {
+    detached = true;
+    print("Detached. The run continues on the plane.");
+  }
+
+  const result = await readTaskStatus(taskId, deps, opts);
+  print(resultText(result));
+  return { kind: detached ? "detached" : "finished", taskId, result };
+}
+
 export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.ReadableStream }): Promise<number> {
   const usage = (message: string) => { deps.err(`${message}\n\n${USAGE}`); return 2; };
   let parsed: ReturnType<typeof parse>;
@@ -98,51 +240,11 @@ export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.R
   }
 
   try {
-    const writer = deps.connect("commands.write", opts);
-    const starter = deps.connect("tasks.start", opts);
-    const taskId = await createTask(writer, goal.trim(), values.repo, values["run-as"]);
-    print(`Task ${taskId}`);
-    const route = await routeTask(writer, taskId, values);
-    // A route makes the initial assistant choice visible. Compose independently evaluates the
-    // same inputs and its own chosen assistant is part of the digest we show and confirm.
-    print(`Route: ${route.chosen ?? "no eligible assistant"} · ${route.ruleFired}`);
-    const preview = await composeTask(writer, taskId, values);
-    const digest = composedDigest(preview);
-    print(previewText(preview, digest));
-    if (!values.yes && await ask("Start this composition? [y/N]") !== "y") {
-      print(`Task ${taskId} · CREATED. Start declined.`);
-      return 0;
-    }
-    print(startText(await startTask(starter, taskId, values, digest)));
-
-    let detached = false;
-    const prompted = new Set<string>();
-    await followTask(taskId, false, deps, opts, print, async state => {
-      if (state.stage?.rule !== "awaiting-approval") return state.stage?.value === "needs-you";
-      const approvals = await readApprovals(taskId, deps, opts);
-      for (const approval of approvals) {
-        const { requestId } = approval;
-        if (prompted.has(requestId)) continue;
-        prompted.add(requestId);
-        print(`Approval required · ${approvalText(approval)}`);
-        print([approvalCommand("approve", taskId, requestId, opts), approvalCommand("deny", taskId, requestId, opts)].join("\n"));
-        let choice = await ask("Approve [y], deny [n], or detach [d, default]?");
-        while (choice && !["y", "n", "d"].includes(choice)) {
-          choice = await ask("Enter y, n, or d.");
-        }
-        if (!choice || choice === "d") {
-          detached = true;
-          print("Detached with the approval pending.");
-          return true;
-        }
-        await answerApproval(writer, taskId, requestId, choice === "y");
-      }
-      return false;
-    });
-
-    const result = await readTaskStatus(taskId, deps, opts);
-    print(resultText(result));
-    if (detached) return 0;
+    const outcome = await driveGoal(goal.trim(), {
+      repo: values.repo, runAs: values["run-as"], assistant: values.assistant, model: values.model, yes: values.yes,
+    }, deps, opts, { print, ask });
+    if (outcome.kind !== "finished") return 0;
+    const { result } = outcome;
     return result.state === "COMPLETED" && (!result.verdict || result.verdict.label === "passed") ? 0 : 1;
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
