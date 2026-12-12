@@ -14,9 +14,7 @@ The CLI creates a task with a generated idempotency key, previews routing, and c
 
 Use `--max-runtime <minutes>` with `aos run` or `aos task start` to request a lower limit. Decimal minutes are rounded to milliseconds. The plane refuses requests that would raise its limit or the workspace policy cap. The override changes the composition digest. When `task start` receives the flag without `--digest`, it previews and confirms the digest for that override. The flag requires a start that can bind a composition revision.
 
-**Open question for itay**
-
-Should the run's clock pause while an approval request is pending?
+**Decision (2026-12-12): approval waits will pause the clock.** itay chose this. Time spent waiting on an approval will stop counting against the run limit, and a separate approval timeout will still end a run whose approval is forgotten. This is not built yet. Until it ships, approval waits count against the limit, as the preview's "includes approval waits" says.
 
 ## Approvals and results
 
