@@ -213,6 +213,7 @@ it("confirms a re-route for immediate start and reconnects after the live approv
     expect(firstDigest).toBeDefined();
     expect(initial).toContain("  fake: eligible");
     expect(initial).toContain("  fake-alt: eligible");
+    expect(initial).toContain("Runtime cap: 30 min per run (includes approval waits)");
     expect(initial).toContain(`Estimate (ADVISORY, low / typical / high): ${first} · confidence`);
     expect(initial).toContain(`optional scheduled window opens at ${windowStart}. Confirm to request an immediate start.`);
     expect(initial).not.toContain("recommendation:     run-in-window");

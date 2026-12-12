@@ -19,6 +19,7 @@ import {
   registerSecret,
   redactValue,
   type AssistantId,
+  type ComposerOverrides,
   type DecisionProvider,
   type DecisionSite,
   type RoutingProfile,
@@ -1203,6 +1204,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       assetShadow,
       memoryShadow,
       db, config, tasks, registry, cooldowns, now, ...(modelCatalog ? { catalog: modelCatalog } : {}),
+      runtimeLimitMs: (capMs) => orchestrator.runtimeLimitMs(capMs),
       autopilotOwns: (taskId) => autopilot.owns(taskId),
       federation: registryFederation,
       bundled: new BundledComposition(db, new CockpitBundleClient(config.registry.cockpit.baseUrl, config.registry.cockpit.tokenPath), {
@@ -1476,6 +1478,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
 
   /** `POST /api/tasks/:id/start` with the composer off: route, confirm, launch. */
   const startRouted = async (taskId: string, body: Record<string, unknown>, guard: StartGuard): Promise<StartOutcome> => {
+    if ((body.overrides as ComposerOverrides | undefined)?.policy?.budget?.max_runtime_ms !== undefined) {
+      return { status: 422, body: { error: "a runtime override requires the composer", reason: "composer_disabled" } };
+    }
     const routed = computeRoute(taskId, body.assistantId as AssistantId | undefined);
     const chosen = routed?.explanation.chosen;
     if (!routed || !chosen) {
@@ -1527,6 +1532,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
     const digest = typeof compositionDigest === "string" ? compositionDigest : confirmedDigest;
     const required = config.composer.requireRevision;
+    const runtimeOverride = overrides?.policy?.budget?.max_runtime_ms !== undefined;
     const noRevision = (attempt: object, reason: string, extra: object = {}) => fail(422, {
       error: "no composition revision for this start", reason, composition: attempt, ...extra,
     });
@@ -1561,7 +1567,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         return fail(409, { error: "the composition changed since it was previewed", reason: "composition_drift", preview: started.preview });
       }
       if (started.kind === "no_candidate") return fail(422, { error: "No eligible assistant", reason: "no_eligible_assistant", explanation: started.explanation, composition: started.attempt });
-      if (started.kind === "route_only" && required) return noRevision(started.attempt, started.attempt.reason ?? "no_revision", { explanation: started.explanation });
+      if (started.kind === "route_only" && (required || runtimeOverride)) return noRevision(started.attempt, started.attempt.reason ?? "no_revision", { explanation: started.explanation });
       chosen = started.assistantId;
       routingDecisionId = started.routingDecisionId;
       explanation = started.explanation;
@@ -1570,6 +1576,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
     const actualDigest = binding ? binding.compositionDigest : null;
     if (!confirmMatches(guard.confirm, chosen, actualDigest)) return routeChanged(taskId);
+    // A queued override must only run if recomposition reproduces the tight cap.
+    if (runtimeOverride && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
     return launch(taskId, chosen as AssistantId, routingDecisionId, () => ({ explanation, composition: binding?.attempt ?? attempt ?? null }), guard, binding);
   };
 

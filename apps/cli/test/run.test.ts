@@ -66,7 +66,8 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     const { id: taskId } = plane!.built.tasks.list()[0]!;
     expect(plane!.built.tasks.get(taskId)).toMatchObject({ state: "CREATED", repo_path: repo, run_as: "agent" });
     expect(run.stdout()).toContain("Assistant: fake\nModel: opus (default, no selection applied)");
-    expect(run.stdout()).toContain("Permission: prompt-on-escalation\nProvisioning: isolated / full\nCaps: no cap");
+    expect(run.stdout()).toContain("Permission: prompt-on-escalation\nProvisioning: isolated / full");
+    expect(run.stdout()).toContain("Runtime cap: 30 min per run (includes approval waits)");
     const digest = run.stdout().match(/^Digest: (sha256:[a-f0-9]{64})$/m)?.[1];
     expect(digest).toBeDefined();
 
@@ -164,6 +165,44 @@ it("leaves the task created on a blank confirmation", async () => {
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(result.stdout).toContain("CREATED. Start declined.");
   expect(plane!.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
+}, 75_000);
+
+it("shows and enforces a shorter runtime while the fake assistant waits for approval", async () => {
+  await boot();
+  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--max-runtime", "0.1", "--yes");
+  try {
+    await vi.waitFor(() => expect(run.stdout()).toContain("Approve [y], deny [n], or detach [d, default]?"), { timeout: 25_000 });
+    expect(run.stdout()).toContain("Runtime cap: 6 s per run (includes approval waits)");
+    const { id } = plane!.built.tasks.list()[0]!;
+    await plane!.built.orchestrator.waitForSettled(id);
+    expect(plane!.built.tasks.get(id)?.state).toBe("CANCELLED");
+    expect(plane!.db.prepare("SELECT session_state FROM runs WHERE task_id = ?").get(id)).toEqual({ session_state: "CANCELLED" });
+    expect(plane!.db.prepare("SELECT json_extract(policy, '$.timeout.hardMs') AS ms FROM execution_requests WHERE task_id = ?").get(id))
+      .toEqual({ ms: 6000 });
+    expect(plane!.db.prepare("SELECT state, decision FROM approvals").get()).toEqual({ state: "expired", decision: null });
+    run.child.stdin.end();
+    expect((await run.closed).stdout).toContain(`Task ${id} · CANCELLED`);
+  } finally {
+    run.child.kill();
+    await run.closed;
+  }
+}, 75_000);
+
+it("confirms the runtime override on task start and rejects attempts to raise the plane limit", async () => {
+  const repo = await boot();
+  const { taskId } = plane!.built.tasks.create({ goal: "Review the fixture", repoPath: repo });
+  const task = (...args: string[]) => aos(plane!, [args[0]!, taskId, ...args.slice(1)], { group: "task" });
+  expect((await task("compose")).out).toContain("Runtime cap: 30 min per run (includes approval waits)");
+  expect(await task("start", "--max-runtime", "0")).toMatchObject({ code: 2, err: expect.stringContaining("positive number of minutes") });
+  expect(await task("start", "--max-runtime", "31")).toMatchObject({ code: 1, err: expect.stringContaining("would raise the plane limit") });
+  expect(plane!.built.tasks.get(taskId)?.state).toBe("CREATED");
+
+  const started = await task("start", "--max-runtime", "5", "--model", "sonnet");
+  expect(started.code, started.err).toBe(0);
+  await plane!.built.orchestrator.waitForSettled(taskId);
+  expect(plane!.db.prepare(`SELECT json_extract(e.policy, '$.timeout.hardMs') AS ms, r.model_requested AS model
+    FROM execution_requests e JOIN runs r ON r.execution_request_id = e.id WHERE e.task_id = ?`).get(taskId))
+    .toEqual({ ms: 300_000, model: "sonnet" });
 }, 75_000);
 
 it("sends model overrides through all three staged commands and starts only the matching digest", async () => {
