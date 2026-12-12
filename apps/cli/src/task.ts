@@ -155,7 +155,7 @@ Join sources: a stored key (execution_request, dispatch, handoff_record, handoff
 checkpoint), "inferred" (no key exists, so the plane followed the stated rule printed below the
 runs), or "unrecorded" (nothing names it; never back-filled).
 
-Exit codes: 0 ok or detached, 1 failure (including an unknown task or an attached task
+Exit codes: 0 ok, 1 failure (including an unknown task or an attached task
 that needs further action), 2 usage. A successful preview exits 0 even if no assistant is chosen.`;
 
 /**
