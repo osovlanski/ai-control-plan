@@ -9,7 +9,7 @@ import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
 import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { classifyIntentRisk, runtimeKindFor } from "@agent-plane/core";
+import { classifyIntentRisk, pickModel, runtimeKindFor, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
@@ -478,8 +478,22 @@ export function explainRoute(
   const recommendation = deps.catalog
     ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen)
     : undefined;
-  const accountModel = inputs.candidates.find(c => c.id === base.chosen)?.accountModel;
+  const candidate = inputs.candidates.find(c => c.id === base.chosen);
+  const accountModel = candidate?.accountModel;
+  const picked = pickModel({
+    "task-override": intent.overrides?.model,
+    "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen
+      ? recommendation.applied?.selector : undefined,
+    default: costModel ?? accountModel ?? candidate?.manifest?.core.models[0]?.id,
+  });
+  const modelSelection: ModelReadout = {
+    selector: picked?.id ?? null,
+    source: picked && picked.source !== "default" ? picked.source
+      : costModel ? "cost-routing" : accountModel ? "account-catalog" : "default",
+    shadowSuggestion: shadowModelSuggestion(recommendation),
+  };
   return { ...base, origin,
+    ...(base.chosen ? { modelSelection } : {}),
     ...(costModel ? { costModel } : {}),
     ...(inputs.remainingUsd !== undefined ? { remainingUsd: inputs.remainingUsd } : {}),
     ...(accountModel ? { accountModel } : {}),

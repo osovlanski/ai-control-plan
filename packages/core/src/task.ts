@@ -1,5 +1,6 @@
 import type { AssistantId, TaskId } from "./ids.js";
 import type { ModelRecommendation } from "./model-selection.js";
+import type { ModelReadout } from "./model-precedence.js";
 import type { Continuation } from './scheduler.js';
 import type { TaskState } from "./state-machine.js";
 
@@ -97,6 +98,8 @@ export interface RoutingCostEstimate {
 }
 
 export interface RoutingExplanation {
+  /** Model readout for the chosen assistant. Absent on older decisions. */
+  modelSelection?: ModelReadout;
   /** Durable wake provenance; absent for non-scheduler routing. */
   dispatchId?: string;
   continuation?: Continuation;

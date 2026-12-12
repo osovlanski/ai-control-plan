@@ -4,7 +4,12 @@
   "routing": {
     "chosen": "fake-a",
     "ruleFired": "auto: config preference order, quota headroom tie-break",
-    "whatIf": false
+    "whatIf": false,
+    "modelSelection": {
+      "selector": "opus",
+      "source": "default",
+      "shadowSuggestion": "fake-a/haiku"
+    }
   },
   "estimate": {
     "estimatorVersion": "run-estimate/1",

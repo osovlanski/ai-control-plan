@@ -1,10 +1,10 @@
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
-import type { CompositionPreview } from "../../web/src/api.js";
 import { specRows } from "../../web/src/composition-format.js";
 import { verificationCheckView } from "../../web/src/orbital.js";
 import { PlaneError } from "./client.js";
+import { compositionModelSelection, modelLines } from "./model-readout.js";
 import { answerApproval, composedDigest, composeTask, createTask, routeTask, startTask, startText } from "./task-actions.js";
 import { approvalText, followTask, readApprovals, readTaskStatus, type TaskConnectOptions, type TaskDeps } from "./task.js";
 
@@ -29,25 +29,18 @@ function parse(argv: string[]) {
   });
 }
 
-function previewText(preview: CompositionPreview, digest: string): string {
+function previewText(preview: Awaited<ReturnType<typeof composeTask>>, digest: string): string {
   const spec = preview.specDraft!;
   const model = spec.model.primary.id;
   const stage = preview.decision.stages.find(s => s.stage === "harness_model");
   const ref = stage?.chosen[0];
   const assistant = ref?.endsWith(`/${model}`) ? ref.slice(0, -model.length - 1) : ref;
-  // The decision publishes model provenance in the stage's why text.
-  const source = stage?.why.split(`; model ${model} from `)[1];
-  const why = source?.startsWith("a selector K13 committed in applied mode") ? "K13 choice applied"
-    : source?.startsWith("the operator's stage-2 override") ? "operator override, changes the digest"
-    : source?.startsWith("the task's model override") ? "task override"
-    : source?.startsWith("the manifest's first model") ? "default, no selection applied"
-    : source ?? "source unavailable";
   const rows = specRows(spec);
   const caps = rows.filter(row => row.label.endsWith(" cap"));
   const provisioning = spec.provisioning;
   return [
     `Assistant: ${assistant ?? "unavailable"}`,
-    `Model: ${model} (${why})`,
+    ...modelLines(compositionModelSelection(preview)),
     `Permission: ${spec.policy.permission}`,
     `Provisioning: ${provisioning.requested}${provisioning.achieved ? ` / ${provisioning.achieved}` : ""}`,
     `Caps: ${caps.every(row => row.value === "no cap set") ? "no cap" : caps.map(row => `${row.label} ${row.value}`).join(" · ")}`,

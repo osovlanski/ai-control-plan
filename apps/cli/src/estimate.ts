@@ -8,9 +8,10 @@
  * API-equivalent of subscription tokens and the subscription quota are printed on separate,
  * labelled lines so none of them reads as another: API-equivalent dollars are never spend.
  */
-import type { EstimateRange, OverheadPart, ParentEstimate, RunEstimate, ScheduleRecommendation } from "@agent-plane/core";
+import type { EstimateRange, ModelReadout, OverheadPart, ParentEstimate, RunEstimate, ScheduleRecommendation } from "@agent-plane/core";
 import type { RecordedEstimate, TaskEstimate, TaskRecordedEstimates } from "../../api/src/modules/run-estimate.js";
 import { PlaneError } from "./client.js";
+import { modelLines } from "./model-readout.js";
 
 const ACTIONS = new Set(["run-now", "run-in-window", "wait-for-approval", "wait-for-quota-reset"]);
 
@@ -73,10 +74,21 @@ function approvalText(a: RunEstimate["approvalWait"]): string {
   return `${a.pending} pending${a.required ? ", one required before start" : ""}${share}`;
 }
 
-function estimateLines(e: RunEstimate): string[] {
+function legacyEstimateModel(s: RunEstimate["subject"]): ModelReadout {
+  const shadow = /^assistant default \(K13 shadow suggests (.+); not applied\)$/.exec(s.modelSource);
+  const source = s.modelSource === "task override (requested selector)" ? "task-override"
+    : s.modelSource === "routing (K13 applied)" ? "k13-applied"
+    : s.modelSource === "routing (cost estimate)" ? "cost-routing"
+    : s.modelSource === "routing (account catalog)" ? "account-catalog"
+    : s.modelSource === "assistant default" || shadow ? "default" : "unrecorded";
+  return { selector: s.model, source, shadowSuggestion: shadow?.[1] };
+}
+
+function estimateLines(e: RunEstimate, selection?: ModelReadout): string[] {
   const s = e.subject;
   return [
-    `Runtime: ${or(s.assistantId, "no eligible assistant")} · provider ${or(s.provider)} · model ${or(s.model, "assistant default")} (${s.modelSource})`,
+    `Runtime: ${or(s.assistantId, "no eligible assistant")} · provider ${or(s.provider)}`,
+    ...modelLines(selection ?? (s.assistantId ? legacyEstimateModel(s) : undefined)),
     `Effort: ${or(s.effort, "unknown")} (${s.effortSource}) · task kind ${or(s.taskKind)}`,
     `Confidence: ${e.confidence} · cohort ${e.evidence.cohort}, ${e.evidence.sampleSize} run(s) · ${e.estimatorVersion} as of ${e.asOf}`,
     "Ranges are low / typical / high (p25 / p50 / p75):",
@@ -97,7 +109,7 @@ export function estimateText(t: TaskEstimate): string {
     `Task ${t.taskId} · ADVISORY estimate${t.routing.whatIf ? " (what-if: assistant pinned by --assistant)" : ""} · routing ${or(t.routing.chosen, "none")} (${t.routing.ruleFired})`,
     `Hours: ${t.policy.timezone} · evenings ${t.policy.eveningsAllowed ? "allowed" : "not allowed"} · weekends ${t.policy.weekendsAllowed ? "allowed" : "not allowed"}`,
     "",
-    ...estimateLines(t.estimate),
+    ...estimateLines(t.estimate, t.routing.modelSelection),
     "",
     ...recommendationLines(t.recommendation),
   ].join("\n");

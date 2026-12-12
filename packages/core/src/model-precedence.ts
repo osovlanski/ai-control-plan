@@ -17,6 +17,13 @@ export type ModelPrecedenceSource = (typeof MODEL_PRECEDENCE)[number];
 
 export type ModelPrecedenceInputs = Partial<Record<ModelPrecedenceSource, string | undefined>>;
 
+/** Display provenance for the selector a preview or run uses, plus independent K13 evidence. */
+export interface ModelReadout {
+  selector: string | null;
+  source: ModelPrecedenceSource | "cost-routing" | "account-catalog" | "unrecorded";
+  shadowSuggestion?: string;
+}
+
 export interface ModelPick {
   id: string;
   source: ModelPrecedenceSource;

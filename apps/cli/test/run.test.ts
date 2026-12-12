@@ -7,28 +7,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelRecommendation } from "@agent-plane/core";
 import { assembleBundle, type BundleRequest } from "../../api/src/bundle-contract.js";
-import type * as RouterModule from "../../api/src/modules/router.js";
+import type * as ModelSelectionModule from "../../api/src/modules/model-selection.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER } from "../../api/src/registry-contract.js";
 import type { CompositionPreview } from "../../web/src/api.js";
 import { aos, bootPlane, type Plane } from "./helpers.js";
 
-// Supply the outcome of the K13 telemetry gate so the real composer can apply it in this fixture.
-const k13 = vi.hoisted(() => ({ apply: false }));
-vi.mock("../../api/src/modules/router.js", async importOriginal => {
-  const router = await importOriginal<typeof RouterModule>();
+// Control K13's result while the real router, composer and CLI carry its provenance.
+const k13 = vi.hoisted(() => ({ mode: undefined as "shadow" | "applied" | undefined }));
+vi.mock("../../api/src/modules/model-selection.js", async importOriginal => {
+  const selection = await importOriginal<typeof ModelSelectionModule>();
   return {
-    ...router,
-    explainRoute(...args: Parameters<typeof router.explainRoute>) {
-      const explanation = router.explainRoute(...args);
-      if (!k13.apply || !explanation.chosen) return explanation;
-      const label = `${explanation.chosen}/fake-small`;
-      const modelRecommendation = {
-        ...explanation.modelRecommendation, mode: "applied", recommended: label,
-        applied: { assistantId: explanation.chosen, selector: "fake-small", label },
-      } as ModelRecommendation;
-      return { ...explanation, modelRecommendation };
+    ...selection,
+    recommendModel(...args: Parameters<typeof selection.recommendModel>) {
+      const recommendation = selection.recommendModel(...args);
+      const assistantId = args[3];
+      if (!k13.mode || !assistantId) return recommendation;
+      const selector = "haiku";
+      const label = `${assistantId}/${selector}`;
+      return {
+        ...recommendation, mode: k13.mode, recommended: label,
+        applied: k13.mode === "applied" ? { assistantId, selector, label } : undefined,
+      };
     },
   };
 });
@@ -40,7 +40,7 @@ let plane: Plane | undefined;
 let registry: ReturnType<typeof createServer> | undefined;
 
 afterEach(async () => {
-  k13.apply = false;
+  k13.mode = undefined;
   await plane?.close();
   plane = undefined;
   if (registry) {
@@ -98,7 +98,7 @@ assistants:
     provider: fake
     options:
       agentUser: true
-      models: [{ id: fake-default }, { id: fake-small }]
+      models: [{ id: opus }, { id: sonnet }, { id: haiku }]
 repoAllowlist: [${JSON.stringify(repo)}]
 mcp:
   repos: { fixture: ${JSON.stringify(repo)} }
@@ -141,7 +141,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     await vi.waitFor(() => expect(run.stdout()).toContain("Start this composition? [y/N]"), { timeout: 25_000 });
     const { id: taskId } = plane!.built.tasks.list()[0]!;
     expect(plane!.built.tasks.get(taskId)).toMatchObject({ state: "CREATED", repo_path: repo, run_as: "agent" });
-    expect(run.stdout()).toContain("Assistant: fake\nModel: fake-default (default, no selection applied)");
+    expect(run.stdout()).toContain("Assistant: fake\nModel: opus (default, no selection applied)");
     expect(run.stdout()).toContain("Permission: prompt-on-escalation\nProvisioning: isolated / full\nCaps: no cap");
     const digest = run.stdout().match(/^Digest: (sha256:[a-f0-9]{64})$/m)?.[1];
     expect(digest).toBeDefined();
@@ -181,11 +181,11 @@ it.each([
   { choice: "", state: "RUNNING", code: 0, decision: null },
 ])("keeps approval explicit under --yes (answer: '$choice')", async ({ choice, state, code, decision }) => {
   const repo = await boot();
-  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", repo, "--assistant", "fake", "--model", "fake-small", "--yes");
+  const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", repo, "--assistant", "fake", "--model", "sonnet", "--yes");
   run.child.stdin.end(choice ? `${choice}\n` : undefined);
   const result = await run.closed;
   expect(result, result.stderr).toMatchObject({ code, stderr: "" });
-  expect(result.stdout).toContain("Model: fake-small (operator override, changes the digest)");
+  expect(result.stdout).toContain("Model: sonnet (pinned by you)");
   expect(result.stdout).toContain("Approval required");
   expect(result.stdout).not.toContain("Start this composition?");
   expect(result.stdout).toContain(`· ${state}\nVerdict:`);
@@ -216,10 +216,10 @@ it("sends model overrides through all three staged commands and starts only the 
   const defaultPreview = await task("compose", "--assistant", "fake", "--json");
   expect(defaultPreview.code, defaultPreview.err).toBe(0);
   const defaultDigest = (JSON.parse(defaultPreview.out) as CompositionPreview).compositionDigest;
-  const selected = ["--assistant", "fake", "--model", "fake-small"];
+  const selected = ["--assistant", "fake", "--model", "sonnet"];
   const route = await task("route", ...selected);
   expect(route.code, route.err).toBe(0);
-  expect(route.out).toContain("Model override: fake-small (changes the composition digest)");
+  expect(route.out).toContain("Model: sonnet (pinned by you)");
   const digest = route.out.match(/^Digest: (sha256:[a-f0-9]{64})$/m)?.[1];
   expect(digest).toBeDefined();
   expect(digest).not.toBe(defaultDigest);
@@ -232,34 +232,85 @@ it("sends model overrides through all three staged commands and starts only the 
   expect(started.code, started.err).toBe(0);
   const base = `/api/tasks/${taskId}`;
   expect(writes.slice(1)).toEqual([
-    { method: "POST", path: `${base}/route`, body: { assistantId: "fake", overrides: { harness_model: { model: "fake-small" } } } },
+    { method: "POST", path: `${base}/route`, body: { assistantId: "fake", overrides: { harness_model: { model: "sonnet" } } } },
     ...Array.from({ length: 2 }, () => ({
-      method: "POST", path: `${base}/compose`, body: { overrides: { harness_model: { assistantId: "fake", model: "fake-small" } } },
+      method: "POST", path: `${base}/compose`, body: { overrides: { harness_model: { assistantId: "fake", model: "sonnet" } } },
     })),
     ...[defaultDigest, digest].map(compositionDigest => ({
       method: "POST", path: `${base}/start`, body: {
-        assistantId: "fake", idempotencyKey: expect.any(String), overrides: { harness_model: { model: "fake-small" } }, confirm: { compositionDigest },
+        assistantId: "fake", idempotencyKey: expect.any(String), overrides: { harness_model: { model: "sonnet" } }, confirm: { compositionDigest },
       },
     })),
   ]);
   await plane!.built.orchestrator.waitForSettled(taskId);
   const status = await task("status");
   expect(status.out).toMatch(/COMPLETED · stage done \(terminal\)\nPending approvals: 0\nLast event: .*\nVerdict: passed/);
-  expect(plane!.db.prepare("SELECT model_requested FROM runs WHERE task_id = ?").get(taskId)).toEqual({ model_requested: "fake-small" });
+  expect(plane!.db.prepare("SELECT model_requested FROM runs WHERE task_id = ?").get(taskId)).toEqual({ model_requested: "sonnet" });
 }, 75_000);
 
-it("shows the route's model default and labels an applied K13 choice as applied", async () => {
+it.each([
+  { source: "manifest default", selector: "opus", label: "default, no selection applied", shadow: false, pin: false },
+  { source: "K13 shadow suggestion", selector: "opus", label: "default, no selection applied", shadow: true, pin: false },
+  { source: "operator pin with a shadow suggestion", selector: "sonnet", label: "pinned by you", shadow: true, pin: true },
+])("shows the model and its provenance in all five commands for $source", async ({ selector, label, shadow, pin }) => {
+  const repo = await boot();
+  if (shadow) k13.mode = "shadow";
+  const goal = "Review the fixture";
+  const { taskId } = plane!.built.tasks.create({
+    goal, repoPath: repo, ...(pin ? { overrides: { model: selector } } : {}),
+  });
+  async function checkOutput(args: string[]) {
+    const command = cli(...args);
+    command.child.stdin.end();
+    const result = await command.closed;
+    expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
+    const lines = result.stdout.split("\n");
+    const expected = [`Model: ${selector} (${label})`];
+    if (shadow) expected.push("K13 suggests fake/haiku (shadow, not applied)");
+    expect(lines.filter(line => /^(Model:|K13 suggests )/.test(line)), result.stdout).toEqual(expected);
+    expect(result.stdout).not.toMatch(/recommended model/i);
+    return result.stdout;
+  }
+
+  for (const command of ["route", "compose", "estimate"]) {
+    await checkOutput(["task", command, taskId]);
+  }
+  const output = await checkOutput(["run", goal, "--repo", "fixture", "--yes", ...(pin ? ["--model", selector] : [])]);
+  const runTaskId = /^Task (AG-\S+)$/m.exec(output)?.[1];
+  expect(runTaskId, output).toBeDefined();
+  expect(output).toContain(`Task ${runTaskId} · COMPLETED`);
+  expect(plane!.db.prepare("SELECT model_requested, model_requested_source FROM runs WHERE task_id = ?").get(runTaskId)).toEqual({
+    model_requested: selector, model_requested_source: pin ? "stage-override" : "revision",
+  });
+  k13.mode = undefined;
+  const rerouted = await aos(plane!, ["route", runTaskId!], { group: "task" });
+  expect(rerouted.code, rerouted.err).toBe(0);
+  await checkOutput(["task", "status", runTaskId!]);
+}, 75_000);
+
+it("records an explicit pin even when it names the manifest default", async () => {
   await boot();
-  const { taskId } = plane!.built.tasks.create({ goal: "Review the fixture" });
-  const route = await aos(plane!, ["route", taskId], { group: "task" });
-  expect(route.out).toContain("Model: assistant default (default, no selection applied)");
-  k13.apply = true;
+  const run = cli("run", "Review the fixture", "--repo", "fixture", "--model", "opus", "--yes");
+  run.child.stdin.end();
+  const result = await run.closed;
+  expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
+  expect(result.stdout).toContain("Model: opus (pinned by you)");
+  const { id } = plane!.built.tasks.list()[0]!;
+  const status = await aos(plane!, ["status", id], { group: "task" });
+  expect(status.code, status.err).toBe(0);
+  expect(status.out).toContain("Model: opus (pinned by you)");
+}, 75_000);
+
+it("labels an applied K13 choice as applied", async () => {
+  await boot();
+  k13.mode = "applied";
   const run = cli("run", "Review the fixture", "--repo", "fixture", "--yes");
   run.child.stdin.end();
   const result = await run.closed;
   expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
-  expect(result.stdout).toContain("Model: fake-small (K13 choice applied)");
+  expect(result.stdout).toContain("Model: haiku (K13 choice applied)");
+  expect(result.stdout).not.toContain("K13 suggests");
   expect(plane!.db.prepare("SELECT model_requested, model_requested_source FROM runs").get()).toEqual({
-    model_requested: "fake-small", model_requested_source: "k13-applied",
+    model_requested: "haiku", model_requested_source: "k13-applied",
   });
 }, 75_000);

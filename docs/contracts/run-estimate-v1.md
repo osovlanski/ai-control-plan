@@ -25,13 +25,16 @@ if that assistant were pinned). Unknown task: 404. Bad parameter: 400.
 
 ```text
 { taskId, advisory: true,
-  routing: { chosen, ruleFired, whatIf },
+  routing: { chosen, ruleFired, whatIf, modelSelection? },
   estimate: RunEstimate,
   recommendation: ScheduleRecommendation,
   policy: { timezone, eveningsAllowed, weekendsAllowed } }
 ```
 
-`routing` is the router run over the same pure inputs `routeTask` reads, not persisted.
+`routing` is the router run over the same pure inputs `routeTask` reads. When an assistant is chosen,
+`modelSelection` gives the displayed selector, its source, and an optional K13 `shadowSuggestion`
+as an assistant/selector label. This readout is independent of the estimate subject used for
+history matching and is optional for compatibility with older planes.
 
 ### RunEstimate
 

@@ -320,6 +320,11 @@ export interface ModelRecommendation {
   effortPlan?: EffortPlan;
 }
 
+/** The recommendation is advisory only when the decision was made in shadow mode. */
+export function shadowModelSuggestion(recommendation?: ModelRecommendation): string | undefined {
+  return recommendation?.mode === "shadow" ? recommendation.recommended : undefined;
+}
+
 // --- classification ---------------------------------------------------------
 
 /**

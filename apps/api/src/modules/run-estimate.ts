@@ -15,7 +15,7 @@
  */
 import {
   backtestEstimates, estimateRun, recommendSchedule, scoreRecordedEstimates,
-  type AccuracyReport, type EstimateContext, type EstimateSubject, type RunEstimate, type ScheduleRecommendation,
+  type AccuracyReport, type EstimateContext, type EstimateSubject, type ModelReadout, type RunEstimate, type ScheduleRecommendation,
 } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import { defaultSchedulingPolicy } from "../config.js";
@@ -68,7 +68,7 @@ export interface TaskRecordedEstimates {
 export interface TaskEstimate {
   taskId: string;
   advisory: true;
-  routing: { chosen: string | null; ruleFired: string; whatIf: boolean };
+  routing: { chosen: string | null; ruleFired: string; whatIf: boolean; modelSelection?: ModelReadout };
   estimate: RunEstimate;
   recommendation: ScheduleRecommendation;
   policy: { timezone: string; eveningsAllowed: boolean; weekendsAllowed: boolean };
@@ -154,7 +154,7 @@ export class RunEstimates {
     const estimate = estimateRun(subject, this.history(), ctx);
     return {
       taskId, advisory: true,
-      routing: { chosen, ruleFired: explained.ruleFired, whatIf },
+      routing: { chosen, ruleFired: explained.ruleFired, whatIf, modelSelection: explained.modelSelection },
       estimate,
       recommendation: recommendSchedule(estimate, ctx, policy, { deadline: options.deadline ?? null }),
       policy: { timezone: policy.timezone, eveningsAllowed: policy.evening.allowed, weekendsAllowed: policy.weekend.allowed },

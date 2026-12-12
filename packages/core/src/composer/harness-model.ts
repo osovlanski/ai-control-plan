@@ -49,6 +49,13 @@ const MODEL_SOURCE_WHY: Readonly<Record<HarnessModelChoice["modelSource"], strin
   "manifest-first": "the manifest's first model",
 };
 
+/** Read a model's source from a persisted stage-2 decision. */
+export function stageModelSource(why: string | undefined, model: string): HarnessModelChoice["modelSource"] | undefined {
+  const source = why?.split(`; model ${model} from `)[1];
+  const keys = Object.keys(MODEL_SOURCE_WHY) as HarnessModelChoice["modelSource"][];
+  return keys.find(key => source?.startsWith(MODEL_SOURCE_WHY[key]));
+}
+
 export const candidateRef = (assistantId: string, modelId?: string) => (modelId ? `${assistantId}/${modelId}` : assistantId);
 
 function candidatesOf(projection: HarnessModelProjection): RawCandidate[] {
