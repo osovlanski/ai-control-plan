@@ -58,6 +58,7 @@ const COMMAND = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 export interface ComposerServiceDeps extends RouteDeps {
   federation: RegistryFederation;
   bundled: BundledComposition;
+  runtimeLimitMs(capMs?: number): number;
   /** The machine's hostname, refused by the text guard. Defaults to `os.hostname()`. */
   hostname?: string;
   /** The environment whose variable NAMES and PATH are read. Defaults to `process.env`. */
@@ -78,6 +79,8 @@ export interface PreviewResponse {
   decision: ComposeResult["decision"];
   specDraft: ComposeResult["specDraft"] | null;
   modelSelection?: ModelReadout;
+  /** Effective wall-clock limit per run, including time spent waiting for approval. */
+  maxRuntimeMs?: number;
   compositionDigest: string | null;
   outcome: ComposerOutcome;
   attemptId: string;
@@ -177,9 +180,19 @@ export class ComposerService implements DispatchComposer {
   private get db(): Db { return this.deps.db; }
   private now(): Date { return this.deps.now ? this.deps.now() : new Date(); }
 
+  private runtimeOverrideRefusal(overrides: ComposerOverrides | undefined): string | undefined {
+    const requested = overrides?.policy?.budget?.max_runtime_ms;
+    const limit = this.deps.runtimeLimitMs();
+    if (requested !== undefined && requested > limit) {
+      return `budget override max_runtime_ms ${requested} would raise the plane limit ${limit}; overrides only tighten`;
+    }
+  }
+
   /** Stages 1 to 5, the preview form of confirm. */
   async preview(taskId: string, overrides?: ComposerOverrides): Promise<PreviewResult> {
     if (!this.deps.tasks.get(taskId)) return { ok: false, status: 404, error: "not found" };
+    const refused = this.runtimeOverrideRefusal(overrides);
+    if (refused) return { ok: false, status: 400, error: "override refused", reason: refused };
     const composed = await this.compose(taskId, overrides, { mode: "preview" });
     if (composed.result.outcome.status === "failed" && composed.result.outcome.reason === "override_refused") {
       // Refused overrides are never recorded (§3): no routing row, no attempt.
@@ -195,6 +208,8 @@ export class ComposerService implements DispatchComposer {
    * the revision), its attempt row.
    */
   async start(taskId: string, overrides: ComposerOverrides | undefined, compositionDigest: string | undefined): Promise<StartComposeResult> {
+    const refused = this.runtimeOverrideRefusal(overrides);
+    if (refused) return { kind: "refused", error: "override refused", reason: refused };
     const composed = await this.compose(taskId, overrides, { mode: "start", origin: "operator" });
     const { result, harnessModel } = composed;
     const outcome = result.outcome;
@@ -232,7 +247,8 @@ export class ComposerService implements DispatchComposer {
       routingDecisionId,
       explanation,
       binding: new StartBinding(this, {
-        taskId, origin: START_ORIGIN, routingDecisionId, inputsDigest, compositionDigest: result.compositionDigest, required: this.config.composer.requireRevision,
+        taskId, origin: START_ORIGIN, routingDecisionId, inputsDigest, compositionDigest: result.compositionDigest,
+        required: this.config.composer.requireRevision || overrides?.policy?.budget?.max_runtime_ms !== undefined,
         specDraft: result.specDraft, decision: result.decision, bundle: rendered, ...(baseCommit !== undefined ? { baseCommit } : {}), shadow: shadowSource(composed),
       }),
     };
@@ -408,6 +424,7 @@ export class ComposerService implements DispatchComposer {
       decision: result.decision,
       specDraft: result.specDraft ?? null,
       modelSelection: harnessModel.modelSelection(),
+      ...(result.specDraft ? { maxRuntimeMs: this.deps.runtimeLimitMs(result.specDraft.policy.budget.max_runtime_ms) } : {}),
       compositionDigest: result.compositionDigest ?? null,
       outcome,
       attemptId: attempt.id,

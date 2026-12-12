@@ -26,7 +26,7 @@ import { liveSessions, pendingApprovals, type PendingApproval } from "../../web/
 import { PlaneError, type PlaneClient } from "./client.js";
 import { compositionModelSelection, modelLines, routeModelSelection } from "./model-readout.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
-import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, startTask, startText } from "./task-actions.js";
+import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, runtimeLimitText, runtimeMinutesToMs, startTask, startText } from "./task-actions.js";
 
 export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start" | "context.read";
 
@@ -129,13 +129,13 @@ Write:
   compose <id> [--assistant <id>] [--model <id>]
                                preview the plan, policy and confirmation digest without starting
                                a run (POST /api/tasks/:id/compose; commands.write).
-  start <id> [--assistant <id>] [--model <id>] [--digest <sha256:…>]
+  start <id> [--assistant <id>] [--model <id>] [--max-runtime <minutes>] [--digest <sha256:…>]
                                start an existing CREATED task (POST /api/tasks/:id/start; tasks.start).
                                The plane routes at start. --assistant requests an override and
                                --digest confirms a reviewed composition. Retry with the same
                                arguments, plane and credential to reuse the start key.
-                               --model changes the composition digest. Use the same overrides
-                               in compose and start.
+                               --max-runtime tightens the per-run wall-clock limit, including
+                               approval waits. Model and runtime overrides change the digest.
 
 Options:
   --json                       print the plane's response body as served (show and verdict: the
@@ -169,6 +169,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   compose: ["POST /api/tasks/:id/compose"],
   start: ["POST /api/tasks/:id/start"],
   "start --model": ["POST /api/tasks/:id/compose", "POST /api/tasks/:id/start"],
+  "start --max-runtime": ["POST /api/tasks/:id/compose", "POST /api/tasks/:id/start"],
   status: ["GET /api/tasks/:id", "GET /api/tasks", "GET /api/tasks/:id/events", "GET /api/tasks/:id/sessions", "GET /api/sessions/:id"],
   show: ["GET /api/tasks/:id", "GET /api/tasks/:id/provenance", "GET /api/tasks"],
   "run-now": ["GET /api/tasks/:id/wait", "POST /api/tasks/:id/run-now", "GET /api/tasks/:id"],
@@ -486,7 +487,7 @@ function compositionPreviewText(preview: Awaited<ReturnType<typeof composeTask>>
     const fallbacks = specDraft.model.fallbacks.map(model => model.id);
     if (fallbacks.length) lines.push(`Model fallbacks: ${fallbacks.join(", ")}`);
     lines.push("", ...specRows(specDraft).filter(row => row.label !== "Model").map(({ label, value, method }) =>
-      `${label}: ${value}${method ? ` (${method})` : ""}`));
+      label === "Runtime cap" ? runtimeLimitText(preview.maxRuntimeMs) : `${label}: ${value}${method ? ` (${method})` : ""}`));
   }
   lines.push("", ...decision.stages.map(({ stage, chosen, why }) =>
     `${STAGE_LABELS[stage]}: ${chosen.length ? `${chosen.join(", ")} · ` : ""}${why}`));
@@ -610,6 +611,11 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
   if (values.model !== undefined && (!["route", "compose", "start"].includes(command) || !values.model.trim() || values.model !== values.model.trim())) {
     return usage("--model goes with task route, compose or start and needs a model id");
+  }
+  const runtime = values["max-runtime"];
+  const maxRuntimeMs = runtime === undefined ? undefined : runtimeMinutesToMs(runtime);
+  if (runtime !== undefined && (command !== "start" || maxRuntimeMs === undefined)) {
+    return usage("--max-runtime goes with task start and needs a positive number of minutes");
   }
   if (values.digest !== undefined && (command !== "start" || !/^sha256:[0-9a-f]{64}$/.test(values.digest))) {
     return usage("--digest goes with task start and needs sha256:<64 lowercase hex>");
@@ -971,12 +977,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
       }
       case "start": {
         let digest = values.digest;
+        const selection = { ...values, maxRuntimeMs };
         // Confirm the override even on older planes that silently ignore it with the composer off.
-        if (values.model !== undefined && digest === undefined) {
-          const preview = await composeTask(deps.connect("commands.write", opts), arg!, values);
+        if ((values.model !== undefined || maxRuntimeMs !== undefined) && digest === undefined) {
+          const preview = await composeTask(deps.connect("commands.write", opts), arg!, selection);
           digest = composedDigest(preview);
         }
-        const result = await startTask(deps.connect("tasks.start", opts), arg!, values, digest);
+        const result = await startTask(deps.connect("tasks.start", opts), arg!, selection, digest);
         print(values.json ? json(result) : stripVTControlCharacters(startText(result)));
         return 0;
       }
@@ -1219,6 +1226,7 @@ function parse(argv: string[]) {
       "approval-required": { type: "boolean" },
       assistant: { type: "string" },
       model: { type: "string" },
+      "max-runtime": { type: "string" },
       digest: { type: "string" },
       request: { type: "string" },
       "idempotency-key": { type: "string" },

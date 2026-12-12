@@ -206,6 +206,7 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
     expect(firstDigest).toBeDefined();
     expect(initial).toContain("  fake: eligible");
     expect(initial).toContain("  fake-alt: eligible");
+    expect(initial).toContain("Runtime cap: 30 min per run (includes approval waits)");
     expect(initial).toContain(`Estimate (ADVISORY, low / typical / high): ${first} · confidence`);
 
     shell.clear();

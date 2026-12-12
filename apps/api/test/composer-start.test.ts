@@ -506,6 +506,9 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     await boot({ budget: { maxTokens: 5000, maxRuntimeMs: 60_000, maxCostUsd: 2.5 } });
     // "deploy" is high risk, and the default risk map takes high to prompt-on-escalation.
     const id = task("Deploy the parser module to production");
+    expect(await compose(id, {})).toMatchObject({ status: 200, body: { maxRuntimeMs: 60_000 } });
+    const abovePolicy = { policy: { budget: { max_runtime_ms: 60_001 } } };
+    expect(await compose(id, { overrides: abovePolicy })).toMatchObject({ status: 400, body: { reason: expect.stringContaining("would raise the cap") } });
     const res = await start(id);
     expect(res.status).toBe(200);
     expect(res.body.composition).toMatchObject({ outcome: "persisted" });

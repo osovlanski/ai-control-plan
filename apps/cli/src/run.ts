@@ -6,15 +6,16 @@ import { verificationCheckView } from "../../web/src/orbital.js";
 import { PlaneError } from "./client.js";
 import { checkEstimate, estimateSummaryLines } from "./estimate.js";
 import { compositionModelSelection, modelLines } from "./model-readout.js";
-import { answerApproval, composedDigest, composeTask, createTask, routeTask, startTask, startText } from "./task-actions.js";
+import { answerApproval, composedDigest, composeTask, createTask, routeTask, runtimeLimitText, runtimeMinutesToMs, startTask, startText } from "./task-actions.js";
 import { approvalText, followTask, readApprovals, readTaskStatus, type TaskConnectOptions, type TaskDeps } from "./task.js";
 
-export const USAGE = `usage: aos run "<goal>" --repo <alias|path> [--run-as agent] [--assistant <id>] [--model <id>] [--yes]
+export const USAGE = `usage: aos run "<goal>" --repo <alias|path> [--run-as agent] [--assistant <id>] [--model <id>] [--max-runtime <minutes>] [--yes]
 
 Creates a task, previews its route and composition, then asks before starting the reviewed digest.
 --yes confirms the start. Tool approvals always require an explicit decision.
 --repo accepts an mcp.repos alias or an allowlisted absolute path.
 --model requests a model override and changes the composition digest.
+--max-runtime tightens the per-run wall-clock limit, including approval waits.
 --api <origin> and --credential <path> select the local plane and credential.
 
 Exit codes: 0 completed or declined/detached by the operator, 1 failure or blocked run, 2 usage.`;
@@ -24,7 +25,7 @@ function parse(argv: string[]) {
     args: argv, allowPositionals: true,
     options: {
       repo: { type: "string" }, "run-as": { type: "string" }, assistant: { type: "string" },
-      model: { type: "string" }, yes: { type: "boolean" }, help: { type: "boolean", short: "h" },
+      model: { type: "string" }, "max-runtime": { type: "string" }, yes: { type: "boolean" }, help: { type: "boolean", short: "h" },
       api: { type: "string" }, credential: { type: "string" },
     },
   });
@@ -41,14 +42,15 @@ function compositionAssistant(preview: Composition): string | undefined {
 function previewText(preview: Composition, digest: string, assistant?: string): string {
   const spec = preview.specDraft!;
   const rows = specRows(spec);
-  const caps = rows.filter(row => row.label.endsWith(" cap"));
+  const caps = rows.filter(row => row.label === "Token cap" || row.label === "Cost cap");
   const provisioning = spec.provisioning;
   return [
     `Assistant: ${assistant ?? "unavailable"}`,
     ...modelLines(compositionModelSelection(preview)),
     `Permission: ${spec.policy.permission}`,
     `Provisioning: ${provisioning.requested}${provisioning.achieved ? ` / ${provisioning.achieved}` : ""}`,
-    `Caps: ${caps.every(row => row.value === "no cap set") ? "no cap" : caps.map(row => `${row.label} ${row.value}`).join(" · ")}`,
+    ...caps.map(row => `${row.label}: ${row.value}`),
+    runtimeLimitText(preview.maxRuntimeMs),
     `Digest: ${digest}`,
   ].join("\n");
 }
@@ -82,6 +84,7 @@ export type GoalOptions = {
   runAs?: string;
   assistant?: string;
   model?: string;
+  maxRuntimeMs?: number;
   /** Skip the start confirmation (aos run --yes). Tool approvals are always asked. */
   yes?: boolean;
   /** Conversational shell: print eligible candidates and the advisory estimate, and accept `a <id>`. */
@@ -125,7 +128,7 @@ async function estimateLines(deps: TaskDeps, opts: TaskConnectOptions, taskId: s
  */
 export async function driveGoal(goal: string, options: GoalOptions, deps: TaskDeps, opts: TaskConnectOptions, io: GoalIo): Promise<GoalOutcome> {
   const { print, ask } = io;
-  const selection = { assistant: options.assistant, model: options.model };
+  const selection = { assistant: options.assistant, model: options.model, maxRuntimeMs: options.maxRuntimeMs };
   const writer = deps.connect("commands.write", opts);
   const starter = deps.connect("tasks.start", opts);
   const taskId = await createTask(writer, goal, options.repo, options.runAs);
@@ -227,6 +230,9 @@ export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.R
     const value = values[flag];
     if (value !== undefined && (!value.trim() || value !== value.trim())) return usage(`--${flag} needs an id`);
   }
+  const runtime = values["max-runtime"];
+  const maxRuntimeMs = runtime === undefined ? undefined : runtimeMinutesToMs(runtime);
+  if (runtime !== undefined && maxRuntimeMs === undefined) return usage("--max-runtime needs a positive number of minutes");
 
   const opts = { api: values.api, credential: values.credential };
   const print = (text: string) => deps.out(redactSecrets(stripVTControlCharacters(text)));
@@ -241,7 +247,7 @@ export async function runGoal(argv: string[], deps: TaskDeps & { input: NodeJS.R
 
   try {
     const outcome = await driveGoal(goal.trim(), {
-      repo: values.repo, runAs: values["run-as"], assistant: values.assistant, model: values.model, yes: values.yes,
+      repo: values.repo, runAs: values["run-as"], assistant: values.assistant, model: values.model, maxRuntimeMs, yes: values.yes,
     }, deps, opts, { print, ask });
     if (outcome.kind !== "finished") return 0;
     const { result } = outcome;

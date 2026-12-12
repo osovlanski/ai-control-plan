@@ -70,6 +70,10 @@ const SPEC_APPROVAL: Readonly<Record<AgentSpec["policy"]["permission"], Approval
   auto: "auto-approve", "prompt-on-escalation": "prompt-on-escalation", "read-only": "read-only",
 };
 
+export function effectiveMaxRuntimeMs(planeLimitMs: number, runtimeCapMs?: number): number {
+  return Math.min(planeLimitMs, runtimeCapMs ?? planeLimitMs);
+}
+
 /**
  * M2 S5 (plans/m2-composer.md §5 "Wiring"): the parts of the ExecutionRequest a persisted
  * revision's `policy` decides. Pure.
@@ -88,8 +92,7 @@ export function composedExecutionPolicy(
 ): { approvalMode: ApprovalMode; maxRuntimeMs: number; budget: BudgetPolicy } {
   const revisionMode = SPEC_APPROVAL[policy.permission];
   const approvalMode = APPROVAL_STRICTNESS[revisionMode] > APPROVAL_STRICTNESS[workspace.approvalMode] ? revisionMode : workspace.approvalMode;
-  const runtimeCap = policy.budget.max_runtime_ms;
-  const maxRuntimeMs = runtimeCap !== undefined && runtimeCap < workspace.maxRuntimeMs ? runtimeCap : workspace.maxRuntimeMs;
+  const maxRuntimeMs = effectiveMaxRuntimeMs(workspace.maxRuntimeMs, policy.budget.max_runtime_ms);
   const { max_tokens: maxTokens, max_cost_usd: maxCostUsd } = policy.budget;
   const bounded = maxTokens !== undefined && maxCostUsd === undefined
     && harness !== undefined && harness.usageAccounting !== "none" && harness.usageReporting !== undefined;

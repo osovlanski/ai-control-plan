@@ -5,16 +5,32 @@ import type { RoutingExplanation } from "../../web/src/api.js";
 import { PlaneError, type PlaneClient } from "./client.js";
 import { taskRepository } from "./task-repo.js";
 
-export type TaskSelection = { assistant?: string; model?: string };
+export type TaskSelection = { assistant?: string; model?: string; maxRuntimeMs?: number };
+
+export function runtimeMinutesToMs(value: string): number | undefined {
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) return undefined;
+  const ms = Math.round(Number(value) * 60_000);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : undefined;
+}
+
+export function runtimeLimitText(ms: number | undefined): string {
+  if (ms === undefined || !Number.isSafeInteger(ms) || ms <= 0) return "Runtime cap: unavailable";
+  const duration = ms % 60_000 === 0 ? `${ms / 60_000} min` : ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`;
+  return `Runtime cap: ${duration} per run (includes approval waits)`;
+}
 
 export function missingTask(error: unknown, taskId: string, detail = "") {
   if (error instanceof PlaneError && error.status === 404) return new PlaneError(`no task ${taskId}${detail}`, 404);
   return error;
 }
 
-function modelOverride({ model, assistant }: TaskSelection, includeAssistant = false) {
-  const assistantId = includeAssistant ? assistant : undefined;
-  return model === undefined && assistantId === undefined ? {} : { overrides: { harness_model: { model, assistantId } } };
+function compositionOverrides(selection: TaskSelection, assistantId?: string) {
+  const { model, maxRuntimeMs } = selection;
+  if (model === undefined && assistantId === undefined && maxRuntimeMs === undefined) return {};
+  return { overrides: {
+    ...(model !== undefined || assistantId !== undefined ? { harness_model: { model, assistantId } } : {}),
+    ...(maxRuntimeMs !== undefined ? { policy: { budget: { max_runtime_ms: maxRuntimeMs } } } : {}),
+  } };
 }
 
 export async function createTask(client: PlaneClient, goal: string, repo?: string, runAs?: string, idempotencyKey = randomUUID().toString()): Promise<string> {
@@ -40,7 +56,7 @@ export async function routeTask(client: PlaneClient, taskId: string, selection: 
   let explanation: RouteResponse;
   try {
     explanation = await client.request("POST", `/api/tasks/${encodeURIComponent(taskId)}/route`, {
-      body: { assistantId: selection.assistant, ...modelOverride(selection) },
+      body: { assistantId: selection.assistant, ...compositionOverrides({ model: selection.model }) },
     });
   } catch (e) { throw missingTask(e, taskId); }
   if (typeof explanation?.ruleFired !== "string" || !Array.isArray(explanation.candidates)) {
@@ -52,9 +68,14 @@ export async function routeTask(client: PlaneClient, taskId: string, selection: 
 export async function composeTask(client: PlaneClient, taskId: string, selection: TaskSelection): Promise<PreviewResponse> {
   let preview: PreviewResponse;
   try {
-    preview = await client.request("POST", `/api/tasks/${encodeURIComponent(taskId)}/compose`, { body: modelOverride(selection, true) });
+    preview = await client.request("POST", `/api/tasks/${encodeURIComponent(taskId)}/compose`, {
+      body: compositionOverrides(selection, selection.assistant),
+    });
   } catch (e) {
     if (e instanceof PlaneError && e.reason === "composer_disabled") throw e;
+    if (e instanceof PlaneError && e.status === 400 && e.reason) {
+      throw new PlaneError(`${e.message} (${e.reason})`, e.status, e.reason);
+    }
     throw missingTask(e, taskId);
   }
   if (!Array.isArray(preview?.decision?.stages) ||
@@ -93,7 +114,7 @@ export async function startTask(client: PlaneClient, taskId: string, selection: 
       body: {
         idempotencyKey,
         assistantId: selection.assistant,
-        ...modelOverride(selection),
+        ...compositionOverrides(selection),
         ...(digest === undefined ? {} : { confirm: { compositionDigest: digest } }),
       },
     });

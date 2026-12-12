@@ -8,6 +8,18 @@ Use a configured `mcp.repos` alias or an allowlisted absolute path. The working 
 
 The CLI creates a task with a generated idempotency key, previews routing, and composes the run. Review the assistant, model and selection source, permission, provisioning fidelity, caps, and digest. Enter `y` to start with that digest. Enter or `n` leaves the task in `CREATED`. `--yes` confirms the start using the displayed digest. If the plane refuses the composition or the confirmed digest has changed, review a fresh composition for the existing task.
 
+## Runtime limit
+
+`aos task compose`, `aos run`, and the goal preview in `aos shell` show the effective wall-clock limit per run. The plane allows up to 30 minutes per run, and a workspace composition policy can set a lower cap. Time spent waiting for approval counts toward the limit.
+
+Use `--max-runtime <minutes>` with `aos run` or `aos task start` to request a lower limit. Decimal minutes are rounded to milliseconds. The plane refuses requests that would raise its limit or the workspace policy cap. The override changes the composition digest. When `task start` receives the flag without `--digest`, it previews and confirms the digest for that override. The flag requires a start that can bind a composition revision.
+
+**Open question for itay**
+
+Should the run's clock pause while an approval request is pending?
+
+## Approvals and results
+
 If the assistant requests approval, the CLI shows the request ID, the tool input, and the exact `aos task approve` and `aos task deny` commands for that request. Answer `y` to approve, `n` to deny, or `d` to detach and leave the request pending. Enter or end of input also detaches. `--yes` applies only to the start. The CLI submits approval decisions through the plane.
 
 After following events, `aos run` shows the task state, verification verdict and checks, latest run ID and token counts, and task branch. Exit code 0 means the task completed or the operator declined or detached. Exit code 1 means execution or verification failed, or the task needs further action. Exit code 2 means invalid usage.

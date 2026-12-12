@@ -1,7 +1,7 @@
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
-import { buildExecutionRequest, composedExecutionPolicy, stricterApproval } from './harness/control-plane-bridge.js';
+import { buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
 import type { ExecutionRequest, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
@@ -770,6 +770,10 @@ export class Orchestrator {
     return this.runsOfTask(taskId).length > 0 || this.harnessBridge?.liveSessionId(taskId) !== undefined;
   }
 
+  runtimeLimitMs(capMs?: number): number {
+    return effectiveMaxRuntimeMs(this.maxRuntimeMs, capMs);
+  }
+
   async startTask(
     taskId: string,
     assistantId: AssistantId,
@@ -1196,7 +1200,7 @@ export class Orchestrator {
       : undefined;
     const bound = composition.bind(workspace);
     if (bound.ok) return bound;
-    if (composition.required) throw new Error(`composer.requireRevision is on and no revision was persisted (${bound.reason})`);
+    if (composition.required) throw new Error(`the start requires a composition revision and none was persisted (${bound.reason})`);
     return undefined;
   }
 
