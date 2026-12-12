@@ -171,7 +171,7 @@ it("leaves the task created when the operator declines after an unavailable esti
     shell.write("Review the fixture\ry");
     await shell.see("Estimate: unavailable");
     await shell.see(CONFIRM);
-    const [{ id }] = plane.built.tasks.list();
+    const { id } = plane.built.tasks.list()[0]!;
     expect(plane.built.tasks.get(id)).toMatchObject({ state: "CREATED", repo_path: repo });
     expect(shell.text()).toMatch(/Route: fake.*\n[\s\S]*Digest: sha256:[a-f0-9]{64}\nEstimate: unavailable.*503/);
     shell.write("n");
@@ -197,7 +197,7 @@ it("reviews a re-route, confirms its digest, and follows live approval through t
     await shell.see(MISSION);
     shell.write(goal);
     await shell.see(CONFIRM);
-    const [{ id }] = plane.built.tasks.list();
+    const { id } = plane.built.tasks.list()[0]!;
     expect(plane.built.tasks.get(id)).toMatchObject({ state: "CREATED", goal, repo_path: repo, run_as: "agent" });
     const initial = shell.text();
     const first = /^Assistant: (fake(?:-alt)?)$/m.exec(initial)?.[1];
@@ -265,7 +265,7 @@ it("detaches with Ctrl+C at an approval and returns to a working prompt", async 
     await shell.see(CONFIRM);
     shell.write("y");
     await shell.see(APPROVAL);
-    const [{ id }] = plane.built.tasks.list();
+    const { id } = plane.built.tasks.list()[0]!;
     shell.input.write("\u0003");
     await shell.see("Detached with the approval pending.");
     await shell.see(MISSION);
