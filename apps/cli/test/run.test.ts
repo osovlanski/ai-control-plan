@@ -88,7 +88,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     run.child.stdin.end("y\n");
     const result = await run.closed;
     expect(proxy.resumes).toHaveLength(1);
-    expect(result.stdout.match(/  approval\.requested  /g)).toHaveLength(1);
+    expect(result.stdout.match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
     expect(result, result.stderr).toMatchObject({ code: 0, stderr: "" });
     expect(result.stdout).toMatch(/run\.started[\s\S]*approval\.requested[\s\S]*verification\.result/);
     expect(result.stdout).toMatch(new RegExp(`Task ${taskId} · COMPLETED\\nVerdict: passed\\nChecks: .*\\nRun: es_\\S+\\nTokens: 1200 in / 450 out\\nBranch: \\S+\\n$`));
@@ -144,8 +144,8 @@ it("reattaches to a detached task and resumes after the approval stream is cut",
     expect(proxy.resumes).toHaveLength(1);
     expect(JSON.parse(proxy.resumes[0]!)).toEqual({ [plane!.db.prepare("SELECT id FROM runs").pluck().get() as string]: expect.any(Number) });
     expect(result.stdout.split(prompt)).toHaveLength(2);
-    expect(result.stdout.match(/  approval\.requested  /g)).toHaveLength(1);
-    expect(result.stdout.match(/  verification\.result  /g)).toHaveLength(1);
+    expect(result.stdout.match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
+    expect(result.stdout.match(/ {2}verification\.result {2}/g)).toHaveLength(1);
     expect(result.stdout).toContain(`Task ${id} · COMPLETED\nVerdict: passed`);
     expect(plane!.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision: "approved" });
     expect(plane!.db.prepare("SELECT COUNT(*) FROM runs").pluck().get()).toBe(1);

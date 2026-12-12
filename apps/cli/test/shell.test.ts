@@ -248,7 +248,7 @@ it("confirms a re-route for immediate start and reconnects after the live approv
     await shell.see(`Task ${id} · COMPLETED\nVerdict: passed`);
     expect(shell.text()).toMatch(/run\.started[\s\S]*approval\.requested[\s\S]*verification\.result[\s\S]*Verdict: passed\nChecks: .+\nRun: es_\S+\nTokens: 1200 in \/ 450 out\nBranch: \S+/);
     expect(proxy.resumes).toHaveLength(1);
-    expect(shell.text().match(/  approval\.requested  /g)).toHaveLength(1);
+    expect(shell.text().match(/ {2}approval\.requested {2}/g)).toHaveLength(1);
     const base = `/api/tasks/${id}`;
     const paths = [`${base}/estimate?assistant=${assistant}`, `${base}/start`, `${base}/events/stream`, `${base}/input`];
     expect(shell.requests.filter(request => paths.includes(request.path))).toEqual([
