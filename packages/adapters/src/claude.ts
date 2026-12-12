@@ -40,6 +40,8 @@ interface ClaudeRunState {
   advertisedMaxTokens?: number;
   /** Present only in live-input mode (see `ClaudeAdapterOptions.liveInput`). */
   live?: LiveInputChannel;
+  /** Bind client telemetry to the requested session or the first init on a fresh query. */
+  effortSessionRef?: string;
   /** The CLI process this adapter spawned for the run (kernel liveness, F1/F2). */
   /** `failed`: the spawn itself errored (no 'exit' follows), so nothing of it runs. */
   process?: { child: ChildProcess; spawnedAt: string; stderrTail: string; failed?: boolean };
@@ -223,6 +225,7 @@ export class ClaudeAdapter implements AgentAdapter {
         }
       : undefined;
     if (live) state.live = live;
+    state.effortSessionRef = resumeRef ?? live?.providerSessionRef;
 
     const stream = this.queryFn({
       prompt: live ? this.inputStream(live, run.prompt) : run.prompt,
@@ -362,6 +365,7 @@ export class ClaudeAdapter implements AgentAdapter {
     switch (msg.type) {
       case "system": {
         if (msg.subtype === "init") {
+          state.effortSessionRef ??= msg.session_id;
           handle.providerSessionRef = msg.session_id as ProviderSessionRef;
           emit({
             type: "run.started",
@@ -371,6 +375,11 @@ export class ClaudeAdapter implements AgentAdapter {
               model: msg.model,
               tools: msg.tools,
               version: msg.claude_code_version,
+              // SDK 0.3.238: optional CLI setting for the next request after
+              // overrides and downgrades. This is never a provider report.
+              ...(typeof msg.session_id === "string" && msg.session_id.trim() && msg.session_id === state.effortSessionRef && isClaudeEffort(msg.effort)
+                ? { clientReasoningEffort: { value: msg.effort, source: "claude-code.system/init", scope: "next-request" } }
+                : {}),
               // M3 S5: the runner fails a `full` profile whose init does not match before RUNNING.
               ...(state.profile
                 ? { profileEvidence: withSearchToolsCheck(claudeInitEvidence(state.profile, { skills: msg.skills ?? [], plugins: msg.plugins ?? [], mcpServers: msg.mcp_servers ?? [] }), msg.tools) }

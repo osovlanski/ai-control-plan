@@ -1,5 +1,7 @@
 # Operator account routing
 
+See the [Intelligent Operator V2 proposal](intelligent-operator-v2.md) for planned discovery, evaluation and routing changes.
+
 The Codex runtime manifest lists configured selectors in preference order. Account
 availability is a separate, optional, expiring attestation for one declared
 `scheduling.accounts` group, auth mode and execution lane. The operator selects

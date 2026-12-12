@@ -1321,6 +1321,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - API 2.36 adds model selection provenance to route, composition preview, estimate routing, and the task's run records. A shadow suggestion belongs to the routing decision that produced it. A later preview cannot change the suggestion shown for an existing run. The estimate's display provenance is independent of its historical cohort inputs.
 
+## 2026-12-12 — CLI follow resume (PROPOSED)
+
+- API 2.37 adds `since-seq` to the existing `events.read` task history route. The CLI subscribes to `events.stream` first and catches up from durable history under the separate read grant. This also works with older planes that ignore the cursor because the follower deduplicates by run ID and sequence.
+
 ## 2026-12-12 — Effective run limit in composition previews (PROPOSED)
 
-- API 2.37 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline. Whether they should pause it remains open in `docs/cli/aos-run.md`.
+- API 2.38 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline. Whether they should pause it remains open in `docs/cli/aos-run.md`.

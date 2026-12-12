@@ -178,8 +178,10 @@
 // 2.36 (additive): route and compose expose modelSelection, estimate exposes routing.modelSelection,
 // and task detail adds requestedSource and shadowSuggestion to each run's modelIdentity.
 // The readouts identify the selector and its source separately from K13's advisory suggestion.
-// 2.37: composed previews expose maxRuntimeMs, the effective per-run wall-clock limit.
-export const CONTROL_PLANE_API_VERSION = "2.37";
+// 2.37 (additive): GET /api/tasks/:id/events accepts since-seq, a JSON object mapping run IDs to
+// the last delivered sequence. Returns newer rows for those runs and all rows for unlisted runs.
+// 2.38 (additive): composed previews expose maxRuntimeMs, the effective per-run wall-clock limit.
+export const CONTROL_PLANE_API_VERSION = "2.38";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -507,6 +507,66 @@ describe('missing values', () => {
   });
 });
 
+describe('exact matches without usable priors', () => {
+  const mapped = AA_MODEL_MAP[0]!;
+  const row = { id: mapped.aaId, model_creator: { id: mapped.aaCreatorId, name: 'Anthropic' } };
+  const parse = (data: unknown[], release?: number) =>
+    parseAaBody({ intelligence_index_version: release, data }, now().toISOString(), now().getTime());
+
+  it('counts absent or null metrics as missing and present non-finite or non-numeric metrics as invalid', () => {
+    const { detail, observations, unmatchedAnthropic } = parse([
+      row,
+      { ...row, evaluations: { artificial_analysis_coding_index: null }, performance: null },
+      { ...row, evaluations: { artificial_analysis_coding_index: Number.NaN }, performance: { median_output_tokens_per_second: Infinity } },
+      { ...row, evaluations: { artificial_analysis_coding_index: 'FAKE-invalid-metric-not-real' }, performance: { median_output_tokens_per_second: {} } },
+    ], 4.1);
+    expect(observations).toEqual([]);
+    expect(unmatchedAnthropic.total).toBe(0);
+    expect(detail).toBe('4 rows: 0 mapped, 4 unmatched; 0 unknown-id, 4 matched-without-priors (included in unmatched) ' +
+      'reasons={"coding":{"missing":2,"invalid":2,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":2}}');
+  });
+
+  it('keeps the existing fallbacks and emits a prior whenever one dimension is usable', () => {
+    const { observations, detail } = parse([
+      { ...row, evaluations: { artificial_analysis_coding_index: 'invalid', coding_index: 0 } },
+      { ...row, median_output_tokens_per_second: 250 },
+    ], 4.1);
+    expect(observations[0]!.benchmarks?.map((b) => [b.dimension, b.normalized])).toEqual([['coding', 0], ['speed', 1]]);
+    expect(detail).toBe('2 rows: 2 mapped, 0 unmatched');
+  });
+
+  it('persists only aggregate reasons, excluding successful rows and identity failures', async () => {
+    const data = [
+      // More exact matches than the grounding list cap, with only fixed reason counts persisted.
+      ...Array.from({ length: AA_DIAGNOSTIC_LIMIT + 1 }, () => ({
+        ...row, name: 'FAKE-row-name-not-real', evaluations: { artificial_analysis_coding_index: 42.125 },
+        performance: { median_output_tokens_per_second: 'FAKE-output-speed-not-real' },
+        pricing: { price_1m_input_tokens: 9.984 },
+      })),
+      { ...row, model_creator: { id: 'wrong-creator', name: 'Anthropic' }, slug: 'wrong-creator-row' },
+      { ...row, id: 'unknown-id', slug: 'unknown-id-row' },
+      { ...row, evaluations: { artificial_analysis_coding_index: 73 }, performance: { median_output_tokens_per_second: 88 } },
+    ];
+    const matchedWithoutPriors = AA_DIAGNOSTIC_LIMIT + 1;
+    await boot([aaFixtureSource({ data })]);
+    await built.modelCatalog.refresh();
+    const response = await built.app.inject({ method: 'GET', url: '/api/models', headers: headers() });
+    expect(response.statusCode).toBe(200);
+    const report = response.json().refreshes.find((r: { source: string }) => r.source === 'artificial-analysis');
+    expect(report.status).toBe('ok');
+    expect(report.detail).toContain(`${data.length} rows: 1 mapped, ${matchedWithoutPriors + 1} unmatched, 1 creator-mismatch, ` +
+      `${matchedWithoutPriors + 1} coding priors skipped (no benchmark release); 1 unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
+      `reasons={"coding":{"missing":0,"invalid":0,"noBenchmarkRelease":${matchedWithoutPriors}},"speed":{"missing":0,"invalid":${matchedWithoutPriors}}}`);
+    expect(report.detail).toContain('anthropic unmatched 2 (listed 2, cap 200)');
+    expect(report.detail).toContain('unknown-id-row');
+    expect(report.detail).toContain('wrong-creator-row');
+    for (const field of ['FAKE-row-name-not-real', '42.125', 'FAKE-output-speed-not-real', '9.984', FAKE_KEY]) {
+      expect(report.detail).not.toContain(field);
+    }
+    expect(built.modelCatalog.list().find((m) => m.modelKey === sonnetKey)?.benchmarkPriors?.map((p) => p.dimension)).toEqual(['speed']);
+  });
+});
+
 // --- 16-19. freshness / TTL --------------------------------------------------
 
 describe('freshness and TTL (external 30 d)', () => {

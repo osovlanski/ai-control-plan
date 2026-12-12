@@ -24,6 +24,16 @@ If the assistant requests approval, the CLI shows the request ID, the tool input
 
 After following events, `aos run` shows the task state, verification verdict and checks, latest run ID and token counts, and task branch. Exit code 0 means the task completed or the operator declined or detached. Exit code 1 means execution or verification failed, or the task needs further action. Exit code 2 means invalid usage.
 
+## Reattach to a task
+
+```sh
+aos task attach AG-…
+```
+
+A new attachment shows the task's recorded events, then follows live activity. Any pending tool approval is prompted in place. Press Ctrl+C to detach and leave the task running on the plane. Attach uses the same result summary and exit codes as `aos run`.
+
+`aos run`, `aos shell`, `aos task attach` and `aos task events --follow` reconnect after an interrupted event stream. On reconnect, the CLI asks for events after the last printed sequence for each run and skips events it already printed. A retry or handoff can introduce a new run with its own sequence.
+
 ## Inspect a task
 
 ```sh

@@ -266,9 +266,6 @@ interface AaBody {
   data?: unknown;
 }
 
-const finite = (v: unknown): number | undefined =>
-  typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-
 const str = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
 
@@ -296,21 +293,29 @@ function isDiagnosticCreator(row: AaRow): boolean {
   return [c?.id, c?.slug, c?.name].some((v) => str(v)?.toLowerCase() === AA_DIAGNOSTIC_CREATOR);
 }
 
+/** Preserve the first finite value across documented fields and existing fallbacks. */
+function readMetric(...values: unknown[]): number | 'missing' | 'invalid' {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return values.every((value) => value === undefined || value === null) ? 'missing' : 'invalid';
+}
+
 /** The coding index, from the documented `evaluations` location (flat fallback for resilience). */
-function readCodingIndex(row: AaRow): number | undefined {
+function readCodingIndex(row: AaRow) {
   const evals = row.evaluations ?? undefined;
-  return (
-    finite(evals?.artificial_analysis_coding_index) ??
-    finite(evals?.coding_index) ??
-    finite((row as Record<string, unknown>).artificial_analysis_coding_index)
+  return readMetric(
+    evals?.artificial_analysis_coding_index,
+    evals?.coding_index,
+    (row as Record<string, unknown>).artificial_analysis_coding_index,
   );
 }
 
 /** Output speed, from the documented `performance.median_output_tokens_per_second`. */
-function readSpeed(row: AaRow): number | undefined {
-  return (
-    finite(row.performance?.median_output_tokens_per_second) ??
-    finite((row as Record<string, unknown>).median_output_tokens_per_second)
+function readSpeed(row: AaRow) {
+  return readMetric(
+    row.performance?.median_output_tokens_per_second,
+    (row as Record<string, unknown>).median_output_tokens_per_second,
   );
 }
 
@@ -421,10 +426,15 @@ export function parseAaBody(
   const observations: CatalogObservation[] = [];
   const byModel = new Map<string, CatalogObservation>();
   let mapped = 0;
-  let unmatched = 0;
+  let unknownId = 0;
   let creatorMismatch = 0;
   let noId = 0;
   let noRelease = 0;
+  let matchedWithoutPriors = 0;
+  const noPriorReasons = {
+    coding: { missing: 0, invalid: 0, noBenchmarkRelease: 0 },
+    speed: { missing: 0, invalid: 0 },
+  };
   const diagRows: AaUnmatchedRow[] = [];
   const diagCreatorIds: string[] = [];
   let diagTotal = 0;
@@ -454,7 +464,7 @@ export function parseAaBody(
     }
     const target = byId.get(id);
     if (!target) {
-      unmatched += 1;
+      unknownId += 1;
       noteUnmatched(row);
       continue;
     }
@@ -472,7 +482,7 @@ export function parseAaBody(
 
     // --- coding: versioned by the intelligence-index release (§7) ----------
     const codingRaw = readCodingIndex(row);
-    if (codingRaw !== undefined) {
+    if (typeof codingRaw === 'number') {
       if (!release) {
         noRelease += 1;
       } else {
@@ -485,7 +495,7 @@ export function parseAaBody(
 
     // --- speed: identified by its measurement configuration, not the index --
     const speedRaw = readSpeed(row);
-    if (speedRaw !== undefined) {
+    if (typeof speedRaw === 'number') {
       const normalized = normalizeBenchmark({ value: speedRaw, direction: 'higher', scaleMax: AA_SPEED_SCALE_MAX });
       if (normalized !== undefined) {
         priors.push(speedPrior(id, slug, speedRaw, normalized, modelReleaseDate, observedAt, nowMs, target.effort));
@@ -493,7 +503,13 @@ export function parseAaBody(
     }
 
     if (priors.length === 0) {
-      unmatched += 1;
+      // Keep the legacy rollup and expose this subset separately. Each row
+      // contributes one reason per dimension, with no source values recorded.
+      matchedWithoutPriors += 1;
+      const codingReason = typeof codingRaw === 'number' ? (release ? 'invalid' : 'noBenchmarkRelease') : codingRaw;
+      const speedReason = typeof speedRaw === 'number' ? 'invalid' : speedRaw;
+      noPriorReasons.coding[codingReason] += 1;
+      noPriorReasons.speed[speedReason] += 1;
       continue;
     }
     mapped += 1;
@@ -519,11 +535,15 @@ export function parseAaBody(
     observations.push(obs);
   }
 
-  const parts = [`${mapped} mapped`, `${unmatched} unmatched`];
+  const parts = [`${mapped} mapped`, `${unknownId + matchedWithoutPriors} unmatched`];
   if (creatorMismatch) parts.push(`${creatorMismatch} creator-mismatch`);
   if (noId) parts.push(`${noId} no-id`);
   if (noRelease) parts.push(`${noRelease} coding priors skipped (no benchmark release)`);
   let detail = `${rows.length} rows: ${parts.join(', ')}`;
+  if (matchedWithoutPriors > 0) {
+    detail += `; ${unknownId} unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
+      `reasons=${JSON.stringify(noPriorReasons)}`;
+  }
   if (diagTotal > 0) {
     // Grounding list (§17): ids/slugs/names only, bounded — never the payload.
     detail +=

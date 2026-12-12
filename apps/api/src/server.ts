@@ -1833,21 +1833,35 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     return [...telemetry.scores(req.query.kind).values()];
   });
 
-  app.get<{ Params: { id: string } }>("/api/tasks/:id/events", read.events, (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { "since-seq"?: string } }>("/api/tasks/:id/events", read.events, (req, reply) => {
     const row = tasks.get(req.params.id);
     if (!row) return reply.status(404).send({ error: "not found" });
+    // Sequence numbers are per run. A reconnect can cross a retry or handoff and get rows from both runs.
+    const cursor = req.query["since-seq"];
+    const parsed = cursor === undefined ? {} : typeof cursor === "string" ? safeJson(cursor) : null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+        || Object.values(parsed).some(seq => typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0)) {
+      return reply.status(400).send({ error: "since-seq must be a JSON object mapping run IDs to nonnegative sequence numbers" });
+    }
+    const since = new Map(Object.entries(parsed) as [string, number][]);
     const live = db
       .prepare(
         `SELECT e.run_id, e.seq, e.ts, e.type, e.phase, e.summary, e.payload, r.assistant_id
          FROM events e JOIN runs r ON r.id = e.run_id
-         WHERE r.task_id = ? ORDER BY e.ts, e.seq`,
+         ${since.size ? "LEFT JOIN json_each(?) cursor ON cursor.key = e.run_id" : ""}
+         WHERE r.task_id = ? ${since.size ? "AND (cursor.value IS NULL OR e.seq > cursor.value)" : ""}
+         ORDER BY e.ts, e.seq`,
       )
-      .all(req.params.id)
+      .all(...(since.size ? [JSON.stringify(parsed)] : []), req.params.id)
       .map((raw) => {
         const e = raw as Record<string, unknown> & { payload: string | null };
         return { ...e, payload: e.payload ? (JSON.parse(e.payload) as unknown) : null };
       });
-    return [...retention.events(req.params.id), ...live];
+    const archived = retention.events(req.params.id).filter(e => {
+      const seq = since.get(String(e.run_id));
+      return seq === undefined || Number(e.seq) > seq;
+    });
+    return [...archived, ...live];
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/events/stream", read.stream, (req, reply) => {

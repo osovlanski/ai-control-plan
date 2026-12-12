@@ -11,8 +11,11 @@
  * plane serves them; the verdict label uses the web's own pure helper (`orbital.ts`), so the CLI
  * and the UI read one verification identically and neither recomputes it.
  */
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { redactSecrets, type Dispatch, type ModelReadout, type WaitCondition } from "@agent-plane/core";
+import type { TaskStreamPayload } from "../../api/src/modules/sse.js";
 import type { Scheduler } from "../../api/src/modules/scheduler.js";
 import type { TaskContextResponse } from "../../api/src/modules/context.js";
 import type {
@@ -23,7 +26,7 @@ import type { Comparison, CompositionBudget, CompositionHistory, SessionDetail, 
 import { verificationCheckView, verificationFromEvent, verificationVerdict } from "../../web/src/orbital.js";
 import { budgetLines, fmtMs, STAGE_LABELS, specRows } from "../../web/src/composition-format.js";
 import { liveSessions, pendingApprovals, type PendingApproval } from "../../web/src/task-reconcile.js";
-import { PlaneError, type PlaneClient } from "./client.js";
+import { PlaneError, retryableRead, type PlaneClient } from "./client.js";
 import { compositionModelSelection, modelLines, routeModelSelection } from "./model-readout.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
 import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, runtimeLimitText, runtimeMinutesToMs, startTask, startText } from "./task-actions.js";
@@ -34,6 +37,7 @@ export interface TaskDeps {
   /** A client whose credential holds `capability`; resolved lazily so `--help` reads no file. */
   connect(capability: TaskCapability, options: { api?: string; credential?: string }): PlaneClient;
   signal?: AbortSignal;
+  input?: NodeJS.ReadableStream;
   out(text: string): void;
   err(text: string): void;
 }
@@ -62,8 +66,11 @@ Read:
                                (GET /api/tasks/:id, GET /api/tasks/:id/sessions,
                                GET /api/sessions/:id, GET /api/tasks/:id/events;
                                tasks.read, sessions.read, events.read)
+  attach <id>                  follow an existing task with interactive approvals and a result summary
+                               (tasks.read, sessions.read, events.read, events.stream, and
+                               commands.write to answer approvals). Ctrl+C detaches.
   events <id> [--follow]       the task's activity, oldest first (GET /api/tasks/:id/events;
-                               events.read). --follow then streams new activity and exits when the
+                               events.read). --follow reconnects automatically and exits when the
                                task reaches stage done (GET /api/tasks/:id/events/stream;
                                events.stream). With --json, --follow prints NDJSON: one served
                                event row per line, then one stream frame per line.
@@ -148,8 +155,8 @@ Join sources: a stored key (execution_request, dispatch, handoff_record, handoff
 checkpoint), "inferred" (no key exists, so the plane followed the stated rule printed below the
 runs), or "unrecorded" (nothing names it; never back-filled).
 
-Exit codes: 0 ok, 1 failure (including an unknown task, or a stream that ended before the task
-was done), 2 usage. A successful preview exits 0 even if no assistant is chosen.`;
+Exit codes: 0 ok, 1 failure (including an unknown task or an attached task
+that needs further action), 2 usage. A successful preview exits 0 even if no assistant is chosen.`;
 
 /**
  * The routes each command can reach, for `--help` and the parity test. `verdict` reaches the
@@ -184,6 +191,8 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   approvals: ["GET /api/tasks/:id", "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   events: ["GET /api/tasks/:id/events"],
   "events --follow": ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events"],
+  attach: ["GET /api/tasks/:id/events/stream", "GET /api/tasks/:id/events", "GET /api/tasks/:id", "GET /api/tasks",
+    "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "POST /api/tasks/:id/input"],
   verdict: ["GET /api/tasks/:id", "GET /api/tasks", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   provenance: ["GET /api/tasks/:id/provenance"],
   estimate: ["GET /api/tasks/:id/estimate"],
@@ -574,7 +583,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "events", "verdict", "comparison", "composition", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "attach", "events", "verdict", "comparison", "composition", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -604,6 +613,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
     return usage("--to requires an assistant id and goes with task handoff");
   }
   if (values.list && command !== "checkpoint") return usage("--list goes with: aos task checkpoint <id> --list");
+  if (values.json && command === "attach") return usage("aos task attach is interactive. For NDJSON, use aos task events <id> --follow --json.");
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
   if ((values.deadline || values["approval-required"] || values.recorded || values.breakdown) && command !== "estimate") return usage("--deadline, --approval-required, --recorded and --breakdown go with: aos task estimate <id>");
@@ -885,6 +895,8 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
           approvals.map(approvalText).join("\n") || "No pending approvals.");
         return 0;
       }
+      case "attach":
+        return await withTaskInput(deps, async io => taskExitCode(await driveAttachedTask(arg!, deps, opts, io)));
       case "events": {
         if (!values.follow) {
           let rows: TaskEvent[];
@@ -1094,80 +1106,210 @@ function taskStatusText(status: Awaited<ReturnType<typeof readTaskStatus>>): str
   ].join("\n");
 }
 
+export interface TaskIo {
+  print(text: string): void;
+  ask(prompt: string): Promise<string | null>;
+  signal?: AbortSignal;
+}
+
+export type TaskObservation =
+  | { kind: "detached"; taskId: string }
+  | { kind: "finished"; taskId: string; result: Awaited<ReturnType<typeof readTaskStatus>> };
+
+export function taskExitCode(outcome: { kind: "declined" } | TaskObservation): number {
+  if (outcome.kind !== "finished") return 0;
+  const { result } = outcome;
+  return result.state === "COMPLETED" && (!result.verdict || result.verdict.label === "passed") ? 0 : 1;
+}
+
+export async function withTaskInput<T>(deps: TaskDeps, drive: (io: TaskIo) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const signal = deps.signal ? AbortSignal.any([stop.signal, deps.signal]) : stop.signal;
+  const interrupt = () => stop.abort();
+  const print = (text: string) => deps.out(redactSecrets(stripVTControlCharacters(text)));
+  let input: ReturnType<typeof createInterface> | undefined;
+  let lines: AsyncIterator<string> | undefined;
+  const closeInput = () => input?.close();
+  const ask = async (prompt: string) => {
+    if (signal.aborted) return null;
+    lines ??= (input = createInterface({ input: deps.input ?? process.stdin, terminal: false, crlfDelay: Infinity }))[Symbol.asyncIterator]();
+    print(prompt);
+    const line = await lines.next();
+    return line.done ? null : line.value;
+  };
+  process.on("SIGINT", interrupt);
+  signal.addEventListener("abort", closeInput, { once: true });
+  try {
+    return await drive({ print, ask, signal });
+  } finally {
+    closeInput();
+    signal.removeEventListener("abort", closeInput);
+    process.removeListener("SIGINT", interrupt);
+  }
+}
+
+function resultText(result: Awaited<ReturnType<typeof readTaskStatus>>): string {
+  const checks = result.verification?.checks.map(check => `${check.name} ${verificationCheckView(check).label}`).join(" · ");
+  const count = (value: unknown) => typeof value === "number" ? value : "unknown";
+  return [
+    `Task ${result.taskId} · ${result.state}`,
+    `Verdict: ${result.verdict?.label ?? "unavailable"}`,
+    `Checks: ${checks || (result.verification ? "none" : "unavailable")}`,
+    `Run: ${result.runId ?? "none"}`,
+    `Tokens: ${count(result.usage?.inputTokens)} in / ${count(result.usage?.outputTokens)} out`,
+    `Branch: ${result.branch ?? "none recorded"}`,
+  ].join("\n");
+}
+
+function shellWord(word: string): string {
+  return /^[\w./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
+}
+
+function taskCommand(action: string, taskId: string, opts: TaskConnectOptions, requestId?: string): string {
+  const words = ["aos", "task", action, taskId];
+  if (requestId) words.push("--request", requestId);
+  if (opts.api) words.push("--api", opts.api);
+  if (opts.credential) words.push("--credential", opts.credential);
+  return words.map(shellWord).join(" ");
+}
+
+/** Follow an existing task, including any approval still pending when the stream opens. */
+export async function driveAttachedTask(taskId: string, deps: TaskDeps, opts: TaskConnectOptions, io: TaskIo): Promise<TaskObservation> {
+  const { print, ask } = io;
+  let detached = false;
+  const prompted = new Set<string>();
+  await followTask(taskId, false, { ...deps, signal: io.signal }, opts, print, async state => {
+    if (state.stage?.rule !== "awaiting-approval") return state.stage?.value === "needs-you";
+    const approvals = await readApprovals(taskId, deps, opts);
+    for (const approval of approvals) {
+      const { requestId } = approval;
+      if (prompted.has(requestId)) continue;
+      prompted.add(requestId);
+      print(`Approval required · ${approvalText(approval)}`);
+      print([taskCommand("approve", taskId, opts, requestId), taskCommand("deny", taskId, opts, requestId)].join("\n"));
+      const answer = async (prompt: string) => (await ask(prompt))?.trim().toLowerCase();
+      let choice = await answer("Approve [y], deny [n], or detach [d, default]?");
+      while (choice && !["y", "n", "d"].includes(choice)) {
+        choice = await answer("Enter y, n, or d.");
+      }
+      if (!choice || choice === "d" || io.signal?.aborted) {
+        detached = true;
+        print("Detached with the approval pending.");
+        return true;
+      }
+      await answerApproval(deps.connect("commands.write", opts), taskId, requestId, choice === "y");
+    }
+    return false;
+  });
+  if (io.signal?.aborted && !detached) {
+    detached = true;
+    print("Detached. The run continues on the plane.");
+  }
+
+  if (detached) {
+    print(`Reattach with ${taskCommand("attach", taskId, opts)}`);
+    if (io.signal?.aborted) return { kind: "detached", taskId };
+  }
+  const result = await readTaskStatus(taskId, deps, opts);
+  print(resultText(result));
+  return detached ? { kind: "detached", taskId } : { kind: "finished", taskId, result };
+}
+
 /**
- * `events --follow`: the stream is opened first and, once the plane has subscribed it (its first
- * frame), the served backlog is read and printed; frames held meanwhile and live ones follow, so
- * nothing that happens between the two reads is lost. A live event already in the backlog (same run and seq) is dropped. The plane sends a state
- * frame on connect, so a task that is already done prints its backlog and exits at once.
+ * Subscribe before reading durable history on every connection. Reading while the stream is open
+ * lets overlapping live frames queue up, including a new state or an approval. Drain the missed
+ * rows first so a terminal state cannot end the follow before those rows have been printed.
  */
 export async function followTask(
   taskId: string, asJson: boolean, deps: TaskDeps, opts: TaskConnectOptions, print: (t: string) => void,
-  onState?: (state: { state: string; stage?: TaskSummary["stage"] }) => Promise<boolean>,
+  onState?: (state: NonNullable<TaskStreamPayload["state"]>) => Promise<boolean>,
 ): Promise<number> {
-  const id = encodeURIComponent(taskId);
+  const path = `/api/tasks/${encodeURIComponent(taskId)}/events`;
   const streamClient = deps.connect("events.stream", opts);
   const readClient = deps.connect("events.read", opts);
-  const seen = new Set<string>();
-  const held: unknown[] = [];
-  let ready = false;
-  let done = false;
-  const handle = async (frame: unknown): Promise<boolean> => {
-    const f = frame as { kind?: string; event?: { runId: string; seq?: number; ts: string; type: string; summary: string }; state?: { state: string; stage?: TaskSummary["stage"]; assistantId?: string }; notice?: { level: string; text: string } };
-    if (f.kind === "event" && f.event) {
-      const key = `${f.event.runId}:${f.event.seq}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      if (asJson) print(JSON.stringify(f));
-      else print(eventLine({ ts: f.event.ts, runId: f.event.runId, type: f.event.type, summary: f.event.summary }));
-      return false;
+  const signal = deps.signal;
+  const cursors = new Map<string, number>();
+  const ahead = new Map<string, Set<number>>();
+  let lastState: string | undefined;
+  let retryDelay = 250;
+  let connected = false;
+
+  // Advance the resume cursor only over sequences already printed. A later live frame can
+  // arrive before a gap is repaired (e.g. a durable event with no live publication).
+  function unseen(runId: string, seq: number): boolean {
+    let cursor = cursors.get(runId) ?? 0;
+    let pending = ahead.get(runId);
+    if (seq <= cursor || pending?.has(seq)) return false;
+    if (seq === cursor + 1) {
+      cursor = seq;
+      while (pending?.delete(cursor + 1)) cursor++;
+      cursors.set(runId, cursor);
+      if (pending?.size === 0) ahead.delete(runId);
+    } else {
+      if (!pending) ahead.set(runId, pending = new Set());
+      pending.add(seq);
     }
-    if (asJson) print(JSON.stringify(f));
-    else if (f.kind === "state" && f.state) print(`-- state ${f.state.state}${f.state.stage ? ` · stage ${f.state.stage.value} (${f.state.stage.rule})` : ""}`);
-    else if (f.kind === "notice" && f.notice) print(`-- ${f.notice.level}: ${f.notice.text}`);
-    if (f.kind === "state" && f.state && (f.state.stage?.value === "done" || (!f.state.stage && TERMINAL.has(f.state.state)))) { done = true; return true; }
-    if (f.kind === "state" && f.state && await onState?.(f.state)) { done = true; return true; }
-    return false;
-  };
-  let streamError: unknown;
-  const stop = new AbortController();
-  const signal = deps.signal ? AbortSignal.any([stop.signal, deps.signal]) : stop.signal;
-  let subscribed: () => void = () => undefined;
-  // The plane writes a state frame as soon as it has subscribed this stream to the task's bus.
-  const firstFrame = new Promise<void>((r) => { subscribed = r; });
-  const streaming = streamClient.stream(`/api/tasks/${id}/events/stream`, (frame) => {
-    subscribed();
-    if (!ready) { held.push(frame); return false; }
-    return handle(frame);
-  }, signal).catch((e: unknown) => { streamError = e; return "ended" as const; }).finally(() => subscribed());
+    return true;
+  }
+
   try {
-    await firstFrame;
-    if (signal.aborted) return 0;
-    if (streamError) throw missingTask(streamError, taskId);
-    let rows: TaskEvent[];
-    try { rows = await readClient.request<TaskEvent[]>("GET", `/api/tasks/${id}/events`, { signal }); }
-    catch (e) {
-      if (signal.aborted) return 0;
-      throw missingTask(e, taskId);
+    while (!signal?.aborted) {
+      let firstFrame = true;
+      let retryHistory = false;
+      let progressed = false;
+      const outcome = await streamClient.stream(`${path}/stream`, async frame => {
+        const snapshot = firstFrame;
+        firstFrame = false;
+        if (snapshot) {
+          const query = connected ? `?${new URLSearchParams({ "since-seq": JSON.stringify(Object.fromEntries(cursors)) })}` : "";
+          connected = true;
+          let rows: TaskEvent[];
+          try {
+            rows = await readClient.request<TaskEvent[]>("GET", path + query, { signal });
+          } catch (error) {
+            if (signal?.aborted) return true;
+            if (!retryableRead(error)) throw error;
+            retryHistory = true;
+            return true;
+          }
+          if (signal?.aborted) return true;
+          for (const row of rows) {
+            if (!unseen(row.run_id, row.seq)) continue;
+            progressed = true;
+            if (asJson) print(JSON.stringify(row));
+            else print(eventLine({ ts: row.ts, runId: row.run_id, assistantId: row.assistant_id, type: row.type, summary: row.summary }));
+          }
+        }
+
+        const { kind, event, state, notice } = frame as TaskStreamPayload;
+        if (kind === "event" && event) {
+          if (!unseen(event.runId, event.seq)) return false;
+          progressed = true;
+          if (asJson) print(JSON.stringify(frame));
+          else print(eventLine({ ts: event.ts, runId: event.runId, type: event.type, summary: event.summary }));
+        } else if (kind === "state" && state) {
+          const stateKey = JSON.stringify(state);
+          if (!snapshot || stateKey !== lastState) {
+            progressed = true;
+            if (asJson) print(JSON.stringify(frame));
+            else print(`-- state ${state.state}${state.stage ? ` · stage ${state.stage.value} (${state.stage.rule})` : ""}`);
+          }
+          lastState = stateKey;
+          if (state.stage?.value === "done" || (!state.stage && TERMINAL.has(state.state))) return true;
+          if (await onState?.(state)) return true;
+        } else if (asJson) print(JSON.stringify(frame));
+        else if (kind === "notice" && notice) print(`-- ${notice.level}: ${notice.text}`);
+        return false;
+      }, signal);
+      if (signal?.aborted || (outcome === "stopped" && !retryHistory)) return 0;
+      if (progressed) retryDelay = 250;
+      await delay(retryDelay, undefined, { signal });
+      retryDelay = Math.min(retryDelay * 2, 5000);
     }
-    if (signal.aborted) return 0;
-    for (const r of rows) {
-      seen.add(`${r.run_id}:${r.seq}`);
-      if (asJson) print(JSON.stringify(r));
-      else print(eventLine({ ts: r.ts, runId: r.run_id, assistantId: r.assistant_id, type: r.type, summary: r.summary }));
-    }
-    // Keep buffering until frames that arrived during the backlog read and prompts are drained.
-    for (let i = 0; i < held.length && !done; i++) await handle(held[i]);
-    held.length = 0;
-    ready = true;
-    if (done) stop.abort();
-    await streaming;
-    if (signal.aborted) return 0;
-    if (streamError && !done) throw missingTask(streamError, taskId);
-    if (!done) throw new PlaneError(`the plane ended the stream before task ${taskId} was done`);
     return 0;
-  } finally {
-    stop.abort();
-    await streaming;
+  } catch (error) {
+    if (signal?.aborted) return 0;
+    throw missingTask(error, taskId);
   }
 }
 
