@@ -1,5 +1,6 @@
 import { codexTerminalError } from "./codex-terminal-error.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ModelReasoningEffort } from "@openai/codex-sdk";
 import { newRunId, NotSupportedError, type AssistantId, type NormalizedEvent, type ProviderSessionRef, type RunHandle, type RunSpec } from "@agent-plane/core";
 import { CodexAppServerProtocol, type RpcFrame } from "./codex-app-server-protocol.js";
 import { CodexSessionInputAdapter, type CodexInputConnection } from "./codex-session-input.js";
@@ -8,6 +9,12 @@ import { codexPermissions } from "./codex-permissions.js";
 import { readCodexThreadHistory } from "./codex-app-server-history.js";
 export { codexSdkBinary } from "./codex-sdk-binary.js";
 import { EventQueue } from "./event-queue.js";
+
+// The 0.154.0 app-server schema allows arbitrary strings. Only retain known SDK
+// values here. This is a telemetry allowlist, independent of the routing ladder.
+const CLIENT_EFFORTS = new Set<string>([
+  "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+] satisfies ModelReasoningEffort[]);
 
 interface State {
   handle: RunHandle;
@@ -58,7 +65,8 @@ export class CodexAppServerRuntime {
     child.on("exit", () => rpc.disconnect());
     state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, run.env.maxRuntimeMs));
     await rpc.initialize();
-    const response = await rpc.request(ref ? "thread/resume" : "thread/start", {
+    const method = ref ? "thread/resume" : "thread/start";
+    const response = await rpc.request(method, {
       ...(ref ? { threadId: ref } : {}), cwd: run.workdir,
       model: run.model?.id === "default" ? undefined : run.model?.id,
       ...appServerPermissions(run),
@@ -68,7 +76,19 @@ export class CodexAppServerRuntime {
     if (typeof thread.id !== "string" || (ref && thread.id !== ref)) throw new Error("thread identity unavailable");
     if (state.ended) return;
     state.handle.providerSessionRef = thread.id as ProviderSessionRef;
-    this.emit(state, { type: "run.started", summary: "Codex app-server thread started", payload: { providerSessionRef: thread.id } });
+    // Only the correlated RPC result for this thread. Never promote client
+    // configuration to payload.effort (the provider report consumed by K13).
+    const value = response.result?.reasoningEffort;
+    this.emit(state, {
+      type: "run.started",
+      summary: "Codex app-server thread started",
+      payload: {
+        providerSessionRef: thread.id,
+        ...(thread.id.trim() && typeof value === "string" && CLIENT_EFFORTS.has(value)
+          ? { clientReasoningEffort: { value, source: `codex-app-server.${method}`, scope: "thread" } }
+          : {}),
+      },
+    });
     const turnResponse = await rpc.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: run.prompt }] });
     const turn = object(turnResponse.result?.turn);
     if (turnResponse.error) return this.finish(state, false, "Codex turn start failed", JSON.stringify(turnResponse.error));

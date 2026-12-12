@@ -10,22 +10,24 @@ const run: RunSpec = { taskId: "AG-test" as never, prompt: "prompt", workdir: "/
 let child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>; exitCode: number | null; signalCode: string | null };
 let requests: Array<{ id: number; method: string; params: Record<string, unknown> }>;
 let turnResponse = true;
+let threadFields: Record<string, unknown>;
 const notify = (method: string, params: Record<string, unknown>) => child.stdout.write(JSON.stringify({ method, params: { threadId: "thread", ...params } }) + "\n");
 beforeEach(() => {
   requests = []; turnResponse = true;
+  threadFields = {};
   child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.signalCode = "SIGTERM"; return true; }), exitCode: null, signalCode: null });
   child.stdin.on("data", chunk => {
     const request = JSON.parse(String(chunk)); requests.push(request);
     if (!request.id || (request.method === "turn/start" && !turnResponse)) return;
-    const result = request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } } };
+    const result = request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
     queueMicrotask(() => child.stdout.write(JSON.stringify({ id: request.id, result }) + "\n"));
   });
   mock.spawn.mockReset().mockReturnValue(child);
 });
 afterEach(() => { child.stdout.end(); });
 const agent = () => new CodexAdapter("codex" as AssistantId, { appServerInput: true, codex: { codexPathOverride: "/pinned/codex" } });
-async function started(owner: CodexAdapter) {
-  const handle = await owner.start(run);
+async function started(owner: CodexAdapter, resume = false) {
+  const handle = resume ? await owner.resume("thread" as never, run) : await owner.start(run);
   const events: NormalizedEvent[] = [];
   const pump = (async () => { for await (const event of owner.events(handle)) events.push(event); })();
   await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true));
@@ -44,6 +46,29 @@ describe("opt-in Codex execution owner", () => {
   it("refuses unsupported SDK credentials/config rather than silently changing accounts", () => {
     expect(() => new CodexAdapter("codex" as AssistantId, { appServerInput: true, codex: { env: { CODEX_HOME: "/custom/home" } } })).toThrow("custom SDK options");
     expect(mock.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each(["thread/start", "thread/resume"])("records only the matching %s client setting without sending an effort", async method => {
+    threadFields = { reasoningEffort: "xhigh", effort: "high", model: "FAKE-model-not-real", extra: "FAKE-private-not-real" };
+    const { events, pump } = await started(agent(), method === "thread/resume");
+    notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await pump;
+    expect(events[0]?.payload).toEqual({
+      providerSessionRef: "thread",
+      clientReasoningEffort: { value: "xhigh", source: `codex-app-server.${method}`, scope: "thread" },
+    });
+    expect(events[0]?.raw).toBeUndefined();
+    expect(requests.map(r => r.method)).toEqual(["initialize", "initialized", method, "turn/start"]);
+    expect(JSON.stringify(requests)).not.toMatch(/effort/i);
+  });
+
+  it.each([undefined, null, "HIGH", "FAKE-private-not-real", 3, { value: "high" }])("omits missing or unrecognized client effort %j", async value => {
+    threadFields = { reasoningEffort: value, effort: "high" };
+    const { events, pump } = await started(agent());
+    notify("thread/started", { threadId: "other", reasoningEffort: "high" });
+    notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await pump;
+    expect(events.map(e => e.payload)).toEqual([{ providerSessionRef: "thread" }, { ok: true }]);
   });
 
   it("owns the exact live thread and maps run, tool, output and usage events", async () => {
@@ -95,10 +120,12 @@ describe("opt-in Codex execution owner", () => {
   });
 
   it("resumes only the requested thread and fences mismatched identities", async () => {
+    threadFields = { reasoningEffort: "high" };
     const owner = agent(), handle = await owner.resume("other-thread" as never, run);
     const events = []; for await (const event of owner.events(handle)) events.push(event);
     expect(requests.find(r => r.method === "thread/resume")?.params.threadId).toBe("other-thread");
     expect(requests.some(r => r.method === "turn/start")).toBe(false);
+    expect(events.some(e => e.type === "run.started")).toBe(false);
     expect(events.at(-1)?.payload).toEqual({ ok: false });
   });
 });

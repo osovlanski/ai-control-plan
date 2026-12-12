@@ -50,6 +50,19 @@ Report verified successes over attempted tasks, blocked counts separately, p95 l
 
 Start offline, then shadow, then a separately approved limited rollout per target. Before live use confirm adapter support for each effort and verify what the provider reports. Stop new V2 starts on access loss, policy mismatch, budget breach or verification regression. Disable V2 and restore existing routing for eligible targets while preserving denials, audit history and existing run decisions. Never restart Plane or change trial windows as part of these workstreams.
 
+## Client effort telemetry
+
+The existing `run.started` event can carry `payload.clientReasoningEffort` with a known `value`, its `source` and its `scope`. Each observation describes the client at that moment. It cannot confirm which effort the model executed.
+
+| Source | Scope | Evidence |
+| --- | --- | --- |
+| `codex-app-server.thread/start` or `codex-app-server.thread/resume` | `thread` | The opt-in transport reads `result.reasoningEffort` from the matching RPC response. A resume must return the requested thread. |
+| `claude-code.system/init` | `next-request` | Claude Agent SDK 0.3.238 exposes optional `init.effort` after client overrides and downgrades. Only some hosts publish it. A new init for the same session can change this setting. |
+
+Missing, null and unrecognized values leave the field absent. The default Codex SDK 0.154.0 JSONL stream has no effective effort field. Config files, launch options, token counts and transcripts are never used to fill gaps. No additional calls or grants are required.
+
+This telemetry never populates `payload.effort` or `runs.effort_reported`, supersedes an effort applied by Plane, establishes launch support or changes K13 cohorts or routing. Trial reported effort remains unknown without separate provider evidence.
+
 ## Session handoffs
 
 Use latest origin/main in an isolated worktree, check open PRs and AGENTS.md, and open focused draft PRs with test evidence. Leave production, public Gateway, CI/CD, the AWS lab and Autopilot windows with their current owners.

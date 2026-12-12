@@ -112,6 +112,15 @@ describe("Codex adapter usage", () => {
     expect((await new CodexAdapter("codex" as AssistantId, { appServerInput: true }).describe()).harness?.usageAccounting).toBe("none");
   });
 
+  it("does not infer SDK effort from client options or reasoning tokens", async () => {
+    const bin = fakeCodex(THREAD, { input_tokens: 50, cached_input_tokens: 0, output_tokens: 9, reasoning_output_tokens: 8 });
+    const adapter = new CodexAdapter("codex" as AssistantId, {
+      codex: { codexPathOverride: bin, config: { model_reasoning_effort: "high" } },
+    });
+    const events = await drain(adapter, () => adapter.start(SPEC));
+    expect(events.find(e => e.type === "run.started")?.payload).toEqual({ providerSessionRef: THREAD });
+  });
+
   it("a fresh thread counts non-cached input + output; cached reads are reported, uncounted", async () => {
     const bin = fakeCodex(THREAD, { input_tokens: 9_000, cached_input_tokens: 6_000, cache_write_input_tokens: 0, output_tokens: 700, reasoning_output_tokens: 300 });
     const adapter = new CodexAdapter("codex" as AssistantId, { codex: { codexPathOverride: bin } });
