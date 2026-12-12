@@ -127,6 +127,22 @@ function recordedLines(r: RecordedEstimate, n: number): string[] {
   ];
 }
 
+/**
+ * The short estimate the conversational shell shows beside a preview: duration, tokens, the spend
+ * lines and the advisory recommendation, each as served. Pure, like `estimateText`.
+ */
+export function estimateSummaryLines(t: TaskEstimate): string[] {
+  const e = t.estimate;
+  const r = t.recommendation;
+  return [
+    `Estimate (ADVISORY, low / typical / high): confidence ${e.confidence} · ${e.evidence.sampleSize} comparable run(s)`,
+    `  duration:           ${range(e.durationMs.range, minutes)}`,
+    `  tokens in / out:    ${range(e.tokens.input, count)} · ${range(e.tokens.output, count)}`,
+    ...spendLines(e.spend),
+    `  recommendation:     ${r.action}${r.startAt ? ` at ${r.startAt}` : ""}`,
+  ];
+}
+
 /** Text for `aos task estimate <id> --recorded`: what was shown at each start, beside what happened. */
 export function recordedText(t: TaskRecordedEstimates): string {
   if (t.records.length === 0) return `Task ${t.taskId}: no estimate recorded (no run has started since the plane began recording, API 2.16).`;
