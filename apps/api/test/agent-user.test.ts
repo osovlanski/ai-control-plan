@@ -104,6 +104,14 @@ async function runToEnd(taskId: string): Promise<Settled> {
     () => db!.prepare("SELECT r.result AS result FROM execution_results r JOIN runs s ON s.id = r.session_id WHERE s.task_id = ?").get(taskId) as { result: string } | undefined,
     (v) => v !== undefined,
   );
+  const binding = db!.prepare(`SELECT a.routing_decision_id AS bound, d.id AS expected
+    FROM execution_attempts a JOIN runs r ON r.id = a.session_id
+    JOIN execution_requests q ON q.id = r.execution_request_id
+    JOIN routing_decisions d ON CAST(d.id AS TEXT) = q.routing_decision_ref
+      AND d.task_id = a.task_id AND d.chosen_assistant_id = a.assistant_id
+    WHERE a.task_id = ? AND a.kind = 'direct'`).get(taskId) as { bound: number | null; expected: number };
+  expect(binding.expected).toBeGreaterThan(0);
+  expect(binding.bound).toBe(binding.expected);
   const request = db!.prepare("SELECT policy FROM execution_requests WHERE task_id = ?").get(taskId) as { policy: string };
   const task = db!.prepare("SELECT worktree_path FROM tasks WHERE id = ?").get(taskId) as { worktree_path: string };
   return { policy: JSON.parse(request.policy) as ExecutionPolicy, result: JSON.parse(row!.result) as ExecutionResult, worktree: task.worktree_path };

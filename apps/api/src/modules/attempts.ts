@@ -869,6 +869,18 @@ export class AttemptStore {
       AND dispatch_id IS NULL AND session_id IS NULL AND deadline_at IS NOT NULL AND deadline_at <= ?`).all(taskId, this.iso()) as { attempt_id: string }[]).map(r => r.attempt_id);
   }
 
+  /** Accept only the direct caller's exact reference. Never infer the latest
+   * decision for a task or overwrite a route from the scheduler. */
+  bindDirectRoute(attemptId: string, taskId: string, assistantId: string, ref: string | undefined): void {
+    if (!ref || !/^[1-9][0-9]*$/.test(ref) || !Number.isSafeInteger(Number(ref))) return;
+    this.db.prepare(`UPDATE execution_attempts SET routing_decision_id = ?
+      WHERE attempt_id = ? AND kind = 'direct' AND dispatch_id IS NULL AND state = 'held'
+        AND task_id = ? AND assistant_id = ? AND routing_decision_id IS NULL
+        AND EXISTS (SELECT 1 FROM routing_decisions d WHERE d.id = ?
+          AND d.task_id = execution_attempts.task_id AND d.chosen_assistant_id = execution_attempts.assistant_id)`)
+      .run(Number(ref), attemptId, taskId, assistantId, Number(ref));
+  }
+
   /** Binds the session or run row that carries this attempt. A legacy run row is the provider's handle: `starting` becomes `live`. */
   bindSession(attemptId: string, sessionId: string, live: boolean): void {
     this.db.prepare(`UPDATE execution_attempts SET session_id = ?, updated_at = ?,

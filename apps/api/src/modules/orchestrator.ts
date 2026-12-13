@@ -1182,6 +1182,7 @@ export class Orchestrator {
     let released: ReturnType<AttemptStore["settleIdle"]> = [];
     const attempt = this.db.transaction(() => {
       const started = attempts.reserveStart({ taskId, kind: options.parallel ? "candidate" : "direct", path: "legacy", runAs, assistantId, settleReason: "legacy start: no execution owner" });
+      if (!options.parallel) attempts.bindDirectRoute(started.attempt.attempt_id, taskId, assistantId, options.routingDecisionRef);
       released = started.released;
       return started.attempt;
     })();

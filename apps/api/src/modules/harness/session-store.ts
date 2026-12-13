@@ -277,9 +277,9 @@ export class SessionStore {
     if (existing) return existing;
 
     const req = this.db
-      .prepare("SELECT id, task_id, attempt, assistant_id, model, superseded FROM execution_requests WHERE id = ?")
+      .prepare("SELECT id, task_id, attempt, assistant_id, model, superseded, routing_decision_ref FROM execution_requests WHERE id = ?")
       .get(executionRequestId) as
-      | { id: string; task_id: string; attempt: number; assistant_id: string; model: string | null; superseded: number }
+      | { id: string; task_id: string; attempt: number; assistant_id: string; model: string | null; superseded: number; routing_decision_ref: string }
       | undefined;
     if (!req) throw new Error(`No execution_request ${executionRequestId} to create a session for`);
     if (req.superseded) throw new Error('Superseded request no longer owns execution');
@@ -319,7 +319,7 @@ export class SessionStore {
       if (raced) return raced;
       throw err;
     }
-    this.bindAttempt(sessionId as string, req.task_id, req.assistant_id, dispatch ? executionRequestId : undefined);
+    this.bindAttempt(sessionId as string, req.task_id, req.assistant_id, dispatch ? executionRequestId : undefined, req.routing_decision_ref);
     return this.get(sessionId as string)!;
   }
 
@@ -329,7 +329,7 @@ export class SessionStore {
    * none is a missed boot backfill and is refused). A candidate or a direct start that R granted binds to its
    * held attempt; one that carries no account gets its held attempt from `AttemptStore.reserveStart`.
    */
-  private bindAttempt(sessionId: string, taskId: string, assistantId: string, dispatchId: string | undefined): void {
+  private bindAttempt(sessionId: string, taskId: string, assistantId: string, dispatchId: string | undefined, routeRef: string): void {
     const attempts = new AttemptStore(this.db, this.now);
     const task = this.db.prepare("SELECT mode, run_as FROM tasks WHERE id = ?").get(taskId) as { mode: string; run_as: string | null };
     const runAs = task.run_as === "agent" ? "agent" as const : "plane" as const;
@@ -349,8 +349,13 @@ export class SessionStore {
     // qcq-04b part 2b: a direct start R already granted (an account claim) is carried by that attempt.
     const reserved = single ? this.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ? AND kind = 'direct' AND state = 'held' AND session_id IS NULL AND dispatch_id IS NULL ORDER BY created_at DESC LIMIT 1")
       .get(taskId) as { attempt_id: string } | undefined : undefined;
-    if (reserved) { attempts.bindSession(reserved.attempt_id, sessionId, false); return; }
-    const { released } = attempts.reserveStart({ taskId, kind: single ? "direct" : "candidate", path: "harness", runAs, assistantId, sessionId, settleReason: "session: no execution owner" });
+    if (reserved) {
+      attempts.bindDirectRoute(reserved.attempt_id, taskId, assistantId, routeRef);
+      attempts.bindSession(reserved.attempt_id, sessionId, false);
+      return;
+    }
+    const { attempt, released } = attempts.reserveStart({ taskId, kind: single ? "direct" : "candidate", path: "harness", runAs, assistantId, sessionId, settleReason: "session: no execution owner" });
+    if (single) attempts.bindDirectRoute(attempt.attempt_id, taskId, assistantId, routeRef);
     announceReleased(this.db, released);
   }
 
