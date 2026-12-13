@@ -2,10 +2,10 @@
  * M3 S5b: the optional `codex debug prompt-input` probe. Injected runs pin the checks; the real
  * binary from node_modules pins the probe facts. No credentials, no model request.
  */
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSpec, AssistantId, BundleResponse, McpLaunch, ProvisionedProfile, ProvisioningInput, ProvisioningMcpServer, RunSpec } from "@agent-plane/core";
 import { jcs } from "@agent-plane/core";
 import { CodexAdapter, codexConfigArgs, codexProfileConfig, probeCodexProfile, verifiedProfile, type CodexProbeRun } from "../src/index.js";
@@ -179,5 +179,65 @@ describe("the probe renders the launch's own --config", () => {
     expect(argv.slice(2, 2 + expected.length)).toEqual(expected);
     expect(expected).toContain(`developer_instructions=${JSON.stringify(INSTRUCTIONS)}`);
     expect(expected).toContain('mcp_servers.example-mcp.env_vars=["EXAMPLE_TOKEN"]');
+  });
+});
+
+describe("isolated Plane Codex home", () => {
+  it("drives SDK start, resume and profile paths with an allowlisted environment and forced file login", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-home-"));
+    const bin = join(dir, "capture");
+    const out = join(dir, "capture.json");
+    const adapter = new CodexAdapter("codex" as AssistantId, {
+      isolatedCodexHome: dir, codex: { codexPathOverride: bin },
+    });
+    const run: RunSpec = { taskId: "test" as never, prompt: "test", workdir: dir,
+      permissionPolicy: { mode: "read-only" }, env: { redactionRules: [], maxRuntimeMs: 10000 } };
+    try {
+      for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "EXAMPLE_TOKEN", "CODEX_HOME"]) vi.stubEnv(key, SECRET);
+      expect((await adapter.describe()).core.auth.state).toBe("missing");
+      await expect(adapter.start(run)).rejects.toThrow(/missing isolated/);
+      writeFileSync(join(dir, "auth.json"), "FAKE-login-not-real", { mode: 0o600 });
+      writeFileSync(bin, [
+        "#!/usr/bin/env node",
+        `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({
+          home:process.env.HOME, codex:process.env.CODEX_HOME, keys:Object.keys(process.env), args:process.argv.slice(2)
+        }));`,
+        'console.log(JSON.stringify({type:"thread.started",thread_id:"t1"}));',
+        'console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:1,cached_input_tokens:0,output_tokens:1}}));',
+      ].join("\n"), { mode: 0o700 });
+      expect((await adapter.describe()).core.auth.account).toBe("codex-isolated-login");
+      const profile = await provisioned(adapter, input(INSTRUCTIONS));
+      try {
+        const verified = verifiedProfile(profile, await adapter.verify(profile));
+        for (const path of ["plain", "resume", "profile"]) {
+          const handle = path === "resume" ? await adapter.resume("t1" as never, run)
+            : await adapter.start(path === "profile" ? { ...run, profile: verified } : run);
+          for await (const _ of adapter.events(handle)) { /* drain */ }
+          const data = JSON.parse(readFileSync(out, "utf8"));
+          rmSync(out);
+          expect(data).toMatchObject({ home: dir, codex: dir });
+          for (const key of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "EXAMPLE_TOKEN"]) expect(data.keys).not.toContain(key);
+          expect(data.args).toContain('forced_login_method="chatgpt"');
+          expect(data.args).toContain('cli_auth_credentials_store="file"');
+          expect(data.args.includes("resume")).toBe(path === "resume");
+          if (path === "profile") expect(data.args).toContain("developer_instructions=" + JSON.stringify(INSTRUCTIONS));
+        }
+      } finally { await adapter.dispose(profile); }
+      await expect(adapter.start({ ...run, runAs: { kind: "agent", unit: "test" } })).rejects.toThrow(/agent lane/);
+      chmodSync(dir, 0o755);
+      await expect(adapter.start(run)).rejects.toThrow(/owner-only/);
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("rejects alternate credentials, transports and linked files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "isolated-login-"));
+    try {
+      const id = "test" as AssistantId;
+      const base = { isolatedCodexHome: dir };
+      expect(() => new CodexAdapter(id, { ...base, appServerInput: true })).toThrow();
+      expect(() => new CodexAdapter(id, { ...base, codex: { apiKey: SECRET } })).toThrow();
+      symlinkSync(join(dir, "other"), join(dir, "auth.json"));
+      await expect(new CodexAdapter(id, base).describe()).rejects.toThrow(/Unsafe/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

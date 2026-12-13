@@ -174,7 +174,9 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = Object.freeze([
       perAssistant: false,
       resolve: (owner) => { const agent = owner(); return agent instanceof CodexAdapter ? agent.sessionInput : undefined; },
     },
-    create: (ctx, id, options) => new CodexAdapter(id, { appServerInput: ctx.sessionInputEnabled && options.appServerInput === true, ...(Array.isArray(options.models) ? { models: options.models } : {}) }),
+    create: (ctx, id, options) => new CodexAdapter(id, {
+      ...(typeof options.isolatedCodexHome === "string" ? { isolatedCodexHome: options.isolatedCodexHome } : {}),
+      appServerInput: ctx.sessionInputEnabled && options.appServerInput === true, ...(Array.isArray(options.models) ? { models: options.models } : {}) }),
   }),
   descriptor("openrouter", {
     descriptorVersion: 1, transport: "native", conformanceRequired: false, label: "Codex via OpenRouter", maturity: "verified",

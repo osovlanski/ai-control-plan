@@ -1,3 +1,4 @@
+export { isolatedCodexContext } from "./codex-home.js";
 export { ClaudeAdapter, agentLaunch, profileSettings, provisionedOptions, stopAgentUnit, type AgentLauncher, type ClaudeAdapterOptions, type ClaudeLaunchProfile } from "./claude.js";
 export { codexSdkBinary } from "./codex-sdk-binary.js";
 export { CodexAdapter, type CodexAdapterOptions } from "./codex.js";

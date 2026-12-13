@@ -38,3 +38,21 @@ Claude manifests accept `fable`, `opus`, `sonnet`, `haiku`, `opusplan`, `default
 - Exit 1 means invalid input. Empty or entirely unrecognized inventories, malformed rows, conflicting duplicates, version mismatches and invalid timestamps fail without JSON output.
 
 The CLI preserves recognized advertised effort names only. `advertisedDefaults` lists Codex defaults only when the model also advertises the corresponding level. These hints stay outside the evidence batch. Access and launch remain unknown. A successful manual CLI call alone still cannot prove Plane launch support. Supply trusted evidence independently at evaluation time. Never enable a model or spend quota based solely on this output.
+
+## Optional Plane SDK home for OpenAI
+
+The default still uses the existing runtime environment. To plan an isolated installation, use a dedicated owner-created directory outside the interactive home and all repositories. This example shows only the assistant option. Preserve the existing assistant and policy settings.
+
+```yaml
+assistants:
+  personal-codex:
+    provider: openai
+    options:
+      isolatedCodexHome: /absolute/private/path/plane-codex
+```
+
+1. Prepare the directory as the Plane OS user with mode 0700 and a canonical absolute path. Never use the interactive ~/.codex, a symlink or a shared daemon directory. Do not copy auth.json. Use a separate owner login into this home, with file-backed credentials. Stop if the installed runtime cannot support that login. Keep auth.json a private, single-link regular file.
+2. Activate the option only during an approved configuration change. The Plane execution adapter and version probe use the SDK binary. The subprocess receives HOME and CODEX_HOME pointing at the isolated directory plus PATH, LANG, LC_ALL and TZ when present. The SDK supplies its own launch metadata. The adapter requests forced_login_method=chatgpt and cli_auth_credentials_store=file. No inherited API key or base URL is forwarded. The isolated mode excludes app-server input, agent launches, SDK credential overrides and profile MCP secret injection. The separate scratch prompt-input probe remains credential-free.
+3. Check the SDK version and login status before discovery. The auth indicator checks file presence and permissions only. It cannot verify the account, subscription, model, effective effort, credit spending or quota limits. Directory separation does not create an OS sandbox. Use an owner-controlled configuration and review any project settings. Do not assume the interactive model pin, hooks or prior threads are present.
+4. Point the inventory reader at that same home. Use the numeric SDK binary version as runtimeRevision and a fresh opaque loginRevision. A missing, stale or mismatched cache blocks discovery. Never substitute the desktop daemon's cache. This change neither populates the cache nor authorizes an inference request.
+5. To roll back, remove the option during a maintenance window, reload using the deployment runbook and invalidate the isolated scope's observations. Leave credential cleanup to the owner.
