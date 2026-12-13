@@ -48,7 +48,7 @@ export const RUNTIME_KINDS: readonly RuntimeKind[] = Object.freeze([
     // value check stays in quota-probe.ts.
     options: { credentialsPath: "string", usageEndpoint: "string" },
   }),
-  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { appServerInput: "boolean", models: "model-list" } }),
+  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { isolatedCodexHome: "string", appServerInput: "boolean", models: "model-list" } }),
   kind({
     provider: "openrouter", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"],
     options: {
@@ -112,6 +112,15 @@ export function runtimeConfigProblems(id: string, provider: unknown, options: un
   if (options === undefined || options === null) return [];
   if (typeof options !== "object" || Array.isArray(options)) return [`${at}.options must be a mapping`];
   const problems: string[] = [];
+  const opts = options as Record<string, unknown>;
+  if (opts.isolatedCodexHome !== undefined) {
+    if (provider !== "openai" || opts.appServerInput === true) {
+      problems.push(at + ".options.isolatedCodexHome requires the OpenAI SDK transport");
+    }
+    if (typeof opts.isolatedCodexHome === "string" && !opts.isolatedCodexHome.startsWith("/")) {
+      problems.push(at + ".options.isolatedCodexHome must be an absolute path");
+    }
+  }
   for (const [key, type] of Object.entries(k.options)) {
     if (!Object.prototype.hasOwnProperty.call(options, key)) continue;
     const value = (options as Record<string, unknown>)[key];

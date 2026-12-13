@@ -1,3 +1,4 @@
+import { isolatedCodexContext } from "./codex-home.js";
 import { codexTerminalError } from "./codex-terminal-error.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -44,6 +45,7 @@ export interface CodexAdapterOptions {
   authEnvVars?: string[];
   providerDetail?: Record<string, unknown>;
   codex?: CodexOptions;
+  isolatedCodexHome?: string;
   /** Explicit execution-transport opt-in; session input still needs a per-session grant. */
   appServerInput?: boolean;
   /**
@@ -82,6 +84,11 @@ export class CodexAdapter implements AgentAdapter {
   private threadTotals = new Map<string, ThreadTotals>();
 
   constructor(readonly id: AssistantId, private options: CodexAdapterOptions = {}) {
+    if (options.isolatedCodexHome !== undefined && (options.appServerInput || options.authEnvVars ||
+        (options.provider && options.provider !== "openai") ||
+        Object.keys(options.codex ?? {}).some(key => key !== "codexPathOverride"))) {
+      throw new NotSupportedError("isolated Codex home with another transport or credential source");
+    }
     if (options.appServerInput && options.codex && Object.entries(options.codex).some(([key, value]) => key !== "codexPathOverride" && value !== undefined)) {
       throw new NotSupportedError("custom SDK options on the Codex app-server input transport");
     }
@@ -100,7 +107,9 @@ export class CodexAdapter implements AgentAdapter {
         reportsUsage: true,
         reportsLimits: false, // no quota-% payload at this SDK layer; limit hits via error classification
         execution: { shell: true, filesystem: true, web: "unknown" },
-        auth: detectAuth(this.options.authEnvVars),
+        auth: this.options.isolatedCodexHome === undefined ? detectAuth(this.options.authEnvVars)
+          : isolatedCodexContext(this.options.isolatedCodexHome).hasLoginFile
+            ? { state: "ok", account: "codex-isolated-login" } : { state: "missing" },
       },
       // M3: the SDK path delivers a profile's instructions but leaves ~/.codex visible
       // (`codexProvisioningPlan`); the app-server transport delivers nothing yet. The other fields
@@ -185,6 +194,18 @@ export class CodexAdapter implements AgentAdapter {
    */
   private codexFor(run: RunSpec): Codex {
     const launch = run.profile?.launch;
+    if (this.options.isolatedCodexHome !== undefined) {
+      if (run.runAs) throw new NotSupportedError("isolated Codex home on agent lane");
+      const { env, hasLoginFile } = isolatedCodexContext(this.options.isolatedCodexHome);
+      if (!hasLoginFile) throw new NotSupportedError("missing isolated Codex login");
+      const config = launch?.harness === "codex" ? codexProfileConfig(undefined, launch) : {};
+      if (launch?.harness === "codex" && Object.keys(mcpSecretEnv(run.profile!, run.secretEnv)).length) {
+        throw new NotSupportedError("MCP secret environment in isolated Codex home");
+      }
+      return new Codex({ ...this.options.codex, env, config: {
+        ...config, forced_login_method: "chatgpt", cli_auth_credentials_store: "file",
+      } });
+    }
     if (!launch || launch.harness !== "codex") {
       // OpenRouter's lifecycle checks the current package layout. Its next launch must resolve it again.
       if (this.options.provider === "openrouter") return new Codex(this.options.codex);

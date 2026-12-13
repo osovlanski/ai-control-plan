@@ -1,3 +1,4 @@
+import { codexSdkBinary, isolatedCodexContext } from "@agent-plane/adapters";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,11 +21,13 @@ export async function probeCapability(provider: string, options: Record<string, 
   // Kept as the empty string when there is no config root: the directory signatures below then
   // read `skills`/`plugins` relative to the working directory, exactly as before (a pre-existing
   // quirk this refactor preserves so fingerprints do not move; see the PR notes).
-  const root = spec.configRoot ? join(homedir(), spec.configRoot) : "";
-  const command = probeCommand(spec, options);
-  const version = command ? await probeVersion(command) : "in-process";
+  const home = provider === "openai" && typeof options.isolatedCodexHome === "string" ? options.isolatedCodexHome : undefined;
+  const isolated = home === undefined ? undefined : isolatedCodexContext(home);
+  const root = home ?? (spec.configRoot ? join(homedir(), spec.configRoot) : "");
+  const command = isolated ? codexSdkBinary() : probeCommand(spec, options);
+  const version = command ? await probeVersion(command, isolated?.env) : "in-process";
   const credentialEnv = spec.credentialEnv?.(options);
-  const authState = credentialEnv !== undefined
+  const authState = isolated ? (isolated.hasLoginFile ? "ok" : "missing") : credentialEnv !== undefined
     ? (process.env[credentialEnv] ? "ok" : "missing")
     : root && (spec.authFiles ?? []).some((name) => existsSync(join(root, name))) ? "ok" : spec.fixed ? spec.fixed.authState : "missing";
   const files = root ? ["config.json", "settings.json", "settings.local.json", "config.toml", ...(spec.extraConfigFiles ?? [])] : [];
@@ -34,7 +37,7 @@ export async function probeCapability(provider: string, options: Record<string, 
   // re-describe(). The adapter's describe() remains the authority on models.
   const models = spec.fixed ? [...spec.fixed.models] : Array.from(configText.matchAll(/model\s*[:=]\s*["' ]?([A-Za-z0-9._-]+)/gi), (m) => m[1]!).sort();
   const configHash = createHash("sha256").update(content).digest("hex");
-  const details = JSON.stringify({ version, authState, models, configHash, credentialEnv });
+  const details = JSON.stringify({ version, authState, models, configHash, credentialEnv, isolatedHome: home });
   return { version, authState, models, configHash, fingerprint: createHash("sha256").update(details).digest("hex") };
 }
 /** The CLI the probe runs for these options, or `undefined` for an in-process runtime. */
@@ -48,9 +51,10 @@ export function probeCommand(spec: ProbeSpec, options: Record<string, unknown> =
  * API is single-threaded. A synchronous spawn here freezes every request, SSE
  * stream, and in-flight agent run for up to the timeout, per provider.
  */
-export async function probeVersion(command: string): Promise<string> {
+export async function probeVersion(command: string, env?: Record<string, string>): Promise<string> {
   try {
     const { stdout } = await execFileAsync(command, ["--version"], {
+      ...(env ? { env } : {}),
       encoding: "utf8",
       timeout: 1_500,
       killSignal: "SIGKILL",
