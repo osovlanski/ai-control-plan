@@ -456,3 +456,7 @@ yet, on purpose:
 - Fable 5.2 and Haiku 5.5 lacked seeded catalog entries. See §17.3 for the
   later grounded mappings.
 - The other 4.x rows (Opus 4.1, Haiku 4.5 and the reasoning rows): Opus 4.1 and Haiku 4.5 were among the 18 hidden rows; the reasoning rows have no seeded identity to carry them.
+
+## Fable 5.2 and Haiku 5.5 identity
+
+The grounded rows cover only Fable 5.2 medium and Haiku 5.5 high. No base row, alias, price or entitlement follows from either. In particular, a flat price cannot represent Haiku's prompt-length tiers. Keep the priors dormant until a stronger source such as an exact Anthropic manifest or provider-reported run supplies the matching identity. A historical run can attach a prior without making an assistant currently available. See the v5 identity test in artificial-analysis.test.ts. A future Fable evaluation hint is independent of these priors.

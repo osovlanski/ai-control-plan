@@ -19,3 +19,14 @@ For a qualified comparison add both optional arguments.
 The [joint replay](operator-joint-routing.md) compares the recorded run against a hypothetical choice using the task intent, recorded eligibility and cost information, and assistant manifests and disable flags at backup time. Current evidence expiry is evaluated at invocation. The comparison cannot reconstruct historical login state, prove current live eligibility or authorize execution. The original intent stays local for classification. Output omits the goal, repository, transcript, account group and login revision. Treat identifiers in the report as private.
 
 The [fixture](../apps/api/test/fixtures/operator-plane-shadow.ts) constructs a migrated scratch database and synthetic evidence for tests. Run `pnpm --filter @agent-plane/api exec vitest run test/operator-plane-shadow.test.ts`.
+
+## Missing historical decisions
+
+Inspect `recorded.binding` on a consistent backup. Migration 058 introduced execution attempts on 2026-11-25 in commit 0a3465f. It did not reconstruct past routing decisions. The local application date can be later. The report compares the run start with the database's own schema_migrations.applied_at for that file.
+
+- `bound` identifies the exact session, task, lane, assistant and decision join.
+- `before-migration-058` indicates that a run with no linked attempt started before this database recorded 058. Check clock and restore history before attributing cause.
+- `missing-attempt` warrants inspecting the launch path. Harness binds sessions in session-store and legacy runs bind in orchestrator. `unknown-attempt-era` means the dates cannot classify the gap.
+- `missing-decision` means an attempt exists without a routing decision ID. `decision-mismatch` means the reference cannot be joined within scope.
+
+Only the bound case can supply routing candidates. Never infer a decision from the nearest timestamp or backfill historical links from this report.

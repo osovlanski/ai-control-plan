@@ -156,6 +156,9 @@ function assessPlan<T extends { id: string; goal: string; dependsOn: string[] }>
     mode: "preview",
     recommendation: !single.proposed ? "none" : reason === "lower-cost-after-overhead" ? "split" : "single",
     reason, comparisonMetric: reason === "lower-cost-after-overhead" || reason === "no-clear-saving" ? metric : null,
-    single, children, split,
+    single, children,
+    // Preserve overhead diagnostics without publishing an unsupported price.
+    split: split && reason !== "lower-cost-after-overhead" && reason !== "no-clear-saving"
+      ? { ...split, totals: null } : split,
   } as const;
 }

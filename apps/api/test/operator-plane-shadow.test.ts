@@ -85,3 +85,21 @@ it("rejects unknown budget and unreported explicit effort", () => {
   data.evidence.trials[1]!.reportedEffort = null;
   expect(compare().proposed?.assistant).toBe("fake-claude");
 });
+
+it.each([
+  ["2030-01-01", "before-migration-058"],
+  ["2020-01-01", "missing-attempt"],
+  ["invalid", "unknown-attempt-era"],
+])("diagnoses unlinked history against the local 058 timestamp %s without inventing a join", (date, binding) => {
+  change(`UPDATE execution_attempts SET session_id = NULL;
+    UPDATE schema_migrations SET applied_at = '${date}' WHERE name = '058_execution_attempts.sql'`);
+  expect(compare()).toMatchObject({ recorded: { decision: null, binding }, proposed: null });
+});
+
+it("distinguishes unlinked decisions from inconsistent bindings", () => {
+  expect(compare().recorded.binding).toBe("bound");
+  change("UPDATE execution_attempts SET routing_decision_id = 99999");
+  expect(compare()).toMatchObject({ recorded: { binding: "decision-mismatch" }, proposed: null });
+  change("UPDATE execution_attempts SET routing_decision_id = NULL");
+  expect(compare().recorded.binding).toBe("missing-decision");
+});
