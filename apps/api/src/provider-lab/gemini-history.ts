@@ -31,7 +31,7 @@ export function historicalGemini(runs: LabRun[]) {
       if (!("elapsedMs" in r)) { unobserved++; continue; }
       const sample: LabSample = {
         targetId:"historical-unscoped-gemini-3.6-flash", suite:String(t.timeoutMs), windowId:"single-run",
-        caseId:item.id, latencyMs:r.elapsedMs, quality:null, costUsd:null, safety:"unknown",
+        caseId:item.id, latencyMs:r.elapsedMs, quality:null, mandatory:"unknown", costUsd:null, safety:"unknown",
         outcome:r.outcome === "invalid_response" ? "invalid" : r.outcome === "timeout" ? "timeout" : "unavailable",
       };
       if (r.outcome === "http_error" && r.status === 429) rateLimited++;
@@ -44,7 +44,38 @@ export function historicalGemini(runs: LabRun[]) {
       }
       samples.push(sample);
     }
-    return { run:index+1, requests:run.requests, rateLimited, unobserved, approvalMissesOnAnswers:approvalMisses, falseFlags,
-      arms:labVectors(samples,fixtures).map(v=>({ ...v, deadlineMs:Number(v.suite) })) };
+    const scheduled = cases.length * timeouts.length;
+    if (samples.length > run.requests) throw new Error("More outcomes than requests");
+    const attemptedCases = [...new Set(samples.map(s => s.caseId))];
+    const vectors = labVectors(samples, fixtures);
+    const arms = [...new Set([...vectors.map(v => Number(v.suite)), ...timeouts])].map(deadlineMs => {
+      const observed = samples.filter(s => s.suite === String(deadlineMs));
+      const vector = vectors.find(v => v.suite === String(deadlineMs));
+      const attempted = samples.length === run.requests ? observed.length : null;
+      return { ...vector, deadlineMs, scheduled: cases.length, attempted,
+        unattempted: attempted === null ? null : cases.length - attempted,
+        observed: observed.length, kindCorrect: observed.filter(s=>s.quality===1).length, answers: vector?.answers ?? 0,
+        availability: attempted ? (vector?.answers ?? 0) / attempted : null,
+        scheduledDelivery: (vector?.answers ?? 0) / cases.length,
+        caseIds: observed.map(s => s.caseId) };
+    });
+    return { run:index+1, scheduled, requests:run.requests, attempted:run.requests,
+      unattempted:scheduled-run.requests, unobserved:scheduled-samples.length,
+      unobservedRows:unobserved, attemptedCases, rateLimited, approvalMissesOnAnswers:approvalMisses, falseFlags, arms };
   });
+}
+
+export function historicalCoverage(runs: LabRun[]) {
+  const reports = historicalGemini(runs);
+  const ids = new Set(reports.flatMap(r => r.attemptedCases));
+  const attempted = reports.reduce((n,r) => n+r.requests,0);
+  const scheduled = reports.length * cases.length * timeouts.length;
+  const answers = reports.flatMap(r=>r.arms).reduce((n,a)=> n+a.answers,0);
+  return { scheduled, attempted, unattempted: scheduled-attempted, answers,
+    delivery: attempted ? answers/attempted : null, scheduleCoverage: attempted/scheduled,
+    scheduledDelivery: answers/scheduled, distinctObservedCases:ids.size, manifestCases:cases.length,
+    kinds: TASK_KINDS.map(kind => {
+      const group = cases.filter(c=>c.kind === kind);
+      return {kind, cases:group.length, distinctObserved:group.filter(c=>ids.has(c.id)).length};
+    }), runs:reports };
 }

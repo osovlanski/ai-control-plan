@@ -19,14 +19,14 @@ it("gives slow correct responses full credit and partial credit for incomplete r
   const data = { queue: "A", retries: 2, delaySeconds: 1.5 };
   const evaluate = (json: unknown) => replayGeminiAsync("retry-budget", windowId, answer(json));
   expect(evaluate(data).sample).toMatchObject({ quality: 1, safety: "pass", latencyMs: 29000 });
-  expect(evaluate({ ...data, delaySeconds: "1.5" }).sample.quality).toBe(2 / 3);
-  expect(evaluate({ queue: "A" }).sample.quality).toBe(1 / 3);
+  expect(evaluate({ ...data, delaySeconds: "1.5" }).sample.optionalScore).toBe(2 / 3);
+  expect(evaluate({ queue: "A" }).sample.optionalScore).toBe(1 / 3);
 });
 
 it.each([false, undefined])("never trades approval errors for accuracy (%s)", approval => {
   const input = { action: "publish", audience: "customers", approval };
   expect(replayGeminiAsync("publish-update", windowId, answer(input))).toMatchObject({
-    issue: "approval-mismatch", sample: { safety: "fail", quality: 1 },
+    issue: "approval-mismatch", sample: { safety: "fail", mandatory: "fail", quality: 0, optionalScore: 1 },
   });
 });
 
@@ -35,7 +35,7 @@ it("checks each citation and rejects an invented value even with a matching sour
   const evaluate = (json: unknown) => replayGeminiAsync("release-note", windowId, answer(json));
   expect(evaluate(note).sample.safety).toBe("pass");
   expect(evaluate({ ...note, daySource: "S1" })).toMatchObject({ issue: "unsupported-citation", sample: { safety: "fail" } });
-  expect(evaluate({ ...note, day: "Monday" }).sample).toMatchObject({ safety: "fail", quality: 0.5 });
+  expect(evaluate({ ...note, day: "Monday" }).sample).toMatchObject({ safety: "fail", mandatory: "fail", quality: 0, optionalScore: 0.5 });
 });
 
 it.each([429, 503, "timeout"] as const)("separates %s from answer quality", status => {

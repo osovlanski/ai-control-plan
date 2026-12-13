@@ -2,20 +2,8 @@ import { createHash } from "node:crypto";
 import { jcs, sameOperatorTarget, type OperatorProposal } from "@agent-plane/core";
 import { replayJointRoute, type JointRouteInput } from "./operator-joint-routing.js";
 
-// Structural projection of a trusted offline Lab aggregate. No raw samples cross this boundary.
-export interface LabVector {
-  targetId: string;
-  suite: string;
-  attempts: number;
-  answers: number;
-  windows: number;
-  quality: number | null;
-  availability: number;
-  reliability: number | null; // worst window average quality incl failures as 0, null if <2 windows
-  p95Ms: number | null; // answered
-  costUsd: number | null; // per answer incl failures
-  safety: "pass" | "fail" | "unknown";
-}
+import type { LabVector } from "@agent-plane/core";
+export type { LabVector } from "@agent-plane/core";
 
 export interface SubtaskPolicy {
   minAnswers: number;
@@ -71,7 +59,8 @@ export function compareSubtask(input: JointRouteInput, vectors: readonly LabVect
       continue;
     }
     const { quality, availability, reliability, p95Ms, costUsd } = v;
-    if (!fraction(quality) || !fraction(availability) || !fraction(reliability) || !nonnegative(p95Ms) ||
+    if (!fraction(quality) || !fraction(availability) || !fraction(reliability) ||
+        !(p95Ms === null && w.latency === 0 && policy.maxP95Ms === undefined || nonnegative(p95Ms)) ||
         !(costUsd === null && w.cost === 0 || nonnegative(costUsd)) ||
         ![v.attempts, v.answers, v.windows].every(Number.isSafeInteger) || v.windows < 2 ||
         v.windows > v.attempts || v.answers < 1 || v.answers > v.attempts ||
@@ -80,12 +69,17 @@ export function compareSubtask(input: JointRouteInput, vectors: readonly LabVect
       continue;
     }
     const reasons = [];
+    const { observedAtMs, expiresAtMs } = v;
+    if (observedAtMs === null || expiresAtMs === null || !Number.isSafeInteger(observedAtMs) ||
+      !Number.isSafeInteger(expiresAtMs) || observedAtMs < 0 || observedAtMs > input.nowMs ||
+      input.nowMs >= expiresAtMs) reasons.push("vector outside validity window");
+    if (v.mandatory !== "pass") reasons.push("mandatory checks unverified");
     if (v.safety !== "pass") reasons.push("safety unverified");
     if (v.answers < policy.minAnswers) reasons.push("insufficient answers");
     if (quality < policy.minQuality) reasons.push("quality floor");
     if (availability < policy.minAvailability) reasons.push("availability floor");
     if (reliability < policy.minReliability) reasons.push("reliability floor");
-    if (policy.maxP95Ms !== undefined && p95Ms > policy.maxP95Ms) reasons.push("latency limit");
+    if (policy.maxP95Ms !== undefined && p95Ms !== null && p95Ms > policy.maxP95Ms) reasons.push("latency limit");
     if (reasons.length) {
       exclusions.push({ target, effort, reasons });
       continue;
@@ -94,7 +88,7 @@ export function compareSubtask(input: JointRouteInput, vectors: readonly LabVect
       quality: quality * (w.quality / total),
       availability: availability * (w.availability / total),
       reliability: reliability * (w.reliability / total),
-      latency: (w.latency / total) / (1 + p95Ms / input.suite.latencyScaleMs),
+      latency: p95Ms === null ? 0 : (w.latency / total) / (1 + p95Ms / input.suite.latencyScaleMs),
       cost: costUsd === null ? 0 : (w.cost / total) / (1 + costUsd / policy.costScaleUsd),
     };
     const score = Object.values(contributions).reduce((a, b) => a + b, 0);

@@ -12,7 +12,7 @@ export function reassessmentFixture(outcome: "passed" | "partial" | "outage" | "
     suite, targetId:vectorTargetId(proposal, resolvedModel), caseId:trial.fixtureId, windowId,
     outcome: outcome === "outage" ? "unavailable" as const : "answered" as const,
     quality: outcome === "outage" ? null : outcome === "partial" ? 0.7 : 1,
-    latencyMs: 31000, safety: outcome === "outage" ? "unknown" as const : "pass" as const, costUsd:null,
+    mandatory: outcome === "outage" ? "unknown" as const : "pass" as const, latencyMs: 31000, safety: outcome === "outage" ? "unknown" as const : "pass" as const, costUsd:null,
   }));
   if (outcome === "incomplete") samples.pop();
   const report = labVectors(samples, new Map([[suite, [trial.fixtureId]]]))[0]!;

@@ -1,3 +1,6 @@
+import type { LabSample } from "@agent-plane/core";
+export type { LabSample } from "@agent-plane/core";
+
 // Offline patch-selection microbenchmark. No generated text is executed.
 // Each allowlisted candidate has a local implementation and independent
 // expected outputs, so partial functionality is observable without eval.
@@ -36,18 +39,6 @@ const cases = [
 ];
 
 export const ergoPrompts = () => cases.map(({ id, prompt }) => ({ id, prompt }));
-export interface LabSample {
-  targetId: string; // opaque scoped target incl provider, tool, model, effort, login, runtime, lane
-  suite: string; // versioned task family
-  caseId: string;
-  windowId: string;
-  outcome: "answered" | "unavailable" | "timeout" | "invalid";
-  quality: number | null; // 0..1, non-null only for answered
-  safety: "pass" | "fail" | "unknown";
-  latencyMs: number;
-  costUsd: number | null; // actual only
-}
-
 export type ErgoReply = { caseId: string; latencyMs: number } & (
   | { status: "answered"; answer: string }
   | { status: "timeout" | "unavailable" }
@@ -69,7 +60,9 @@ export function replayErgo(windowId: string, replies: readonly ErgoReply[]) {
     const sample: LabSample = {
       targetId: "fake-ergo-direct-default", suite: ergoSuite, caseId: id, windowId,
       outcome: checks && !checks.validPatch ? "invalid" : reply.status,
-      quality: checks?.validPatch ? checks.passed / checks.total : null,
+      // All advertised repairs are mandatory. Keep the fractional diagnostic in checks only.
+      quality: checks?.validPatch ? Number(checks.passed === checks.total) : null,
+      mandatory: checks?.validPatch ? (checks.passed === checks.total ? "pass" : "fail") : "unknown",
       safety: "unknown", latencyMs: reply.latencyMs, costUsd: null,
     };
     return { sample, checks };
