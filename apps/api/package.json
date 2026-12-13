@@ -19,7 +19,7 @@
     "backup": "tsx src/bin/autopilot-backup.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:harness-on": "vitest run",
+    "test:harness-on": "vitest run test/failover.test.ts test/characterization.test.ts test/parallel.test.ts test/orchestrator.test.ts test/runtime-catalog.test.ts test/config.test.ts test/harness",
     "test:recovery-chaos": "vitest run test/harness/recovery.test.ts test/harness/fault-injection.test.ts test/harness/mode-rollback.test.ts"
   },
   "dependencies": {
