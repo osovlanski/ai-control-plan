@@ -2,7 +2,7 @@ import {
   classifyTaskV1, criticalPath, estimateParent, estimateRun, isOperatorObservation, isOperatorTarget,
   operatorEvidence, selectCohort, type HistoricalRun, type HistoricalTask, type OperatorTarget, type TaskKind,
 } from "@agent-plane/core";
-import { decomposePrompt } from "./operator-decomposition.js";
+import { decomposePrompt, phaseIntent } from "./operator-decomposition.js";
 import { DEFAULT_MAX_SUBTASKS } from "./subtasks.js";
 
 // Structural projection of a shadow result. Routing owns selection and all policy exclusions.
@@ -87,11 +87,12 @@ export function previewPromptPlan(input: PlannerInput & { files?: Partial<Record
     return { ...step, file };
   });
   const missing = prepared.some(s => !s.readOnly && s.file === null);
-  return { decomposition: reason, ...assessPlan(input, summary, prepared, missing) };
+  return { decomposition: reason, ...assessPlan(input, summary, prepared, missing, step => phaseIntent(step.id, step.goal)) };
 }
 
 function assessPlan<T extends { id: string; goal: string; dependsOn: string[] }>(
   input: PlannerInput, summary: string, steps: T[], missingWrites = false,
+  classificationGoal: (step: T) => string = step => step.goal,
 ) {
   const { nowMs, observations, shadow, workspace, runAs } = input;
   const asOf = new Date(nowMs).toISOString();
@@ -129,7 +130,7 @@ function assessPlan<T extends { id: string; goal: string; dependsOn: string[] }>
   }
 
   const single = assess("single", summary);
-  const children = steps.map(step => ({ ...step, ...assess(step.id, step.goal) }));
+  const children = steps.map(step => ({ ...step, ...assess(step.id, classificationGoal(step)) }));
   // An absent child has no billing bucket. Never display a partial bucket as the split total.
   const split = missingWrites || children.length < 2 || children.some(c => !c.proposed) ? null : estimateParent(children.map(c => ({
     taskId: c.id, state: "preview", assistantId: c.proposed?.target.assistantId ?? null,

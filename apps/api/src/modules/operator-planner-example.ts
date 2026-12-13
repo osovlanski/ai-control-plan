@@ -1,3 +1,4 @@
+import { phaseIntent } from "./operator-decomposition.js";
 import { classifyTaskV1, type HistoricalRun, type HistoricalTask, type OperatorObservation, type OperatorTarget } from "@agent-plane/core";
 import type { PlannerInput } from "./operator-planner.js";
 
@@ -68,9 +69,9 @@ export function mobilePlannerExample(language: "en" | "he" = "en") {
     ...base, prompt, files: { code: "src/Shell.tsx", tests: "test/Shell.test.tsx" },
     shadow: {
       single: example("single", "high", 2, prompt),
-      code: example("code", "medium", 0.5, code),
-      tests: example("tests", "low", 0.25, tests),
-      review: example("review", "high", 0.375, review),
+      code: example("code", "medium", 0.5, phaseIntent("code", code)),
+      tests: example("tests", "low", 0.25, phaseIntent("tests", tests)),
+      review: example("review", "high", 0.375, phaseIntent("review", review)),
     },
   };
 }
