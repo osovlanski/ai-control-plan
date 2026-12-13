@@ -30,3 +30,5 @@ Inspect `recorded.binding` on a consistent backup. Migration 058 introduced exec
 - `missing-decision` means an attempt exists without a routing decision ID. `decision-mismatch` means the reference cannot be joined within scope.
 
 Only the bound case can supply routing candidates. Never infer a decision from the nearest timestamp or backfill historical links from this report.
+
+For new direct starts, the Harness carries the exact execution request routing reference into the held attempt. Legacy direct starts use the caller's explicit reference. The decision must match both task and chosen assistant. Missing, malformed or mismatched references cannot fill the field. A preexisting reservation keeps its decision. Historical rows, candidate groups and dispatch routing are unchanged.

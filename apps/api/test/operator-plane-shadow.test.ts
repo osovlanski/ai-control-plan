@@ -1,3 +1,4 @@
+import { AttemptStore } from "../src/modules/attempts.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,4 +103,31 @@ it("distinguishes unlinked decisions from inconsistent bindings", () => {
   expect(compare()).toMatchObject({ recorded: { binding: "decision-mismatch" }, proposed: null });
   change("UPDATE execution_attempts SET routing_decision_id = NULL");
   expect(compare().recorded.binding).toBe("missing-decision");
+});
+
+it("links only the exact direct reference and never overwrites a reserved decision", () => {
+  const db = new Database(file);
+  try {
+    const store = new AttemptStore(db);
+    const task = data.scope.task;
+    const { attempt } = store.reserveStart({ taskId: task, kind: "direct", path: "legacy",
+      runAs: "plane", assistantId: "fake-claude", settleReason: "test" });
+    const id = attempt.attempt_id;
+    const link = (ref: string) => store.bindDirectRoute(id, task, "fake-claude", ref);
+    const current = () => db.prepare("SELECT routing_decision_id FROM execution_attempts WHERE attempt_id=?")
+      .pluck().get(id);
+    db.exec(`INSERT INTO tasks(id,goal,envelope,created_at,updated_at) VALUES('other','test','{}','t','t');
+      INSERT INTO routing_decisions(task_id,chosen_assistant_id,explanation,at)
+      VALUES ('other','fake-claude','{}','t')`);
+    const add = db.prepare("INSERT INTO routing_decisions(task_id,chosen_assistant_id,explanation,at) VALUES(?,?,'{}','t')");
+    add.run(task, "fake-codex");
+    add.run(task, "fake-claude");
+    for (const ref of ["2", "3", "1.0", "01", "1e0", "99", ""]) {
+      link(ref);
+      expect(current()).toBeNull();
+    }
+    link("1");
+    link("4");
+    expect(current()).toBe(1);
+  } finally { db.close(); }
 });
