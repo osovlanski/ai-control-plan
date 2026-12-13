@@ -1,5 +1,5 @@
 import {
-  classifyTask, DIMENSION_K, isOperatorObservation, isOperatorProposal, isOperatorTarget, isOperatorTrial,
+  classifyTask, DIMENSION_K, effortLevelFor, isOperatorObservation, isOperatorProposal, isOperatorTarget, isOperatorTrial,
   jcs, normalizeBenchmark, operatorEvidence, sameOperatorTarget, telemetryWeight,
   type OperatorObservation, type OperatorProposal, type OperatorTarget, type OperatorTrial,
   type TaskClassification, type TaskDimension, type TaskIntent, type TaskKind,
@@ -145,5 +145,19 @@ export function replayJointRoute(input: JointRouteInput) {
     ? (a.estimatedUsd ?? Infinity) - (b.estimatedUsd ?? Infinity) : 0) ||
     b.score - a.score || b.coverage - a.coverage);
   const [proposed = null, ...alternatives] = ranked;
-  return { mode: "shadow" as const, taskKind, incumbent, proposed, alternatives, exclusions };
+  // A family to evaluate is not a routable target. Derive this hint only after
+  // ranking, from current-scope inventory, without projecting alias evidence.
+  const fable = input.inventory.filter(({ target, resolvedModel }) =>
+    target.workspace === input.workspace && target.runAs === runAs && target.provider === "anthropic" &&
+    [target.selector, resolvedModel].some(id => id && /^(?:fable|claude-fable-\d+(?:-\d+)*)(?:\[1m\])?$/.test(id)));
+  const inFamily = ({ target }: Choice) => fable.some(row => sameOperatorTarget(row.target, target));
+  const futureCandidates = ranked.some(inFamily) ? [] : [{
+    family: "claude-fable" as const,
+    purpose: "quality-evaluation" as const,
+    priority: effortLevelFor(intent.profile, classification).level === "high" ? "high" : "normal",
+    state: !fable.length ? "not-in-inventory" :
+      fable.every(row => exclusions.some(choice => sameOperatorTarget(choice.target, row.target)))
+        ? "excluded" : "awaiting-qualification",
+  }];
+  return { mode: "shadow" as const, taskKind, incumbent, proposed, alternatives, exclusions, futureCandidates };
 }
