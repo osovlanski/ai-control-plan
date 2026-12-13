@@ -4,6 +4,7 @@
  * package's `bin`, which prints only the command's own output, so `--json` pipes cleanly) or
  * `pnpm -s aos …` from the repository root. See the groups below.
  */
+import { explain, EXPLAIN_USAGE } from "./explain.js";
 import { connect } from "./client.js";
 import { runInbox, USAGE as INBOX_USAGE } from "./inbox.js";
 import { runIdeas, USAGE as IDEAS_USAGE } from "./ideas.js";
@@ -30,6 +31,7 @@ Groups:
   autopilot   state, morning report, attempt acceptance and cited retro reads
   schedule    recurring schedule reads: ls, show
   models      model catalog reads: ls, show
+  operator    explain an offline shadow plan from stdin
   runtimes    the runtime catalogue, lifecycle, sync, test, disable and enable
 
 Exit codes (every command): 0 ok, 1 failure, 2 usage. Each group's help says what 1 covers.
@@ -54,10 +56,13 @@ ${SCHEDULE_USAGE}
 
 ${MODELS_USAGE}
 
+${EXPLAIN_USAGE}
+
 ${RUNTIMES_USAGE}`;
 
 export async function main(argv: string[]): Promise<number> {
   const [group, ...rest] = argv;
+  if (group === "operator") return explain(rest, process.stdin, console.log, console.error);
   if (group === "run") {
     return runGoal(rest, {
       connect,
