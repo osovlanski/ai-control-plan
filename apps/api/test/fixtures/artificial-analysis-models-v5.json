@@ -1,0 +1,52 @@
+{
+  "tier": "free",
+  "intelligence_index_version": 5,
+  "pagination": {
+    "page": 1,
+    "page_size": 200,
+    "total_pages": 1,
+    "has_more": false
+  },
+  "data": [
+    {
+      "id": "2f3c4dc9-a450-4303-8697-0237257cf08f",
+      "name": "Claude Opus 5.5 (Max)",
+      "slug": "claude-opus-5-5",
+      "release_date": null,
+      "model_creator": {
+        "id": "f0aa413f-e8ae-4fcd-9c48-0e049f4f3128",
+        "name": "Anthropic"
+      },
+      "evaluations": {
+        "artificial_analysis_coding_index": null,
+        "artificial_analysis_engineering_index": 50,
+        "artificial_analysis_intelligence_index": 61
+      },
+      "performance": {
+        "median_output_tokens_per_second": null
+      },
+      "performance_v3": {
+        "mean_output_tokens_per_second": 100
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "name": "Synthetic unknown Anthropic row",
+      "slug": "claude-opus-5-5",
+      "release_date": null,
+      "model_creator": {
+        "id": "f0aa413f-e8ae-4fcd-9c48-0e049f4f3128",
+        "name": "Anthropic"
+      },
+      "evaluations": {
+        "artificial_analysis_coding_index": null
+      },
+      "performance": {
+        "median_output_tokens_per_second": null
+      },
+      "performance_v3": {
+        "mean_output_tokens_per_second": 115
+      }
+    }
+  ]
+}

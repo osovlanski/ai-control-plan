@@ -22,7 +22,7 @@ Artificial Analysis  →  GET /api/v2/language/models/free  (paginated)  →  on
   →  GET /api/models  (merged priors) + GET /api/models/:id (unmerged row)
 ```
 
-## 1. Current official API re-verified (2026-09-09)
+## 1. Official API reference checked at initial delivery (2026-09-09)
 
 Re-checked against `https://artificialanalysis.ai/data-api/docs` (the current
 Data API reference). The first PR used the older `/data/llms/models` path and
@@ -39,8 +39,8 @@ and what promises the shape below. This PR moves to it.
 | Rate limit | the free tier is rate-limited; the effective limit is returned in `X-RateLimit-*` response headers and its **published value has changed between AA announcements**, so no fixed number is asserted in code. This client issues at most `AA_MAX_PAGES` (20) GET requests per daily refresh and treats a `429` as a classified, non-fatal `rate limited` outcome (`Retry-After` ignored; the next daily refresh retries). |
 | Attribution | required across all tiers: credit Artificial Analysis and link `https://artificialanalysis.ai/`. Stored on every row as `provenance.attribution`. |
 | Response root | `{ tier, intelligence_index_version, pagination: { page, page_size, total_pages, has_more }, data: [ … ] }` |
-| Per row | stable `id`, `name`, `slug`, `release_date` (ISO date or `null`), `model_creator { id, name }`, `evaluations { artificial_analysis_coding_index, … }`, `performance { median_output_tokens_per_second, median_time_to_first_token_seconds, … }`, `pricing { … }` |
-| Release identity | root `intelligence_index_version` — a **number**, major.minor (e.g. `4.1`); the methodology release every `evaluations.*` index belongs to. |
+| Per row | stable `id`, `name`, `slug`, `release_date` (ISO date or `null`), `model_creator { id, name }`, `evaluations { artificial_analysis_coding_index, … }`, legacy `performance { median_output_tokens_per_second, … }`, `performance_v3 { mean_output_tokens_per_second, … }` (observed later, see §17.3), `pricing { … }` |
+| Release identity | root `intelligence_index_version` is a number (e.g. `4.1` or `5`) and identifies the methodology release for the evaluation indices. |
 | Benchmark publication date | **none.** No per-row evaluation/publication timestamp. `benchmark.publishedAt` stays absent, never faked (§6). |
 | Model release date | `release_date` — the MODEL's own ship date. Distinct fact from a benchmark publication date; carried on `benchmark.modelReleaseDate`, never mapped onto `publishedAt`. |
 
@@ -151,7 +151,16 @@ Only the dimensions AA can truthfully support:
 | Dimension | Raw metric (documented location) | Unit | Direction | Release identity |
 |---|---|---|---|---|
 | `coding` | `evaluations.artificial_analysis_coding_index` (flat `coding_index` / flat key tried as resilience fallback) | index 0–100 | higher-is-better | `intelligence-index-<root intelligence_index_version>` — **required**; absent ⇒ the coding prior is skipped with a diagnostic |
-| `speed` | `performance.median_output_tokens_per_second` (flat key tried as fallback) | tokens/second | higher-is-better | `aa-speed-measurement`, `configuration = prompt_length=medium (AA free-tier default)` — the `/free` endpoint takes no `prompt_type`, so the configuration is fixed and recorded verbatim |
+| `speed` | `performance.median_output_tokens_per_second` (flat key also supported) | tokens/second | higher-is-better | `aa-speed-measurement`, `configuration = prompt_length=medium (AA free-tier default)` |
+| `speed` | `performance_v3.mean_output_tokens_per_second` | tokens/second | higher-is-better | `aa-speed-measurement-v3`, `configuration = statistic=mean (AA free-tier performance_v3)` |
+
+Each AA row can produce one speed prior. A finite, nonnegative legacy median
+takes precedence. A negative throughput value is invalid for either measurement.
+The v3 mean retains its own raw metric and measurement provenance. Both values
+use the same tokens-per-second scale. The v3 configuration records the
+statistic and response field, leaving prompt length unspecified. Coding still
+requires the coding index. Engineering and overall intelligence indices
+describe different dimensions.
 
 `benchmark.modelReleaseDate` carries the row's `release_date` when present, on
 both priors — diagnostic context only, never conflated with `publishedAt`.
@@ -300,12 +309,14 @@ this is a diagnostic, not the payload.
 When a row passes the exact model ID and creator ID join but produces zero
 priors, the refresh detail breaks down the existing `unmatched` total into
 `unknown-id` and `matched-without-priors`. The breakdown includes aggregate
-reason counts for coding and speed across the exact matches with zero priors.
+reason counts for coding, speed overall and the v3 speed field across the exact
+matches with zero priors.
 `missing` means every recognized field for the metric was absent or null.
 `invalid` means the available values could not supply a usable number.
 `noBenchmarkRelease` means a finite coding value was available and the response
 lacked the benchmark methodology version needed to use it. Each row contributes
-one reason per dimension. The breakdown stores counts only.
+one count to each of `coding`, `speed`, and `speedV3`. The breakdown stores
+counts only.
 
 Rules for the next `AA_MODEL_MAP` change:
 
@@ -333,6 +344,21 @@ Rules for the next `AA_MODEL_MAP` change:
 4. The test `a UUID-id row whose slug equals a mapped aaId stays unmatched and
    is listed` pins the rule: a slug match is never a join, and the row shows
    up in the list for review.
+
+### 17.3 Free-tier page 1 for Intelligence Index v5
+
+An OCI observation recorded integer `intelligence_index_version: 5`. On its
+200-row first page the legacy coding index and median output speed were null
+throughout. The v3 mean output speed was numeric on 107 rows, and the other
+93 had null `performance_v3`. These counts describe that page.
+
+The synthetic fixture `apps/api/test/fixtures/artificial-analysis-models-v5.json`
+isolates the shape. It exercises an exact Opus 5.5 max effort match, a slug
+collision on an unknown ID, and speed-only evidence with its mean provenance.
+The grounded v5 identity map includes `claude-fable-5-2-medium` and
+`claude-haiku-5-5-high` under the recorded Anthropic creator ID. Their priors
+can attach to independently established catalog entries for Fable 5.2 and
+Haiku 5.5.
 
 ## 17a. K13 readiness check (goal §"K13 READINESS CHECK")
 
@@ -427,6 +453,6 @@ yet, on purpose:
 
 - Opus 5.5 medium/high/xhigh, Opus 5 medium and Sonnet 5 medium: their ids were in the
   18 rows the old 50-row cap cut off. They are added from the next refresh's list.
-- Fable 5.2 and Haiku 5.5: no seeded catalog entry exists (Haiku 5.5 is deliberately
-  unpriced), and an AA prior is dropped when no entry exists.
+- Fable 5.2 and Haiku 5.5 lacked seeded catalog entries. See §17.3 for the
+  later grounded mappings.
 - The other 4.x rows (Opus 4.1, Haiku 4.5 and the reasoning rows): Opus 4.1 and Haiku 4.5 were among the 18 hidden rows; the reasoning rows have no seeded identity to carry them.
