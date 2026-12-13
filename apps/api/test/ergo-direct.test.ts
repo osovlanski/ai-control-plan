@@ -25,8 +25,9 @@ it("separates partial functionality from unavailable, invalid and timed out repl
     { caseId: "slug", latencyMs: 50, status: "answered", answer: "throw Error('untrusted')" },
   ]);
   expect(report.fullyCorrectTasks).toBe(0);
+  expect(report.rows[1]).toMatchObject({checks:{passed:4,total:5},sample:{mandatory:"fail", safety:"unknown"}});
   expect(report.rows.map(r => [r.sample.outcome, r.sample.quality])).toEqual([
-    ["unavailable", null], ["answered", 0.8], ["invalid", null],
+    ["unavailable", null], ["answered", 0], ["invalid", null],
   ]);
   expect(JSON.stringify(report)).not.toContain("untrusted");
   expect(ergoDemo().find(s => s.outcome === "timeout")?.quality).toBeNull();

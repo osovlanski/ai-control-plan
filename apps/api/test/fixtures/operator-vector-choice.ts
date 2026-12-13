@@ -26,7 +26,8 @@ export function vectorFixture() {
     input.ownerApprovals.set(proposal.approvalRef!, structuredClone(proposal));
     return {
       targetId: vectorTargetId(proposal, selector), suite: input.suite.suiteVersion,
-      attempts: 10, answers: 10, windows: 2, quality: i ? 0.85 : 1, availability: 1,
+      mandatory: "pass", observedAtMs: input.nowMs, expiresAtMs: input.nowMs + 60000,
+      attempts: 20, answers: 20, windows: 2, quality: i ? 0.85 : 1, availability: 1,
       reliability: i ? 0.8 : 1, p95Ms: i ? 25000 : 800, costUsd: i ? 0.005 : 0.1, safety: "pass",
     };
   });

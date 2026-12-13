@@ -60,3 +60,15 @@ it("rejects ambiguous vectors and malformed policy, allows unpriced work only wi
   policy.weights.latency = -1;
   expect(() => compareSubtask(input, vectors, policy)).toThrow("Invalid subtask policy");
 });
+
+it("checks mandatory outcomes and vector freshness independently of an active approval",()=>{
+  const {input,vectors,policy} = vectorFixture();
+  const pick = (patch: Partial<LabVector>) =>
+    compareSubtask(input,vectors.map(v=>({...v,...patch})),policy).proposed;
+  expect(pick({observedAtMs:input.nowMs,expiresAtMs:input.nowMs+1})).not.toBeNull();
+  expect(pick({observedAtMs:input.nowMs+1})).toBeNull();
+  expect(pick({expiresAtMs:input.nowMs})).toBeNull();
+  expect(pick({observedAtMs:null,expiresAtMs:null})).toBeNull();
+  expect(pick({mandatory:"unknown"})).toBeNull();
+  expect(pick({mandatory:"fail",optionalScore:1})).toBeNull();
+});

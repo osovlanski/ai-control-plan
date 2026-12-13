@@ -1,0 +1,10 @@
+{
+  "evidenceKind": "historical",
+  "source": "Operations independent recount of six December 4–9 scheduled Gemini runs, reported December 13, 2026",
+  "model": "gemini-3.6-flash",
+  "scheduled": 216, "attempted": 46, "unattempted": 170,
+  "timeouts": 16, "http429": 6, "answers": 24, "combinedCorrect": 24,
+  "manifestCases": 18, "distinctObservedCases": 5,
+  "scope": "synchronous classification only",
+  "eligibleForRanking": false
+}

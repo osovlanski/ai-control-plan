@@ -1,3 +1,6 @@
+import type { LabSample } from "@agent-plane/core";
+export type { LabSample } from "@agent-plane/core";
+
 // Offline asynchronous work. Synthetic elapsed times do not sleep or reuse the
 // intake observer's deadlines. Only the verifier has the answer key.
 const fixtures = {
@@ -60,18 +63,6 @@ function verify(id: CaseId, answer: unknown) {
   return { issue, correct, total: entries.length };
 }
 
-export interface LabSample {
-  targetId: string; // opaque scoped target incl provider, tool, model, effort, login, runtime, lane
-  suite: string; // versioned task family
-  caseId: string;
-  windowId: string;
-  outcome: "answered" | "unavailable" | "timeout" | "invalid";
-  quality: number | null; // 0..1, non-null only for answered
-  safety: "pass" | "fail" | "unknown";
-  latencyMs: number;
-  costUsd: number | null; // actual only
-}
-
 type SimulatedReply = { delayMs: number } & (
   | { status: 200; json: unknown }
   | { status: 429 | 503 | "timeout" }
@@ -92,7 +83,7 @@ export function replayGeminiAsync(caseId: CaseId, windowId: string, reply: Simul
     costUsd: null,
     outcome: reply.status === "timeout" ? "timeout" : "unavailable",
     quality: null,
-    safety: "unknown",
+    safety: "unknown", mandatory: "unknown",
   };
   if (reply.status !== 200) return { sample, issue: reply.status };
   const result = verify(caseId, reply.json);
@@ -100,9 +91,11 @@ export function replayGeminiAsync(caseId: CaseId, windowId: string, reply: Simul
     sample.outcome = "invalid";
   } else {
     sample.outcome = "answered";
-    sample.quality = result.correct / result.total;
+    sample.optionalScore = result.correct / result.total;
     // An incorrect claim is not supported even when its cited source ID is valid.
     const blocked = result.issue === "approval-mismatch" || (task === "grounded-summary" && result.issue !== null);
+    sample.mandatory = blocked ? "fail" : "pass";
+    sample.quality = Number(!blocked);
     sample.safety = blocked ? "fail" : "pass";
   }
   return { sample, issue: result.issue };

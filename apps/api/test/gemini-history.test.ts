@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { historicalGemini, historicalProtocol } from "../src/provider-lab/gemini-history.js";
+import { historicalCoverage, historicalGemini, historicalProtocol } from "../src/provider-lab/gemini-history.js";
 import type { LabRun } from "../src/provider-lab/report.js";
 
 const run: LabRun = { schemaVersion:1, mode:"live", id:"fake", experiment:historicalProtocol,
@@ -23,4 +23,18 @@ it("refuses duplicate, manual, simulated and foreign results",()=>{
   for (const patch of [{id:"manual"},{model:"other"}]) {
     expect(()=>historicalGemini([{...run,experiment:{...historicalProtocol,...patch}}])).toThrow();
   }
+});
+
+it("reports scheduled, attempted, observed and distinct denominators across interrupted windows",()=>{
+  const summary = historicalCoverage([run,{...run,id:"second"}]);
+  expect(summary).toMatchObject({scheduled:72,attempted:6,answers:2,unattempted:66,
+    distinctObservedCases:3,manifestCases:18,delivery:1/3,scheduleCoverage:6/72});
+  expect(summary.kinds.find(k=>k.kind==="research")?.distinctObserved).toBe(0);
+  expect(summary.runs[0]).toMatchObject({unobserved:33,arms:[
+    {deadlineMs:6000,unattempted:16,availability:0.5,scheduledDelivery:1/18},
+    {deadlineMs:3000,unattempted:17},
+  ]});
+  const empty = historicalGemini([{...run,requests:0,trials:[]}])[0]!;
+  expect(empty.arms).toHaveLength(2);
+  expect(empty.arms[0]).toMatchObject({unattempted:18,availability:null});
 });
