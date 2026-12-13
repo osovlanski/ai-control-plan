@@ -6,7 +6,9 @@ try {
   if (!directory || directory.startsWith("-") || codexHome?.startsWith("-") || extra.length) {
     throw new InventoryError("Usage: operator-live-discovery.ts <inventory-directory> [codex-home]");
   }
-  process.stdout.write(jcs(discoverLocalModels(directory, codexHome)) + "\n");
+  const result = discoverLocalModels(directory, codexHome);
+  process.stdout.write(jcs(result) + "\n");
+  if (!result.complete) process.exitCode = 2;
 } catch (error) {
   process.stderr.write((error instanceof InventoryError ? error.message : "Inventory failed") + "\n");
   process.exitCode = 1;

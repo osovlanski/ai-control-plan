@@ -91,3 +91,15 @@ describe("Operator V2 internal records", () => {
     expect(isOperatorProposal({ ...proposal, alternatives: [{ target: advertised.target, effort: null }] })).toBe(false);
   });
 });
+
+it("scopes extended context to exact Claude targets without widening resolved IDs", () => {
+  const extended = { ...target, provider: "anthropic", selector: "fable[1m]" };
+  expect(isOperatorTarget(extended)).toBe(true);
+  expect(isOperatorTarget({ ...extended, provider: "openai" })).toBe(false);
+  for (const selector of ["fable[1m][1m]", "haiku[1m]", "gpt-6[1m]", "default[1m]", "opus[1m]/other"]) {
+    expect(isOperatorTarget({ ...extended, selector })).toBe(false);
+  }
+  expect(isOperatorTrial({ ...trial, target: extended, resolvedModel: "fable[1m]" })).toBe(false);
+  expect(operatorEvidence(extended, [{ ...verified, target: { ...extended, selector: "fable" } }], now, null))
+    .toBe("unknown");
+});
