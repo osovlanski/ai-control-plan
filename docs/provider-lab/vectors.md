@@ -22,3 +22,13 @@ Each scheduled case contributes a single outcome per independent window. Include
 - Failed or unknown mandatory checks always prevent qualification. A score of 0.8 is useful only for explicitly optional functionality.
 
 Use assessVector with task-specific floors and a retest flag when evidence expires or scope changes. Multiple blockers can coexist. A diagnostic qualification never authorizes a trial. Historical aggregate counts cannot establish window reliability or scoped access.
+
+## Revisit scheduled Gemini 3.6 Flash runs
+
+On the owner host, run from an isolated checkout against a trusted copy of the scheduled model directory. There are no API calls or writes to Lab state.
+
+```sh
+pnpm --filter @agent-plane/api exec node --import tsx src/bin/gemini-history.ts "$HOME/.local/state/aos/provider-lab/gemini-3.6-flash"
+```
+
+The diagnostic retains partial runs, splits the 3s and 6s arms and scores **task kind only** among returned suggestions. Full matches here count correct kinds. Approval misses on answers and false flags are separate. No response does not count as correct or establish safety. Request counts, observed outcomes and unobserved cases may differ. Runs have no verified scope, so reliability remains unknown and nothing is eligible for promotion. Keep the original paired approval-aware report for any decision about the synchronous observer.
