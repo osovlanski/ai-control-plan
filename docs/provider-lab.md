@@ -207,3 +207,7 @@ pnpm --filter @agent-plane/api exec node --import tsx src/provider-lab/run-ollam
 For a live replay, use `live` in place of `preflight` with the pinned local
 Ollama version and model. Use a separate output directory for each experiment,
 because each writes `results.json`.
+
+## Paired experiments
+
+See [Provider Lab V2 paired comparison](operator-paired-lab.md) for offline discovery nominations and matched trial reports.
