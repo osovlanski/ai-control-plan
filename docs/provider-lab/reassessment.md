@@ -17,3 +17,5 @@ Provide one row per target, resolved model, effort, task kind and suite. For an 
 - `duplicate` suppresses another recommendation for the same target and prior evidence batch. Store acknowledged keys outside this pure function until a new batch or scope replaces them. Without that caller-managed set, deduplication applies only within one scan.
 
 Never feed review recommendations into routing as positive evidence. A live experiment would independently require owner approval, suite limits and budget controls.
+
+The offline discovery lab calls this scan on each refresh of its synthetic coding suite. Only current advertised targets enter the report. Supply trusted scoped snapshots in the optional history argument and acknowledged keys separately. Without a verified resolution, the CLI reports blocked candidates. Removed targets stay outside the scan. Recommendations have no effect on existing fake trial claims.
