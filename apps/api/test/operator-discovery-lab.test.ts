@@ -104,3 +104,17 @@ it("rejects malformed batches and cross-workspace inventories before reserving",
   expect(() => runDiscoveryLab(db, mixed, policy, now)).toThrow("workspace mismatch");
   expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).toEqual([]);
 });
+
+it("reassesses current scopes on refresh without authorizing extra trials",()=>{
+  const scope = { target, effort:null, taskKind:syntheticFixture.taskKind,
+    suite:syntheticFixture.suiteVersion, resolvedModel:"fake-coder" };
+  const disabled = {...policy, approved:false};
+  const first = runDiscoveryLab(db,fixture,disabled,now,null,[scope]);
+  const candidate = first.reassessments.find(row=>row.status==="review")!;
+  expect(candidate).toMatchObject({target,triggers:["new-target"]});
+  expect(first.reassessments.filter(row=>row.status==="review")).toHaveLength(1);
+  expect(first.results.some(r=>r.reason==="passed")).toBe(false);
+  const next = runDiscoveryLab(db,fixture,disabled,now,null,[scope],new Set([candidate.key]));
+  expect(next.reassessments.find(r=>r.key===candidate.key)?.status).toBe("duplicate");
+  expect(()=>runDiscoveryLab(db,fixture,disabled,now,null,[scope,scope])).toThrow("Incompatible");
+});
