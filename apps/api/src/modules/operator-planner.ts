@@ -2,6 +2,7 @@ import {
   classifyTaskV1, criticalPath, estimateParent, estimateRun, isOperatorObservation, isOperatorTarget,
   operatorEvidence, selectCohort, type HistoricalRun, type HistoricalTask, type OperatorTarget, type TaskKind,
 } from "@agent-plane/core";
+import { decomposePrompt } from "./operator-decomposition.js";
 import { DEFAULT_MAX_SUBTASKS } from "./subtasks.js";
 
 // Structural projection of a shadow result. Routing owns selection and all policy exclusions.
@@ -25,6 +26,18 @@ export interface PlannerInput {
   tasks: readonly HistoricalTask[];
 }
 
+function checkWrite(file: string, writes: string[]) {
+  // Only literal, canonical repository-relative files. Fail closed on case and file/directory aliases.
+  if (!file.split("/").every(p => /^[a-zA-Z0-9_.-]+$/.test(p) && !p.endsWith("."))) {
+    throw new Error("Invalid file path");
+  }
+  const path = file.toLowerCase();
+  if (writes.some(w => w === path || w.startsWith(path + "/") || path.startsWith(w + "/"))) {
+    throw new Error("Conflicting writes");
+  }
+  writes.push(path);
+}
+
 function checklist(prompt: string, cap = DEFAULT_MAX_SUBTASKS) {
   if (!Number.isInteger(cap) || cap < 1 || cap > 100) throw new Error("Invalid child cap");
   const [summary, header, ...lines] = prompt.trim().split(/\r?\n/);
@@ -42,15 +55,7 @@ function checklist(prompt: string, cap = DEFAULT_MAX_SUBTASKS) {
       throw new Error("Invalid step or duplicate ID");
     }
     ids.add(id);
-    // Only literal, canonical repository-relative files. Fail closed on case and file/directory aliases.
-    if (!file.split("/").every(p => /^[a-zA-Z0-9_.-]+$/.test(p) && !p.endsWith("."))) {
-      throw new Error("Invalid file path");
-    }
-    const path = file.toLowerCase();
-    if (writes.some(w => w === path || w.startsWith(path + "/") || path.startsWith(w + "/"))) {
-      throw new Error("Conflicting writes");
-    }
-    writes.push(path);
+    checkWrite(file, writes);
     const dependsOn = dependencies === "-" ? [] : dependencies.split(",").map(d => d.trim());
     return { id, goal, file, dependsOn, verification };
   });
@@ -68,8 +73,27 @@ function checklist(prompt: string, cap = DEFAULT_MAX_SUBTASKS) {
 
 /** Advisory only. No planner run, task creation, scheduling, reservation or approval. */
 export function previewPlan(input: PlannerInput) {
-  const { nowMs, observations, shadow, workspace, runAs } = input;
   const { summary, steps } = checklist(input.prompt, input.maxChildren);
+  return assessPlan(input, summary, steps);
+}
+
+/** Inspect a prose proposal even when the caller cannot establish the write set yet. */
+export function previewPromptPlan(input: PlannerInput & { files?: Partial<Record<"code" | "tests", string>> }) {
+  const { summary, steps, reason } = decomposePrompt(input.prompt, input.maxChildren);
+  const writes: string[] = [];
+  const prepared = steps.map(step => {
+    const file = step.id === "review" ? null : input.files?.[step.id] ?? null;
+    if (file !== null) checkWrite(file, writes);
+    return { ...step, file };
+  });
+  const missing = prepared.some(s => !s.readOnly && s.file === null);
+  return { decomposition: reason, ...assessPlan(input, summary, prepared, missing) };
+}
+
+function assessPlan<T extends { id: string; goal: string; dependsOn: string[] }>(
+  input: PlannerInput, summary: string, steps: T[], missingWrites = false,
+) {
+  const { nowMs, observations, shadow, workspace, runAs } = input;
   const asOf = new Date(nowMs).toISOString();
   if (!Array.isArray(observations) || !Array.from(observations).every(o =>
     isOperatorObservation(o) && o.target.workspace === workspace && o.target.runAs === runAs)) {
@@ -107,7 +131,7 @@ export function previewPlan(input: PlannerInput) {
   const single = assess("single", summary);
   const children = steps.map(step => ({ ...step, ...assess(step.id, step.goal) }));
   // An absent child has no billing bucket. Never display a partial bucket as the split total.
-  const split = children.length < 2 || children.some(c => !c.proposed) ? null : estimateParent(children.map(c => ({
+  const split = missingWrites || children.length < 2 || children.some(c => !c.proposed) ? null : estimateParent(children.map(c => ({
     taskId: c.id, state: "preview", assistantId: c.proposed?.target.assistantId ?? null,
     taskKind: c.taskKind, dependsOn: c.dependsOn, estimate: c.estimate, actual: null, harness: true,
   })), input.tasks, { asOf, parentTaskId: "single" });
@@ -118,6 +142,7 @@ export function previewPlan(input: PlannerInput) {
   const total = split?.totals.spend[metric];
   function compare() {
     if (!single.proposed) return "no-baseline-route";
+    if (missingWrites) return "unknown-writes";
     if (!split) return children.length < 2 ? "no-split" : "missing-route";
     if (children.some(c => c.estimate?.spend.billing !== billing)) return "mixed-billing";
     if (!single.comparable || children.some(c => !c.comparable) || split.totals.confidence !== "high" ||
