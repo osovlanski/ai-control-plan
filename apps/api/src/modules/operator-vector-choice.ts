@@ -36,7 +36,7 @@ export function vectorTargetId(p: OperatorProposal, resolvedModel: string): stri
 const nonnegative = (n: number | null): n is number => n !== null && Number.isFinite(n) && n >= 0;
 const fraction = (n: number | null): n is number => nonnegative(n) && n <= 1;
 
-function validate(p: SubtaskPolicy) {
+export function validateSubtaskPolicy(p: SubtaskPolicy) {
   const w = p.weights;
   const weights = [w.quality, w.availability, w.reliability, w.cost, w.latency];
   const total = weights.reduce((a, b) => a + b, 0);
@@ -52,7 +52,7 @@ function validate(p: SubtaskPolicy) {
 
 /** One isolated replay per child. Leave the incumbent, replay eligibility and Fable hints intact. */
 export function compareSubtask(input: JointRouteInput, vectors: readonly LabVector[], policy: SubtaskPolicy) {
-  const total = validate(policy);
+  const total = validateSubtaskPolicy(policy);
   const base = replayJointRoute(input);
   const { mode, taskKind, incumbent, futureCandidates } = base;
   const exclusions = [...base.exclusions];
