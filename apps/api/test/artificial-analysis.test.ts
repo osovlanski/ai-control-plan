@@ -902,6 +902,19 @@ describe('grounded AA effort rows', () => {
     await built.modelCatalog.refresh();
     expect(built.modelCatalog.resolve('anthropic:claude-fable-5-2').entry).toBeUndefined();
     expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry).toBeUndefined();
+    // Independent provider-reported identities unlock only the exact effort priors.
+    db.prepare("INSERT INTO assistants(id, provider) VALUES ('served-by', 'anthropic')").run();
+    db.prepare("INSERT INTO tasks(id,goal,envelope,created_at,updated_at) VALUES ('AG-9','g','{}','t','t')").run();
+    for (const id of ['claude-fable-5-2', 'claude-haiku-5-5']) {
+      db.prepare(`INSERT INTO runs(id, task_id, assistant_id, state, started_at, model_resolved, model_resolved_source)
+        VALUES (?, 'AG-9', 'served-by', 'ENDED_OK', ?, ?, 'run.started')`).run(id, now().toISOString(), id);
+    }
+    await built.modelCatalog.refresh();
+    for (const [id, effort] of [['claude-fable-5-2', 'medium'], ['claude-haiku-5-5', 'high']]) {
+      const entry = built.modelCatalog.resolve('anthropic:' + id).entry;
+      expect(codingOf(entry)?.provenance.benchmark?.configuration).toBe('effort=' + effort);
+      expect(entry?.availableVia).toEqual([]);
+    }
   });
 
   it('maps each effort row to its model and tags the prior with that effort, never blending efforts', () => {

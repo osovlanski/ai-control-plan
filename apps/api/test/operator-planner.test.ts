@@ -109,13 +109,13 @@ describe("offline Operator planner", () => {
 
   it("keeps single for weak, missing or incomplete evidence, even with a cheap point estimate", () => {
     const input = plannerExample();
-    expect(previewPlan({ ...input, tasks: [] }).split?.totals.spend.apiUsd).toBeNull();
+    expect(previewPlan({ ...input, tasks: [] }).split?.totals).toBeNull();
     for (const data of [
       { ...input, runs: [] }, { ...input, tasks: [] }, { ...input, runs: input.runs.slice(1) },
       { ...input, tasks: input.tasks.slice(1) },
       { ...input, runs: input.runs.map((r, i) => i ? r : { ...r, costUsd: null }) },
     ]) {
-      expect(previewPlan(data)).toMatchObject({ recommendation: "single", reason: "insufficient-evidence" });
+      expect(previewPlan(data)).toMatchObject({ recommendation: "single", reason: "insufficient-evidence", split: { totals: null } });
     }
   });
 

@@ -36,6 +36,7 @@ interface RunRow {
   intent: string;
   taskKind: string | null;
   decision: number | null;
+  binding: string;
   explanation: string | null;
 }
 
@@ -45,9 +46,18 @@ function snapshot(db: Database.Database, scope: PlaneScope) {
   const row = db.prepare(`
     SELECT r.assistant_id assistant, r.model_requested requested, r.model_resolved resolved,
       r.effort_reported effort, r.effort_reported_source effortSource, r.harness_cli_version runtime,
-      t.intent_json intent, t.task_kind taskKind, d.id decision, d.explanation
+      t.intent_json intent, t.task_kind taskKind, d.id decision, d.explanation,
+      CASE
+        WHEN d.id IS NOT NULL THEN 'bound'
+        WHEN a.attempt_id IS NOT NULL AND a.routing_decision_id IS NULL THEN 'missing-decision'
+        WHEN a.attempt_id IS NOT NULL THEN 'decision-mismatch'
+        WHEN julianday(r.started_at) < julianday(m.applied_at) THEN 'before-migration-058'
+        WHEN julianday(r.started_at) >= julianday(m.applied_at) THEN 'missing-attempt'
+        ELSE 'unknown-attempt-era'
+      END binding
     FROM runs r JOIN tasks t ON t.id = r.task_id
     JOIN workspace_identities w ON w.singleton = 1 AND w.id = ?
+    LEFT JOIN schema_migrations m ON m.name = '058_execution_attempts.sql'
     LEFT JOIN execution_attempts a ON a.session_id = r.id
     LEFT JOIN routing_decisions d ON d.id = a.routing_decision_id AND d.task_id = t.id
       AND d.chosen_assistant_id = r.assistant_id AND a.assistant_id = r.assistant_id

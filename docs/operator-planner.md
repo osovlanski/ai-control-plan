@@ -70,3 +70,5 @@ Supply a trusted private directory with two independent, regular single-link JSO
 All phases use the same policy snapshot and suite. Each phase independently checks its task kind, verified access, model, effort, trials and matching approval. The preview is a local replay. It does not represent the live Plane decision. A Fable evaluation hint never grants access. See the [test fixture](../apps/cli/test/shell-plan.test.ts) for synthetic inputs.
 
 If the whole request is classified as review or general while its recognized phases contain edits, the preview withholds the parent model. A review approval must never cover implementation.
+
+A split can retain diagnostic overhead and warnings even when its cost comparison is unavailable. In this case `split.totals` is null. Consume totals only when `comparisonMetric` is present. Unknown cost is never a saving.
