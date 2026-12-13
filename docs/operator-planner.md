@@ -8,7 +8,20 @@ pnpm --filter @agent-plane/api exec node --import tsx src/bin/operator-planner.t
 
 A typo stays single. The parser checklist estimates $2 for one run versus $1 for the split ($0.50 + $0.25 + $0.25 in handoffs). The two children request different models and efforts. Each has a verification step. The dependent path takes 12 synthetic seconds, including one second of command checks.
 
-## Inputs and trust
+## Prose preview
+
+[decomposePrompt](../apps/api/src/modules/operator-decomposition.ts) proposes a sequence from a narrow set of English or Hebrew imperatives. It accepts at most 4096 characters on one line. Try the last two examples from the same command.
+
+- Improve the mobile command shell, fix its responsive layout, add tests and review the implementation.
+- שפר את מעטפת הפקודות בנייד, תקן את הפריסה, הוסף בדיקות וסקור את המימוש.
+
+Both examples group related edits under `code`, then propose `tests` and a read-only `review`. Each phase depends on the preceding one. The examples use three separate synthetic targets. Their $1.50 total includes $0.375 in handoffs, compared with $2 for one run.
+
+[previewPromptPlan](../apps/api/src/modules/operator-planner.ts) accepts the original prompt, scoped planner inputs and optional `files` keyed by writing phase. Supply a trusted replay for the full summary and each generated goal, using the IDs returned by `decomposePrompt`. Task kinds come from the unchanged V1 classifier. Hebrew may classify as general. Phase labels describe the plan only.
+
+No paths are inferred from text. Missing paths leave the proposed children visible but withhold the combined estimate and split recommendation. Conflicting or invalid paths are rejected. Unrecognized clauses, reversed phases, common negations, conditionals and excessive children fall back to one goal. The parser cannot establish intent or enforce read-only access. This preview never calls a model, executes changes or grants authority.
+
+## Checklist inputs and trust
 
 [previewPlan](../apps/api/src/modules/operator-planner.ts) accepts a one-line goal, optionally followed by an explicit checklist. It never invents subtasks from prose.
 
