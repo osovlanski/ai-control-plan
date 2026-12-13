@@ -56,8 +56,8 @@ function validate(plan: LabSchedule) {
   }
 }
 
-const outcomes = ["answered", "model-failed", "timeout", "429", "503", "provider-error", "harness-fault"] as const;
-type Outcome = typeof outcomes[number];
+export const outcomes = ["answered", "model-failed", "timeout", "429", "503", "provider-error", "harness-fault"] as const;
+export type Outcome = typeof outcomes[number];
 interface Attempt {
   campaign: string; slot: string; window: number; pass: number; started: number;
   finished: number | null; cooldown: number; outcome: Outcome | "unknown" | null;
@@ -70,16 +70,29 @@ function clock(now: number) {
   if (!Number.isSafeInteger(now) || now < 0 || now > 8.64e15) throw new Error("Invalid schedule clock");
 }
 
+export interface RehearsalLimits {
+  policyHash: string;
+  total: number;
+  daily: number;
+  expiresAtMs: number;
+}
+
 /** Dedicated offline SQLite database. Each reservation is committed before returning. */
-export function labSchedule(db: Database.Database, input: LabSchedule) {
+export function labSchedule(db: Database.Database, input: LabSchedule, limits?: RehearsalLimits) {
   if (db.inTransaction) throw new Error("Independent transaction required");
   const plan = structuredClone(input);
   validate(plan);
+  const bounds = structuredClone(limits);
+  if (bounds !== undefined && (!digest(bounds.policyHash) ||
+      ![bounds.total,bounds.daily,bounds.expiresAtMs].every(v => Number.isSafeInteger(v) && v > 0))) {
+    throw new Error("Invalid rehearsal limits");
+  }
   const { campaign, pool, track, windows } = plan;
   const gemini = track === "gab1";
   const timeout = (gemini ? 120 : track.startsWith("A-") ? 1200 : 300) * second;
   const hash = createHash("sha256").update(jcs(plan)).digest("hex");
   db.exec(`CREATE TABLE IF NOT EXISTS lab_schedule_pool_v1(pool TEXT PRIMARY KEY, track TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS lab_rehearsal_pool_v1(pool TEXT PRIMARY KEY, policy TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_schedule_v1(campaign TEXT PRIMARY KEY, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_reservation_v1(
       claim TEXT PRIMARY KEY, pool TEXT NOT NULL, campaign TEXT NOT NULL, slot TEXT NOT NULL,
@@ -98,6 +111,20 @@ export function labSchedule(db: Database.Database, input: LabSchedule) {
 
   const reserve = db.transaction((now: number): Decision => {
     clock(now);
+    // Bind the shared pool on its first rehearsal, before charging anything.
+    // An older unbounded pool cannot establish what was spent per claim.
+    const pinned = db.prepare("SELECT policy FROM lab_rehearsal_pool_v1 WHERE pool=?").get(pool) as
+      {policy:string} | undefined;
+    if (pinned || bounds) {
+      const policy = bounds && jcs([bounds.policyHash,bounds.total,bounds.daily]);
+      if (!bounds || (pinned && pinned.policy !== policy)) throw new Error("Rehearsal policy changed");
+      if (!pinned) {
+        if (db.prepare("SELECT 1 FROM lab_reservation_v1 WHERE pool=?").get(pool)) {
+          throw new Error("Unverified prior charges");
+        }
+        db.prepare("INSERT INTO lab_rehearsal_pool_v1 VALUES (?,?)").run(pool, policy);
+      }
+    }
     // An interrupted request is charged. No automatic replay of an unknown outcome.
     db.prepare(`UPDATE lab_reservation_v1 SET outcome='unknown', finished=deadline
       WHERE pool=? AND outcome IS NULL AND deadline<=?`).run(pool, now);
@@ -110,7 +137,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule) {
     if (gemini && all.length >= 3 && all.slice(-3).every(r => r.outcome === "429" || r.outcome === "503")) {
       return { status:"halted" };
     }
-    const cap = gemini ? 72 : 2 * sizes[track];
+    const cap = Math.min(gemini ? 72 : 2 * sizes[track], bounds?.total ?? Infinity);
     for (const [index, window] of windows.entries()) {
       const attempts = rows.filter(r => r.window === index);
       const start = attempts[0]?.started;
@@ -128,6 +155,8 @@ export function labSchedule(db: Database.Database, input: LabSchedule) {
       if (!next) continue;
       if (start !== undefined && date(now) >= date(start) + 3) return { status:"abandoned" };
       if (all.length >= cap || (start === undefined && cap - all.length < window.length)) return { status:"budget" };
+      if (bounds && (now + timeout >= bounds.expiresAtMs ||
+          all.filter(r => date(r.started) === date(now)).length >= bounds.daily)) return { status:"wait" };
       if (gemini) {
         const prior = rows.find(r => r.window === index - 1);
         if (start === undefined && prior &&
