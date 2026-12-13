@@ -99,3 +99,51 @@ it("drives the read-only CLI with fresh data and redacts parse failures", () => 
   expect(bad.stdout).toBe("");
   expect(bad.stderr).toBe("Missing, unsafe or unreadable models_cache.json\n");
 });
+
+it("retains Fable, full model IDs and context variants as distinct unverified targets", () => {
+  const claude = { ...scope, provider: "anthropic", assistantId: "fake-claude" };
+  const selectors = ["fable", "fable[1m]", "opus[1m]", "sonnet[1m]", "claude-fable-5-2", "claude-opus-5-5[1m]"];
+  const manifest = { scope: claude, observedAt: cache.fetched_at, selectors,
+    previous: [{ ...claude, selector: "fable[1m]" }] };
+  put("operator-inventory.json", manifest);
+  const result = discoverLocalModels(dir, undefined, now);
+  expect(result.complete).toBe(true);
+  expect(result.report.unchanged.map(row => row.target.selector)).toEqual(["fable[1m]"]);
+  const rows = [...result.report.unchanged, ...result.report.added];
+  expect(rows.map(row => row.target.selector).sort()).toEqual(selectors.sort());
+  expect(rows.every(row => row.evidence === "unknown")).toBe(true);
+
+  put("operator-inventory.json", { ...manifest, selectors: ["fable", "opus[2m]", secret] });
+  const partial = discoverLocalModels(dir, undefined, now);
+  expect(partial).toMatchObject({ complete: false, batch: null, skipped: { unknownSelector: 2 },
+    report: { removed: [], added: [{ target: { selector: "fable" } }] } });
+  expect(JSON.stringify(partial)).not.toContain(secret);
+});
+
+it("binds an optional cache version and reports only supported advertised defaults outside evidence", () => {
+  const row = { ...model, default_reasoning_level: "low" };
+  put("models_cache.json", { ...cache, client_version: scope.runtimeRevision, models: [row, row] });
+  const result = scan();
+  expect(result.advertisedDefaults).toEqual([{ target: { ...scope, selector: model.slug }, effort: "low" }]);
+  expect(result.report.added[0]?.evidence).toBe("unknown");
+  put("models_cache.json", { ...cache, models: [{ ...row, default_reasoning_level: secret }] });
+  expect(scan().advertisedDefaults).toEqual([]);
+  expect(scan().batch).toEqual(result.batch);
+  put("models_cache.json", { ...cache, models: [row, { ...row, default_reasoning_level: "ultra" }] });
+  expect(scan).toThrow(/Conflicting/);
+  for (const client_version of [null, "0.177.4", secret]) {
+    put("models_cache.json", { ...cache, client_version });
+    expect(scan).toThrow("Codex cache runtime revision mismatch");
+  }
+});
+
+it("reports partial discovery without leaking unknown rows, removing entries or feeding a batch", () => {
+  inventory([{ ...scope, selector: "gpt-6.2-sol" }]);
+  put("models_cache.json", { ...cache, models: [model, { visibility: "list", slug: "gpt-reserve" },
+    { visibility: "hide", slug: secret }, { visibility: secret, slug: "gpt-6.2-sol" }] });
+  const result = scan();
+  expect(result).toMatchObject({ complete: false, batch: null, skipped: { unknownSelector: 1, unknownVisibility: 1 },
+    report: { removed: [], added: [{ target: { selector: model.slug } }] } });
+  expect(JSON.stringify(result)).not.toContain(secret);
+  expect(JSON.stringify(result)).not.toContain("gpt-reserve");
+});

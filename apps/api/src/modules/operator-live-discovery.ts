@@ -2,15 +2,13 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import {
-  isOperatorTarget, jcs, redactText, sameOperatorTarget, type OperatorObservation,
+  isClaudeInventorySelector, isOperatorTarget, jcs, redactText, sameOperatorTarget, type OperatorObservation,
 } from "@agent-plane/core";
 import { discoverOperatorModels } from "./operator-model-discovery.js";
 
 const dayMs = 86_400_000;
 const knownEfforts = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 const codexSelector = /^(?:gpt-\d+(?:\.\d+)?|o\d+|codex)(?:-[a-z0-9]{1,16}){0,5}$/;
-const claudeSelector = /^(?:opus|sonnet|haiku|opusplan|default|claude-[a-z]{2,16}(?:-[a-z0-9]{1,12}){1,5})$/;
-
 export class InventoryError extends Error {}
 
 function check(ok: unknown, message = "Invalid inventory"): asserts ok {
@@ -50,36 +48,52 @@ function freshness(value: unknown, nowMs: number) {
   return { observedAt, expiresAt: new Date(ms + dayMs).toISOString() };
 }
 
-function codexRows(home: string, nowMs: number) {
+function inventoryRows() {
+  return {
+    rows: new Map<string, string[]>(),
+    defaults: new Map<string, string>(),
+    skipped: { unknownVisibility: 0, unknownSelector: 0 },
+  };
+}
+
+function codexRows(home: string, nowMs: number, runtimeRevision: string) {
   const cache = readJson(home, "models_cache.json", 16 * 1024 * 1024);
   check(object(cache) && Array.isArray(cache.models), "Invalid Codex cache");
+  check(!Object.hasOwn(cache, "client_version") || cache.client_version === runtimeRevision,
+    "Codex cache runtime revision mismatch");
   const times = freshness(cache.fetched_at, nowMs);
-  const rows = new Map<string, string[]>();
+  const { rows, defaults, skipped } = inventoryRows();
   for (const model of cache.models) {
     check(object(model), "Invalid Codex model");
     if (model.visibility === "hide" || model.visibility === "none") continue;
-    check(model.visibility === "list" && typeof model.slug === "string" && codexSelector.test(model.slug),
-      "Unknown Codex selector or visibility");
+    check(typeof model.visibility === "string", "Invalid Codex visibility");
+    if (model.visibility !== "list") { skipped.unknownVisibility++; continue; }
+    check(typeof model.slug === "string", "Invalid Codex selector");
+    if (!codexSelector.test(model.slug)) { skipped.unknownSelector++; continue; }
     const levels = model.supported_reasoning_levels === undefined ? [] : model.supported_reasoning_levels;
     check(Array.isArray(levels) && levels.every(level => object(level) && typeof level.effort === "string"),
       "Invalid Codex effort metadata");
     const efforts = knownEfforts.filter(effort => levels.some(level => level.effort === effort));
     const prior = rows.get(model.slug);
-    check(!prior || jcs(prior) === jcs(efforts), "Conflicting Codex model entries");
+    const suggested = efforts.find(effort => effort === model.default_reasoning_level);
+    check(!prior || (jcs(prior) === jcs(efforts) && defaults.get(model.slug) === suggested),
+      "Conflicting Codex model entries");
+    if (suggested) defaults.set(model.slug, suggested);
     rows.set(model.slug, efforts);
   }
-  return { rows, times };
+  return { rows, times, defaults, skipped };
 }
 
 function claudeRows(config: Record<string, unknown>, nowMs: number) {
   const times = freshness(config.observedAt, nowMs);
   check(Array.isArray(config.selectors), "Missing Claude selectors");
-  const rows = new Map<string, string[]>();
+  const { rows, defaults, skipped } = inventoryRows();
   for (const selector of config.selectors) {
-    check(typeof selector === "string" && claudeSelector.test(selector), "Unknown Claude selector");
+    check(typeof selector === "string", "Invalid Claude selector");
+    if (!isClaudeInventorySelector(selector)) { skipped.unknownSelector++; continue; }
     rows.set(selector, []);
   }
-  return { rows, times };
+  return { rows, times, defaults, skipped };
 }
 
 /** Read one explicitly declared scope. No identity lookup or positive evidence import. */
@@ -94,11 +108,12 @@ export function discoverLocalModels(directory: string, codexHome?: string, nowMs
   check(codex ? !!codexHome : codexHome === undefined, "Supply a cache directory only for Codex");
   const { previous } = config;
   check(Object.keys(config).length === (codex ? 2 : 4) && Array.isArray(previous));
-  const pattern = codex ? codexSelector : claudeSelector;
-  check(previous.every(target => isOperatorTarget(target) && pattern.test(target.selector) &&
+  const recognized = codex ? (value: string) => codexSelector.test(value) : isClaudeInventorySelector;
+  check(previous.every(target => isOperatorTarget(target) && recognized(target.selector) &&
     sameOperatorTarget(target, { ...scope, selector: target.selector })), "Previous inventory scope mismatch");
 
-  const { rows, times } = codex ? codexRows(codexHome!, nowMs) : claudeRows(config, nowMs);
+  const { rows, times, defaults, skipped } = codex
+    ? codexRows(codexHome!, nowMs, scope.runtimeRevision) : claudeRows(config, nowMs);
   // A broken feed must never turn a previous inventory into mass removals.
   check(rows.size > 0, "Empty inventory");
   const source = codex ? "cli-cache" : "manifest";
@@ -114,5 +129,14 @@ export function discoverLocalModels(directory: string, codexHome?: string, nowMs
   const batch = {
     asOf: new Date(nowMs).toISOString(), previous, fixtures: [{ provider, advertisements }], observations: [],
   };
-  return { batch, report: discoverOperatorModels(batch) };
+  const advertisedDefaults = advertisements.flatMap(({ target }) => {
+    const effort = defaults.get(target.selector);
+    return effort ? [{ target, effort }] : [];
+  });
+  const report = discoverOperatorModels(batch);
+  // A partial scan can explain recognized rows but must not advance the baseline or feed the lab.
+  if (skipped.unknownSelector || skipped.unknownVisibility) {
+    return { complete: false, skipped, advertisedDefaults, report: { ...report, removed: [] }, batch: null };
+  }
+  return { complete: true, skipped, advertisedDefaults, report, batch };
 }

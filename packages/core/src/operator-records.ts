@@ -38,13 +38,22 @@ const amount: Check<number> = (v): v is number => typeof v === "number" && Numbe
 const count: Check<number> = (v): v is number => amount(v) && Number.isSafeInteger(v);
 const version = oneOf(1);
 
+// A context suffix belongs to the exact requested target. It is never a resolved model ID.
+export function isClaudeInventorySelector(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^(?:haiku|opusplan|default|(?:opus|sonnet|fable|claude-[a-z]{2,16}(?:-[a-z0-9]{1,12}){1,5})(?:\[1m\])?)$/.test(value);
+}
+
 const targetFields = {
   version, workspace: id, provider: id, assistantId: id, accountGroup: id,
   accountKind: oneOf("subscription", "api"), runAs: oneOf("plane", "agent"),
-  selector, loginRevision: id, runtimeRevision: id,
+  selector: (v: unknown): v is string => selector(v) || isClaudeInventorySelector(v), loginRevision: id, runtimeRevision: id,
 };
-export const isOperatorTarget = shape(targetFields);
-export type OperatorTarget = Checked<typeof isOperatorTarget>;
+const targetShape = shape(targetFields);
+export type OperatorTarget = Checked<typeof targetShape>;
+export function isOperatorTarget(value: unknown): value is OperatorTarget {
+  return targetShape(value) && (value.provider === "anthropic" || selector(value.selector));
+}
 
 export function sameOperatorTarget(a: OperatorTarget, b: OperatorTarget): boolean {
   return (Object.keys(targetFields) as (keyof OperatorTarget)[]).every(key => a[key] === b[key]);
