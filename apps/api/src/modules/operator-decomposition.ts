@@ -53,3 +53,9 @@ export function decomposePrompt(prompt: string, cap = DEFAULT_MAX_SUBTASKS) {
   if (steps.length < 2) return single("single-phase");
   return { summary, steps, reason: "ordered-phases" };
 }
+
+/** Supply the recognized imperative to the English task-kind classifier. Preserve
+ * the actual user goal for display and leave the parent and checklist unchanged. */
+export function phaseIntent(id: Phase, goal: string) {
+  return ({ code: "Implement ", tests: "Add tests ", review: "Review " })[id] + goal;
+}

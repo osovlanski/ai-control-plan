@@ -10,7 +10,7 @@ import { shellBanner } from "./shell-banner.js";
 import { runStatus, type StatusDeps } from "./status.js";
 import { runTask, type TaskDeps } from "./task.js";
 
-export const USAGE = `usage: aos shell [--repo <alias|path>] [--run-as agent] [--api <origin>] [--credential <path>]
+export const USAGE = `usage: aos shell [--plan-dir <path> --plan-workspace <id>] [--repo <alias|path>] [--run-as agent] [--api <origin>] [--credential <path>]
 
 List recent missions and choose one by number. Inspect its details and Harness
 sessions, or follow events. Ctrl+C returns from event follow to the mission;
@@ -32,6 +32,7 @@ const SHELL_HELP = `Commands:
   /missions              list recent missions
   /inbox                 missions needing you and unresolved deliveries (i / b toggle it)
   /status                plane health (the aos status readout)
+  /plan <request>        preview phases and shadow choices without creating tasks
   /repo [<alias|path>]   show or set the repository for new requests
   /help                  this help
   /quit                  exit (also q)
@@ -41,7 +42,7 @@ While a run is followed: each tool approval asks y, n or d; Ctrl+C detaches and 
 Not supported here: shell commands (! or $), follow-up messages to a running task and saved
 conversation history. Use aos task for every other task action.`;
 
-const COMMANDS = ["help", "missions", "inbox", "status", "repo", "quit", "exit"] as const;
+const COMMANDS = ["plan", "help", "missions", "inbox", "status", "repo", "quit", "exit"] as const;
 type Command = typeof COMMANDS[number];
 
 type ShellInput =
@@ -77,6 +78,8 @@ type ShellDeps = TaskDeps & Pick<StatusDeps, "connect"> & { input: NodeJS.ReadSt
 
 function parse(argv: string[]) {
   return parseArgs({ args: argv, options: {
+    "plan-dir": { type: "string" },
+    "plan-workspace": { type: "string" },
     repo: { type: "string" },
     "run-as": { type: "string" },
     api: { type: "string" },
@@ -153,6 +156,15 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
   /** Runs one slash command. Returns the next view, "quit", or undefined to stay put. */
   async function command(input: Extract<ShellInput, { kind: "command" }>): Promise<"missions" | "inbox" | "quit" | undefined> {
     switch (input.command) {
+      case "plan":
+        try {
+          const { shellPlan } = await import("./shell-plan.js");
+          output(shellPlan(input.arg, { repo, lane: args["run-as"] === "agent" ? "agent" : "plane",
+            directory: args["plan-dir"], workspace: args["plan-workspace"] }));
+        } catch {
+          error("Plan unavailable. Check repository, workspace, lane, snapshot freshness and approvals.");
+        }
+        return undefined;
       case "help": output(SHELL_HELP); return undefined;
       case "missions": return "missions";
       case "inbox": return "inbox";

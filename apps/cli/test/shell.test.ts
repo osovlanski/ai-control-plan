@@ -297,3 +297,25 @@ it("detaches with Ctrl+C at an approval and returns to a working prompt", async 
     await close();
   }
 }, 25_000);
+
+it("keeps /plan local for Hebrew and English and never submits its argument", async () => {
+  const plane = await bootPlane();
+  const shell = openShell(plane);
+  try {
+    await shell.see(MISSION);
+    const before = shell.requests.length;
+    shell.write("/plan Improve the shell, add tests and review the implementation.");
+    await shell.see("review (read-only) after tests");
+    await shell.see("model unavailable");
+    shell.clear();
+    shell.write("/plan שפר את הממשק, הוסף בדיקות וסקור את המימוש");
+    await shell.see("tests after code");
+    shell.write("/plan");
+    await shell.see("Usage: /plan");
+    expect(shell.requests).toHaveLength(before);
+    expect(shell.errors).toEqual([]);
+  } finally {
+    await shell.close();
+    await plane.close();
+  }
+});

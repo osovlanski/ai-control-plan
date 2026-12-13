@@ -44,3 +44,29 @@ The caller supplies a trusted shadow replay for the summary under `single` and f
 - Recommend `split` only when its sum of upper quartiles is below the baseline lower quartile. Otherwise keep `single`. This is a conservative heuristic, with no implied statistical guarantee. Duration and token estimates are advisory.
 
 The function creates no tasks, runs, waits, reservations or approvals. Execution needs separate review after [vNext increments 10 and 11](agentic-os-vnext-plan.md#increments-1013--decomposition-and-multi-repository-fan-out).
+
+## Local shadow preview inside aos shell
+
+At a mission or inbox list prompt try either request below. The leading slash matters. Ordinary requests keep the existing create and confirm flow.
+
+```text
+/plan Improve the mobile command shell, fix its responsive layout, add tests and review the implementation.
+/plan שפר את הממשק, הוסף בדיקות וסקור את המימוש
+```
+
+The command runs locally. The normal shell still reads its mission list. The plan does not submit the prompt, create tasks, dispatch, reserve quota or call a provider. Each recognized phase has dependencies, a check and an effort hint. The classifier receives the corresponding English imperative for recognized steps, preserving the original text for display. The parent still uses the existing classifier. Unsupported phrasing stays a single task. Without trusted evidence no model is suggested. The shell does not know file ownership or historical costs, so even a fully routed outline cannot recommend a split.
+
+### Optional evidence replay
+
+```sh
+aos shell --repo "$REPO" --plan-dir "$PRIVATE_DIRECTORY" --plan-workspace "$WORKSPACE_ID"
+```
+
+Supply a trusted private directory with two independent, regular single-link JSON files (8 MiB each at most). No live exporter or automatic credential lookup is used for the preview. The operator must verify source authenticity, completeness and workspace identity before use. The ID is the Plane workspace identity, separate from the display name. Choose the same repository alias or path as the snapshot. Add `--run-as agent` only for an agent snapshot. The snapshot is reloaded for every preview and expires after five minutes. A changed repository, workspace or lane requires fresh matching evidence.
+
+- `snapshot.json` follows [PlanSnapshot](../apps/cli/src/shell-plan.ts). Include observedAt in UTC, repo, repoPathAllowed, workspace, runAs, policyRevision, assistants with manifests and policy failures, cooldowns, inventory with resolved models, observations including denials, suite, trials and proposals. Encode cooldowns and any assistant modelFailures as arrays of string pairs. Use a numeric remainingUsd, null for unknown (blocks ranking), or the literal string `uncapped` for a confirmed absence of a cap. Exclude raw provider data, prompts and account identifiers. Use only opaque group and revision labels.
+- `approvals.json` is a separately verified array of current approved OperatorProposal records. Never populate it by copying proposals from the snapshot. An empty array grants nothing.
+
+All phases use the same policy snapshot and suite. Each phase independently checks its task kind, verified access, model, effort, trials and matching approval. The preview is a local replay. It does not represent the live Plane decision. A Fable evaluation hint never grants access. See the [test fixture](../apps/cli/test/shell-plan.test.ts) for synthetic inputs.
+
+If the whole request is classified as review or general while its recognized phases contain edits, the preview withholds the parent model. A review approval must never cover implementation.
