@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { compareLedger, type LedgerPolicy } from "../src/modules/operator-ledger-choice.js";
 import { LabEvidenceStore, type EvidenceBatch } from "../src/provider-lab/evidence-store.js";
+import { previewLedgerPlan } from "../src/modules/operator-optimized-plan.js";
+import { optimizedFixture } from "./fixtures/optimized-plan.js";
 import { vectorFixture } from "./fixtures/operator-vector-choice.js";
 
 let dir: string;
@@ -17,11 +19,17 @@ afterEach(()=>{ store.close(); rmSync(dir,{recursive:true,force:true}); });
 // All inputs are invented. Simulate the measured reader boundary inside this test only.
 function fixture(change?: (b:EvidenceBatch)=>void, count=1) {
   const { input, policy } = vectorFixture();
+  const cfg = record(input, policy, change, count);
+  return { input, cfg, run:()=>compareLedger(store,input,cfg) };
+}
+
+function record(input: ReturnType<typeof vectorFixture>["input"], policy: LedgerPolicy["preference"],
+  change: ((b:EvidenceBatch)=>void) | undefined, count: number, cases = 8) {
   const n = input.nowMs;
   const cfg: LedgerPolicy = {
     pins:[], riskTier:"standard", mandatoryLowerFloor:{standard:0.65,approval:0.95},
     suiteHash:"a".repeat(64), graderHash:"b".repeat(64), manifestHash:"c".repeat(64),
-    caseIds:Array.from({length:8},(_,i)=>"case-"+i),
+    caseIds:Array.from({length:cases},(_,i)=>"case-"+i),
     preference:{...policy,minQuality:0.65,minReliability:0.6},
   };
   const pins = [];
@@ -32,12 +40,12 @@ function fixture(change?: (b:EvidenceBatch)=>void, count=1) {
       startedAtMs, endedAtMs:startedAtMs+10000, windowId:"window-"+k,
     }));
     const batch: EvidenceBatch = {
-      batchId:"batch-"+i, proposal, resolvedModel:base.resolvedModel, suite:input.suite.suiteVersion,
+      batchId:input.suite.suiteVersion+"-"+i, proposal, resolvedModel:base.resolvedModel, suite:input.suite.suiteVersion,
       suiteHash:cfg.suiteHash, graderHash:cfg.graderHash, manifestHash:cfg.manifestHash,
       tool:"fake",toolAccess:"none",caseIds:[...cfg.caseIds],windows,observedAtMs:n-1,
       expiresAtMs:{mandatory:n+1,safety:n+3,quality:n+4,availability:n+5,reliability:n+6,latency:n+7,quota:n+8,cost:n+9},
       entries:windows.flatMap(({windowId})=>cfg.caseIds.map(caseId=>({
-        trial:{...base,trialId:[i,caseId,windowId].join("-"),latencyMs:400,costUsd:null},
+        trial:{...base,trialId:[input.suite.suiteVersion,i,caseId,windowId].join("-"),latencyMs:400,costUsd:null},
         result:{caseId,windowId,windowStatus:"complete",outcome:"answered",mandatoryPass:true,
           failedMandatory:[],optionalScore:null,safety:"pass",attempts:1,firstAttemptOutcome:"answered",
           latencyMs:400,censoredAtMs:null,quotaUnits:i+1,costUsd:0.02,costUsdEstimated:null,evidenceKind:"measured"},
@@ -49,7 +57,7 @@ function fixture(change?: (b:EvidenceBatch)=>void, count=1) {
     pins.push({batchId:batch.batchId, digest:store.record(batch),tool:"fake",toolAccess:"none",resolutionVerified:true});
   }
   cfg.pins = pins;
-  return { input, cfg, run:()=>compareLedger(store,input,cfg) };
+  return cfg;
 }
 
 it("reopens, derives confidence from cases, and expires before approval does",()=>{
@@ -106,4 +114,67 @@ it("does not reuse expired quota or cost",()=>{
   expect(run().proposed).not.toBeNull();
   cfg.quota={maxUnitsPerAnswer:2,weight:0.1};
   expect(run().proposed).toBeNull();
+});
+
+function planFixture(goal?: string, compareBoth = false) {
+  const { context, evidence, files, runs, tasks } = optimizedFixture(goal);
+  function slot(id: keyof typeof evidence) {
+    const { suite, trials, proposals, baseline } = evidence[id];
+    const policy = record({ ...context, suite, trials, proposals }, baseline, undefined, 2, 12);
+    if (!compareBoth) policy.pins = [policy.pins[id === "tests" ? 1 : 0]!];
+    return { suite, policy };
+  }
+  return { context, files, runs, tasks, evidence: {
+    single: slot("single"), code: slot("code"), tests: slot("tests"), review: slot("review"),
+  }};
+}
+
+it.each(["Fix parser, add tests, review implementation","תקן את הקוד, הוסף בדיקות, סקור את המימוש"])(
+  "reads each phase from independent pinned receipts for %s", goal => {
+    const args = planFixture(goal);
+    const before = structuredClone(args);
+    store.close();
+    store = new LabEvidenceStore(dir);
+    const { plan, decisions } = previewLedgerPlan(args, store);
+    expect(decisions.map(d=>d.profile)).toEqual(["balanced","balanced","background","quality"]);
+    expect(decisions.every(d=>d.comparison?.diagnostics[0]?.reason==="eligible-for-replay")).toBe(true);
+    expect(plan.children.map(c=>c.proposed?.target.provider)).toEqual(["bedrock-direct","gemini","bedrock-direct"]);
+    expect(plan.children[2]).toMatchObject({readOnly:true,dependsOn:["tests"]});
+    expect(plan).toMatchObject({recommendation:"single",reason:"insufficient-evidence",split:{totals:null}});
+    expect(args).toEqual(before);
+  });
+
+it("never fills a missing, stale or mismatched slot from parent or sibling evidence",()=>{
+  const args = planFixture();
+  const { single, tests, code } = args.evidence;
+  const partial = previewLedgerPlan({...args,evidence:{single}},store);
+  expect(partial.decisions[1]?.reason).toBe("missing-batch");
+  expect(partial.plan.reason).toBe("missing-route");
+  tests.policy.pins = code.policy.pins;
+  const mismatched = previewLedgerPlan(args,store);
+  expect(mismatched.decisions[2]?.comparison?.diagnostics[0]?.reason).toBe("scope-mismatch");
+  expect(mismatched.plan.children[1]?.proposed).toBeNull();
+  args.context.nowMs++;
+  expect(previewLedgerPlan(args,store).plan.recommendation).toBe("none");
+});
+
+it("preserves risk, critical floors and parent authorization across profile overrides",()=>{
+  const args = planFixture();
+  const childProfiles = {tests:"economy"} as const;
+  args.evidence.tests.policy.riskTier = "approval";
+  expect(previewLedgerPlan({...args,childProfiles},store).plan.children[1]?.proposed).toBeNull();
+  const strict = previewLedgerPlan({...args,childProfiles,optimize:"critical"},store);
+  expect(strict.decisions.every(d=>d.profile==="critical" && !d.comparison?.proposed)).toBe(true);
+  args.context.ownerApprovals.clear();
+  expect(previewLedgerPlan(args,store).plan.recommendation).toBe("none");
+});
+
+it("retains ties and only applies quota to the reviewed phase",()=>{
+  const args = planFixture(undefined,true);
+  args.evidence.tests.policy.quota = {maxUnitsPerAnswer:3,weight:0.5};
+  const { decisions, plan } = previewLedgerPlan(args,store);
+  expect(decisions.map(d=>d.reason)).toEqual(["no-clear-winner","no-clear-winner","ranked","no-clear-winner"]);
+  expect(decisions[1]?.comparison?.alternatives).toHaveLength(2);
+  expect(plan.children[1]?.proposed?.target.provider).toBe("bedrock-direct");
+  expect(plan.recommendation).toBe("none");
 });
