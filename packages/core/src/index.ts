@@ -38,3 +38,4 @@ export * from "./run-estimate.js";
 export * from "./parent-estimate.js";
 export * from "./mission-ideas.js";
 export * from "./operator-records.js";
+export * from "./read-only-pass.js";

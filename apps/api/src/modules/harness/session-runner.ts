@@ -259,6 +259,8 @@ export interface ToolGateInput {
   worktreePath?: string;
   repoPath?: string;
   sessionId: string;
+  /** Pre-exec only: the provider's approval request id, so a read-only pass record can name the call. */
+  providerRequestId?: string;
 }
 
 const POLICY_UNENFORCEABLE = "policy_unenforceable" as const;
@@ -1898,6 +1900,9 @@ class RunContext {
       worktreePath: this.request.context.worktree?.worktreePath ?? this.request.context.scratchPath,
       repoPath: this.request.context.worktree?.repoPath,
       sessionId: this.sessionId,
+      ...(hook === "pre-exec" && typeof (event.payload as { requestId?: unknown } | undefined)?.requestId === "string"
+        ? { providerRequestId: (event.payload as { requestId: string }).requestId }
+        : {}),
     };
   }
 

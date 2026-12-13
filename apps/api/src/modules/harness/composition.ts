@@ -46,6 +46,7 @@ import {
   toolGateFloorHits,
 } from "@agent-plane/core";
 import { DecisionService, decisionProviders, insertDecisionRecord } from "../decision.js";
+import { ReadOnlyPassShadow } from "../read-only-pass.js";
 import { mcpLaunchAt } from "../registry-federation.js";
 import { plannedEffortForRequest } from "../model-selection.js";
 
@@ -78,6 +79,8 @@ export interface HarnessComposition {
   projectVerification: (worktreePath: string) => ReturnType<typeof planProjectVerification>;
   /** The tool gate's EFFECTIVE mode after the I-D8 check — `shadow` whenever `applied` was refused. */
   toolGateMode: "shadow" | "applied";
+  /** The gate the runner is given; exposed so tests can drive a pre-exec evaluation directly. */
+  toolGate: NonNullable<RunnerDeps["toolGate"]>;
 }
 
 /** Fail-closed mode resolution (increment 3, D6): a Harness session only ever
@@ -272,6 +275,18 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
   }
   if (activation.refusal) deps.onWarning?.(activation.refusal);
   const rules = new RulesDecisionProvider();
+  // Read-only pass S1 (docs/security/read-only-pass-proposal.md): shadow records only. It runs after
+  // the gate's own verdict is computed, never feeds it, and a failure in it is logged and dropped.
+  const readOnlyPass =
+    config.decisions.readOnlyPass.mode === "shadow"
+      ? new ReadOnlyPassShadow({
+          db,
+          workspaceDir: config.dir,
+          taskOfSession,
+          assistantOfSession,
+          isClaudeAssistant: (id) => config.assistants[id]?.provider === "anthropic",
+        })
+      : undefined;
   const toolGate: NonNullable<RunnerDeps["toolGate"]> = {
     mode: activation.mode,
     async evaluate(input) {
@@ -321,6 +336,23 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
         },
         new Date().toISOString(),
       );
+      if (readOnlyPass && input.hook === "pre-exec") {
+        try {
+          readOnlyPass.observe({
+            hook: input.hook,
+            sessionId: input.sessionId,
+            providerRequestId: input.providerRequestId,
+            toolName: input.toolName,
+            commandText: input.commandText,
+            shell: input.shell,
+            approvalMode: input.approvalMode,
+            worktreePath: input.worktreePath,
+            repoPath: input.repoPath,
+          });
+        } catch (err) {
+          deps.onWarning?.(`read-only pass shadow record failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       return verdict;
     },
   };
@@ -367,5 +399,5 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
   });
   const harnessBridge = new HarnessBridge({ runner, store: sessionStore, approvals, db, onError });
 
-  return { harnessBridge, harnessRecovery, projectVerification, toolGateMode: activation.mode };
+  return { harnessBridge, harnessRecovery, projectVerification, toolGateMode: activation.mode, toolGate };
 }

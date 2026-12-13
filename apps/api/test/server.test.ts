@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
-import { credentialPath, readCredential } from "../src/auth/credential-file.js";
+import { atomicWriteCredential, credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { insertDecisionRecord } from "../src/modules/decision.js";
 
 let home: string;
@@ -39,7 +39,7 @@ describe("api server", () => {
     const res = await app.inject({ method: "GET", url: "/api/meta", headers: bearer() });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      apiVersion: "2.38",
+      apiVersion: "2.39",
       eventVersion: "1.0",
       authRequired: true,
       capabilities: [
@@ -195,6 +195,58 @@ describe("api server", () => {
     expect(body.state).toBe("CREATED");
     expect(body.runs).toEqual([]);
     expect(body.active).toBe(false);
+  });
+});
+
+describe("GET /api/decisions/read-only-pass (read-only pass S1, API 2.39)", () => {
+  const insert = (verdict: string, reason: string, specIds: string[], requestId: string | null) =>
+    db
+      .prepare(
+        `INSERT INTO read_only_pass_records (session_id, task_id, provider_request_id, mode, verdict, reason, spec_version, spec_ids, tool_name, decided_at)
+         VALUES ('s1', 'AG-1', ?, 'shadow', ?, ?, 'ro-1', ?, 'Bash', '2030-01-01T00:00:00.000Z')`,
+      )
+      .run(requestId, verdict, reason, JSON.stringify(specIds));
+  /** A second credential holding exactly `caps`. */
+  const only = (caps: string[]) => {
+    const path = credentialPath(loadConfig({ AGENT_PLANE_HOME: home }).dir);
+    const file = readCredential(path);
+    const secret = `FAKE-ro-pass-${caps.join("-")}-not-real-0123456789`;
+    file.secrets.push({ kid: `k_${caps.length}${caps[0]}`, secret, capabilities: caps, createdAt: new Date().toISOString(), notAfter: null } as (typeof file.secrets)[number]);
+    atomicWriteCredential(path, file);
+    return { authorization: `Bearer ${secret}` };
+  };
+
+  it("requires authentication", async () => {
+    const { app } = makeApp();
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass/review" })).statusCode).toBe(401);
+  });
+
+  it("serves counts with the mode and the kill switch state", async () => {
+    const { app } = makeApp();
+    insert("read-only", "ok", ["git-status"], "apr_1");
+    insert("not-read-only", "unknown-subcommand", [], "apr_2");
+    let res = await app.inject({ method: "GET", url: "/api/decisions/read-only-pass", headers: bearer() });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ mode: "off", killed: false, specVersion: "ro-1", total: 2, byVerdict: { "read-only": 1, "not-read-only": 1 }, bySpec: { "git-status": 1 } });
+    writeFileSync(join(loadConfig({ AGENT_PLANE_HOME: home }).dir, "read-only-pass.disabled"), "");
+    res = await app.inject({ method: "GET", url: "/api/decisions/read-only-pass?since=2031-01-01", headers: bearer() });
+    expect(res.json()).toMatchObject({ killed: true, total: 0, since: "2031-01-01T00:00:00.000Z" });
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass?since=nope", headers: bearer() })).statusCode).toBe(400);
+  });
+
+  it("the review list needs events.read, which decisions.read alone does not give", async () => {
+    const { app } = makeApp();
+    insert("read-only", "ok", ["git-status"], "apr_1");
+    const decisionsOnly = only(["decisions.read"]);
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass", headers: decisionsOnly })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass/review", headers: decisionsOnly })).statusCode).toBe(403);
+    const eventsOnly = only(["events.read"]);
+    const res = await app.inject({ method: "GET", url: "/api/decisions/read-only-pass/review?verdict=read-only&limit=5", headers: eventsOnly });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ rows: [expect.objectContaining({ verdict: "read-only", specIds: ["git-status"], command: null })] });
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass/review?verdict=yes", headers: eventsOnly })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/api/decisions/read-only-pass/review?limit=0", headers: eventsOnly })).statusCode).toBe(400);
   });
 });
 
