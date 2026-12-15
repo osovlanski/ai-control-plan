@@ -210,7 +210,8 @@ test("missing mission and routing failure report errors without execution", asyn
   await page.goto(`${h.origin}/#/missions/AG-missing`);
   await expect(page.getByRole("alert")).toContainText("Mission unavailable");
   await page.getByRole("button", { name: "Back to Overview", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Mission shell" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/overview$/);
+  await expect(page.getByRole("heading", { name: "Mission unavailable" })).toHaveCount(0);
 });
 
 
