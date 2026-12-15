@@ -1341,3 +1341,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 ## 2026-12-15 — Operator preview over MCP, phase 1 (PROPOSED)
 
 - API 2.40 adds `POST /api/operator/preview` (`tasks.read`) and MCP tool `operator_preview` (mcp-tools/v1, scope `aos.tasks.read`). Read-only shadow plan from `decomposePrompt`/`previewPromptPlan`; with no evidence source it answers recommendation `none` and no per-phase proposal. The MCP service now requires plane API 2.40. Phase 2 (`create_task` accepting a proposal reference) is not built and needs live evidence and owner approval.
+
+## 2026-12-15 — K20 Stage A replay over 243 goals (PROPOSED)
+
+- Corpus is 243 goals (208 plus 35 `synthetic-he`, k20-209 to k20-243). The v1 golden stays at the original 208, since it came from deleted code. Rules-only replay: `apps/api/src/bin/k20-replay.ts`; report `docs/eval-history/k20-stage-a-replay.md`. Finding: v2 returns `unread: not-latin` for mostly non-Latin text, so it records no `high_stakes` on any Hebrew goal and leaves v1 (English regexes) standing. Stage B (external judge) is BLOCKED on the vendor key and a spend cap.
