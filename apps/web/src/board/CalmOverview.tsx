@@ -52,7 +52,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
         <span className="eyebrow">{needsYou ? "Needs you" : "Current mission"}</span>
         <span className={`badge tone-${described.tone}`}>{described.label}</span>
       </div>
-      <h2>{current.goal}</h2>
+      <h2 title={current.goal}>{current.goal}</h2>
       <p className="calm-reason">{next}</p>
       <div className="calm-actions">
         <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)} disabled={unread}>{action}</button>
