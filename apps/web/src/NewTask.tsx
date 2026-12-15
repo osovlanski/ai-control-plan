@@ -211,14 +211,36 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">
         <div className="shell-proposal-summary" role="status">
-          <div><span className="eyebrow">Proposed route</span><h2>{explanation.chosen ?? "No eligible assistant"}</h2>
-            <p>Rule fired: <code>{explanation.ruleFired}</code>{explanation.tieBreaker ? ` · ${explanation.tieBreaker}` : ""}</p>
-            {target && <p>You chose to compose on <strong>{target}</strong> instead of the recommended route; "Run composed" runs it there.</p>}
-            {composed?.specDraft
-              ? <p className="fine-print">Launch model <code>{composed.specDraft.model.primary.id}</code>: the revision binds it, so the run requests it unless the task's own model override is set. The model that served the run is reported when execution provides evidence.</p>
-              : <p className="fine-print">The model will be reported when execution provides evidence.</p>}
-          </div>
-          {explanation.chosen && <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
+          <span className="eyebrow">Proposed route</span>
+          {/* Four labelled rows answer what runs, on which model, why, and what to do next, before any details are opened. */}
+          <dl className="shell-route-rows" aria-label="Route summary">
+            <div>
+              <dt>Tool</dt>
+              <dd>
+                <strong>{target ?? explanation.chosen ?? "No eligible assistant"}</strong>
+                {target && explanation.chosen && <span className="fine-print">You chose it instead of the recommended {explanation.chosen}.</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>Model</dt>
+              <dd>
+                {composed?.specDraft ? <strong>{composed.specDraft.model.primary.id}</strong> : "decided at launch"}
+                <span className="fine-print">{composed?.specDraft
+                  ? "The revision binds it, so the run requests it unless the task's own model override is set. The model that served the run is reported when execution provides evidence."
+                  : "The model that served the run is reported when execution provides evidence."}</span>
+              </dd>
+            </div>
+            <div>
+              <dt>Why</dt>
+              <dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd>
+            </div>
+            <div>
+              <dt>Next step</dt>
+              <dd>{explanation.chosen
+                ? <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>
+                : "None yet: every candidate failed a hard filter. Open the routing evidence below."}</dd>
+            </div>
+          </dl>
         </div>
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
         {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}

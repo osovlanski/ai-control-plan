@@ -200,7 +200,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");
   await page.getByRole("button", { name: "Preview routing" }).click();
   await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
-  await expect(page.getByText(/Rule fired:/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("definition").first()).toBeVisible();
   const preview = built.tasks.list().find(t => t.goal === "Audit the retry policy for idempotency")!;
   expect((await (await api.get(`/api/tasks/${preview.id}`)).json()).runs).toHaveLength(0);
   await shot("7-inline-preview", page);
