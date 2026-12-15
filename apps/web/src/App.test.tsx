@@ -9,15 +9,18 @@ const render = (hash: string) => {
 };
 
 describe("public console wiring", () => {
-  it("puts Missions in the rail beside Overview and Agents, with no mode switch", () => {
+  it("puts four destinations in the rail, Missions first, with no mode switch", () => {
     const markup = render("#/overview");
-    expect(markup).toMatch(/href="#\/overview" aria-current="page">.*Overview.*href="#\/shell">.*Missions.*href="#\/agents">/);
+    expect(markup).toMatch(/href="#\/shell">.*Missions.*href="#\/overview" aria-current="page">.*Overview.*href="#\/agents">.*Agents.*href="#\/settings">.*Settings/);
+    const rail = /<nav aria-label="System">(.*?)<\/nav>/.exec(markup)![1]!;
+    expect(rail.match(/class="os-nav"/g)).toHaveLength(4);
+    for (const off of ["#/memory", "#/routing", "#/traces", "#/tools", "#/about"]) expect(rail).not.toContain(off);
     expect(markup).not.toContain("Mission mode");
     expect(markup).not.toContain("Operator mode");
     expect(markup).not.toContain("Shell mode");
   });
   it("renders Missions through the alias and the legacy route, rail and all", () => {
-    for (const path of ["#/shell", "#/mission", "#/shell/AG-123", "#/mission/AG-123"]) {
+    for (const path of ["", "#/", "#/missions", "#/shell", "#/mission", "#/shell/AG-123", "#/mission/AG-123"]) {
       const markup = render(path);
       expect(markup).toContain('aria-label="Mission workspace"');
       expect(markup).toContain('href="#/shell" aria-current="page"');
@@ -25,11 +28,17 @@ describe("public console wiring", () => {
       expect(markup).not.toContain("Operator mode");
     }
   });
-  it("keeps the system group behind More and marks More when a system page is open", () => {
-    expect(render("#/overview")).toMatch(/aria-expanded="false" aria-controls="os-nav-system"/);
-    expect(render("#/overview")).not.toContain("os-nav-more is-current");
-    expect(render("#/tools")).toContain("os-nav-more is-current");
+  it("has no More menu and marks Settings while a page behind it is open", () => {
+    expect(render("#/overview")).not.toContain("os-nav-more");
+    for (const path of ["#/settings", "#/tools", "#/memory", "#/about"]) expect(render(path)).toContain('href="#/settings" aria-current="page"');
+    expect(render("#/tools")).toContain("<strong>Tools</strong>");
     expect(render("#/missions/AG-123")).toContain('href="#/shell" aria-current="page"');
+  });
+  it("renders a real Settings page, not the planned-integration placeholder", () => {
+    const markup = render("#/settings");
+    expect(markup).toContain('aria-label="Settings"');
+    expect(markup).toContain("More pages");
+    expect(markup).not.toContain("Planned integration");
   });
   it("rejects malformed mission alias IDs", () => {
     for (const path of ["#/mission/..", "#/mission/a%2Fb"]) {

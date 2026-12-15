@@ -27,12 +27,6 @@ const WORKSPACES = {
     planned: "The authenticated capability registry will bring inventory, installation state, permissions, provenance and workspace compatibility into this application. Per-mission attachment and provisioning are not yet available.",
     action: "Inspect agent capabilities", href: "#/agents",
   },
-  settings: {
-    title: "Settings", intro: "Your workspace. Your execution boundaries.",
-    available: "The current workspace comes from the control plane. Mission waits and schedule controls remain in the inspector. Cockpit owns machine-global provider configuration and its local/cloud/plane Schedule view.",
-    planned: "In-shell editing of providers, authentication, policies, routing defaults, recurring schedules, retention, redaction and appearance is planned. Existing configuration and security boundaries remain authoritative.",
-    action: "Open Overview", href: "#/overview",
-  },
 } as const;
 
 /** Where each workspace's primary action goes. Exported so a test can pin the table. */
@@ -42,16 +36,17 @@ export const WORKSPACE_ACTIONS = Object.fromEntries(
 
 export function ApplicationWorkspace({ screen, workspace }: { screen: Application | "unavailable"; workspace: Workspace | null }) {
   if (!(screen in WORKSPACES)) return <section className="application-workspace">
-    <h1>Page unavailable</h1><p>This destination does not exist.</p><a href="#/overview">Open Overview</a>
+    <h1>Page unavailable</h1><p>This destination does not exist.</p><a href="#/shell">Open Missions</a>
   </section>;
   const content = WORKSPACES[screen as keyof typeof WORKSPACES];
   return <section className="application-workspace" aria-label={content.title}>
+    {/* Off the rail since N1: Settings lists these pages, so it is the way back. */}
+    <a className="application-back" href="#/settings">← Settings</a>
     <div className="application-heading"><span className="eyebrow">Workspace</span><h1>{content.title}</h1><p>{content.intro}</p></div>
     {/* Real records, not a description of them — and only while the capability
         that writes them is on. With it off the workspace is unchanged. */}
     {screen === "traces" && workspace?.sessionInput?.enabled && <DeliveryRecovery />}
     <div className="application-status"><h2>Available today</h2><p>{content.available}</p>
-      {screen === "settings" && <p>Current workspace: <strong>{workspace?.workspace ?? "Unavailable"}</strong></p>}
       <a className="btn" href={content.href}>{content.action}</a>
     </div>
     <div className="application-planned"><h2>Planned integration</h2><p>{content.planned}</p></div>

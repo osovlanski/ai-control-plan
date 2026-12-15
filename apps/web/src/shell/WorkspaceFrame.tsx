@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js";
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
-import { useRemoteSession } from "../auth/remote-session.js";
 import { isRemoteMode } from "../auth/remote.js";
 
 type NavItem = { screen: string; label: string; icon: string };
@@ -25,16 +24,10 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
   const current = publicMode ? MISSIONS.screen : navigationScreen(route);
   const primary = publicMode ? [MISSIONS] : NAVIGATION.primary;
   const system = publicMode ? [] : NAVIGATION.system;
-  // Narrow screens show the daily destinations; the system group opens from More.
-  const [more, setMore] = useState(false);
+  // Four destinations on every screen size: the rail on desktop, one bottom row on phones.
+  // Sign out lives in Settings (remote mode only).
   const [spotlightOpen, setSpotlightOpen] = useState(false);
-  const moreButton = useRef<HTMLButtonElement>(null);
   const spotlightTrigger = useRef<HTMLButtonElement>(null);
-  const inSystem = system.some(n => n.screen === current);
-  // Remote mode only: Sign out sits last in the System group (rail on desktop, More on phones).
-  const session = useRemoteSession();
-  const remote = publicMode ? null : session;
-  useEffect(() => { setMore(false); }, [route.key]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -53,24 +46,13 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
       <div className="os-identity"><div className="os-mark" aria-hidden="true" />
         <div><strong>Agentic <em>OS</em></strong><span>A workspace for AI work</span></div>
       </div>
-      <nav aria-label="System" onKeyDown={e => {
-        if (e.key === "Escape" && more) { setMore(false); moreButton.current?.focus(); }
-      }}>
+      <nav aria-label="System">
         <div className="os-nav-primary">
           {primary.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} />)}
-          {system.length > 0 && <button type="button" ref={moreButton} className={`os-nav os-nav-more${inSystem ? " is-current" : ""}`}
-            aria-expanded={more} aria-controls="os-nav-system" onClick={() => setMore(m => !m)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
-            <span>More</span>
-          </button>}
         </div>
-        {system.length > 0 && <div id="os-nav-system" className={`os-nav-system${more ? " is-open" : ""}`}>
+        {system.length > 0 && <div id="os-nav-system" className="os-nav-system">
           <span className="os-nav-group" aria-hidden="true">System</span>
           {system.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} />)}
-          {remote && <button type="button" className="os-nav os-nav-signout" onClick={remote.signOut}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" /></svg>
-            <span>Sign out</span>
-          </button>}
         </div>}
       </nav>
       <div className="os-rail-foot"><span>{publicMode ? "Public read-only access" : isRemoteMode() ? <>Private link<br />You stay in command.</> : <>Local workspace<br />You stay in command.</>}</span></div>

@@ -19,7 +19,7 @@ provider first. Linux is an ownership metaphor, not a terminal skin:
 | System libraries | Cockpit owns installed skills/plugins/hooks/MCP, lineage and machine-global writes; core owns capability contracts |
 | Shell | Control-plane React application owns conversational intent and mission interaction, consuming existing authenticated APIs |
 | Processes | Tasks, sessions, waits and schedules retain their existing IDs/state machines; no new frontend lifecycle |
-| Applications | Overview, Agents, Memory, Routing, Traces, Tools, Settings provide stable destinations |
+| Applications | Missions (home), Overview, Agents and Settings are on the rail; Memory, Routing, Traces, Tools and About keep stable URLs behind Settings (N1, 2026-12-15) |
 | System monitor | Orbital projects task/session truth; Cockpit continues to monitor external observed sessions and local/cloud jobs |
 
 Control-plane hosting is chosen because intake, auth, routing, SSE, approvals,

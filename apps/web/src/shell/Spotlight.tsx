@@ -18,10 +18,12 @@ type SpotlightItem = SpotlightDestination & {
 };
 type Shortcut = { code: string; label: string };
 
+/** The rail's four destinations plus the pages that are off the rail, which Spotlight still opens. */
 const destinations: SpotlightDestination[] = [
-  ...NAVIGATION.primary.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "Daily work", keywords: "home" })),
+  ...NAVIGATION.primary.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "Daily work", keywords: item.screen === "shell" ? "home" : "processes running" })),
   { label: "Mission ideas", href: `#/${MISSION_IDEAS_PATH}`, group: "Daily work", keywords: "ideas backlog" },
   ...NAVIGATION.system.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "" })),
+  ...NAVIGATION.hidden.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "settings" })),
 ];
 
 /** Shortcuts that work while Spotlight is open. Alt keeps them clear of typing into the search. */

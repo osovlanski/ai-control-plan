@@ -16,9 +16,13 @@ Sirius is an optional integration described in [its specification](../sirius-int
 Use `#/shell` and `#/shell/:taskId`: the existing router uses hash destinations,
 including `#/missions/:taskId`, so these links work with the same static server,
 authentication bootstrap and browser history without new server rewrite rules.
-Since ux-04 the shell is the rail's **Missions** destination, between Overview and
-Agents, and the rail stays on screen there; there is no separate Shell/Operator mode
-switch. Shell keeps its mission evidence links. Mode selection is presentation,
+Since N1 (2026-12-15) the shell is the rail's first destination, **Missions**, and the
+home screen: a bare URL, `#/` and `#/missions` open it, while `#/missions/:taskId`
+stays the mission's detail page (the MCP and the notifier send that link). The rail
+holds four destinations, Missions, Overview, Agents and Settings, on desktop and on
+phones (no More menu). Memory, Routing, Traces, Tools and About keep their URLs and
+are reached from Settings and Spotlight; Sign out (remote mode) is on Settings. There
+is no separate Shell/Operator mode switch. Shell keeps its mission evidence links. Mode selection is presentation,
 never a second workspace or API origin.
 
 ## Presentation and truth

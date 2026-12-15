@@ -83,7 +83,7 @@ test.describe("delivery state is visible and recoverable", () => {
 
     // The operator affordance this slice exists for: the same record, findable
     // without knowing which mission to open.
-    await page.getByRole("link", { name: "Traces", exact: true }).click();
+    await openTraces(page);
     const recovery = page.getByRole("region", { name: "Delivery recovery" });
     await expect(recovery.getByText("1 message needs manual recovery.")).toBeVisible();
     await expect(recovery.getByText("also check the down migration")).toBeVisible();
@@ -102,6 +102,12 @@ test.describe("delivery state is visible and recoverable", () => {
   });
 });
 
+/** Traces left the rail: Settings lists it under More pages. */
+async function openTraces(page: Page) {
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("main").getByRole("region", { name: "More pages" }).getByRole("link", { name: "Traces", exact: true }).click();
+}
+
 test.describe("with the capability off", () => {
   let h: Harness;
   test.beforeEach(async () => {
@@ -119,7 +125,7 @@ test.describe("with the capability off", () => {
     await expect.poll(async () => (await (await api.get(`/api/tasks/${taskId}/sessions`)).json())[0]?.sessionState).toBe("RUNNING");
 
     const page = await h.openApp(context);
-    await page.getByRole("link", { name: "Traces", exact: true }).click();
+    await openTraces(page);
     await expect(page.getByRole("heading", { name: "Traces" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Delivery recovery" })).toHaveCount(0);
 
