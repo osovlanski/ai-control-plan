@@ -6,8 +6,8 @@
 .shell-history nav { display: grid; gap: 6px; max-height: 70dvh; overflow: auto; padding: 4px; }
 .shell-history nav a { display: grid; gap: 6px; text-decoration: none; padding: 12px; border-left: 2px solid transparent; border-radius: 4px; color: var(--text-2); overflow-wrap: anywhere; }
 .shell-history nav a[aria-current] { background: #718cc51c; border-color: var(--accent); color: var(--text); }
-.shell-history nav strong { font-weight: 500; font-size: 14px; }
-.shell-history nav span { font-size: 11px; color: var(--text-2); }
+.shell-history nav strong { font-weight: 500; font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.shell-history nav span { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 24px 40px; margin: 0 auto; }
 .shell-new-mission { display: flex; flex-direction: column; min-height: calc(100dvh - 180px); }
 .shell-new-mission[hidden] { display: none; }
@@ -71,7 +71,8 @@
   .standalone-shell { grid-template-columns: minmax(0, 1fr); }
   .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 16px; }
   .shell-history-heading { margin-bottom: 4px; }
-  .shell-history nav { max-height: 160px; }
+  .shell-history nav { max-height: 248px; }
+  .shell-history nav a { padding: 8px 12px; gap: 2px; }
   .shell-workspace { padding: 12px 16px; }
   .shell-mission-bar { padding-bottom: 12px; }
   .shell-execution-summary { margin-top: 10px; }

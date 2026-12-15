@@ -39,7 +39,7 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
       {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">History unavailable: {error}. Any listed missions are from the last successful read.</p>
         : !tasks.length && <p>No missions recorded yet.</p>}
       <nav aria-label="Mission history">
-        {tasks.map(task => <a key={task.id} href={destination(task.id)} aria-current={task.id === taskId ? "page" : undefined}>
+        {tasks.map(task => <a key={task.id} href={destination(task.id)} title={task.goal} aria-current={task.id === taskId ? "page" : undefined}>
           <strong>{task.goal}</strong><span>{error ? "State unavailable" : describeState(missionState(task)).label} · {task.id}</span>
         </a>)}
       </nav>

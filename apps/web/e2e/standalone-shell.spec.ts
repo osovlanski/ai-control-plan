@@ -181,3 +181,32 @@ test("Shell reconciles after SSE reconnect and ignores unpersisted stream claims
   expect((await (await api.get(`/api/tasks/${task.taskId}`)).json()).state).toBe("ROUTING");
   await api.dispose();
 });
+
+test("Mission history stays scannable with long goals and every row opens its own mission", async ({ context }) => {
+  const long = (tag: string) => `${tag} ${"Audit the nightly backup pipeline end to end and write a short report with each finding and its evidence path. ".repeat(5)}`;
+  const goals = [long("Alpha"), "Rename the notifier topic", long("Bravo"), "Summarize the trial window", "Draft the restore checklist"];
+  const ids = goals.map(goal => h.built.tasks.create({ goal }).taskId);
+  const page = await h.openApp(context);
+  for (const [width, height, minVisible] of [[375, 812, 3], [1440, 1000, 5]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${h.origin}/#/shell`);
+    const nav = page.getByRole("navigation", { name: "Mission history" });
+    await expect(nav.getByRole("link")).toHaveCount(5);
+    const visible = await nav.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll("a")].filter(a => {
+        const row = a.getBoundingClientRect(), meta = a.querySelector("span")!.getBoundingClientRect();
+        return row.top >= box.top - 1 && meta.bottom <= box.bottom + 1 && meta.height > 0 && a.textContent!.includes("·");
+      }).length;
+    });
+    expect(visible, `rows with status and id fully visible at ${width}px`).toBeGreaterThanOrEqual(minVisible);
+    for (const id of ids) {
+      await page.goto(`${h.origin}/#/shell`);
+      const link = nav.locator(`a[href="#/shell/${id}"]`);
+      await link.scrollIntoViewIfNeeded();
+      await link.click();
+      await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
+      await expect(nav.locator(`a[href="#/shell/${id}"]`)).toHaveAttribute("aria-current", "page");
+    }
+  }
+});
