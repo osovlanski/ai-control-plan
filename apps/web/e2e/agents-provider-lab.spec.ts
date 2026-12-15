@@ -15,6 +15,10 @@ test("Provider Lab is a read-only Agents tab with explicit approval status", asy
     decisions: [{
       model: "gemini-3.6-flash", status: "recommend", attempts: 3, blockers: [],
       evidenceCount: 3, deferredCount: 0, recommendation: "operator_approval_required",
+    }, {
+      // fake-1 is the model the configured fake runtime serves; gemini-3.6-flash is Lab evidence only.
+      model: "fake-1", status: "eligible", attempts: 1, blockers: [],
+      evidenceCount: 1, deferredCount: 0, recommendation: null,
     }],
   } }));
   await page.goto(`${h.origin}/#/agents`);
@@ -33,6 +37,11 @@ test("Provider Lab is a read-only Agents tab with explicit approval status", asy
   await expect(panel).toContainText("Recommendation · operator approval required");
   await expect(panel).toContainText("This recommendation does not enable a model or alter routing.");
   await expect(panel.getByRole("button", { name: /Run|Apply|Enable/ })).toHaveCount(0);
+  // A Lab candidate no configured runtime serves is marked as evidence only, never as runnable.
+  const gemini = panel.locator(".provider-lab-decision").filter({ hasText: "gemini-3.6-flash" });
+  const fake = panel.locator(".provider-lab-decision").filter({ hasText: "fake-1" });
+  await expect(gemini.locator(".provider-lab-runtime")).toHaveText("Lab evidence. Not a configured runtime");
+  await expect(fake.locator(".provider-lab-runtime")).toHaveText("Served by a configured runtime");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("agents-provider-lab-390.png"), fullPage: true });
 });

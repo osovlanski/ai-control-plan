@@ -70,3 +70,32 @@ test("phone width keeps every action reachable without horizontal scroll", async
   expect(overflow).toBeLessThanOrEqual(0);
   await page.screenshot({ path: info.outputPath("agents-compact-390-open.png"), fullPage: true });
 });
+
+test("each row separates connection, quota and fit, and an active cooldown shows on the quota label", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  // Test-layer fixture: the plane reports an active cooldown for fake-b only.
+  await page.route("**/api/cooldowns", (route) => route.fulfill({ json: [
+    { assistantId: B, reason: "rate limit (fixture)", until: new Date(Date.now() + 3_600_000).toISOString() },
+  ] }));
+  for (const width of [375, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${h.origin}/#/agents`);
+    for (const id of [A, B, C]) {
+      const signals = page.getByRole("region", { name: `Assistant ${id}` }).getByRole("group", { name: `Standing of ${id}` });
+      await expect(signals.locator('[data-signal="connection"]')).toHaveText("auth: ok");
+      await expect(signals.locator('[data-signal="fit"]')).toHaveText("fit: decided per mission");
+      // Ready never stands alone: every row carries a quota label beside it.
+      await expect(signals.locator('[data-signal="standing"]')).toHaveText("Ready");
+      await expect(signals.locator('[data-signal="quota"]')).toHaveCount(1);
+    }
+    const quota = (id: string) => page.getByRole("region", { name: `Assistant ${id}` }).locator('[data-signal="quota"]');
+    await expect(quota(B)).toHaveText("quota: cooling down");
+    await expect(quota(B)).toHaveAttribute("data-tone", "warn");
+    // The fake runtime reports no quota probe: unknown, never green.
+    await expect(quota(A)).toHaveText("quota unknown");
+    await expect(quota(A)).toHaveAttribute("data-tone", "muted");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`agents-signals-${width}.png`), fullPage: true });
+  }
+});
