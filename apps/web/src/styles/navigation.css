@@ -10,6 +10,7 @@
 .os-nav-primary .os-nav:last-child, .os-nav-system .os-nav:last-child { margin-top: 0; }
 .os-nav-system .os-nav:last-child { margin-top: 10px; }
 .os-nav-more { display: none; font-family: inherit; cursor: pointer; }
+.os-nav-signout { font-family: inherit; cursor: pointer; }
 .os-nav-more:focus-visible, .os-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .os-spotlight-trigger {
   display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 10px;

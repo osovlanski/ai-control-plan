@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js";
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
+import { useRemoteSession } from "../auth/remote-session.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 const PUBLIC_DESTINATIONS = [{ label: MISSIONS.label, href: "#/shell", group: "Daily work", keywords: "home overview" }];
@@ -29,6 +30,9 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
   const moreButton = useRef<HTMLButtonElement>(null);
   const spotlightTrigger = useRef<HTMLButtonElement>(null);
   const inSystem = system.some(n => n.screen === current);
+  // Remote mode only: Sign out sits last in the System group (rail on desktop, More on phones).
+  const session = useRemoteSession();
+  const remote = publicMode ? null : session;
   useEffect(() => { setMore(false); }, [route.key]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -62,6 +66,10 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
         {system.length > 0 && <div id="os-nav-system" className={`os-nav-system${more ? " is-open" : ""}`}>
           <span className="os-nav-group" aria-hidden="true">System</span>
           {system.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} />)}
+          {remote && <button type="button" className="os-nav os-nav-signout" onClick={remote.signOut}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" /></svg>
+            <span>Sign out</span>
+          </button>}
         </div>}
       </nav>
       <div className="os-rail-foot"><span>{publicMode ? "Public read-only access" : <>Local workspace<br />You stay in command.</>}</span></div>
