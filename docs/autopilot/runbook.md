@@ -223,5 +223,5 @@ Still open, per the [Stage 4 proof matrix](stage4-proof-matrix.md), which holds 
 
 - Nothing for the backup timer or the off-host copy on the reference host: both are installed and working (see `setup/README.md`). The destination stays itay's choice on any other host.
 - G16 (a real night of three items) is OPEN; the TEST ONLY rows still need a host drive.
-- G0 and G26 are PARTIAL (G21 passed on 2026-12-10, see the matrix).
+- G26 is the one PARTIAL row; G0 and G21 passed on the 2026-12-10 host probes (see the matrix).
 - Codex as a fallback lane is P1-0 and is not part of this loop.
