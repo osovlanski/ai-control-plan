@@ -58,3 +58,13 @@
   .os-nav-group { display: none; }
   .os-nav-system .os-nav:last-child { margin-top: 0; }
 }
+
+/* Phones: one compact header row. The screen name lives in the h1, the
+   workspace chip stays in Settings; Search and the Scheduler status stay. */
+@media (max-width: 760px) {
+  .os-topbar { padding: 8px 0; gap: 8px; margin-bottom: 14px; }
+  .os-topbar .os-brand, .os-topbar .os-workspace { display: none; }
+  .os-topbar .os-spotlight-trigger { flex: 0 0 auto; }
+  .os-topbar .os-spotlight-trigger kbd { display: none; }
+  .os-topbar .os-health { flex: 1 1 0; min-width: 0; width: auto; margin-left: 0; flex-wrap: wrap; gap: 2px 8px; }
+}
