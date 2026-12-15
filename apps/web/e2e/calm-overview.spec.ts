@@ -133,3 +133,28 @@ test("calm and diagnostics layouts do not overflow at laptop, tablet and phone w
     expect(await overflow(page), `${name} diagnostics`).toBe(false);
   }
 });
+
+test("a very long goal is clamped to two lines and keeps the badge, next step and action in the first phone viewport", async ({ context }, info) => {
+  h = await boot(4262, "calm-overview-long", { [A]: { provider: "fake" } });
+  const api = await h.privileged();
+  const goal = "Reconcile the quarterly billing exports against the ledger, flag every mismatched invoice, and write up the findings for finance. ".repeat(4).slice(0, 520).trim();
+  expect(goal.length).toBeGreaterThan(500);
+  await api.post("/api/tasks", { data: { goal } });
+  await api.dispose();
+  const page = await h.openApp(context);
+  const current = page.getByRole("region", { name: "Current mission" });
+  for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    const title = current.getByRole("heading").first();
+    // Wait for the real card: the region also renders while the workspace is still loading.
+    await expect(title).toHaveAttribute("title", goal);
+    await page.screenshot({ path: info.outputPath(`calm-long-${name}.png`) });
+    // At most two lines, with the full goal still readable as the tooltip.
+    const lines = await title.evaluate(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+    expect(lines, `${name} title lines`).toBeLessThanOrEqual(2);
+    await expect(current.locator(".badge")).toBeInViewport();
+    await expect(current.locator(".calm-reason")).toBeInViewport();
+    await expect(current.locator(".calm-actions .btn-primary")).toBeInViewport({ ratio: 1 });
+    expect(await overflow(page), `${name} overflow`).toBe(false);
+  }
+});
