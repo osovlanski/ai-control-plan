@@ -284,7 +284,7 @@ async function decisionOverview(page: Page) {
 async function recordViewport(page: Page, testInfo: TestInfo, name: string) {
   const bounds = await page.evaluate(() => {
     const result: Record<string, { x: number; y: number; width: number; height: number; bottom: number }> = {};
-    for (const selector of [".truth-actual", ".truth-shadow", ".decision-why", ".relationship-key", ".mission-shell", ".orbital-map", ".os-main"]) {
+    for (const selector of [".truth-actual", ".truth-shadow", ".decision-why", ".relationship-key", ".overview-switch", ".orbital-map", ".os-main"]) {
       const b = document.querySelector(selector)!.getBoundingClientRect();
       result[selector] = { x: b.x, y: b.y, width: b.width, height: b.height, bottom: b.bottom };
     }
@@ -303,9 +303,12 @@ async function recordViewport(page: Page, testInfo: TestInfo, name: string) {
 async function assertReferenceComposition(page: Page) {
   await decisionOverview(page);
   if (await page.locator(".mission-decision").count()) await assertDecisionViewport(page);
-  const composer = page.getByRole("textbox", { name: "What should Agentic OS do?" });
-  // 1 + 18. The command composer is the primary surface and above the fold.
-  await expect(composer).toBeInViewport();
+  // 1 + 18. The Overview's view switch (Summary | Processes | Map) is above the fold. Since N2 the
+  // composer lives on Missions only, so the Overview has none to hold above the fold.
+  const views = page.getByRole("group", { name: "Overview view" });
+  await expect(views.getByRole("button", { name: "Map", exact: true })).toBeInViewport();
+  await expect(views.getByRole("button", { name: "Map", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toHaveCount(0);
 
   const main = await page.locator(".os-main").boundingBox();
   const map = await page.locator(".orbital-map").boundingBox();
@@ -330,8 +333,8 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // 1a. Initial Overview / command state — the composer is the primary entry.
-  await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toBeInViewport();
+  // 1a. Initial Overview / Map state: the view switch is the header's entry.
+  await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
   await assertReferenceComposition(page);
   await page.screenshot({ path: testInfo.outputPath("demo-b-0-overview.png") });
   await page.screenshot({ path: testInfo.outputPath("demo-b-0-overview-command-state.png") });
@@ -431,12 +434,12 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
   await assertReferenceComposition(page);
   await recordViewport(page, testInfo, "layout-1280x800");
   await page.screenshot({ path: testInfo.outputPath("demo-b-hero-1280x800.png") });
-  await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toBeInViewport();
+  await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.locator(".model-node.is-shadow")).toHaveCount(1);
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // 17. Reduced motion still renders coherently: composer above the fold,
+  // 17. Reduced motion still renders coherently: view switch above the fold,
   // both truths still legible, no overflow.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await assertReferenceComposition(page);
@@ -444,7 +447,7 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
     el.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length);
   expect(animations, "reduced motion stops sphere and relationship animations").toBe(0);
   await page.screenshot({ path: testInfo.outputPath("demo-b-reduced-motion.png") });
-  await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toBeInViewport();
+  await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
   await expect(page.locator(".model-node.is-shadow")).toContainText("SHADOW");
   await expect(page.locator(".model-node.model-actual-chip")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

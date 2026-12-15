@@ -9,7 +9,7 @@ const MISSIONS_SHOWN = 5;
 /**
  * The default Overview: one current mission and one next action. Everything here
  * is read from the same board state the diagnostics use; nothing is recomputed
- * from the kernel and nothing is hidden for good — diagnostics are one click away.
+ * from the kernel and nothing is hidden for good: Processes and Map are one click away.
  */
 export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, onSelect, onOpen, onNewMission, onShowAll }: {
   tasks: Mission[]; current: Mission | undefined; snapshot: Snapshot | null; pulse: FieldPulse;
@@ -86,7 +86,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
           </ul>
         </section>;
       })}
-      {tasks.length > MISSIONS_SHOWN && <button type="button" className="calm-link" onClick={onShowAll}>All {tasks.length} in diagnostics</button>}
+      {tasks.length > MISSIONS_SHOWN && <button type="button" className="calm-link" onClick={onShowAll}>All {tasks.length} on the Map</button>}
     </section>}
   </>;
 }

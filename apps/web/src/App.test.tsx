@@ -45,4 +45,17 @@ describe("public console wiring", () => {
       expect(render(path)).toContain("Page unavailable");
     }
   });
+  it("gives the Overview one header switch, Summary first, and no composer", () => {
+    const markup = render("#/overview");
+    const head = /<div class="board-head overview-head">(.*?)<\/div><\/div><\/div>/.exec(markup)![1]!;
+    expect(head).toContain("<h1>Overview</h1>");
+    expect(head).toMatch(/role="group" aria-label="Overview view">.*aria-pressed="true">Summary<.*aria-pressed="false">Processes<.*aria-pressed="false">Map</);
+    expect(head).toContain(">New mission</button>");
+    // The old topbar toggle and the Overview composer are gone; Missions keeps its composer.
+    expect(markup).not.toContain(">Orbit</button>");
+    expect(markup).not.toContain('aria-label="Mission shell"');
+    expect(markup).not.toContain("Show diagnostics");
+    expect(markup.match(/What should Agentic OS do\?/g)).toHaveLength(1);
+    expect(render("#/shell")).not.toContain('aria-label="Overview view"');
+  });
 });

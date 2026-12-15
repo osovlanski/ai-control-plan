@@ -10,7 +10,8 @@ import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
 import { MISSION_IDEAS_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
-import { useOverviewView } from "./shell-view/viewMode.js";
+import { useOverviewMode } from "./board/overviewMode.js";
+import { OverviewHeader } from "./board/OverviewHeader.js";
 import { About } from "./shell/About.js";
 import { Settings } from "./shell/Settings.js";
 import { WorkspaceFrame } from "./shell/WorkspaceFrame.js";
@@ -22,7 +23,7 @@ export function App() {
   // Keep the legacy route and normalize the `#/mission` alias at the application boundary.
   const route = rawRoute.key === "mission" || rawRoute.key.startsWith("mission/")
     ? readRoute(`#/shell${rawRoute.key.slice("mission".length)}`) : rawRoute;
-  const [view, setView] = useOverviewView();
+  const [mode, setMode] = useOverviewMode();
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -31,9 +32,15 @@ export function App() {
   const previousRoute = useRef(readRoute().key);
   const label = screenLabel(route);
   useEffect(() => {
-    document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && view === "shell");
+    document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && mode === "processes");
     return () => document.documentElement.classList.remove("shell-overview");
-  }, [route.screen, view]);
+  }, [route.screen, mode]);
+  // Missions is where a mission is written: the Overview sends you there with the caret in the goal.
+  const newMission = () => {
+    focusShellDraft.current = true;
+    window.location.hash = "/shell";
+  };
+  const openMission = (taskId: string) => { window.location.hash = `/missions/${encodeURIComponent(taskId)}`; };
 
   useEffect(() => onAuthExpired(() => setExpired(true)), []);
   useEffect(() => {
@@ -69,20 +76,18 @@ export function App() {
     <h1>Session expired — re-open with <code>pnpm --filter @agent-plane/api open</code></h1>
   </div>;
   return <WorkspaceFrame route={route} label={label} main={main} topbar={<>
-    {route.screen === "overview" && <div className="overview-toggle" role="group" aria-label="Overview view">
-      <button type="button" aria-pressed={view === "orbit"} onClick={() => setView("orbit")}>Orbit</button>
-      <button type="button" aria-pressed={view === "shell"} onClick={() => setView("shell")}>Shell</button>
-    </div>}
     {workspace && <span className="os-workspace">{workspace.workspace}</span>}
     <NeedsYouBadge />
   </>}>
     {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}
-    {/* Retain private in-memory drafts while navigating applications. */}
-    <div hidden={route.screen !== "overview" || view !== "orbit"}>
-      <OrbitalBoard active={route.screen === "overview" && view === "orbit"} onOpen={taskId => { window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />
+    {route.screen === "overview" && <OverviewHeader mode={mode} onMode={setMode} onNewMission={newMission} />}
+    {/* Keep the board mounted so its selection survives a trip to another view. */}
+    <div hidden={route.screen !== "overview" || mode === "processes"}>
+      <OrbitalBoard active={route.screen === "overview" && mode !== "processes"} map={mode === "map"}
+        onOpen={openMission} onNewMission={newMission} onShowAll={() => setMode("map")} />
     </div>
-    {route.screen === "overview" && view === "shell" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
-      onOpen={taskId => { window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
+    {route.screen === "overview" && mode === "processes" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
+      onOpen={openMission} />}
     {((route.screen === "shell" && !route.taskId) || route.screen === "ideas") &&
       <nav className="mission-views" aria-label="Mission views">
         <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Conversations</a>

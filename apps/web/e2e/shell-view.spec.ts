@@ -63,7 +63,7 @@ test.afterEach(async () => { await h.close(); await cockpit.close(); rmSync(root
 
 const openShell = async (page: Page) => {
   const toggle = page.getByRole("group", { name: "Overview view" });
-  await toggle.getByRole("button", { name: "Shell", exact: true }).focus();
+  await toggle.getByRole("button", { name: "Processes", exact: true }).focus();
   await page.keyboard.press("Enter");
   const shell = page.getByRole("region", { name: "Shell view" });
   await expect(shell).toBeVisible();
@@ -171,7 +171,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
 
   await page.reload();
   await expect(page.getByRole("region", { name: "Shell view" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Shell", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Processes", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", async ({ context }, info) => {

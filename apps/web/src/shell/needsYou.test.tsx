@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { badgeTarget, needsYouCounts, schedulerSummary } from "./NeedsYouBadge.js";
 import { askedAt, nextStep } from "./MissionShell.js";
+import { renderToStaticMarkup } from "react-dom/server";
+import { NeedsYouRow } from "./NeedsYouRow.js";
 import type { Mission } from "../board/execution.js";
 
 const mission = (id: string, state: string, stage?: string): Mission => ({
@@ -56,5 +58,37 @@ describe("mission wording", () => {
     expect(askedAt(new Date(2026, 11, 14, 14, 20).toISOString(), now)).toMatch(/14.*2:20|2:20.*14/);
     expect(askedAt("", now)).toBe("");
     expect(askedAt("not a date", now)).toBe("");
+  });
+});
+
+describe("Missions needs-you row", () => {
+  const row = (tasks: Mission[], over: { loading?: boolean; error?: string | null } = {}) =>
+    renderToStaticMarkup(<NeedsYouRow tasks={tasks} loading={over.loading ?? false} error={over.error ?? null} />);
+
+  it("renders nothing while nothing needs you, while reading, or after a failed read", () => {
+    expect(row([mission("a", "RUNNING", "working"), mission("b", "COMPLETED", "done")])).toBe("");
+    expect(row([mission("a", "AWAITING_APPROVAL", "needs-you")], { loading: true })).toBe("");
+    expect(row([mission("a", "AWAITING_APPROVAL", "needs-you")], { error: "boom" })).toBe("");
+  });
+
+  it("names the first mission, what it waits for and a way in, with no count when it is the only one", () => {
+    const html = row([mission("b", "RUNNING", "working"), mission("AG 1", "AWAITING_APPROVAL", "needs-you")]);
+    expect(html).toContain('aria-label="Needs you"');
+    expect(html).toContain("Waiting for your approval");
+    expect(html).toContain("status-dot status-waiting");
+    expect(html).toContain("<strong title=\"Goal AG 1\">Goal AG 1</strong>");
+    expect(html).toContain('href="#/shell/AG%201"');
+    expect(html).toContain(">Review</a>");
+    expect(html).not.toContain("more</a>");
+  });
+
+  it("sorts by the plane stage like the badge and sends the rest to Overview", () => {
+    const html = row([mission("a", "WAITING_INPUT", "needs-you"), mission("b", "RUNNING", "needs-you"), mission("c", "LIMIT_PAUSED", "needs-you"),
+      mission("d", "WAITING_INPUT", "queued")]);
+    expect(html).toContain("Waiting for your answer");
+    // A needs-you mission whose effective state names no wait still reads as needs you, never as running.
+    expect(row([mission("x", "RUNNING", "needs-you")])).toContain(">Needs you</span>");
+    expect(html).toContain('href="#/shell/a"');
+    expect(html).toMatch(/href="#\/overview" aria-label="2 more missions need you. Open Overview">\+2 more</);
   });
 });

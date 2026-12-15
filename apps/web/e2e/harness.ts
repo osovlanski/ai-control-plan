@@ -29,12 +29,18 @@ import { mintBootstrapToken } from "../../api/src/auth/bootstrap-token.js";
 export const composerProbe = (m: ConsoleMessage) =>
   /status of 404/.test(m.text()) && /\/api\/tasks\/[^/]+\/(compose|composition(\/budget)?)$/.test(m.location().url);
 
-/** The Overview is calm by default. Specs that read the field, inspector or register open diagnostics first. */
+/** The Overview opens on Summary. Specs that read the field, inspector or register switch it to Map first. */
 export async function showDiagnostics(page: Page) {
-  const bar = page.getByRole("region", { name: "Diagnostics" });
-  const show = bar.getByRole("button", { name: "Show diagnostics" });
-  if (await show.count()) await show.click();
-  await expect(bar.getByRole("button", { name: "Hide diagnostics" })).toHaveAttribute("aria-expanded", "true");
+  const map = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map", exact: true });
+  if (await map.getAttribute("aria-pressed") !== "true") await map.click();
+  await expect(map).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+}
+
+/** Missions is the one place a mission is written. Specs that compose from the Overview go there in place. */
+export async function openMissions(page: Page) {
+  await page.evaluate(() => { window.location.hash = "#/shell"; });
+  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
 }
 
 /**

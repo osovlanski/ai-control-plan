@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { boot, A, type Harness, showDiagnostics } from "./harness.js";
+import { boot, A, type Harness, openMissions, showDiagnostics } from "./harness.js";
 
 let h: Harness;
 test.beforeEach(async () => {
@@ -73,6 +73,9 @@ test("four destinations, keyboard focus, private draft retention, pages behind S
     await expect(nav.getByRole("link", { name: label, exact: true })).toBeFocused();
   }
   const goal = page.getByRole("textbox", { name: "What should Agentic OS do?" });
+  // The draft lives on Missions, the one composer; the Overview has none.
+  await expect(goal).toHaveCount(0);
+  await nav.getByRole("link", { name: "Missions", exact: true }).click();
   await goal.fill("Keep this private draft while I inspect my workspace");
   for (const label of ["Agents", "Settings"]) {
     const link = nav.getByRole("link", { name: label, exact: true });
@@ -100,6 +103,7 @@ test("four destinations, keyboard focus, private draft retention, pages behind S
   await expect(page.getByRole("main").getByRole("heading", { name: "Tools", exact: true, level: 1 })).toBeVisible();
   await page.goForward();
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
+  await nav.getByRole("link", { name: "Missions", exact: true }).click();
   await expect(goal).toHaveValue("Keep this private draft while I inspect my workspace");
   await page.goto(`${h.origin}/#/memory`);
   await page.reload();
@@ -108,32 +112,36 @@ test("four destinations, keyboard focus, private draft retention, pages behind S
   await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
 });
 
-test("inline preview never executes, starts real mission in orbit, and reload preserves diagnostics", async ({ context }, info) => {
+test("inline preview never executes, starts a real mission in its conversation, and the Map shows it", async ({ context }, info) => {
   const page = await h.openApp(context);
-  await showDiagnostics(page);
-  await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Inspect retry behavior");
-  await page.getByLabel("Mission shell").getByText("Context & constraints", { exact: true }).click();
-  await page.getByRole("textbox", { name: "Constraints (one per line)", exact: true }).fill("Keep API compatibility");
-  await page.getByRole("button", { name: "Preview routing", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
+  await openMissions(page);
+  const composer = page.getByRole("region", { name: "Mission workspace" });
+  await composer.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Inspect retry behavior");
+  await composer.getByText("Context & constraints", { exact: true }).click();
+  await composer.getByRole("textbox", { name: "Constraints (one per line)", exact: true }).fill("Keep API compatibility");
+  await composer.getByRole("button", { name: "Preview routing", exact: true }).click();
+  await expect(composer.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
   const mission = h.built.tasks.list().find(t => t.goal === "Inspect retry behavior")!;
   const api = await h.privileged();
   expect((await (await api.get(`/api/tasks/${mission.id}`)).json()).runs).toHaveLength(0);
-  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
-  await page.getByLabel("Mission shell").getByText("Context & constraints", { exact: true }).click();
+  await page.screenshot({ path: info.outputPath("inline-routing-preview.png"), fullPage: true });
+  await composer.getByRole("button", { name: "Run recommended", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/shell/${mission.id}$`));
+  await h.waitForState(mission.id, "COMPLETED");
+  await expect(composer.getByRole("heading", { name: "Inspect retry behavior", level: 1 })).toBeVisible();
+  expect(h.built.tasks.envelope(mission.id).constraints).toContain("Keep API compatibility");
+  // No Memory link next to Mission details: it led to an empty page.
+  const evidence = composer.getByRole("navigation", { name: "Mission evidence" });
+  await expect(evidence.getByRole("link")).toHaveCount(1);
+  await expect(evidence.getByRole("link", { name: "Mission details", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
+  // The Map selects the same mission in the field and the inspector.
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
+  await showDiagnostics(page);
+  await expect(page.locator('.orbital-body[aria-pressed="true"]')).toHaveAttribute("aria-label", new RegExp("Inspect retry behavior"));
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   await expect(inspector.getByRole("heading", { name: "Inspect retry behavior", exact: true })).toBeVisible();
-  await expect(inspector).not.toContainText("Reading routing and execution evidence…");
-  await page.screenshot({ path: info.outputPath("inline-routing-preview.png"), fullPage: true });
-  await page.getByRole("button", { name: "Run recommended", exact: true }).click();
-  await h.waitForState(mission.id, "COMPLETED");
-  await expect(page.getByRole("button", { name: "Selected mission", exact: true })).toBeFocused();
-  await expect(page.locator('.orbital-body[aria-pressed="true"]')).toHaveAttribute("aria-label", new RegExp("Inspect retry behavior"));
-  await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Inspect retry behavior");
-  await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Replying to the agent isn't available yet.");
-  expect(h.built.tasks.envelope(mission.id).constraints).toContain("Keep API compatibility");
-  await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
-  await page.getByRole("button", { name: "Mission details", exact: true }).click();
+  await page.goto(`${h.origin}/#/missions/${encodeURIComponent(mission.id)}`);
   await page.reload();
   await expect(page.getByRole("heading", { name: mission.id, exact: true })).toBeVisible();
   await api.dispose();
@@ -145,13 +153,15 @@ for (const decision of ["Approve", "Deny"] as const) test(`shell ${decision} use
   await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
   await expect.poll(async () => (await (await api.get(`/api/tasks/${id}/sessions`)).json())[0]?.sessionState).toBe("AWAITING_APPROVAL");
   const page = await h.openApp(context);
-  await showDiagnostics(page);
+  // Missions home names the waiting mission in one line, and Review opens its conversation.
+  await openMissions(page);
+  const row = page.getByRole("region", { name: "Needs you" });
+  await expect(row).toContainText("Waiting for your approval");
+  await row.getByRole("link", { name: "Review: Review migration [FAKE:APPROVAL]" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
   await page.reload();
-  await page.getByRole("button", { name: /Select task: Review migration/ }).click();
-  await page.getByRole("button", { name: "Selected mission", exact: true }).click();
   const approval = page.getByRole("group", { name: "Mission approval" });
   await expect(approval).toBeVisible();
-  await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("shell-approval.png"), fullPage: true });
   await approval.getByRole("button", { name: decision, exact: true }).click();
   await h.waitForState(id, decision === "Approve" ? "COMPLETED" : "FAILED");
@@ -164,9 +174,10 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
   await showDiagnostics(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.getByRole("region", { name: "Selected task inspector" }).getByRole("heading", { name: "Your first mission starts here." })).toBeVisible();
+  const views = page.getByRole("group", { name: "Overview view" });
   for (const width of [1440, 1280, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(page.getByRole("button", { name: "Preview routing", exact: true })).toBeInViewport();
+    for (const label of ["Summary", "Processes", "Map"]) await expect(views.getByRole("button", { name: label, exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System" });
     // Four destinations at every width, all on screen; no More menu.
@@ -206,7 +217,7 @@ test("loading and unavailable discovery are explicit", async ({ context }, info)
 
 test("missing mission and routing failure report errors without execution", async ({ context }) => {
   const page = await h.openApp(context);
-  await showDiagnostics(page);
+  await openMissions(page);
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Keep the draft if routing is unavailable");
   await context.route("**/api/tasks/*/route", route => route.fulfill({ status: 503, json: { error: "Routing temporarily unavailable" } }));
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();

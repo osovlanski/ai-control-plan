@@ -6,7 +6,6 @@ import {
   processState, stageCell, contextPressure, quotaFill, quotaPercent, restartOfferedIn, sortRows, toRow, tokensCell, COLUMNS,
   type ProcessDetail,
 } from "./model.js";
-import { readView, writeView, VIEW_KEY } from "./viewMode.js";
 
 const NOW = Date.parse("2026-10-29T12:00:00.000Z");
 const task = (o: Partial<Mission> = {}): Mission => ({
@@ -213,20 +212,5 @@ describe("event log and keys", () => {
     for (const tagName of ["INPUT", "TEXTAREA", "SELECT"]) expect(isTypingTarget({ tagName } as unknown as EventTarget)).toBe(true);
     expect(isTypingTarget({ tagName: "DIV", isContentEditable: true } as unknown as EventTarget)).toBe(true);
     expect(isTypingTarget({ tagName: "BUTTON", isContentEditable: false } as unknown as EventTarget)).toBe(false);
-  });
-});
-
-describe("view preference", () => {
-  it("defaults to orbit and survives a throwing or absent storage", () => {
-    const store = new Map<string, string>();
-    const s = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-    expect(readView(s)).toBe("orbit");
-    writeView("shell", s);
-    expect(store.get(VIEW_KEY)).toBe("shell");
-    expect(readView(s)).toBe("shell");
-    const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-    expect(readView(broken)).toBe("orbit");
-    expect(() => writeView("shell", broken)).not.toThrow();
-    expect(readView(undefined)).toBe("orbit");
   });
 });

@@ -1,7 +1,7 @@
 import { FakeAdapter } from "@agent-plane/adapters";
 import { writeFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
-import { boot, A, composerProbe, type Harness, showDiagnostics } from "./harness.js";
+import { boot, A, composerProbe, type Harness, openMissions, showDiagnostics } from "./harness.js";
 
 let h: Harness;
 let consoleErrors: string[];
@@ -26,12 +26,12 @@ test.afterEach(async () => {
 
 test("Intake never starts a stale goal or constraints after editing a preview", async ({ context }) => {
   const page = await h.openApp(context);
-  await showDiagnostics(page);
+  await openMissions(page);
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Original goal");
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).press("Control+Enter");
   await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "What should Agentic OS do?", exact: true }).fill("Revised goal");
-  await page.getByLabel("Mission shell").getByText("Context & constraints", { exact: true }).click();
+  await page.getByRole("region", { name: "Mission workspace" }).getByText("Context & constraints", { exact: true }).click();
   await page.getByRole("textbox", { name: /^Constraints/ }).fill("Do not modify production");
   await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();

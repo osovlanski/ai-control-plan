@@ -1,6 +1,18 @@
-/* Calm Overview: one current mission and one next action; diagnostics on demand. */
+/* Calm Overview: one current mission and one next action; Processes and Map one switch away. */
 .board-head { margin-bottom: 14px; }
-.diagnostics-toggle { flex-shrink: 0; }
+.overview-head-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; }
+.overview-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
+.overview-switch button {
+  all: unset; box-sizing: border-box; min-height: 34px; padding: 6px 16px;
+  font: 13px/1.6 var(--font-ui); color: var(--text-2); cursor: pointer; text-align: center;
+}
+.overview-switch button + button { border-left: 1px solid var(--line); }
+.overview-switch button:hover { color: var(--text); }
+.overview-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.overview-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Processes follows the system theme (shell-view.css); the header reads in either one. */
+:root.shell-overview .overview-head h1 { color: var(--text); }
+:root.shell-overview .overview-head p { display: none; }
 .calm-overview, .calm-missions {
   min-width: 0; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 16px;
   background: linear-gradient(145deg, #182237a1, #0b1221bf); padding: 20px 24px;
@@ -41,13 +53,19 @@
 .calm-group-count { font-weight: 500; color: var(--text-2); letter-spacing: 0; }
 .calm-group-needs-you h3 { color: var(--tone-human); }
 .calm-group ul { margin-top: 4px; }
-/* Closed diagnostics sit after the mission list: decisions and running work come first. */
-.diagnostics-toggle-below { margin-bottom: 14px; }
 .calm-link { background: none; border: 0; color: var(--accent); padding: 10px 12px 0; font-size: 13px; cursor: pointer; text-decoration: underline; }
 @media (max-width: 760px) {
   .calm-overview, .calm-missions { padding: 16px; }
   .calm-overview h2 { font-size: 18px; }
   .board-head { flex-direction: column; align-items: stretch; gap: 12px; }
-  .diagnostics-toggle .btn { width: 100%; justify-content: center; min-height: 44px; }
+  /* One row on phones: the switch and New mission side by side. */
+  .overview-head-actions { align-items: stretch; flex-wrap: nowrap; gap: 8px; }
+  .overview-switch { flex: 1 1 auto; min-width: 0; }
+  .overview-switch button { flex: 1 1 0; min-height: 44px; padding: 6px 8px; }
+  .overview-new { flex: none; justify-content: center; min-height: 44px; padding-inline: 12px; }
+  /* Processes is a full-height table: on a phone its header is only the switch row. The title stays for screen readers. */
+  :root.shell-overview .overview-head > div:first-child {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   .calm-actions .btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }
 }

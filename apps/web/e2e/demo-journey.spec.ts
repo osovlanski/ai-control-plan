@@ -250,7 +250,7 @@ const LOSSY_STREAM = () => {
 
 const openShell = async (page: Page) => {
   const toggle = page.getByRole("group", { name: "Overview view" });
-  await toggle.getByRole("button", { name: "Shell", exact: true }).click();
+  await toggle.getByRole("button", { name: "Processes", exact: true }).click();
   const shell = page.getByRole("region", { name: "Shell view" });
   await expect(shell).toBeVisible();
   return shell;

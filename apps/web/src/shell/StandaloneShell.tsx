@@ -8,6 +8,7 @@ import { OrbitalField } from "../board/OrbitalField.js";
 import { actualLifecycle, contextPercent, fieldPulse, modelIdentityView, observedModel } from "../orbital.js";
 import { MissionConversation } from "./MissionShell.js";
 import { MissionHistory } from "./MissionHistory.js";
+import { NeedsYouRow } from "./NeedsYouRow.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
 import { api, type SessionInput } from "../api.js";
@@ -40,7 +41,8 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
       <div hidden={!!taskId} className="shell-new-mission">
         <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>
           <p>Set a goal. Inspect the route. Follow the work here.</p></div>
-        <div className="shell-dock"><NewTask draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
+        {/* The needs-you line rides in the dock, so it stays on screen with the composer at every width. */}
+        <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
       {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}
     </section>
@@ -66,7 +68,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
     ? contextPercent(context.observation) : undefined;
   return <>
     <header className="shell-mission-bar"><span className="eyebrow">Mission conversation</span>
-      <nav aria-label="Mission evidence"><a href={controls}>Mission details</a><a href="#/memory">Memory</a></nav></header>
+      <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
     {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
     <details className="shell-execution-summary">
       <summary>Execution details</summary>

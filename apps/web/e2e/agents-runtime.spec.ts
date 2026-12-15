@@ -31,9 +31,13 @@ test("disable reaches routing with its reason, re-enable clears only the overlay
   await page.screenshot({ path: info.outputPath("agents-disabled.png"), fullPage: true });
 
   // The router, not the browser, excludes it: the routing preview carries the router's text.
-  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Check the disabled runtime is skipped");
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
+  // The Map's inspector shows the router's decision for the previewed mission.
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("button", { name: /Select task: Check the disabled runtime is skipped/ }).click();
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   await expect(inspector.getByRole("region", { name: "Decision summary" })).toContainText(B);
   await inspector.getByRole("button", { name: "Decision", exact: true }).click();
