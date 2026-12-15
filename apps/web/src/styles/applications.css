@@ -82,6 +82,7 @@
 .agent-chevron { width: 1ch; color: var(--text-2); }
 .agent-sub { color: var(--text-2); font-size: 0.8rem; overflow-wrap: anywhere; }
 .agent-chip { padding: 1px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.75rem; white-space: nowrap; }
+.agent-signals { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .agent-chip[data-tone="ok"] { color: #8fd3a8; border-color: #8fd3a855; }
 .agent-chip[data-tone="warn"] { color: #f3b565; border-color: #f3b56566; }
 .agent-chip[data-tone="danger"] { color: #f07c7c; border-color: #f07c7c66; }

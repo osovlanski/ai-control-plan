@@ -7,7 +7,7 @@ import { loadConfig } from "../../api/src/config.js";
 import { runtimeCatalogProjection } from "../../api/src/modules/runtime-lifecycle.js";
 import { api, type AssistantLifecycle, type RuntimeCatalog } from "../src/api.js";
 import {
-  agentStanding, agentTally, lifecycleDigest, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
+  agentStanding, agentTally, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, lifecycleDigest, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
 } from "../src/shell/runtime-registry.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -154,5 +154,38 @@ describe("compact Agents row", () => {
   it("tally counts the standings shown", () => {
     expect(agentTally(["Ready", "Ready", "Not ready", "Disabled"])).toBe("4 agents · 2 ready · 1 not ready · 1 disabled");
     expect(agentTally(["Ready"])).toBe("1 agent · 1 ready");
+  });
+});
+
+describe("Agents row signals", () => {
+  it("connection is ok, failed or unknown, and never green without evidence", () => {
+    expect(connectionChip(undefined, { state: "ok" })).toMatchObject({ label: "auth: ok", tone: "ok" });
+    expect(connectionChip({ state: "expired" }, { state: "ok" })).toMatchObject({ label: "auth: failed", tone: "danger" });
+    expect(connectionChip({ state: "missing" }, undefined)).toMatchObject({ label: "auth: failed", tone: "danger" });
+    expect(connectionChip({ state: "unknown" }, undefined)).toMatchObject({ label: "auth: unknown", tone: "muted" });
+    expect(connectionChip(undefined, undefined)).toMatchObject({ label: "auth: unknown", tone: "muted" });
+  });
+
+  it("quota comes from an active cooldown first, then reported limits, else unknown", () => {
+    const limits = [{ window: "5h", usedPercent: 42.4 }, { window: "weekly", usedPercent: 85 }];
+    expect(quotaChip({ cooldown: { reason: "limit", until: "2030-01-01T00:00:00Z" }, cooldownsRead: true, reportsLimits: true, limits }))
+      .toMatchObject({ label: "quota: cooling down", tone: "warn" });
+    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits })).toMatchObject({ label: "quota: 85% used", tone: "warn" });
+    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [limits[0]!] })).toMatchObject({ label: "quota: 42% used", tone: "ok" });
+    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [{ window: "5h", usedPercent: 100 }] })).toMatchObject({ label: "quota: exhausted", tone: "danger" });
+    expect(quotaChip({ cooldownsRead: true, reportsLimits: false, limits })).toMatchObject({ label: "quota unknown", tone: "muted" });
+    expect(quotaChip({ cooldownsRead: true, reportsLimits: true })).toMatchObject({ label: "quota unknown", tone: "muted" });
+    expect(quotaChip({ cooldownsRead: false, reportsLimits: true, limits })).toMatchObject({ label: "quota unknown", tone: "muted" });
+  });
+
+  it("fit is always left to the router", () => {
+    expect(FIT_CHIP).toMatchObject({ label: "fit: decided per mission", tone: "muted" });
+  });
+
+  it("a Lab candidate is configured only when a configured runtime serves that model", () => {
+    const models = new Set(["fake-1"]);
+    expect(labCandidateStanding("fake-1", models).label).toBe("Served by a configured runtime");
+    expect(labCandidateStanding("gemini-3.6-flash", models)).toMatchObject({ label: "Lab evidence. Not a configured runtime", tone: "warn" });
+    expect(labCandidateStanding("gemini-3.6-flash", null).label).toBe("Configured runtime unknown");
   });
 });

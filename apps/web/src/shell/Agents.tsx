@@ -5,7 +5,7 @@ import {
 } from "../api.js";
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
 import {
-  agentStanding, agentTally, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
+  agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
 } from "./runtime-registry.js";
 
 /**
@@ -267,7 +267,7 @@ function AddRuntime({ entries, takenIds, onRecheck }: { entries: RuntimeCatalogE
   );
 }
 
-function ProviderLabPanel() {
+function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<string> | null }) {
   const [status, setStatus] = useState<ProviderLabStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -315,6 +315,7 @@ function ProviderLabPanel() {
                     <span className="agent-chip" data-tone={decision.status === "recommend" ? "ok" : decision.status === "concluded" ? "muted" : "warn"}>
                       {decision.status === "recommend" ? "Recommendation · operator approval required" : decision.status === "concluded" ? "Study concluded" : "Collecting evidence"}
                     </span>
+                    {(() => { const runtime = labCandidateStanding(decision.model, configuredModels); return <span className="agent-chip provider-lab-runtime" data-tone={runtime.tone}>{runtime.label}</span>; })()}
                   </div>
                   <p>{decision.attempts} saved attempts · {decision.evidenceCount} evidence runs · {decision.deferredCount} deferred runs</p>
                   {decision.recommendation === "operator_approval_required" && <p className="provider-lab-approval">This recommendation does not enable a model or alter routing. Operator approval is still required.</p>}
@@ -403,6 +404,9 @@ export function Catalog() {
     }
   };
 
+  const configuredModels = loaded && !unavailable.includes("Assistant discovery")
+    ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? []))
+    : null;
   const labels = new Map((catalog?.runtimes ?? []).map((r) => [r.provider, r.label]));
   const today = changes.filter((c) => Date.now() - Date.parse(c.observed_at) < 86400000);
 
@@ -450,6 +454,8 @@ export function Catalog() {
           const operatorDisabled = lifecycle?.enablement.operator === "disabled";
           const borderColor = cooldown ? `${tokens.warn}66` : lifecycle && !lifecycle.enablement.effective ? `${tokens.danger}55` : undefined;
           const standing = agentStanding(lifecycle, a.enabled);
+          const connection = connectionChip(lifecycle?.auth, core?.auth);
+          const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits });
           const expanded = open.has(a.id);
           const panelId = `agent-details-${a.id}`;
           return (
@@ -461,12 +467,16 @@ export function Catalog() {
                     <strong>{a.id}</strong>
                     <span className="agent-sub">{labels.get(a.provider) ? `${labels.get(a.provider)} (${a.provider})` : a.provider}</span>
                   </button>
-                  <span className="agent-chip" data-tone={standing.tone}>{standing.label}</span>
-                  {core && (
-                    <span className="agent-chip" data-tone={core.auth.state === "ok" ? "ok" : "danger"} title={core.auth.account ? `account ${core.auth.account}` : undefined}>
-                      auth: {core.auth.state}
-                    </span>
-                  )}
+                  <span className="agent-signals" role="group" aria-label={`Standing of ${a.id}`}>
+                    {[
+                      { key: "standing", ...standing, title: "Request-independent checks only." },
+                      { key: "connection", ...connection },
+                      { key: "quota", ...quota },
+                      { key: "fit", ...FIT_CHIP },
+                    ].map((chip) => (
+                      <span key={chip.key} className="agent-chip" data-signal={chip.key} data-tone={chip.tone} title={chip.title}>{chip.label}</span>
+                    ))}
+                  </span>
                   <span className="runtime-actions agent-actions">
                     {lifecycle && (
                       <>
@@ -541,7 +551,7 @@ export function Catalog() {
       <details className="catalog-disclosure"><summary>Model catalog & evidence</summary><ModelCatalogCard /></details>
       </div>
       </div>
-      {activeTab === "provider-lab" && <div id="agents-provider-lab-panel" role="tabpanel" aria-labelledby="agents-provider-lab-tab"><ProviderLabPanel /></div>}
+      {activeTab === "provider-lab" && <div id="agents-provider-lab-panel" role="tabpanel" aria-labelledby="agents-provider-lab-tab"><ProviderLabPanel configuredModels={configuredModels} /></div>}
     </div>
   );
 }
