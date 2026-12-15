@@ -1,0 +1,18 @@
+{
+  "mode": "shadow",
+  "executes": false,
+  "evidenceAsOf": "2026-12-14T09:00:00.000Z",
+  "decomposition": "single-phase",
+  "recommendation": "single",
+  "reason": "no-clear-saving",
+  "single": {
+    "effort": "high",
+    "modelStatus": "no-evidence",
+    "proposal": {
+      "assistantId": "fake-claude",
+      "model": "fake-model",
+      "effort": "high"
+    }
+  },
+  "phases": []
+}

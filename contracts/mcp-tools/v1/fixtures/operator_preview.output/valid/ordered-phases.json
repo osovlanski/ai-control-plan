@@ -1,0 +1,49 @@
+{
+  "mode": "shadow",
+  "executes": false,
+  "evidenceAsOf": null,
+  "decomposition": "ordered-phases",
+  "recommendation": "none",
+  "reason": "no-baseline-route",
+  "single": {
+    "effort": "high",
+    "modelStatus": "no-evidence",
+    "proposal": null
+  },
+  "phases": [
+    {
+      "id": "code",
+      "goal": "Implement the helper",
+      "readOnly": false,
+      "dependsOn": [],
+      "check": "Typecheck the change and verify the requested behavior",
+      "effort": "high",
+      "modelStatus": "no-evidence",
+      "proposal": null
+    },
+    {
+      "id": "tests",
+      "goal": "add regression tests",
+      "readOnly": false,
+      "dependsOn": [
+        "code"
+      ],
+      "check": "Run the focused regression tests",
+      "effort": null,
+      "modelStatus": "withheld-classification",
+      "proposal": null
+    },
+    {
+      "id": "review",
+      "goal": "review the diff",
+      "readOnly": true,
+      "dependsOn": [
+        "tests"
+      ],
+      "check": "Report findings against the diff without making edits",
+      "effort": "medium",
+      "modelStatus": "no-evidence",
+      "proposal": null
+    }
+  ]
+}

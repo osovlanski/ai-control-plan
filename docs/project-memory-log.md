@@ -1337,3 +1337,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 ## 2026-12-12 — Read-only pass stage S1, shadow only (PROPOSED)
 
 - API 2.39, migration 065 (`read_only_pass_records`). `decisions.readOnlyPass.mode` is `off` (default) or `shadow`; `applied` is refused at config load until owner decision D1 (docs/security/read-only-pass-proposal.md §9). Shadow records one row per pre-exec Bash approval and never changes the verdict: every prompt still pauses for a human. Kill file `read-only-pass.disabled` in the workspace dir stops recording without a restart. Plane-lane tasks record `precondition:plane-lane`; only agent-lane (`run_as` agent) Claude tasks can reach `read-only`.
+
+## 2026-12-15 — Operator preview over MCP, phase 1 (PROPOSED)
+
+- API 2.40 adds `POST /api/operator/preview` (`tasks.read`) and MCP tool `operator_preview` (mcp-tools/v1, scope `aos.tasks.read`). Read-only shadow plan from `decomposePrompt`/`previewPromptPlan`; with no evidence source it answers recommendation `none` and no per-phase proposal. The MCP service now requires plane API 2.40. Phase 2 (`create_task` accepting a proposal reference) is not built and needs live evidence and owner approval.

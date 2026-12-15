@@ -35,8 +35,8 @@ export interface VerificationEvidence {
   basis: "plane-records";
 }
 
-/** 2.17 is the first plane whose task read carries stage, pendingApprovals, verification and webLink. */
-export const MIN_API_VERSION: [number, number] = [2, 17];
+/** 2.17 is the first plane whose task read carries stage, pendingApprovals, verification and webLink; 2.40 adds `POST /api/operator/preview`. */
+export const MIN_API_VERSION: [number, number] = [2, 40];
 
 export class PlaneClient {
   constructor(private readonly base: string, private readonly secret: () => string, private readonly timeoutMs = 10_000) {}
@@ -70,6 +70,7 @@ export class PlaneClient {
   }
   async getTask(id: string) { return this.request("GET", `/api/tasks/${encodeURIComponent(id)}`); }
   async createTask(body: Record<string, unknown>) { return this.request("POST", "/api/tasks", body); }
+  async operatorPreview(goal: string) { return this.request("POST", "/api/operator/preview", { goal }); }
   async startTask(id: string, body: Record<string, unknown>) { return this.request("POST", `/api/tasks/${encodeURIComponent(id)}/start`, body); }
 }
 

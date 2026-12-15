@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plane.local/contracts/mcp-tools/v1/operator_preview.output.schema.json",
+  "title": "OperatorPreviewOutput",
+  "description": "operator_preview structuredContent: the plane's read-only shadow plan for one goal. It never executes, creates a task or calls a provider.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "executes",
+    "evidenceAsOf",
+    "decomposition",
+    "recommendation",
+    "reason",
+    "single",
+    "phases"
+  ],
+  "properties": {
+    "mode": {
+      "const": "shadow"
+    },
+    "executes": {
+      "const": false
+    },
+    "evidenceAsOf": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$",
+      "description": "When the evidence behind any proposal was observed; null when there is none."
+    },
+    "decomposition": {
+      "enum": [
+        "ordered-phases",
+        "single-phase",
+        "unsupported",
+        "ambiguous-order",
+        "child-cap"
+      ]
+    },
+    "recommendation": {
+      "enum": [
+        "single",
+        "split",
+        "none"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "no-baseline-route",
+        "unknown-writes",
+        "no-split",
+        "missing-route",
+        "mixed-billing",
+        "insufficient-evidence",
+        "lower-cost-after-overhead",
+        "no-clear-saving"
+      ]
+    },
+    "single": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effort",
+        "modelStatus",
+        "proposal"
+      ],
+      "properties": {
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            null
+          ],
+          "description": "Suggested reasoning effort; null when the model and effort are withheld because the classification does not cover edits."
+        },
+        "modelStatus": {
+          "enum": [
+            "no-evidence",
+            "withheld-classification"
+          ]
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "assistantId",
+                "model",
+                "effort"
+              ],
+              "properties": {
+                "assistantId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "effort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            }
+          ],
+          "description": "A ranked model for this phase, or null. Always null until a live evidence source exists."
+        }
+      },
+      "description": "The whole request as one task."
+    },
+    "phases": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "goal",
+          "readOnly",
+          "dependsOn",
+          "check",
+          "effort",
+          "modelStatus",
+          "proposal"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "code",
+              "tests",
+              "review"
+            ]
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "dependsOn": {
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "review"
+              ]
+            }
+          },
+          "check": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "effort": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              null
+            ],
+            "description": "Suggested reasoning effort; null when the model and effort are withheld because the classification does not cover edits."
+          },
+          "modelStatus": {
+            "enum": [
+              "no-evidence",
+              "withheld-classification"
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "assistantId",
+                  "model",
+                  "effort"
+                ],
+                "properties": {
+                  "assistantId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            ],
+            "description": "A ranked model for this phase, or null. Always null until a live evidence source exists."
+          }
+        }
+      },
+      "description": "Ordered phases; empty unless decomposition is ordered-phases."
+    }
+  }
+}

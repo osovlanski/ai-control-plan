@@ -3,6 +3,7 @@ import fastifyStatic from "@fastify/static";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
@@ -994,6 +995,18 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       return reply.status(201).send(response);
     } finally { release(); }
   };
+
+  // 2.40: Operator preview. Read-only and stateless: no task, reservation, approval, snapshot read or
+  // provider call. `tasks.read` is held by the narrow MCP credential, so no new grant is minted.
+  app.post<{ Body: { goal?: unknown } }>("/api/operator/preview", read.tasks, (req, reply) => {
+    const body = req.body;
+    const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : null;
+    const goal = keys?.length === 1 && keys[0] === "goal" ? body.goal : undefined;
+    if (typeof goal !== "string" || !goal.trim() || goal.length > OPERATOR_PREVIEW_MAX_GOAL) {
+      return refuse(reply, 400, "invalid_input", `goal must be a non-empty string up to ${OPERATOR_PREVIEW_MAX_GOAL} characters and the only field`);
+    }
+    return operatorPreview(goal, now().getTime());
+  });
   app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
 

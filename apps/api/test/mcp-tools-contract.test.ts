@@ -34,9 +34,9 @@ describe("mcp-tools v1 contract", () => {
     }
   });
 
-  it("tools.json lists the four tools with existing schemas, and each schema is closed and self-contained", () => {
+  it("tools.json lists the five tools with existing schemas, and each schema is closed and self-contained", () => {
     const tools = json(join(CONTRACT, "tools.json")).tools as Array<{ name: string; inputSchema: string; outputSchema: string; requiredScope: string }>;
-    expect(tools.map((t) => t.name)).toEqual(["list_tasks", "get_task", "create_task", "start_task"]);
+    expect(tools.map((t) => t.name)).toEqual(["list_tasks", "get_task", "create_task", "start_task", "operator_preview"]);
     for (const t of tools) {
       for (const file of [t.inputSchema, t.outputSchema]) {
         expect([file, existsSync(join(CONTRACT, file))]).toEqual([file, true]);
