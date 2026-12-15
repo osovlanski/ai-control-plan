@@ -37,16 +37,19 @@ never a second workspace or API origin.
 | Orbit | Reuse execution field and effective-state semantics, optionally disclosed | Only participating execution is highlighted |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
-The goal is labelled **recorded in the kernel**, not provider-confirmed delivery.
+The goal is labelled **You asked · <time>**. It is the recorded goal, not provider-confirmed
+delivery; Execution details says so.
 New mission is not a claim to clear an existing provider session. A successful
 start request is not a message-delivery acknowledgement. A lost create response
 is currently ambiguous; inspect history before retrying. Do not manufacture a
 delivery badge.
 
 While `sessionInput.enabled` is false — the default — there is no Send button
-for arbitrary follow-ups: the composer area explains the missing capability and
-offers a new mission and existing controls, and no transcript entry, no ledger
-read and no delivery wording exist at all.
+for arbitrary follow-ups: one grey line under the transcript says replying is
+not available yet and points to Mission details, and no input,
+no transcript entry, no ledger read and no delivery wording exist at all. The
+same single line replaces the input when the capability is on but the mission
+has no live session.
 
 With it on, each follow-up is rendered from the plane's own ledger rather than
 from what the browser remembers sending, so a reload, a second tab and a

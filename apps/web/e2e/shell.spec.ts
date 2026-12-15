@@ -117,7 +117,7 @@ test("inline preview never executes, starts real mission in orbit, and reload pr
   await expect(page.getByRole("button", { name: "Selected mission", exact: true })).toBeFocused();
   await expect(page.locator('.orbital-body[aria-pressed="true"]')).toHaveAttribute("aria-label", new RegExp("Inspect retry behavior"));
   await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Inspect retry behavior");
-  await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Free-text follow-ups are not supported");
+  await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Replying to the agent isn't available yet.");
   expect(h.built.tasks.envelope(mission.id).constraints).toContain("Keep API compatibility");
   await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
   await page.getByRole("button", { name: "Mission details", exact: true }).click();

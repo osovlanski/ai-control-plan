@@ -4,9 +4,9 @@
  * Minimal on purpose: it exists to prove the durable session-input contract end
  * to end, not to be a finished conversation experience. Two rules govern it:
  *
- *  1. With the capability off — the default — it is byte-for-byte the disabled
- *     composer that shipped with Shell mode, saying truthfully that
- *     session-addressed delivery is unavailable.
+ *  1. With the capability off — the default — or with no live session, it
+ *     renders no input at all: one grey line says truthfully that nothing
+ *     can be sent.
  *  2. With it on, the wording never runs ahead of the plane, and a retry reuses
  *     the SAME client message id, so retrying can never produce a second
  *     message.
@@ -34,15 +34,10 @@ export function FollowUpComposer({ enabled, sessionId, inputs = [], onSent }: {
   const [sending, setSending] = useState(false);
 
   if (!enabled || !sessionId) {
-    return <footer className="shell-dock shell-followup">
-      <label htmlFor="shell-followup">Follow-up to this mission</label>
-      <textarea id="shell-followup" disabled rows={2}
-        placeholder={enabled ? "No live session to address." : "Session-addressed text delivery is not available yet."} />
-      <p className="fine-print">{enabled
-        ? "This mission has no live execution session, so there is nothing to address. No text has been sent."
-        : "No text has been sent. Attachments are a future capability. Use approvals above or open the existing mission controls."}</p>
-      <a className="btn" href="#/shell">Start a new mission</a>
-    </footer>;
+    // Nothing can be sent, so no input is drawn: one quiet line says so. No text has been sent.
+    return <p className="shell-followup-off fine-print" role="note">{enabled
+      ? "This mission has no live session to reply to."
+      : "Replying to the agent isn't available yet. Mission details has the full controls."}</p>;
   }
 
   // The plane's record for THIS draft, if one exists yet. The newest generation

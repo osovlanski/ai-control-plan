@@ -56,6 +56,7 @@
 .shell-followup textarea::placeholder { color: var(--text-2); opacity: 1; }
 .shell-followup .btn { display: inline-block; margin-top: 12px; }
 /* Flag-gated follow-up controls; absent from the DOM while the capability is off. */
+.shell-followup-off { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text-3); }
 .shell-followup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .shell-followup-actions .fine-print { margin: 0; overflow-wrap: anywhere; }
 /* The follow-ups you sent, read back from the ledger. Absent while the

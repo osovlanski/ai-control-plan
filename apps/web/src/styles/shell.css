@@ -231,6 +231,28 @@ a {
   font-weight: 500;
   color: var(--text);
 }
+.os-health-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.os-health-link b,
+.os-health-link span {
+  white-space: nowrap;
+}
+.os-health-sep {
+  white-space: pre;
+}
+.os-health-link:hover b,
+.os-health-link:focus-visible b {
+  text-decoration: underline;
+}
+.os-health-warning {
+  color: var(--tone-limit);
+}
 .os-health i {
   width: 7px;
   height: 7px;

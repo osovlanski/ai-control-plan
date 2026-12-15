@@ -125,8 +125,9 @@ test.describe("with the capability off", () => {
 
     await page.goto(`${h.origin}/#/shell/${taskId}`);
     await page.reload();
-    await expect(page.getByRole("textbox", { name: "Follow-up to this mission" })).toBeDisabled();
-    await expect(page.getByPlaceholder("Session-addressed text delivery is not available yet.")).toBeVisible();
+    const workspace = page.getByRole("region", { name: "Mission workspace" });
+    await expect(workspace.locator(".shell-followup-off")).toHaveText("Replying to the agent isn't available yet. Mission details has the full controls.");
+    await expect(workspace.getByRole("textbox", { name: "Follow-up to this mission" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Your follow-up messages" })).toHaveCount(0);
     // Not merely hidden: with the capability off the plane writes no ledger row at all.
     expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(0);

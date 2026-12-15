@@ -56,6 +56,33 @@ test("the default Overview is calm: one current mission, one next action, diagno
   await page.screenshot({ path: info.outputPath("calm-desktop-full.png"), fullPage: true });
 });
 
+test("the top bar badge says what needs you and what runs, and opens that mission", async ({ context }) => {
+  await seeded();
+  const page = await h.openApp(context);
+  const badge = page.locator(".os-topbar").getByRole("status");
+  // The waiting mission is queued, so it is neither; the badge reads the plane's task stage.
+  await expect(badge).toHaveText("1 needs you · 1 running");
+  await expect(badge).toHaveClass(/tone-human/);
+  // The scheduler is not the headline any more: its state is the tooltip.
+  await expect(badge).toHaveAttribute("title", /^Scheduler (armed|idle) · \d+ due · \d+ open$/);
+  await expect(badge).not.toContainText("Scheduler");
+  await badge.getByRole("link", { name: "1 needs you · 1 running" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/shell/${ids.approval}$`));
+  await expect(page.getByRole("group", { name: "Mission approval" })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(badge).toBeInViewport();
+  expect(await overflow(page)).toBe(false);
+});
+
+test("the top bar badge keeps the scheduler warning when its status cannot be read", async ({ context }) => {
+  await seeded();
+  await context.route(/\/api\/scheduler\/status$/, route => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"outage"}' }));
+  const page = await h.openApp(context);
+  const badge = page.locator(".os-topbar").getByRole("status");
+  await expect(badge).toContainText("1 needs you · 1 running");
+  await expect(badge).toContainText("Scheduler status unavailable");
+});
+
 test("the next action opens the mission; other missions that need you are one click away", async ({ context }) => {
   await seeded();
   const api = await h.privileged();
@@ -66,6 +93,8 @@ test("the next action opens the mission; other missions that need you are one cl
   const page = await h.openApp(context);
   const current = page.getByRole("region", { name: "Current mission" });
   await expect(current.getByLabel("Mission counts")).toContainText("2 need you");
+  // More than one: the badge opens the grouped Overview rather than picking one for you.
+  await expect(page.locator(".os-topbar").getByRole("link", { name: "2 need you · 1 running" })).toHaveAttribute("href", "#/overview");
   const first = await current.getByRole("heading").first().textContent();
   await current.getByRole("button", { name: "1 more mission needs you" }).click();
   await expect(current.getByRole("heading").first()).not.toHaveText(first!);

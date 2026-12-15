@@ -339,6 +339,8 @@ export interface TaskDetail {
   profile: string;
   repo_path: string | null;
   branch: string | null;
+  /** The task row's creation time (ISO), already on this read. */
+  created_at?: string;
   envelope: {
     goal: string;
     constraints: string[];

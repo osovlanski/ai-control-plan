@@ -21,17 +21,18 @@ const input = (over: Partial<SessionInput> = {}): SessionInput => ({
 });
 
 describe("follow-up composer and delivery vocabulary", () => {
-  it("stays disabled and says so when the capability is off", () => {
+  it("draws one grey line and no input when the capability is off", () => {
     const html = renderToStaticMarkup(<FollowUpComposer enabled={false} sessionId="run_1" />);
-    expect(html).toContain("Session-addressed text delivery is not available yet.");
-    expect(html).toContain("disabled");
+    expect(html).toContain("Replying to the agent isn&#x27;t available yet.");
+    expect(html).toContain("shell-followup-off");
+    expect(html).not.toContain("<textarea");
     expect(html).not.toContain("Send");
   });
 
-  it("stays disabled when the capability is on but there is no live session", () => {
+  it("draws one grey line and no input when the capability is on but there is no live session", () => {
     const html = renderToStaticMarkup(<FollowUpComposer enabled sessionId={undefined} />);
-    expect(html).toContain("No live session to address.");
-    expect(html).toContain("disabled");
+    expect(html).toContain("This mission has no live session to reply to.");
+    expect(html).not.toContain("<textarea");
   });
 
   it("offers a send addressed to the live session when the capability is on", () => {

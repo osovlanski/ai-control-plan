@@ -18,7 +18,7 @@ invents state, and it never forecasts time.
 | Region | Role |
 |---|---|
 | Left rail | System navigation: **Orbital** (board), **Intake** (new mission), **Agents** (assistant catalog). Same three screens as before; the routes did not change. |
-| Top bar | Brand, workspace, and the **system health pill** — scheduler armed / idle / disabled, due conditions and open dispatches, read from `/api/scheduler/status`. |
+| Top bar | Brand, workspace, and the **needs-you badge** — "N needs you · M running", counted from the plane's task stage (`needs-you`; `working` and `verifying`) through `useBoard()`. One click opens the one mission that needs you (or the one running), otherwise the grouped Overview. Scheduler armed / idle / disabled with due conditions and open dispatches, read from `/api/scheduler/status`, is the tooltip; it stays visible only as a warning when unreadable or disabled. |
 | Command bar | The one obvious way to issue work. Submitting sends the goal to Intake, which creates the task and previews routing before anything runs. |
 | Status row | Running / need you / waiting for the scheduler / settled counts — the same partition the core ring draws. |
 
