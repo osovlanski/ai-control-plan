@@ -3,7 +3,7 @@ import { api, type SessionDetail } from "../api.js";
 import { NewTask } from "../NewTask.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
-import { describeState, verificationFromEvent } from "../orbital.js";
+import { describeState, latestRunVerification, verificationSummaryLabel } from "../orbital.js";
 import { VerificationChecks, VerificationVerdict } from "../VerificationChecks.js";
 
 /** One persistent interaction layer, with an explicit target for every command. */
@@ -84,18 +84,8 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
   const Heading = expanded ? "h1" : "h2";
   const events = snapshot?.events.filter(e => expanded || ["message", "approval.requested", "completed", "error"].includes(e.type)).slice(expanded ? -100 : -3) ?? [];
   const verificationSummary = snapshot?.detail.verification ?? null;
-  const verification = snapshot
-    ? snapshot.events
-      .filter(e => e.run_id === (verificationSummary?.sessionId ?? snapshot.detail.runs.at(-1)?.id))
-      .map(verificationFromEvent)
-      .filter(v => v !== null)
-      .at(-1) ?? null
-    : null;
-  const verificationLabel = verificationSummary?.runState === "interrupted" ? "interrupted"
-    : verificationSummary?.runState !== "completed" ? "in progress"
-      : verificationSummary.passed === true ? "passed"
-        : verificationSummary.passed === false && verificationSummary.checks.blocked > 0 && verificationSummary.checks.failed === 0 ? "blocked"
-          : verificationSummary.passed === false ? "failed" : "result unavailable";
+  const verification = snapshot ? latestRunVerification(snapshot.events, verificationSummary, snapshot.detail.runs.at(-1)?.id) : null;
+  const verificationLabel = verificationSummary ? verificationSummaryLabel(verificationSummary) : "in progress";
   const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId })));
   const respond = async (requestId: string, approved: boolean) => {
     setBusy(true); setNotice("");

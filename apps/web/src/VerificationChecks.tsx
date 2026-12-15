@@ -1,15 +1,15 @@
-import type { VerificationView } from "./api.js";
-import { verificationCheckView, verificationVerdict } from "./orbital.js";
+import type { TaskVerificationSummary, VerificationView } from "./api.js";
+import { verificationCheckView, verificationSummaryLabel, verificationVerdict } from "./orbital.js";
 
 /** Aggregate verdict: the plane's `passed`, read with blocked/skipped counts. */
-export function VerificationVerdict({ verification }: { verification: VerificationView }) {
+export function VerificationVerdict({ verification, testId = "verification-verdict" }: { verification: VerificationView; testId?: string }) {
   const v = verificationVerdict(verification);
   const extra = [v.blocked && v.label !== "blocked" ? `${v.blocked} blocked` : "", v.skipped ? `${v.skipped} skipped` : ""]
     .filter(Boolean)
     .join(", ");
   return (
     <>
-      <strong data-testid="verification-verdict">{v.label}</strong>
+      <strong data-testid={testId}>{v.label}</strong>
       {extra && ` (${extra})`}
     </>
   );
@@ -31,5 +31,37 @@ export function VerificationChecks({ verification }: { verification: Verificatio
         );
       })}
     </ul>
+  );
+}
+
+const CHIP_TONES: Record<string, string> = {
+  passed: "tone-complete",
+  failed: "tone-failed",
+  blocked: "tone-human",
+  interrupted: "tone-failed",
+};
+
+/**
+ * Header chip: the same verdict the Runs & results tab shows, or the plane's summary word when
+ * no event carries the checks, or "not run" when the task has no verification record.
+ */
+export function VerificationChip({ verification, summary, onOpen }: {
+  verification: VerificationView | null;
+  summary: TaskVerificationSummary | null | undefined;
+  onOpen: () => void;
+}) {
+  const label = verification ? verificationVerdict(verification).label : summary ? verificationSummaryLabel(summary) : "not run";
+  return (
+    <button
+      type="button"
+      className={`badge verification-chip ${CHIP_TONES[label] ?? "tone-neutral"}`}
+      data-verification={label}
+      aria-label={`Verification ${label}. Open Runs & results`}
+      title="Open Runs & results"
+      onClick={onOpen}
+    >
+      Verification{" "}
+      {verification ? <VerificationVerdict verification={verification} testId="verification-chip-verdict" /> : <strong data-testid="verification-chip-verdict">{label}</strong>}
+    </button>
   );
 }

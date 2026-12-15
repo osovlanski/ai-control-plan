@@ -1,5 +1,5 @@
 import type { ModelRecommendation } from "@agent-plane/core";
-import type { ResourceWaitStatus, TaskEvent, TaskWait, VerificationCheckView, VerificationView } from "./api.js";
+import type { ResourceWaitStatus, TaskEvent, TaskVerificationSummary, TaskWait, VerificationCheckView, VerificationView } from "./api.js";
 import { missionState, type ExecutionRead } from "./board/execution.js";
 
 /** Presentation vocabulary only; this does not extend the kernel state machine. */
@@ -659,4 +659,26 @@ export function verificationFromEvent(event: Pick<TaskEvent, "type" | "payload">
     });
   }
   return { passed, checks: read };
+}
+
+/**
+ * The newest readable `verification.result` of the run the plane's verification summary names,
+ * or of the task's latest run when there is no summary. Selection only; the checks are the plane's.
+ */
+export function latestRunVerification(
+  events: ReadonlyArray<Pick<TaskEvent, "type" | "payload" | "run_id">>,
+  summary: TaskVerificationSummary | null | undefined,
+  latestRunId: string | undefined,
+): VerificationView | null {
+  const runId = summary?.sessionId ?? latestRunId;
+  return events.filter(e => e.run_id === runId).map(verificationFromEvent).filter(v => v !== null).at(-1) ?? null;
+}
+
+/** The plane's verification summary as one word, for when no event carries the checks. */
+export function verificationSummaryLabel(summary: TaskVerificationSummary): "interrupted" | "in progress" | "passed" | "blocked" | "failed" | "result unavailable" {
+  return summary.runState === "interrupted" ? "interrupted"
+    : summary.runState !== "completed" ? "in progress"
+      : summary.passed === true ? "passed"
+        : summary.passed === false && summary.checks.blocked > 0 && summary.checks.failed === 0 ? "blocked"
+          : summary.passed === false ? "failed" : "result unavailable";
 }
