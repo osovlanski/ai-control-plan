@@ -50,7 +50,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();
   const result = page.getByRole("region", { name: "Mission result and verification" });
   await expect(result).toBeVisible();
-  await expect(result.getByRole("link", { name: "Check details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
+  await expect(result.getByRole("link", { name: "Mission details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
   await expect(result).toContainText(/verification|no verification result/i);
   await expect(page.getByText("You · goal recorded in the kernel", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Follow-up to this mission" })).toBeDisabled();
@@ -64,7 +64,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await page.getByText("Orbit · this mission", { exact: true }).click();
   await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await capture(page, "orbit");
-  await page.getByRole("link", { name: "Mission, routing & traces", exact: true }).click();
+  await page.getByRole("link", { name: "Mission details", exact: true }).first().click();
   await expect(page).toHaveURL(new RegExp(`#/missions/${task.id}$`));
   await page.goBack();
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();

@@ -305,7 +305,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
     }
   };
 
-  if (!detail) return <div><Button variant="secondary" onClick={onBack}>Back to Overview</Button>
+  if (!detail) return <div><Button variant="secondary" onClick={() => { window.location.hash = "/overview"; }}>Back to Overview</Button>
     <p role={readError ? "alert" : "status"} className={readError ? "error" : "muted"}>
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
 
@@ -321,7 +321,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
       {!!unavailable.length && <p role="status" className="error">Unavailable evidence: {unavailable.join(", ")}</p>}
       <div className="task-detail-toolbar" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.8rem", marginBottom: "1rem" }}>
         <Button variant="secondary" onClick={onBack}>
-          ← Overview
+          ← Missions
         </Button>
         <h2 style={{ margin: 0, fontSize: "1.05rem", whiteSpace: "nowrap", fontFamily: tokens.mono }}>{detail.id}</h2>
         <StateBadge state={state} />

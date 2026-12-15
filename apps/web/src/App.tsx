@@ -114,7 +114,7 @@ export function App() {
       onOpen={taskId => { window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
     {((route.screen === "shell" && !route.taskId) || route.screen === "ideas") &&
       <nav className="mission-views" aria-label="Mission views">
-        <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Shell</a>
+        <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Conversations</a>
         <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
       </nav>}
     {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onOpenInShell={(goal, constraints, sourceIdea) => {
@@ -128,7 +128,7 @@ export function App() {
     <div hidden={route.screen !== "shell"}><StandaloneShell draftHandle={shellDraft} active={route.screen === "shell"}
       taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
     {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId}
-      onBack={() => { window.location.hash = "/overview"; }} />}
+      onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
       <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
     {route.screen === "about" && <About />}

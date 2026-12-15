@@ -34,7 +34,7 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
 
     const idea = main.getByRole("region", { name: "Ideas", exact: true }).locator("summary").filter({ hasText: "Plan an overnight run" });
     await expect(idea).toBeVisible();
-    await views.getByRole("link", { name: "Shell", exact: true }).click();
+    await views.getByRole("link", { name: "Conversations", exact: true }).click();
     await expect(goal).toHaveValue("Keep my unsent shell goal");
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
     await page.reload();
@@ -146,7 +146,7 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     page.once("dialog", dialog => dialog.dismiss());
     await open.click();
     await expect(open).toBeVisible();
-    await views.getByRole("link", { name: "Shell", exact: true }).click();
+    await views.getByRole("link", { name: "Conversations", exact: true }).click();
     await expect(goal).toHaveValue("Keep this change");
 
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
