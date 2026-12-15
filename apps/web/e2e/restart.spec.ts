@@ -39,7 +39,7 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
   // One Restart per place: the header only. A notice card naming the route never adds another.
   await expect(detail.getByRole("button", { name: "Restart", exact: true })).toHaveCount(1);
   await expect(detail.locator(".task-detail-toolbar").getByRole("button", { name: "Restart", exact: true })).toHaveCount(1);
-  await detail.getByRole("button", { name: "Sessions", exact: true }).click();
+  await detail.getByRole("button", { name: "Runs & results", exact: true }).click();
   await detail.getByRole("button", { name: session.sessionId, exact: true }).click();
   await detail.getByRole("group", { name: "Pending session approval" }).getByRole("button", { name: "Approve", exact: true }).click();
   await expect(detail.getByRole("alert")).toContainText(`/api/tasks/${taskId}/restart`);

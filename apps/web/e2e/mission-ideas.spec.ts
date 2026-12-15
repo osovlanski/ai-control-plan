@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { A, boot } from "./harness.js";
@@ -195,7 +198,11 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
 });
 
 test("aos creates an unstarted linked mission from the saved idea revision", async ({ context }) => {
-  const harness = await boot(4298, "mission-ideas-cli", { [A]: { provider: "fake" } });
+  // `aos ideas create-task` requires --repo: an absolute path must be an entry of repoAllowlist.
+  const repo = mkdtempSync(join(tmpdir(), "mission-ideas-cli-repo-"));
+  const harness = await boot(4298, "mission-ideas-cli", { [A]: { provider: "fake" } }, undefined, config => {
+    config.repoAllowlist = [repo];
+  });
   const bin = fileURLToPath(new URL("../../cli/bin/aos.mjs", import.meta.url));
   const run = promisify(execFile);
   const aos = async (...args: string[]) => (await run(process.execPath, [bin, ...args], {
@@ -209,7 +216,7 @@ test("aos creates an unstarted linked mission from the saved idea revision", asy
       "--goal", goal, "--success", "Both estimates are visible.\n\n  Include the cost.",
       "--question", "What about weekends?", "--reference-url", "https://example.com/reference");
     const key = randomUUID();
-    const create = ["ideas", "create-task", ideaId, "--idempotency-key", key];
+    const create = ["ideas", "create-task", ideaId, "--repo", repo, "--idempotency-key", key];
     const { taskId } = JSON.parse(await aos(...create, "--json"));
     expect(await aos(...create)).toBe(taskId);
     const sourceIdea = { ideaId, revision: 1 };
@@ -246,5 +253,6 @@ test("aos creates an unstarted linked mission from the saved idea revision", asy
     await expect(main.getByRole("link", { name: "Source idea" }).locator("..")).toContainText("Revision 1");
   } finally {
     await harness.close();
+    rmSync(repo, { recursive: true, force: true });
   }
 });
