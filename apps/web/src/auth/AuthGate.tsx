@@ -1,11 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { onAuthExpired } from "../auth.js";
 import { loadAuthMode, noteActivity, signOut, startSignIn, type AuthMode } from "./remote.js";
+import { RemoteSessionContext, type RemoteSession } from "./remote-session.js";
 
 /**
  * Wraps the app. Local mode renders the app exactly as before. Remote mode (the private Web link)
  * renders the sign-in screen until a remote session exists, and again when it expires or is
- * revoked; the app is never shown without one.
+ * revoked; the app is never shown without one. Sign out is handed to the workspace frame, which
+ * shows it in its own navigation (System group) rather than floating over the content.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<AuthMode | "loading">("loading");
@@ -19,13 +21,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", onInput);
     return () => { window.removeEventListener("pointerdown", onInput); window.removeEventListener("keydown", onInput); };
   }, [mode]);
+  const session = useMemo<RemoteSession>(() => ({
+    signOut: () => { void signOut().then(() => { setWhy("signedout"); setMode("signin"); }); },
+  }), []);
   if (mode === "loading") return null;
   if (mode === "signin") return <SignIn reason={why} />;
   if (mode === "local") return <>{children}</>;
-  return <>
-    {children}
-    <button type="button" className="remote-signout" onClick={() => { void signOut().then(() => { setWhy("signedout"); setMode("signin"); }); }}>Sign out</button>
-  </>;
+  return <RemoteSessionContext.Provider value={session}>{children}</RemoteSessionContext.Provider>;
 }
 
 export function SignIn({ reason, publicMode = false }: { reason: "signin" | "expired" | "signedout"; publicMode?: boolean }) {

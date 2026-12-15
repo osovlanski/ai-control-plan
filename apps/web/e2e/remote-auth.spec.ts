@@ -46,7 +46,16 @@ const tasks = () => rig.db.prepare("SELECT goal FROM tasks ORDER BY created_at")
 async function signIn(page: Page) {
   await expect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with Google" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
+}
+
+/** Sign out lives in the System group: on the rail on desktop, behind More on phones (two taps at most). */
+async function openSignOut(page: Page) {
+  const more = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "More" });
+  if (await more.isVisible()) await more.click();
+  const button = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "Sign out" });
+  await expect(button).toBeVisible();
+  return button;
 }
 
 test("the private link shows sign-in first, then the owner lands on the mission the link named", async ({ page }) => {
@@ -130,7 +139,13 @@ test("idle expiry and sign-out send the app back to sign-in; the old cookie stop
   await expect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
   await signIn(page);
   await shot(page, "5-signed-in-overview");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  // Sign out no longer floats over the content: on the phone it is hidden until More opens, then sits
+  // in the System group in normal flow, so it cannot cover a mission or runtime action.
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  const signOut = await openSignOut(page);
+  expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
+  expect(await signOut.evaluate((el) => el.closest("#os-nav-system") !== null)).toBe(true);
+  await signOut.click();
   await expect(page.getByText("You are signed out.")).toBeVisible();
   await shot(page, "6-signed-out");
   const second = rig.db.prepare("SELECT revoked_reason FROM remote_sessions ORDER BY issued_at").all() as Array<{ revoked_reason: string | null }>;
@@ -139,6 +154,23 @@ test("idle expiry and sign-out send the app back to sign-in; the old cookie stop
   const probe = await page.evaluate(async () => (await fetch("/api/tasks", { credentials: "include" })).status);
   expect(probe).toBe(401);
   void first;
+});
+
+test.describe("desktop rail", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false, userAgent: undefined });
+  test("Sign out sits on the rail in the System group, one tap away, and signs out", async ({ page }) => {
+    await page.goto(`${rig.canonicalOrigin}/`);
+    await signIn(page);
+    const signOut = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "Sign out" });
+    await expect(signOut).toBeVisible();
+    const box = (await signOut.boundingBox())!;
+    const rail = (await page.locator(".os-rail").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(rail.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
+    expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
+    await signOut.click();
+    await expect(page.getByText("You are signed out.")).toBeVisible();
+  });
 });
 
 for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => {
