@@ -1,5 +1,6 @@
 import { describeState } from "../orbital.js";
 import { missionState, type Mission } from "./execution.js";
+import { StatusDot } from "../ui.js";
 
 export const FILTERS = [
   ["all", "All"],
@@ -48,7 +49,8 @@ export function TaskRegister({
       </div>
       <div className="task-rows">
         {tasks.map((t, i) => {
-          const s = describeState(missionState(t));
+          const effective = missionState(t);
+          const s = describeState(effective);
           return (
             <button
               className={`task-row ${selectedId === t.id ? "selected" : ""}`}
@@ -57,7 +59,7 @@ export function TaskRegister({
               onClick={() => onSelect(t.id)}
             >
               <TaskRegisterRow index={i} title={t.goal} subtitle={`${t.id} · ${t.profile}`}
-                state={t.state} description={s} updatedAt={t.updatedAt} />
+                state={t.state} effectiveState={effective} description={s} updatedAt={t.updatedAt} />
             </button>
           );
         })}
@@ -68,11 +70,13 @@ export function TaskRegister({
 }
 
 
-export function TaskRegisterRow({ index, title, subtitle, state, description, updatedAt }: {
+export function TaskRegisterRow({ index, title, subtitle, state, effectiveState, description, updatedAt }: {
   index?: number;
   title: string;
   subtitle: string;
   state: string;
+  /** The `missionState()` the description was read from; the dot follows it. Defaults to `state`. */
+  effectiveState?: string;
   description: ReturnType<typeof describeState>;
   updatedAt: string;
 }) {
@@ -80,7 +84,7 @@ export function TaskRegisterRow({ index, title, subtitle, state, description, up
     {index !== undefined && <span className="row-index">{String(index + 1).padStart(2, "0")}</span>}
     <span className="row-goal"><strong>{title}</strong><small>{subtitle}</small></span>
     <span className={`state-text tone-${description.tone}`}>
-      {description.label}<small>{state}</small>
+      <span className="state-text-label"><StatusDot state={effectiveState ?? state} />{description.label}</span><small>{state}</small>
     </span>
     <time dateTime={updatedAt}>
       {new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}

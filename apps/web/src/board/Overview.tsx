@@ -1,7 +1,7 @@
 import type { FieldPulse } from "../orbital.js";
-import { describeState } from "../orbital.js";
 import { missionState, type Mission } from "./execution.js";
 import type { Snapshot } from "./Inspector.js";
+import { MissionStatus } from "../ui.js";
 
 /** The same partition as the sphere, with absent and stale reads explicit. */
 export function SystemOverview({ pulse, loading, error, hasSnapshot, attentionSelected, onAttention }: {
@@ -41,7 +41,7 @@ export function MissionActivity({ tasks, selectedId, snapshot, loading, error, o
       <h2>Needs attention</h2><p className="feed-scope">Approval, input or limit</p>
       {loading ? <p className="feed-empty">Reading task state…</p> : error ? <p className="feed-empty">Task read unavailable. Check the register snapshot below.</p>
         : attention.length === 0 ? <p className="feed-empty">{uncertain ? "No confirmed attention states. Some runtime and approval reads are unavailable." : "No missions in an attention state."}</p>
-        : <ul>{attention.slice(0, 3).map(t => <li key={t.id}><button onClick={() => onSelect(t.id)} aria-pressed={selectedId === t.id}><strong>{t.goal}</strong><span className={`tone-${describeState(missionState(t)).tone}`}>{describeState(missionState(t)).label}</span></button></li>)}</ul>}
+        : <ul>{attention.slice(0, 3).map(t => <li key={t.id}><button onClick={() => onSelect(t.id)} aria-pressed={selectedId === t.id}><strong>{t.goal}</strong><MissionStatus state={missionState(t)} /></button></li>)}</ul>}
       {attention.length > 3 && <a href="#mission-register">All {attention.length} in the register ↓</a>}
     </section>
   </div>;

@@ -5,6 +5,7 @@ import { DecisionView } from "../Composition.js";
 import { readRepository, writeRepository } from "./repository.js";
 import { composeFor } from "../NewTask.js";
 import { useBoard } from "../board/useBoard.js";
+import { StatusDot } from "../ui.js";
 import { Inspector } from "../board/Inspector.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import {
@@ -335,7 +336,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           {rows.map(r => <tr key={r.pid} aria-selected={r.pid === current?.pid} className={`sv-row st-${r.state.toLowerCase()}`}
             onClick={() => { setSelectedId(r.pid); setConfirm(null); }} onDoubleClick={() => { setSelectedId(r.pid); setInspecting(true); }}>
             <td className="sv-pid">{r.pid}</td>
-            <td title={r.rawState}>{r.state}</td>
+            <td title={r.rawState}><span className="sv-state"><StatusDot state={r.rawState} />{r.state}</span></td>
             <td className={`sv-wide ${dim(r.stage)}`} title={r.stageRule || undefined}>{r.stage}</td>
             <td className={`sv-wide ${dim(r.phase)}`}>{r.phase}</td>
             <td className="sv-wide">{r.assistant}</td>

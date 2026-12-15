@@ -1,6 +1,7 @@
 import { describeState, nextStep, type FieldPulse } from "../orbital.js";
 import { executionRead, missionState, overviewGroup, type Mission, type OverviewGroup } from "./execution.js";
 import type { Snapshot } from "./useMissionSnapshot.js";
+import { MissionStatus, StatusDot } from "../ui.js";
 
 const ATTENTION = ["WAITING_INPUT", "AWAITING_APPROVAL", "LIMIT_PAUSED"];
 const MISSIONS_SHOWN = 5;
@@ -55,7 +56,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
     <section className={`calm-overview calm-${described.tone}`} aria-label="Current mission">
       <div className="calm-top">
         <span className="eyebrow">{needsYou ? "Needs you" : "Current mission"}</span>
-        <span className={`badge tone-${described.tone}`}>{described.label}</span>
+        <span className={`badge has-status-dot tone-${described.tone}`}><StatusDot state={state} pauseKind={pauseKind} />{described.label}</span>
       </div>
       <h2 title={current.goal}>{current.goal}</h2>
       <p className="calm-reason">{next}</p>
@@ -79,12 +80,9 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
         return <section key={key} className={`calm-group calm-group-${key}`} aria-labelledby={id}>
           <h3 id={id}>{label} <span className="calm-group-count">{count}</span></h3>
           <ul>
-            {rows.map(t => {
-              const s = describeState(missionState(t));
-              return <li key={t.id}><button type="button" aria-pressed={t.id === current.id} onClick={() => onSelect(t.id)}>
-                <strong>{t.goal}</strong><span className={`tone-${s.tone}`}>{s.label}</span>
-              </button></li>;
-            })}
+            {rows.map(t => <li key={t.id}><button type="button" aria-pressed={t.id === current.id} onClick={() => onSelect(t.id)}>
+              <strong>{t.goal}</strong><MissionStatus state={missionState(t)} />
+            </button></li>)}
           </ul>
         </section>;
       })}

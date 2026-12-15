@@ -963,6 +963,11 @@
 .state-text::before {
   content: none;
 }
+.state-text-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .task-row time {
   font-size: 11px;
   color: var(--text-3);

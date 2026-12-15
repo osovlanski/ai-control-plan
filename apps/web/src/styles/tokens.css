@@ -38,6 +38,12 @@
   --tone-failed: #f07c7c; /* FAILED */
   --tone-neutral: #9aa8bc; /* CREATED / CANCELLED / unknown */
 
+  /* Status dot: four fixed colours over the tones above (ui.tsx statusKind). */
+  --status-running: #5fd18e; /* green: running, routing, handing off */
+  --status-waiting: #f3b565; /* amber: needs you, scheduler wait, limit */
+  --status-failed: #f07c7c; /* red: failed */
+  --status-idle: #8a97ab; /* grey: completed, cancelled, ready, unknown */
+
   /* Geometry */
   --r-1: 6px;
   --r-2: 10px;
@@ -80,6 +86,30 @@
   color: var(--tone);
 }
 
+/* One mission status everywhere: a fixed-colour dot plus the plane's label. */
+.status-running { --status: var(--status-running); }
+.status-waiting { --status: var(--status-waiting); }
+.status-failed { --status: var(--status-failed); }
+.status-idle { --status: var(--status-idle); }
+.status-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--status, var(--status-idle));
+  vertical-align: middle;
+}
+/* A badge that carries the status dot drops its own tone dot. */
+.badge.has-status-dot::before { content: none; }
+.status-running .status-dot, .status-dot.status-running { box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-running) 22%, transparent); }
+.mission-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 /* Only the Overview Shell opts its shared chrome into the system palette. */
 :root.shell-overview {
   color-scheme: light;
@@ -103,6 +133,10 @@
   --tone-complete: #1d6b3b;
   --tone-failed: #b42323;
   --tone-neutral: #5c6676;
+  --status-running: #1d7a43;
+  --status-waiting: #a35c00;
+  --status-failed: #b42323;
+  --status-idle: #6b7586;
 }
 @media (prefers-color-scheme: dark) {
   :root.shell-overview { color-scheme: dark; }
@@ -113,5 +147,6 @@
     --text: #e8eef4; --text-2: #a3b1be; --text-3: #96a3ba; --accent: #9bb9ff;
     --tone-active: #9bb9ff; --tone-human: #f3b565; --tone-resource: #8ea4c9; --tone-limit: #f0895c;
     --tone-handoff: #c9bdf5; --tone-complete: #8fd3a8; --tone-failed: #f07c7c; --tone-neutral: #9aa8bc;
+    --status-running: #5fd18e; --status-waiting: #f3b565; --status-failed: #f07c7c; --status-idle: #8a97ab;
   }
 }
