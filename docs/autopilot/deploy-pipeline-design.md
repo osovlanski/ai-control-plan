@@ -1,0 +1,443 @@
+# Deploy pipeline design: from GitHub to the OCI box
+
+Status: **PROPOSED, design only (2026-12-15).** Nothing here is built or installed. No OCI host was
+read for this document; it was written in a cloud container from the repository and the project's
+notes. Every claim about the live box is marked **unverified** unless a repo doc states it, and the
+repo doc is named. Manual deploys continue unchanged until the owner moves a phase forward
+(`daily-readiness.md` section 2 and the manual command sheet the owner used on 2026-12-15).
+
+Scope: the Plane (`apps/api`) and its web build (`apps/web/dist`) in the operator checkout on the
+reference host. Cockpit, the notifier, the `aos` CLI install, root-owned files under `setup/` and
+the public gateway are out of scope (section 9).
+
+## 0. Summary
+
+- **Recommendation: option A, a pull-based deploy that runs on the box.** The box fetches an
+  approved commit over the HTTPS egress the plane user already has. Nothing in GitHub holds a
+  credential for the box, and nothing on the internet can start a deploy.
+- **The approval is itay's.** Phase 1: itay types one command on the box. Phase 2 (optional): an
+  SSH-signed `deploy/*` tag made on itay's own device, checked on the box against a root-owned
+  allowed-signers file. A GitHub button, a release or an unsigned tag is **not** an approval,
+  because the plane's own GitHub token (D-3, `contents:write`) can create refs.
+- **B (Actions pushing over SSH or Tailscale) is rejected** because it puts a box credential in
+  GitHub. **C (a self-hosted runner on the box) is rejected** because the repository is public, and
+  GitHub's own guidance is that self-hosted runners should almost never serve public repositories.
+- **Guard rails:** refuse during a window (or within 60 min of one), with a non-final attempt, an
+  active task or a populated agent slice; back up first; send any migration, lockfile, `setup/`
+  or install-config change to a human; `scripts/verify-deploy.sh` plus a soak is the pass/fail gate;
+  roll back automatically to the previous SHA; write a deploy record every time, refusals included.
+- **Rollout:** phase 0 adds verification in CI only (no box contact). Phase 1 is an owner-triggered
+  deploy script on the box. Phases 2 and 3 are optional and each needs its own go.
+
+## 1. What exists today
+
+| Fact | Source | Status |
+|---|---|---|
+| Plane unit `agent-plane-operator.service` (user unit of the plane user), run from the checkout `~/workspace/personal/ai-control-plan-operator`; DB `~/.agent-plane/personal/agent-plane.db`; backups in `~/.agent-plane/personal/backups/`; deploy records in `~/.agent-plane/personal/deployments/` | `daily-readiness.md` ("as observed on 2026-12-09") | repo doc |
+| Local API port 4176, boot about 35 s | `runbook.md` sections 0 and 8 | repo doc |
+| Maintenance sequence: back up, preflight (no non-final attempt, no open window, clean checkout), detach to `origin/main`, install with the pinned pnpm, build web, restart, verify, record; rollback = previous SHA, plus the DB copy if a migration ran | `daily-readiness.md` section 2 | repo doc |
+| Migrations apply on boot, forward only, recorded in `schema_migrations`; no down migrations | `apps/api/src/db/index.ts` | code |
+| `aos-backup.service` / `.timer` installed and working, with an off-host hook | `runbook.md` "Not built yet", `daily-readiness.md` checks 4 and 6 | repo doc |
+| Egress table S1 limits **only** `aos-agent` to Anthropic's ranges; the plane user's HTTPS egress is unaffected | `least-privilege-plan.md` status and section 5 ("plane user … unaffected") | repo doc |
+| Sudo narrowing S2: the plane user has no blanket NOPASSWD; only the two wrappers and `aos-status` run without a password | `least-privilege-plan.md` status and section 3 | repo doc |
+| The plane holds a GitHub token with `contents:write` and `pull_requests:write` (D-3) in `~/.agent-plane/personal/github-token` | auto-copilot plan section H; `project-memory-log.md` P0-6 box setup | repo doc |
+| `scripts/verify-deploy.sh`: read-only, exit 0 PASS / 1 FAIL / 2 BLOCKED; sections 1, 2 and 4 need no host access | `runbook.md` section 8, the script header | repo (merged #492) |
+| `osovlanski/ai-control-plan` is a **public** repository | GitHub API, read 2026-12-15 | checked |
+| Branch protection and rulesets on `main` and on tags | API answered 403 to this session | **unverified** |
+| The operator checkout's `origin` URL (HTTPS or SSH), the git version, whether `sqlite3` is installed, the pinned pnpm path `~/.local/lib/agent-plane-operator/bin` | the owner's command sheet of 2026-12-15 (not in the repo) | **unverified** |
+| The host has one CPU | project notes only | **unverified** |
+| DB file modes set by an `ExecStartPre` hook in the unit | project notes only | **unverified** |
+| CI: `.github/workflows/ci.yml` runs install, typecheck, lint, build, deterministic tests and integration legs on every PR and on pushes to `main`; the stable check name is `check` | the workflow file | repo |
+
+## 2. What a deploy is, security-wise
+
+Deploying a commit means **running that commit's code as the plane user**. The plane user owns the
+SQLite database, the bearer credential file, the operator secret's hash, the GitHub write token and
+the remote listener behind Tailscale. The agent boundary (auto-copilot plan section C.0) keeps
+`aos-agent` away from all of that, but it does nothing against code the plane itself runs.
+
+So the pipeline cannot make a malicious merged commit safe. What it decides is:
+
+1. **Who can cause a deploy** and of which commit (the approval gate).
+2. **What extra credential exists** for the deploy and who can steal it (the trust surface).
+3. **What happens when the new code is bad** by accident (guard rails, rollback).
+
+Attackers and failures considered:
+
+| # | Source | Example |
+|---|---|---|
+| T1 | A compromised GitHub account session or a GitHub-side compromise | someone approves an environment, creates a release or pushes a tag in itay's name |
+| T2 | A compromised workflow, action or Actions secret | a merged PR edits a workflow, or a third-party action is hijacked |
+| T3 | The plane's own GitHub token | an autopilot bug or a hostile model output makes the plane create a ref |
+| T4 | A fork pull request | a stranger opens a PR against the public repo |
+| T5 | A bad but honest commit | it boots badly, breaks the web, or needs a config key the box lacks |
+| T6 | A dependency change | a new package's install script runs as the plane user |
+
+## 3. Options
+
+### A. Pull-based deploy on the box
+
+A script on the box (`aos-deploy`, run as the plane user) fetches an approved commit from the
+public repository over HTTPS, checks it, and runs the maintenance sequence with guard rails.
+Phase 1 starts it by hand; phase 2 may start it from a user timer.
+
+- **Credential and trust surface.** No new credential. The repository is public, so the fetch is
+  anonymous HTTPS (`git fetch https://github.com/osovlanski/ai-control-plan <ref>`), whatever
+  `origin` is set to. The CI status check is read from the public REST API, also anonymously
+  (rate limit 60 requests an hour, which is plenty). Nothing outside the box can reach in.
+- **Egress and sudo fit.** Fits both as they are. The plane user's HTTPS egress is not limited by
+  S1. Every step (git, pnpm, build, `systemctl --user restart`, the backup unit, a read-only
+  `sqlite3`) runs as the plane user without sudo, so S2 is untouched. A change under `setup/`
+  needs root and is therefore always a human deploy (section 6.3).
+- **Blast radius if CI or the repo is compromised.** A compromised CI (T2) can only make a check
+  green; it cannot start a deploy or reach the box. A compromised GitHub account (T1) or the
+  plane's token (T3) can push a commit or a tag, but in phase 1 nothing deploys without itay at the
+  box, and in phase 2 nothing deploys without a signature from a key that is not on GitHub or on
+  the box. A malicious commit that itay himself approves is not stopped (section 2).
+- **Owner approval.** Phase 1: itay runs `aos-deploy <sha>` in his own SSH session and answers the
+  confirmation, which shows the commit range and its class. Phase 2: itay creates an SSH-signed
+  annotated tag `deploy/<yyyymmdd>-<n>` on his device and pushes it; the box verifies it with
+  `git verify-tag` against `/etc/aos/deploy-allowed-signers` (root-owned, written once by itay).
+- **Window and attempt refusal.** The script reads the plane's database read-only, exactly as the
+  daily check does, and refuses on the conditions in section 6.1. It checks again just before the
+  restart.
+
+### B. GitHub Actions pushing to the box over SSH or Tailscale
+
+A workflow job in a protected GitHub environment (required reviewer: itay) connects to the box and
+runs the deploy there.
+
+- **Credential and trust surface.** A new long-lived credential stored in GitHub: an SSH private key
+  for a box user, or a Tailscale auth key or OAuth client that joins the runner to the tailnet. For
+  SSH, the box must accept inbound SSH from GitHub's runner address ranges (very broad cloud
+  ranges), or the runner must join the tailnet. A tailnet runner can reach whatever the tailnet ACL
+  allows, which today includes the plane's remote listener and SSH (**unverified**: the ACL was not
+  read).
+- **Egress and sudo fit.** Egress is unchanged, but **ingress grows**: a new inbound path or a new
+  tailnet member. To restart the plane's user unit the key must log in as the plane user, the most
+  privileged non-root user on the box. A `command="aos-deploy …"` forced command in
+  `authorized_keys` narrows it, but the key still authenticates as that user. No sudo change.
+- **Blast radius if CI or the repo is compromised.** T1 and T2 become box access: whoever can
+  approve the environment, or change a workflow that references it, or hijack an action used in the
+  job, gets the key's authority. Environment secrets are released only after the approval and only
+  to jobs that reference the environment, which helps against T4, not against T1 or T2. If the
+  forced command is bypassed, that is a shell as the plane user.
+- **Owner approval.** GitHub environment with required reviewer itay and "prevent self-review" off
+  (single owner). The approval is a click in GitHub, so it is exactly as strong as itay's GitHub
+  session (T1). To be safe against T1 the box would still have to verify a signed tag, at which
+  point B is A plus an inbound credential.
+- **Window and attempt refusal.** Only on the box (the job would call the same script), so B adds
+  nothing here.
+
+### C. A self-hosted Actions runner on the box
+
+- **Credential and trust surface.** The runner registers with GitHub and keeps an outbound
+  long-poll connection; its registration token lives on the box. It runs **any** job routed to its
+  labels, as its Unix user, with code from the workflow at the triggering ref. It updates itself
+  from GitHub.
+- **Egress and sudo fit.** The outbound connection fits the plane user's egress. If the runner is
+  the plane user, every job has the plane's full authority. If it is a separate user, restarting
+  the plane's user unit needs a new sudo or polkit rule, which undoes part of S2.
+- **Blast radius.** The worst of the three. GitHub's security guidance says self-hosted runners
+  should almost never be used for public repositories, because anyone can open a pull request and
+  compromise the environment ([Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use),
+  read 2026-12-15). T2 and T4 both become code execution on the production box.
+- **Owner approval.** Environment approval as in B, with the same weakness against T1.
+- **Window and attempt refusal.** Same script as A, but it would run inside a job that already
+  executes repository code before the check.
+
+### Comparison
+
+| | A. Pull on the box | B. Actions push | C. Self-hosted runner |
+|---|---|---|---|
+| New credential | none | box key or tailnet key in GitHub | runner registration on the box |
+| New inbound path | none | SSH from GitHub, or a tailnet member | none (outbound poll) |
+| Fits S1 egress / S2 sudo unchanged | yes / yes | yes / yes, with a forced command | yes / no, if the runner is a separate user |
+| CI compromise (T2) reaches the box | no | yes | yes |
+| GitHub session compromise (T1) deploys | no (phase 1: itay at the box; phase 2: signature) | yes, unless the box also verifies a signature | yes |
+| Plane token (T3) deploys | no | no | possibly (it can push a workflow change to a branch) |
+| Fork PR (T4) runs on the box | no | no | possible; GitHub advises against it |
+| Works from the phone | no in phase 1 (needs SSH or a Remote Control session); phase 2 needs the signing device | yes | yes |
+| New moving parts | one script, later a timer | workflow, environment, key or tailnet node | runner service with self-update |
+
+## 4. Recommendation
+
+Choose **A**. It adds no credential and no inbound path, fits S1 and S2 as installed, and is the
+only option where neither a CI compromise nor a GitHub session compromise can deploy. Its cost is
+that the approval needs itay at a terminal (phase 1) or a signing device (phase 2), not a phone tap.
+That matches the current rule that the box changes only with itay's hands on it.
+
+GitHub Actions keeps a role: it **verifies** (phase 0) and its `check` result is one of the
+conditions the box reads. It never holds a box credential.
+
+## 5. The approval gate
+
+| Phase | What counts as approval | What does not |
+|---|---|---|
+| 1 | itay runs `aos-deploy <sha>` in his own terminal on the box and types `yes` at the confirmation | a Claude thread running it on his behalf without his typed go in that thread; any GitHub object |
+| 2 | an annotated `deploy/*` tag, SSH-signed by a key listed in `/etc/aos/deploy-allowed-signers`, whose commit is an ancestor of `origin/main` and has CI `check` = success | an unsigned tag; a tag signed by a key that is only registered on GitHub; a GitHub release or environment approval; anything the plane's token can create |
+
+Every phase also requires, checked on the box:
+
+- the commit is reachable from a freshly fetched `origin/main` (`git merge-base --is-ancestor`), so
+  only merged code deploys and the D-10 rule (no auto-merge, itay merges) carries over;
+- the `check` check run for that exact SHA concluded `success` (public REST API, anonymous);
+- the commit is newer than what is deployed (no silent downgrade; a rollback is its own command).
+
+Why a signature and not "a tag exists": the plane's GitHub token can create refs (T3), and a GitHub
+session can be phished (T1). The signing key lives on itay's own device, the allowed-signers file is
+root-owned on the box (installed with the password, like the wrappers), and neither GitHub nor the
+plane process can add to it. A tag ruleset on GitHub that limits who may create `deploy/*` is a
+useful second layer, but it is not the gate (its state is **unverified**; the API refused this
+session).
+
+## 6. Guard rails
+
+The order below is the script's order. Each step writes into the deploy record (6.8). Any refusal
+or failure before the restart leaves the running plane untouched.
+
+### 6.1 Refuse to run
+
+Read with `sqlite3 "file:$DB?mode=ro"`, which needs no credential and is safe while the plane runs
+(`daily-readiness.md`). Table and column names below are from the migrations on main; the box
+schema is **unverified** but matches when the deployed SHA has the same migrations.
+
+| Condition | Read | Why |
+|---|---|---|
+| A window is open, or opens within 60 minutes | `autopilot_windows` with `opens_at <= now+60m and closes_at > now` | the Daily Driver must not be restarted under it; 60 minutes covers install, build, soak and a rollback on a slow host |
+| A non-final attempt exists | `autopilot_attempts where final_at is null` | the runbook's stuck-attempt rule; a restart mid-attempt is the G3 crash path, not a deploy |
+| An interactive task is active | `tasks where state in ('ROUTING','RUNNING','HANDING_OFF','WAITING_RESOURCE','LIMIT_PAUSED')` | a restart would cut a session the owner may be watching. `WAITING_INPUT` does not block: old ones linger for days |
+| The agent slice is populated | `cgroup.events` of `aos-agent`'s `user-<uid>.slice`, as `host-admission.ts` reads it | a process is still running as the agent |
+| A restore is pending | `GET /api/autopilot/restore` needs a credential, so read the `restored_at.json` marker instead | a restore must be reconciled by hand first |
+| A freeze is set | the file `~/.config/aos/deploy-freeze` exists | itay's off switch, no edit needed |
+| The last automated deploy rolled back twice in a row | the deploy record index | stop and wait for itay |
+| Another deploy holds the lock | `flock` on `~/.agent-plane/personal/deployments/.lock` | one deploy at a time |
+| Free disk below a floor | `df` on the home filesystem | install and build need room; the backup needs room |
+
+The same window, attempt, task and slice checks run **again immediately before the restart**. If
+anything changed, the script stops without restarting and rolls the checkout back (6.7).
+
+### 6.2 Preflight
+
+- The checkout is clean (`git status --porcelain` empty) and `HEAD` equals the last PASS record.
+  A difference means someone changed the box by hand: refuse.
+- The unit is `active` with the expected `NRestarts`.
+- Fetch `origin/main` and the target over anonymous HTTPS; check ancestry, CI `check` and, in
+  phase 2, the tag signature (section 5).
+
+### 6.3 Classify the change; some classes need a human
+
+`git diff --name-only <deployed> <target>` decides the class. **Automated deploys take only the
+`auto` class.** Every other class stops before the backup with a message that names the paths and
+points to the manual sequence.
+
+| Class | Paths or signal | Reason |
+|---|---|---|
+| `migration` | `apps/api/src/db/migrations/**` | forward-only; rolling back the code then needs a DB restore and a stopped plane |
+| `deps` | `pnpm-lock.yaml`, any `package.json`, `pnpm-workspace.yaml` (`onlyBuiltDependencies`, `patchedDependencies`), `patches/**`, `.npmrc` | new install scripts run as the plane user (T6); a changed pnpm or Node pin |
+| `host` | `setup/**` | needs root (`aos-setup` with the password); the box copy of a wrapper never updates from git |
+| `contract-major` | the major of `CONTROL_PLANE_API_VERSION` changes | Cockpit consumes the API and checks versions; a major bump needs the Cockpit side too |
+| `guard` | `scripts/verify-deploy.sh` or the deploy script itself | the installed copies are what run; a change here is a reinstall by itay, not a deploy |
+| `auto` | anything else | |
+
+A config key that the new code needs and the box lacks cannot be detected from paths. The health
+gate catches a failed boot; a refused autopilot start (`settings` in `GET /api/autopilot`) shows in
+the next morning report. That is a residual (section 10).
+
+### 6.4 Backup
+
+`systemctl --user start aos-backup.service`, wait for it, then read its journal for
+`"integrity": "ok"` and `off-host copy done`, as in daily check 4. Record the file name and sha256.
+No backup, no deploy. For the `auto` class the backup is insurance only: rollback never restores the
+database, because no migration ran.
+
+### 6.5 Install and build without touching the live tree (phase 2 target)
+
+Phase 1 copies the proven manual flow: detach the operator checkout to the target, `pnpm install
+--frozen-lockfile` with the pinned pnpm under `env -i`, then `pnpm --filter @agent-plane/web build`.
+Two weaknesses of the in-place flow:
+
+- the running plane serves `apps/web/dist` from disk, so the new web is live for a few minutes
+  before the new API restarts behind it;
+- a failed install or build has already changed the live checkout, so a rollback must rebuild.
+
+Before phase 2 (unattended), move to **release directories**: each SHA is checked out, installed and
+built in `~/workspace/personal/aos-releases/<sha>/`, and the operator path becomes a symlink that is
+switched atomically just before the restart. Rollback is then a symlink switch and a restart, with
+nothing to rebuild. Keep the last three releases. This changes the unit's working directory and
+the paths in `daily-readiness.md`, so it is a host change for itay to approve (section 8).
+
+### 6.6 Restart and the pass/fail gate
+
+1. Second refusal check (6.1), then `systemctl --user restart agent-plane-operator.service`.
+2. `OP=<checkout> bash <installed copy of>/verify-deploy.sh <target sha>` with `WAIT=90`. Exit 0 is
+   required; exit 1 or 2 is a failure. Run the **installed** copy, never the one from the target
+   commit, so a commit cannot weaken its own gate.
+3. `MARKERS` must not be release-specific UI strings, which go stale with the next UI change.
+   Phase 1 adds a build stamp: the web build writes the commit SHA into the bundle (or a
+   `dist/build.json`), and `MARKERS` is that SHA. Until then, `MARKERS` is set per deploy.
+4. `schema_migrations` row count is unchanged (the `auto` class has no migration).
+5. Soak: after 120 s, `NRestarts` is still 0 and the journal has no error-level lines since the
+   start.
+6. If the autopilot `status` is `running`, a heartbeat row with `ok=1` lands within one interval
+   (daily check 3). Advisory in phase 1, required in phase 2.
+
+The phone test stays manual (`runbook.md` section 8): the deploy can pass without it, and itay
+checks the phone when he next uses it.
+
+### 6.7 Automatic rollback
+
+Trigger: any failure from the install onward (install, build, a second-check refusal, the gate in
+6.6). Steps:
+
+1. Phase 1 (in place): stop nothing yet; check out the previous SHA, install, build; restart only if
+   the restart had already happened. Phase 2 (release directories): switch the symlink back, then
+   restart if needed.
+2. Run the same gate against the previous SHA.
+3. Record `ROLLED_BACK` (gate passed on the previous SHA) or `ROLLBACK_FAILED`.
+
+Never restore the database automatically. If the gate fails on the previous SHA too, the cause is
+not the new commit (host, config or data): leave the plane on the previous SHA, write
+`ROLLBACK_FAILED`, set the freeze file, and notify itay (6.9). A database restore stays the
+manual `restore-runbook.md` path.
+
+### 6.8 Deploy record
+
+One directory per run, matching the existing ones:
+`~/.agent-plane/personal/deployments/oci-operator-<UTC stamp>/README.md`, plus one JSON line per run
+in `deployments/index.jsonl` for later reports. Fields:
+
+- verdict: `PASS`, `REFUSED`, `FAIL` (before restart, nothing changed), `ROLLED_BACK`,
+  `ROLLBACK_FAILED`;
+- trigger: `owner-cli` or `signed-tag`, the tag name and the signer's key fingerprint;
+- previous SHA, target SHA, `git log --oneline` of the range, the class and the paths behind it;
+- the refusal checks with their values, both times;
+- backup file name and sha256;
+- install and build exit codes and durations;
+- the verify-deploy output and exit code, migrations count before and after, `NRestarts` after the
+  soak;
+- the rollback steps and their result, when there were any.
+
+No secret, credential, token, check URL or tailnet name goes into a record (the rules of
+`PROJECT_MEMORY.md` apply to records too).
+
+### 6.9 Notification
+
+Phase 1 needs none: itay watches the terminal. Phase 2 must tell itay every outcome other than
+`REFUSED`-by-window. The existing ntfy notifier is root-installed and reads a plane credential, so
+the deploy should not reuse its files; it needs its own ntfy topic name in a 0600 file of the plane
+user. That is an owner decision (section 8).
+
+## 7. Phased rollout
+
+Each phase needs its own go from itay. A phase that fails its exit check is rolled back to the
+previous one; manual deploys stay available throughout.
+
+### Phase 0: verification in CI only (no box contact)
+
+- A new workflow `deploy-readiness.yml`, `permissions: contents: read`, no secrets, on push to
+  `main` and on `workflow_dispatch` with a SHA.
+- It installs, builds the web, boots a scratch plane on loopback with a temporary home (as in the
+  restore drill of `daily-readiness.md` section 3; **the exact boot in Actions is untested**), and
+  runs `verify-deploy.sh` sections 1, 2 and 4. Sections 3 and 5 need systemd and Tailscale, so the
+  script gets a `SECTIONS` setting (default: all, so the box behaviour is unchanged).
+- It prints the class of `main` against the newest `deploy/*` tag (or the parent commit while there
+  is none) in the job summary: `auto`, or the human classes and their paths.
+- Code changes: the workflow, `SECTIONS` in `verify-deploy.sh`, the build stamp (6.6 step 3), and a
+  shared classifier script that the box will reuse. Gate: the normal PR gate.
+- Exit: ten consecutive pushes to `main` with a green `deploy-readiness` run, and its class matches
+  what itay would have decided by hand.
+
+### Phase 1: owner-triggered pull deploy on the box
+
+- `setup/aos-deploy` in the repo, reviewed like the wrappers. itay installs it with
+  `sudo ./aos-setup` (password), to `/usr/local/lib/aos/aos-deploy` with a copy of
+  `verify-deploy.sh` and the classifier beside it. Root-owned, executable by the plane user, so
+  neither the plane process nor a deployed commit can rewrite the guards.
+- itay runs `aos-deploy <sha>` (or `aos-deploy --dry-run <sha>` for the checks and the class only)
+  over SSH. Only the `auto` class proceeds. Everything else prints the manual steps.
+- A Claude thread may prepare the command, but the run is itay's, in his session (the project rule
+  that relayed approvals do not count still applies).
+- Exit: three consecutive `PASS` records, one deliberate `ROLLED_BACK` drill (deploy a commit whose
+  web build fails, on a day with no window), and records that match the manual template.
+
+### Phase 2 (optional): signed tags and a timer
+
+- itay makes an SSH signing key on his own device and gives the public half; it goes into
+  `/etc/aos/deploy-allowed-signers` (root-owned, once, with the password).
+- Release directories (6.5) replace the in-place checkout.
+- A user timer `aos-deploy.timer` polls every 15 minutes, daytime only (outside D-4's
+  23:00 to 07:00 window), for the newest signed `deploy/*` tag that is newer than what runs. It
+  runs the same script in `--from-tag` mode. Refusals by window are silent; every other outcome
+  notifies (6.9).
+- itay's flow: merge, wait for `check`, then on his device
+  `git tag -s deploy/20261216-1 <sha> -m "<why>" && git push origin deploy/20261216-1`.
+- Exit: two weeks with no unexpected outcome.
+
+### Phase 3 (optional, later): migrations
+
+Only after phase 2 is stable and after a drill on a scratch plane: a `migration` class deploy that
+stops the plane, backs up, deploys, and on failure restores that backup with
+`restore-runbook.md` section 2 before starting the previous SHA. A restore stops the autopilot by
+design (`stop_reason: restored`), so even a successful automatic rollback leaves work for itay. Not
+proposed now.
+
+## 8. What itay decides or does
+
+Decisions:
+
+1. **A, B or C.** Recommended: A.
+2. **Phase 0 go**: one PR with the workflow, `SECTIONS`, the build stamp and the classifier. No box
+   contact.
+3. **Phase 1 go**: install `aos-deploy` with `aos-setup` (root-owned, as recommended) or as a plane
+   user file in `~/.local/bin` (no password needed, but a plane compromise or a bad commit could
+   rewrite the guards).
+4. **The refusal margin** before a window (recommended 60 minutes) and the list of task states that
+   block (recommended in 6.1).
+5. **Phase 2 go**, separately: release directories (moves the unit's working directory), the timer
+   and its hours, and the notification topic.
+
+Actions only itay can do:
+
+- Read-only box checks before phase 1 (nothing changes): `git --version` (SSH-signed tag
+  verification needs git 2.34 or newer), `git -C <operator checkout> remote -v`, `command -v
+  sqlite3`, the pinned pnpm path, `df -h ~`, and `systemctl --user cat agent-plane-operator.service`
+  for the working directory and any `ExecStartPre`.
+- Run `aos-setup` with his password to install the script, and later the signers file.
+- Create and keep the signing key (phase 2). It must not be the key GitHub holds for his account,
+  and it must not be on the box.
+- Optionally add a GitHub tag ruleset so only he can create `deploy/*` tags (second layer only).
+- Run the phase 1 rollback drill.
+
+## 9. Out of scope
+
+- Auto-merge. D-10 stays: off and not on the roadmap. The pipeline deploys only what itay merged.
+- Cockpit (`cockpit-dashboard.service`), the notifier in `/opt/aos-notifier`, the `aos` CLI install,
+  and anything under `setup/` that lands outside the checkout. They keep their manual paths.
+- Migration deploys before phase 3, and any automatic database restore.
+- The public gateway from #373. It must not be deployed or exposed before the V1.1 redesign.
+- Inbound access of any kind, a self-hosted runner, and any credential for the box held by GitHub.
+- More than one host, blue/green across hosts, or a staging box.
+- Changes to the agent boundary (auto-copilot plan section C.0), the sudoers files or the egress
+  table. This design needs none of them; installing the script uses the existing `aos-setup` path.
+
+## 10. Residual risks
+
+- **A malicious commit that itay approves** runs with the plane's authority. No pipeline closes
+  this; review before merging and before signing is the control.
+- **Dependency install scripts.** The `deps` class keeps lockfile changes manual, but the manual
+  path still runs them. Pinning `onlyBuiltDependencies` (already two packages) limits which ones.
+- **Undetectable config needs.** A commit that needs a new `config.yaml` key passes the path
+  classifier. A boot failure is caught by the gate; a degraded autopilot start shows up later.
+- **A race with a new task.** An interactive task can start in the seconds between the second
+  check and the restart. The plane's recovery handles a restart, but the session is cut.
+- **The anonymous CI read trusts GitHub's answer.** In phase 2 the signature is the gate; the CI
+  read is a convenience check.
+- **One CPU (unverified).** Install and build slow the running plane for a few minutes. Deploys run
+  only outside windows, so this costs latency, not correctness.
+- **Every claim in section 1 marked unverified** must be re-read on the box before phase 1.
+
+## Verdict
+
+**SKIP.** Docs only: no runtime surface was changed or driven. No box was read; the box facts used
+are either quoted from repo docs or marked unverified.
