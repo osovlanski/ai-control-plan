@@ -7,7 +7,7 @@ import type { ValidateFunction } from "ajv";
 /** contracts/mcp-tools/v1, served verbatim on tools/list (minus `$id`/`$schema`, which clients' validators may not know). */
 export const CONTRACT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "contracts", "mcp-tools", "v1");
 
-export type ToolName = "list_tasks" | "get_task" | "create_task" | "start_task";
+export type ToolName = "list_tasks" | "get_task" | "create_task" | "start_task" | "operator_preview";
 export type Scope = "aos.tasks.read" | "aos.tasks.create" | "aos.tasks.start";
 export const SCOPES: readonly Scope[] = ["aos.tasks.read", "aos.tasks.create", "aos.tasks.start"];
 

@@ -5,7 +5,7 @@ import { PlaneError, PlaneUnavailable, type PlaneClient, type PlaneResponse, typ
 import type { RateLimiter } from "./ratelimit.js";
 
 /**
- * The four mcp-tools/v1 tools as projections of plane reads and commands. The MCP process derives
+ * The five mcp-tools/v1 tools as projections of plane reads and commands. The MCP process derives
  * no stage, route or link of its own: it filters to exposed repos, renames fields and maps refusals.
  */
 type ErrorCode =
@@ -92,6 +92,7 @@ export class Tools {
       case "get_task": return this.getTask(input.taskId as string);
       case "create_task": return this.createTask(input);
       case "start_task": return this.startTask(input);
+      case "operator_preview": return this.operatorPreview(input.goal as string);
     }
   }
 
@@ -176,6 +177,22 @@ export class Tools {
     };
   }
 
+  /** A projection of the plane's answer. The plane owns decomposition, effort and the recommendation; none is computed here. */
+  private async operatorPreview(goal: string) {
+    const res = await this.deps.plane.operatorPreview(goal);
+    if (res.status !== 200) throw new PlaneError(res);
+    // Named fields only: whatever else a plane might add is not passed on (the contract is closed anyway).
+    const b = res.body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const row = (r: Record<string, unknown>) => ({ effort: r.effort, modelStatus: r.modelStatus, proposal: r.proposal });
+    return {
+      mode: b.mode, executes: b.executes, evidenceAsOf: b.evidenceAsOf, decomposition: b.decomposition,
+      recommendation: b.recommendation, reason: b.reason, single: row(b.single ?? {}),
+      phases: Array.isArray(b.phases) ? b.phases.map((p: Record<string, unknown>) => ({
+        id: p.id, goal: p.goal, readOnly: p.readOnly, dependsOn: p.dependsOn, check: p.check, ...row(p),
+      })) : b.phases,
+    };
+  }
+
   private async startTask(input: Record<string, unknown>) {
     const taskId = input.taskId as string;
     // Out-of-scope tasks are refused before any plane write (T4, T5).
@@ -241,6 +258,12 @@ function summarize(tool: ToolName, out: Record<string, unknown>): string {
     case "create_task": {
       const p = out.proposal as { eligible: boolean; summary: string };
       return `Created ${String(out.taskId)} in ${String(out.repo)} (not started${out.replayed ? ", replayed" : ""}). ${p.summary} Web: ${String(out.webLink)}`;
+    }
+    case "operator_preview": {
+      const phases = out.phases as Array<{ id: string; effort: string | null }>;
+      const shape = phases.length > 0 ? phases.map((p) => `${p.id}${p.effort ? ` (effort ${p.effort})` : ""}`).join(" → ") : "single task";
+      const single = out.single as { effort: string | null };
+      return `Preview only, nothing created or run. ${shape}; suggested effort ${single.effort ?? "withheld"}. Recommendation ${String(out.recommendation)} (${String(out.reason)}); no model is proposed without live evidence.`;
     }
     case "start_task":
       if (out.queued === true) return `Queued ${String(out.taskId)} on ${String(out.assistantId)}: its account is full, so it starts by itself when a slot frees${out.replayed ? " (replayed)" : ""}. Follow it at ${String(out.webLink)}`;

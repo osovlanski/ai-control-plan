@@ -3,7 +3,7 @@
 Tool contract for the owner-only MCP connector (`apps/mcp`, not built yet). Normative text and
 access model: [docs/adr/mcp-connector.md](../../../docs/adr/mcp-connector.md).
 
-- `tools.json` lists the four tools (`list_tasks`, `get_task`, `create_task`, `start_task`), their
+- `tools.json` lists the five tools (`list_tasks`, `get_task`, `create_task`, `start_task`, `operator_preview`), their
   annotations, required OAuth scope and the schema files below.
 - `<tool>.input.schema.json` is the tool's `inputSchema`; `<tool>.output.schema.json` is its
   `outputSchema` (the shape of `structuredContent` on success). `tool-error.schema.json` is the

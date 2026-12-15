@@ -183,7 +183,10 @@
 // 2.38 (additive): composed previews expose maxRuntimeMs, the effective per-run wall-clock limit.
 // 2.39 (additive): GET /api/decisions/read-only-pass (decisions.read) counts read-only pass shadow
 // verdicts; GET /api/decisions/read-only-pass/review (events.read) lists them with the persisted command.
-export const CONTROL_PLANE_API_VERSION = "2.39";
+// 2.40 (additive): POST /api/operator/preview (tasks.read) answers the Operator's read-only shadow plan for
+// one goal `{ goal }`: decomposition, effort hints and a single/split/none recommendation with `executes: false`.
+// It creates nothing and calls no provider. Without a live evidence source no phase has a proposal.
+export const CONTROL_PLANE_API_VERSION = "2.40";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

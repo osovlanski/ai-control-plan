@@ -18,6 +18,7 @@ const schema = (f: string) => { const s = JSON.parse(readFileSync(join(CONTRACT_
 const out = {
   list_tasks: schema("list_tasks.output.schema.json"), get_task: schema("get_task.output.schema.json"),
   create_task: schema("create_task.output.schema.json"), start_task: schema("start_task.output.schema.json"),
+  operator_preview: schema("operator_preview.output.schema.json"),
 };
 const toolError = schema("tool-error.schema.json");
 /** structuredContent on success; on isError, the tool-error object carried as JSON in the second text block. */
@@ -126,7 +127,7 @@ describe("owner login, consent and tokens (C2 2, 3, 4)", () => {
     expect(t.access).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const mcp = await mcpClient(`${base()}/mcp`, t.access);
     const tools = await mcp.client.listTools();
-    expect(tools.tools.map((x) => x.name).sort()).toEqual(["create_task", "get_task", "list_tasks", "start_task"]);
+    expect(tools.tools.map((x) => x.name).sort()).toEqual(["create_task", "get_task", "list_tasks", "operator_preview", "start_task"]);
     await mcp.close();
   });
 
@@ -320,7 +321,7 @@ describe("tools against the plane (C2 5, 6, 7)", () => {
   });
   afterAll(async () => { await close(); });
 
-  it("lists the four contract tools with their schemas and annotations", async () => {
+  it("lists the five contract tools with their schemas and annotations", async () => {
     const t = await ownerTokens(rig);
     const mcp = await mcpClient(`${rig.config.publicUrl}/mcp`, t.access);
     const { tools } = await mcp.client.listTools();
@@ -329,6 +330,32 @@ describe("tools against the plane (C2 5, 6, 7)", () => {
     expect(create.inputSchema.required).toEqual(["goal", "repo", "idempotencyKey"]);
     expect(create.outputSchema).toBeDefined();
     await mcp.close();
+  });
+
+  it("operator_preview projects the plane's shadow plan, creates nothing and runs nothing", async () => {
+    const tasks0 = planeTasks(rig); const runs0 = planeRuns(rig);
+    const r = await call("operator_preview", { goal: "Implement the quota helper, add regression tests, review the diff" });
+    expect(isErr(r), JSON.stringify(r)).toBe(false);
+    const p = sc(r);
+    expect(out.operator_preview(p), JSON.stringify(out.operator_preview.errors)).toBe(true);
+    expect(p).toMatchObject({ mode: "shadow", executes: false, evidenceAsOf: null, decomposition: "ordered-phases", recommendation: "none", reason: "no-baseline-route" });
+    expect((p.phases as Array<{ id: string; proposal: unknown }>).map((x) => [x.id, x.proposal])).toEqual([["code", null], ["tests", null], ["review", null]]);
+    const heb = sc(await call("operator_preview", { goal: "ממש את העזר, הוסף בדיקות, סקור את השינוי" }));
+    expect(heb.decomposition).toBe("ordered-phases");
+    const summarize = sc(await call("operator_preview", { goal: "Summarize the quarterly report" }));
+    expect(summarize).toMatchObject({ decomposition: "unsupported", phases: [], recommendation: "none" });
+    expect(JSON.stringify([p, heb, summarize])).not.toMatch(/\/(tmp|home)\/|repo_path|accountGroup|FAKE-/);
+    expect(planeTasks(rig)).toBe(tasks0);
+    expect(planeRuns(rig)).toBe(runs0);
+  });
+
+  it("operator_preview refuses malformed, extra and oversize input as invalid_input", async () => {
+    const tasks0 = planeTasks(rig);
+    for (const args of [{}, { goal: "" }, { goal: 5 }, { goal: "x".repeat(4097) }, { goal: "x", repo: "dogfood" }]) {
+      const r = await call("operator_preview", args as Record<string, unknown>);
+      expect([isErr(r), sc(r).code]).toEqual([true, "invalid_input"]);
+    }
+    expect(planeTasks(rig)).toBe(tasks0);
   });
 
   it("creates, starts in under 2 s, and reads the run back; outputs validate", async () => {
@@ -455,9 +482,9 @@ describe("get_task approvals and verification from the plane read (API 2.17)", (
     } finally { await prompting.close(); }
   });
 
-  it("needs plane API 2.17 or later", () => {
-    expect(apiVersionAtLeast("2.16")).toBe(false);
-    expect(apiVersionAtLeast("2.17")).toBe(true);
+  it("needs plane API 2.40 or later (operator_preview)", () => {
+    expect(apiVersionAtLeast("2.39")).toBe(false);
+    expect(apiVersionAtLeast("2.40")).toBe(true);
     expect(apiVersionAtLeast("3.0")).toBe(false);
   });
 });
@@ -465,7 +492,7 @@ describe("get_task approvals and verification from the plane read (API 2.17)", (
 describe("dev bearer listener, rate limits, boot checks and logs (C2 8, 9)", () => {
   it("accepts only the configured FAKE dev bearer on its own loopback port", async () => {
     const mcp = await mcpClient(`${rig.service.devUrl!}/mcp`, DEV_BEARER);
-    expect((await mcp.client.listTools()).tools).toHaveLength(4);
+    expect((await mcp.client.listTools()).tools).toHaveLength(5);
     await mcp.close();
     const res = await fetch(`${rig.service.devUrl!}/mcp`, { method: "POST", headers: { authorization: "Bearer FAKE-wrong-not-real", "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(401);

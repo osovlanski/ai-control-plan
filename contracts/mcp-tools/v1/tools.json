@@ -57,6 +57,20 @@
       },
       "inputSchema": "start_task.input.schema.json",
       "outputSchema": "start_task.output.schema.json"
+    },
+    {
+      "name": "operator_preview",
+      "title": "Operator preview (read-only)",
+      "requiredScope": "aos.tasks.read",
+      "description": "Preview how the Operator would plan a goal: ordered phases, dependencies, checks, suggested effort and a single/split/none recommendation. Read-only: it creates no task, reserves nothing and calls no provider. Without live evidence it proposes no model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": "operator_preview.input.schema.json",
+      "outputSchema": "operator_preview.output.schema.json"
     }
   ]
 }
