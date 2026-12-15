@@ -112,7 +112,7 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
       </div>;
     })}
     {expanded && snapshot && <section className="shell-result-summary" aria-label="Mission result and verification">
-      <div><strong>Result &amp; verification</strong><a href={`#/missions/${encodeURIComponent(task.id)}`}>Check details</a></div>
+      <div><strong>Result &amp; verification</strong><a href={`#/missions/${encodeURIComponent(task.id)}`}>Mission details</a></div>
       <p>Mission status <strong>{state.label}</strong></p>
       {verification || verificationSummary ? <>
         <p>Verification <strong>{verification ? <VerificationVerdict verification={verification} /> : verificationLabel}</strong></p>
@@ -134,7 +134,7 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     </div>
     {expanded && (snapshot?.events.length ?? 0) > 100 && <p className="fine-print">Showing the latest 100 events. Open mission controls for the full trace.</p>}
     <p className="shell-notice" role="status">{notice}</p>
-    <div className="shell-conversation-actions"><button className="btn" onClick={onOpen}>Open mission controls</button>
+    <div className="shell-conversation-actions"><button className="btn" onClick={onOpen}>Mission details</button>
       <span className="fine-print">{followUps
         ? "Follow-ups you address to this session are recorded below, each with the delivery state the plane can prove."
         : "Free-text follow-ups are not supported by the task API yet. Approvals and mission controls are available here."}</span></div>

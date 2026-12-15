@@ -151,7 +151,7 @@ test.describe("Composer on", () => {
     const detail = await (await api.get(`/api/tasks/${task.id}`)).json();
     expect(detail.runs.map((r: { compositionRevisionId: string }) => r.compositionRevisionId)).toEqual([revisionId]);
 
-    await page.getByRole("button", { name: "Open mission controls" }).click();
+    await page.getByRole("button", { name: "Mission details" }).click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     const panel = page.locator(".comp-panel");
     await expect(panel).toBeVisible();
@@ -217,7 +217,7 @@ test.describe("Composer on", () => {
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await checkCandidates(inspector.locator(".comp-panel"));
-    await page.getByRole("button", { name: "Open mission controls" }).click();
+    await page.getByRole("button", { name: "Mission details" }).click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     await checkCandidates(page.locator(".comp-panel"));
     await expect(page.locator(".comp-panel").getByRole("table", { name: "Task budget", exact: true })).toContainText("50,000");
@@ -385,7 +385,7 @@ test.describe("Composer off", () => {
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await expect(inspector.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
-    await page.getByRole("button", { name: "Open mission controls" }).click();
+    await page.getByRole("button", { name: "Mission details" }).click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
     expect(compositionRequests).toEqual([]);

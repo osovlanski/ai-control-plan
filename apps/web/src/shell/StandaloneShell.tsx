@@ -74,7 +74,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
     ? contextPercent(context.observation) : undefined;
   return <>
     <header className="shell-mission-bar"><span className="eyebrow">Mission conversation</span>
-      <nav aria-label="Mission evidence"><a href={controls}>Mission, routing & traces</a><a href="#/memory">Memory</a></nav></header>
+      <nav aria-label="Mission evidence"><a href={controls}>Mission details</a><a href="#/memory">Memory</a></nav></header>
     {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
     <details className="shell-execution-summary">
       <summary>Execution details</summary>

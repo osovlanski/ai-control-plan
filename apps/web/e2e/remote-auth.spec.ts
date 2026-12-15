@@ -206,7 +206,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     const history = page.getByRole("navigation", { name: "Mission history" });
     await history.getByRole("link", { name: new RegExp(existingGoal) }).click();
     const workspace = page.getByRole("region", { name: "Mission workspace" });
-    await workspace.getByRole("link", { name: "Mission, routing & traces" }).click();
+    await workspace.getByRole("link", { name: "Mission details" }).first().click();
     const detail = page.locator(".task-detail");
     await expect(detail.getByRole("heading", { name: existingId, exact: true })).toBeVisible();
     await expect(detail.getByText(existingGoal, { exact: true })).toBeVisible();
@@ -227,7 +227,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
       new URL(response.url()).pathname === `/api/tasks/${mission.id}/events/stream` && response.status() === 200;
     await Promise.all([
       page.waitForResponse(isStream),
-      workspace.getByRole("link", { name: "Mission, routing & traces" }).click(),
+      workspace.getByRole("link", { name: "Mission details" }).first().click(),
     ]);
     const approval = detail.getByRole("group", { name: "Approval requested" });
     await expect(detail.locator("[data-event-key]").filter({ hasText: "Planning the change" })).toBeVisible();

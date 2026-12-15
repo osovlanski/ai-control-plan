@@ -120,7 +120,7 @@ test("inline preview never executes, starts real mission in orbit, and reload pr
   await expect(page.getByRole("region", { name: "Mission shell" })).toContainText("Free-text follow-ups are not supported");
   expect(h.built.tasks.envelope(mission.id).constraints).toContain("Keep API compatibility");
   await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
-  await page.getByRole("button", { name: "Open mission controls", exact: true }).click();
+  await page.getByRole("button", { name: "Mission details", exact: true }).click();
   await page.reload();
   await expect(page.getByRole("heading", { name: mission.id, exact: true })).toBeVisible();
   await api.dispose();
