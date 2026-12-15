@@ -105,6 +105,7 @@
 .st-waiting td:nth-child(2) { color: var(--sv-wait); }
 .st-completed td:nth-child(2) { color: var(--sv-ok); }
 .st-failed td:nth-child(2) { color: var(--sv-err); }
+.sv-state { display: inline-flex; align-items: center; gap: 6px; }
 .st-completed, .st-cancelled, .st-failed { color: var(--sv-dim); }
 .sv-empty { padding: 8px 12px; margin: 0; }
 .sv-cause { color: var(--sv-human); }

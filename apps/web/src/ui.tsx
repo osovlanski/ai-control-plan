@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { describeState } from "./orbital.js";
 
 /** Values mirror `styles/tokens.css` for the few screens that still style inline. */
 export const tokens = {
@@ -29,6 +30,47 @@ const STATE_TONES: Record<string, string> = {
 
 export function StateBadge({ state }: { state: string }) {
   return <span className={`badge tone-${STATE_TONES[state] ?? "neutral"}`}>{state}</span>;
+}
+
+/** The four status dot colours. A view of describeState()'s tone, not a second classification. */
+export type StatusKind = "running" | "waiting" | "failed" | "idle";
+const STATUS_KINDS: Record<string, StatusKind> = {
+  active: "running",
+  handoff: "running",
+  human: "waiting",
+  resource: "waiting",
+  limit: "waiting",
+  failed: "failed",
+  complete: "idle",
+  neutral: "idle",
+};
+export function statusKind(tone: string): StatusKind {
+  return STATUS_KINDS[tone] ?? "idle";
+}
+
+/** A fixed-colour dot for an effective mission state (`missionState()`); decorative, the label carries the meaning. */
+export function StatusDot({ state, pauseKind }: { state: string; pauseKind?: string | null }) {
+  return <span className={`status-dot status-${statusKind(describeState(state, pauseKind).tone)}`} aria-hidden="true" />;
+}
+
+/**
+ * The one mission status: dot plus the plane's own label. `state` is the effective
+ * state from `missionState()`; `label` overrides the text (e.g. when a read failed).
+ */
+export function MissionStatus({ state, pauseKind, label, className, children }: {
+  state: string;
+  pauseKind?: string | null;
+  label?: string;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const described = describeState(state, pauseKind);
+  const kind = label === undefined ? statusKind(described.tone) : "idle";
+  return <span className={`mission-status status-${kind}${className ? ` ${className}` : ""}`} data-status={kind}>
+    <span className="status-dot" aria-hidden="true" />
+    <span className="mission-status-label">{label ?? described.label}</span>
+    {children}
+  </span>;
 }
 
 export function Card({ children, style }: { children: ReactNode; style?: CSSProperties }) {

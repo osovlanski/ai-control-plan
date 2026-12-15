@@ -5,8 +5,9 @@ import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
 import { OrbitalField } from "../board/OrbitalField.js";
-import { actualLifecycle, contextPercent, describeState, fieldPulse, modelIdentityView, observedModel } from "../orbital.js";
+import { actualLifecycle, contextPercent, fieldPulse, modelIdentityView, observedModel } from "../orbital.js";
 import { MissionConversation } from "./MissionShell.js";
+import { MissionHistory } from "./MissionHistory.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
 import { api, type SessionInput } from "../api.js";
@@ -34,16 +35,7 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
     return () => { disposed = true; };
   }, [active]);
   return <div className="standalone-shell">
-    <aside className="shell-history" aria-label="Mission history">
-      <div className="shell-history-heading"><h2>History</h2><a className="btn" href="#/shell">New mission</a></div>
-      {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">History unavailable: {error}. Any listed missions are from the last successful read.</p>
-        : !tasks.length && <p>No missions recorded yet.</p>}
-      <nav aria-label="Mission history">
-        {tasks.map(task => <a key={task.id} href={destination(task.id)} title={task.goal} aria-current={task.id === taskId ? "page" : undefined}>
-          <strong>{task.goal}</strong><span>{error ? "State unavailable" : describeState(missionState(task)).label} · {task.id}</span>
-        </a>)}
-      </nav>
-    </aside>
+    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} />
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
         <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>

@@ -36,6 +36,16 @@
 .os-spotlight-results button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid transparent; border-radius: 9px; color: var(--text); background: transparent; text-align: left; font: inherit; cursor: pointer; }
 .os-spotlight-results button:hover, .os-spotlight-results button.is-active { border-color: var(--line); background: var(--surface); }
 .os-spotlight-results button small { color: var(--text-3); font-size: 11px; }
+.os-spotlight-group { padding: 10px 12px 4px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.os-spotlight-results button { gap: 12px; }
+.os-spotlight-label { display: grid; gap: 2px; min-width: 0; }
+.os-spotlight-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.os-spotlight-results .os-spotlight-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.os-spotlight-results button > kbd { flex: 0 0 auto; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-1); color: var(--text-2); font: 10px var(--font-mono); white-space: nowrap; }
+.os-spotlight-results button > .mission-status { flex: 0 0 auto; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.os-spotlight-results button.is-armed { border-color: var(--status-failed); }
+.os-spotlight-note { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+.os-spotlight-note.is-armed { color: var(--status-failed); }
 .os-spotlight-empty { padding: 16px 12px; color: var(--text-2); font-size: 13px; }
 .os-spotlight-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; }
 /* Route changes move focus to main for screen readers; the ring there marks nothing actionable. */
@@ -62,6 +72,8 @@
 /* Phones: one compact header row. The screen name lives in the h1, the
    workspace chip stays in Settings; Search and the Scheduler status stay. */
 @media (max-width: 760px) {
+  /* Alt shortcuts need a keyboard; phones keep the rows, not the key hints. */
+  .os-spotlight-results button > kbd { display: none; }
   .os-topbar { padding: 8px 0; gap: 8px; margin-bottom: 14px; }
   .os-topbar .os-brand, .os-topbar .os-workspace { display: none; }
   .os-topbar .os-spotlight-trigger { flex: 0 0 auto; }
