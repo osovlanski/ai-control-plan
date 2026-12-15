@@ -15,9 +15,10 @@ import {
   type TaskEvent,
 } from "./api.js";
 import { CompositionPanel } from "./Composition.js";
-import { VerificationChecks, VerificationVerdict } from "./VerificationChecks.js";
+import { VerificationChecks, VerificationChip, VerificationVerdict } from "./VerificationChecks.js";
 import { Button, Card, StateBadge, tokens } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
+import { latestRunVerification } from "./orbital.js";
 
 type Tab = "activity" | "usage" | "routing" | "provenance" | "composition" | "progress" | "handoff" | "compare" | "sessions";
 
@@ -324,6 +325,11 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
         </Button>
         <h2 style={{ margin: 0, fontSize: "1.05rem", whiteSpace: "nowrap", fontFamily: tokens.mono }}>{detail.id}</h2>
         <StateBadge state={state} />
+        <VerificationChip
+          verification={latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id)}
+          summary={detail.verification}
+          onOpen={() => setTab("sessions")}
+        />
         {restartControl}
         {state === "WAITING_RESOURCE" && detail?.wait && (
           <Button disabled={busy} onClick={() => { setBusy(true); void api.runNow(taskId, detail.wait!.generation).then(refresh).catch((e: Error) => setNotices(prev => [...prev, { level: "warn", text: e.message, at: new Date().toISOString() }])).finally(() => setBusy(false)); }}>Run now</Button>

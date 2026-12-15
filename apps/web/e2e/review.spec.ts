@@ -73,6 +73,48 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   await api.dispose();
 });
 
+test("task details header shows a verification chip for passed, failed, blocked, and not run", async ({ context }, info) => {
+  const api = await h.privileged();
+  // Fixture data only: a verification.result event on each completed run, the shape the Harness records.
+  const verdicts = {
+    passed: { passed: true, checks: [{ checkId: "project:test", name: "project test", passed: true, required: true, summary: "exit 0", status: "passed" }] },
+    failed: { passed: false, checks: [{ checkId: "project:test", name: "project test", passed: false, required: true, summary: "exit 1", status: "failed" }] },
+    blocked: { passed: false, checks: [{ checkId: "project:lint", name: "project lint", passed: false, required: true, summary: "blocked: run `npm ci` in the worktree", status: "blocked" }] },
+  } as const;
+  const ids: Record<string, string> = {};
+  for (const [label, payload] of Object.entries(verdicts)) {
+    const id = (await (await api.post("/api/tasks", { data: { goal: `Verification chip ${label}` } })).json()).taskId as string;
+    await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
+    await expect.poll(async () => (await (await api.get(`/api/tasks/${id}`)).json()).state).toBe("COMPLETED");
+    const runId = ((await (await api.get(`/api/tasks/${id}`)).json()) as { runs: Array<{ id: string }> }).runs.at(-1)!.id;
+    // Recorded after the run's own events (same seq and ts order the UI reads), so it is the latest verdict.
+    const last = h.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq, MAX(ts) AS ts FROM events WHERE run_id = ?").get(runId) as { seq: number; ts: string };
+    h.db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES (?, ?, ?, 'verification.result', ?, ?)")
+      .run(runId, last.seq + 1, new Date(Date.parse(last.ts) + 1000).toISOString(), `verification ${label}`, JSON.stringify(payload));
+    ids[label] = id;
+  }
+  ids["not run"] = (await (await api.post("/api/tasks", { data: { goal: "Verification chip not run" } })).json()).taskId as string;
+
+  const page = await h.openApp(context);
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 1000 });
+    for (const [label, id] of Object.entries(ids)) {
+      await page.goto(`${h.origin}/#/missions/${id}`);
+      const toolbar = page.locator(".task-detail-toolbar");
+      await expect(toolbar.getByRole("heading", { name: id })).toBeVisible();
+      const chip = toolbar.getByRole("button", { name: `Verification ${label}. Open Runs & results` });
+      await expect(chip).toBeVisible();
+      await expect(chip.getByTestId("verification-chip-verdict")).toHaveText(label);
+      await page.screenshot({ path: info.outputPath(`chip-${label.replace(" ", "-")}-${width}.png`) });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await chip.click();
+      await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Runs & results", exact: true })).toHaveClass(/btn-primary/);
+    }
+  }
+  await api.dispose();
+});
+
 for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval survives reload with durable ${decision} controls, without execution motion`, async ({ context }, info) => {
   const api = await h.privileged();
   const id = (await (await api.post("/api/tasks", { data: { goal: "Review deployment [FAKE:APPROVAL]" } })).json()).taskId;
