@@ -57,7 +57,7 @@ const EXPECTED_MASKED: Scene[] = [
   { id: "8-publication", label: "SIM-PR", caption: "Autopilot publication against a fake GitHub. Interactive tasks don't open PRs yet.", taskId: null, behind: ["publications.publish (autopilot lane)", "GET /api/autopilot/publications"] },
   { id: "9-cli-task", label: "REAL", caption: "Inspect the same Web task from the terminal.", taskId: "<task-1>", behind: ["aos task ls", "aos task events <task-1>", "aos task verdict <task-1>"] },
   { id: "10-mission-ideas", label: "REAL", caption: "Save an idea in the CLI, then find and preview it in the Web. Task and run counts stay the same.", taskId: null, ideaId: "<idea>", revision: 1, behind: ["aos ideas add --json", "GET /api/mission-ideas", "aos ideas preview <idea> --json"] },
-  { id: "10b-cli-idea-to-verdict", label: "REAL + SIM-PROVIDER", caption: "Start from a saved idea, checkpoint and approve in the CLI, then see the same verified task in the Web.", taskId: "<task-4>", behind: ["aos ideas create-task <idea>", "aos task start <task-4>", "aos task checkpoint <task-4>", "aos task approvals <task-4>", "aos task approve <task-4>", "aos task verdict <task-4>", "Web mission <task-4>"] },
+  { id: "10b-cli-idea-to-verdict", label: "REAL + SIM-PROVIDER", caption: "Start from a saved idea, checkpoint and approve in the CLI, then see the same verified task in the Web.", taskId: "<task-4>", behind: ["aos ideas create-task <idea> --repo <repo>", "aos task start <task-4>", "aos task checkpoint <task-4>", "aos task approvals <task-4>", "aos task approve <task-4>", "aos task verdict <task-4>", "Web mission <task-4>"] },
   { id: "11-not-built", label: "ROADMAP", caption: "What is not built yet.", taskId: null, behind: ["none: text card"] },
 ];
 
@@ -515,7 +515,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // 10b · REAL + SIM-PROVIDER — CLI writes and the Web read the same mission.
-  const { stdout: created, transcript: createTranscript } = await aos("10b-create", "ideas", "create-task", idea.id, "--json");
+  const { stdout: created, transcript: createTranscript } = await aos("10b-create", "ideas", "create-task", idea.id, "--repo", repo, "--json");
   const { taskId: task4 } = JSON.parse(created) as { taskId: string };
   expect(h.built.tasks.get(task4)?.state).toBe("CREATED");
   const { transcript: startTranscript } = await aos("10b-start", "task", "start", task4, "--assistant", B);
