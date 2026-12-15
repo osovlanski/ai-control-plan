@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type SchedulerStatus, type Workspace } from "./api.js";
+import { api, type Workspace } from "./api.js";
 import { TaskDetail } from "./TaskDetail.jsx";
 import { OrbitalBoard } from "./OrbitalBoard.js";
 import { onAuthExpired } from "./auth.js";
@@ -13,36 +13,7 @@ import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewView } from "./shell-view/viewMode.js";
 import { About } from "./shell/About.js";
 import { WorkspaceFrame } from "./shell/WorkspaceFrame.js";
-
-/** Scheduler ownership as the system health signal — read, never inferred. */
-function SystemHealth() {
-  const [status, setStatus] = useState<SchedulerStatus | null | "unavailable">(null);
-  useEffect(() => {
-    const load = () => api.schedulerStatus().then(setStatus).catch(() => setStatus("unavailable"));
-    load();
-    const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
-  }, []);
-  const tone =
-    status === null ? "neutral" : status === "unavailable" ? "limit" : status.armed ? "active" : status.enabled ? "neutral" : "human";
-  return (
-    <div className={`os-health tone-${tone}`} role="status">
-      <i />
-      {status === null ? (
-        "Reading scheduler"
-      ) : status === "unavailable" ? (
-        "Scheduler status unavailable"
-      ) : (
-        <>
-          <b>{status.armed ? "Scheduler armed" : status.enabled ? "Scheduler idle" : "Scheduler disabled"}</b>
-          <span>
-            {status.dueConditions} due · {status.openDispatches} open
-          </span>
-        </>
-      )}
-    </div>
-  );
-}
+import { NeedsYouBadge } from "./shell/NeedsYouBadge.js";
 
 export function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -103,7 +74,7 @@ export function App() {
       <button type="button" aria-pressed={view === "shell"} onClick={() => setView("shell")}>Shell</button>
     </div>}
     {workspace && <span className="os-workspace">{workspace.workspace}</span>}
-    <SystemHealth />
+    <NeedsYouBadge />
   </>}>
     {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}
     {/* Retain private in-memory drafts while navigating applications. */}

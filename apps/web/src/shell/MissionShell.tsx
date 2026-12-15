@@ -32,7 +32,6 @@ export function MissionShell({ active, selected, snapshot, onStarted, onChanged,
       <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>New mission</button>
       <button ref={target} type="button" aria-pressed={mode === "mission"} disabled={!selected}
         onClick={() => setMode("mission")}>Selected mission</button>
-      <span>Intent → route → execution</span>
     </div>
     <div hidden={mode !== "new"}>
       <NewTask onPreviewed={onChanged} onStarted={id => {
@@ -46,11 +45,34 @@ export function MissionShell({ active, selected, snapshot, onStarted, onChanged,
   </section>;
 }
 
-export function MissionConversation({ task, snapshot, onChanged, onOpen, expanded = false, followUps = false }: {
+/** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
+const NEXT_STEP: Record<string, string> = {
+  CREATED: "Not started yet",
+  ROUTING: "Choosing an agent",
+  RUNNING: "Working on it",
+  AWAITING_APPROVAL: "Waiting for your approval",
+  WAITING_INPUT: "Waiting for your answer",
+  LIMIT_PAUSED: "Paused at a usage limit",
+  WAITING_RESOURCE: "Waiting for its turn",
+  HANDING_OFF: "Handing off to another agent",
+  RUNTIME_UNKNOWN: "Running · live status unavailable",
+  COMPLETED: "Done",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+};
+export const nextStep = (state: string, fallback: string) => NEXT_STEP[state] ?? fallback;
+
+/** "2:20 PM" today, "Dec 14, 2:20 PM" on another day; nothing when the record has no usable time. */
+export function askedAt(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  if (!iso || Number.isNaN(at.getTime())) return "";
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return at.toDateString() === now.toDateString() ? time : `${at.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
+export function MissionConversation({ task, snapshot, onChanged, onOpen, expanded = false }: {
   task: Mission; snapshot: Snapshot | null; onChanged: () => void; onOpen: () => void;
   expanded?: boolean;
-  /** True where a session-addressed composer is rendered below this transcript. */
-  followUps?: boolean;
 }) {
   const [sessions, setSessions] = useState<SessionDetail[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +102,9 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     void load();
     return () => { disposed = true; clearTimeout(timer); };
   }, [task.id, revision]);
-  const state = describeState(missionState(task));
+  const effective = missionState(task);
+  const state = describeState(effective);
+  const asked = askedAt(task.createdAt);
   const Heading = expanded ? "h1" : "h2";
   const events = snapshot?.events.filter(e => expanded || ["message", "approval.requested", "completed", "error"].includes(e.type)).slice(expanded ? -100 : -3) ?? [];
   const verificationSummary = snapshot?.detail.verification ?? null;
@@ -92,16 +116,16 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     try {
       await api.approve(task.id, requestId, approved);
       setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setNotice(`${approved ? "Approval" : "Denial"} recorded. Checking execution state…`);
+      setNotice(approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
       setRevision(r => r + 1); onChanged();
-    } catch (e) { setNotice(`Decision failed: ${e instanceof Error ? e.message : String(e)}`); }
+    } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
   };
   return <div className="mission-conversation">
-    <div className="shell-conversation-head"><Heading>{task.goal}</Heading><span className={`badge tone-${state.tone}`}>{state.label}</span></div>
-    <p className="fine-print">{task.id} · {state.reason}</p>
-    {loading && <p role="status">Reading approval state…</p>}
-    {error && <p role="alert" className="error">Approval state unavailable: {error}</p>}
+    <div className="shell-conversation-head"><Heading>{task.goal}</Heading><span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span></div>
+    <p className="fine-print shell-next-step">{nextStep(effective, state.label)}</p>
+    {loading && <p role="status">Checking for approvals…</p>}
+    {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
     {pending.map(a => {
       const event = snapshot?.events.find(e => e.type === "approval.requested" &&
         (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
@@ -122,21 +146,20 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
           verificationSummary.checks.failed && `${verificationSummary.checks.failed} failed`,
           verificationSummary.checks.skipped && `${verificationSummary.checks.skipped} skipped`,
           verificationSummary.checks.blocked && `${verificationSummary.checks.blocked} blocked`,
-        ].filter(Boolean).join(" · ") || "No checks recorded"}. Check-level evidence is unavailable here; open mission controls for the verification record.</p>}
+        ].filter(Boolean).join(" · ") || "No checks recorded"}. Mission details lists each check.</p>}
         {verificationSummary && <p className="fine-print">Session {verificationSummary.sessionId}</p>}
       </> : <p className="fine-print">No verification result has been recorded yet.</p>}
     </section>}
-    {expanded && <div className="shell-user-goal"><strong>You · goal recorded in the kernel</strong><p>{task.goal}</p><small>Provider delivery is not confirmed by this record.</small></div>}
+    {expanded && <div className="shell-user-goal"><strong>{asked ? `You asked · ${asked}` : "You asked"}</strong><p>{task.goal}</p></div>}
     <div className="shell-messages" aria-label={expanded ? "Mission transcript" : "Recent mission messages"}>
       {!snapshot ? <p>Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p>Mission messages unavailable.</p>
         : events.length ? events.map(e => <p key={`${e.run_id}:${e.seq}`}><span>{e.type === "message" ? "Agent" : e.type.replaceAll(".", " · ").replaceAll("_", " ")}</span>{e.summary}{expanded && <small>{e.assistant_id} · session {e.run_id} · <time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString()}</time></small>}</p>)
         : <p>No agent messages recorded yet.</p>}
     </div>
-    {expanded && (snapshot?.events.length ?? 0) > 100 && <p className="fine-print">Showing the latest 100 events. Open mission controls for the full trace.</p>}
+    {expanded && (snapshot?.events.length ?? 0) > 100 && <p className="fine-print">Showing the latest 100 events. Mission details has the full history.</p>}
     <p className="shell-notice" role="status">{notice}</p>
     <div className="shell-conversation-actions"><button className="btn" onClick={onOpen}>Mission details</button>
-      <span className="fine-print">{followUps
-        ? "Follow-ups you address to this session are recorded below, each with the delivery state the plane can prove."
-        : "Free-text follow-ups are not supported by the task API yet. Approvals and mission controls are available here."}</span></div>
+      {/* Expanded, the follow-up area below says what can be sent; say it here only where nothing follows. */}
+      {!expanded && <span className="fine-print">Replying to the agent isn't available yet. Approve or deny here, or open Mission details.</span>}</div>
   </div>;
 }

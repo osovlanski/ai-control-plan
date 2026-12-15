@@ -3,7 +3,6 @@
 .shell-modes { display: flex; align-items: center; gap: 8px; padding: 12px 22px 0; }
 .shell-modes button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 2px; margin-right: 16px; color: var(--text-2); font-size: 13px; }
 .shell-modes button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
-.shell-modes > span { margin-left: auto; color: var(--text-3); font-size: 11px; }
 .shell-composer { padding: 14px 24px 18px; }
 .shell-goal-label { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .shell-composer > textarea { width: 100%; background: transparent; border: 0; resize: vertical; min-height: 72px; font-size: clamp(18px, 1.7vw, 24px); line-height: 1.5; padding: 8px 0; }
@@ -33,6 +32,7 @@
 .shell-conversation-head { display: flex; align-items: start; justify-content: space-between; gap: 14px; }
 .shell-conversation-head h2 { font-size: 21px; font-weight: 500; }
 .shell-conversation-head .badge { flex-shrink: 0; }
+.shell-next-step { margin: 4px 0 14px; }
 .shell-messages { margin: 18px 0; display: grid; gap: 10px; max-height: 220px; overflow-y: auto; }
 .shell-messages p { border-left: 2px solid #657dae70; padding-left: 12px; font-size: 14px; color: var(--text-2); white-space: pre-wrap; }
 .shell-messages span { display: block; font-size: 11px; color: var(--accent); margin-bottom: 4px; }
@@ -51,7 +51,6 @@
 }
 @media (max-width: 760px) {
   .shell-modes { padding: 10px 16px 0; }
-  .shell-modes > span { display: none; }
   .shell-composer, .mission-conversation, .shell-proposal { padding: 14px 16px; }
   .shell-context-fields { grid-template-columns: 1fr; }
   .shell-conversation-head, .shell-conversation-actions { flex-direction: column; align-items: start; }

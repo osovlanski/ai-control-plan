@@ -23,7 +23,7 @@ test("capture current Overview and pending-approval journeys on desktop and phon
   const page = await h.openApp(context);
   const current = page.getByRole("region", { name: "Current mission" });
   await expect(current.getByRole("heading", { name: "Review the release plan [FAKE:APPROVAL]" })).toBeVisible();
-  await expect(page.locator(".os-health")).not.toContainText("Reading scheduler");
+  await expect(page.locator(".os-topbar").getByRole("status")).toHaveText("1 needs you · 0 running");
   const capture = async (name: string) => page.screenshot({
     path: info.outputPath(`${name}.png`), fullPage: true,
   });

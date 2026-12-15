@@ -52,8 +52,11 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await expect(result).toBeVisible();
   await expect(result.getByRole("link", { name: "Mission details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
   await expect(result).toContainText(/verification|no verification result/i);
-  await expect(page.getByText("You · goal recorded in the kernel", { exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Follow-up to this mission" })).toBeDisabled();
+  const workspace = page.getByRole("region", { name: "Mission workspace" });
+  await expect(workspace.locator(".shell-user-goal strong")).toHaveText(/^You asked( · .+)?$/);
+  await expect(workspace).not.toContainText("recorded in the kernel");
+  await expect(workspace.locator(".shell-followup-off")).toHaveText("Replying to the agent isn't available yet. Mission details has the full controls.");
+  await expect(workspace.getByRole("textbox", { name: "Follow-up to this mission" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Mission transcript")).toContainText("run · ended");
   const count = await page.getByLabel("Mission transcript").locator("p").count();

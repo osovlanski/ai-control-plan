@@ -65,7 +65,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
   const { detail } = snapshot;
   const execution = executionRead(detail, snapshot.sessions);
   const task: Mission = { id: detail.id, goal: detail.goal, state: detail.state, phase: detail.activity_phase,
-    profile: detail.profile, repoPath: detail.repo_path, createdAt: "", updatedAt: "", execution };
+    profile: detail.profile, repoPath: detail.repo_path, createdAt: detail.created_at ?? "", updatedAt: "", execution };
   const runs = detail.runs.filter(r => !r.ended_at);
   const identities = runs.length ? runs : detail.runs.slice(-1);
   const route = snapshot.routing.at(-1);
@@ -79,6 +79,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
     <details className="shell-execution-summary">
       <summary>Execution details</summary>
       <div className="shell-execution-readouts">
+        <p>Mission {detail.id}. Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
         {identities.length ? identities.map(run => {
           const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
           return <p key={run.id}><strong>{run.ended_at ? "Last assistant" : "Session assistant"}: {run.assistant_id}</strong>
@@ -91,7 +92,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
       </div>
     </details>
     <MissionConversation task={task} snapshot={snapshot} expanded onChanged={onChanged}
-      followUps={sessionInput && !!runs.length} onOpen={() => { window.location.hash = controls; }} />
+      onOpen={() => { window.location.hash = controls; }} />
     <details className="shell-observations"><summary>Context & quota evidence</summary>
       <ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} />
     </details>
