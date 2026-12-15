@@ -96,3 +96,21 @@
 
 .shell-workspace .shell-conversation-head h1 { font-size: 25px; font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .is-shell-mode .os-main { padding-bottom: 24px; }
+/* Needs you: one line at the top of the composer dock, only while a mission waits on you. */
+.shell-needs-you {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid var(--line-strong); box-shadow: inset 3px 0 0 var(--status-waiting);
+  background: #2a24182e; font-size: 14px;
+}
+.shell-needs-you .status-dot { flex-shrink: 0; }
+.shell-needs-you-state { flex-shrink: 0; color: var(--status-waiting); }
+.shell-needs-you-sep { color: var(--text-3); }
+.shell-needs-you strong { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.shell-needs-you-open { flex-shrink: 0; min-height: 32px; }
+.shell-needs-you-more { flex-shrink: 0; color: var(--accent); font-size: 13px; white-space: nowrap; }
+/* Phones keep it one line: the goal and its way in; what it waits for is on the mission. */
+@media (max-width: 760px) {
+  .shell-needs-you { gap: 8px; padding-left: 16px; }
+  .shell-needs-you-state, .shell-needs-you-sep { display: none; }
+  .shell-needs-you-open { min-height: 44px; }
+}

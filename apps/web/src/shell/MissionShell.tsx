@@ -1,49 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type SessionDetail } from "../api.js";
-import { NewTask } from "../NewTask.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { describeState, latestRunVerification, verificationSummaryLabel } from "../orbital.js";
 import { VerificationChecks, VerificationVerdict } from "../VerificationChecks.js";
-
-/** One persistent interaction layer, with an explicit target for every command. */
-export function MissionShell({ active, selected, snapshot, onStarted, onChanged, onOpen, focusRequest = 0 }: {
-  active: boolean; focusRequest?: number; selected: Mission | null; snapshot: Snapshot | null;
-  onStarted: (id: string) => void; onChanged: () => void; onOpen: () => void;
-}) {
-  const [mode, setMode] = useState<"new" | "mission">("new");
-  const target = useRef<HTMLButtonElement>(null);
-  const focusAfterStart = useRef(false);
-  useEffect(() => {
-    if (focusAfterStart.current && mode === "mission" && selected) {
-      target.current?.focus();
-      focusAfterStart.current = false;
-    }
-  }, [mode, selected?.id]);
-  const surface = useRef<HTMLElement>(null);
-  // "Describe a goal" elsewhere on the page: switch to the composer and put the caret in it.
-  useEffect(() => {
-    if (!focusRequest) return;
-    setMode("new");
-    requestAnimationFrame(() => surface.current?.querySelector<HTMLTextAreaElement>(".shell-composer > textarea")?.focus());
-  }, [focusRequest]);
-  return <section ref={surface} className="mission-shell command-surface" aria-label="Mission shell">
-    <div className="shell-modes" aria-label="Command target">
-      <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>New mission</button>
-      <button ref={target} type="button" aria-pressed={mode === "mission"} disabled={!selected}
-        onClick={() => setMode("mission")}>Selected mission</button>
-    </div>
-    <div hidden={mode !== "new"}>
-      <NewTask onPreviewed={onChanged} onStarted={id => {
-        focusAfterStart.current = true;
-        onStarted(id); setMode("mission");
-      }} />
-    </div>
-    {mode === "mission" && !selected && <p className="mission-conversation" role="status">Reading selected mission…</p>}
-    {active && mode === "mission" && selected && <MissionConversation key={selected.id} task={selected}
-      snapshot={snapshot} onChanged={onChanged} onOpen={onOpen} />}
-  </section>;
-}
 
 /** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
 const NEXT_STEP: Record<string, string> = {

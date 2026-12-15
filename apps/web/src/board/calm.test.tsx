@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskSummary } from "../api.js";
 import { fieldPulse } from "../orbital.js";
 import { CalmOverview } from "./CalmOverview.js";
-import { DIAGNOSTICS_KEY, readDiagnostics, writeDiagnostics } from "./diagnosticsPref.js";
+import { LEGACY_DIAGNOSTICS_KEY, LEGACY_VIEW_KEY, MODE_KEY, readOverviewMode, writeOverviewMode } from "./overviewMode.js";
 
 const task = (id: string, state: string, goal = `Goal ${id}`): TaskSummary => ({
   id, goal, state, phase: null, profile: "auto", repoPath: null, createdAt: "2026-11-20T10:00:00.000Z", updatedAt: "2026-11-20T10:00:00.000Z",
@@ -26,11 +26,11 @@ describe("calm Overview", () => {
     expect(html).toContain("Watch this mission");
     expect(html).toContain("2 more missions need you");
   });
-  it("keeps a short mission list and points at diagnostics for the rest", () => {
+  it("keeps a short mission list and points at the Map for the rest", () => {
     const tasks = Array.from({ length: 7 }, (_, i) => task(`AG-${i}`, "COMPLETED"));
     const html = render(tasks);
     expect(html.match(/aria-pressed/g)).toHaveLength(5);
-    expect(html).toContain("All 7 in diagnostics");
+    expect(html).toContain("All 7 on the Map");
   });
   it("groups the mission list as Needs you, Running, Other with the pulse counts", () => {
     // The board passes them already ordered; the groups keep that order and show whole-workspace counts.
@@ -72,23 +72,37 @@ describe("calm Overview", () => {
   });
 });
 
-describe("diagnostics preference", () => {
-  const store = (initial?: string) => {
-    const data = new Map<string, string>(initial ? [[DIAGNOSTICS_KEY, initial]] : []);
+describe("Overview view preference", () => {
+  const store = (initial: Record<string, string> = {}) => {
+    const data = new Map<string, string>(Object.entries(initial));
     return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
   };
-  it("defaults to calm", () => expect(readDiagnostics(store())).toBe(false));
-  it("round-trips the choice", () => {
+  it("defaults to Summary", () => expect(readOverviewMode(store())).toBe("summary"));
+  it("round-trips each view under one key", () => {
     const s = store();
-    writeDiagnostics(true, s);
-    expect(readDiagnostics(s)).toBe(true);
-    writeDiagnostics(false, s);
-    expect(readDiagnostics(s)).toBe(false);
+    for (const mode of ["processes", "map", "summary"] as const) {
+      writeOverviewMode(mode, s);
+      expect(s.data.get(MODE_KEY)).toBe(mode);
+      expect(readOverviewMode(s)).toBe(mode);
+    }
   });
-  it("survives storage that throws or is missing", () => {
+  it("maps the two old toggles when no view was saved, and never deletes them", () => {
+    expect(readOverviewMode(store({ [LEGACY_VIEW_KEY]: "shell" }))).toBe("processes");
+    expect(readOverviewMode(store({ [LEGACY_DIAGNOSTICS_KEY]: "open" }))).toBe("map");
+    expect(readOverviewMode(store({ [LEGACY_VIEW_KEY]: "orbit", [LEGACY_DIAGNOSTICS_KEY]: "closed" }))).toBe("summary");
+    // The old Shell view won over open diagnostics: it was the one on screen.
+    expect(readOverviewMode(store({ [LEGACY_VIEW_KEY]: "shell", [LEGACY_DIAGNOSTICS_KEY]: "open" }))).toBe("processes");
+    const s = store({ [LEGACY_VIEW_KEY]: "shell", [LEGACY_DIAGNOSTICS_KEY]: "open" });
+    writeOverviewMode("summary", s);
+    expect(readOverviewMode(s)).toBe("summary");
+    expect(s.data.get(LEGACY_VIEW_KEY)).toBe("shell");
+    expect(s.data.get(LEGACY_DIAGNOSTICS_KEY)).toBe("open");
+  });
+  it("ignores an unknown saved value and survives storage that throws or is missing", () => {
+    expect(readOverviewMode(store({ [MODE_KEY]: "orbit", [LEGACY_DIAGNOSTICS_KEY]: "open" }))).toBe("map");
     const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-    expect(readDiagnostics(broken)).toBe(false);
-    expect(() => writeDiagnostics(true, broken)).not.toThrow();
-    expect(readDiagnostics(undefined)).toBe(false);
+    expect(readOverviewMode(broken)).toBe("summary");
+    expect(() => writeOverviewMode("map", broken)).not.toThrow();
+    expect(readOverviewMode(undefined)).toBe("summary");
   });
 });

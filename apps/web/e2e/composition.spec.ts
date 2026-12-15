@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { fileDigest } from "../../api/src/bundle-contract.js";
 import { computeMemoryBundleDigest, computeMemorySnapshotDigest, type MemoryBundle } from "../../api/src/memory-contract.js";
-import { boot, A, B, composerProbe, type Harness, showDiagnostics } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, showDiagnostics } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 const SKILL = "claude-skills:ts-review";
@@ -78,7 +78,7 @@ test.afterEach(async () => {
 
 async function preview(page: Page, goal = GOAL) {
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
-  const shell = page.getByLabel("Mission shell");
+  const shell = page.getByRole("region", { name: "Mission workspace" });
   await shell.getByText("Context & constraints", { exact: true }).click();
   await shell.getByLabel(/^Repository path/).fill(repo);
   await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
@@ -95,7 +95,7 @@ test.describe("Composer on", () => {
 
   test("New Task shows all six stages with their why, the chosen skill with its digest and the method of each number", async ({ context }, info) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await page.setViewportSize({ width: 1440, height: 1500 });
     await preview(page);
     const proposal = page.getByRole("region", { name: "Composition preview" });
@@ -131,7 +131,7 @@ test.describe("Composer on", () => {
 
   test("Run composed confirms the previewed digest, binds the revision, and the Composition tab shows revision, attempts and budget", async ({ context }, info) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await page.setViewportSize({ width: 1440, height: 1100 });
     await preview(page);
     const proposal = page.getByRole("region", { name: "Composition preview" });
@@ -180,7 +180,7 @@ test.describe("Composer on", () => {
 
   test("Compare shows both candidate revisions, profiles and equal budget shares in Task Detail and Inspector", async ({ context }, info) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await preview(page);
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
     await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
@@ -213,11 +213,16 @@ test.describe("Composer on", () => {
         await expect(bound).toContainText(run.runId);
       }
     };
+    // Missions opened the started mission; the Map's Inspector reads the same revisions.
+    await expect(page).toHaveURL(new RegExp(`#/shell/${task.id}$`));
+    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
+    await showDiagnostics(page);
+    await page.getByRole("button", { name: new RegExp(`Select task: ${GOAL}`) }).click();
     const inspector = page.getByRole("region", { name: "Selected task inspector" });
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await checkCandidates(inspector.locator(".comp-panel"));
-    await page.getByRole("button", { name: "Mission details" }).click();
+    await inspector.getByRole("button", { name: /Open full controls/ }).click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     await checkCandidates(page.locator(".comp-panel"));
     await expect(page.locator(".comp-panel").getByRole("table", { name: "Task budget", exact: true })).toContainText("50,000");
@@ -226,7 +231,7 @@ test.describe("Composer on", () => {
 
   test("a composition that changed since the preview starts nothing and shows the new decision", async ({ context }) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await preview(page);
     const proposal = page.getByRole("region", { name: "Composition preview" });
     const before = await proposal.locator(".comp-outcome .digest").getAttribute("title");
@@ -249,12 +254,12 @@ test.describe("Composer on", () => {
 
   test("composing on another assistant shows that composition and runs it there", async ({ context }) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await preview(page);
     const proposal = page.getByRole("region", { name: "Composition preview" });
     const harness = proposal.locator('[data-stage="harness_model"]');
     await expect(harness.locator(".comp-chosen code").first()).toContainText(A);
-    await page.getByLabel("Mission shell").getByText("Routing evidence & advanced overrides", { exact: true }).click();
+    await page.getByRole("region", { name: "Mission workspace" }).getByText("Routing evidence & advanced overrides", { exact: true }).click();
     await page.getByRole("button", { name: `Compose on ${B} instead`, exact: true }).click();
     await expect(harness.locator(".comp-chosen code").first()).toContainText(B);
     await expect(harness).toContainText("overridden by operator");
@@ -267,9 +272,9 @@ test.describe("Composer on", () => {
 
   test("parallel start without a repository explains routing only", async ({ context }) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(GOAL);
-    const shell = page.getByLabel("Mission shell");
+    const shell = page.getByRole("region", { name: "Mission workspace" });
     await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
     await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
@@ -367,7 +372,7 @@ test.describe("Composer off", () => {
 
   test("New Task and the Composition tab say the Composer is off, and routing still runs", async ({ context }) => {
     const page = await h.openApp(context);
-    await showDiagnostics(page);
+    await openMissions(page);
     const compositionRequests: string[] = [];
     page.on("request", (request) => {
       if (/\/compose(?:$|\?)|\/composition(?:\/|$|\?)/.test(new URL(request.url()).pathname)) compositionRequests.push(request.url());
@@ -381,11 +386,14 @@ test.describe("Composer off", () => {
     await proposal.getByRole("button", { name: "Run recommended", exact: true }).click();
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
+    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
+    await showDiagnostics(page);
+    await page.getByRole("button", { name: new RegExp(`Select task: ${GOAL}`) }).click();
     const inspector = page.getByRole("region", { name: "Selected task inspector" });
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await expect(inspector.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
-    await page.getByRole("button", { name: "Mission details" }).click();
+    await inspector.getByRole("button", { name: /Open full controls/ }).click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
     expect(compositionRequests).toEqual([]);

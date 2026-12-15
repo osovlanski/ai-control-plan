@@ -89,7 +89,7 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
     expect(calls).toBe(1);
   }
   await page.goto(`${h.origin}/#/overview`);
-  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Shell", exact: true }).click();
+  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Processes", exact: true }).click();
   const shell = page.getByRole("region", { name: "Shell view", exact: true });
   await expect(shell.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
   await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();

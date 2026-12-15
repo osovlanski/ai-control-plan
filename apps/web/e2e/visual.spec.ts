@@ -9,7 +9,7 @@
 import { test, expect } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { boot, A, B, composerProbe, showDiagnostics, type Harness } from "./harness.js";
+import { boot, A, B, composerProbe, openMissions, showDiagnostics, type Harness } from "./harness.js";
 
 const SLOW = "fake-slow" as AssistantId;
 let h: Harness;
@@ -99,7 +99,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
     page.on("pageerror", (e) => consoleErrors.push(e.message));
   });
   const page = await h.openApp(context);
-  // 0. The calm default: one current mission, one next action, diagnostics closed.
+  // 0. The calm default (Summary): one current mission, one next action, no composer.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
   await shot("0-calm-default", page);
@@ -109,6 +109,8 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await shot("0-calm-mobile-full", page, true);
   await showDiagnostics(page);
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
+  // In place, like a link: no reload, so the Map stays open and the board keeps its selection.
+  const go = async (hash: string) => { await page.evaluate(h => { window.location.hash = h; }, hash); };
   const select = async (id: string) => {
     await page.getByRole("button", { name: new RegExp(id) }).first().click();
     await expect(inspector.getByRole("code")).toContainText(id);
@@ -122,11 +124,13 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.locator(".satellite.executing")).toHaveCount(1);
   await shot("1-desktop-active", page);
   await shot("1-desktop-active-full", page, true);
-  await page.getByRole("button", { name: "Selected mission", exact: true }).click();
-  // This adapter is deliberately held before its first message.
+  // The selected mission's conversation lives on Missions now, not under the Overview.
+  await go(`#/shell/${running}`);
   await expect(page.locator(".shell-conversation-head")).toContainText("Refactor the billing reconciliation service");
-  await expect(page.locator(".shell-messages")).toContainText("No agent messages recorded yet.");
   await shot("review-active-mission", page, true);
+  await go("#/overview");
+  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  await select(running);
   // A failed selected-task read must not keep asserting provider participation.
   await context.route(`**/api/tasks/${running}`, route => route.fulfill({ status: 503, json: { error: "Detail unavailable" } }));
   await expect(inspector.getByRole("alert")).toBeVisible({ timeout: 10000 });
@@ -134,7 +138,6 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await shot("review-detail-unavailable", page, true);
   await context.unroute(`**/api/tasks/${running}`);
   await expect(page.locator(".satellite.executing")).toHaveCount(1, { timeout: 10000 });
-  await page.getByRole("button", { name: "New mission", exact: true }).click();
   const mainBox = await page.locator(".os-main").boundingBox();
   const fieldBox = await page.locator(".orbital-map").boundingBox();
   expect(fieldBox!.width / mainBox!.width).toBeGreaterThan(.44);
@@ -161,10 +164,11 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.locator(".orbital-body.state-AWAITING_APPROVAL")).not.toHaveClass(/moving/);
   await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await shot("3b-desktop-approval", page);
-  await page.getByRole("button", { name: "Selected mission", exact: true }).click();
+  await go(`#/shell/${approval}`);
   await expect(page.getByRole("group", { name: "Mission approval" })).toBeVisible();
   await shot("review-approval-required", page, true);
-  await page.getByRole("button", { name: "New mission", exact: true }).click();
+  await go("#/overview");
+  await expect(page.locator("#overview-diagnostics")).toBeVisible();
 
   // 4. Laptop and 5. mobile — asserted free of horizontal overflow.
   await select(quota);
@@ -196,7 +200,9 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   });
   expect(overlaps).toEqual([]);
 
-  // 7. Inline intake stays beside the mission orbit.
+  // 7. Inline intake on Missions, the one composer, with the needs-you line above it.
+  await openMissions(page);
+  await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");
   await page.getByRole("button", { name: "Preview routing" }).click();
   await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
@@ -206,8 +212,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await shot("7-inline-preview", page);
 
   // 8. Full controls & diagnostics and 9. the agent catalog keep the same shell.
-  await page.getByRole("link", { name: "Overview" }).click();
-  await page.getByRole("button", { name: "Selected mission", exact: true }).click();
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await select(quota);
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await expect(page.getByRole("heading", { name: quota })).toBeVisible();
