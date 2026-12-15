@@ -215,6 +215,38 @@ off-host hook are provided (`setup/README.md`, "The nightly backup timer"); unti
 them nothing runs it on a schedule or copies it off the box. Restore, the report you must read
 back and the start that follows are in `restore-runbook.md`.
 
+## 8. Verify a deploy
+
+Run `scripts/verify-deploy.sh` on the box after every deploy, and before a manual phone test. It is
+read-only: it changes nothing, calls no provider and reads no credential file.
+
+```
+OP=<checkout> EXPECT_API=<version> bash scripts/verify-deploy.sh [EXPECTED_SHA]
+```
+
+It checks the checkout (HEAD, clean tree, the API version the code declares), the web build (newer
+than HEAD, contains the `MARKERS` strings), the systemd unit (active, no restarts, started after the
+build) and what the local listener serves (waits up to `WAIT`, default 90 s, because boot takes about
+35 s). Section 5, the phone path, is advisory: a direct loopback hit on the remote listener returns
+403 by design. Settings are in the script header.
+
+| Exit | Meaning | You do |
+|---|---|---|
+| 0 | PASS (WARN lines are advisory) | Go on to the phone test. |
+| 1 | FAIL | Do not start the phone test. Fix the FAIL lines or roll back. |
+| 2 | BLOCKED | A tool or the checkout is missing. Nothing was judged. |
+
+Could later run from CI or a deploy job: the checkout checks (SHA, declared API version), the build
+check (build the web, grep for the markers) and the stub-server check of what is served. They need no
+host access.
+
+Must stay a human step: the systemd and journal checks, the Tailscale Serve check and the phone test
+itself, because they need the box, the plane user's session or the phone.
+
+Open decision for itay: auto-deploy to the box is not proposed. It would need a credential crossing
+the egress and sudo limits of [least-privilege-plan.md](least-privilege-plan.md). Say if you want it
+designed.
+
 ## Not built yet
 
 Shipped and no longer listed here: the sudo narrowing (S2, applied 2026-12-09, see
