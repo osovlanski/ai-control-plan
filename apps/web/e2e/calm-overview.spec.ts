@@ -106,6 +106,40 @@ test("diagnostics open on demand by mouse or keyboard, remember the choice, and 
   await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
 });
 
+test("the Overview orders what needs you, then what is running, then the rest, with diagnostics below", async ({ context }, info) => {
+  await seeded();
+  const api = await h.privileged();
+  // Ready missions created last would otherwise sit wherever the task read puts them.
+  for (const goal of ["Draft the onboarding checklist", "Audit stale feature flags"]) await api.post("/api/tasks", { data: { goal } });
+  await api.dispose();
+  const page = await h.openApp(context);
+  for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    const list = page.getByRole("region", { name: "Missions" });
+    await expect(list.getByRole("heading", { name: /Needs you/ })).toHaveText("Needs you 1");
+    await expect(list.getByRole("heading", { name: /Running/ })).toHaveText("Running 1");
+    await expect(list.getByRole("heading", { name: /Other/ })).toHaveText("Other 3");
+    const goals = await list.locator("li strong").allTextContents();
+    expect(goals.slice(0, 2), name).toEqual(["Push the release branch [FAKE:APPROVAL]", "Refactor the billing reconciliation"]);
+    expect(goals.slice(2).sort(), name).toEqual(["Audit stale feature flags", "Draft the onboarding checklist", "Publish the nightly digest"]);
+    for (const [group, goal] of [["Needs you", goals[0]], ["Running", goals[1]], ["Other", goals[2]]] as const) {
+      await expect(list.getByRole("region", { name: new RegExp(`^${group}`) }).getByRole("button", { name: new RegExp(goal!.replace(/[[\]]/g, "\\$&")) })).toBeVisible();
+    }
+    // Diagnostics come after the decisions and the running work, one click away.
+    const bar = page.getByRole("region", { name: "Diagnostics" });
+    const listBox = (await list.boundingBox())!;
+    const barBox = (await bar.boundingBox())!;
+    expect(barBox.y, name).toBeGreaterThanOrEqual(listBox.y + listBox.height);
+    await page.screenshot({ path: info.outputPath(`order-${name}.png`), fullPage: true });
+  }
+  await page.getByRole("region", { name: "Diagnostics" }).getByRole("button", { name: "Show diagnostics" }).click();
+  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
+  // While open, Hide sits back in the page header, so nothing adds height above the diagnostics.
+  const head = (await page.locator(".board-head").boundingBox())!;
+  const hide = (await page.getByRole("button", { name: "Hide diagnostics" }).boundingBox())!;
+  expect(hide.y + hide.height).toBeLessThanOrEqual(head.y + head.height);
+});
+
 test("an empty workspace offers one action that puts the cursor in the composer", async ({ context }) => {
   h = await boot(4262, "calm-overview-empty", { [A]: { provider: "fake" } });
   const page = await h.openApp(context);

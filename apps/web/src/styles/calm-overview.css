@@ -33,6 +33,16 @@
 .calm-missions li button[aria-pressed="true"] { border-color: var(--line-strong); background: var(--surface-2); }
 .calm-missions li strong { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .calm-missions li span { font-size: 12px; flex-shrink: 0; }
+.calm-group + .calm-group { margin-top: 12px; }
+.calm-group h3 {
+  display: flex; align-items: baseline; gap: 8px; margin: 12px 0 0 12px;
+  font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3);
+}
+.calm-group-count { font-weight: 500; color: var(--text-2); letter-spacing: 0; }
+.calm-group-needs-you h3 { color: var(--tone-human); }
+.calm-group ul { margin-top: 4px; }
+/* Closed diagnostics sit after the mission list: decisions and running work come first. */
+.diagnostics-toggle-below { margin-bottom: 14px; }
 .calm-link { background: none; border: 0; color: var(--accent); padding: 10px 12px 0; font-size: 13px; cursor: pointer; text-decoration: underline; }
 @media (max-width: 760px) {
   .calm-overview, .calm-missions { padding: 16px; }
