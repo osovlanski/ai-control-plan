@@ -32,6 +32,25 @@ describe("calm Overview", () => {
     expect(html.match(/aria-pressed/g)).toHaveLength(5);
     expect(html).toContain("All 7 in diagnostics");
   });
+  it("groups the mission list as Needs you, Running, Other with the pulse counts", () => {
+    // The board passes them already ordered; the groups keep that order and show whole-workspace counts.
+    const tasks = [task("AG-1", "AWAITING_APPROVAL"), task("AG-2", "RUNNING"), task("AG-3", "ROUTING"), task("AG-4", "CREATED"), task("AG-5", "COMPLETED")];
+    const html = render(tasks);
+    const at = (s: string) => html.indexOf(s);
+    expect(at(">Needs you <span class=\"calm-group-count\">1</span>")).toBeGreaterThan(-1);
+    expect(at(">Running <span class=\"calm-group-count\">2</span>")).toBeGreaterThan(-1);
+    expect(at(">Other <span class=\"calm-group-count\">2</span>")).toBeGreaterThan(-1);
+    expect(at("Goal AG-1</strong>")).toBeLessThan(at(">Running <"));
+    expect(at(">Running <")).toBeLessThan(at("Goal AG-2</strong>"));
+    expect(at("Goal AG-3</strong>")).toBeLessThan(at(">Other <"));
+    expect(at(">Other <")).toBeLessThan(at("Goal AG-4</strong>"));
+  });
+  it("leaves out a group with nothing in it", () => {
+    const html = render([task("AG-1", "CREATED"), task("AG-2", "COMPLETED")]);
+    expect(html).not.toContain("calm-group-needs-you");
+    expect(html).not.toContain("calm-group-running");
+    expect(html).toContain("calm-group-other");
+  });
   it("does not claim counts or an action before the first read", () => {
     const html = render([], { current: undefined, loading: true });
     expect(html).toContain("Reading your workspace…");

@@ -1,5 +1,5 @@
 import { describeState, nextStep, type FieldPulse } from "../orbital.js";
-import { executionRead, missionState, type Mission } from "./execution.js";
+import { executionRead, missionState, overviewGroup, type Mission, type OverviewGroup } from "./execution.js";
 import type { Snapshot } from "./useMissionSnapshot.js";
 
 const ATTENTION = ["WAITING_INPUT", "AWAITING_APPROVAL", "LIMIT_PAUSED"];
@@ -45,6 +45,11 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
     [pulse.ready, "ready to start"], [pulse.unknown, "runtime unknown"], [pulse.settled, "settled"],
   ];
   const list = tasks.slice(0, MISSIONS_SHOWN);
+  // The board already orders needs-you, running, rest; the group sizes are the pulse counts.
+  const groups: Array<[OverviewGroup, string, number]> = [
+    ["needs-you", "Needs you", pulse.attention], ["running", "Running", pulse.running],
+    ["other", "Other", pulse.total - pulse.attention - pulse.running],
+  ];
 
   return <>
     <section className={`calm-overview calm-${described.tone}`} aria-label="Current mission">
@@ -67,14 +72,22 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
     </section>
     {tasks.length > 1 && <section className="calm-missions" aria-label="Missions">
       <h2>Missions</h2>
-      <ul>
-        {list.map(t => {
-          const s = describeState(missionState(t));
-          return <li key={t.id}><button type="button" aria-pressed={t.id === current.id} onClick={() => onSelect(t.id)}>
-            <strong>{t.goal}</strong><span className={`tone-${s.tone}`}>{s.label}</span>
-          </button></li>;
-        })}
-      </ul>
+      {groups.map(([key, label, count]) => {
+        const rows = list.filter(t => overviewGroup(t) === key);
+        if (!rows.length) return null;
+        const id = `calm-group-${key}`;
+        return <section key={key} className={`calm-group calm-group-${key}`} aria-labelledby={id}>
+          <h3 id={id}>{label} <span className="calm-group-count">{count}</span></h3>
+          <ul>
+            {rows.map(t => {
+              const s = describeState(missionState(t));
+              return <li key={t.id}><button type="button" aria-pressed={t.id === current.id} onClick={() => onSelect(t.id)}>
+                <strong>{t.goal}</strong><span className={`tone-${s.tone}`}>{s.label}</span>
+              </button></li>;
+            })}
+          </ul>
+        </section>;
+      })}
       {tasks.length > MISSIONS_SHOWN && <button type="button" className="calm-link" onClick={onShowAll}>All {tasks.length} in diagnostics</button>}
     </section>}
   </>;

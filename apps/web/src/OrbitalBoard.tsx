@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBoard } from "./board/useBoard.js";
 import { CalmOverview } from "./board/CalmOverview.js";
 import { useDiagnostics } from "./board/diagnosticsPref.js";
@@ -9,9 +9,10 @@ import { MissionShell } from "./shell/MissionShell.js";
 import { Inspector, type Snapshot } from "./board/Inspector.js";
 import { OrbitalField, type Satellite } from "./board/OrbitalField.js";
 import { TaskRegister, type Filter } from "./board/TaskRegister.js";
-import { executionRead, missionState, type Mission } from "./board/execution.js";
+import { executionRead, missionState, overviewGroup, type Mission } from "./board/execution.js";
 
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+const rank = (t: Mission) => { const group = overviewGroup(t); return group === "needs-you" ? 0 : group === "running" ? 1 : terminal.has(t.state) ? 3 : 2; };
 const MAX_BODIES = 8;
 
 export function OrbitalBoard({
@@ -33,18 +34,20 @@ export function OrbitalBoard({
   const onSnapshot = useCallback((s: Snapshot | null) => {
     setSnapshot(s);
   }, []);
+  // The toggle sits in the header while diagnostics are open (so nothing adds height above them)
+  // and below the mission list while they are closed; keep keyboard focus on it when it moves.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const [toggled, setToggled] = useState(false);
+  useEffect(() => { if (toggled) { toggleRef.current?.focus(); setToggled(false); } }, [toggled, diagnostics]);
 
   const visible = tasks.filter(
     (t) =>
       (filter === "all" ||
         (filter === "attention"
-          ? ["WAITING_INPUT", "LIMIT_PAUSED", "AWAITING_APPROVAL"].includes(missionState(t))
+          ? overviewGroup(t) === "needs-you"
           : !terminal.has(t.state))) &&
       `${t.goal} ${t.id}`.toLowerCase().includes(query.toLowerCase()),
-  ).sort((a, b) => {
-    const rank = (t: Mission) => ["WAITING_INPUT", "LIMIT_PAUSED", "AWAITING_APPROVAL"].includes(missionState(t)) ? 0 : terminal.has(t.state) ? 2 : 1;
-    return rank(a) - rank(b);
-  });
+  ).sort((a, b) => rank(a) - rank(b));
   const current = pendingSelection && !tasks.some(t => t.id === pendingSelection)
     ? undefined : visible.find((t) => t.id === selected) ?? visible[0];
   const bodies = visible.slice(0, MAX_BODIES);
@@ -89,6 +92,14 @@ export function OrbitalBoard({
         shadow: a.id === shadowChoice,
       }));
 
+  const diagnosticsToggle = <section className={`diagnostics-toggle${diagnostics ? "" : " diagnostics-toggle-below"}`} aria-label="Diagnostics">
+    <button ref={toggleRef} type="button" className="btn" aria-expanded={diagnostics} aria-controls="overview-diagnostics"
+      title="Execution field, routing decision, quota, waits and the full mission register"
+      onClick={() => { if (diagnostics) { setFilter("all"); setQuery(""); } setDiagnostics(!diagnostics); setToggled(true); }}>
+      {diagnostics ? "Hide diagnostics" : "Show diagnostics"}
+    </button>
+  </section>;
+
   return (
     <div className="orbital-workspace">
       <div className="board-head">
@@ -97,18 +108,13 @@ export function OrbitalBoard({
           <h1>Overview</h1>
           <p>What needs you, and what is running.</p>
         </div>
-        <section className="diagnostics-toggle" aria-label="Diagnostics">
-          <button type="button" className="btn" aria-expanded={diagnostics} aria-controls="overview-diagnostics"
-            title="Execution field, routing decision, quota, waits and the full mission register"
-            onClick={() => { if (diagnostics) { setFilter("all"); setQuery(""); } setDiagnostics(!diagnostics); }}>
-            {diagnostics ? "Hide diagnostics" : "Show diagnostics"}
-          </button>
-        </section>
+        {diagnostics && diagnosticsToggle}
       </div>
       {!diagnostics && <CalmOverview tasks={visible} current={current} snapshot={forCurrent ? snapshot : null} pulse={pulse}
         loading={loading} error={error} onSelect={id => { setFilter("all"); setQuery(""); setSelected(id); }}
         onOpen={onOpen} onNewMission={() => setFocusRequest(n => n + 1)}
         onShowAll={() => setDiagnostics(true)} />}
+      {!diagnostics && diagnosticsToggle}
       <MissionShell active={active} focusRequest={focusRequest} selected={current ?? null} snapshot={forCurrent ? snapshot : null}
         onOpen={() => current && onOpen(current.id)}
         onChanged={() => setRevision(r => r + 1)}
