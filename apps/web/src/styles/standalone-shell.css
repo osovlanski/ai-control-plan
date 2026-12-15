@@ -80,7 +80,10 @@
   .shell-welcome { padding: 28px 0; }
   .shell-new-mission { min-height: calc(100dvh - 320px); }
   .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }
+  /* A sticky follow-up box covers the mission title on a phone: let it scroll with the page. */
+  .shell-followup.shell-dock { position: static; max-height: none; }
+  .shell-workspace .shell-conversation-head h1 { font-size: 20px; -webkit-line-clamp: 2; line-clamp: 2; }
 }
 
-.shell-workspace .shell-conversation-head h1 { font-size: 25px; font-weight: 500; line-height: 1.4; }
+.shell-workspace .shell-conversation-head h1 { font-size: 25px; font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .is-shell-mode .os-main { padding-bottom: 24px; }

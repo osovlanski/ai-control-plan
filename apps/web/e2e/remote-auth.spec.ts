@@ -168,6 +168,8 @@ test.describe("desktop rail", () => {
     expect(box.x).toBeGreaterThanOrEqual(rail.x);
     expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
     expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
+    await expect(page.locator(".os-rail-foot")).toContainText("Private link");
+    await expect(page.locator(".os-rail-foot")).not.toContainText("Local workspace");
     await signOut.click();
     await expect(page.getByText("You are signed out.")).toBeVisible();
   });

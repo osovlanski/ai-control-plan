@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js";
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
 import { useRemoteSession } from "../auth/remote-session.js";
+import { isRemoteMode } from "../auth/remote.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 const PUBLIC_DESTINATIONS = [{ label: MISSIONS.label, href: "#/shell", group: "Daily work", keywords: "home overview" }];
@@ -72,7 +73,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
           </button>}
         </div>}
       </nav>
-      <div className="os-rail-foot"><span>{publicMode ? "Public read-only access" : <>Local workspace<br />You stay in command.</>}</span></div>
+      <div className="os-rail-foot"><span>{publicMode ? "Public read-only access" : isRemoteMode() ? <>Private link<br />You stay in command.</> : <>Local workspace<br />You stay in command.</>}</span></div>
     </aside>
     <div className="os-main">
       <header className="os-topbar">
