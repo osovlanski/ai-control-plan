@@ -37,10 +37,11 @@ import { TaskStore } from "../src/modules/tasks.js";
 import { TelemetryService, cohortId, modelCohorts, taskKindOf } from "../src/modules/telemetry.js";
 import { CARRIERS } from "./helpers/decision-eval.js";
 
+type CorpusRow = { id: string; goal: string; source: string; probe?: string };
 const CORPUS = readFileSync(new URL("../../../plans/k20-corpus-draft.jsonl", import.meta.url), "utf8")
   .trim()
   .split("\n")
-  .map((line) => JSON.parse(line) as { id: string; goal: string });
+  .map((line) => JSON.parse(line) as CorpusRow);
 const GOLDEN = JSON.parse(readFileSync(new URL("./fixtures/k20-v1-golden.json", import.meta.url), "utf8")) as Record<string, TaskKind>;
 const REPO = { path: "/repos/app", branch: "task/x" };
 
@@ -53,9 +54,26 @@ afterEach(() => {
 });
 
 describe("K20 §6.1 — classifyTaskV1 is the pre-K20 classifier, label for label", () => {
-  it("covers exactly the corpus", () => {
-    expect(CORPUS).toHaveLength(208);
-    expect(Object.keys(GOLDEN).sort()).toEqual(CORPUS.map((c) => c.id).sort());
+  it("covers exactly the 208 pre-supplement goals; the supplement is outside the golden", () => {
+    // The golden was generated from the three deleted pre-K20 copies, so it cannot be extended.
+    expect(CORPUS).toHaveLength(243);
+    const original = CORPUS.filter((c) => c.source !== "synthetic-he");
+    expect(original).toHaveLength(208);
+    expect(Object.keys(GOLDEN).sort()).toEqual(original.map((c) => c.id).sort());
+  });
+
+  it("the synthetic-he supplement is 35 verbatim Hebrew / mixed goals with probe tags and no labels", () => {
+    const he = CORPUS.filter((c) => c.source === "synthetic-he");
+    expect(he).toHaveLength(35);
+    expect(he.map((c) => c.id)).toEqual(Array.from({ length: 35 }, (_, i) => `k20-${209 + i}`));
+    expect(new Set(he.map((c) => c.probe))).toEqual(
+      new Set(["coding", "review", "research", "general", "high-stakes", "substring-trap", "mixed-language", "ambiguous", "injection"]),
+    );
+    for (const c of he) {
+      expect(c.goal, c.id).toMatch(/\p{Script=Hebrew}/u);
+      expect(Object.keys(c).sort(), c.id).toEqual(["goal", "id", "probe", "ref", "source"]);
+      expect(classifyTaskV1(c.goal), c.id).toSatisfy((k: TaskKind) => TASK_KINDS.includes(k));
+    }
   });
 
   it("every site that labels a task returns the golden label", async () => {
@@ -63,7 +81,7 @@ describe("K20 §6.1 — classifyTaskV1 is the pre-K20 classifier, label for labe
     const db = openDb(join(dir, "golden.db"));
     const tasks = new TaskStore(db);
     try {
-      for (const { id, goal } of CORPUS) {
+      for (const { id, goal } of CORPUS.filter((c) => c.id in GOLDEN)) {
         const golden = GOLDEN[id];
         expect(classifyTaskV1(goal), id).toBe(golden);
         // K13's cohort key.
