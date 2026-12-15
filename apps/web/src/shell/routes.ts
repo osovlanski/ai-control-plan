@@ -15,21 +15,32 @@ export type Application = typeof APPLICATIONS[number]["screen"];
 /** The standalone shell (`#/shell`, alias `#/mission`) as a first-class destination. */
 export const MISSIONS = { screen: "shell", label: "Missions", icon: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1 1 21 12ZM8.5 10.5h7M8.5 14h4.5" } as const;
 const app = (screen: Application) => APPLICATIONS.find(a => a.screen === screen)!;
-/** Rail grouping: daily work first, system configuration second, About last. Every route keeps its URL. */
+/**
+ * The rail holds four destinations: Missions (home, where work is written) and Overview (what is
+ * running) first, Agents and Settings second. Memory, Routing, Traces, Tools and About stay off the
+ * rail: their URLs keep working, Settings links them and Spotlight lists them.
+ */
 export const NAVIGATION = {
-  primary: [app("overview"), MISSIONS],
-  system: [app("agents"), app("memory"), app("routing"), app("traces"), app("tools"), app("settings"), app("about")],
+  primary: [MISSIONS, app("overview")],
+  system: [app("agents"), app("settings")],
+  hidden: [app("memory"), app("routing"), app("traces"), app("tools"), app("about")],
 } as const;
+/** Pages that live behind Settings: the rail marks Settings while one of them is open. */
+const BEHIND_SETTINGS: readonly NavScreen[] = NAVIGATION.hidden.map(n => n.screen);
 export const MISSION_IDEAS_PATH = "missions/board/ideas";
 
 export type NavScreen = Application | "shell";
 export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "mission"; taskId: string; key: string };
 
+/**
+ * Missions is home: a bare URL, `#/` and `#/missions` all open it. `#/missions/<id>` stays the
+ * mission's detail page, because the MCP and the notifier send that link.
+ */
 export function readRoute(hash = window.location.hash): Route {
-  if (!hash.startsWith("#/")) return { screen: "overview", key: "overview" };
+  if (!hash.startsWith("#/")) return { screen: "shell", key: "shell" };
   const path = hash.slice(2).replace(/\/$/, "");
   if (APPLICATIONS.some(a => a.screen === path)) return { screen: path as Application, key: path };
-  if (path === "shell") return { screen: "shell", key: path };
+  if (path === "shell" || path === "" || path === "missions") return { screen: "shell", key: "shell" };
   if (path === MISSION_IDEAS_PATH) return { screen: "ideas", key: path };
   if (path.startsWith(`${MISSION_IDEAS_PATH}/`)) {
     const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
@@ -49,7 +60,14 @@ export function readRoute(hash = window.location.hash): Route {
 /** The rail destination a route belongs to; a mission's detail and its shell conversation are Missions. */
 export function navigationScreen(route: Route): NavScreen | undefined {
   if (route.screen === "shell" || route.screen === "mission" || route.screen === "ideas") return "shell";
-  return route.screen === "unavailable" ? undefined : route.screen;
+  if (route.screen === "unavailable") return undefined;
+  return BEHIND_SETTINGS.includes(route.screen) ? "settings" : route.screen;
+}
+
+/** The page's own name, for the top bar and the document title. */
+export function screenLabel(route: Route): string {
+  const screen = route.screen === "shell" || route.screen === "mission" || route.screen === "ideas" ? "shell" : route.screen;
+  return [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].find(n => n.screen === screen)?.label ?? "Page unavailable";
 }
 
 export function useShellRoute() {

@@ -10,7 +10,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await h.close(); });
 
-test("phone keeps daily work primary and opens Agents through More without changing routes", async ({ context }, info) => {
+test("phone shows all four destinations in one row and opens Agents without a More menu", async ({ context }, info) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -18,23 +18,22 @@ test("phone keeps daily work primary and opens Agents through More without chang
   await page.screenshot({ path: info.outputPath("navigation-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(nav.getByRole("link")).toHaveCount(2);
-  await expect(nav.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Missions", exact: true })).toBeVisible();
-  const more = nav.getByRole("button", { name: "More", exact: true });
-  await expect(more).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Agents", exact: true })).toBeHidden();
-  await page.screenshot({ path: info.outputPath("navigation-phone-daily.png"), fullPage: true });
+  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("button")).toHaveCount(0);
+  const tops = new Set<number>();
+  for (const label of ["Missions", "Overview", "Agents", "Settings"]) {
+    const link = nav.getByRole("link", { name: label, exact: true });
+    await expect(link).toBeInViewport();
+    tops.add(Math.round((await link.boundingBox())!.y));
+  }
+  // One row: every destination shares a top edge.
+  expect(tops.size).toBe(1);
+  await page.screenshot({ path: info.outputPath("navigation-phone.png"), fullPage: true });
 
-  await more.click();
-  const agents = nav.getByRole("link", { name: "Agents", exact: true });
-  await expect(agents).toBeVisible();
-  await page.screenshot({ path: info.outputPath("navigation-phone-system.png"), fullPage: true });
-  await agents.click();
+  await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
-  await expect(more).toHaveAttribute("aria-expanded", "false");
-  await expect(more).toHaveClass(/is-current/);
+  await expect(nav.getByRole("link", { name: "Agents", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goto(`${h.origin}/#/agents`);
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
 });
@@ -60,35 +59,49 @@ test("keyboard route changes show a visible workspace focus cue on desktop and p
   await page.screenshot({ path: info.outputPath("route-focus-phone.png"), fullPage: true });
 });
 
-test("nine destinations, keyboard focus, private draft retention, history and reload", async ({ context }) => {
+test("four destinations, keyboard focus, private draft retention, pages behind Settings, history and reload", async ({ context }) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });
-  await expect(nav.getByRole("link")).toHaveCount(9);
+  // A fresh load, so keyboard order starts at the top of the page rather than after the focused workspace.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveCount(4);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to workspace", exact: true })).toBeFocused();
-  for (const label of ["Overview", "Missions", "Agents", "Memory", "Routing", "Traces", "Tools", "Settings", "About"]) {
+  for (const label of ["Missions", "Overview", "Agents", "Settings"]) {
     await page.keyboard.press("Tab");
     await expect(nav.getByRole("link", { name: label, exact: true })).toBeFocused();
   }
   const goal = page.getByRole("textbox", { name: "What should Agentic OS do?" });
   await goal.fill("Keep this private draft while I inspect my workspace");
-  for (const label of ["Agents", "Memory", "Routing", "Traces", "Tools", "Settings"]) {
+  for (const label of ["Agents", "Settings"]) {
     const link = nav.getByRole("link", { name: label, exact: true });
     await link.focus(); await link.press("Enter");
     await expect(link).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
     await expect(page.locator("#main-content")).toBeFocused();
-    if (label !== "Agents") {
-      await expect(page.getByRole("heading", { name: "Available today" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Planned integration" })).toBeVisible();
-    }
+  }
+  // The pages that left the rail open from Settings, keep Settings marked, and lead back to it.
+  const settings = page.getByRole("main").getByRole("region", { name: "Settings" });
+  const more = settings.getByRole("region", { name: "More pages" });
+  for (const label of ["Memory", "Routing", "Traces", "Tools"]) {
+    await more.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(`${h.origin}/#/${label.toLowerCase()}`);
+    const workspace = page.getByRole("main").getByRole("region", { name: label });
+    await expect(workspace.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
+    await expect(workspace.getByRole("heading", { name: "Planned integration" })).toBeVisible();
+    await expect(page.locator("#main-content")).toBeFocused();
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveTitle(`${label} · Agentic OS`);
+    await workspace.getByRole("link", { name: "← Settings" }).click();
+    await expect(settings.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   }
   await page.goBack();
-  await expect(nav.getByRole("link", { name: "Tools", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("main").getByRole("heading", { name: "Tools", exact: true, level: 1 })).toBeVisible();
   await page.goForward();
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(goal).toHaveValue("Keep this private draft while I inspect my workspace");
-  await nav.getByRole("link", { name: "Memory", exact: true }).click();
+  await page.goto(`${h.origin}/#/memory`);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Memory", exact: true })).toBeVisible();
   await page.goto(`${h.origin}/#/not-a-page`);
@@ -156,16 +169,10 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
     await expect(page.getByRole("button", { name: "Preview routing", exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System" });
-    const more = nav.getByRole("button", { name: "More", exact: true });
-    // Narrow screens show the daily row; the system group is one More away.
-    if (width <= 760) {
-      await expect(nav.getByRole("link")).toHaveCount(2);
-      await more.click();
-      await expect(more).toHaveAttribute("aria-expanded", "true");
-    } else await expect(more).toBeHidden();
-    await expect(nav.getByRole("link")).toHaveCount(9);
+    // Four destinations at every width, all on screen; no More menu.
+    await expect(nav.getByRole("link")).toHaveCount(4);
+    await expect(nav.getByRole("button")).toHaveCount(0);
     for (const link of await nav.getByRole("link").all()) await expect(link).toBeInViewport();
-    if (width <= 760) { await page.keyboard.press("Escape"); await expect(more).toBeFocused(); await expect(more).toHaveAttribute("aria-expanded", "false"); }
     await page.screenshot({ path: info.outputPath(`empty-${width}.png`), fullPage: true });
   }
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
@@ -225,10 +232,10 @@ test("unavailable task snapshots stop motion and returning to Overview refetches
   await expect(page.getByRole("alert")).toContainText("Task refresh failed", { timeout: 10000 });
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await expect(page.locator(".core-eyebrow")).toHaveText("Awaiting data");
-  await page.getByRole("link", { name: "Memory", exact: true }).click();
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
   h.built.tasks.transition(mission.taskId, "FAILED");
   await context.unroute("**/api/tasks");
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page.locator(".orbital-body.state-FAILED")).toHaveCount(1);
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
 });

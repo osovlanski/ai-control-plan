@@ -129,3 +129,25 @@
 .prov-join--unrecorded { color: var(--text-3); }
 .prov-open { color: var(--tone-limit); }
 @media (max-width: 760px) { .task-provenance .identity-grid { grid-template-columns: 1fr; } }
+/* Settings (N1): workspace facts, appearance, account and the pages that are off the rail. */
+.settings-section { padding: 26px 0; border-top: 1px solid var(--line-strong); }
+.settings-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 22px; margin: 0; }
+.settings-facts dt { color: var(--text-2); }
+.settings-facts dd { margin: 0; overflow-wrap: anywhere; }
+.settings-facts a, .settings-pages a { color: var(--accent); }
+.settings-repos { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.settings-repos code { font: 13px var(--font-mono); }
+.application-workspace .settings-note { margin-top: 16px; font-size: 14px; }
+.application-workspace .settings-signout { margin-top: 12px; min-height: 44px; font-family: inherit; cursor: pointer; }
+.settings-pages { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.settings-pages li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 14px 0; border-top: 1px solid var(--line); }
+.settings-pages li:first-child { border-top: 0; padding-top: 0; }
+.settings-pages a { font-weight: 500; }
+.application-workspace .settings-pages p { flex: 1 1 100%; margin: 0; font-size: 14px; line-height: 1.6; }
+.settings-later { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-3); font-size: 11px; }
+@media (max-width: 760px) {
+  .settings-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .settings-facts dd + dt { margin-top: 10px; }
+}
+.application-back { display: inline-block; margin-bottom: 14px; color: var(--text-2); font-size: 14px; text-decoration: none; }
+.application-back:hover { color: var(--text); }

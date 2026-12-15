@@ -7,12 +7,15 @@ test.afterEach(async () => { await h.close(); });
 
 test("About supports keyboard navigation, history and direct reload without starting work", async ({ context }) => {
   const page = await h.openApp(context);
-  const about = page.getByRole("navigation", { name: "System", exact: true }).getByRole("link", { name: "About", exact: true });
+  // About is off the rail: Settings lists it, and the rail keeps Settings marked while it is open.
+  const settings = page.getByRole("navigation", { name: "System", exact: true }).getByRole("link", { name: "Settings", exact: true });
+  await settings.click();
+  const about = page.getByRole("main").getByRole("region", { name: "More pages" }).getByRole("link", { name: "About", exact: true });
   await about.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${h.origin}/#/about`);
   await expect(page).toHaveTitle("About · Agentic OS");
-  await expect(about).toHaveAttribute("aria-current", "page");
+  await expect(settings).toHaveAttribute("aria-current", "page");
   const main = page.getByRole("main");
   await expect(main).toBeFocused();
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("About Agentic OS");
@@ -33,7 +36,7 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await page.goBack();
   await expect(page).toHaveURL(`${h.origin}/#/about`);
-  await expect(about).toHaveAttribute("aria-current", "page");
+  await expect(settings).toHaveAttribute("aria-current", "page");
   // Browser history restores its saved focus state; route focus is asserted
   // above on keyboard navigation, while this checks the history destination.
   await expect(main.getByRole("heading", { name: "About Agentic OS", exact: true })).toBeVisible();
@@ -65,15 +68,10 @@ test("About keeps capability limits readable across desktop and mobile", async (
     await expect(article.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System", exact: true });
-    // About sits in the system group: always shown on desktop, one More away on narrow screens.
-    if (width <= 760) {
-      await expect(nav.getByRole("button", { name: "More", exact: true })).toHaveClass(/is-current/);
-      const more = nav.getByRole("button", { name: "More", exact: true });
-      if (await more.getAttribute("aria-expanded") === "false") await more.click();
-      await expect(more).toHaveAttribute("aria-expanded", "true");
-    }
-    await expect(nav.getByRole("link", { name: "About", exact: true })).toBeInViewport();
-    await expect(nav.getByRole("link", { name: "About", exact: true })).toHaveAttribute("aria-current", "page");
+    // About lives behind Settings: the rail marks Settings, on screen at every width.
+    await expect(nav.getByRole("link", { name: "About", exact: true })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
     await page.screenshot({ path: info.outputPath(`about-${width}.png`), fullPage: true });
   }
   expect(errors).toEqual([]);

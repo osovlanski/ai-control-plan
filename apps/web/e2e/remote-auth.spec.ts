@@ -49,11 +49,10 @@ async function signIn(page: Page) {
   await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
 }
 
-/** Sign out lives in the System group: on the rail on desktop, behind More on phones (two taps at most). */
+/** Sign out lives in Settings: one rail tap, then the button, on desktop and phone alike. */
 async function openSignOut(page: Page) {
-  const more = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "More" });
-  if (await more.isVisible()) await more.click();
-  const button = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "Sign out" });
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
+  const button = page.getByRole("main").getByRole("region", { name: "Account" }).getByRole("button", { name: "Sign out" });
   await expect(button).toBeVisible();
   return button;
 }
@@ -139,12 +138,12 @@ test("idle expiry and sign-out send the app back to sign-in; the old cookie stop
   await expect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
   await signIn(page);
   await shot(page, "5-signed-in-overview");
-  // Sign out no longer floats over the content: on the phone it is hidden until More opens, then sits
-  // in the System group in normal flow, so it cannot cover a mission or runtime action.
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeHidden();
+  // Sign out never floats over the content: it is not on the home screen at all, and sits in normal
+  // flow on the Settings page, so it cannot cover a mission or runtime action.
+  await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
   const signOut = await openSignOut(page);
   expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
-  expect(await signOut.evaluate((el) => el.closest("#os-nav-system") !== null)).toBe(true);
+  expect(await signOut.evaluate((el) => el.closest(".settings-page") !== null)).toBe(true);
   await signOut.click();
   await expect(page.getByText("You are signed out.")).toBeVisible();
   await shot(page, "6-signed-out");
@@ -158,15 +157,15 @@ test("idle expiry and sign-out send the app back to sign-in; the old cookie stop
 
 test.describe("desktop rail", () => {
   test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false, userAgent: undefined });
-  test("Sign out sits on the rail in the System group, one tap away, and signs out", async ({ page }) => {
+  test("Sign out sits in Settings, one rail tap away, and signs out", async ({ page }) => {
     await page.goto(`${rig.canonicalOrigin}/`);
     await signIn(page);
-    const signOut = page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "Sign out" });
-    await expect(signOut).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "System" }).getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    const signOut = await openSignOut(page);
     const box = (await signOut.boundingBox())!;
-    const rail = (await page.locator(".os-rail").boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(rail.x);
-    expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
+    const main = (await page.getByRole("main").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(main.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(main.x + main.width);
     expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
     await expect(page.locator(".os-rail-foot")).toContainText("Private link");
     await expect(page.locator(".os-rail-foot")).not.toContainText("Local workspace");

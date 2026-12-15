@@ -37,6 +37,16 @@ export async function showDiagnostics(page: Page) {
   await expect(bar.getByRole("button", { name: "Hide diagnostics" })).toHaveAttribute("aria-expanded", "true");
 }
 
+/**
+ * The app opens on Missions (home). Walkthroughs written against the Overview start there by
+ * changing the hash in place: no reload, so in-memory state and the session cookie are untouched.
+ */
+export async function openOverview(page: Page) {
+  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await page.evaluate(() => { window.location.hash = "#/overview"; });
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+}
+
 export const A = "fake-a" as AssistantId;
 export const B = "fake-b" as AssistantId;
 
@@ -182,7 +192,7 @@ export async function boot(
       await page.clock.setFixedTime(clock.current);
       await page.goto(l.url);
       await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+      await openOverview(page);
       return page;
     },
     privileged: () =>

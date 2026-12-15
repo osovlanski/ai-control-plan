@@ -8,10 +8,11 @@ import type { NewTaskDraftHandle } from "./NewTask.js";
 import { MissionIdeas } from "./shell/MissionIdeas.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
-import { MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute, useShellRoute } from "./shell/routes.js";
+import { MISSION_IDEAS_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewView } from "./shell-view/viewMode.js";
 import { About } from "./shell/About.js";
+import { Settings } from "./shell/Settings.js";
 import { WorkspaceFrame } from "./shell/WorkspaceFrame.js";
 import { NeedsYouBadge } from "./shell/NeedsYouBadge.js";
 
@@ -28,8 +29,7 @@ export function App() {
   const shellDraft = useRef<NewTaskDraftHandle>(null);
   const focusShellDraft = useRef(false);
   const previousRoute = useRef(readRoute().key);
-  const current = navigationScreen(route);
-  const label = [...NAVIGATION.primary, ...NAVIGATION.system].find(n => n.screen === current)?.label ?? "Page unavailable";
+  const label = screenLabel(route);
   useEffect(() => {
     document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && view === "shell");
     return () => document.documentElement.classList.remove("shell-overview");
@@ -103,7 +103,8 @@ export function App() {
     {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
       <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
     {route.screen === "about" && <About />}
-    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" &&
+    {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
+    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "settings" &&
       <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
   </WorkspaceFrame>;
 }

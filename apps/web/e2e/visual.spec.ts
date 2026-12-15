@@ -215,9 +215,11 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
   await shot("9-agents", page);
-  for (const name of ["Memory", "Routing", "Traces", "Tools", "Settings"]) {
-    await page.getByRole("link", { name, exact: true }).click();
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  // Settings is on the rail; Memory, Routing, Traces and Tools open from its More pages list.
+  for (const name of ["Settings", "Memory", "Routing", "Traces", "Tools"]) {
+    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
+    if (name !== "Settings") await page.getByRole("main").getByRole("region", { name: "More pages" }).getByRole("link", { name, exact: true }).click();
+    await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
     await shot(`review-${name.toLowerCase()}`, page);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

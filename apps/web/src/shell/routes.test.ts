@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { APPLICATIONS, MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute } from "./routes.js";
+import { APPLICATIONS, MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
 
 describe("application routes", () => {
-  it("defaults to Overview and round-trips all eight applications", () => {
-    expect(readRoute("").screen).toBe("overview");
+  it("opens Missions by default and round-trips all eight applications", () => {
+    for (const hash of ["", "#", "#/", "#/missions", "#/missions/"]) expect(readRoute(hash)).toMatchObject({ screen: "shell", key: "shell" });
+    expect(readRoute("#/shell")).not.toHaveProperty("taskId");
     expect(APPLICATIONS).toHaveLength(8);
     for (const { screen } of APPLICATIONS) expect(readRoute(`#/${screen}`).screen).toBe(screen);
   });
@@ -24,15 +25,25 @@ describe("application routes", () => {
     expect(navigationScreen(ideas)).toBe("shell");
     expect(readRoute("#/missions/ideas")).toMatchObject({ screen: "mission", taskId: "ideas" });
   });
-  it("groups every application exactly once and files missions under Missions", () => {
-    const screens = [...NAVIGATION.primary, ...NAVIGATION.system].map(n => n.screen);
-    expect(screens).toEqual(["overview", "shell", "agents", "memory", "routing", "traces", "tools", "settings", "about"]);
-    expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["overview", "shell"]);
-    expect(NAVIGATION.system.map(n => n.screen)).toEqual(["agents", "memory", "routing", "traces", "tools", "settings", "about"]);
+  it("puts four destinations on the rail and every other application behind Settings, each exactly once", () => {
+    const screens = [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].map(n => n.screen);
+    expect(screens).toEqual(["shell", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "about"]);
+    expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["shell", "overview"]);
+    expect(NAVIGATION.system.map(n => n.screen)).toEqual(["agents", "settings"]);
+    expect(NAVIGATION.hidden.map(n => n.screen)).toEqual(["memory", "routing", "traces", "tools", "about"]);
     for (const { screen } of APPLICATIONS) expect(screens).toContain(screen);
     expect(navigationScreen(readRoute("#/shell/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions/AG-123"))).toBe("shell");
-    expect(navigationScreen(readRoute("#/tools"))).toBe("tools");
+    expect(navigationScreen(readRoute("#/missions"))).toBe("shell");
+    for (const hidden of ["#/memory", "#/routing", "#/traces", "#/tools", "#/about"]) expect(navigationScreen(readRoute(hidden))).toBe("settings");
     expect(navigationScreen(readRoute("#/nope"))).toBeUndefined();
+  });
+  it("names each page by itself, not by the rail item that is marked", () => {
+    expect(screenLabel(readRoute(""))).toBe("Missions");
+    expect(screenLabel(readRoute("#/missions/AG-1"))).toBe("Missions");
+    expect(screenLabel(readRoute("#/overview"))).toBe("Overview");
+    expect(screenLabel(readRoute("#/tools"))).toBe("Tools");
+    expect(screenLabel(readRoute("#/about"))).toBe("About");
+    expect(screenLabel(readRoute("#/nope"))).toBe("Page unavailable");
   });
 });

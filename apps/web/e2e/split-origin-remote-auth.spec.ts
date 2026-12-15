@@ -70,7 +70,8 @@ test("Vercel-style sibling origin signs in, sends CSRF and opens authenticated S
   await page.goto(`${webOrigin}/#/shell`);
   await expect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in with Google" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  // Signed in: the workspace frame renders (Sign out itself now lives on the Settings page).
+  await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
 
   const browserCookie = (await context.cookies(rig.canonicalOrigin)).find((cookie) => cookie.name === "__Host-acp_remote_session");
   expect(browserCookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/", domain: CANONICAL_HOST });
