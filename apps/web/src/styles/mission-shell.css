@@ -18,9 +18,13 @@
 .shell-context-fields .fine-print { align-self: center; }
 .shell-composer .fine-print { font-size: 12px; }
 .shell-proposal { border-top: 1px solid var(--line-strong); padding: 20px 24px; background: #0d162c; }
-.shell-proposal-summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.shell-proposal h2 { font-size: 20px; margin: 4px 0; font-weight: 500; }
 .shell-proposal-summary p { font-size: 13px; color: var(--text-2); }
+.shell-route-rows { display: grid; gap: 8px; margin: 8px 0 0; }
+.shell-route-rows > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.shell-route-rows dt { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.shell-route-rows dd { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.shell-route-rows dd strong { color: var(--text); font-weight: 500; font-size: 16px; }
+.shell-route-rows dd .fine-print { display: block; font-size: 12px; margin-top: 2px; }
 .shell-route-details { margin-top: 12px; }
 .shell-route-details > div { margin-top: 10px; }
 .shell-parallel { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -50,7 +54,8 @@
   .shell-modes > span { display: none; }
   .shell-composer, .mission-conversation, .shell-proposal { padding: 14px 16px; }
   .shell-context-fields { grid-template-columns: 1fr; }
-  .shell-conversation-head, .shell-conversation-actions, .shell-proposal-summary { flex-direction: column; align-items: start; }
+  .shell-conversation-head, .shell-conversation-actions { flex-direction: column; align-items: start; }
+  .shell-route-rows > div { grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
   .shell-composer-actions .btn { padding: 10px; }
   .shell-auto { font-size: 11px; }
 }
