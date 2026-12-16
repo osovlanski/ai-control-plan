@@ -1350,3 +1350,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Defect: on the private Web link (default `readsPerMinutePerSession` 120, fixed one-minute windows that also count refused reads) the web app spent about 185 reads a minute on ordinary navigation and got 429s. Causes: every `useBoard()` caller ran its own 4 s loop, the mission snapshot read 7 routes every 4 s per mounted view, and the Map's schedule readout read every schedule every 4 s. Board state died with each view, so a 429 right after a navigation showed an empty list.
 - Fix: `useBoard()` is one shared cycle holding the plane's last good answer (not a store: nothing is computed, it resets on session expiry). `read-budget.ts` shares in-flight GETs and, after a 429, fails GETs in the browser until `Retry-After`. `board/poll.ts` pauses while the tab is hidden and waits out the 429 gate. Evidence spec: `apps/web/e2e/polling-budget.spec.ts` (real remote rig, default limit).
+
+## 2026-12-16 — Chat Send in Missions, API 2.41 (PROPOSED until merged)
+
+- `GET /api/workspace` adds `execution: { agentUser: boolean }` so the Web knows a create may send `runAs: "agent"`. Additive; Cockpit does not read `/api/workspace`.
+- The Missions composer's Send (Enter) is create with `propose: true`, one estimate read, then a start with `confirm` and an idempotency key derived from the create key. Owner defaults taken without a decision (plan `docs/agentic-os-chat-send-plan.md` §8, D1-D3): Enter sends and starts; metered `api` or unknown billing, no digest, no eligible agent, an unreadable or mismatched estimate, and no repository all stop at the preview; Send uses the agent lane whenever the workspace has one, Preview keeps the plane lane.

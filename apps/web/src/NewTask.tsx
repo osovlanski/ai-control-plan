@@ -1,6 +1,7 @@
 import type { MissionIdeaSource } from "@agent-plane/core";
-import { useId, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ApiError, api, type CompositionPreview, type RoutingExplanation } from "./api.js";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
+import { composerKey, initialRepo, LAST_REPO_KEY, newSendKey, repoChoices, repoLabel, sendDecision, startKeyFor } from "./chat-send.js";
 import { DecisionView } from "./Composition.js";
 import { Button, Field, inputStyle, QuotaBar, tokens } from "./ui.jsx";
 
@@ -45,6 +46,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
   const [profile, setProfile] = useState("auto");
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
   const createKey = useRef<string | undefined>(undefined);
+  /** One logical Send, kept across a retry so a lost response never makes a second task or run. */
+  const sendKey = useRef<string | undefined>(undefined);
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<RoutingExplanation | null>(null);
   const [composition, setComposition] = useState<Composition>({ state: "none" });
@@ -55,6 +59,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
   const [busy, setBusy] = useState(false);
   const invalidatePreview = () => {
     createKey.current = undefined;
+    sendKey.current = undefined;
     setTaskId(null);
     setExplanation(null);
     setComposition({ state: "none" });
@@ -81,6 +86,92 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
     focusGoal() { goalInput.current?.focus(); },
   }));
 
+  // One workspace read per composer: the repository choices and whether the agent lane exists (API 2.41).
+  useEffect(() => {
+    let disposed = false;
+    void api.workspace().then(w => {
+      if (disposed) return;
+      setWorkspace(w);
+      let remembered: string | null = null;
+      try { remembered = window.localStorage.getItem(LAST_REPO_KEY); } catch { /* storage refused: no preference */ }
+      setRepoPath(current => current || initialRepo(w.repoAllowlist ?? [], remembered));
+    }).catch(() => undefined);
+    return () => { disposed = true; };
+  }, []);
+  const agentLane = workspace?.execution?.agentUser === true;
+  const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
+
+  /** Shows the route and composition for a task that already exists: the same reads Preview makes. */
+  const loadPreview = async (id: string) => {
+    setTaskId(id);
+    setTarget(undefined);
+    // The composition preview routes the task itself and records that decision, so it is read back
+    // rather than routed a second time. With the composer off, routing is all there is.
+    const composed = await composeFor(id);
+    setComposition(composed);
+    const recorded = composed.state === "ready" && composed.preview.routingDecisionId !== null
+      ? (await api.routing(id)).at(-1)?.explanation
+      : undefined;
+    setExplanation(recorded ?? await api.route(id));
+    onPreviewed();
+  };
+
+  /**
+   * Send (D1): create with a proposal, check it (D2, chat-send.ts), and start exactly that route with
+   * `confirm`. Anything the guard will not start stops at the preview with the reason. Both requests carry
+   * idempotency keys, so pressing Send again after a failure resumes the same request.
+   */
+  const send = async () => {
+    if (busy || !goal.trim() || taskId) return;
+    if (!repoPath.trim()) {
+      await previewRoute();
+      setNotice("No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    const key = sendKey.current ??= newSendKey();
+    try {
+      const created = await api.createTask({
+        goal,
+        constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
+        repoPath: repoPath.trim(),
+        profile,
+        propose: true,
+        idempotencyKey: key,
+        ...(agentLane ? { runAs: "agent" as const } : {}),
+        ...(sourceIdea ? { sourceIdea } : {}),
+      });
+      rememberRepo(repoPath.trim());
+      const estimate = created.proposal?.eligible
+        ? await api.estimate(created.taskId).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
+        : undefined;
+      const decision = sendDecision(created.proposal, estimate);
+      if (decision.kind === "preview") {
+        await loadPreview(created.taskId);
+        setNotice(decision.reason);
+        return;
+      }
+      try {
+        await api.start(created.taskId, undefined, decision.confirm.compositionDigest, { confirm: decision.confirm, idempotencyKey: startKeyFor(key) });
+      } catch (e) {
+        if (e instanceof ApiError && e.reason === "route_changed") {
+          await loadPreview(created.taskId);
+          setNotice("The route changed between the proposal and the start, so nothing started. Review the new route, then run it.");
+          return;
+        }
+        throw e;
+      }
+      onStarted(created.taskId);
+      reset();
+    } catch (e) {
+      setError(`${(e as Error).message}. Press Send again to retry this same request; it will not start a second mission.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const previewRoute = async () => {
     setError(null);
     setBusy(true);
@@ -97,18 +188,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
             profile,
             ...(sourceIdea ? { sourceIdea, idempotencyKey: createKey.current ??= crypto.randomUUID() } : {}),
           });
-      setTaskId(created.taskId);
-      setTarget(undefined);
       setNotice(null);
-      // The composition preview routes the task itself and records that decision, so it is read back
-      // rather than routed a second time. With the composer off, routing is all there is.
-      const composed = await composeFor(created.taskId);
-      setComposition(composed);
-      const recorded = composed.state === "ready" && composed.preview.routingDecisionId !== null
-        ? (await api.routing(created.taskId)).at(-1)?.explanation
-        : undefined;
-      setExplanation(recorded ?? await api.route(created.taskId));
-      onPreviewed();
+      await loadPreview(created.taskId);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -180,12 +261,29 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
         <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
           onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
           placeholder="What do you want Agentic OS to do?"
-          onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); } }} />
+          onKeyDown={e => {
+            const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
+            if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
+            // With a preview open, Enter does nothing: the Run button below is the one way to start it.
+            if (action === "send") { e.preventDefault(); if (!taskId) void send(); }
+          }} />
         <div className="shell-composer-actions">
+          <span className="shell-repo-chip">
+            <select aria-label="Repository" title="Repository for this mission" disabled={busy} value={repoPath.trim()} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }}>
+              <option value="">No repository</option>
+              {repoChoices(workspace?.repoAllowlist ?? [], repoPath).map(entry => <option key={entry} value={entry}>{repoLabel(entry)}</option>)}
+            </select>
+          </span>
           <span className="shell-auto">Automatic routing</span>
-          <button className="btn btn-primary" type="submit" disabled={busy || !goal.trim()}>
-            {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
-          </button>
+          <span className="shell-composer-buttons">
+            <button className={taskId ? "btn btn-primary" : "btn"} type="submit" disabled={busy || !goal.trim()}>
+              {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
+            </button>
+            {!taskId && <button className="btn btn-primary shell-send" type="button" aria-label="Send" title="Send (Enter)"
+              disabled={busy || !goal.trim()} onClick={() => void send()}>
+              <span aria-hidden="true">Send ➤</span>
+            </button>}
+          </span>
         </div>
         <details ref={contextDetails} className="shell-context">
           <summary>Context & constraints</summary>
@@ -206,7 +304,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
             <p className="fine-print">Repository context is available. File upload, memory recall and per-mission tool selection are planned.</p>
           </div>
         </details>
-        <p id={helpId} className="fine-print">Preview saves an unstarted mission. Edits need a new preview. Ctrl/⌘ + Enter to preview.</p>
+        <p id={helpId} className="fine-print">Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only.</p>
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">

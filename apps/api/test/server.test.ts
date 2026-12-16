@@ -39,7 +39,7 @@ describe("api server", () => {
     const res = await app.inject({ method: "GET", url: "/api/meta", headers: bearer() });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      apiVersion: "2.40",
+      apiVersion: "2.41",
       eventVersion: "1.0",
       authRequired: true,
       capabilities: [
@@ -94,6 +94,25 @@ describe("api server", () => {
     const res = await app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
     expect(res.statusCode).toBe(200);
     expect(res.json().composer).toEqual(composer);
+  });
+
+  it("says whether a create may ask for the agent lane, without exposing the agent user's paths (2.41)", async () => {
+    const { app } = makeApp();
+    const off = await app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
+    expect(off.json().execution).toEqual({ agentUser: false });
+    await app.close(); db.close();
+
+    const config = loadConfig({ AGENT_PLANE_HOME: home });
+    config.execution.agentUser = {
+      user: "aos-agent", group: "aos-agent", sudo: "/usr/bin/sudo", wrapper: "/opt/aos/run-as-agent", executable: "/opt/aos/claude",
+      profilesRoot: "/srv/FAKE-profiles-not-real", worktreesRoot: "/srv/FAKE-worktrees-not-real",
+    } as NonNullable<typeof config.execution.agentUser>;
+    db = openDb(config.dbPath);
+    built = buildServer({ config, db });
+    built.registry.init();
+    const on = await built.app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
+    expect(on.json().execution).toEqual({ agentUser: true });
+    expect(on.body).not.toContain("FAKE-");
   });
 
   it("seeds default assistants from config", async () => {

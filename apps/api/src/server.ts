@@ -505,6 +505,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       composer: { enabled: config.composer.enabled, requireRevision: config.composer.requireRevision },
       // 2.14: the repository aliases a narrow credential may create in, and whether tasks get a Web link.
       mcp: { repos: Object.keys(config.mcp.repos), webOrigin: config.mcp.webOrigin ?? null },
+      // 2.41: whether a task may ask for `runAs: "agent"`, so the Web Send can use the agent lane
+      // instead of learning it from a 400. A boolean only: the agent user's paths stay private.
+      execution: { agentUser: config.execution.agentUser !== undefined },
     };
   });
 

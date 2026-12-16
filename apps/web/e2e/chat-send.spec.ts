@@ -1,0 +1,170 @@
+/**
+ * Chat Send (docs/agentic-os-chat-send-plan.md, phase 0b). A real in-process Control Plane with the
+ * Composer on, a loopback fake Cockpit and fake assistants: no credentials and no quota spend.
+ *
+ * Enter creates the mission with a proposal and starts exactly that route with `confirm`, once. A
+ * missing repository, metered API billing and a route that changed before the start all stop at the
+ * preview with the reason, and nothing starts. The billing and route-change answers are the plane's
+ * real response shapes, rewritten in the browser: the fake provider is never billed and never drifts.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
+
+let root: string;
+let repo: string;
+let cockpit: FakeCockpit;
+let h: Harness;
+let consoleErrors: string[];
+
+test.beforeEach(async ({ context }) => {
+  root = mkdtempSync(join(tmpdir(), "chat-send-"));
+  repo = join(root, "repo");
+  mkdirSync(repo);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x" }));
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], {
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+  });
+  git("init", "-q"); git("add", "."); git("commit", "-q", "-m", "init");
+  const tokenPath = join(root, "registry-token");
+  writeFileSync(tokenPath, `${FAKE_COCKPIT_TOKEN}\n`, { mode: 0o600 });
+  cockpit = await fakeCockpit();
+  h = await boot(4320, "chat-send", { [A]: { provider: "fake" }, [B]: { provider: "fake" } }, undefined, (config) => {
+    config.repoAllowlist = [repo];
+    config.policy.approvalMode = "auto-approve";
+    config.execution = { harnessModes: { single: true } };
+    config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath, maxCacheAgeHours: 48 };
+    config.composer.enabled = true;
+    config.composer.policy.permitAmbient = true;
+  });
+  consoleErrors = [];
+  context.on("page", (page) => {
+    page.on("console", (m) => { if (m.type() === "error" && !composerProbe(m) && !/status of 409/.test(m.text())) consoleErrors.push(m.text()); });
+    page.on("pageerror", (e) => consoleErrors.push(e.message));
+  });
+});
+
+test.afterEach(async () => {
+  await h.close();
+  await cockpit.close();
+  rmSync(root, { recursive: true, force: true });
+  expect(consoleErrors).toEqual([]);
+});
+
+async function composer(context: BrowserContext) {
+  const page = await h.openApp(context);
+  await openMissions(page);
+  const shell = page.getByRole("region", { name: "Mission workspace" });
+  const goal = shell.getByRole("textbox", { name: "What should Agentic OS do?" });
+  return { page, shell, goal };
+}
+
+/** Counts the writes the browser sends, so "once" is observed on the wire and not inferred. */
+function countWrites(page: Page) {
+  const writes = { create: 0, start: 0 };
+  page.on("request", (r) => {
+    if (r.method() !== "POST") return;
+    const path = new URL(r.url()).pathname;
+    if (path === "/api/tasks") writes.create += 1;
+    if (/^\/api\/tasks\/[^/]+\/start$/.test(path)) writes.start += 1;
+  });
+  return writes;
+}
+
+const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal === goal);
+
+test("Enter sends: one mission, started on the proposed route, with a route chip saying why", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill("Summarise the parser module");
+  await page.screenshot({ path: info.outputPath("chat-send-ready.png"), fullPage: true });
+  await goal.press("Enter");
+  await goal.press("Enter").catch(() => undefined); // a second Enter while busy must not send again
+
+  await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
+  const [task] = tasksWith("Summarise the parser module");
+  expect(tasksWith("Summarise the parser module")).toHaveLength(1);
+  await expect.poll(() => h.built.tasks.get(task!.id)!.state).not.toBe("CREATED");
+  expect(writes).toEqual({ create: 1, start: 1 });
+  // The run started on the assistant the proposal named, and the composition was bound, not skipped.
+  const api = await h.privileged();
+  const history = await (await api.get(`/api/tasks/${task!.id}/composition`)).json();
+  expect(history.revisions).toHaveLength(1);
+  const chip = page.getByRole("group", { name: "Route" });
+  await expect(chip).toContainText(new RegExp(`(${A}|${B}) · `));
+  await chip.locator("summary").click();
+  await expect(chip).toContainText("2 of 2 agents passed every filter");
+  await page.screenshot({ path: info.outputPath("chat-send-started.png"), fullPage: true });
+
+  // The repository is remembered for the next Send in this browser.
+  await openMissions(page);
+  await expect(shell.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
+  await api.dispose();
+});
+
+test("Shift+Enter adds a line and sends nothing", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill("First line");
+  await goal.press("Shift+Enter");
+  await goal.pressSequentially("second line");
+  await expect(goal).toHaveValue("First line\nsecond line");
+  expect(writes).toEqual({ create: 0, start: 0 });
+});
+
+test("No repository stops at a preview and starts nothing", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  await goal.fill("Explain the retry policy");
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText("No repository is selected");
+  const [task] = tasksWith("Explain the retry policy");
+  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  await expect(shell.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("chat-send-no-repo.png"), fullPage: true });
+});
+
+test("Metered API billing stops at a preview and starts nothing", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  // The plane's own estimate answer, with billing rewritten to what an OpenRouter or Bedrock route says.
+  // Read with the privileged credential: a browser request replayed from Node fails the plane's origin check.
+  const api = await h.privileged();
+  await page.route("**/api/tasks/*/estimate", async (route) => {
+    const body = await (await api.get(new URL(route.request().url()).pathname)).json();
+    body.estimate.spend.billing = "api";
+    await route.fulfill({ status: 200, json: body });
+  });
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill("Refactor the scheduler");
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText("billed per use");
+  await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toBeVisible();
+  const [task] = tasksWith("Refactor the scheduler");
+  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  expect(writes.start).toBe(0);
+  await page.screenshot({ path: info.outputPath("chat-send-paid.png"), fullPage: true });
+  await api.dispose();
+});
+
+test("A route that changed before the start stops at a preview and starts nothing", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  // The plane's 409 `route_changed` answer to a confirmed start whose route moved (API 2.14).
+  await page.route("**/api/tasks/*/start", (route) => route.fulfill({
+    status: 409, json: { error: "the route changed since it was proposed; nothing started", reason: "route_changed" },
+  }));
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill("Tidy the CLI help text");
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText("The route changed between the proposal and the start");
+  const [task] = tasksWith("Tidy the CLI help text");
+  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+});

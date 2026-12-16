@@ -186,7 +186,10 @@
 // 2.40 (additive): POST /api/operator/preview (tasks.read) answers the Operator's read-only shadow plan for
 // one goal `{ goal }`: decomposition, effort hints and a single/split/none recommendation with `executes: false`.
 // It creates nothing and calls no provider. Without a live evidence source no phase has a proposal.
-export const CONTROL_PLANE_API_VERSION = "2.40";
+// 2.41 (additive): GET /api/workspace adds `execution: { agentUser: boolean }`, true when the workspace
+// configures `execution.agentUser`, so a client knows a create may send `runAs: "agent"`. Absent on the
+// public listener's projection, like every other field but `workspace` and `repoAllowlist`.
+export const CONTROL_PLANE_API_VERSION = "2.41";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
