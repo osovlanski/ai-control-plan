@@ -95,7 +95,7 @@ export interface ConformanceSpec {
 }
 
 /** Named idle quota probes (`quota-probe.ts` holds the implementations). */
-export type QuotaProbeKind = "claude-oauth-usage";
+export type QuotaProbeKind = "claude-oauth-usage" | "codex-app-server-rate-limits";
 
 export interface RuntimeDescriptor extends RuntimeKind {
   /** Version of this interface (not a wire contract). A breaking change bumps every entry. */
@@ -165,6 +165,8 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = Object.freeze([
   descriptor("openai", {
     descriptorVersion: 1, transport: "native", conformanceRequired: false, label: "Codex", maturity: "verified",
     probe: { command: "codex", configRoot: ".codex", authFiles: CLI_AUTH_FILES },
+    // Runs only for an assistant with `options.appServerInput: true` (quota-probe.ts).
+    quotaProbe: "codex-app-server-rate-limits",
     conformance: {
       // The refusal is checked on the SDK path (shared with the app-server path: codexPermissions).
       refusalAdapter: (id, _options, missingBinary) => new CodexAdapter(id, { codex: { codexPathOverride: missingBinary } }),

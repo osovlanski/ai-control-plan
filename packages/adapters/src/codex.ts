@@ -67,9 +67,12 @@ export interface CodexAdapterOptions {
  *   (`usage_from_last_total`, rust-v0.154.0), and a resumed thread is seeded with its earlier
  *   total from the rollout. So the adapter counts the run's share: the total minus the total it
  *   last saw for that thread, or nothing when a resumed thread has no baseline in this process.
- * - This SDK layer exposes NO rate_limits/quota-percent payload, so the
- *   manifest reports reportsLimits: false; limit *hits* are still detected
- *   by error classification and emitted as limit.hit.
+ * - The SDK layer exposes NO rate_limits/quota-percent payload, so the SDK
+ *   path reports reportsLimits: false; limit *hits* are still detected by
+ *   error classification and emitted as limit.hit. Only the opt-in app-server
+ *   owner reports limits: it maps `account/rateLimits/updated` (percent and
+ *   reset per window, the pinned reached type) to usage.updated /
+ *   limit.approaching / limit.hit (codex-rate-limits.ts).
  * - No mid-turn input or approval round-trip: runs execute sandboxed with
  *   approvalPolicy "never"; the sandbox follows the workspace approval mode
  *   (codexPermissions) and prompt-on-escalation is refused at start.
@@ -105,7 +108,8 @@ export class CodexAdapter implements AgentAdapter {
         canMcp: true,
         supportsMidRunInput: false,
         reportsUsage: true,
-        reportsLimits: false, // no quota-% payload at this SDK layer; limit hits via error classification
+        // SDK: no quota-% payload, limit hits via error classification. App-server: account/rateLimits/updated.
+        reportsLimits: this.appServer !== undefined,
         execution: { shell: true, filesystem: true, web: "unknown" },
         auth: this.options.isolatedCodexHome === undefined ? detectAuth(this.options.authEnvVars)
           : isolatedCodexContext(this.options.isolatedCodexHome).hasLoginFile
