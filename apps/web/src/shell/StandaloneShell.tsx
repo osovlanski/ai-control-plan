@@ -1,6 +1,7 @@
 import { useEffect, useState, type Ref } from "react";
 import { NewTask, type NewTaskDraftHandle } from "../NewTask.js";
 import { useBoard } from "../board/useBoard.js";
+import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
@@ -117,7 +118,6 @@ function SessionInputs({ enabled, sessionId }: { enabled: boolean; sessionId?: s
   useEffect(() => {
     if (!enabled || !sessionId) return;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
     // Polled, because delivery state also changes without this browser acting:
     // the scheduler redelivers a queued message when its condition clears.
     const load = async () => {
@@ -126,12 +126,10 @@ function SessionInputs({ enabled, sessionId }: { enabled: boolean; sessionId?: s
         if (!disposed) { setInputs(page.inputs); setError(null); }
       } catch (e) {
         if (!disposed) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!disposed) timer = setTimeout(() => void load(), 4000);
       }
     };
-    void load();
-    return () => { disposed = true; clearTimeout(timer); };
+    const poller = startPolling(load, POLL_MS);
+    return () => { disposed = true; poller.stop(); };
   }, [enabled, sessionId, revision]);
   return <>
     {enabled && sessionId && <SessionInputTranscript inputs={inputs} error={error} onChanged={reload} />}

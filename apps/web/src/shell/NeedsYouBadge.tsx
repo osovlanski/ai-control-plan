@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type SchedulerStatus } from "../api.js";
+import { api, isRateLimited, type SchedulerStatus } from "../api.js";
+import { startPolling } from "../board/poll.js";
 import { useBoard } from "../board/useBoard.js";
 import { overviewGroup, type Mission } from "../board/execution.js";
 
@@ -48,11 +49,11 @@ function useSchedulerStatus() {
   const [status, setStatus] = useState<SchedulerStatus | null | "unavailable">(null);
   useEffect(() => {
     let disposed = false;
+    // A refused read (429) keeps the last status; only a real failure says "unavailable".
     const load = () => api.schedulerStatus().then(s => { if (!disposed) setStatus(s); })
-      .catch(() => { if (!disposed) setStatus("unavailable"); });
-    load();
-    const t = setInterval(load, 10_000);
-    return () => { disposed = true; clearInterval(t); };
+      .catch((e: unknown) => { if (!disposed) setStatus(prev => (isRateLimited(e) && prev !== null ? prev : "unavailable")); });
+    const poller = startPolling(load, 10_000);
+    return () => { disposed = true; poller.stop(); };
   }, []);
   return status;
 }

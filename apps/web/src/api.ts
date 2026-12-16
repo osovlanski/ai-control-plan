@@ -463,13 +463,33 @@ export type EstimateBreakdown = ParentEstimate;
 
 /** A non-2xx answer. `reason` and `body` carry what the plane said beyond the message (M2: `composer_disabled`, `composition_drift`). */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly reason: string | undefined, readonly body: unknown) {
+  constructor(message: string, readonly status: number, readonly reason: string | undefined, readonly body: unknown,
+    /** Seconds from the plane's `Retry-After` on a 429; null otherwise. */
+    readonly retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
   }
 }
 
+/** A read refused with 429, by the plane or by the browser's own gate while it waits out `Retry-After`. */
+export const isRateLimited = (e: unknown): boolean => e instanceof ApiError && e.status === 429;
+
+/**
+ * Every read and write of the app. A GET goes through the read budget (`read-budget.ts`): one request
+ * per URL in flight, and none while a 429's `Retry-After` runs. Writes are sent as they are.
+ */
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const read = (init?.method ?? "GET").toUpperCase() === "GET" && init?.body === undefined;
+  if (!read) return send<T>(url, init);
+  const wait = readGateRemaining();
+  if (wait > 0) {
+    const seconds = Math.ceil(wait / 1000);
+    throw new ApiError(`Too many reads. Retrying in ${seconds} s.`, 429, "client_backoff", {}, seconds);
+  }
+  return sharedRead(url, () => send<T>(url, init));
+}
+
+async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(url), {
     ...init,
     credentials: "include",
@@ -481,7 +501,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     const body: unknown = await res.json().catch(() => ({}));
     const detail = (body as { error?: string }).error ?? `HTTP ${res.status}`;
     const reason = (body as { reason?: unknown }).reason;
-    throw new ApiError(detail, res.status, typeof reason === "string" ? reason : undefined, body);
+    const retryAfter = res.status === 429 ? retryAfterSeconds(res.headers.get("retry-after")) : null;
+    if (res.status === 429 && (init?.method ?? "GET").toUpperCase() === "GET") noteRateLimited(retryAfter);
+    throw new ApiError(detail, res.status, typeof reason === "string" ? reason : undefined, body, retryAfter);
   }
   return (await res.json()) as T;
 }
@@ -998,3 +1020,4 @@ export interface AssistantScore {
 }
 import { AuthExpiredError, emitAuthExpired } from "./auth.js";
 import { csrfHeaders } from "./auth/remote.js";
+import { noteRateLimited, readGateRemaining, retryAfterSeconds, sharedRead } from "./read-budget.js";

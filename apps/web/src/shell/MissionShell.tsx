@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type SessionDetail } from "../api.js";
+import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
+import { POLL_MS, startPolling } from "../board/poll.js";
 import { describeState, latestRunVerification, verificationSummaryLabel } from "../orbital.js";
 import { VerificationChecks, VerificationVerdict } from "../VerificationChecks.js";
 
@@ -42,7 +43,6 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
   const [notice, setNotice] = useState("");
   useEffect(() => {
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const list = await api.sessions(task.id);
@@ -54,13 +54,14 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
         }
         if (!disposed) { setSessions(details); setError(null); }
       } catch (e) {
-        if (!disposed) { setSessions([]); setError(e instanceof Error ? e.message : String(e)); }
+        // A refused read (429) keeps the approvals already shown; any other failure clears them.
+        if (!disposed) { if (!isRateLimited(e)) setSessions([]); setError(e instanceof Error ? e.message : String(e)); }
       } finally {
-        if (!disposed) { setLoading(false); timer = setTimeout(() => void load(), 4000); }
+        if (!disposed) setLoading(false);
       }
     };
-    void load();
-    return () => { disposed = true; clearTimeout(timer); };
+    const poller = startPolling(load, POLL_MS);
+    return () => { disposed = true; poller.stop(); };
   }, [task.id, revision]);
   const effective = missionState(task);
   const state = describeState(effective);

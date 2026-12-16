@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ModelRecommendation, Schedule, ScheduleOccurrence, ScheduleOverlap } from "@agent-plane/core";
 import { api } from "../api.js";
 import type { RoutingExplanation, SchedulerStatus, TaskContext } from "../api.js";
+import { startPolling } from "./poll.js";
 import { actualStatusLine, probeFreshness, type ActualLifecycle } from "../orbital.js";
 
 /** K3 idle quota probe evidence, read from `/api/scheduler/status`. */
@@ -528,11 +529,12 @@ export function ModelRecommendationReadout({
  * second opinion about who runs next is exactly what must not exist.
  */
 /**
- * Uses the same 4 s cadence as Inspector, but this readout runs its OWN bounded
- * schedule refresh while mounted — it is an independent loop at a matching
- * interval, not a shared one.
+ * This readout runs its OWN bounded schedule refresh while mounted. It reads the
+ * list and then one detail per schedule, so it runs every 30 s, not at the
+ * board's 4 s: at 4 s a workspace with 17 schedules alone spent more than the
+ * plane's 120 reads a minute. An overlap change still re-reads at once.
  */
-const QUEUE_POLL_MS = 4000;
+const QUEUE_POLL_MS = 30_000;
 
 export function ScheduleQueueReadout() {
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
@@ -544,7 +546,6 @@ export function ScheduleQueueReadout() {
 
   useEffect(() => {
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const rows = await api.schedules();
@@ -556,15 +557,13 @@ export function ScheduleQueueReadout() {
         setError(null);
       } catch (e) {
         if (!disposed) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        // Server truth (promotion, a terminal task, a new queued occurrence, the
-        // fallback sweep) can change while this panel stays mounted and idle;
-        // this bounded poll is how it eventually catches up without a remount.
-        if (!disposed) timer = setTimeout(() => void load(), QUEUE_POLL_MS);
       }
     };
-    void load();
-    return () => { disposed = true; clearTimeout(timer); };
+    // Server truth (promotion, a terminal task, a new queued occurrence, the
+    // fallback sweep) can change while this panel stays mounted and idle;
+    // this bounded poll is how it eventually catches up without a remount.
+    const poller = startPolling(load, QUEUE_POLL_MS);
+    return () => { disposed = true; poller.stop(); };
   }, [nonce]);
 
   async function setOverlap(id: string, overlap: ScheduleOverlap) {

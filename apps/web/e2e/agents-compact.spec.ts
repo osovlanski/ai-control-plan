@@ -72,11 +72,12 @@ test("phone width keeps every action reachable without horizontal scroll", async
 });
 
 test("each row separates connection, quota and fit, and an active cooldown shows on the quota label", async ({ context }, info) => {
-  const page = await h.openApp(context);
-  // Test-layer fixture: the plane reports an active cooldown for fake-b only.
-  await page.route("**/api/cooldowns", (route) => route.fulfill({ json: [
+  // Test-layer fixture: the plane reports an active cooldown for fake-b only. Routed before the app
+  // opens: a read already in flight is shared by every view, so a late route could miss it.
+  await context.route("**/api/cooldowns", (route) => route.fulfill({ json: [
     { assistantId: B, reason: "rate limit (fixture)", until: new Date(Date.now() + 3_600_000).toISOString() },
   ] }));
+  const page = await h.openApp(context);
   for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${h.origin}/#/agents`);

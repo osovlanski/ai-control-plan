@@ -1345,3 +1345,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 ## 2026-12-15 — K20 Stage A replay over 243 goals (PROPOSED)
 
 - Corpus is 243 goals (208 plus 35 `synthetic-he`, k20-209 to k20-243). The v1 golden stays at the original 208, since it came from deleted code. Rules-only replay: `apps/api/src/bin/k20-replay.ts`; report `docs/eval-history/k20-stage-a-replay.md`. Finding: v2 returns `unread: not-latin` for mostly non-Latin text, so it records no `high_stakes` on any Hebrew goal and leaves v1 (English regexes) standing. Stage B (external judge) is BLOCKED on the vendor key and a spend cap.
+
+## 2026-12-16 — Web app stays inside the remote read budget (PROPOSED)
+
+- Defect: on the private Web link (default `readsPerMinutePerSession` 120, fixed one-minute windows that also count refused reads) the web app spent about 185 reads a minute on ordinary navigation and got 429s. Causes: every `useBoard()` caller ran its own 4 s loop, the mission snapshot read 7 routes every 4 s per mounted view, and the Map's schedule readout read every schedule every 4 s. Board state died with each view, so a 429 right after a navigation showed an empty list.
+- Fix: `useBoard()` is one shared cycle holding the plane's last good answer (not a store: nothing is computed, it resets on session expiry). `read-budget.ts` shares in-flight GETs and, after a 429, fails GETs in the browser until `Retry-After`. `board/poll.ts` pauses while the tab is hidden and waits out the 429 gate. Evidence spec: `apps/web/e2e/polling-budget.spec.ts` (real remote rig, default limit).
