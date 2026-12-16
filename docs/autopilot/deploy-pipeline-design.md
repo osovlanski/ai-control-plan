@@ -222,6 +222,11 @@ anything changed, the script stops without restarting and rolls the checkout bac
 - The checkout is clean (`git status --porcelain` empty) and `HEAD` equals the last PASS record.
   A difference means someone changed the box by hand: refuse.
 - The unit is `active` with the expected `NRestarts`.
+- The config the new code will read passes `pnpm config:check` (run from the new checkout, against the
+  live `~/.agent-plane/<workspace>/config.yaml`). A refusal stops the deploy before the restart. The
+  2026-12-15 operator crash was a config the plane refused at boot (a duplicate key); the check loads it
+  with the same loader and `*ConfigProblems` checks as boot, opens no database and starts nothing. It
+  runs again immediately before the restart (6.1), so a config edited during the deploy is caught.
 - Fetch `origin/main` and the target over anonymous HTTPS; check ancestry, CI `check` and, in
   phase 2, the tag signature (section 5).
 
