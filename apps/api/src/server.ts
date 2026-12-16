@@ -76,6 +76,7 @@ import { QuotaProjection } from "./modules/quota.js";
 import { configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
+import { ConversationError, ConversationService } from "./modules/conversations.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
@@ -895,12 +896,13 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   // qcq-06 S1: the same create path serves `POST /api/tasks` and `POST /api/tasks/:id/subtasks`; the
   // second names a parent, takes commands.write only, and links the new task to it.
   const subtasks = new SubtaskService(db, config.subtasks?.maxChildren);
-  type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown };
+  const conversations = new ConversationService(db);
+  type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown; conversationId?: unknown };
   const createTask = async (req: FastifyRequest<{ Body: CreateBody }>, reply: FastifyReply) => {
     const parentTaskId = (req.params as { id?: string } | undefined)?.id;
     if (parentTaskId !== undefined && !tasks.get(parentTaskId)) return reply.status(404).send({ error: "not found" });
     const body = req.body ?? {};
-    const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea } = body;
+    const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea, conversationId } = body;
     let { repoPath, runAs } = body;
     const narrow = isNarrow(req);
     const remote = req.cred?.kind === "remote";
@@ -912,7 +914,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       repoPath = resolved;
     }
     if (narrow) {
-      const extra = Object.keys(body).filter((k) => !["goal", "constraints", "repo", "profile", "idempotencyKey", "propose", ...(remote ? ["repoPath"] : [])].includes(k));
+      const extra = Object.keys(body).filter((k) => !["goal", "constraints", "repo", "profile", "idempotencyKey", "propose", ...(remote ? ["repoPath", "conversationId"] : [])].includes(k));
       if (extra.length > 0) return refuse(reply, 403, "narrow_credential", `this credential may not send ${extra.join(", ")}`);
       if (idempotencyKey === undefined) return refuse(reply, 400, "invalid_input", "idempotencyKey is required for this credential");
       if (body.repo === undefined && !(remote && repoPath !== undefined)) return refuse(reply, 400, "invalid_input", "repo (an mcp.repos alias) is required for this credential");
@@ -922,6 +924,15 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
     if (typeof goal !== "string" || !goal.trim()) return reply.status(400).send({ error: "goal is required" });
     if (badKey(idempotencyKey)) return refuse(reply, 400, "invalid_input", "idempotencyKey must match ^[A-Za-z0-9._:-]{16,128}$");
+    // conversation-v1 (2.42): a follow-up joins the thread of the mission it names. Never on a subtask create.
+    if (conversationId !== undefined && parentTaskId !== undefined) {
+      return refuse(reply, 400, "invalid_input", "a subtask cannot join a conversation");
+    }
+    let conversationRoot: string | undefined;
+    if (conversationId !== undefined) {
+      try { conversationRoot = conversations.resolve(conversationId); }
+      catch (err) { if (err instanceof ConversationError) return refuse(reply, err.status, err.reason, err.message); throw err; }
+    }
     if (propose !== undefined && typeof propose !== "boolean") return refuse(reply, 400, "invalid_input", "propose must be a boolean");
     if (body.repo !== undefined) {
       if (repoPath !== undefined) return refuse(reply, 400, "invalid_input", "send repo or repoPath, not both");
@@ -938,7 +949,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     if (narrow && config.mcp.runAs) runAs = config.mcp.runAs;
     const extras = () => ({ ...(aliasFor(repoPath) ? { repo: aliasFor(repoPath) } : {}), ...(idempotencyKey !== undefined ? { replayed: false } : {}) });
     const kid = req.cred?.kid ?? "anonymous";
-    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(parentTaskId !== undefined ? { parentTaskId } : {}) });
+    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(parentTaskId !== undefined ? { parentTaskId } : {}), ...(conversationRoot !== undefined ? { conversationId: conversationRoot } : {}) });
+    const conversationField = conversationRoot !== undefined ? { conversationId: conversationRoot } : {};
     const parentField = parentTaskId !== undefined ? { parentTaskId } : {};
     const release = idempotencyKey !== undefined ? idempotency.claim(kid, "task.create", idempotencyKey) : () => {};
     if (!release) return refuse(reply, 409, "idempotency_in_progress", "a request with this idempotencyKey is still being handled", { retryable: true });
@@ -949,7 +961,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         if (seen.kind === "replay") {
           // A NULL answer means the process stopped after the task was created: rebuild it.
           const first = seen.record.response ?? {
-            ...tasks.envelope(seen.record.taskId), ...extras(), ...parentField, ...webLinkFor(seen.record.taskId),
+            ...tasks.envelope(seen.record.taskId), ...extras(), ...parentField, ...conversationField, ...webLinkFor(seen.record.taskId),
             ...(propose === true ? { proposal: await buildProposal(seen.record.taskId) } : {}),
           };
           if (!seen.record.response) idempotency.complete(kid, "task.create", idempotencyKey, 201, first);
@@ -979,7 +991,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         envelope = db.transaction(() => {
           if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
           if (parentTaskId !== undefined) subtasks.assertCanAdopt(parentTaskId, { mode, wait });
-          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField }));
+          // The digest is read inside the same transaction as the insert, so it describes exactly the
+          // missions that existed when this follow-up was created.
+          const conversation = conversationRoot !== undefined ? { id: conversationRoot, digest: conversations.digest(conversationRoot) } : undefined;
+          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }));
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
@@ -991,7 +1006,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       }
       if (wait) scheduler.publish(envelope.taskId);
       const response: Record<string, unknown> = {
-        ...envelope, ...extras(), ...parentField, ...webLinkFor(envelope.taskId),
+        ...envelope, ...extras(), ...parentField, ...conversationField, ...webLinkFor(envelope.taskId),
         ...(propose === true ? { proposal: await buildProposal(envelope.taskId) } : {}),
       };
       if (idempotencyKey !== undefined) idempotency.complete(kid, "task.create", idempotencyKey, 201, response);
@@ -1035,6 +1050,20 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }));
   });
 
+  // conversation-v1 (API 2.42): threads of peer missions. Reads only; a follow-up is created through
+  // `POST /api/tasks` with `conversationId`. The public mission listener does not expose these.
+  app.get<{ Querystring: { limit?: string; before?: string } }>("/api/conversations", read.tasks, (req, reply) => {
+    const { limit, before } = req.query;
+    const n = limit === undefined ? undefined : Number(limit);
+    if (n !== undefined && (!Number.isInteger(n) || n < 1)) return refuse(reply, 400, "invalid_input", "limit must be a positive integer");
+    if (before !== undefined && (typeof before !== "string" || Number.isNaN(Date.parse(before)))) return refuse(reply, 400, "invalid_input", "before must be a timestamp from a previous page");
+    return conversations.list({ ...(n !== undefined ? { limit: n } : {}), ...(before !== undefined ? { before } : {}) });
+  });
+  app.get<{ Params: { id: string } }>("/api/conversations/:id", read.tasks, (req, reply) => {
+    try { return conversations.get(req.params.id); }
+    catch (err) { if (err instanceof ConversationError) return refuse(reply, err.status, err.reason, err.message); throw err; }
+  });
+
   app.get<{ Params: { id: string } }>("/api/tasks/:id", read.tasks, (req, reply) => {
     if (remoteAuthFor(req.raw)?.publicListener) {
       return missions.task(req.params.id, req.cred?.capabilities.includes("verification.read") === true)
@@ -1069,9 +1098,12 @@ export function buildServer(deps: ServerDeps): BuiltServer {
          WHERE r.task_id = ? ORDER BY r.started_at, r.rowid`,
       )
       .all(req.params.id) as Array<Record<string, unknown> & { usage: string | null }>;
-    const { parent_task_id: parentTaskId, ...rowFields } = row;
+    const { parent_task_id: parentTaskId, conversation_id: conversationId, conversation_digest: conversationDigest, ...rowFields } = row;
     return {
       ...rowFields,
+      // conversation-v1 (API 2.42): the thread's root mission (null on a root) and the digest stored at creation.
+      conversationId: conversationId ?? null,
+      conversationDigest: conversationDigest ?? null,
       // qcq-06 S1 (API 2.29): the link and the children, both read-only records.
       parentTaskId,
       subtaskIds: subtasks.childIds(row.id),

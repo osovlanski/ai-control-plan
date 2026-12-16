@@ -191,6 +191,8 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     expect(workspace.status).toBe(200);
     expect(JSON.parse(workspace.body)).toEqual({ workspace: "personal", repoAllowlist: ["example"] });
     expect((await viaUnix(socketPath, "POST", "/api/tasks", [...publicSession, "X-CSRF-Token", csrfToken])).status).toBe(404);
+    // conversation-v1 (2.42) is not part of the public mission projection.
+    expect((await viaUnix(socketPath, "GET", "/api/conversations", publicSession)).status).toBe(404);
     expect((await viaUnix(socketPath, "POST", "/api/auth/activity", [...publicSession, "X-CSRF-Token", privateSession.csrf])).status).toBe(403);
     expect((await viaUnix(socketPath, "POST", "/api/auth/activity", [...publicSession, "X-CSRF-Token", csrfToken])).status).toBe(200);
     const revoke = await fetch(`http://127.0.0.1:${rig.localPort}/api/auth/public-remote/revoke-all`, { method: "POST", headers: rig.bearer() });

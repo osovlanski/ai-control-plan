@@ -341,6 +341,13 @@ export interface TaskVerificationSummary {
   evidence?: VerificationEvidence;
 }
 
+/** conversation-v1 (API 2.42): one chat, its missions in order. */
+export interface Conversation {
+  conversationId: string;
+  missions: Array<{ taskId: string; goal: string; state: string; assistantId: string | null; createdAt: string; updatedAt: string }>;
+  truncated: boolean;
+}
+
 export interface TaskDetail {
   sourceIdea?: MissionIdeaSource;
   /** API 2.17; absent on an older plane, null when the task has no Harness verification. */
@@ -363,6 +370,8 @@ export interface TaskDetail {
   branch: string | null;
   /** The task row's creation time (ISO), already on this read. */
   created_at?: string;
+  /** conversation-v1 (API 2.42): the chat's root mission, null on a root; absent on an older plane. */
+  conversationId?: string | null;
   envelope: {
     goal: string;
     constraints: string[];
@@ -683,8 +692,10 @@ export const api = {
     req<TaskWait>(`/api/tasks/${id}/wait`, { method: "POST", body: JSON.stringify(wait) }),
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
-  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent"; overrides?: { assistantId?: string } }) =>
-    req<{ taskId: string; proposal?: TaskProposal; replayed?: boolean }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent"; overrides?: { assistantId?: string }; conversationId?: string }) =>
+    req<{ taskId: string; proposal?: TaskProposal; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  /** conversation-v1 (API 2.42): the chat a mission belongs to, root first. Any mission id answers for its chat. */
+  conversation: (id: string) => req<Conversation>(`/api/conversations/${encodeURIComponent(id)}`),
   route: (id: string, assistantId?: string) =>
     req<RoutingExplanation>(`/api/tasks/${id}/route`, {
       method: "POST",
