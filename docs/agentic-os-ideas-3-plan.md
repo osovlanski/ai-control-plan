@@ -161,8 +161,12 @@ Notes:
   reuse C1's `task-diff.ts`; run C1 first or have B4 wait. B5 (G4 review subtask) can read C1's
   flags. API version numbers in merge order.
 - **Design-ideas thread (planning in parallel).** Its status line and collapsed step lines live in the
-  same Missions conversation view as C4, and its app badge overlaps C3's unseen count. Whichever
-  plan itay approves first owns `ChatThread.tsx` and `MissionShell.tsx`; the other rebases.
+  same Missions conversation view as C4, and its app badge overlaps C3's unseen count. Its plan
+  (PR #516, `docs/agentic-os-design-ideas-plan.md`) orders `MissionShell.tsx` work as U5 (step
+  rows), then C4, then U4 (status line), then U8 (resume card), each rebasing on the last; C4 can
+  instead ride on U4 as one task. Its U2 badge wires only `NeedsYouBadge.tsx` and counts needs-you
+  only (its DU7), so `WorkspaceFrame.tsx`, `historyPrefs.ts` and `MissionHistory.tsx` stay C3's.
+  Whichever task itay approves first owns a shared file.
 - **Chat Phase 2 / 4 / 5.** Idea 15 is Phase 2, idea 1's visible part is Phase 5, and the shared
   conversation log for handoffs and tags is Phase 4. Nothing here duplicates them.
 - **Other project (IO V2 / Provider Lab).** Idea 1's agent choice and idea 5 go there.
