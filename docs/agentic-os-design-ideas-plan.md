@@ -43,8 +43,8 @@ that plan's A and B tasks.
   **loosens** approval from the Web (8, "acts alone"). Section 4 gives the reason.
 - **Two ideas are deferred:** panes in a grid (11) and side chat (9). Each depends on chat work
   not built yet.
-- **Three tasks can start now** without touching files of the two running threads (A1 Codex quota,
-  A3+A5 notifier link and limit tests).
+- **Three tasks can start now** without touching files of the threads in flight (A3+A5 notifier
+  link and limit tests, #517; A4 run clock, next after A1 merged as #514).
 
 Verdict for this document: **SKIP** (docs only, no runtime surface).
 
@@ -67,9 +67,10 @@ Verdict for this document: **SKIP** (docs only, no runtime surface).
 
 ## 2. Tasks that can start now
 
-These avoid the files of the two running threads: A1 (`packages/adapters/src/codex-app-server-*`,
-`apps/api/src/modules/quota-probe.ts`, `runtime-catalog.ts`) and A3+A5 (`apps/notifier/`,
-`apps/web/src/shell/routes.ts`, the approval card in `MissionShell.tsx`, new failover tests).
+These avoid the files of the work in flight: A4, next now that A1 merged as #514
+(`packages/adapters/src/codex-app-server-*`, session runner, orchestrator), and A3+A5 in #517
+(`apps/notifier/`, `apps/web/src/shell/routes.ts`, the approval card in `MissionShell.tsx`, new
+failover tests).
 
 | ID | Task | Ideas | Model, effort | Files | Approvals needed |
 | --- | --- | --- | --- | --- | --- |
@@ -99,7 +100,7 @@ Detail per task:
   field in this task; the notifier does not use it (ntfy stays task ID plus rule only, earlier
   plan section 4). This closes the earlier plan's B1.
 
-U1, U2 and U3 touch disjoint files and can run in parallel with A1 and A3+A5.
+U1, U2 and U3 touch disjoint files and can run in parallel with A3+A5 and A4.
 
 ## 3. Tasks that wait for something
 
@@ -160,12 +161,12 @@ Notes:
 
 ## 5. Overlaps with work in flight
 
-- **A1, Codex quota (running).** No shared files. U3's "retrying at 14:05" uses the existing wait
-  and blocker facts, so it gets better for Codex once A1 lands, with no change here.
+- **A1, Codex quota (merged as #514).** No shared files. U3's "retrying at 14:05" uses the
+  existing wait and blocker facts, which now include Codex readings, with no change here.
 - **A3+A5, notifier link and limit tests (running).** A3 edits `routes.ts` and focuses the approval
   card in `MissionShell.tsx`. U5, U4 and U8 all edit `MissionShell.tsx` and start only after A3+A5
   merges, in the order U5, U4, U8.
-- **A4, pause run clock on approvals (queued after A1).** Session runner and orchestrator. No
+- **A4, pause run clock on approvals (can start now that A1 merged).** Session runner and orchestrator. No
   shared files; U8's "if you don't answer" line reads A4's approval timeout, so U8 ships without
   that line if A4 is not merged yet.
 - **Earlier plan B1 to B5 (after chat Phase 1, which has merged).** U3 replaces B1. B2 ("then
@@ -173,7 +174,7 @@ Notes:
   B5. B4 (diff viewer) is a prerequisite for deferred idea 11.
 - **API versions.** U3 takes 2.43 unless a B task merges first; each later task takes the next
   number in merge order. Only U3 and U9 change the API.
-- **Third ideas plan (draft PR #515, `docs/agentic-os-ideas-3-plan.md`).** Two overlaps.
+- **Third ideas plan (PR #515, merged, `docs/agentic-os-ideas-3-plan.md`).** Two overlaps.
   Its **C4** (a mission strip with approvals, a token receipt and the context line, in
   `ChatThread.tsx` and `MissionShell.tsx`, after A3+A5) shares the mission view with U5, U4 and U8.
   Recommended order in that file: U5, then C4, then U4, then U8, each rebasing on the last. If itay
@@ -187,11 +188,11 @@ Notes:
 | File or area | Running now | Tasks here that touch it |
 | --- | --- | --- |
 | Missions composer (`NewTask.tsx`, `chat-send.ts`) | none | U4, U6 (one after the other), earlier B2 |
-| `MissionShell.tsx` mission view | A3 | U5, U4, U8 (after A3); #515's C4 |
+| `MissionShell.tsx` mission view | A3 (#517) | U5, U4, U8 (after A3); #515's C4 |
 | Rail (`WorkspaceFrame.tsx`, `historyPrefs.ts`) | none | none here (U2 stays in `NeedsYouBadge.tsx`); #515's C3 |
 | `shell-view/ShellView.tsx` Processes | none | U4, U9 |
 | `apps/notifier` | A3+A5 | none |
-| `codex-app-server-runtime.ts` | A1, then A4 | none |
+| `codex-app-server-runtime.ts` | A4 (A1 merged) | none |
 | `tokens.css` and global styles | none | U1 only |
 
 ## 6. Decisions for itay
