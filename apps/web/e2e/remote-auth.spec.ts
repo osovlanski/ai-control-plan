@@ -169,6 +169,10 @@ test.describe("desktop rail", () => {
     expect(await signOut.evaluate((el) => getComputedStyle(el).position)).toBe("static");
     await expect(page.locator(".os-rail-foot")).toContainText("Private link");
     await expect(page.locator(".os-rail-foot")).not.toContainText("Local workspace");
+    // The account menu in the rail offers Sign out too (remote mode only); Settings keeps its own.
+    await page.locator(".os-rail-foot").getByRole("button", { name: /^Account: .*, Private link$/ }).click();
+    await expect(page.getByRole("menu", { name: "Account" }).getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await signOut.click();
     await expect(page.getByText("You are signed out.")).toBeVisible();
   });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js";
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
-import { isRemoteMode } from "../auth/remote.js";
+import { UserMenu } from "./UserMenu.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 const PUBLIC_DESTINATIONS = [{ label: MISSIONS.label, href: "#/shell", group: "Daily work", keywords: "home overview" }];
@@ -13,8 +13,10 @@ function NavLink({ item, current }: { item: NavItem; current: boolean }) {
   </a>;
 }
 
-export function WorkspaceFrame({ route, label, main, topbar, children, publicMode = false }: {
+export function WorkspaceFrame({ route, label, main, topbar, children, publicMode = false, workspace = null }: {
   route: Route;
+  /** The workspace name from `GET /api/workspace`, shown in the account block. Null while unread. */
+  workspace?: string | null;
   label: string;
   main: RefObject<HTMLElement | null>;
   topbar: ReactNode;
@@ -25,7 +27,8 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
   const primary = publicMode ? [MISSIONS] : NAVIGATION.primary;
   const system = publicMode ? [] : NAVIGATION.system;
   // Four destinations on every screen size: the rail on desktop, one bottom row on phones.
-  // Sign out lives in Settings (remote mode only).
+  // The account block sits at the foot of the rail (an avatar in the top bar on phones). Sign out is
+  // in its menu and on the Settings page, remote mode only.
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const spotlightTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -55,7 +58,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
           {system.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} />)}
         </div>}
       </nav>
-      <div className="os-rail-foot"><span>{publicMode ? "Public read-only access" : isRemoteMode() ? <>Private link<br />You stay in command.</> : <>Local workspace<br />You stay in command.</>}</span></div>
+      <UserMenu workspace={workspace} publicMode={publicMode} />
     </aside>
     <div className="os-main">
       <header className="os-topbar">
@@ -66,6 +69,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
           <span>Search</span><kbd>⌘ / Ctrl K</kbd>
         </button>
         {topbar}
+        <UserMenu workspace={workspace} publicMode={publicMode} compact />
       </header>
       {spotlightOpen && <Spotlight items={publicMode ? PUBLIC_DESTINATIONS : undefined} onClose={() => {
         setSpotlightOpen(false);

@@ -33,15 +33,28 @@ test("Provider Lab is a read-only Agents tab with explicit approval status", asy
   await expect(providerLab).toHaveAttribute("aria-selected", "true");
 
   const panel = page.getByRole("tabpanel", { name: "Provider Lab" });
-  await expect(panel.getByRole("heading", { name: "Scheduled Gemini study" })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Scheduled study", exact: true })).toBeVisible();
   await expect(panel).toContainText("Recommendation · operator approval required");
   await expect(panel).toContainText("This recommendation does not enable a model or alter routing.");
   await expect(panel.getByRole("button", { name: /Run|Apply|Enable/ })).toHaveCount(0);
+  // Grouped by brand: the brand is the heading, the exact model ID sits behind the detail disclosure.
+  const gemini = panel.getByRole("region", { name: "Gemini study" });
+  const other = panel.getByRole("region", { name: "Other models study" });
+  await expect(gemini.getByRole("heading", { name: "Gemini", exact: true })).toBeVisible();
+  await expect(gemini.getByText("gemini-3.6-flash", { exact: true })).toBeHidden();
+  await gemini.getByText("Model and study detail").click();
+  await expect(gemini.getByText("gemini-3.6-flash", { exact: true })).toBeVisible();
   // A Lab candidate no configured runtime serves is marked as evidence only, never as runnable.
-  const gemini = panel.locator(".provider-lab-decision").filter({ hasText: "gemini-3.6-flash" });
-  const fake = panel.locator(".provider-lab-decision").filter({ hasText: "fake-1" });
   await expect(gemini.locator(".provider-lab-runtime")).toHaveText("Lab evidence. Not a configured runtime");
-  await expect(fake.locator(".provider-lab-runtime")).toHaveText("Served by a configured runtime");
+  await expect(other.locator(".provider-lab-runtime")).toHaveText("Served by a configured runtime");
+  // The other providers we tested are named honestly: no read route, and where the evidence is.
+  const unread = panel.getByRole("region", { name: "Also tested, not shown here" });
+  await expect(unread.getByRole("listitem")).toHaveCount(4);
+  for (const brand of ["Gemini (manual runs)", "Ergo (Amazon)", "Ollama (local)", "Jev (TypeSafe)"]) {
+    const item = unread.getByRole("listitem").filter({ hasText: brand });
+    await expect(item.getByText("No read route yet")).toBeVisible();
+    await expect(item.getByRole("link")).toHaveAttribute("href", /^https:\/\/github\.com\/osovlanski\/ai-control-plan\/blob\/main\/docs\//);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("agents-provider-lab-390.png"), fullPage: true });
 });
@@ -57,4 +70,6 @@ test("Provider Lab distinguishes no saved status from a passing study", async ({
   await expect(panel).toContainText("No scheduled study report is available on this Plane.");
   await expect(panel).not.toContainText("Study concluded");
   await expect(panel).not.toContainText("Recommendation");
+  // The providers without a read route are still listed when no scheduled report exists.
+  await expect(panel.getByRole("region", { name: "Also tested, not shown here" }).getByRole("listitem")).toHaveCount(4);
 });

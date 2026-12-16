@@ -55,3 +55,48 @@ test("Settings reads the workspace and links every page that left the rail, at 1
   }
   expect(h.built.tasks.list()).toHaveLength(0);
 });
+
+test("the account block sits bottom-left of the rail on desktop and in the top bar on phones", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => { window.location.hash = "#/shell"; });
+  const rail = page.locator(".os-rail");
+  const account = rail.getByRole("button", { name: /^Account: personal, Local workspace$/ });
+  await expect(account).toBeVisible();
+  // The workspace chip left the top bar; the account block replaces it.
+  await expect(page.locator(".os-topbar").getByText("personal", { exact: true })).toHaveCount(0);
+  const railBox = (await rail.boundingBox())!;
+  const box = (await account.boundingBox())!;
+  expect(box.y + box.height).toBeGreaterThan(railBox.y + railBox.height - 120);
+  await account.click();
+  const menu = page.getByRole("menu", { name: "Account" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "About Agentic OS"]); // local: no Sign out
+  await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "About Agentic OS" })).toBeFocused();
+  await page.screenshot({ path: info.outputPath("account-menu-1440.png") });
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(account).toBeFocused();
+  await account.click();
+  await page.getByRole("menu", { name: "Account" }).getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("main").getByRole("region", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("menu", { name: "Account" })).toHaveCount(0);
+
+  // Phones: the rail is one row of four destinations; the account is an avatar at the end of the top bar.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator(".os-rail").getByRole("button", { name: /^Account:/ })).toBeHidden();
+  const avatar = page.locator(".os-topbar").getByRole("button", { name: /^Account: personal, Local workspace$/ });
+  await expect(avatar).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "System" }).getByRole("link")).toHaveCount(4);
+  await avatar.click();
+  const phoneMenu = page.getByRole("menu", { name: "Account" });
+  await expect(phoneMenu).toBeVisible();
+  const menuBox = (await phoneMenu.boundingBox())!;
+  expect(menuBox.x).toBeGreaterThanOrEqual(0);
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(375);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("account-menu-375.png") });
+  await page.mouse.click(10, 700);
+  await expect(phoneMenu).toHaveCount(0);
+});

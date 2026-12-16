@@ -103,8 +103,23 @@
 .provider-lab-heading .btn { margin-top: 0; }
 .provider-lab-updated, .provider-lab-panel > .fine-print { margin: 0; font-size: 0.82rem; color: var(--text-2); }
 .provider-lab-decisions { display: grid; gap: 8px; }
-.provider-lab-decision > .card { padding: 12px 14px; }
-.provider-lab-decision-heading strong { overflow-wrap: anywhere; }
+.provider-lab-brand > .card { padding: 12px 14px; display: grid; gap: 10px; }
+.provider-lab-brand h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.provider-lab-decision + .provider-lab-decision { border-top: 1px solid var(--line); padding-top: 10px; }
+.provider-lab-decision-heading { justify-content: flex-start; }
+.provider-lab-decision-heading strong, .provider-lab-model { overflow-wrap: anywhere; }
+.provider-lab-model { font-size: 0.82rem; color: var(--text-2); }
+.provider-lab-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; font-size: 0.85rem; }
+.provider-lab-facts dt { color: var(--text-2); }
+.provider-lab-facts dd { margin: 0; overflow-wrap: anywhere; }
+.provider-lab-blockers-label { margin: 8px 0 0; font-size: 0.85rem; }
+.provider-lab-unread { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.provider-lab-unread h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.provider-lab-unread > p { margin: 6px 0 10px; color: var(--text-2); font-size: 0.88rem; line-height: 1.6; }
+.provider-lab-unread ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.provider-lab-unread li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.provider-lab-unread li p { margin: 6px 0 0; color: var(--text-2); font-size: 0.85rem; line-height: 1.55; overflow-wrap: anywhere; }
+.provider-lab-where span { color: var(--text-3, var(--text-2)); }
 .provider-lab-approval { color: var(--text); }
 .provider-lab-panel .catalog-disclosure ul { margin: 8px 0 0; padding-left: 1.2rem; color: var(--text-2); }
 @media (max-width: 760px) {
