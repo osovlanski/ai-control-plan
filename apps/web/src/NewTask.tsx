@@ -1,7 +1,7 @@
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, LAST_REPO_KEY, newSendKey, repoChoices, repoLabel, sendDecision, startKeyFor } from "./chat-send.js";
+import { composerKey, initialRepo, LAST_REPO_KEY, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { DecisionView } from "./Composition.js";
 import { Button, Field, inputStyle, QuotaBar, tokens } from "./ui.jsx";
 
@@ -49,6 +49,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
   /** One logical Send, kept across a retry so a lost response never makes a second task or run. */
   const sendKey = useRef<string | undefined>(undefined);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  /** The assistants a leading @mention may name, read once per composer. */
+  const [agents, setAgents] = useState<MentionTarget[]>([]);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<RoutingExplanation | null>(null);
   const [composition, setComposition] = useState<Composition>({ state: "none" });
@@ -96,8 +98,17 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
       try { remembered = window.localStorage.getItem(LAST_REPO_KEY); } catch { /* storage refused: no preference */ }
       setRepoPath(current => current || initialRepo(w.repoAllowlist ?? [], remembered));
     }).catch(() => undefined);
+    void api.assistants().then(list => {
+      if (!disposed) setAgents(list.map(a => ({ id: a.id, provider: a.provider, enabled: a.enabled })));
+    }).catch(() => undefined);
     return () => { disposed = true; };
   }, []);
+  const mention = parseMention(goal, agents);
+  /** The goal and override a create sends; a mention error stops before any request. */
+  const request = () => {
+    if (mention.kind === "error") { setError(mention.message); return undefined; }
+    return { goal: mention.goal, ...(mention.kind === "agent" ? { overrides: { assistantId: mention.assistantId } } : {}) };
+  };
   const agentLane = workspace?.execution?.agentUser === true;
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
@@ -123,6 +134,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
    */
   const send = async () => {
     if (busy || !goal.trim() || taskId) return;
+    const asked = request();
+    if (!asked) return;
     if (!repoPath.trim()) {
       await previewRoute();
       setNotice("No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository.");
@@ -134,7 +147,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
     const key = sendKey.current ??= newSendKey();
     try {
       const created = await api.createTask({
-        goal,
+        ...asked,
         constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
         repoPath: repoPath.trim(),
         profile,
@@ -147,7 +160,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
       const estimate = created.proposal?.eligible
         ? await api.estimate(created.taskId).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
         : undefined;
-      const decision = sendDecision(created.proposal, estimate);
+      // A named agent the plane did not choose stops first; then the same guard as automatic routing (paid, digest, estimate).
+      const decision = (mention.kind === "agent" ? mentionDecision(mention.assistantId, created.proposal) : undefined)
+        ?? sendDecision(created.proposal, estimate);
       if (decision.kind === "preview") {
         await loadPreview(created.taskId);
         setNotice(decision.reason);
@@ -174,12 +189,14 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
 
   const previewRoute = async () => {
     setError(null);
+    const asked = taskId ? { goal } : request();
+    if (!asked) return;
     setBusy(true);
     try {
       const created = taskId
         ? { taskId }
         : await api.createTask({
-            goal,
+            ...asked,
             constraints: constraints
               .split("\n")
               .map((c) => c.trim())
@@ -274,7 +291,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
               {repoChoices(workspace?.repoAllowlist ?? [], repoPath).map(entry => <option key={entry} value={entry}>{repoLabel(entry)}</option>)}
             </select>
           </span>
-          <span className="shell-auto">Automatic routing</span>
+          <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : "Automatic routing"}</span>
           <span className="shell-composer-buttons">
             <button className={taskId ? "btn btn-primary" : "btn"} type="submit" disabled={busy || !goal.trim()}>
               {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
@@ -304,7 +321,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
             <p className="fine-print">Repository context is available. File upload, memory recall and per-mission tool selection are planned.</p>
           </div>
         </details>
-        <p id={helpId} className="fine-print">Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only.</p>
+        <p id={helpId} className="fine-print">Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only. Start with @claude or @codex to ask for one agent.</p>
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">

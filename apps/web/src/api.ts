@@ -683,7 +683,7 @@ export const api = {
     req<TaskWait>(`/api/tasks/${id}/wait`, { method: "POST", body: JSON.stringify(wait) }),
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
-  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent" }) =>
+  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent"; overrides?: { assistantId?: string } }) =>
     req<{ taskId: string; proposal?: TaskProposal; replayed?: boolean }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
   route: (id: string, assistantId?: string) =>
     req<RoutingExplanation>(`/api/tasks/${id}/route`, {

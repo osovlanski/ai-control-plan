@@ -1,0 +1,128 @@
+/**
+ * Chat Send with a leading @mention (docs/agentic-os-chat-send-plan.md, phase 3). A real in-process Control Plane with the
+ * Composer on, a loopback fake Cockpit and fake assistants: no credentials and no quota spend.
+ *
+ * A mention asks for one agent: the plane runs exactly that agent or nobody. An agent that fails a filter
+ * (here `fake-c`, disabled in workspace config, standing in for Codex on the agent lane) stops at the
+ * preview with the plane's reason, and no other agent is used in its place.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { AssistantId } from "@agent-plane/core";
+import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+
+const C = "fake-c" as AssistantId;
+import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
+
+let root: string;
+let repo: string;
+let cockpit: FakeCockpit;
+let h: Harness;
+let consoleErrors: string[];
+
+test.beforeEach(async ({ context }) => {
+  root = mkdtempSync(join(tmpdir(), "chat-mention-"));
+  repo = join(root, "repo");
+  mkdirSync(repo);
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x" }));
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], {
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+  });
+  git("init", "-q"); git("add", "."); git("commit", "-q", "-m", "init");
+  const tokenPath = join(root, "registry-token");
+  writeFileSync(tokenPath, `${FAKE_COCKPIT_TOKEN}\n`, { mode: 0o600 });
+  cockpit = await fakeCockpit();
+  h = await boot(4321, "chat-mention", { [A]: { provider: "fake" }, [B]: { provider: "fake" }, [C]: { provider: "fake", enabled: false } }, undefined, (config) => {
+    config.repoAllowlist = [repo];
+    config.policy.approvalMode = "auto-approve";
+    config.execution = { harnessModes: { single: true } };
+    config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath, maxCacheAgeHours: 48 };
+    config.composer.enabled = true;
+    config.composer.policy.permitAmbient = true;
+  });
+  consoleErrors = [];
+  context.on("page", (page) => {
+    page.on("console", (m) => { if (m.type() === "error" && !composerProbe(m) && !/status of 409/.test(m.text())) consoleErrors.push(m.text()); });
+    page.on("pageerror", (e) => consoleErrors.push(e.message));
+  });
+});
+
+test.afterEach(async () => {
+  await h.close();
+  await cockpit.close();
+  rmSync(root, { recursive: true, force: true });
+  expect(consoleErrors).toEqual([]);
+});
+
+async function composer(context: BrowserContext) {
+  const page = await h.openApp(context);
+  await openMissions(page);
+  const shell = page.getByRole("region", { name: "Mission workspace" });
+  const goal = shell.getByRole("textbox", { name: "What should Agentic OS do?" });
+  return { page, shell, goal };
+}
+
+/** Counts the writes the browser sends, so "once" is observed on the wire and not inferred. */
+function countWrites(page: Page) {
+  const writes = { create: 0, start: 0 };
+  page.on("request", (r) => {
+    if (r.method() !== "POST") return;
+    const path = new URL(r.url()).pathname;
+    if (path === "/api/tasks") writes.create += 1;
+    if (/^\/api\/tasks\/[^/]+\/start$/.test(path)) writes.start += 1;
+  });
+  return writes;
+}
+
+const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal === goal);
+
+test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you asked for it", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill(`@${B} Summarise the parser module`);
+  await expect(shell.getByRole("status").filter({ hasText: `Asked for ${B}` })).toBeVisible();
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
+  // The mention is not part of the goal the agent receives.
+  const [task] = tasksWith("Summarise the parser module");
+  expect(tasksWith(`@${B} Summarise the parser module`)).toHaveLength(0);
+  await expect.poll(() => h.built.tasks.get(task!.id)!.state).not.toBe("CREATED");
+  expect(writes).toEqual({ create: 1, start: 1 });
+  const runs = h.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(task!.id) as Array<{ assistant_id: string }>;
+  expect(runs.map(r => r.assistant_id)).toEqual([B]);
+  const chip = page.getByRole("group", { name: "Route" });
+  await expect(chip).toContainText(`${B} · user-override`);
+  await chip.locator("summary").click();
+  await expect(chip).toContainText(`You asked for ${B}`);
+});
+
+test("@fake-c, which fails a filter, stops at a preview with the plane's reason and no other agent runs", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill(`@${C} Refactor the scheduler`);
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText(`You asked for ${C}, and it can't take this mission: disabled in workspace config`);
+  await expect(proposal.getByRole("alert")).toContainText("no other agent was used in its place");
+  const [task] = tasksWith("Refactor the scheduler");
+  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  expect(writes.start).toBe(0);
+  expect(h.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE task_id = ?").get(task!.id)).toEqual({ n: 0 });
+  await page.screenshot({ path: info.outputPath("chat-mention-refused.png"), fullPage: true });
+});
+
+test("An unknown mention is refused in the composer before any request", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await goal.fill("@claude Explain the retry policy");
+  await goal.press("Enter");
+  await expect(shell.getByRole("alert")).toContainText("No agent is called @claude");
+  expect(writes).toEqual({ create: 0, start: 0 });
+  expect(tasksWith("Explain the retry policy")).toHaveLength(0);
+});
