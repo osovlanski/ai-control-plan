@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPLICATIONS, MISSION_IDEAS_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
+import { APPLICATIONS, MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
 
 describe("application routes", () => {
   it("opens Missions by default and round-trips all eight applications", () => {
@@ -24,6 +24,13 @@ describe("application routes", () => {
     expect(ideas.screen).toBe("ideas");
     expect(navigationScreen(ideas)).toBe("shell");
     expect(readRoute("#/missions/ideas")).toMatchObject({ screen: "mission", taskId: "ideas" });
+  });
+  it("puts Scheduled under Missions without reserving an existing mission ID", () => {
+    const scheduled = readRoute(`#/${MISSION_SCHEDULED_PATH}`);
+    expect(scheduled).toEqual({ screen: "scheduled", key: MISSION_SCHEDULED_PATH });
+    expect(navigationScreen(scheduled)).toBe("shell");
+    expect(screenLabel(scheduled)).toBe("Missions");
+    expect(readRoute("#/missions/scheduled")).toMatchObject({ screen: "mission", taskId: "scheduled" });
   });
   it("puts four destinations on the rail and every other application behind Settings, each exactly once", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].map(n => n.screen);

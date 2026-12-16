@@ -647,6 +647,7 @@ export function Inspector({
             occurrence once the schedule is idle, with the intent it was queued
             with. Order, backlog and position are the plane's.
           </p>
+          <p className="fine-print"><a href="#/missions/board/scheduled">Open Scheduled missions</a> for every schedule, its next run and its last mission.</p>
           <ScheduleQueueReadout />
           <details>
             <summary>Schedule controls</summary>

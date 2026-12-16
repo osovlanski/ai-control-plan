@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -652,6 +652,8 @@ export const api = {
   // K5. Queue order, backlog count and the active occurrence task all come from
   // the plane — the browser renders the order it is given and computes none.
   schedules: () => req<Schedule[]>("/api/schedules"),
+  /** Autopilot state v1 (read-only contract): booked windows, the next opening, status. */
+  autopilotState: () => req<AutopilotStateV1>("/api/autopilot/state"),
   schedule: (id: string) => req<Schedule & { occurrences: ScheduleOccurrence[]; queuedOccurrences: ScheduleOccurrence[] }>(`/api/schedules/${id}`),
   setOverlap: (id: string, overlap: ScheduleOverlap) =>
     req<Schedule>(`/api/schedules/${id}`, { method: "PATCH", body: JSON.stringify({ overlap }) }),
