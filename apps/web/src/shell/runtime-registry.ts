@@ -127,27 +127,69 @@ export function connectionChip(lifecycleAuth: AssistantLifecycle["auth"] | undef
   return { label: "auth: failed", tone: "danger", title: `Sign-in state: ${state}` };
 }
 
+/** What `/api/scheduler/status` says about the idle quota probe, for one runtime. `read: false` means the read failed. */
+export type QuotaProbeEvidence = {
+  read: boolean;
+  probesEnabled: boolean;
+  probe?: { outcome: "ok" | "unavailable" | "unauthorized" | "unsupported"; ageMs: number; detail?: string };
+};
+
+/** The probe evidence for one assistant from the shared scheduler read; `null` scheduler is a failed read. */
+export function probeEvidence(
+  scheduler: { probesEnabled: boolean; probes: ReadonlyArray<{ assistantId: string; outcome: "ok" | "unavailable" | "unauthorized" | "unsupported"; ageMs: number; detail?: string }> } | null,
+  assistantId: string,
+): QuotaProbeEvidence {
+  if (!scheduler) return { read: false, probesEnabled: false };
+  const row = scheduler.probes.find((p) => p.assistantId === assistantId);
+  return { read: true, probesEnabled: scheduler.probesEnabled, ...(row ? { probe: { outcome: row.outcome, ageMs: row.ageMs, ...(row.detail ? { detail: row.detail } : {}) } } : {}) };
+}
+
+function ageText(ageMs: number): string {
+  const minutes = Math.round(ageMs / 60_000);
+  if (minutes < 1) return "under a minute ago";
+  if (minutes < 120) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+
 /**
  * Quota only, from the reads the Agents view already makes: an active cooldown, then the limits the
- * runtime's manifest reports. No probe, or an unreadable cooldown list, is "quota unknown", never green.
+ * runtime's manifest reports. Otherwise the chip is "quota unknown" and says why: the runtime has no
+ * probe, the probe is switched off, or it is on but has no usable reading yet. Never green without evidence.
  */
 export function quotaChip(input: {
   cooldown?: { reason: string; until: string };
   cooldownsRead: boolean;
   reportsLimits: boolean;
   limits?: ReadonlyArray<{ window: string; usedPercent: number; resetsAt?: string }>;
+  probe?: QuotaProbeEvidence;
 }): Chip {
   if (input.cooldown) {
     return { label: "quota: cooling down", tone: "warn", title: `${input.cooldown.reason}; routing skips it until ${new Date(input.cooldown.until).toLocaleTimeString()}` };
   }
   if (!input.cooldownsRead) return { label: "quota unknown", tone: "muted", title: "Cooldowns could not be read." };
   const limits = input.reportsLimits ? (input.limits ?? []).filter((l) => Number.isFinite(l.usedPercent)) : [];
-  if (limits.length === 0) return { label: "quota unknown", tone: "muted", title: "This runtime reports no quota probe." };
+  if (limits.length === 0) return unknownQuotaChip(input.reportsLimits, input.probe);
   const worst = limits.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   const used = Math.round(worst.usedPercent);
   const title = `${worst.window} window${worst.resetsAt ? `, resets ${new Date(worst.resetsAt).toLocaleString()}` : ""}`;
   if (used >= 100) return { label: "quota: exhausted", tone: "danger", title };
   return { label: `quota: ${used}% used`, tone: used >= 80 ? "warn" : "ok", title };
+}
+
+function unknownQuotaChip(reportsLimits: boolean, probe: QuotaProbeEvidence | undefined): Chip {
+  const noProbe: Chip = { label: "quota unknown: no probe", tone: "muted", title: "This runtime reports no quota limits and has no quota probe. Quota is learned only when a run hits a limit." };
+  if (!reportsLimits) return noProbe;
+  if (!probe?.read) return { label: "quota unknown", tone: "muted", title: "Scheduler status could not be read, so the probe state is unknown." };
+  if (!probe.probesEnabled) {
+    return { label: "quota unknown: probe off", tone: "muted", title: "The idle quota probe is switched off (scheduler.quotaProbe is false). Turn it on in the plane config to read quota." };
+  }
+  const row = probe.probe;
+  if (!row) return { label: "quota unknown: no reading yet", tone: "muted", title: "The idle quota probe is on, but it has not recorded an attempt for this runtime yet." };
+  if (row.outcome === "unsupported") return noProbe;
+  const when = ageText(row.ageMs);
+  const detail = row.detail ? ` ${row.detail}` : "";
+  if (row.outcome === "ok") return { label: "quota unknown: no reading yet", tone: "muted", title: `The last probe succeeded ${when} but returned no usable limits.${detail}` };
+  return { label: `quota unknown: probe ${row.outcome}`, tone: "muted", title: `The last probe attempt ${when} ended ${row.outcome}.${detail}` };
 }
 
 /** Fit to a task is never decided on this page: the router decides it per mission. */

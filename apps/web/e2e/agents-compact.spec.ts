@@ -92,11 +92,52 @@ test("each row separates connection, quota and fit, and an active cooldown shows
     const quota = (id: string) => page.getByRole("region", { name: `Assistant ${id}` }).locator('[data-signal="quota"]');
     await expect(quota(B)).toHaveText("quota: cooling down");
     await expect(quota(B)).toHaveAttribute("data-tone", "warn");
-    // The fake runtime reports no quota probe: unknown, never green.
-    await expect(quota(A)).toHaveText("quota unknown");
+    // The fake runtime reports limits but the probe has not recorded an attempt: unknown with the reason, never green.
+    await expect(quota(A)).toHaveText("quota unknown: no reading yet");
     await expect(quota(A)).toHaveAttribute("data-tone", "muted");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await page.screenshot({ path: info.outputPath(`agents-signals-${width}.png`), fullPage: true });
   }
+});
+
+test("quota unknown says why: no probe, probe off, probe failed, never green", async ({ context }, info) => {
+  // Serve C as a runtime that reports no limits and A and B as ones that do, so the probe state decides the reason.
+  let probes: { assistantId: string; attemptedAt: string; outcome: string; ageMs: number; detail?: string }[] = [];
+  let probesEnabled = false;
+  // The route handler has no session cookie, so it reads the plane with the harness's own credential.
+  const api = await h.privileged();
+  await context.route("**/api/assistants", async (route) => {
+    const response = await api.get("/api/assistants");
+    const list = await response.json() as Array<{ id: string; manifest?: { core: Record<string, unknown> } }>;
+    for (const a of list) if (a.manifest) { a.manifest.core.reportsLimits = a.id !== C; a.manifest.core.limits = []; }
+    await route.fulfill({ json: list });
+  });
+  await context.route("**/api/scheduler/status", async (route) => {
+    const response = await api.get("/api/scheduler/status");
+    const status = await response.json() as Record<string, unknown>;
+    await route.fulfill({ json: { ...status, probesEnabled, probes } });
+  });
+  const page = await h.openApp(context);
+  const quota = (id: string) => page.getByRole("region", { name: `Assistant ${id}` }).locator('[data-signal="quota"]');
+  const shoot = (name: string) => page.screenshot({ path: info.outputPath(name), fullPage: true });
+
+  // (a) C reports no limits at all; (b) A and B have a probe in the catalogue but scheduler.quotaProbe is off.
+  await page.goto(`${h.origin}/#/agents`);
+  await expect(quota(C)).toHaveText("quota unknown: no probe");
+  await expect(quota(A)).toHaveText("quota unknown: probe off");
+  await expect(quota(B)).toHaveText("quota unknown: probe off");
+  for (const id of [A, B, C]) await expect(quota(id)).toHaveAttribute("data-tone", "muted");
+  await shoot("quota-reasons-probe-off.png");
+
+  // (c) on, B has no attempt yet and A's last attempt failed.
+  probesEnabled = true;
+  probes = [{ assistantId: A, attemptedAt: "2026-09-06T11:53:00.000Z", outcome: "unauthorized", ageMs: 7 * 60_000, detail: "token rejected" }];
+  await page.reload();
+  await expect(quota(A)).toHaveText("quota unknown: probe unauthorized");
+  await expect(quota(A)).toHaveAttribute("title", /7 min ago/);
+  await expect(quota(B)).toHaveText("quota unknown: no reading yet");
+  await expect(quota(C)).toHaveText("quota unknown: no probe");
+  for (const id of [A, B, C]) await expect(quota(id)).toHaveAttribute("data-tone", "muted");
+  await shoot("quota-reasons-probe-on.png");
 });

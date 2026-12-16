@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult,
-  type ProviderLabStatus, type RuntimeCatalog, type RuntimeCatalogEntry,
+  type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus, type RuntimeCatalogEntry,
 } from "../api.js";
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
 import {
-  agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
+  agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
 } from "./runtime-registry.js";
 import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
 
@@ -374,6 +374,7 @@ export function Catalog() {
   const [activeTab, setActiveTab] = useState<"runtimes" | "provider-lab">("runtimes");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [cooldowns, setCooldowns] = useState<Array<{ assistantId: string; reason: string; until: string }>>([]);
   const [busy, setBusy] = useState<{ id: string; action: Action } | null>(null);
   const [changes, setChanges] = useState<CapabilityChange[]>([]);
@@ -388,12 +389,13 @@ export function Catalog() {
   const toggle = (id: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(id)) next.add(id); return next; });
 
   const load = async () => {
-    const [agents, limits, updates, runtimes] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog()]);
+    const [agents, limits, updates, runtimes, sched] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog(), api.schedulerStatus()]);
     // A read refused with 429 keeps what is on screen (the label below still says it is unavailable).
     const kept = (r: PromiseSettledResult<unknown>) => r.status === "rejected" && isRateLimited(r.reason);
     if (!kept(agents)) setAssistants(agents.status === "fulfilled" ? agents.value : []);
     if (!kept(limits)) setCooldowns(limits.status === "fulfilled" ? limits.value : []);
     if (!kept(updates)) setChanges(updates.status === "fulfilled" ? updates.value : []);
+    if (!kept(sched)) setScheduler(sched.status === "fulfilled" ? sched.value : null);
     if (!kept(runtimes)) setCatalog(runtimes.status === "fulfilled" ? runtimes.value : null);
     setUnavailable([
       agents.status === "rejected" ? "Assistant discovery" : "",
@@ -493,7 +495,7 @@ export function Catalog() {
           const borderColor = cooldown ? `${tokens.warn}66` : lifecycle && !lifecycle.enablement.effective ? `${tokens.danger}55` : undefined;
           const standing = agentStanding(lifecycle, a.enabled);
           const connection = connectionChip(lifecycle?.auth, core?.auth);
-          const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits });
+          const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits, probe: probeEvidence(scheduler, a.id) });
           const expanded = open.has(a.id);
           const panelId = `agent-details-${a.id}`;
           return (
