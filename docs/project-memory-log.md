@@ -13,7 +13,7 @@ Outcome sections, newest last. They lived in `docs/PROJECT_MEMORY.md` until 2026
 ## K3 optional quota probes implementation
 
 - `feat/agentic-os-k3-quota-probes` adds an opt-in idle quota probe (`scheduler.quotaProbe`, default off) whose results are `provider-api` observations in the K2 `QuotaProjection`, scoped to account and bucket.
-- The Claude OAuth usage endpoint is implemented; every other provider returns `unsupported`. The Codex app-server rate-limits RPC stays unimplemented until it is verified against a running app-server — no placeholder data stands in for it.
+- The Claude OAuth usage endpoint is implemented. Codex has `account/rateLimits/read` since 2026-12-16 (section below), only for an assistant with `options.appServerInput: true`. Every other provider returns `unsupported`.
 - Credentials are read in memory from the provider's own file and used only as the request credential; probe outcomes carry a classified reason, never a response body, and a redaction test asserts the credential reaches no table, log or API read.
 - Migration 016 adds `quota_probes` (attempts only) so the one-per-assistant-per-15-minutes window survives a restart and `GET /api/scheduler/status` can report probe freshness. A failed probe writes no observation and changes nothing.
 - Probe attempts are recorded in the wait condition's `history` and never increment `auto_wakes`; wake revalidates the projection with a probe before deciding, so an exhausted window re-parks without a provider start.
@@ -1355,3 +1355,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - `GET /api/workspace` adds `execution: { agentUser: boolean }` so the Web knows a create may send `runAs: "agent"`. Additive; Cockpit does not read `/api/workspace`.
 - The Missions composer's Send (Enter) is create with `propose: true`, one estimate read, then a start with `confirm` and an idempotency key derived from the create key. Owner defaults taken without a decision (plan `docs/agentic-os-chat-send-plan.md` §8, D1-D3): Enter sends and starts; metered `api` or unknown billing, no digest, no eligible agent, an unreadable or mismatched estimate, and no repository all stop at the preview; Send uses the agent lane whenever the workspace has one, Preview keeps the plane lane.
+
+## 2026-12-16 — Codex quota from the app-server (PROPOSED until merged)
+
+- Shape pinned to the SDK-bundled 0.154.0: `codex app-server generate-ts` plus openai/codex `rust-v0.154.0` (`app-server-protocol/src/protocol/v2/account.rs`; `resets_at` is Unix seconds per `protocol/src/protocol.rs`). The app-server forwards each core `TokenCount.rate_limits` as `account/rateLimits/updated`, which has no threadId (account-scoped) and is sparse: a null window means unavailable, not cleared. With no login the live binary answers `-32600 "codex account authentication required to read rate limits"`.
+- Buckets are `<limitId>.primary` / `<limitId>.secondary` (`codex` when the id is absent or not a plain token), the same names on the K3 probe and the run stream. Only percent, reset time and the enumerated `rateLimitReachedType` are read; account id, plan, credit balance and the upsell banner are never copied, and events carry no `raw`.
+- `limit.hit` only on an explicit reached type (once per run; the turn/completed regex no longer adds a second). A window at or over 90% is `limit.approaching`; otherwise `usage.updated`. A probe reading with a reached type still records the windows as reported and says so in `detail`; no percent is synthesized.
+- The K3 probe (`codex-app-server-rate-limits`) spawns its own app-server child and runs only when the assistant opted into the app-server owner. Not checked against a logged-in account yet: one read-only RPC on the box is the open live check.

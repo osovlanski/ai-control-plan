@@ -21,10 +21,12 @@ request credential for `GET https://api.anthropic.com/api/oauth/usage`
 numeric `utilization` becomes one bucket observation (`five_hour`, `seven_day`,
 `seven_day_opus`, …), so a new provider window needs no code change.
 
-Every other provider returns `unsupported` rather than fabricated headroom. The
-Codex app-server RPC `account/rateLimits/read` is observed in Omarchy's script but
-absent from the documented App Server page; per the doc it stays unimplemented until
-it is verified against a running app-server, and no placeholder data stands in for it.
+Codex (2026-12-16): `codex-app-server-rate-limits` sends one `account/rateLimits/read`
+to a fresh SDK-bundled app-server child (shape pinned to 0.154.0, see
+`packages/adapters/src/codex-rate-limits.ts`) and records each `primary`/`secondary`
+window as bucket `<limitId>.primary|secondary`. It runs only for an assistant with
+`options.appServerInput: true`; Codex reads its own login and the plane never reads
+`auth.json`. Every other provider returns `unsupported` rather than fabricated headroom.
 
 `QuotaProbeService` runs due probes, records each attempt, and writes only successful
 results as `quota_snapshots` rows with `source = 'provider-api'`, scoped to the
