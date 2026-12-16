@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskEstimate, TaskProposal } from "./api.js";
-import { composerKey, initialRepo, repoChoices, repoLabel, sendDecision, startKeyFor } from "./chat-send.js";
+import { composerKey, initialRepo, mentionDecision, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor } from "./chat-send.js";
 import { RouteChip } from "./shell/RouteChip.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -82,5 +82,50 @@ describe("RouteChip", () => {
   });
   it("renders nothing without a routing decision", () => {
     expect(renderToStaticMarkup(<RouteChip route={undefined} />)).toBe("");
+  });
+});
+
+describe("parseMention (phase 3)", () => {
+  const agents = [
+    { id: "personal-claude", provider: "anthropic", enabled: true },
+    { id: "personal-codex", provider: "openai", enabled: true },
+    { id: "jev-openrouter", provider: "openrouter", enabled: true },
+    { id: "work-claude", provider: "anthropic", enabled: false },
+  ];
+  it("resolves a leading alias to the one enabled assistant of that provider and strips it", () => {
+    expect(parseMention("@claude fix the parser", agents)).toEqual({ kind: "agent", goal: "fix the parser", assistantId: "personal-claude", mention: "claude" });
+    expect(parseMention("  @Codex\nreview this", agents)).toMatchObject({ kind: "agent", goal: "review this", assistantId: "personal-codex" });
+  });
+  it("takes an exact id, even a disabled one, so the plane can say why it cannot run", () => {
+    expect(parseMention("@work-claude tidy up", agents)).toMatchObject({ kind: "agent", assistantId: "work-claude" });
+    expect(parseMention("@jev-openrouter tidy up", agents)).toMatchObject({ kind: "agent", assistantId: "jev-openrouter" });
+  });
+  it("never maps codex to the metered OpenRouter runtime", () => {
+    const onlyMetered = [{ id: "jev-openrouter", provider: "openrouter", enabled: true }];
+    expect(parseMention("@codex go", onlyMetered).kind).toBe("error");
+  });
+  it("refuses unknown, ambiguous and empty mentions before any request", () => {
+    expect(parseMention("@gemini go", agents)).toMatchObject({ kind: "error", message: expect.stringContaining("No agent is called @gemini") });
+    const two = [...agents, { id: "second-claude", provider: "anthropic", enabled: true }];
+    expect(parseMention("@claude go", two)).toMatchObject({ kind: "error", message: expect.stringContaining("personal-claude and second-claude") });
+    expect(parseMention("@claude", agents)).toMatchObject({ kind: "error", message: expect.stringContaining("after the mention") });
+  });
+  it("leaves text without a leading mention alone", () => {
+    expect(parseMention("email @claude later", agents)).toEqual({ kind: "none", goal: "email @claude later" });
+    expect(parseMention("plain goal", agents)).toEqual({ kind: "none", goal: "plain goal" });
+  });
+});
+
+describe("mentionDecision (phase 3)", () => {
+  it("passes a proposal that chose the requested agent on to the normal guard", () => {
+    expect(mentionDecision("personal-claude", proposal())).toBeUndefined();
+  });
+  it("stops at the preview with the plane's filter reason when the requested agent was not chosen", () => {
+    const refused = mentionDecision("personal-codex", proposal({ eligible: false, assistantId: null, candidates: [
+      { assistantId: "personal-claude", passedFilters: true, filterFailures: [] },
+      { assistantId: "personal-codex", passedFilters: false, filterFailures: ["cannot launch as the agent user"] },
+    ] }));
+    expect(refused).toMatchObject({ kind: "preview" });
+    expect(refused?.kind === "preview" && refused.reason).toMatch(/You asked for personal-codex.*cannot launch as the agent user.*no other agent was used/);
   });
 });

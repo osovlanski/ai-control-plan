@@ -74,3 +74,53 @@ export function repoChoices(allowlist: readonly string[], current: string): stri
 
 /** A short name for an allowlist entry: an alias as is, a path by its last segment. */
 export const repoLabel = (entry: string): string => entry.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || entry;
+
+/** What a composer needs to know about an assistant to resolve a mention: the plane's own id, provider and switch. */
+export interface MentionTarget { id: string; provider: string; enabled: boolean }
+
+/** Friendly names for a provider's own CLI. Codex via OpenRouter is metered, so it answers only to its exact id. */
+const ALIASES: Readonly<Record<string, string>> = Object.freeze({ claude: "anthropic", codex: "openai", cursor: "cursor" });
+
+export type Mention =
+  | { kind: "none"; goal: string }
+  | { kind: "agent"; goal: string; assistantId: string; mention: string }
+  | { kind: "error"; message: string };
+
+/**
+ * Phase 3 (D-mention defaults): a LEADING `@name` asks for one agent for this message only. `name` is an
+ * assistant id, or `claude` / `codex` / `cursor` for the one enabled assistant of that provider. The mention is
+ * stripped from the goal and sent as the task's `overrides.assistantId`; the router then either chooses
+ * exactly that agent or chooses nobody (`user-override`, "override target failed hard filters"), so a
+ * mention can never quietly run somewhere else. A mention anywhere but the start is ordinary text.
+ */
+export function parseMention(text: string, assistants: readonly MentionTarget[]): Mention {
+  const match = /^\s*@([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?=\s|$)\s*([\s\S]*)$/.exec(text);
+  if (!match) return { kind: "none", goal: text };
+  const [, name, rest] = match as unknown as [string, string, string];
+  const goal = rest.trim();
+  const exact = assistants.find(a => a.id === name);
+  const provider = ALIASES[name.toLowerCase()];
+  const matches = exact ? [exact] : provider ? assistants.filter(a => a.provider === provider && a.enabled) : [];
+  if (matches.length === 0) {
+    const known = assistants.map(a => `@${a.id}`);
+    return { kind: "error", message: `No agent is called @${name}. Use ${["@claude", "@codex", ...known].join(", ")}, or no mention for automatic routing.` };
+  }
+  if (matches.length > 1) {
+    return { kind: "error", message: `@${name} matches ${matches.map(a => a.id).join(" and ")}. Name one: ${matches.map(a => `@${a.id}`).join(" or ")}.` };
+  }
+  if (!goal) return { kind: "error", message: `Say what @${name} should do after the mention.` };
+  return { kind: "agent", goal, assistantId: matches[0]!.id, mention: name };
+}
+
+/**
+ * A requested agent the plane did not choose stops at the preview with the plane's own filter reasons, e.g.
+ * "cannot launch as the agent user" for Codex on the agent lane. Never a silent switch to another agent.
+ */
+export function mentionDecision(requested: string, proposal: TaskProposal | undefined): SendDecision | undefined {
+  if (!proposal || proposal.assistantId === requested) return undefined;
+  const failures = proposal.candidates.find(c => c.assistantId === requested)?.filterFailures ?? [];
+  return {
+    kind: "preview",
+    reason: `You asked for ${requested}, and it can't take this mission${failures.length ? `: ${failures.join("; ")}` : ""}. Nothing started, and no other agent was used in its place.`,
+  };
+}
