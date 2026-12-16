@@ -6,9 +6,10 @@ import { onAuthExpired } from "./auth.js";
 import { StandaloneShell } from "./shell/StandaloneShell.js";
 import type { NewTaskDraftHandle } from "./NewTask.js";
 import { MissionIdeas } from "./shell/MissionIdeas.js";
+import { ScheduledMissions } from "./shell/ScheduledMissions.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
-import { MISSION_IDEAS_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
+import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewMode } from "./board/overviewMode.js";
 import { OverviewHeader } from "./board/OverviewHeader.js";
@@ -87,11 +88,13 @@ export function App() {
     </div>
     {route.screen === "overview" && mode === "processes" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
       onOpen={openMission} />}
-    {((route.screen === "shell" && !route.taskId) || route.screen === "ideas") &&
+    {((route.screen === "shell" && !route.taskId) || route.screen === "ideas" || route.screen === "scheduled") &&
       <nav className="mission-views" aria-label="Mission views">
         <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Conversations</a>
         <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
+        <a href={`#/${MISSION_SCHEDULED_PATH}`} aria-current={route.screen === "scheduled" ? "page" : undefined}>Scheduled</a>
       </nav>}
+    {route.screen === "scheduled" && <ScheduledMissions active />}
     {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onOpenInShell={(goal, constraints, sourceIdea) => {
       const result = shellDraft.current?.loadDraft(goal, constraints, sourceIdea) ?? "busy";
       if (result === "opened") {
@@ -108,7 +111,7 @@ export function App() {
       <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
-    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "settings" &&
+    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
       <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
   </WorkspaceFrame>;
 }

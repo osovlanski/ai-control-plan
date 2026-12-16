@@ -54,6 +54,8 @@ jobs:
         run: pnpm --filter @agent-plane/web exec playwright test e2e/agents-provider-lab.spec.ts --project=chromium
       - name: Verify About experience
         run: pnpm --filter @agent-plane/web exec playwright test e2e/about.spec.ts --project=chromium
+      - name: Verify Scheduled missions
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/scheduled-missions.spec.ts --project=chromium
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

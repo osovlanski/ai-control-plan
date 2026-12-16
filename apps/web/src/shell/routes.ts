@@ -28,9 +28,11 @@ export const NAVIGATION = {
 /** Pages that live behind Settings: the rail marks Settings while one of them is open. */
 const BEHIND_SETTINGS: readonly NavScreen[] = NAVIGATION.hidden.map(n => n.screen);
 export const MISSION_IDEAS_PATH = "missions/board/ideas";
+/** Recurring missions the plane starts on its own. Under `missions/board/`, so no mission ID is reserved. */
+export const MISSION_SCHEDULED_PATH = "missions/board/scheduled";
 
 export type NavScreen = Application | "shell";
-export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "mission"; taskId: string; key: string };
+export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "scheduled"; key: string } | { screen: "mission"; taskId: string; key: string };
 
 /**
  * Missions is home: a bare URL, `#/` and `#/missions` all open it. `#/missions/<id>` stays the
@@ -42,6 +44,7 @@ export function readRoute(hash = window.location.hash): Route {
   if (APPLICATIONS.some(a => a.screen === path)) return { screen: path as Application, key: path };
   if (path === "shell" || path === "" || path === "missions") return { screen: "shell", key: "shell" };
   if (path === MISSION_IDEAS_PATH) return { screen: "ideas", key: path };
+  if (path === MISSION_SCHEDULED_PATH) return { screen: "scheduled", key: path };
   if (path.startsWith(`${MISSION_IDEAS_PATH}/`)) {
     const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
     if (/^[a-f0-9-]{36}$/.test(ideaId)) return { screen: "ideas", ideaId, key: path };
@@ -57,16 +60,20 @@ export function readRoute(hash = window.location.hash): Route {
   return { screen: "unavailable", key: path };
 }
 
+/** Every route that belongs to Missions: a conversation, a mission's detail, Ideas and Scheduled. */
+const isMissionsRoute = (route: Route) =>
+  route.screen === "shell" || route.screen === "mission" || route.screen === "ideas" || route.screen === "scheduled";
+
 /** The rail destination a route belongs to; a mission's detail and its shell conversation are Missions. */
 export function navigationScreen(route: Route): NavScreen | undefined {
-  if (route.screen === "shell" || route.screen === "mission" || route.screen === "ideas") return "shell";
+  if (isMissionsRoute(route)) return "shell";
   if (route.screen === "unavailable") return undefined;
   return BEHIND_SETTINGS.includes(route.screen) ? "settings" : route.screen;
 }
 
 /** The page's own name, for the top bar and the document title. */
 export function screenLabel(route: Route): string {
-  const screen = route.screen === "shell" || route.screen === "mission" || route.screen === "ideas" ? "shell" : route.screen;
+  const screen = isMissionsRoute(route) ? "shell" : route.screen;
   return [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].find(n => n.screen === screen)?.label ?? "Page unavailable";
 }
 

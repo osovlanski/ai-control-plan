@@ -4,7 +4,7 @@ import { missionState, overviewGroup, type Mission } from "../board/execution.js
 import { useBoard } from "../board/useBoard.js";
 import { MissionStatus } from "../ui.js";
 import { agentStanding } from "./runtime-registry.js";
-import { MISSION_IDEAS_PATH, NAVIGATION, readRoute } from "./routes.js";
+import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, NAVIGATION, readRoute } from "./routes.js";
 
 export type SpotlightDestination = { label: string; href: string; group: string; keywords: string };
 
@@ -22,6 +22,7 @@ type Shortcut = { code: string; label: string };
 const destinations: SpotlightDestination[] = [
   ...NAVIGATION.primary.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "Daily work", keywords: item.screen === "shell" ? "home" : "processes running" })),
   { label: "Mission ideas", href: `#/${MISSION_IDEAS_PATH}`, group: "Daily work", keywords: "ideas backlog" },
+  { label: "Scheduled missions", href: `#/${MISSION_SCHEDULED_PATH}`, group: "Daily work", keywords: "schedules recurring cron autopilot windows" },
   ...NAVIGATION.system.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "" })),
   ...NAVIGATION.hidden.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "settings" })),
 ];

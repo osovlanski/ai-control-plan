@@ -32,12 +32,12 @@ test("Spotlight searches destinations, navigates by keyboard and restores focus 
   await searchTrigger.click();
   const phoneDialog = page.getByRole("dialog", { name: "Spotlight" });
   await expect(phoneDialog).toBeVisible();
-  // Ten destinations plus New mission and the one configured agent, read live from the board.
+  // Eleven destinations plus New mission and the one configured agent, read live from the board.
   await expect(phoneDialog.getByRole("option", { name: /New mission/ })).toBeVisible();
-  await expect(phoneDialog.getByRole("option")).toHaveCount(12);
+  await expect(phoneDialog.getByRole("option")).toHaveCount(13);
   // Missions (home) leads the fixed destinations; the pages that left the rail follow under System.
   await expect(phoneDialog.getByRole("option")).toHaveText([/New mission/, /fake-a/, /^Missions$/, /^Overview$/, /^Mission ideas$/,
-    /^Agents$/, /^Settings$/, /^Memory$/, /^Routing$/, /^Traces$/, /^Tools$/, /^About$/]);
+    /^Scheduled missions$/, /^Agents$/, /^Settings$/, /^Memory$/, /^Routing$/, /^Traces$/, /^Tools$/, /^About$/]);
   await page.screenshot({ path: info.outputPath("spotlight-phone.png"), fullPage: true });
   await page.keyboard.press("Escape");
   await expect(phoneDialog).toHaveCount(0);
