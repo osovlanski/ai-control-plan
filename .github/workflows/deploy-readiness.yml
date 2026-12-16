@@ -1,0 +1,98 @@
+# Deploy readiness, phase 0 of docs/autopilot/deploy-pipeline-design.md (section 7).
+# Verification only: it never contacts the box, holds no secret and has read-only repository access.
+# It boots a scratch plane from the commit, runs scripts/verify-deploy.sh sections 1, 2 and 4 against
+# it, and prints the deploy class of the commit (auto, or the human classes) in the job summary.
+name: deploy-readiness
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full 40-character commit SHA to check (empty = the selected branch head)"
+        required: false
+        default: ""
+  # Changes to the readiness machinery itself are proven on their pull request. pull_request (never
+  # pull_request_target) gives fork PRs no secret and a read-only token.
+  pull_request:
+    paths:
+      - ".github/workflows/deploy-readiness.yml"
+      - "scripts/deploy-readiness.sh"
+      - "scripts/deploy-classify.mjs"
+      - "scripts/verify-deploy.sh"
+      - "apps/web/build-stamp.ts"
+      - "apps/web/vite.config.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-readiness-${{ github.ref }}-${{ inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate the requested SHA
+        env:
+          REQUESTED: ${{ inputs.sha }}
+        run: |
+          if [ -n "$REQUESTED" ] && ! printf '%s' "$REQUESTED" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::sha must be a full 40-character lowercase hex commit SHA"; exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          # Full history and tags: the classifier needs the newest deploy/* tag or the parent commit.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Deploy class
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set +e
+          node scripts/deploy-classify.mjs --format text
+          code=$?
+          node scripts/deploy-classify.mjs --format markdown >> "$GITHUB_STEP_SUMMARY"
+          set -e
+          if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then on_main=yes; else on_main=no; fi
+          printf '\nEvent: `%s`. Commit on `origin/main`: **%s**.\n\n' "$EVENT" "$on_main" >> "$GITHUB_STEP_SUMMARY"
+          # 0 auto, 3 human: both are answers, not failures. 2 means git could not answer.
+          [ "$code" -ne 2 ] || { echo "::error::deploy-classify could not classify this commit"; exit 1; }
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web (stamped)
+        run: pnpm --filter @agent-plane/web build
+
+      - name: Boot a scratch plane and verify (sections 1, 2, 4)
+        env:
+          EXPECTED: ${{ inputs.sha || github.sha }}
+        run: |
+          set +e
+          bash scripts/deploy-readiness.sh "$EXPECTED" 2>&1 | tee "$RUNNER_TEMP/readiness.txt"
+          code=${PIPESTATUS[0]}
+          set -e
+          {
+            echo "### Scratch plane verify (sections 1, 2, 4)"
+            echo
+            echo '```'
+            grep -E '^(==|PASS|FAIL|WARN|INFO|BLOCKED|result:|VERDICT:|READINESS:)' "$RUNNER_TEMP/readiness.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"

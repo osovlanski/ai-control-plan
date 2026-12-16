@@ -1,11 +1,12 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { loadEnv } from "vite";
+import { buildStamp } from "./build-stamp";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "AGENT_PLANE_");
   return {
-    plugins: [react()],
+    plugins: [react(), buildStamp()],
     test: { exclude: ["e2e/**", "node_modules/**"] },
     server: {
       host: "127.0.0.1",
