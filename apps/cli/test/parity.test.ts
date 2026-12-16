@@ -43,6 +43,7 @@ const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
   models: "ModelCatalogCard: the K7 model catalogue (models, not runtimes), outside design §E",
   refreshModels: "ModelCatalogCard: the K7 model catalogue refresh, outside design §E",
   providerLabStatus: "Provider Lab tab: a saved scheduled-experiment summary, outside runtime registry design §E",
+  schedulerStatus: "quota chip: why a quota reading is unknown (probe off, no reading yet), read from the scheduler's probe freshness, not a runtime action",
 };
 
 const ID = "fake-a";
