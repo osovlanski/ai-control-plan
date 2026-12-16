@@ -783,11 +783,14 @@ export function readApiEndpoint(env: NodeJS.ProcessEnv = process.env): { workspa
  * Unknown keys are preserved-ignored; missing keys fall back to defaults so a
  * hand-edited partial file still boots.
  */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOnly?: boolean } = {}): ResolvedConfig {
   const workspace = workspaceName(env);
   const dir = join(configHome(env), workspace);
   const configPath = join(dir, "config.yaml");
 
+  // `checkOnly` (apps/api/src/bin/config-check.ts): the same parse and every same check, but nothing is
+  // created, changed or written: no default config, no directory, no chmod, no credential file.
+  if (opts.checkOnly && !existsSync(configPath)) throw new Error(`${configPath} does not exist`);
   if (!existsSync(configPath)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(configPath, renderDefaultConfig(workspace), "utf8");
@@ -855,6 +858,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ResolvedConfig
   const subtasks = resolveSubtasks(file.subtasks, configPath);
   validateModels(models, configPath);
   validateDecisions(decisions, configPath, workspace);
+
+  if (opts.checkOnly) return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, windowing, dir, dbPath: join(dir, "agent-plane.db"), warnings };
 
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);

@@ -27,6 +27,7 @@
     "model:shadow-report": "pnpm --filter @agent-plane/api model:shadow-report",
     "asset:shadow-report": "pnpm --filter @agent-plane/api asset:shadow-report",
     "soak:check": "pnpm --silent --filter @agent-plane/api soak:check",
+    "config:check": "pnpm --silent --filter @agent-plane/api config:check",
     "eval": "pnpm --filter @agent-plane/eval eval",
     "eval:promote": "pnpm --filter @agent-plane/eval promote",
     "build": "pnpm -r --if-present build"
