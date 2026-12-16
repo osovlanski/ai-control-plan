@@ -10,6 +10,7 @@ import { actualLifecycle, contextPercent, fieldPulse, modelIdentityView, observe
 import { MissionConversation } from "./MissionShell.js";
 import { MissionHistory } from "./MissionHistory.js";
 import { NeedsYouRow } from "./NeedsYouRow.js";
+import { RouteChip } from "./RouteChip.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
 import { api, type SessionInput } from "../api.js";
@@ -69,6 +70,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
     ? contextPercent(context.observation) : undefined;
   return <>
     <header className="shell-mission-bar"><span className="eyebrow">Mission conversation</span>
+      <RouteChip route={route} />
       <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
     {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
     <details className="shell-execution-summary">

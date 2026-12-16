@@ -69,3 +69,16 @@
   .shell-composer { padding-top: 6px; padding-bottom: 12px; gap: 5px 20px; }
   .shell-composer > textarea { min-height: 48px; height: 48px; }
 }
+/* Chat Send (phase 0b): repository chip, Preview beside Send. */
+.shell-repo-chip select { background: transparent; color: var(--text-2); border: 1px solid #ffffff22; border-radius: 999px; padding: 4px 10px; font-size: 12px; max-width: 16rem; }
+.shell-composer-buttons { display: inline-flex; gap: 8px; margin-left: auto; }
+.shell-composer-actions .shell-auto { margin-left: auto; }
+.shell-composer-actions .shell-auto + .shell-composer-buttons { margin-left: 0; }
+.shell-route-chip { display: inline-block; font-size: 12px; color: var(--text-2); }
+.shell-route-chip > summary { cursor: pointer; list-style: none; border: 1px solid #ffffff22; border-radius: 999px; padding: 3px 10px; }
+.shell-route-chip > summary::-webkit-details-marker { display: none; }
+.shell-route-chip[open] > summary { border-color: #b0c6ff66; }
+.shell-route-chip ul { margin: 6px 0 0; padding-left: 1.1rem; }
+.shell-route-chip .fail { color: var(--danger, #ff8f8f); }
+.shell-composer-actions { flex-wrap: wrap; }
+.shell-route-chip > summary { max-width: 32rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

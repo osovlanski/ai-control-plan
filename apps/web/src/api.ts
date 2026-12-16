@@ -10,6 +10,28 @@ export interface Workspace {
   sessionInput?: { enabled: boolean };
   /** Absent on older planes — unknown, so composition reads still probe. */
   composer?: { enabled: boolean; requireRevision: boolean };
+  /** 2.41: whether a create may ask for `runAs: "agent"`. Absent on older planes and the public projection: treat as false. */
+  execution?: { agentUser: boolean };
+}
+
+/**
+ * The route the plane proposes when a create sends `propose: true` (API 2.14, `buildProposal`). A start that
+ * sends `confirm` with this assistant and digest runs exactly this route or refuses with `route_changed`.
+ */
+export interface TaskProposal {
+  eligible: boolean;
+  assistantId: string | null;
+  ruleFired: string;
+  summary: string;
+  candidates: Array<{ assistantId: string; passedFilters: boolean; filterFailures: string[] }>;
+  compositionDigest: string | null;
+}
+
+/** What `POST /api/tasks/:id/start` may additionally confirm (API 2.14): the plane refuses `route_changed` on a mismatch. */
+export interface StartGuard {
+  confirm?: { assistantId?: string; compositionDigest?: string | null };
+  /** `^[A-Za-z0-9._:-]{16,128}$`. A replay with the same key returns the first answer instead of starting again. */
+  idempotencyKey?: string;
 }
 
 /** One durable session-addressed input, exactly as the plane records it. */
@@ -659,8 +681,8 @@ export const api = {
     req<TaskWait>(`/api/tasks/${id}/wait`, { method: "POST", body: JSON.stringify(wait) }),
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
-  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string }) =>
-    req<{ taskId: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent" }) =>
+    req<{ taskId: string; proposal?: TaskProposal; replayed?: boolean }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
   route: (id: string, assistantId?: string) =>
     req<RoutingExplanation>(`/api/tasks/${id}/route`, {
       method: "POST",
@@ -670,10 +692,15 @@ export const api = {
    * With the composer on, `compositionDigest` makes the start confirm exactly the composition the
    * operator was shown: a re-run that does not reproduce it is a 409 `composition_drift`.
    */
-  start: (id: string, assistantId?: string, compositionDigest?: string) =>
-    req<{ runId?: string; queued?: boolean; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
+  start: (id: string, assistantId?: string, compositionDigest?: string, guard: StartGuard = {}) =>
+    req<{ runId?: string; queued?: boolean; reason?: string; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
       method: "POST",
-      body: JSON.stringify(isGatewayMode() ? { ...(assistantId ? { assistantId } : {}), ...(compositionDigest ? { compositionDigest } : {}) } : { assistantId, ...(compositionDigest ? { compositionDigest } : {}) }),
+      body: JSON.stringify({
+        ...(isGatewayMode() ? (assistantId ? { assistantId } : {}) : { assistantId }),
+        ...(compositionDigest ? { compositionDigest } : {}),
+        ...(guard.confirm ? { confirm: guard.confirm } : {}),
+        ...(guard.idempotencyKey ? { idempotencyKey: guard.idempotencyKey } : {}),
+      }),
     }),
   compose: (id: string, assistantId?: string) =>
     req<CompositionPreview>(`/api/tasks/${id}/compose`, {
