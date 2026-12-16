@@ -1,6 +1,7 @@
 export { isolatedCodexContext } from "./codex-home.js";
 export { ClaudeAdapter, agentLaunch, profileSettings, provisionedOptions, stopAgentUnit, type AgentLauncher, type ClaudeAdapterOptions, type ClaudeLaunchProfile } from "./claude.js";
 export { codexSdkBinary } from "./codex-sdk-binary.js";
+export { codexRateLimitEvent, codexRateLimitWindows, readCodexRateLimits, type CodexRateLimitRead, type CodexRateLimitReadOptions } from "./codex-rate-limits.js";
 export { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
 export { codexConfigArgs, codexProfileConfig, probeCodexProfile, type CodexProbeOptions, type CodexProbeResult, type CodexProbeRun } from "./codex-probe.js";
 export { OpenRouterCodexAdapter, type OpenRouterOptions } from "./openrouter.js";

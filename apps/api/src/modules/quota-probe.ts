@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AssistantId, QuotaObservation } from '@agent-plane/core';
+import { readCodexRateLimits } from '@agent-plane/adapters';
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { Registry } from './registry.js';
@@ -54,15 +55,29 @@ export async function probeQuota(provider: string, options: Record<string, unkno
   // implementations stay here, next to the endpoint pin.
   const kind = runtimeFor(provider)?.quotaProbe;
   if (kind) return QUOTA_PROBES[kind](options);
-  // The Codex app-server RPC `account/rateLimits/read` is observed in Omarchy's
-  // script but absent from the documented App Server page; unsupported until it
-  // is verified against a running app-server rather than faked here.
   return { status: 'unsupported', buckets: [], detail: `no verified idle quota endpoint for ${provider}` };
 }
 
 const QUOTA_PROBES: Readonly<Record<QuotaProbeKind, (options: Record<string, unknown>) => Promise<ProbeOutcome>>> = {
   'claude-oauth-usage': (options) => probeClaudeUsage(options),
+  'codex-app-server-rate-limits': (options) => probeCodexRateLimits(options),
 };
+
+/**
+ * `account/rateLimits/read` on a fresh SDK-bundled app-server child (shape pinned to 0.154.0 in
+ * `codex-rate-limits.ts`). Only for an assistant that opted into the app-server execution owner:
+ * the SDK path never starts an app-server, so the probe does not either. Codex reads its own
+ * login; the plane never touches `auth.json`, and no executable path comes from configuration.
+ */
+export async function probeCodexRateLimits(
+  options: Record<string, unknown>,
+  read: () => Promise<ProbeOutcome> = () => readCodexRateLimits(),
+): Promise<ProbeOutcome> {
+  if (options.appServerInput !== true) {
+    return { status: 'unsupported', buckets: [], detail: 'codex rate limits need the app-server execution owner (options.appServerInput)' };
+  }
+  return read();
+}
 
 /** The OAuth token is read into a local: never returned, logged or persisted. */
 async function probeClaudeUsage(options: Record<string, unknown>): Promise<ProbeOutcome> {

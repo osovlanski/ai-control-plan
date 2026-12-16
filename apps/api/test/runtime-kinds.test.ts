@@ -252,11 +252,15 @@ describe("session input: the resolver gives the same adapter kind and caching pe
 });
 
 describe("quota probe dispatch", () => {
-  it("only anthropic has an idle probe; every other provider keeps the same unsupported outcome", async () => {
-    expect(RUNTIME_CATALOG.filter((d) => d.quotaProbe).map((d) => [d.provider, d.quotaProbe])).toEqual([["anthropic", "claude-oauth-usage"]]);
-    for (const provider of ["openai", "openrouter", "cursor", "bedrock", "fake", "nope"]) {
+  it("only anthropic and openai have an idle probe; every other provider keeps the same unsupported outcome", async () => {
+    expect(RUNTIME_CATALOG.filter((d) => d.quotaProbe).map((d) => [d.provider, d.quotaProbe])).toEqual([
+      ["anthropic", "claude-oauth-usage"], ["openai", "codex-app-server-rate-limits"],
+    ]);
+    for (const provider of ["openrouter", "cursor", "bedrock", "fake", "nope"]) {
       expect(await probeQuota(provider, {})).toEqual({ status: "unsupported", buckets: [], detail: `no verified idle quota endpoint for ${provider}` });
     }
+    // Codex on the SDK path: refused before any app-server is started.
+    expect(await probeQuota("openai", {})).toEqual({ status: "unsupported", buckets: [], detail: "codex rate limits need the app-server execution owner (options.appServerInput)" });
   });
 
   it("anthropic still reaches the Claude usage probe and its guards (no network)", async () => {
