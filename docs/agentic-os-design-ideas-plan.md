@@ -74,7 +74,7 @@ These avoid the files of the two running threads: A1 (`packages/adapters/src/cod
 | ID | Task | Ideas | Model, effort | Files | Approvals needed |
 | --- | --- | --- | --- | --- | --- |
 | U1 | Quiet shell tokens | 6 | Sonnet 5.5, medium | `apps/web/src/styles/tokens.css`, `navigation.css`, `shell.css` (rules only) | None. Lands on the box at the next deploy (itay). |
-| U2 | App badge and title count | 7 | Sonnet 5.5, medium | New `apps/web/src/pwa/badge.ts` + test, `NeedsYouBadge.tsx` or `WorkspaceFrame.tsx` (one call site), `App.tsx` title | None |
+| U2 | App badge and title count | 7 | Sonnet 5.5, medium | New `apps/web/src/pwa/badge.ts` + test, `NeedsYouBadge.tsx` (one call site), `App.tsx` title | None |
 | U3 | Plane status line on task reads | 2 (+ earlier B1) | Opus 5.5, high | New `packages/core/src/task-status.ts` + tests, task list and detail read in `apps/api/src/server.ts` / `modules/task-stage.ts`, `docs/contracts/` task-stage doc (additive), `contracts.ts` version 2.43 | None. Cockpit vendors task-stage pinned; it picks this up only when it re-vendors. |
 
 Detail per task:
@@ -173,14 +173,22 @@ Notes:
   B5. B4 (diff viewer) is a prerequisite for deferred idea 11.
 - **API versions.** U3 takes 2.43 unless a B task merges first; each later task takes the next
   number in merge order. Only U3 and U9 change the API.
-- **Third ideas doc (another thread, in progress).** It writes its own plan; these files are
-  `docs/agentic-os-design-ideas-plan.md` and `/mnt/project-files/design-ideas/`.
+- **Third ideas plan (draft PR #515, `docs/agentic-os-ideas-3-plan.md`).** Two overlaps.
+  Its **C4** (a mission strip with approvals, a token receipt and the context line, in
+  `ChatThread.tsx` and `MissionShell.tsx`, after A3+A5) shares the mission view with U5, U4 and U8.
+  Recommended order in that file: U5, then C4, then U4, then U8, each rebasing on the last. If itay
+  prefers one task, C4's strip can ride on U4. Its **C3** (a per-browser "finished, not seen" dot
+  and count on the Missions rail, in `historyPrefs.ts`, `MissionHistory.tsx`, `WorkspaceFrame.tsx`)
+  is close to U2. U2 wires only in `NeedsYouBadge.tsx` so the two stay disjoint; whether the icon
+  badge also counts "finished, not seen" is DU7. Rule both plans share: whichever task itay
+  approves first owns a shared file, and the other rebases.
 - **Collision table for the named hot spots.**
 
 | File or area | Running now | Tasks here that touch it |
 | --- | --- | --- |
 | Missions composer (`NewTask.tsx`, `chat-send.ts`) | none | U4, U6 (one after the other), earlier B2 |
-| `MissionShell.tsx` mission view | A3 | U5, U4, U8 (after A3) |
+| `MissionShell.tsx` mission view | A3 | U5, U4, U8 (after A3); #515's C4 |
+| Rail (`WorkspaceFrame.tsx`, `historyPrefs.ts`) | none | none here (U2 stays in `NeedsYouBadge.tsx`); #515's C3 |
 | `shell-view/ShellView.tsx` Processes | none | U4, U9 |
 | `apps/notifier` | A3+A5 | none |
 | `codex-app-server-runtime.ts` | A1, then A4 | none |
@@ -188,8 +196,8 @@ Notes:
 
 ## 6. Decisions for itay
 
-- **DU1.** Approve the order: U1, U2, U3 now in parallel; then U5 (after A3+A5), U4, U6, U8, U10;
-  U9 after B5. Recommended: yes.
+- **DU1.** Approve the order: U1, U2, U3 now in parallel; then U5 (after A3+A5), #515's C4 if
+  approved, U4, U6, U8, U10; U9 after B5. Recommended: yes.
 - **DU2.** When the pre-run card appears instead of a direct start. Recommended: intent risk
   `high`, permission `auto-approve`, the agent lane, or an estimated typical duration over 30
   minutes. Everything else keeps today's direct Send.
@@ -200,3 +208,5 @@ Notes:
 - **DU5.** Default detail level. Recommended: Normal on desktop, Summary on phone widths.
 - **DU6.** On iPhone, the home screen badge works only after notification permission. Recommended:
   don't prompt for it now; ask once when Web Push is built.
+- **DU7.** Should the app icon badge count only missions that need you, or also finished missions
+  you haven't seen (#515's C3)? Recommended: needs-you only, so the badge always means "act".
