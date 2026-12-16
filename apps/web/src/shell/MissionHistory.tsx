@@ -21,7 +21,7 @@ export function MissionHistory({ tasks, loading, error, taskId }: {
     : HISTORY_GROUPS.map(([key, label]) => [key, label, tasks.filter(t => overviewGroup(t) === key)] as const);
   return <aside className="shell-history" aria-label="Mission history">
     <div className="shell-history-heading"><h2>History</h2><a className="btn" href="#/shell">New mission</a></div>
-    {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">History unavailable: {error}. Any listed missions are from the last successful read.</p>
+    {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">{tasks.length ? `Showing the last successful read (${error}). States may be out of date.` : `History unavailable: ${error}.`}</p>
       : !tasks.length && <p>No missions recorded yet.</p>}
     <nav aria-label="Mission history">
       {groups.map(([key, label, rows]) => rows.length > 0 && <div key={key} role={label ? "group" : undefined}

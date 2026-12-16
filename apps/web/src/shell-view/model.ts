@@ -293,10 +293,16 @@ export function quotaFill(percent: number): number {
   return Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : 0;
 }
 
+/**
+ * The strip's one-word standing. Sign-in comes from the same source as the Agents page's connection
+ * chip (`connectionChip`): the served lifecycle's auth wins over the manifest's, so the two screens
+ * never disagree about the same runtime.
+ */
 export function assistantStatus(a: Assistant, cooldowns: Array<{ assistantId: string; until: string }>, now: number): string {
   if (!a.enabled) return "off";
   if (cooldowns.some(c => c.assistantId === a.id && Date.parse(c.until) > now)) return "cooling";
-  if (a.manifest && a.manifest.core.auth.state !== "ok") return `auth ${a.manifest.core.auth.state}`;
+  const auth = a.lifecycle?.auth.state ?? a.manifest?.core.auth.state;
+  if (auth !== undefined && auth !== "ok") return `auth ${auth}`;
   return "ready";
 }
 

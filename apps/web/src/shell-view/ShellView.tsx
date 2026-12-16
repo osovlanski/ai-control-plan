@@ -309,7 +309,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           const state = assistantStatus(a, cooldowns, now);
           return <li key={a.id} title={pct === null ? "The provider reports no quota windows" : "Highest reported quota window"}>
             <b>{a.id}</b>{" "}
-            {pct === null ? <span className="sv-muted">unknown</span> : <>
+            {pct === null ? <span className="sv-muted">quota unknown</span> : <>
               <span className="sv-bar" role="meter" aria-label={`${a.id} quota used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={quotaFill(pct)}>
                 <span className="sv-bar-fill" style={{ width: `${quotaFill(pct)}%` }} />
               </span>

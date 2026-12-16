@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, type SessionDetail, type SessionVerification, type TaskDetail } from "../api.js";
+import { ApiError, api, isRateLimited, type SessionDetail, type SessionVerification, type TaskDetail } from "../api.js";
 import type { Mission } from "../board/execution.js";
+import { POLL_MS, startPolling } from "../board/poll.js";
+import { readGateRemaining } from "../read-budget.js";
 import { approvalTools, processState, restartOfferedIn, type Attention, type ProcessDetail } from "./model.js";
 
 const BATCH = 6;
@@ -10,61 +12,84 @@ const MAX_ROWS = 60;
 const settle = async <T,>(want: boolean, read: () => Promise<T>): Promise<T | "unavailable" | undefined> =>
   want ? read().catch(() => "unavailable" as const) : undefined;
 
+/** Settled rows read per board cycle while the list catches up. Live rows are read every cycle. */
+const SETTLED_ROWS_PER_PASS = 1;
+/** Live (RUNNING / NEEDS-YOU) rows read per board cycle. */
+const LIVE_ROWS_PER_PASS = 3;
+
+/*
+ * The plane's answers per row, kept across visits to Processes so that opening it again does not
+ * re-read every row: an entry is reused while the plane reports the same `updatedAt`. Like the
+ * board, this holds what the plane said and computes nothing.
+ */
+const rowCache = new Map<string, { updatedAt: string; detail: ProcessDetail }>();
+// An ended run's settled session and an approval's tool never change, so each is read once.
+const settledSessions: Record<string, SessionDetail> = {};
+const approvalToolNames = new Map<string, string | null>();
+let composerOn: boolean | null = null;
+
+const cachedDetails = (): Record<string, ProcessDetail> =>
+  Object.fromEntries([...rowCache].map(([id, e]) => [id, e.detail]));
+
 /**
  * Per-row reads for the process list: the task detail (runs, resolved model), the composer's
  * budget read (tokens, cost), the K9 context read for RUNNING rows, the last ended run's session
  * (verification checks) and, for NEEDS-YOU rows, the live sessions (pending approvals, recovery
- * offer). A row is re-read when the plane reports a new `updatedAt` or while it runs; settled rows
- * are read once. Bounded batches, like `useBoard`'s execution reads.
+ * offer). Live rows are re-read every board cycle; a settled row is read once per `updatedAt`, one
+ * row per cycle, so opening a long list never spends the plane's read budget in one burst. Nothing
+ * is read while a 429 is being waited out.
  */
 export function useProcessDetails(tasks: Mission[], active: boolean) {
-  const [details, setDetails] = useState<Record<string, ProcessDetail>>({});
-  const seen = useRef<Record<string, string>>({});
-  const composer = useRef<boolean | null>(null);
-  // An ended run's settled session and an approval's tool never change, so each is read once.
-  const settledSessions = useRef<Record<string, SessionDetail>>({});
-  const tools = useRef<Map<string, string | null>>(new Map());
+  const [details, setDetails] = useState<Record<string, ProcessDetail>>(cachedDetails);
   const busy = useRef(false);
   // An in-flight batch outlives a newer task list (it re-reads on the next poll); only unmount discards it.
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    if (!active || busy.current) return;
+    if (!active || busy.current || readGateRemaining() > 0) return;
     const disposed = () => !mounted.current;
-    const stale = tasks.slice(0, MAX_ROWS).filter(t => t.state === "RUNNING" || seen.current[t.id] !== t.updatedAt);
+    const rows = tasks.slice(0, MAX_ROWS);
+    const live = rows.filter(t => t.state === "RUNNING" || processState(t) === "NEEDS-YOU").slice(0, LIVE_ROWS_PER_PASS);
+    const settled = rows.filter(t => !live.includes(t) && t.state !== "RUNNING" && rowCache.get(t.id)?.updatedAt !== t.updatedAt)
+      .slice(0, SETTLED_ROWS_PER_PASS);
+    const stale = [...live.filter(t => t.state === "RUNNING" || rowCache.get(t.id)?.updatedAt !== t.updatedAt), ...settled];
     if (!stale.length) return;
     busy.current = true;
     void (async () => {
       try {
-        if (composer.current === null) {
+        if (composerOn === null) {
           const w = await api.workspace().catch(() => undefined);
-          composer.current = w?.composer?.enabled !== false;
+          if (w) composerOn = w.composer?.enabled !== false;
         }
-        for (let i = 0; i < stale.length && !disposed(); i += BATCH) {
+        const composer = composerOn !== false;
+        for (let i = 0; i < stale.length && !disposed() && readGateRemaining() === 0; i += BATCH) {
           const batch = stale.slice(i, i + BATCH);
           const read = await Promise.allSettled(batch.map(async t => {
             const state = processState(t);
             const [detail, budget, context, attention] = await Promise.allSettled([
               api.task(t.id),
-              composer.current ? api.compositionBudget(t.id) : Promise.reject(new Error("off")),
+              composer ? api.compositionBudget(t.id) : Promise.reject(new Error("off")),
               settle(state === "RUNNING", () => api.taskContext(t.id)),
-              settle(state === "NEEDS-YOU" && t.state !== "LIMIT_PAUSED", () => readAttention(t, tools.current)),
+              settle(state === "NEEDS-YOU" && t.state !== "LIMIT_PAUSED", () => readAttention(t, approvalToolNames)),
             ]);
             if (detail.status === "rejected") throw detail.reason;
             const p: ProcessDetail = {
               detail: detail.value,
-              budget: budget.status === "fulfilled" ? budget.value : composer.current ? "unavailable" : "off",
+              budget: budget.status === "fulfilled" ? budget.value : composer ? "unavailable" : "off",
               context: context.status === "fulfilled" ? context.value : "unavailable",
-              session: await lastSession(detail.value, settledSessions.current),
+              session: await lastSession(detail.value, settledSessions),
               attention: attention.status === "fulfilled" ? attention.value : "unavailable",
             };
-            return [t, p] as const;
+            // A row whose budget or context read was refused (429) is read again on a later cycle.
+            const refused = [budget, context, attention].some(r => r.status === "rejected" && isRateLimited(r.reason));
+            return [t, p, refused] as const;
           }));
           if (disposed()) return;
           const next: Record<string, ProcessDetail> = {};
           for (const r of read) if (r.status === "fulfilled") {
-            next[r.value[0].id] = r.value[1];
-            seen.current[r.value[0].id] = r.value[0].updatedAt;
+            const [t, p, refused] = r.value;
+            next[t.id] = p;
+            rowCache.set(t.id, { updatedAt: refused ? "" : t.updatedAt, detail: p });
           }
           setDetails(d => ({ ...d, ...next }));
         }
@@ -120,7 +145,6 @@ export function usePendingApprovals(taskId: string | null, wanted: boolean, revi
     setLoading(!!taskId && wanted);
     if (!taskId || !wanted) return;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const live = (await api.sessions(taskId)).filter(s => !s.endedAt);
@@ -132,11 +156,11 @@ export function usePendingApprovals(taskId: string | null, wanted: boolean, revi
       } catch (e) {
         if (!disposed) setError((e as Error).message);
       } finally {
-        if (!disposed) { setLoading(false); timer = setTimeout(() => void load(), 4000); }
+        if (!disposed) setLoading(false);
       }
     };
-    void load();
-    return () => { disposed = true; clearTimeout(timer); };
+    const poller = startPolling(load, POLL_MS);
+    return () => { disposed = true; poller.stop(); };
   }, [taskId, wanted, revision]);
   return { pending, error, loading };
 }
@@ -155,20 +179,20 @@ export function useTabRead<T>(key: string | null, read: () => Promise<T>, live: 
   useEffect(() => {
     if (key === null) return;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     setState(s => (s.key === key ? s : { key, read: { status: "loading" } }));
     const load = async () => {
       try {
         const value = await latest.current();
         if (!disposed) setState({ key, read: { status: "ok", value } });
       } catch (e) {
-        if (!disposed) setState({ key, read: { status: "error", message: (e as Error).message } });
-      } finally {
-        if (!disposed && live) timer = setTimeout(() => void load(), 4000);
+        // A refused read (429) keeps the tab's last value; the next poll retries.
+        if (!disposed) setState(s => (isRateLimited(e) && s.key === key && s.read.status === "ok" ? s
+          : { key, read: { status: "error", message: (e as Error).message } }));
       }
     };
-    void load();
-    return () => { disposed = true; clearTimeout(timer); };
+    if (!live) { void load(); return () => { disposed = true; }; }
+    const poller = startPolling(load, POLL_MS);
+    return () => { disposed = true; poller.stop(); };
   }, [key, live, revision]);
   if (key === null) return { status: "idle" };
   return state.key === key ? state.read : { status: "loading" };

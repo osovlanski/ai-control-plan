@@ -81,7 +81,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await expect(meter).toHaveAttribute("aria-valuenow", "62");
   expect(await meter.locator(".sv-bar-fill").evaluate(el => el.getBoundingClientRect().width / el.parentElement!.getBoundingClientRect().width))
     .toBeCloseTo(0.62, 1);
-  await expect(top).toContainText(`${B} unknown`);
+  await expect(top).toContainText(`${B} quota unknown`);
   await expect(top).toContainText("1 need you");
 
   const list = shell.getByRole("region", { name: "Process list" });

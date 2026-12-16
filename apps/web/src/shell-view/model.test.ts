@@ -197,6 +197,17 @@ describe("top panel", () => {
     expect(assistantStatus(assistant(), [{ assistantId: "claude", until: "2026-10-29T13:00:00.000Z" }], NOW)).toBe("cooling");
     expect(assistantStatus(assistant(), [{ assistantId: "claude", until: "2026-10-29T11:00:00.000Z" }], NOW)).toBe("ready");
   });
+  it("reads sign-in like the Agents page: the served lifecycle wins over a stale manifest", () => {
+    const stale = (lifecycleAuth?: "ok" | "expired" | "missing" | "unknown"): Assistant => {
+      const a = assistant();
+      a.manifest!.core.auth = { state: "missing" };
+      if (lifecycleAuth) a.lifecycle = { auth: { state: lifecycleAuth } } as Assistant["lifecycle"];
+      return a;
+    };
+    expect(assistantStatus(stale("ok"), [], NOW)).toBe("ready");
+    expect(assistantStatus(stale("expired"), [], NOW)).toBe("auth expired");
+    expect(assistantStatus(stale(), [], NOW)).toBe("auth missing");
+  });
 });
 
 describe("event log and keys", () => {

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  api, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult,
+  api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult,
   type ProviderLabStatus, type RuntimeCatalog, type RuntimeCatalogEntry,
 } from "../api.js";
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
+import { startPolling } from "../board/poll.js";
 import {
   agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
 } from "./runtime-registry.js";
@@ -353,10 +354,12 @@ export function Catalog() {
 
   const load = async () => {
     const [agents, limits, updates, runtimes] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog()]);
-    setAssistants(agents.status === "fulfilled" ? agents.value : []);
-    setCooldowns(limits.status === "fulfilled" ? limits.value : []);
-    setChanges(updates.status === "fulfilled" ? updates.value : []);
-    setCatalog(runtimes.status === "fulfilled" ? runtimes.value : null);
+    // A read refused with 429 keeps what is on screen (the label below still says it is unavailable).
+    const kept = (r: PromiseSettledResult<unknown>) => r.status === "rejected" && isRateLimited(r.reason);
+    if (!kept(agents)) setAssistants(agents.status === "fulfilled" ? agents.value : []);
+    if (!kept(limits)) setCooldowns(limits.status === "fulfilled" ? limits.value : []);
+    if (!kept(updates)) setChanges(updates.status === "fulfilled" ? updates.value : []);
+    if (!kept(runtimes)) setCatalog(runtimes.status === "fulfilled" ? runtimes.value : null);
     setUnavailable([
       agents.status === "rejected" ? "Assistant discovery" : "",
       limits.status === "rejected" ? "Cooldowns" : "",
@@ -365,7 +368,7 @@ export function Catalog() {
     ].filter(Boolean));
     setLoaded(true);
   };
-  useEffect(() => { void load(); const timer = setInterval(() => void load(), 60_000); return () => clearInterval(timer); }, []);
+  useEffect(() => { const poller = startPolling(load, 60_000); return () => poller.stop(); }, []);
 
   // Every write route answers with the plane's re-read lifecycle: show it at once, so a test result
   // and the lifecycle beside it never disagree while the full re-read is in flight.
