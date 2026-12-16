@@ -38,6 +38,8 @@ export interface NotifierConfig {
   /** Optional origin of the operator's Web UI; a message then carries `<webBaseUrl>/#/missions/<id>`. */
   webBaseUrl?: string;
   notify: { needsYou: boolean; morningReport: boolean };
+  /** Minutes a task that re-enters `limit-paused` stays quiet after its last such message. 0 turns it off. Default 60. */
+  limitPausedCooldownMinutes: number;
   sinks: SinkConfig[];
 }
 
@@ -182,6 +184,8 @@ export function parseConfig(raw: unknown, home: HomeDir = homedir, env: NodeJS.P
   const notify = raw.notify === undefined ? {} : raw.notify;
   if (!isObject(notify)) throw new ConfigError("notify must be an object");
   for (const k of ["needsYou", "morningReport"]) if (notify[k] !== undefined && typeof notify[k] !== "boolean") throw new ConfigError(`notify.${k} must be true or false`);
+  const cooldown = raw.limitPausedCooldownMinutes === undefined ? 60 : raw.limitPausedCooldownMinutes;
+  if (typeof cooldown !== "number" || !Number.isFinite(cooldown) || cooldown < 0 || cooldown > 10080) throw new ConfigError("limitPausedCooldownMinutes must be between 0 and 10080 (0 turns it off)");
   if (!Array.isArray(raw.sinks) || raw.sinks.length === 0) throw new ConfigError("sinks must list at least one sink");
   const sinks = raw.sinks.map(parseSink);
   const names = new Set<string>();
@@ -192,6 +196,7 @@ export function parseConfig(raw: unknown, home: HomeDir = homedir, env: NodeJS.P
     stateFile,
     ...(webBaseUrl !== undefined ? { webBaseUrl: webBaseUrl.replace(/\/+$/, "") } : {}),
     notify: { needsYou: notify.needsYou !== false, morningReport: notify.morningReport !== false },
+    limitPausedCooldownMinutes: cooldown,
     sinks,
   };
 }

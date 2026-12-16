@@ -105,7 +105,7 @@ export function App() {
     }} />}
     <div hidden={route.screen !== "shell"}><StandaloneShell draftHandle={shellDraft} active={route.screen === "shell"}
       taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
-    {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId}
+    {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId} focusApproval={route.focus === "approval"}
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
       <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}

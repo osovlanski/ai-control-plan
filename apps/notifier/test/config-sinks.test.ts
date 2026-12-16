@@ -19,8 +19,15 @@ describe("config", () => {
     const c = parseConfig({ ...base, stateFile: "~/.local/state/aos-notifier/state.json" }, "/home/fake");
     expect(c.pollSeconds).toBe(30);
     expect(c.notify).toEqual({ needsYou: true, morningReport: true });
+    expect(c.limitPausedCooldownMinutes).toBe(60);
     expect(c.stateFile).toBe("/home/fake/.local/state/aos-notifier/state.json");
     expect(c.sinks[0]).toMatchObject({ kind: "ntfy", name: "ntfy-0" });
+  });
+
+  it("reads limitPausedCooldownMinutes, with 0 turning the cooldown off, and refuses a bad value", () => {
+    expect(parseConfig({ ...base, limitPausedCooldownMinutes: 0 }).limitPausedCooldownMinutes).toBe(0);
+    expect(parseConfig({ ...base, limitPausedCooldownMinutes: 15 }).limitPausedCooldownMinutes).toBe(15);
+    for (const v of [-1, 10081, "60", null, Number.NaN]) expect(() => parseConfig({ ...base, limitPausedCooldownMinutes: v })).toThrow("limitPausedCooldownMinutes");
   });
 
   it.each([

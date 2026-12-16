@@ -32,11 +32,14 @@ export const MISSION_IDEAS_PATH = "missions/board/ideas";
 export const MISSION_SCHEDULED_PATH = "missions/board/scheduled";
 
 export type NavScreen = Application | "shell";
-export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "scheduled"; key: string } | { screen: "mission"; taskId: string; key: string };
+export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "scheduled"; key: string } | { screen: "mission"; taskId: string; focus?: "approval"; key: string };
 
 /**
  * Missions is home: a bare URL, `#/` and `#/missions` all open it. `#/missions/<id>` stays the
- * mission's detail page, because the MCP and the notifier send that link.
+ * mission's detail page, because the MCP and the notifier send that link. `#/missions/<id>/approval`
+ * is the same page, opened on the approval waiting for the owner (the notifier's awaiting-approval
+ * link). It carries no approval ID: the page shows whichever approval is pending now, and answering
+ * stays in the signed-in session.
  */
 export function readRoute(hash = window.location.hash): Route {
   if (!hash.startsWith("#/")) return { screen: "shell", key: "shell" };
@@ -49,12 +52,15 @@ export function readRoute(hash = window.location.hash): Route {
     const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
     if (/^[a-f0-9-]{36}$/.test(ideaId)) return { screen: "ideas", ideaId, key: path };
   }
-  const match = /^(missions|shell)\/([^/]+)$/.exec(path);
-  if (match) {
+  const match = /^(missions|shell)\/([^/]+)(\/approval)?$/.exec(path);
+  if (match && !(match[3] && match[1] === "shell")) {
     try {
       const taskId = decodeURIComponent(match[2]!);
       // Task IDs are opaque identifiers, never URL paths.
-      if (/^[\w-]+$/.test(taskId)) return { screen: match[1] === "shell" ? "shell" : "mission", taskId, key: path };
+      if (/^[\w-]+$/.test(taskId)) {
+        return match[1] === "shell" ? { screen: "shell", taskId, key: path }
+          : { screen: "mission", taskId, ...(match[3] ? { focus: "approval" as const } : {}), key: path };
+      }
     } catch { /* malformed route */ }
   }
   return { screen: "unavailable", key: path };

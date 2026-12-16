@@ -88,7 +88,7 @@ async function main(): Promise<number> {
     let ok = true;
     try {
       if (dirty) persist();
-      const r = await pollOnce({ plane, sinks, state, notify: config.notify, ...(config.webBaseUrl ? { webBaseUrl: config.webBaseUrl } : {}), now: () => new Date(), log, persist });
+      const r = await pollOnce({ plane, sinks, state, notify: config.notify, limitPausedCooldownMs: config.limitPausedCooldownMinutes * 60_000, ...(config.webBaseUrl ? { webBaseUrl: config.webBaseUrl } : {}), now: () => new Date(), log, persist });
       ok = r.failed.length === 0 && !dirty;
     } catch (e) {
       ok = false;
