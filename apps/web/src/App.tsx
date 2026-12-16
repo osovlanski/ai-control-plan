@@ -75,8 +75,7 @@ export function App() {
   if (expired) return <div className="os-expired">
     <h1>Session expired — re-open with <code>pnpm --filter @agent-plane/api open</code></h1>
   </div>;
-  return <WorkspaceFrame route={route} label={label} main={main} topbar={<>
-    {workspace && <span className="os-workspace">{workspace.workspace}</span>}
+  return <WorkspaceFrame route={route} label={label} main={main} workspace={workspace?.workspace ?? null} topbar={<>
     <NeedsYouBadge />
   </>}>
     {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}

@@ -8,6 +8,7 @@ import { startPolling } from "../board/poll.js";
 import {
   agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
 } from "./runtime-registry.js";
+import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
 
 /**
  * K7 model catalog card: evidence with its provenance, never a ranking. The
@@ -268,6 +269,12 @@ function AddRuntime({ entries, takenIds, onRecheck }: { entries: RuntimeCatalogE
   );
 }
 
+function labStatusChip(status: ProviderLabStatus["decisions"][number]["status"]) {
+  return <span className="agent-chip" data-tone={status === "recommend" ? "ok" : status === "concluded" ? "muted" : "warn"}>
+    {status === "recommend" ? "Recommendation · operator approval required" : status === "concluded" ? "Study concluded" : "Collecting evidence"}
+  </span>;
+}
+
 function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<string> | null }) {
   const [status, setStatus] = useState<ProviderLabStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -290,8 +297,8 @@ function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<
     <section className="provider-lab-panel" aria-label="Provider Lab">
       <div className="provider-lab-heading">
         <div>
-          <h2>Scheduled Gemini study</h2>
-          <p>Saved experiment evidence from the Provider Lab autopilot. This view is read-only; refresh does not call a provider or change routing.</p>
+          <h2>Scheduled study</h2>
+          <p>Saved experiment evidence from the Provider Lab autopilot, by brand. This view is read-only; refresh does not call a provider or change routing.</p>
         </div>
         <Button variant="secondary" onClick={() => void load()} disabled={busy}>{busy ? "Reading…" : "Refresh"}</Button>
       </div>
@@ -308,26 +315,54 @@ function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<
           <p className="provider-lab-updated">Saved status updated {status.updatedAt ? new Date(status.updatedAt).toLocaleString() : "at an unknown time"}.</p>
           {status.decisions.length === 0 && <Card>No approved model candidates are recorded.</Card>}
           <div className="provider-lab-decisions">
-            {status.decisions.map((decision) => (
-              <div key={decision.model} className="provider-lab-decision">
+            {decisionsByBrand(status.decisions).map(({ brand, decisions }) => (
+              <section key={brand} className="provider-lab-brand" aria-label={`${brand} study`}>
                 <Card>
-                  <div className="provider-lab-decision-heading">
-                    <strong>{decision.model}</strong>
-                    <span className="agent-chip" data-tone={decision.status === "recommend" ? "ok" : decision.status === "concluded" ? "muted" : "warn"}>
-                      {decision.status === "recommend" ? "Recommendation · operator approval required" : decision.status === "concluded" ? "Study concluded" : "Collecting evidence"}
-                    </span>
-                    {(() => { const runtime = labCandidateStanding(decision.model, configuredModels); return <span className="agent-chip provider-lab-runtime" data-tone={runtime.tone}>{runtime.label}</span>; })()}
-                  </div>
-                  <p>{decision.attempts} saved attempts · {decision.evidenceCount} evidence runs · {decision.deferredCount} deferred runs</p>
-                  {decision.recommendation === "operator_approval_required" && <p className="provider-lab-approval">This recommendation does not enable a model or alter routing. Operator approval is still required.</p>}
-                  {decision.blockers.length > 0 && <details className="catalog-disclosure"><summary>Why the study is not recommending a change ({decision.blockers.length})</summary><ul>{decision.blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul></details>}
+                  <h3>{brand}</h3>
+                  {decisions.map((decision) => {
+                    const runtime = labCandidateStanding(decision.model, configuredModels);
+                    return (
+                      <div key={decision.model} className="provider-lab-decision">
+                        <div className="provider-lab-decision-heading">
+                          {decisions.length > 1 && <code className="provider-lab-model">{decision.model}</code>}
+                          {labStatusChip(decision.status)}
+                          <span className="agent-chip provider-lab-runtime" data-tone={runtime.tone}>{runtime.label}</span>
+                        </div>
+                        <p>{decision.attempts} saved attempts · {decision.evidenceCount} evidence runs · {decision.deferredCount} deferred runs</p>
+                        {decision.recommendation === "operator_approval_required" && <p className="provider-lab-approval">This recommendation does not enable a model or alter routing. Operator approval is still required.</p>}
+                        <details className="catalog-disclosure">
+                          <summary>Model and study detail{decision.blockers.length > 0 ? ` · why no change (${decision.blockers.length})` : ""}</summary>
+                          <dl className="provider-lab-facts"><dt>Model ID</dt><dd><code>{decision.model}</code></dd></dl>
+                          {decision.blockers.length > 0 && <>
+                            <p className="provider-lab-blockers-label">Why the study is not recommending a change</p>
+                            <ul>{decision.blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul>
+                          </>}
+                        </details>
+                      </div>
+                    );
+                  })}
                 </Card>
-              </div>
+              </section>
             ))}
           </div>
         </>
       )}
-      <p className="fine-print">This tab shows the scheduled Gemini study only. Manual Gemini experiments and local Ollama results remain available through the CLI runbook.</p>
+      <section className="provider-lab-unread" aria-labelledby="provider-lab-unread-heading">
+        <h2 id="provider-lab-unread-heading">Also tested, not shown here</h2>
+        <p>These results have no read route on the Plane yet, so this tab cannot show them. Each link says where the evidence is.</p>
+        <ul>
+          {UNREAD_LAB_PROVIDERS.map((provider) => (
+            <li key={provider.brand}>
+              <div className="provider-lab-decision-heading">
+                <strong>{provider.brand}</strong>
+                <span className="agent-chip" data-tone="muted">No read route yet</span>
+              </div>
+              <p>{provider.tested}</p>
+              <p className="provider-lab-where"><a href={provider.href} target="_blank" rel="noreferrer">{provider.where}</a> · <span>Models: {provider.models}</span></p>
+            </li>
+          ))}
+        </ul>
+      </section>
     </section>
   );
 }
