@@ -69,7 +69,7 @@ export function openTaskEventStream(
 /** Reopen backoff after the browser gives up on a stream (it retries a CONNECTING one itself). */
 const REOPEN_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
-export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => void }) {
+export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: string; onBack: () => void; focusApproval?: boolean }) {
   const [eventError, setEventError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
@@ -81,6 +81,18 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
   // Both are refs so a double tap inside one render frame still sees the first press.
   const [answering, setAnswering] = useState<string | null>(null);
   const [approvalNote, setApprovalNote] = useState<string | null>(null);
+  // The notifier's link opens the mission on its pending approval: scroll to it and focus the card
+  // (not a button), once per request, so a stray Enter can never answer it.
+  const approvalCard = useRef<HTMLDivElement>(null);
+  const focusedApproval = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusApproval || !approval || focusedApproval.current === approval.requestId) return;
+    const card = approvalCard.current;
+    if (!card) return;
+    focusedApproval.current = approval.requestId;
+    card.scrollIntoView?.({ block: "center" });
+    card.focus({ preventScroll: true });
+  }, [focusApproval, approval]);
   const inFlight = useRef(new Set<string>());
   const answeredHere = useRef(new Set<string>());
   // Bumped by every stream approval frame, so a durable read that started earlier cannot clear it.
@@ -409,7 +421,7 @@ export function TaskDetail({ taskId, onBack }: { taskId: string; onBack: () => v
       {approvalNote && <p role="status" className="muted">{approvalNote}</p>}
       {approval && (
         <Card style={{ borderColor: tokens.warn, background: `${tokens.warn}0d`, marginBottom: "1rem" }}>
-          <div role="group" aria-label="Approval requested">
+          <div ref={approvalCard} tabIndex={-1} role="group" aria-label="Approval requested">
             <strong style={{ fontSize: "0.9rem" }}>Approval requested</strong>
             <p style={{ margin: "0.4rem 0 0.7rem", fontSize: "0.9rem" }}>{approval.summary}</p>
             <div style={{ display: "flex", gap: "0.5rem" }}>

@@ -7,8 +7,14 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 
-export interface SentEntry { rule: string; sinks: string[]; at: string }
-export interface NotifierState { version: 1; sent: Record<string, SentEntry> }
+/** `suppressed`: a `limit-paused` return inside the cooldown, recorded so it is not announced later while the task stays paused. */
+export interface SentEntry { rule: string; sinks: string[]; at: string; suppressed?: true }
+/**
+ * `limitPausedAt` (task ID to the time its `limit-paused` message last went out) outlives the `sent`
+ * record, which is dropped when the task leaves `needs-you`; it is what the per-task cooldown reads.
+ * Additive: an older notifier ignores it, and a file without it reads as empty.
+ */
+export interface NotifierState { version: 1; sent: Record<string, SentEntry>; limitPausedAt?: Record<string, string> }
 
 /** How many morning-report keys to keep; older ones can no longer be the latest window. */
 export const REPORT_KEYS_KEPT = 30;
@@ -24,7 +30,10 @@ export function readState(path: string, now = new Date(), log: (line: string) =>
   if (!existsSync(path)) return emptyState();
   let raw: Partial<NotifierState> | undefined;
   try { raw = JSON.parse(readFileSync(path, "utf8")) as Partial<NotifierState>; } catch { raw = undefined; }
-  if (raw && raw.version === 1 && raw.sent && typeof raw.sent === "object" && !Array.isArray(raw.sent)) return { version: 1, sent: raw.sent };
+  if (raw && raw.version === 1 && raw.sent && typeof raw.sent === "object" && !Array.isArray(raw.sent)) {
+    const lp = raw.limitPausedAt;
+    return { version: 1, sent: raw.sent, ...(lp && typeof lp === "object" && !Array.isArray(lp) ? { limitPausedAt: lp } : {}) };
+  }
   const aside = `${path}.corrupt-${now.toISOString().replace(/[:.]/g, "-")}`;
   renameSync(path, aside);
   log(`state file ${path} was not a version 1 state file; moved it to ${aside} and started empty`);
@@ -43,4 +52,16 @@ export function writeState(path: string, state: NotifierState): void {
 export function pruneReports(state: NotifierState): void {
   const reports = Object.entries(state.sent).filter(([k]) => k.startsWith("report:")).sort((a, b) => (a[1].at < b[1].at ? 1 : -1));
   for (const [k] of reports.slice(REPORT_KEYS_KEPT)) delete state.sent[k];
+}
+
+/** Drops cooldown records older than the cooldown: they can no longer suppress anything. */
+export function pruneLimitPaused(state: NotifierState, now: Date, cooldownMs: number): boolean {
+  if (!state.limitPausedAt) return false;
+  let changed = false;
+  for (const [id, at] of Object.entries(state.limitPausedAt)) {
+    const t = Date.parse(at);
+    if (!Number.isFinite(t) || now.getTime() - t >= cooldownMs) { delete state.limitPausedAt[id]; changed = true; }
+  }
+  if (Object.keys(state.limitPausedAt).length === 0) delete state.limitPausedAt;
+  return changed;
 }

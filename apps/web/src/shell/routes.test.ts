@@ -19,6 +19,16 @@ describe("application routes", () => {
       expect(readRoute(hash).screen).toBe("unavailable");
     }
   });
+  it("opens a mission on its pending approval, with no approval ID in the URL", () => {
+    expect(readRoute("#/missions/AG-123/approval")).toMatchObject({ screen: "mission", taskId: "AG-123", focus: "approval", key: "missions/AG-123/approval" });
+    expect(readRoute("#/missions/AG-123/approval/")).toMatchObject({ screen: "mission", taskId: "AG-123", focus: "approval" });
+    expect(readRoute("#/missions/AG-123")).not.toHaveProperty("focus");
+    expect(navigationScreen(readRoute("#/missions/AG-123/approval"))).toBe("shell");
+    // Only the mission page has an approval card; any other suffix or a Shell conversation is not a page.
+    for (const hash of ["#/shell/AG-123/approval", "#/missions/AG-123/answer", "#/missions/AG-123/approval/x", "#/missions/a%2Fb/approval"]) {
+      expect(readRoute(hash).screen).toBe("unavailable");
+    }
+  });
   it("puts Ideas under Missions without reserving an existing mission ID", () => {
     const ideas = readRoute(`#/${MISSION_IDEAS_PATH}`);
     expect(ideas.screen).toBe("ideas");

@@ -5,12 +5,15 @@
  * - A task whose stage is `needs-you` is announced once per stage rule (`awaiting-approval`,
  *   `waiting-input`, `limit-paused`). Its key is dropped once the task leaves `needs-you`, so a later
  *   return is announced again.
+ * - A `limit-paused` task that leaves and re-enters `needs-you` is announced again only after
+ *   `limitPausedCooldownMs` since its last `limit-paused` message (a usage limit that re-pauses a task
+ *   after every cooldown would otherwise push each time).
  * - A morning report is announced once per Autopilot window, when the plane reports it closed.
  * - Only the sinks that have not yet taken a message are tried; a key is recorded per sink, so a
  *   failed sink is retried alone and a working one never repeats.
  */
 import type { PlaneReader, ReportView } from "./plane.js";
-import { pruneReports, type NotifierState } from "./state.js";
+import { pruneLimitPaused, pruneReports, type NotifierState } from "./state.js";
 import type { Message, Sink } from "./sinks.js";
 
 export interface PollDeps {
@@ -19,6 +22,11 @@ export interface PollDeps {
   state: NotifierState;
   notify: { needsYou: boolean; morningReport: boolean };
   webBaseUrl?: string;
+  /**
+   * Per-task quiet window for `limit-paused`: a task that re-enters it inside this many ms of its last
+   * `limit-paused` message is not announced again. 0 or absent switches it off.
+   */
+  limitPausedCooldownMs?: number;
   now: () => Date;
   log: (line: string) => void;
   /**
@@ -41,6 +49,13 @@ const RULE_TEXT: Record<string, string> = {
   "limit-paused": "it is paused at a usage limit",
 };
 
+/**
+ * An awaiting-approval message links to the mission opened on its pending approval
+ * (`#/missions/<id>/approval`). The link names no approval: the notifier's `tasks.read` credential does
+ * not reach approval IDs, and the Web shows whichever approval is pending. It never answers one.
+ */
+const linkSuffix = (rule: string): string => (rule === "awaiting-approval" ? "/approval" : "");
+
 /** IDs and rules come from the plane; keep them to a safe charset before they reach a message. */
 const safeToken = (s: string): string => s.replace(/[^A-Za-z0-9_.:-]/g, "?").slice(0, 80);
 
@@ -50,7 +65,7 @@ export function needsYouMessage(taskId: string, rule: string, webBaseUrl?: strin
   return {
     title: `aos: task ${id} needs you`,
     body: `Task ${id} needs you: ${RULE_TEXT[rule] ?? r}.`,
-    ...(webBaseUrl ? { link: `${webBaseUrl}/#/missions/${encodeURIComponent(taskId)}` } : {}),
+    ...(webBaseUrl ? { link: `${webBaseUrl}/#/missions/${encodeURIComponent(taskId)}${linkSuffix(rule)}` } : {}),
     priority: rule === "awaiting-approval" ? "high" : "default",
     tags: ["aos", r],
   };
@@ -96,7 +111,11 @@ async function deliver(key: string, rule: string, message: Message, d: PollDeps,
     }
   }
   if (done.size > 0) {
-    d.state.sent[key] = { rule, sinks: [...done].sort(), at: d.now().toISOString() };
+    const at = d.now().toISOString();
+    d.state.sent[key] = { rule, sinks: [...done].sort(), at };
+    if (rule === "limit-paused" && key.startsWith("task:") && (d.limitPausedCooldownMs ?? 0) > 0) {
+      (d.state.limitPausedAt ??= {})[key.slice(5)] = at;
+    }
     result.changed = true;
     d.persist?.();
   }
@@ -113,7 +132,23 @@ export async function pollOnce(d: PollDeps): Promise<PollResult> {
       if (key.startsWith("task:") && !needing.has(key.slice(5))) { delete d.state.sent[key]; result.changed = true; }
     }
     if (result.changed) d.persist?.();
-    for (const [id, rule] of needing) await deliver(`task:${id}`, rule, needsYouMessage(id, rule, d.webBaseUrl), d, result);
+    const cooldownMs = d.limitPausedCooldownMs ?? 0;
+    if (cooldownMs > 0 && pruneLimitPaused(d.state, d.now(), cooldownMs)) { result.changed = true; d.persist?.(); }
+    for (const [id, rule] of needing) {
+      const key = `task:${id}`;
+      if (rule === "limit-paused" && cooldownMs > 0 && d.state.sent[key]?.rule !== rule) {
+        const last = Date.parse(d.state.limitPausedAt?.[id] ?? "");
+        if (Number.isFinite(last) && d.now().getTime() - last < cooldownMs) {
+          // Recorded for every sink, so the task is not announced when the window lapses while it stays paused.
+          d.state.sent[key] = { rule, sinks: d.sinks.map((s) => s.name).sort(), at: d.now().toISOString(), suppressed: true };
+          result.changed = true;
+          d.persist?.();
+          d.log(`held ${key} (${rule}): announced ${d.state.limitPausedAt![id]}, inside the ${cooldownMs / 60_000} min cooldown`);
+          continue;
+        }
+      }
+      await deliver(key, rule, needsYouMessage(id, rule, d.webBaseUrl), d, result);
+    }
   }
 
   if (d.notify.morningReport) {

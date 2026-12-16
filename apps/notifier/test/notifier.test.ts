@@ -49,7 +49,7 @@ describe("pollOnce against a fake plane", () => {
     const m = sink.messages[0]!;
     expect(m.title).toBe("aos: task t_need needs you");
     expect(m.body).toBe("Task t_need needs you: an approval is waiting.");
-    expect(m.link).toBe("https://web.example.invalid/#/missions/t_need");
+    expect(m.link).toBe("https://web.example.invalid/#/missions/t_need/approval");
     expect(m.priority).toBe("high");
     expect(JSON.stringify(sink.messages)).not.toContain("FAKE secret goal");
     expect(logs.join("\n")).not.toContain("FAKE secret goal");
@@ -149,5 +149,113 @@ describe("pollOnce against a fake plane", () => {
     plane.state.tasks = [{ id: "t1\nInjected: header", goal: GOAL, stage: { value: "needs-you", rule: "awaiting-approval" } }];
     await pollOnce(deps());
     expect(sink.messages[0]!.title).toBe("aos: task t1?Injected:?header needs you");
+  });
+  it("links only an awaiting-approval message to the approval; other rules link to the mission", async () => {
+    plane.state.tasks = [
+      { id: "t_a", goal: GOAL, stage: { value: "needs-you", rule: "awaiting-approval" } },
+      { id: "t_i", goal: GOAL, stage: { value: "needs-you", rule: "waiting-input" } },
+      { id: "t_l", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+    ];
+    await pollOnce(deps({ webBaseUrl: "https://web.example.invalid" }));
+    const links = Object.fromEntries(sink.messages.map((m) => [m.title, m.link]));
+    expect(links).toEqual({
+      "aos: task t_a needs you": "https://web.example.invalid/#/missions/t_a/approval",
+      "aos: task t_i needs you": "https://web.example.invalid/#/missions/t_i",
+      "aos: task t_l needs you": "https://web.example.invalid/#/missions/t_l",
+    });
+  });
+
+  it("keeps task text, tool names and approval details out of an approval message, and sends no action", async () => {
+    plane.state.tasks = [{ id: "t_a", goal: GOAL, stage: { value: "needs-you", rule: "awaiting-approval" }, approval: { tool: "Bash", command: "rm -rf FAKE", requestId: "FAKE-req" } } as never];
+    await pollOnce(deps({ webBaseUrl: "https://web.example.invalid" }));
+    const m = sink.messages[0]!;
+    expect(Object.keys(m).sort()).toEqual(["body", "link", "priority", "tags", "title"]);
+    expect(JSON.stringify(m)).not.toMatch(/Bash|rm -rf|FAKE-req|FAKE secret goal|approve|deny/i);
+  });
+
+  describe("limit-paused cooldown", () => {
+    const MIN = 60_000;
+    const paused = () => { plane.state.tasks = [{ id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } }]; };
+    const working = () => { plane.state.tasks = [{ id: "t1", goal: GOAL, stage: { value: "working", rule: "live-run" } }]; };
+    let clock = Date.parse("2026-12-16T08:00:00Z");
+    const cool = (over: Partial<PollDeps> = {}) => deps({ limitPausedCooldownMs: 60 * MIN, now: () => new Date(clock), ...over });
+    beforeEach(() => { clock = Date.parse("2026-12-16T08:00:00Z"); });
+
+    it("holds a return inside the window, and a stay after it, but announces a return after it", async () => {
+      paused(); await pollOnce(cool());
+      expect(sink.messages).toHaveLength(1);
+      // Flaps back in 10 minutes: held.
+      working(); clock += 5 * MIN; await pollOnce(cool());
+      paused(); clock += 5 * MIN; const held = await pollOnce(cool());
+      expect(held.sent).toEqual([]);
+      expect(logs.join("\n")).toContain("held task:t1 (limit-paused)");
+      // Still paused after the window lapses: not announced (it never left needs-you).
+      clock += 70 * MIN; await pollOnce(cool());
+      expect(sink.messages).toHaveLength(1);
+      // Leaves and returns after the window since the last message: announced again.
+      working(); await pollOnce(cool());
+      paused(); await pollOnce(cool());
+      expect(sink.messages).toHaveLength(2);
+    });
+
+    it("is per task and per rule, and does not delay other rules", async () => {
+      plane.state.tasks = [
+        { id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+        { id: "t2", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+      ];
+      await pollOnce(cool());
+      plane.state.tasks = [
+        { id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "awaiting-approval" } },
+        { id: "t2", goal: GOAL, stage: { value: "working", rule: "live-run" } },
+      ];
+      clock += MIN; await pollOnce(cool());
+      plane.state.tasks = [
+        { id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+        { id: "t2", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+        { id: "t3", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } },
+      ];
+      clock += MIN; await pollOnce(cool());
+      // t1 and t2 are held; t3 is new; the approval for t1 went out in between.
+      expect(sink.messages.map((m) => m.title + " | " + m.body)).toEqual([
+        "aos: task t1 needs you | Task t1 needs you: it is paused at a usage limit.",
+        "aos: task t2 needs you | Task t2 needs you: it is paused at a usage limit.",
+        "aos: task t1 needs you | Task t1 needs you: an approval is waiting.",
+        "aos: task t3 needs you | Task t3 needs you: it is paused at a usage limit.",
+      ]);
+    });
+
+    it("survives a restart through the state file, and prunes expired records", async () => {
+      const path = join(dir, "state", "state.json");
+      paused(); await pollOnce(cool());
+      writeState(path, state);
+      state = readState(path);
+      expect(Object.keys(state.limitPausedAt ?? {})).toEqual(["t1"]);
+      working(); clock += 5 * MIN; await pollOnce(cool());
+      paused(); clock += 5 * MIN; await pollOnce(cool());
+      expect(sink.messages).toHaveLength(1);
+      working(); clock += 61 * MIN;
+      const pruned = await pollOnce(cool());
+      expect(pruned.changed).toBe(true);
+      expect(state.limitPausedAt).toBeUndefined();
+    });
+
+    it("sends every return when the cooldown is off, and an old state file without the field still reads", async () => {
+      paused(); await pollOnce(deps());
+      working(); await pollOnce(deps());
+      paused(); await pollOnce(deps());
+      expect(sink.messages).toHaveLength(2);
+      expect(state.limitPausedAt).toBeUndefined();
+      const path = join(dir, "old.json");
+      writeState(path, { version: 1, sent: {} });
+      expect(readState(path)).toEqual({ version: 1, sent: {} });
+    });
+
+    it("a failed send starts no cooldown", async () => {
+      paused(); sink.failNext = 1;
+      await pollOnce(cool());
+      expect(state.limitPausedAt).toBeUndefined();
+      await pollOnce(cool());
+      expect(sink.messages).toHaveLength(1);
+    });
   });
 });

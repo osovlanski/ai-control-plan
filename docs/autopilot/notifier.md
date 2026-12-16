@@ -15,14 +15,30 @@ to your phone (ntfy) or mailbox (SMTP) when something is waiting.
 
 | Event | When | Once per |
 |---|---|---|
-| Task needs you | `GET /api/tasks` shows `stage.value = needs-you` (rules `awaiting-approval`, `waiting-input`, `limit-paused`) | task and rule. When the task leaves `needs-you` the record is dropped, so a later return is sent again |
+| Task needs you | `GET /api/tasks` shows `stage.value = needs-you` (rules `awaiting-approval`, `waiting-input`, `limit-paused`) | task and rule. When the task leaves `needs-you` the record is dropped, so a later return is sent again. A `limit-paused` return inside the cooldown (below) is held |
 | Morning report | `GET /api/autopilot/report` shows the latest window with `closed: true` | Autopilot window |
 
 A message holds only the task ID, the stage rule, and for a report the window ID, attempt and
 outcome counts, the unresolved-effect count and the Autopilot status. Tasks have no title field,
 so the task's goal, prompt, output, approval payloads, effect details and any other plane text are
 never read into a message or the log. With `webBaseUrl` set, a message also carries
-`<webBaseUrl>/#/missions/<taskId>` (the same link the MCP connector uses).
+`<webBaseUrl>/#/missions/<taskId>` (the same link the MCP connector uses). An `awaiting-approval`
+message carries `<webBaseUrl>/#/missions/<taskId>/approval` instead: the mission page opens scrolled
+to the approval waiting now, with focus on its card (not on Approve or Deny). The link names no
+approval, because `GET /api/tasks` under `tasks.read` does not return approval IDs and the
+credential is not widened for it; the page reads the pending approval from the plane as on any visit,
+and when none is waiting any more it is the plain mission page. The message text is unchanged (task ID
+and rule only: no tool name, command, path or goal, since ntfy is a third-party server), it carries no
+action button, and the approval is answered only in the signed-in Web session.
+
+A task that a usage limit pauses again after each cooldown would otherwise be announced on every
+re-entry to `limit-paused`. The notifier keeps `limitPausedAt` (task ID to the time its last
+`limit-paused` message went out) in its state file, outside the per-task record that is dropped when
+the task leaves `needs-you`. A return to `limit-paused` within `limitPausedCooldownMinutes` of that time
+is held: it is recorded for every sink, so it is not sent later while the task stays paused, and the
+journal logs `held task:<id> (limit-paused)`. The window starts at the last message that went out, not
+at the last held return. Another rule (`awaiting-approval`, `waiting-input`) is never held. The
+default is 60 minutes; `0` turns it off.
 
 `awaiting-approval` messages and reports with unresolved effects are sent at high priority.
 
@@ -87,6 +103,7 @@ credentials and loopback sinks first.
      "pollSeconds": 30,
      "stateFile": "/var/lib/aos-notifier/state.json",
      "notify": { "needsYou": true, "morningReport": true },
+     "limitPausedCooldownMinutes": 60,
      "sinks": [
        { "kind": "ntfy", "name": "phone", "topicUrl": "https://ntfy.sh/<long random topic>" },
        { "kind": "smtp", "name": "mail", "host": "<smtp host>", "port": 465, "security": "tls",
@@ -101,8 +118,9 @@ credentials and loopback sinks first.
    - `smtp`: `security` is `tls` (implicit, usually 465) or `starttls` (usually 587). `none` is
      allowed only to a loopback host. Authentication is `AUTH PLAIN`, only over TLS.
    - `pollSeconds` is 5 to 3600 (default 30). `notify` switches default to `true`.
-   - Omit `webBaseUrl` until the owner approves an origin and the Web thread confirms the
-     `/#/missions/<taskId>` route for an authenticated recipient.
+   - `limitPausedCooldownMinutes` is 0 to 10080 (default 60; 0 turns the cooldown off).
+   - Omit `webBaseUrl` until the owner approves an origin. It serves `/#/missions/<taskId>` and
+     `/#/missions/<taskId>/approval` for an authenticated recipient.
    - Paths may start with `~/` (home) or `$CREDENTIALS_DIRECTORY/` (the unit's credential copies).
 
 3. Build, then install with the script. It prints its plan and changes nothing without
@@ -258,8 +276,8 @@ Live, 2026-12-10 (owner-run, output pasted in the project thread): no restart si
 
 - It does not notify when the plane is down: the external heartbeat (P0-7a) owns that.
 - Unresolved session-input deliveries (`aos inbox` second list) are not announced.
-- No digest or quiet hours: every new needs-you task is its own message. A task that flaps in and
-  out of `limit-paused` (a usage limit re-pausing it after each cooldown) is announced on every
-  re-entry; a per-task cooldown is a possible follow-up.
+- No digest or quiet hours: every new needs-you task is its own message. Only a task that flaps in
+  and out of `limit-paused` is rate limited, by the per-task cooldown above; any other rule is
+  announced on every re-entry.
 - The morning report fires when the latest window's `closes_at` passes, even if attempts are still
   settling. If the notifier is down until the next window opens, that night's report is not sent.
