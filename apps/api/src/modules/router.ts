@@ -14,6 +14,7 @@ import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
+import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 
 export interface RouteCandidate {
@@ -313,6 +314,8 @@ export interface RouteInputs {
   dispatch?: { checkpoint_id: string | null };
   /** K11 provenance, read back from the checkpoint anchor. Present only for the `context-yield` origin. */
   continuation?: ReturnType<typeof continuationProvenance>;
+  /** conversation-v1: the thread's previous assistant, for a follow-up mission with no K11 continuation. */
+  conversation?: ReturnType<ConversationService["previous"]>;
 }
 
 /**
@@ -406,12 +409,15 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const continuation = origin === 'context-yield' && dispatch?.checkpoint_id
     ? continuationProvenance(deps.db, taskId, dispatch.checkpoint_id)
     : undefined;
+  // conversation-v1: a follow-up prefers the agent the thread last ran on (D5a). A K11 continuation
+  // of this same task is the stronger fact, so it wins when both exist.
+  const conversation = continuation ? undefined : new ConversationService(deps.db).previous(taskId);
   const request: RouteRequest = {
     taskId, profile: intent.profile, needsRepo: !!intent.repository,
     ...(row.run_as === 'agent' ? { needsAgentUser: true } : {}),
     repoPathAllowed: !intent.repository || deps.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)),
     cooldowns: new Map(), scores, projections: new Map(deps.registry.list().map(a => [a.id, new QuotaProjection(deps.db, deps.now).for(a.id, a.manifestParsed)])), userOverride: options.override ?? intent.overrides?.assistantId,
-    preferSame: continuation?.previousAssistantId as AssistantId | undefined,
+    preferSame: (continuation?.previousAssistantId ?? conversation?.previousAssistantId) as AssistantId | undefined,
     preferLowerCost: costPolicy?.preferLowerCost,
   };
   let remainingUsd: number | null | undefined;
@@ -448,7 +454,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
       if (cost.budgetRefusal) candidate.policyFailures!.push(cost.budgetRefusal);
     }
   }
-  return { request, candidates, intent, remainingUsd, ...(dispatch ? { dispatch } : {}), ...(continuation ? { continuation } : {}) };
+  return { request, candidates, intent, remainingUsd, ...(dispatch ? { dispatch } : {}), ...(continuation ? { continuation } : {}), ...(conversation ? { conversation } : {}) };
 }
 
 /**
@@ -464,7 +470,7 @@ export function explainRoute(
   origin: RouteOrigin,
   options: RouteOptions = {},
 ): RoutingExplanation & { origin: string } {
-  const { intent, dispatch, continuation } = inputs;
+  const { intent, dispatch, continuation, conversation } = inputs;
   // K13. Computed AFTER the assistant decision and folded into the same
   // explanation object — it reads `base.candidates` (the router's own hard-filter
   // verdict) and `base.chosen`, and writes neither back. The assistant decision
@@ -508,6 +514,17 @@ export function explainRoute(
       changedBecause: base.chosen === continuation.previousAssistantId ? undefined
         : base.candidates.find(c => c.assistantId === continuation.previousAssistantId)?.filterFailures.join('; ')
           ?? 'the previous assistant is no longer a configured candidate',
+    } } : {}),
+    ...(conversation ? { conversationContinuation: {
+      ...conversation,
+      preferSameSatisfied: base.chosen !== undefined && base.chosen === conversation.previousAssistantId,
+      // A user override is not a failed preference: the person asked for that agent.
+      ...(base.chosen === conversation.previousAssistantId ? {} : {
+        changedBecause: intent.overrides?.assistantId
+          ? `you asked for ${intent.overrides.assistantId}`
+          : base.candidates.find(c => c.assistantId === conversation.previousAssistantId)?.filterFailures.join('; ')
+            || 'the previous assistant is no longer a configured candidate',
+      }),
     } } : {}) };
 }
 

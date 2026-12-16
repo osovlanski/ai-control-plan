@@ -7,7 +7,7 @@ import { loadConfig } from "../../api/src/config.js";
 import { runtimeCatalogProjection } from "../../api/src/modules/runtime-lifecycle.js";
 import { api, type AssistantLifecycle, type RuntimeCatalog } from "../src/api.js";
 import {
-  agentStanding, agentTally, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, lifecycleDigest, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
+  agentStanding, agentTally, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, lifecycleDigest, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
 } from "../src/shell/runtime-registry.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -173,9 +173,36 @@ describe("Agents row signals", () => {
     expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits })).toMatchObject({ label: "quota: 85% used", tone: "warn" });
     expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [limits[0]!] })).toMatchObject({ label: "quota: 42% used", tone: "ok" });
     expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [{ window: "5h", usedPercent: 100 }] })).toMatchObject({ label: "quota: exhausted", tone: "danger" });
-    expect(quotaChip({ cooldownsRead: true, reportsLimits: false, limits })).toMatchObject({ label: "quota unknown", tone: "muted" });
-    expect(quotaChip({ cooldownsRead: true, reportsLimits: true })).toMatchObject({ label: "quota unknown", tone: "muted" });
     expect(quotaChip({ cooldownsRead: false, reportsLimits: true, limits })).toMatchObject({ label: "quota unknown", tone: "muted" });
+  });
+
+  it("quota unknown says why: no probe, probe off, or on without a reading", () => {
+    const base = { cooldownsRead: true } as const;
+    // (a) the runtime reports no limits at all
+    expect(quotaChip({ ...base, reportsLimits: false, limits: [{ window: "5h", usedPercent: 10 }] })).toMatchObject({ label: "quota unknown: no probe", tone: "muted" });
+    expect(quotaChip({ ...base, reportsLimits: false, probe: { read: true, probesEnabled: true, probe: { outcome: "unsupported", ageMs: 1000 } } }).label).toBe("quota unknown: no probe");
+    // scheduler status unreadable: the reason is unknown too
+    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: false, probesEnabled: false } }).label).toBe("quota unknown");
+    expect(quotaChip({ ...base, reportsLimits: true }).label).toBe("quota unknown");
+    // (b) probe exists but scheduler.quotaProbe is off
+    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: false } })).toMatchObject({ label: "quota unknown: probe off", tone: "muted" });
+    // (c) on, no attempt yet
+    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true } })).toMatchObject({ label: "quota unknown: no reading yet", tone: "muted" });
+    // (c) on, last attempt failed: classified outcome and age
+    const failed = quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true, probe: { outcome: "unauthorized", ageMs: 7 * 60_000, detail: "token rejected" } } });
+    expect(failed).toMatchObject({ label: "quota unknown: probe unauthorized", tone: "muted" });
+    expect(failed.title).toContain("7 min ago");
+    expect(failed.title).toContain("token rejected");
+    // (c) on, last attempt ok but nothing usable: still not green
+    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true, probe: { outcome: "ok", ageMs: 1000 } } })).toMatchObject({ label: "quota unknown: no reading yet", tone: "muted" });
+    // a real reading beats all of it
+    expect(quotaChip({ ...base, reportsLimits: true, limits: [{ window: "5h", usedPercent: 30 }], probe: { read: true, probesEnabled: false } })).toMatchObject({ label: "quota: 30% used", tone: "ok" });
+  });
+
+  it("probeEvidence reads one assistant's row from the scheduler status; null is a failed read", () => {
+    expect(probeEvidence(null, "a")).toEqual({ read: false, probesEnabled: false });
+    expect(probeEvidence({ probesEnabled: true, probes: [{ assistantId: "a", outcome: "unavailable", ageMs: 5 }] }, "a")).toEqual({ read: true, probesEnabled: true, probe: { outcome: "unavailable", ageMs: 5 } });
+    expect(probeEvidence({ probesEnabled: true, probes: [] }, "a")).toEqual({ read: true, probesEnabled: true });
   });
 
   it("fit is always left to the router", () => {

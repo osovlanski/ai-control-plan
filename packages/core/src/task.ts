@@ -122,6 +122,11 @@ export interface RoutingExplanation {
    */
   contextContinuation?: ContextContinuationProvenance;
   /**
+   * conversation-v1 (API 2.42): a follow-up mission prefers the assistant its thread last ran on.
+   * Present only when the task is a follow-up and an earlier mission in the thread ran.
+   */
+  conversationContinuation?: ConversationContinuationProvenance;
+  /**
    * K13 model recommendation. SHADOW by default: it is computed, sourced and
    * persisted here, and it changes nothing about `ExecutionRequest.model`,
    * `RunSpec.model`, `chosen` or the provider call (§4.4.3, CR-33).
@@ -132,6 +137,16 @@ export interface RoutingExplanation {
   /** The selector priced by the routing decision, when it had a comparable estimate. */
   costModel?: string;
   remainingUsd?: number | null;
+}
+
+/** Why a follow-up mission did, or did not, stay on the agent its thread last ran on. */
+export interface ConversationContinuationProvenance {
+  conversationId: string;
+  previousTaskId: string;
+  previousAssistantId: string;
+  preferSameSatisfied: boolean;
+  /** When it did not: the user's override, or the hard filters the previous assistant failed. */
+  changedBecause?: string;
 }
 
 /** Everything needed to explain one context continuation after the fact. */

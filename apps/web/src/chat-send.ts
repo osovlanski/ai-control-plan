@@ -75,6 +75,21 @@ export function repoChoices(allowlist: readonly string[], current: string): stri
 /** A short name for an allowlist entry: an alias as is, a path by its last segment. */
 export const repoLabel = (entry: string): string => entry.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || entry;
 
+/**
+ * The repository a chat's next message uses: the earlier mission's own, when it is still an allowlist
+ * entry. The remote listener lists aliases, not paths, so a path matches an alias by its last segment.
+ * Anything else is "" (no repository), and Send then stops at a preview rather than guess.
+ */
+export function threadRepo(allowlist: readonly string[], repoPath: string | null): string {
+  if (!repoPath) return "";
+  if (allowlist.includes(repoPath)) return repoPath;
+  const matches = allowlist.filter(entry => repoLabel(entry) === repoLabel(repoPath));
+  return matches.length === 1 ? matches[0]! : "";
+}
+
+/** Missions that cannot take input any more: a new message continues the chat as a new mission (D5a). */
+export const FINISHED_STATES: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
 /** What a composer needs to know about an assistant to resolve a mention: the plane's own id, provider and switch. */
 export interface MentionTarget { id: string; provider: string; enabled: boolean }
 

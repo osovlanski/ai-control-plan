@@ -1356,6 +1356,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `GET /api/workspace` adds `execution: { agentUser: boolean }` so the Web knows a create may send `runAs: "agent"`. Additive; Cockpit does not read `/api/workspace`.
 - The Missions composer's Send (Enter) is create with `propose: true`, one estimate read, then a start with `confirm` and an idempotency key derived from the create key. Owner defaults taken without a decision (plan `docs/agentic-os-chat-send-plan.md` §8, D1-D3): Enter sends and starts; metered `api` or unknown billing, no digest, no eligible agent, an unreadable or mismatched estimate, and no repository all stop at the preview; Send uses the agent lane whenever the workspace has one, Preview keeps the plane lane.
 
+## 2026-12-16 — Chat threads in Missions, conversation-v1, API 2.42, migration 066 (PROPOSED until merged)
+
+- Owner answers D4a and D5a (plan `docs/agentic-os-chat-send-plan.md` §8, chosen 2026-12-16): a chat is a sequence of peer missions named by its first mission; a message to a finished mission is a new mission in the same thread. Contract `docs/contracts/conversation-v1.md`, schemas `contracts/conversation/v1/`.
+- `tasks.conversation_id` points at the root (NULL on the root, so every existing task is a one-mission chat, no back-fill) and `tasks.conversation_digest` holds the redacted digest built in the create transaction. Both are immutable by trigger; a subtask never joins or roots a chat (the 063 parent link is decomposition, not a thread).
+- A follow-up routes with `preferSame` on the thread's last run's assistant; an override wins and a K11 continuation of the same task is the stronger fact. The explanation records `conversationContinuation` with `changedBecause`. The digest reaches the first prompt through `renderTaskPrompt(envelope, digest)` on all three orchestrator call sites.
+- Web: a finished mission's page shows "Continue this chat" (the same Send pipeline with `conversationId`, the thread's repository preselected) and a "This chat" list read once per state change, not polled. Not on the public listener. History grouping by thread is not built.
+
 ## 2026-12-16 — Codex quota from the app-server (PROPOSED until merged)
 
 - Shape pinned to the SDK-bundled 0.154.0: `codex app-server generate-ts` plus openai/codex `rust-v0.154.0` (`app-server-protocol/src/protocol/v2/account.rs`; `resets_at` is Unix seconds per `protocol/src/protocol.rs`). The app-server forwards each core `TokenCount.rate_limits` as `account/rateLimits/updated`, which has no threadId (account-scoped) and is sparse: a null window means unavailable, not cleared. With no login the live binary answers `-32600 "codex account authentication required to read rate limits"`.

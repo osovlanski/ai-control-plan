@@ -82,3 +82,11 @@
 .shell-route-chip .fail { color: var(--danger, #ff8f8f); }
 .shell-composer-actions { flex-wrap: wrap; }
 .shell-route-chip > summary { max-width: 32rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* conversation-v1: the missions of one chat, and the composer that continues it. */
+.shell-thread { display: grid; gap: 0.35rem; padding: 0.6rem 0.8rem; border: 1px solid var(--border, #d0d7de); border-radius: 10px; margin: 0 0 0.8rem; }
+.shell-thread ol { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
+.shell-thread li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.6rem; align-items: baseline; }
+.shell-thread li a { overflow-wrap: anywhere; }
+.shell-thread li.is-current a { font-weight: 600; text-decoration: none; }
+.shell-thread-dock { margin-top: 1rem; }

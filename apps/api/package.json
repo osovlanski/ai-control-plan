@@ -17,6 +17,7 @@
     "decision:floor-discovery": "tsx src/bin/decision-floor-discovery.ts",
     "soak:check": "tsx src/bin/tool-gate-soak-check.ts",
     "backup": "tsx src/bin/autopilot-backup.ts",
+    "config:check": "tsx src/bin/config-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:harness-on": "vitest run test/failover.test.ts test/characterization.test.ts test/parallel.test.ts test/orchestrator.test.ts test/runtime-catalog.test.ts test/config.test.ts test/harness",

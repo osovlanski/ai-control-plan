@@ -921,7 +921,7 @@ export class Orchestrator {
     const prompt =
       options.continuation?.kind === "checkpoint"
         ? this.renderHandoffFor(taskId, options)
-        : renderTaskPrompt(envelope);
+        : renderTaskPrompt(envelope, row.conversation_digest);
 
     let executionTarget: ExecutionTarget | undefined;
     if (this.harnessRouting(taskId, options) && envelope.repository && this.repositoryIdentities) {
@@ -1247,7 +1247,8 @@ export class Orchestrator {
     const intent = JSON.parse(this.tasks.get(request.taskId)!.intent_json) as TaskIntent;
     const envelope = this.tasks.envelope(request.taskId);
     return renderTaskPrompt({ ...envelope, goal: intent.goal, constraints: intent.constraints,
-      repository: intent.repository ? { path: intent.repository.path, branch: request.context.worktree?.branch ?? intent.repository.branch ?? '' } : undefined });
+      repository: intent.repository ? { path: intent.repository.path, branch: request.context.worktree?.branch ?? intent.repository.branch ?? '' } : undefined },
+      this.tasks.get(request.taskId)!.conversation_digest);
   }
 
   private async executeDispatch(request: ExecutionRequest, options: StartOptions, legacy: LegacyStart = {}): Promise<{ runId: string }> {
@@ -2858,7 +2859,7 @@ export class Orchestrator {
     const { assistantId, plan, wt, target, composed, policy } = b;
     const envelope = this.tasks.envelope(taskId);
     const repository = envelope.repository!;
-    const prompt = renderTaskPrompt(envelope);
+    const prompt = renderTaskPrompt(envelope, this.tasks.get(taskId)?.conversation_digest);
     const attempt = ((this.db.prepare("SELECT MAX(attempt) AS m FROM execution_requests WHERE task_id = ?").get(taskId) as { m: number | null }).m ?? 0) + 1;
     const project = this.projectVerification ? this.projectVerification(wt.worktreePath) : { warnings: [] };
     for (const warning of project.warnings) this.notice(taskId, "warn", warning);

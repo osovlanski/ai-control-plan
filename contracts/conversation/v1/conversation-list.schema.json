@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plane.local/contracts/conversation/v1/conversation-list.schema.json",
+  "title": "ConversationList",
+  "description": "conversation-v1: GET /api/conversations from API 2.42. Threads with at least one follow-up, most recently active first. `next` is the `before` value for the next page, or null. Normative text: docs/contracts/conversation-v1.md.",
+  "type": "object",
+  "required": ["conversations", "next"],
+  "additionalProperties": false,
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["conversationId", "title", "missionCount", "lastActivityAt"],
+        "additionalProperties": false,
+        "properties": {
+          "conversationId": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "maxLength": 120 },
+          "missionCount": { "type": "integer", "minimum": 2 },
+          "lastActivityAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "next": { "type": ["string", "null"] }
+  }
+}

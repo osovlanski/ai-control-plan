@@ -286,6 +286,33 @@ Phase 0 exit (design section 7): ten consecutive pushes to `main` with a green r
 that matches what itay would have decided by hand. Phase 1 (an owner-run `aos-deploy` on the box)
 needs its own go.
 
+### 8b. Check the config before any restart
+
+The plane refuses a config it cannot load, and it only says so at boot, with the unit already
+stopped. Before every restart (a deploy, a config edit, a reboot you plan), run from the checkout the
+plane will run:
+
+```
+pnpm config:check                 # ~/.agent-plane/personal/config.yaml, or AGENT_PLANE_HOME/AGENT_PLANE_WORKSPACE
+pnpm config:check /path/to/<workspace>/config.yaml
+```
+
+It loads the file with the plane's own loader and every config check (a refused
+`decisions.readOnlyPass.mode: applied`, an invalid value, the quota probe endpoint pin), and lists
+every YAML error with its line, such as a duplicate key (two `decisions:` blocks). It opens no
+database, takes no plane lock, writes nothing, starts nothing and makes no network call, so it is safe
+while the plane runs. Values under secret-looking keys are printed as `[redacted]`.
+
+| Exit | Meaning | You do |
+|---|---|---|
+| 0 | `config ok` | Restart. |
+| 1 | `config REFUSED`, with the problems | Fix the file (the backup is where you left it); do not restart. |
+| 2 | Usage error | Pass at most one path. |
+
+It does not check what needs the live host: the account-enforcement check against this host's exit
+evidence and the agent-user wrapper. A boot can still refuse for those; `verify-deploy.sh` (section 8)
+shows them after the restart.
+
 ## Not built yet
 
 Shipped and no longer listed here: the sudo narrowing (S2, applied 2026-12-09, see
