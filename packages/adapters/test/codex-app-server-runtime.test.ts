@@ -10,15 +10,16 @@ const run: RunSpec = { taskId: "AG-test" as never, prompt: "prompt", workdir: "/
 let child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>; exitCode: number | null; signalCode: string | null };
 let requests: Array<{ id: number; method: string; params: Record<string, unknown> }>;
 let turnResponse = true;
+let threadResponse = true;
 let threadFields: Record<string, unknown>;
 const notify = (method: string, params: Record<string, unknown>) => child.stdout.write(JSON.stringify({ method, params: { threadId: "thread", ...params } }) + "\n");
 beforeEach(() => {
-  requests = []; turnResponse = true;
+  requests = []; turnResponse = true; threadResponse = true;
   threadFields = {};
   child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.signalCode = "SIGTERM"; return true; }), exitCode: null, signalCode: null });
   child.stdin.on("data", chunk => {
     const request = JSON.parse(String(chunk)); requests.push(request);
-    if (!request.id || (request.method === "turn/start" && !turnResponse)) return;
+    if (!request.id || (request.method === "turn/start" && !turnResponse) || (request.method === "thread/start" && !threadResponse)) return;
     const result = request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
     queueMicrotask(() => child.stdout.write(JSON.stringify({ id: request.id, result }) + "\n"));
   });
@@ -127,5 +128,61 @@ describe("opt-in Codex execution owner", () => {
     expect(requests.some(r => r.method === "turn/start")).toBe(false);
     expect(events.some(e => e.type === "run.started")).toBe(false);
     expect(events.at(-1)?.payload).toEqual({ ok: false });
+  });
+
+  describe("account/rateLimits/updated (pinned 0.154.0 shape)", () => {
+    // The notification is account-scoped: no threadId. `notify` adds one, so these write it raw.
+    const rateLimits = (snapshot: Record<string, unknown>) => child.stdout.write(JSON.stringify({ method: "account/rateLimits/updated", params: { rateLimits: {
+      limitId: "codex", limitName: null, normalModelSlug: null, primary: null, secondary: null,
+      credits: { hasCredits: true, unlimited: false, balance: "FAKE-balance-not-real" }, individualLimit: null,
+      spendControlReached: null, planType: "plus", rateLimitReachedType: null, ...snapshot,
+    } } }) + "\n");
+    const w = (usedPercent: number, resetsAt: number | null = null) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+
+    it("declares reportsLimits only for the app-server owner", async () => {
+      expect((await agent().describe()).core.reportsLimits).toBe(true);
+      expect((await new CodexAdapter("codex" as AssistantId).describe()).core.reportsLimits).toBe(false);
+    });
+
+    it("maps windows to usage.updated, limit.approaching and limit.hit, once, never copying account fields", async () => {
+      const { events, pump } = await started(agent());
+      rateLimits({ primary: w(42, 1797440000), secondary: { usedPercent: 7, windowDurationMins: 10080, resetsAt: null } });
+      rateLimits({ primary: null, secondary: null }); // sparse update with nothing readable: no event
+      rateLimits({ primary: w(91) });
+      rateLimits({ primary: w(100), rateLimitReachedType: "rate_limit_reached" });
+      rateLimits({ primary: w(100), rateLimitReachedType: "workspace_member_usage_limit_reached" });
+      notify("turn/completed", { turn: { id: "turn", status: "failed", error: { message: "You've hit your usage limit" } } });
+      await pump;
+      const limits = events.filter(e => ["usage.updated", "limit.approaching", "limit.hit"].includes(e.type));
+      expect(limits.map(e => [e.type, e.payload])).toEqual([
+        ["usage.updated", { quota: [
+          { window: "codex.primary", usedPercent: 42, resetsAt: new Date(1797440000 * 1000).toISOString() },
+          { window: "codex.secondary", usedPercent: 7 },
+        ] }],
+        ["limit.approaching", { quota: [{ window: "codex.primary", usedPercent: 91 }] }],
+        ["limit.hit", { quota: [{ window: "codex.primary", usedPercent: 100 }] }],
+      ]);
+      expect(limits.at(-1)?.summary).toBe("Codex limit reached (rate_limit_reached)");
+      expect(events[0]?.type).toBe("run.started");
+      expect(events.map(e => e.type).slice(-2)).toEqual(["error", "run.ended"]);
+      expect(events.every(e => e.raw === undefined)).toBe(true);
+      expect(JSON.stringify(events)).not.toMatch(/FAKE-balance-not-real|plus/);
+    });
+
+    it("ignores an update before the thread starts and an unknown reached type", async () => {
+      threadResponse = false; turnResponse = false;
+      const owner = agent(), handle = await owner.start(run);
+      const events: NormalizedEvent[] = [];
+      const pump = (async () => { for await (const event of owner.events(handle)) events.push(event); })();
+      await vi.waitFor(() => expect(requests.some(r => r.method === "thread/start")).toBe(true));
+      rateLimits({ primary: w(99) }); // the thread is not started yet
+      const threadStart = requests.find(r => r.method === "thread/start")!;
+      child.stdout.write(JSON.stringify({ id: threadStart.id, result: { thread: { id: "thread" } } }) + "\n");
+      await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true));
+      rateLimits({ primary: w(10), rateLimitReachedType: "FAKE-reached-not-real" });
+      await owner.cancel(handle); await pump;
+      expect(events.map(e => e.type)).toEqual(["run.started", "usage.updated", "error", "run.ended"]);
+      expect(JSON.stringify(events)).not.toContain("FAKE-reached-not-real");
+    });
   });
 });

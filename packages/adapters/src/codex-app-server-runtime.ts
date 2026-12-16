@@ -7,6 +7,7 @@ import { CodexSessionInputAdapter, type CodexInputConnection } from "./codex-ses
 import { codexSdkBinary } from "./codex-sdk-binary.js";
 import { codexPermissions } from "./codex-permissions.js";
 import { readCodexThreadHistory } from "./codex-app-server-history.js";
+import { codexRateLimitEvent } from "./codex-rate-limits.js";
 export { codexSdkBinary } from "./codex-sdk-binary.js";
 import { EventQueue } from "./event-queue.js";
 
@@ -25,6 +26,8 @@ interface State {
   ended: boolean;
   cancelling?: boolean;
   usage?: Record<string, unknown>;
+  /** A `limit.hit` was already emitted for this run (from `account/rateLimits/updated`). */
+  limitHit?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -98,6 +101,17 @@ export class CodexAppServerRuntime {
 
   private notification(state: State, frame: RpcFrame): void {
     const p = frame.params;
+    // Account-scoped, so it carries no threadId: one app-server child per run means every
+    // update on this child is this run's account. Ignored until the thread is started, so
+    // `run.started` stays the first event.
+    if (frame.method === "account/rateLimits/updated") {
+      if (state.ended || !state.handle.providerSessionRef) return;
+      const event = codexRateLimitEvent(p);
+      if (!event || (event.type === "limit.hit" && state.limitHit)) return;
+      if (event.type === "limit.hit") state.limitHit = true;
+      this.emit(state, event);
+      return;
+    }
     if (state.ended || !p || !state.handle.providerSessionRef || p.threadId !== state.handle.providerSessionRef) return;
     const item = object(p.item);
     const turn = object(p.turn);
@@ -124,7 +138,7 @@ export class CodexAppServerRuntime {
       }
       case "turn/completed":
         if (state.input && turn.id !== state.input.turnId) return;
-        if (/rate.?limit|usage limit|quota|429/i.test(String(object(turn.error).message ?? ""))) {
+        if (!state.limitHit && /rate.?limit|usage limit|quota|429/i.test(String(object(turn.error).message ?? ""))) {
           this.emit(state, { type: "limit.hit", summary: "Codex provider limit" });
         }
         this.finish(state, turn.status === "completed", turn.status === "completed" ? "Run completed" : "Codex turn failed or interrupted", JSON.stringify(turn.error));

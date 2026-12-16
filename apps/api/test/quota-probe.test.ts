@@ -10,7 +10,9 @@ import { Scheduler } from '../src/modules/scheduler.js';
 import { QuotaProjection, retryDelay } from '../src/modules/quota.js';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ANTHROPIC_USAGE_ENDPOINT, PROBE_INTERVAL_MS, QuotaProbeService, probeQuota, type ProbeOutcome, type QuotaProbeFn } from '../src/modules/quota-probe.js';
+import { ANTHROPIC_USAGE_ENDPOINT, PROBE_INTERVAL_MS, QuotaProbeService, probeCodexRateLimits, probeQuota, type ProbeOutcome, type QuotaProbeFn } from '../src/modules/quota-probe.js';
+import { readCodexRateLimits } from '@agent-plane/adapters';
+import { fileURLToPath } from 'node:url';
 
 const A = 'fake-a' as AssistantId, B = 'fake-b' as AssistantId;
 let built: BuiltServer;
@@ -283,8 +285,20 @@ describe('K3 Claude usage probe', () => {
     await boot(true);
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    for (const provider of ['openai', 'openrouter', 'cursor']) {
+    for (const provider of ['openrouter', 'cursor']) {
       expect(await probeQuota(provider, {})).toEqual({ status: 'unsupported', buckets: [], detail: `no verified idle quota endpoint for ${provider}` });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports unsupported for a Codex assistant without the opt-in app-server execution owner', async () => {
+    await boot(true);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const options of [{}, { appServerInput: false }, { appServerInput: 'true' }]) {
+      expect(await probeQuota('openai', options)).toEqual({
+        status: 'unsupported', buckets: [], detail: 'codex rate limits need the app-server execution owner (options.appServerInput)',
+      });
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -371,5 +385,60 @@ describe('K3 Claude usage probe', () => {
       await scheduler.runNow(own);
       expect(probe).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('K3 Codex app-server rate-limits probe', () => {
+  // A real child speaking the pinned 0.154.0 JSONL framing (no Codex login, no network). Its
+  // response and stderr carry FAKE-*-not-real account, credit, upsell and token values.
+  const FAKE_APP_SERVER = fileURLToPath(new URL('../../../packages/adapters/test/fixtures/fake-codex-app-server.mjs', import.meta.url));
+  const MARKER = /FAKE-[a-z-]+-not-real/;
+  const viaFake = (mode: string): QuotaProbeFn => (provider, options) => provider === 'openai'
+    ? probeCodexRateLimits(options, () => readCodexRateLimits({ binary: FAKE_APP_SERVER, timeoutMs: 2_000, env: { ...process.env, FAKE_CODEX_MODE: mode } }))
+    : probeQuota(provider, options);
+  async function codexAssistant(appServerInput: boolean) {
+    await boot(true);
+    config.assistants[A] = { provider: 'openai', options: { appServerInput } };
+    db.prepare('UPDATE assistants SET provider = ? WHERE id = ?').run('openai', A);
+  }
+
+  it('writes provider-api rows for each window and never persists, logs or echoes account fields', async () => {
+    await codexAssistant(true);
+    const logged: string[] = [];
+    for (const stream of ['log', 'error', 'warn'] as const) vi.spyOn(console, stream).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')); });
+
+    const attempts = await service(viaFake('ok')).refresh([A]);
+
+    expect(attempts).toEqual([{ assistantId: A, status: 'ok', attemptedAt: clock.toISOString(), detail: undefined }]);
+    expect(db.prepare("SELECT window, used_percent, resets_at, source FROM quota_snapshots WHERE assistant_id = ? ORDER BY window").all(A)).toEqual([
+      { window: 'codex.primary', used_percent: 42, resets_at: new Date(1797440000 * 1000).toISOString(), source: 'provider-api' },
+      { window: 'codex.secondary', used_percent: 7, resets_at: new Date(1797900000 * 1000).toISOString(), source: 'provider-api' },
+    ]);
+    expect(dbText()).not.toMatch(MARKER);
+    expect(logged.join('\n')).not.toMatch(MARKER);
+    expect(JSON.stringify(attempts)).not.toMatch(MARKER);
+    expect(JSON.stringify(built.scheduler.status())).not.toMatch(MARKER);
+    // The shared projection now sees the reading; one attempt per 15 minutes still holds.
+    const projection = new QuotaProjection(db, now).for(A, null);
+    expect(projection.observations.map(o => o.scope.bucket).sort()).toEqual(['codex.primary', 'codex.secondary']);
+    expect(projection.quota).toEqual({ usedPercent: 42, resetsAt: new Date(1797440000 * 1000).toISOString() });
+    expect(projection.blockers).toEqual([]);
+    expect(await service(viaFake('ok')).refresh([A])).toEqual([{ assistantId: A, status: 'skipped-fresh', attemptedAt: clock.toISOString() }]);
+  });
+
+  it.each(['unauth', 'error', 'hang', 'crash'])('a failed %s probe records the attempt and changes nothing else', async (mode) => {
+    await codexAssistant(true);
+    const attempts = await service(viaFake(mode)).refresh([A]);
+    expect(attempts[0]?.status).toMatch(/^(unauthorized|unavailable)$/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM quota_snapshots').get()).toEqual({ n: 0 });
+    expect(db.prepare('SELECT outcome FROM quota_probes WHERE assistant_id = ?').get(A)).toEqual({ outcome: attempts[0]!.status });
+    expect(dbText()).not.toMatch(MARKER);
+  });
+
+  it('starts no app-server for a Codex assistant on the SDK path', async () => {
+    await codexAssistant(false);
+    const attempts = await service(viaFake('ok')).refresh([A]);
+    expect(attempts[0]).toMatchObject({ status: 'unsupported' });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM quota_snapshots').get()).toEqual({ n: 0 });
   });
 });
