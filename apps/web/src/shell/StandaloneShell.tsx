@@ -11,6 +11,8 @@ import { MissionConversation } from "./MissionShell.js";
 import { MissionHistory } from "./MissionHistory.js";
 import { NeedsYouRow } from "./NeedsYouRow.js";
 import { RouteChip } from "./RouteChip.js";
+import { ChatThread } from "./ChatThread.js";
+import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
 import { api, type SessionInput } from "../api.js";
@@ -90,6 +92,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
         {detail.state === "LIMIT_PAUSED" && <p className="tone-limit" role="status">Quota pause recorded. Review recovery evidence in mission controls.</p>}
       </div>
     </details>
+    {/* Re-read when this mission changes state, so its row in the chat never lags the badge below. */}
+    <ChatThread taskId={detail.id} revision={`${revision}:${detail.state}`} href={destination} />
     <MissionConversation task={task} snapshot={snapshot} expanded onChanged={onChanged}
       onOpen={() => { window.location.hash = controls; }} />
     <details className="shell-observations"><summary>Context & quota evidence</summary>
@@ -102,7 +106,12 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
           running: execution.assistants.length > 0, lifecycle: actualLifecycle(missionState(task)) }}
         readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" />}
     </details>
-    <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} />
+    {/* D5a: a finished mission cannot take input, so a message continues its chat as a new mission.
+        Only on a plane that serves conversations (2.42 adds conversationId to this read). */}
+    {FINISHED_STATES.has(detail.state) && detail.conversationId !== undefined
+      ? <div className="shell-dock shell-thread-dock"><NewTask conversation={{ id: detail.conversationId ?? detail.id, repoPath: detail.repo_path }}
+        onPreviewed={onChanged} onStarted={id => { onChanged(); window.location.hash = destination(id); }} /></div>
+      : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} />}
   </>;
 }
 

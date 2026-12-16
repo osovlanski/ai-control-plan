@@ -134,6 +134,8 @@ Model: Opus 5.5.
 
 ### Phase 1. Threads: follow-ups as missions in one conversation (contract, API 2.42, migration 066)
 
+Status 2026-12-16: built on itay's answers D4a and D5a (contract `docs/contracts/conversation-v1.md`).
+
 A completed mission cannot take input (session-input contract, "Completed: reject new input"), so a
 chat needs a container above missions.
 

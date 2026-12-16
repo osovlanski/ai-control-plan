@@ -189,7 +189,12 @@
 // 2.41 (additive): GET /api/workspace adds `execution: { agentUser: boolean }`, true when the workspace
 // configures `execution.agentUser`, so a client knows a create may send `runAs: "agent"`. Absent on the
 // public listener's projection, like every other field but `workspace` and `repoAllowlist`.
-export const CONTROL_PLANE_API_VERSION = "2.41";
+// 2.42 (additive, conversation-v1, migration 066): POST /api/tasks accepts `conversationId` (any mission of a
+// thread; answered as the thread's root id) and stores a redacted digest of the earlier missions on the new
+// task. GET /api/conversations and GET /api/conversations/:id (tasks.read) read threads. GET /api/tasks/:id
+// adds `conversationId` and `conversationDigest`. A follow-up routes with prefer-same on the thread's last
+// assistant; the routing explanation adds `conversationContinuation`. Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.42";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

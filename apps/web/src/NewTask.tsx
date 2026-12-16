@@ -1,7 +1,7 @@
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, LAST_REPO_KEY, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { composerKey, initialRepo, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { DecisionView } from "./Composition.js";
 import { Button, Field, inputStyle, QuotaBar, tokens } from "./ui.jsx";
 
@@ -31,10 +31,15 @@ export interface NewTaskDraftHandle {
   focusGoal(): void;
 }
 
-export function NewTask({ onStarted, onPreviewed, draftHandle }: {
+/** conversation-v1 (API 2.42): the chat a message continues, and the repository its last mission used. */
+export interface ChatThread { id: string; repoPath: string | null }
+
+export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
   onStarted: (taskId: string) => void;
   onPreviewed: () => void;
   draftHandle?: Ref<NewTaskDraftHandle>;
+  /** Set when this composer continues a finished mission's chat: every create joins that thread. */
+  conversation?: ChatThread;
 }) {
   const inputId = useId();
   const helpId = useId();
@@ -96,7 +101,10 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
       setWorkspace(w);
       let remembered: string | null = null;
       try { remembered = window.localStorage.getItem(LAST_REPO_KEY); } catch { /* storage refused: no preference */ }
-      setRepoPath(current => current || initialRepo(w.repoAllowlist ?? [], remembered));
+      // A chat keeps its own repository; a new chat starts from the last one used here.
+      setRepoPath(current => current || (conversation
+        ? threadRepo(w.repoAllowlist ?? [], conversation.repoPath)
+        : initialRepo(w.repoAllowlist ?? [], remembered)));
     }).catch(() => undefined);
     void api.assistants().then(list => {
       if (!disposed) setAgents(list.map(a => ({ id: a.id, provider: a.provider, enabled: a.enabled })));
@@ -104,6 +112,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
     return () => { disposed = true; };
   }, []);
   const mention = parseMention(goal, agents);
+  const thread = conversation ? { conversationId: conversation.id } : {};
   /** The goal and override a create sends; a mention error stops before any request. */
   const request = () => {
     if (mention.kind === "error") { setError(mention.message); return undefined; }
@@ -153,6 +162,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
         profile,
         propose: true,
         idempotencyKey: key,
+        ...thread,
         ...(agentLane ? { runAs: "agent" as const } : {}),
         ...(sourceIdea ? { sourceIdea } : {}),
       });
@@ -203,6 +213,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
               .filter(Boolean),
             repoPath: repoPath.trim() || undefined,
             profile,
+            ...thread,
             ...(sourceIdea ? { sourceIdea, idempotencyKey: createKey.current ??= crypto.randomUUID() } : {}),
           });
       setNotice(null);
@@ -273,11 +284,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
 
   return (
     <div className="shell-intake">
-      <form className="shell-composer" aria-label="Command" onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}>
-        <label className="shell-goal-label" htmlFor={inputId}>What should Agentic OS do?</label>
+      <form className={conversation ? "shell-composer shell-composer-thread" : "shell-composer"} aria-label={conversation ? "Continue this chat" : "Command"} onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}>
+        <label className="shell-goal-label" htmlFor={inputId}>{conversation ? "Continue this chat" : "What should Agentic OS do?"}</label>
         <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
           onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
-          placeholder="What do you want Agentic OS to do?"
+          placeholder={conversation ? "Ask a follow-up. It starts a new mission in this chat." : "What do you want Agentic OS to do?"}
           onKeyDown={e => {
             const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
             if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
@@ -321,7 +332,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle }: {
             <p className="fine-print">Repository context is available. File upload, memory recall and per-mission tool selection are planned.</p>
           </div>
         </details>
-        <p id={helpId} className="fine-print">Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only. Start with @claude or @codex to ask for one agent.</p>
+        <p id={helpId} className="fine-print">{conversation && "A follow-up is a new mission in this chat. It is told what the earlier missions did and stays on the same agent when that agent can take it. "}Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only. Start with @claude or @codex to ask for one agent.</p>
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">

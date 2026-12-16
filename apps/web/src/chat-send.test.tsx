@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskEstimate, TaskProposal } from "./api.js";
-import { composerKey, initialRepo, mentionDecision, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor } from "./chat-send.js";
+import { composerKey, FINISHED_STATES, initialRepo, mentionDecision, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, threadRepo } from "./chat-send.js";
 import { RouteChip } from "./shell/RouteChip.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -127,5 +127,21 @@ describe("mentionDecision (phase 3)", () => {
     ] }));
     expect(refused).toMatchObject({ kind: "preview" });
     expect(refused?.kind === "preview" && refused.reason).toMatch(/You asked for personal-codex.*cannot launch as the agent user.*no other agent was used/);
+  });
+});
+
+describe("threadRepo (phase 1)", () => {
+  it("keeps the chat's own repository when it is still allowlisted, by path or by a unique alias", () => {
+    expect(threadRepo(["/w/ai-control-plan", "/w/cockpit"], "/w/cockpit")).toBe("/w/cockpit");
+    expect(threadRepo(["ai-control-plan", "cockpit"], "/home/u/workspace/cockpit")).toBe("cockpit");
+  });
+  it("answers no repository rather than guess: gone, ambiguous, or a root with none", () => {
+    expect(threadRepo(["/w/other"], "/w/cockpit")).toBe("");
+    expect(threadRepo(["/a/cockpit", "/b/cockpit"], "/c/cockpit")).toBe("");
+    expect(threadRepo(["/w/cockpit"], null)).toBe("");
+  });
+  it("treats only completed, failed and cancelled missions as finished", () => {
+    expect([...FINISHED_STATES].sort()).toEqual(["CANCELLED", "COMPLETED", "FAILED"]);
+    expect(FINISHED_STATES.has("WAITING_INPUT")).toBe(false);
   });
 });
