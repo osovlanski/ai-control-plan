@@ -335,6 +335,10 @@ previous one; manual deploys stay available throughout.
 
 ### Phase 0: verification in CI only (no box contact)
 
+Status: **built** (2026-12-16): the workflow, `SECTIONS`, the build stamp (it landed here, not in
+phase 1) and `scripts/deploy-classify.mjs`. How to read and run it: `runbook.md` section 8a. The
+exit criterion below is still open.
+
 - A new workflow `deploy-readiness.yml`, `permissions: contents: read`, no secrets, on push to
   `main` and on `workflow_dispatch` with a SHA.
 - It installs, builds the web, boots a scratch plane on loopback with a temporary home (as in the

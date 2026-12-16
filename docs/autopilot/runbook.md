@@ -225,27 +225,66 @@ OP=<checkout> EXPECT_API=<version> bash scripts/verify-deploy.sh [EXPECTED_SHA]
 ```
 
 It checks the checkout (HEAD, clean tree, the API version the code declares), the web build (newer
-than HEAD, contains the `MARKERS` strings), the systemd unit (active, no restarts, started after the
-build) and what the local listener serves (waits up to `WAIT`, default 90 s, because boot takes about
-35 s). Section 5, the phone path, is advisory: a direct loopback hit on the remote listener returns
-403 by design. Settings are in the script header.
+than HEAD, its build stamp, the `MARKERS` strings), the systemd unit (active, no restarts, started
+after the build) and what the local listener serves (the same bundle and build stamp; waits up to
+`WAIT`, default 90 s, because boot takes about 35 s). Section 5, the phone path, is advisory: a
+direct loopback hit on the remote listener returns 403 by design. Settings are in the script header.
+
+- **Build stamp.** Every `pnpm --filter @agent-plane/web build` writes `apps/web/dist/build.json`
+  (the commit, whether the tree was dirty, the build time) and a `<meta name="agent-plane-build">`
+  tag into `index.html`. The script fails when the stamp is from another commit or a dirty tree,
+  and when the listener serves a page whose stamp differs from the build on disk. `STAMP=auto`
+  (default) only warns when a build has no stamp, so a build made before the stamp existed still
+  passes on its marker strings; `STAMP=require` fails it; `STAMP=off` skips the check.
+- **`SECTIONS`** picks the sections to run (`SECTIONS="1 2 4"`; default `all`). Without section 3
+  the script does not need `systemctl`. On the box, keep the default.
+- **`MARKERS=""`** skips the marker strings. Once the box runs a stamped build, the stamp is the
+  better marker: UI strings go stale with the next UI change.
 
 | Exit | Meaning | You do |
 |---|---|---|
 | 0 | PASS (WARN lines are advisory) | Go on to the phone test. |
 | 1 | FAIL | Do not start the phone test. Fix the FAIL lines or roll back. |
-| 2 | BLOCKED | A tool or the checkout is missing. Nothing was judged. |
-
-Could later run from CI or a deploy job: the checkout checks (SHA, declared API version), the build
-check (build the web, grep for the markers) and the stub-server check of what is served. They need no
-host access.
+| 2 | BLOCKED | A tool or the checkout is missing, or a setting is invalid. Nothing was judged. |
 
 Must stay a human step: the systemd and journal checks, the Tailscale Serve check and the phone test
 itself, because they need the box, the plane user's session or the phone.
 
-Open decision for itay: auto-deploy to the box is not proposed. It would need a credential crossing
-the egress and sudo limits of [least-privilege-plan.md](least-privilege-plan.md). Say if you want it
-designed.
+### 8a. Deploy readiness in CI (phase 0)
+
+`.github/workflows/deploy-readiness.yml` is phase 0 of
+[deploy-pipeline-design.md](deploy-pipeline-design.md). It runs on every push to `main`, on a pull
+request that changes the readiness files, and by hand (Actions, "deploy-readiness", "Run workflow",
+optionally with a full commit SHA). It has `contents: read` only, no secret, and never contacts the
+box. A green run is evidence for the commit; it deploys nothing.
+
+1. **Deploy class.** `scripts/deploy-classify.mjs` compares the commit with the newest `deploy/*`
+   tag that is an ancestor of it, else with its parent, and prints the class in the job summary:
+   `auto`, or the human classes with their paths (`migration`, `deps`, `host`, `contract-major`,
+   `guard`; design section 6.3). A human class is an answer, not a failure: the job stays green.
+   The tag only picks the base; it is never an approval.
+2. **Scratch plane.** `scripts/deploy-readiness.sh` boots the commit's plane on `127.0.0.1:4186`
+   under `env -i`, with a temporary home, the workspace `deploy-readiness` (no assistants, no GitHub
+   token, empty database) and provider scopes off. It runs `verify-deploy.sh` with
+   `SECTIONS="1 2 4" STAMP=require MARKERS=""`, then sends SIGTERM and requires exit 0 and no
+   error-level line in the plane log. The temporary home is deleted afterwards.
+
+Run the same check on a laptop or in a cloud container from a clean checkout:
+
+```
+pnpm install --frozen-lockfile
+pnpm --filter @agent-plane/web build
+bash scripts/deploy-readiness.sh            # PORT=4186 WAIT=120 KEEP_HOME=1 are optional
+node scripts/deploy-classify.mjs            # --base <ref> --head <ref> --format text|json|markdown
+```
+
+`deploy-readiness.sh` exits 0 PASS, 1 FAIL, 2 BLOCKED (not installed, no web build, or the port is
+taken). `deploy-classify.mjs` exits 0 for `auto`, 3 for a human class, 2 when git cannot answer.
+Uncommitted changes make section 1 and the stamp fail, as they would on the box.
+
+Phase 0 exit (design section 7): ten consecutive pushes to `main` with a green run, and a class
+that matches what itay would have decided by hand. Phase 1 (an owner-run `aos-deploy` on the box)
+needs its own go.
 
 ## Not built yet
 
