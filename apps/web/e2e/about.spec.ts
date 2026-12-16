@@ -27,7 +27,8 @@ test("About supports keyboard navigation, history and direct reload without star
   const architectureToggle = architecture.locator("summary");
   await expect(architectureToggle).toContainText("Show architecture");
   await architectureToggle.click();
-  await expect(main.getByRole("table")).toHaveAccessibleName("Linux concepts and their Agentic OS counterparts");
+  // The live charts add their own data table once the shared board read lands, so name the one meant.
+  await expect(main.getByRole("table", { name: "Linux concepts and their Agentic OS counterparts" })).toBeVisible();
   await expect(architectureToggle).toContainText("Hide architecture");
   await expect(main.locator("ol.about-lifecycle").getByRole("heading", { level: 3 })).toHaveText(["Prompt", "Routing", "Execution", "Verification", "Result"]);
   await page.reload();
