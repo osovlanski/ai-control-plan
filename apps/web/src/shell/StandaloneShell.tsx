@@ -28,16 +28,18 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
   // Capability discovery, not a guess: a plane with the session-input contract
   // disabled (the default) leaves the composer exactly as it shipped.
   const [sessionInput, setSessionInput] = useState(false);
+  // The same read names the workspace that keys the history's per-browser pins ("" if it failed).
+  const [workspace, setWorkspace] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
     let disposed = false;
     void api.workspace()
-      .then(w => { if (!disposed) setSessionInput(w.sessionInput?.enabled === true); })
-      .catch(() => { if (!disposed) setSessionInput(false); });
+      .then(w => { if (!disposed) { setSessionInput(w.sessionInput?.enabled === true); setWorkspace(w.workspace ?? ""); } })
+      .catch(() => { if (!disposed) { setSessionInput(false); setWorkspace(current => current ?? ""); } });
     return () => { disposed = true; };
   }, [active]);
   return <div className="standalone-shell">
-    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} />
+    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} workspace={workspace} />
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
         <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>

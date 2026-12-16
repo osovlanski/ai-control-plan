@@ -15,6 +15,30 @@
 .shell-history-group h3 { margin: 0; padding: 4px 12px 0; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
 .shell-history-needs-you h3 { color: var(--status-waiting); }
 .shell-history-count { margin-left: 4px; font-family: var(--font-mono); color: var(--text-3); }
+/* Pin and archive: a quiet menu button per row, shown on hover or focus on a wide screen with a mouse, always on touch or a phone width. */
+.shell-history-row { position: relative; }
+.shell-history-row strong { padding-right: 32px; }
+.shell-history-menu { position: absolute; top: 6px; right: 4px; }
+.shell-history-more { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); fill: currentColor; cursor: pointer; }
+.shell-history-more:hover, .shell-history-more[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.shell-history-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  .shell-history-more { opacity: 0; }
+  .shell-history-row:is(:hover, :focus-within) .shell-history-more, .shell-history-more[aria-expanded="true"] { opacity: 1; }
+}
+.shell-history-popup { position: fixed; z-index: 30; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: #0f1830; box-shadow: 0 12px 32px #0008; }
+.shell-history-popup [role="menuitem"] { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.shell-history-popup [role="menuitem"]:is(:hover, :focus-visible) { background: var(--surface-2); outline: none; }
+.shell-history-popup [role="menuitem"][disabled] { color: var(--text-3); cursor: default; background: transparent; }
+.shell-history-popup kbd { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.shell-history-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; padding: 10px 12px 0; border-top: 1px solid var(--line); }
+.shell-history-tool, .shell-history-undo { padding: 4px 0; text-align: left; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.shell-history-tool:hover, .shell-history-undo:hover { color: var(--text); }
+.shell-history-tool[aria-pressed="true"] { color: var(--accent); }
+.shell-history-notice { margin: 6px 12px 0; font-size: 12px; color: var(--text-2); }
+.shell-history-notice:empty { display: none; }
+.shell-history-undo { color: var(--accent); }
+.shell-history-hint { margin: 8px 12px 0; font-size: 11px; color: var(--text-3); }
 .shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 24px 40px; margin: 0 auto; }
 .shell-new-mission { display: flex; flex-direction: column; min-height: calc(100dvh - 180px); }
 .shell-new-mission[hidden] { display: none; }
@@ -81,6 +105,9 @@
   .shell-history-heading { margin-bottom: 4px; }
   .shell-history nav { max-height: 248px; }
   .shell-history nav a { padding: 8px 12px; gap: 2px; }
+  .shell-history-menu { top: 2px; }
+  .shell-history-tools { margin-top: 6px; padding-top: 6px; }
+  .shell-history-hint { display: none; }
   .shell-history-group { gap: 2px; }
   .shell-workspace { padding: 12px 16px; }
   .shell-mission-bar { padding-bottom: 12px; }
