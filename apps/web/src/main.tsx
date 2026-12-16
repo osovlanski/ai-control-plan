@@ -12,6 +12,8 @@ import { App } from "./App.js";
 import { publicReadOnlyMode } from "./api-origin.js";
 import { PublicApp } from "./public/PublicApp.js";
 import { AuthGate } from "./auth/AuthGate.js";
+import { registerAppShell } from "./pwa/register.js";
+import "./pwa/pwa.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -20,6 +22,8 @@ createRoot(document.getElementById("root")!).render(
     </AuthGate>}
   </StrictMode>,
 );
+
+if (!publicReadOnlyMode) registerAppShell();
 
 import "./styles/applications.css";
 import "./styles/mission-shell.css";
