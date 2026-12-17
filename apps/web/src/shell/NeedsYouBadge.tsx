@@ -3,6 +3,7 @@ import { api, isRateLimited, type SchedulerStatus } from "../api.js";
 import { startPolling } from "../board/poll.js";
 import { useBoard } from "../board/useBoard.js";
 import { overviewGroup, type Mission } from "../board/execution.js";
+import { syncAttentionBadge, watchTitleCount } from "../pwa/badge.js";
 
 export interface NeedsYouCounts {
   needsYou: Mission[];
@@ -70,6 +71,10 @@ export function NeedsYouBadge() {
   const target = badgeTarget(counts);
   const schedulerWarning = scheduler === "unavailable" || (scheduler !== null && !scheduler.enabled);
   const unread = loading || (!!error && !tasks.length);
+  // The same count the badge shows. While the list is unread nothing is claimed: no icon badge, no title count.
+  const attention = unread ? 0 : counts.needsYou.length;
+  useEffect(() => { syncAttentionBadge(attention); }, [attention]);
+  useEffect(() => watchTitleCount(attention), [attention]);
   const tone = unread ? (error ? "limit" : "neutral") : counts.needsYou.length ? "human" : counts.running.length ? "active" : "neutral";
   return <div className={`os-health tone-${tone}`} role="status" title={schedulerSummary(scheduler)}>
     <i />
