@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-plane.local/contracts/task-status/v1/task-status.schema.json",
+  "title": "TaskStatus",
+  "description": "Task status v1: one plane-computed sentence saying what a task is doing now or what it waits on, served on GET /api/tasks rows and GET /api/tasks/:id from API 2.43. Normative text: docs/contracts/task-status-v1.md.",
+  "type": "object",
+  "required": ["text", "verb"],
+  "additionalProperties": false,
+  "properties": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "verb": {
+      "enum": [
+        "done",
+        "cancelled",
+        "failed",
+        "waiting-approval",
+        "waiting-input",
+        "limit",
+        "verifying",
+        "settling",
+        "running",
+        "working",
+        "starting",
+        "scheduled",
+        "waiting-dependency",
+        "queued",
+        "routing",
+        "handing-off"
+      ]
+    },
+    "object": { "type": "string", "minLength": 1 },
+    "until": { "type": "string", "minLength": 1 },
+    "tool": { "type": "string", "minLength": 1 },
+    "since": { "type": "string", "minLength": 1 }
+  }
+}

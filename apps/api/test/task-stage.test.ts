@@ -188,9 +188,9 @@ describe("stage on the task list and the SSE state frame", () => {
     const taskId = b.tasks.create({ goal: "old client" }).taskId;
     const t = await listStage(b, headers, taskId);
     expect(Object.keys(t).sort()).toEqual(
-      ["createdAt", "goal", "id", "phase", "profile", "repoPath", "schedulerEnabled", "stage", "state", "updatedAt"].sort(),
+      ["createdAt", "goal", "id", "phase", "profile", "repoPath", "schedulerEnabled", "stage", "state", "status", "updatedAt"].sort(),
     );
-    const { stage: _stage, ...pre29 } = t;
+    const { stage: _stage, status: _status, ...pre29 } = t;
     expect(pre29).toMatchObject({ id: taskId, goal: "old client", state: "CREATED", phase: null });
   });
 

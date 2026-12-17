@@ -202,7 +202,11 @@
 // modes and counts, and flags naming a file and a rule (test file changed, skip marker added, instruction or
 // policy file, mode change, not named in the final summary, outside the declared files). Flags are information
 // only. 409 `workspace_refused` when the workspace authority rejects the task's paths. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.44";
+// 2.45 (additive, task-status-v1): GET /api/tasks rows and GET /api/tasks/:id add `status`
+// `{ text, verb, object?, until?, tool?, since? }`, one plane-worded sentence of what the task is doing now or
+// waits on (core `deriveStatus`, docs/contracts/task-status-v1.md). `text` carries no clock time; `until` and
+// `since` are ISO. Redacted like event summaries. Not on the public listener, not in MCP `get_task`.
+export const CONTROL_PLANE_API_VERSION = "2.45";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

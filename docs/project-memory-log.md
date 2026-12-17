@@ -1382,3 +1382,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `modules/task-diff.ts` is the reusable read for B4 (files with status, modes, blob ids, numstat and redacted added lines with new-file line numbers, under caps). `modules/diff-audit.ts` holds the rules. Flags are information only and are read by nothing that gates verification, publication or task state.
 - "Named in the summary" means the path, or the bare file name when no other changed file shares it, on a token boundary, in the latest run's last `message` (full `payload.text`, else `summary`). A summary that says "the parser test" does not name `test/parser.test.ts`; that is a flag by design, not a bug.
 - The declared file list is the autopilot attempt's backlog item `files`, read at the attempt's own `backlog_sha`. Any other task has none, and the response says `declaredFiles: "none"`.
+
+## 2026-12-17 — Task status line, task-status-v1, API 2.45 (PROPOSED until merged)
+
+- **Contract change (additive):** `GET /api/tasks` rows and `GET /api/tasks/:id` add `status: { text, verb, object?, until?, tool?, since? }` (`docs/contracts/task-status-v1.md`, schema `contracts/task-status/v1`, its own directory so Cockpit's vendored `task-stage/v1` is unchanged). Worded only by core `deriveStatus` (purity lint), branch picked by the stage rule. Replaces the external-ideas plan's B1 `lastActivity`.
+- **Rules:** `text` never holds a clock time, command text, tool input or error message; clients format `until` locally. Facts come from the task's latest run only, newest 500 events, through the `(run_id, seq)` index; one events query per list read; COMPLETED/CANCELLED tasks are not looked up. Shell calls read "Running tests"/"Running checks" only when the command matches a runner pattern, else "Running a <tool> command".
+- **Not served** on the public mission listener, MCP `get_task`, the SSE state frame or the notifier (tests pin the first two).
