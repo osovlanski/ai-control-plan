@@ -323,6 +323,79 @@ describe("approval pause / resume", () => {
   });
 });
 
+describe("A4: approval waits pause the run clock", () => {
+  // The runner's injected clock: the human wait is simulated by moving it, not by sleeping.
+  let nowMs: number;
+  const clocked = (adapter: AgentAdapter) => deps(adapter, { now: () => new Date(nowMs) });
+  const limited = (approvalWaitMs?: number): Partial<ExecutionRequest> => ({
+    policy: {
+      ...request().policy,
+      approval: { mode: "prompt-on-escalation" },
+      timeout: { hardMs: 1_000, ...(approvalWaitMs !== undefined ? { approvalWaitMs } : {}) },
+    },
+  });
+  const phase = (sid: string, note: string) =>
+    events(sid).filter((e) => e.type === "phase" && e.payload?.includes(`"note":"${note}"`)).map((e) => JSON.parse(e.payload!) as Record<string, unknown>);
+  beforeEach(() => { nowMs = 1_800_000_000_000; });
+
+  it("a run waiting twice its limit on an approval survives, then completes", async () => {
+    const runner = new SessionRunner(clocked(countingFake({ ok: true, events: defaultBody(), approvalAfter: 1 })));
+    const done = runner.run(request(limited(10_000)));
+    await waitFor(() => store.forRequest("erq_1")?.state === "AWAITING_APPROVAL");
+    const sid = sessionOf();
+    nowMs += 2_000; // twice hardMs, all of it awaiting the human
+    await new Promise((r) => setTimeout(r, 30)); // several approval polls and heartbeats at the new time
+    expect(store.forRequest("erq_1")?.state).toBe("AWAITING_APPROVAL");
+    const approvals = new ApprovalService(db);
+    const prq = approvals.pending(sid)[0]!.providerRequestId;
+    approvals.answer(sid, prq, "approved", "user:itay");
+    const result = await done;
+    expect(result.outcome).toBe("completed");
+    expect(approvals.get(sid, prq)!.state).toBe("delivered");
+    expect(phase(sid, "approval_wait_paused")[0]).toMatchObject({ waitedMs: 2_000, pausedMs: 2_000, approvalWaitMs: 10_000 });
+  });
+
+  it("without an allowance the same wait counts against the limit, as before", async () => {
+    const runner = new SessionRunner(clocked(countingFake({ ok: true, events: defaultBody(), approvalAfter: 1 })));
+    const done = runner.run(request(limited()));
+    await waitFor(() => store.forRequest("erq_1")?.state === "AWAITING_APPROVAL");
+    nowMs += 2_000;
+    const result = await done;
+    expect(result.outcome).toBe("cancelled");
+  });
+
+  it("a forgotten approval hits the approval-wait limit: expired, run cancelled, nothing approved", async () => {
+    const sent: Array<{ approved: boolean }> = [];
+    const fake = countingFake({ ok: true, events: defaultBody(), approvalAfter: 1 });
+    const realSend = fake.send!.bind(fake);
+    fake.send = async (h, input) => { if (input.kind === "approval") sent.push({ approved: input.approved }); return realSend(h, input); };
+    const runner = new SessionRunner(clocked(fake));
+    const done = runner.run(request(limited(500)));
+    await waitFor(() => store.forRequest("erq_1")?.state === "AWAITING_APPROVAL");
+    const sid = sessionOf();
+    nowMs += 600;
+    const result = await done;
+    expect(result.outcome).toBe("cancelled");
+    expect(result.terminalState).toBe("CANCELLED");
+    const row = db.prepare("SELECT state, decision FROM approvals WHERE session_id = ?").get(sid) as { state: string; decision: string | null };
+    expect(row).toEqual({ state: "expired", decision: null });
+    expect(sent.filter((s) => s.approved)).toEqual([]);
+    expect(phase(sid, "approval_wait_expired")[0]).toMatchObject({ waitedMs: 600, approvalWaitMs: 500 });
+  });
+
+  it("the paused time moves the hard deadline only by what the allowance covered", async () => {
+    const runner = new SessionRunner(clocked(countingFake({ ok: true, events: defaultBody(), approvalAfter: 1 })));
+    const done = runner.run(request(limited(300)));
+    await waitFor(() => store.forRequest("erq_1")?.state === "AWAITING_APPROVAL");
+    const sid = sessionOf();
+    nowMs += 250; // inside the allowance: answered in time
+    const approvals = new ApprovalService(db);
+    approvals.answer(sid, approvals.pending(sid)[0]!.providerRequestId, "approved", "user:itay");
+    expect((await done).outcome).toBe("completed");
+    expect(phase(sid, "approval_wait_paused")[0]).toMatchObject({ waitedMs: 250, pausedMs: 250 });
+  });
+});
+
 describe("cancellation", () => {
   it("honors a durable cancel intent raised while AWAITING_APPROVAL", async () => {
     const runner = new SessionRunner(deps(countingFake({ ok: true, events: defaultBody(), approvalAfter: 1 })));

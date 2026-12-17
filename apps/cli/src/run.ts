@@ -13,7 +13,7 @@ Creates a task, previews its route and composition, then asks before starting th
 --yes confirms the start. Tool approvals always require an explicit decision.
 --repo accepts an mcp.repos alias or an allowlisted absolute path.
 --model requests a model override and changes the composition digest.
---max-runtime tightens the per-run wall-clock limit, including approval waits.
+--max-runtime tightens the per-run limit; time awaiting approval is not counted.
 --api <origin> and --credential <path> select the local plane and credential.
 
 Exit codes: 0 completed or declined/detached by the operator, 1 failure or blocked run, 2 usage.`;

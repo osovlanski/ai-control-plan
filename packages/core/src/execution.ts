@@ -72,8 +72,16 @@ export type ExecutionOrigin =
 
 export interface ExecutionPolicy {
   budget: BudgetPolicy;
-  /** The only authoritative runtime deadline. `hardMs` is truly hard (local clock). */
-  timeout: { idleMs?: number; hardMs: number };
+  /**
+   * The only authoritative runtime deadline. `hardMs` is truly hard (local clock) and counts
+   * running time only when `approvalWaitMs` is set.
+   *
+   * `approvalWaitMs` (A4, owner decision 2026-12-12): the total time this run may spend awaiting
+   * approval answers. That time does not count against `hardMs`; once it is used up, a pending
+   * approval expires and the run is cancelled (never approved). Absent = approval waits count
+   * against `hardMs`, as before. So the run's wall-clock ceiling is `hardMs + approvalWaitMs`.
+   */
+  timeout: { idleMs?: number; hardMs: number; approvalWaitMs?: number };
   /** Existing type. The Harness enforces; the Control Plane defines. */
   approval: PermissionPolicy;
   tools: ToolPolicy;

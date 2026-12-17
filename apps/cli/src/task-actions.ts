@@ -16,7 +16,7 @@ export function runtimeMinutesToMs(value: string): number | undefined {
 export function runtimeLimitText(ms: number | undefined): string {
   if (ms === undefined || !Number.isSafeInteger(ms) || ms <= 0) return "Runtime cap: unavailable";
   const duration = ms % 60_000 === 0 ? `${ms / 60_000} min` : ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`;
-  return `Runtime cap: ${duration} per run (includes approval waits)`;
+  return `Runtime cap: ${duration} per run (time awaiting approval not counted)`;
 }
 
 export function missingTask(error: unknown, taskId: string, detail = "") {

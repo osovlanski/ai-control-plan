@@ -42,7 +42,8 @@ import {
   stageModelSource,
   type ModelPrecedenceSource,
 } from "@agent-plane/core";
-import { worktreesRoot, type ApprovalMode, type ResolvedConfig } from "../config.js";
+import { PausableRunTimer } from "./run-timer.js";
+import { approvalWaitMsFor, worktreesRoot, type ApprovalMode, type ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { RepositoryIdentityRegistry } from "../repo/identity-registry.js";
 import {
@@ -91,7 +92,8 @@ interface ActiveRun {
   assistantId: string;
   adapter: AgentAdapter;
   handle: RunHandle;
-  timeout: ReturnType<typeof setTimeout>;
+  /** A4: the run limit, paused while the run awaits an approval answer. */
+  timeout: PausableRunTimer;
   /** Set when the provider reported a hard limit — drives failover on drain. */
   limit?: { reason: string; resetsAt?: string };
   /** Set once a soft-threshold checkpoint has been taken, so it happens once. */
@@ -971,6 +973,8 @@ export class Orchestrator {
         // P0-2: an autopilot request is never materialised with more runtime than its attempt and
         // window had left at the early check. The final check recomputes the deadline it runs under.
         maxRuntimeMs: Math.min(policy?.maxRuntimeMs ?? this.maxRuntimeMs, autopilotLaunch?.remainingMs ?? Number.POSITIVE_INFINITY),
+        // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance.
+        approvalWaitMs: autopilotLaunch ? 0 : approvalWaitMsFor(this.config),
         routingDecisionRef: options.routingDecisionRef!, verificationPlan: project?.plan, ...(runAs ? { runAs } : {}),
         ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}) });
       this.db.transaction(() => {
@@ -1048,6 +1052,7 @@ export class Orchestrator {
           target: executionTarget,
           approvalMode: this.effectiveApproval(taskId, policy?.approvalMode),
           maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
+          approvalWaitMs: approvalWaitMsFor(this.config),
           routingDecisionRef,
           verification: agentVerification(projectVerification.plan?.checks ?? [], runAs),
           verificationPlan: projectVerification.plan,
@@ -1131,9 +1136,9 @@ export class Orchestrator {
       this.db.prepare("UPDATE runs SET outcome = 'rejected' WHERE id = ?").run(handle.runId);
       const loser: ActiveRun = {
         runId: handle.runId, taskId, assistantId, adapter, handle, handingOff: true, loser: true,
-        timeout: setTimeout(() => { this.cancelWithoutWaiting(adapter, handle); }, this.maxRuntimeMs),
+        // A drain that never ends must not hold the process up (#317 review N3).
+        timeout: new PausableRunTimer({ limitMs: this.maxRuntimeMs, onLimit: () => { this.cancelWithoutWaiting(adapter, handle); }, unref: true }),
       };
-      loser.timeout.unref?.(); // a drain that never ends must not hold the process up (#317 review N3)
       legacy.started = undefined; // `consume` owns the provider from here, as the drain
       void this.consume(loser); // reads the stream first: `events()` is called before the cancel below
       this.cancelWithoutWaiting(adapter, handle);
@@ -1147,9 +1152,7 @@ export class Orchestrator {
       assistantId,
       adapter,
       handle,
-      timeout: setTimeout(() => {
-        void adapter.cancel(handle);
-      }, this.maxRuntimeMs),
+      timeout: this.legacyRunTimer(taskId, adapter, handle, this.maxRuntimeMs),
     };
     this.closeHandoffRecord(taskId, handle.runId, options.handoffTrigger ?? 'wake', options.continuation);
     this.active.set(handle.runId, run);
@@ -1287,7 +1290,7 @@ export class Orchestrator {
     if (handle.providerSessionRef) runSessionRefStored(this.db, handle.runId);
     if (this.tasks.get(taskId)?.state === 'ROUTING') this.tasks.transition(taskId, 'RUNNING');
     const run: ActiveRun = { runId: handle.runId, taskId, assistantId: request.assistantId, adapter, handle,
-      timeout: setTimeout(() => { void adapter.cancel(handle); }, request.runSpec.env?.maxRuntimeMs ?? this.maxRuntimeMs) };
+      timeout: this.legacyRunTimer(taskId, adapter, handle, request.runSpec.env?.maxRuntimeMs ?? this.maxRuntimeMs, request.policy.timeout.approvalWaitMs) };
     this.closeHandoffRecord(taskId, handle.runId, trigger, options.continuation);
     this.active.set(handle.runId, run);
     legacy.started = undefined; // `consume` owns the provider from here
@@ -1393,6 +1396,9 @@ export class Orchestrator {
         if (event.type === "approval.requested" || awaitingApproval) {
           awaitingApproval = event.type === "approval.requested";
           this.publishStageIfChanged(run);
+          // A4: the run clock stops while the run waits on its answer, and starts again when it moves on.
+          if (awaitingApproval) run.timeout.pause();
+          else run.timeout.resume();
         }
         if (quotaOf(safeEvent)) this.scheduler?.quotaObserved();
         if (event.type === "error") run.sawError = true;
@@ -1417,7 +1423,7 @@ export class Orchestrator {
         );
       } catch { /* the run still settles below */ }
     } finally {
-      clearTimeout(run.timeout);
+      run.timeout.clear();
       this.active.delete(run.runId);
       const ok = endedOk ?? false;
       if (!streamEnded && iter) this.drainUnconsumed(run, iter);
@@ -2511,6 +2517,7 @@ export class Orchestrator {
         if (!run.adapter.send) continue;
         try {
           await run.adapter.send(run.handle, { kind: "approval", requestId, approved });
+          run.timeout.resume(); // A4: answered, so the run clock runs again
           return;
         } catch {
           // Not this run's pending approval; try the next competitor.
@@ -2565,6 +2572,22 @@ export class Orchestrator {
       await run.adapter.cancel(run.handle);
     }
     if (runs.length > 0) await this.checkpoints.create(taskId, runs[0]!.runId, "cancel");
+  }
+
+  /**
+   * A4: a legacy run's limit. Time awaiting an approval answer is not counted, up to the workspace's
+   * approval-wait allowance per run; past it the run is cancelled, never approved.
+   */
+  private legacyRunTimer(taskId: string, adapter: AgentAdapter, handle: RunHandle, limitMs: number, approvalWaitMs = approvalWaitMsFor(this.config)): PausableRunTimer {
+    return new PausableRunTimer({
+      limitMs,
+      approvalWaitMs,
+      onLimit: () => { void adapter.cancel(handle); },
+      onApprovalExpired: () => {
+        this.notice(taskId, "warn", `An approval was not answered within the approval wait limit (${Math.round(approvalWaitMs / 60_000)} min per run). The run is cancelled; nothing was approved.`);
+        void adapter.cancel(handle);
+      },
+    });
   }
 
   private notice(taskId: string, level: "info" | "warn", text: string): void {
@@ -2876,6 +2899,7 @@ export class Orchestrator {
         target,
         approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
         maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
+        approvalWaitMs: approvalWaitMsFor(this.config),
         routingDecisionRef: plan.routingDecisionRef,
         verification: project.plan?.checks ?? [],
         verificationPlan: project.plan,
