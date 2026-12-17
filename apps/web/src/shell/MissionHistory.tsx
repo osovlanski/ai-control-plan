@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { missionState, type Mission } from "../board/execution.js";
 import { MissionStatus } from "../ui.js";
-import { HISTORY_GROUP_LABELS, historyView, setIds, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
+import { HISTORY_GROUP_LABELS, historyView, markSeen, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
 
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
@@ -38,6 +38,16 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
     setFocusTarget(null);
   }, [focusTarget]);
   const editable = workspace !== null && !error;
+  // Opening a mission marks it seen; while it stays open, a later update (it finishes in front of
+  // you) is seen too, so the dot never lights for the mission you are looking at.
+  const openUpdatedAt = tasks.find(t => t.id === taskId)?.updatedAt;
+  useEffect(() => {
+    if (workspace === null || !taskId || !openUpdatedAt || !prefs.since) return;
+    const seen = prefs.seen[taskId];
+    if (seen && Date.parse(seen) >= Date.parse(openUpdatedAt)) return;
+    update(p => markSeen(p, taskId, openUpdatedAt));
+  }, [workspace, taskId, openUpdatedAt, prefs.since, prefs.seen]);
+  const unseen = new Set(unseenFinished(tasks, prefs).map(t => t.id));
   const view = historyView(tasks, prefs, showArchived);
   const pin = (row: HistoryRow) => {
     update(p => setIds(p, "pinned", [row.task.id], !row.pinned));
@@ -68,7 +78,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
         className={`shell-history-group shell-history-${key}`} aria-label={error ? undefined : HISTORY_GROUP_LABELS[key]}>
         {!error && <h3>{HISTORY_GROUP_LABELS[key]} <span className="shell-history-count">{rows.length}</span></h3>}
         {rows.map(row => <HistoryRowView key={row.task.id} row={row} current={row.task.id === taskId} error={!!error}
-          editable={editable} onPin={() => pin(row)} onArchive={() => archive(row)} />)}
+          editable={editable} unseen={!error && unseen.has(row.task.id)} onPin={() => pin(row)} onArchive={() => archive(row)} />)}
       </div>)}
     </nav>
     {editable && (view.cleanup.length > 0 || view.archivedCount > 0) && <div className="shell-history-tools">
@@ -85,8 +95,8 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   </aside>;
 }
 
-function HistoryRowView({ row, current, error, editable, onPin, onArchive }: {
-  row: HistoryRow; current: boolean; error: boolean; editable: boolean; onPin: () => void; onArchive: () => void;
+function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchive }: {
+  row: HistoryRow; current: boolean; error: boolean; editable: boolean; unseen: boolean; onPin: () => void; onArchive: () => void;
 }) {
   const { task } = row;
   const canArchive = row.group === "other";
@@ -104,7 +114,7 @@ function HistoryRowView({ row, current, error, editable, onPin, onArchive }: {
   return <div className={`shell-history-row${row.pinned ? " is-pinned" : ""}`} data-mission-id={task.id}>
     <a href={destination(task.id)} title={task.goal} aria-current={current ? "page" : undefined}
       aria-keyshortcuts={editable ? (canArchive ? "P A" : "P") : undefined} onKeyDown={onKeyDown}>
-      <strong>{task.goal}</strong>
+      <strong>{task.goal}{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
       <MissionStatus state={missionState(task)} label={error ? "State unavailable" : undefined}>
         <span className="shell-history-id">· {task.id}{row.pinned && row.group === "needs-you" ? " · Pinned" : ""}</span>
       </MissionStatus>

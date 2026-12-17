@@ -2,14 +2,18 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js";
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
 import { UserMenu } from "./UserMenu.js";
+import { useBoard } from "../board/useBoard.js";
+import { unseenFinished, useHistoryPrefs, useSeenBaseline } from "./historyPrefs.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 const PUBLIC_DESTINATIONS = [{ label: MISSIONS.label, href: "#/shell", group: "Daily work", keywords: "home overview" }];
 
-function NavLink({ item, current }: { item: NavItem; current: boolean }) {
+function NavLink({ item, current, unseen = 0 }: { item: NavItem; current: boolean; unseen?: number }) {
   return <a className="os-nav" href={`#/${item.screen}`} aria-current={current ? "page" : undefined}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d={item.icon} /></svg>
     <span>{item.label}</span>
+    {unseen > 0 && <span className="os-nav-unseen" role="img" aria-label={`${unseen} finished, not opened yet`}
+      title="Finished, not opened yet">{unseen > 99 ? "99+" : unseen}</span>}
   </a>;
 }
 
@@ -23,6 +27,12 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
   children: ReactNode;
   publicMode?: boolean;
 }) {
+  // Finished-not-seen count for Missions: the shared board read (no new request) and this browser's
+  // per-workspace "opened" times. Quiet by design: not a needs-you state, never a push.
+  const { tasks, loading, error } = useBoard(0, !publicMode);
+  const [prefs, updatePrefs] = useHistoryPrefs(publicMode ? null : workspace);
+  useSeenBaseline(publicMode ? null : workspace, !publicMode && !loading && !error, tasks, prefs, updatePrefs);
+  const unseenCount = unseenFinished(tasks, prefs).length;
   const current = publicMode ? MISSIONS.screen : navigationScreen(route);
   const primary = publicMode ? [MISSIONS] : NAVIGATION.primary;
   const system = publicMode ? [] : NAVIGATION.system;
@@ -51,7 +61,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
       </div>
       <nav aria-label="System">
         <div className="os-nav-primary">
-          {primary.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} />)}
+          {primary.map(n => <NavLink key={n.screen} item={n} current={current === n.screen} unseen={n.screen === MISSIONS.screen ? unseenCount : 0} />)}
         </div>
         {system.length > 0 && <div id="os-nav-system" className="os-nav-system">
           <span className="os-nav-group" aria-hidden="true">System</span>
