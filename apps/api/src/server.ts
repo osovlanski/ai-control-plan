@@ -1858,7 +1858,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     try { return taskLinks.forTarget(req.query.repo, req.query.number); } catch (err) { return linkError(reply, err); }
   });
 
-  // C1 (API 2.43): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
+  // C1 (API 2.44): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
   // commit), read from git objects through the same workspace authority the Harness uses. A flag is
   // information only: nothing here feeds verification, publication or the task state machine.
   const diffAudit = new DiffAuditService(db, new TaskDiffReader(db, new WorkspaceAuthority({
