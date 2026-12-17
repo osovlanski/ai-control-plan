@@ -1,5 +1,5 @@
 /**
- * Diff audit (API 2.43, C1 of docs/agentic-os-ideas-3-plan.md): facts about a mission's diff that a
+ * Diff audit (API 2.44, C1 of docs/agentic-os-ideas-3-plan.md): facts about a mission's diff that a
  * "done" summary can hide. Read-only and deterministic: no language model reads the diff, and a flag
  * is information only. It never fails verification, blocks a publication or changes a task's state.
  */

@@ -1375,7 +1375,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `limit.hit` only on an explicit reached type (once per run; the turn/completed regex no longer adds a second). A window at or over 90% is `limit.approaching`; otherwise `usage.updated`. A probe reading with a reached type still records the windows as reported and says so in `detail`; no percent is synthesized.
 - The K3 probe (`codex-app-server-rate-limits`) spawns its own app-server child and runs only when the assistant opted into the app-server owner. Not checked against a logged-in account yet: one read-only RPC on the box is the open live check.
 
-## 2026-12-17 — Diff audit, API 2.43 (PROPOSED until merged)
+## 2026-12-17 — Diff audit, API 2.44 (SHIPPED; merged as #520 with 2.43, renumbered by the follow-up because C6 #519 took 2.43 first)
 
 - `GET /api/tasks/:id/diff-audit` (tasks.read) reads a mission's diff from its `base_ref` to its latest checkpoint `git_ref` from git objects only: git runs with `GIT_DIR` set to the plane-owned main repository's common dir, no work tree, hooks/fsmonitor/ext-diff/textconv/system and global config off. Nothing the agent wrote into its worktree is opened, so a symlink in the diff is reported (mode 120000), never followed. The workspace authority still checks the repository allowlist and that a worktree that still exists resolves inside the worktree root; a refusal is 409 `workspace_refused` with the check.
 - `modules/task-diff.ts` is the reusable read for B4 (files with status, modes, blob ids, numstat and redacted added lines with new-file line numbers, under caps). `modules/diff-audit.ts` holds the rules. Flags are information only and are read by nothing that gates verification, publication or task state.

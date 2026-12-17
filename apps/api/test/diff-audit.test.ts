@@ -1,5 +1,5 @@
 /**
- * C1 diff audit (API 2.43): facts about a mission's diff, read from git objects between the task's base
+ * C1 diff audit (API 2.44): facts about a mission's diff, read from git objects between the task's base
  * and its latest checkpoint commit. Unit cases drive `readCommitDiff` + `auditDiff` on a real temp
  * repository, one per rule; route cases drive `GET /api/tasks/:id/diff-audit` on a booted plane.
  */
