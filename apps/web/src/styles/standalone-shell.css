@@ -141,3 +141,11 @@
   .shell-needs-you-state, .shell-needs-you-sep { display: none; }
   .shell-needs-you-open { min-height: 44px; }
 }
+
+/* Finished, not opened yet: deliberately quieter than the needs-you badge (no accent fill, no motion). */
+.shell-history-unseen { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--text-3); vertical-align: middle; }
+.os-nav { position: relative; }
+.os-nav-unseen { margin-left: auto; min-width: 20px; padding: 1px 6px; border: 1px solid var(--text-3); border-radius: 999px; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; line-height: 16px; text-align: center; }
+@media (max-width: 760px) {
+  .os-nav-unseen { position: absolute; top: 4px; right: 50%; margin: 0 -26px 0 0; padding: 0 5px; font-size: 10px; line-height: 14px; background: var(--bg, transparent); }
+}
