@@ -52,6 +52,7 @@ import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { routingHistory } from "./modules/router.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
+import { TaskStatusReader, type TaskStatusInput } from "./modules/task-status.js";
 import { registerAcceptanceCriteriaRoute } from "./modules/acceptance-criteria.js";
 import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
 import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
@@ -229,6 +230,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const bus = deps.bus ?? new TaskEventBus();
   // Task stage v1 (API 2.9): every state frame on the bus is stamped from this one reader.
   const stages = new TaskStageReader(db);
+  const statuses = new TaskStatusReader(db);
   bus.setStageSource((taskId) => stages.of(taskId));
   const tasks = deps.tasks ?? new TaskStore(db);
   const registry = deps.registry ?? new Registry(db, config);
@@ -859,6 +861,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   idempotencySweep.unref();
   app.addHook("onClose", () => clearInterval(idempotencySweep));
   const isNarrow = (req: FastifyRequest) => !req.cred || !req.cred.capabilities.includes("commands.write");
+  /** task-status v1: missions ahead of a task in its pool queue (`queuePosition` is 1-based, 0 when not queued). */
+  const queueAheadOf = (w: { queuePosition: number } | undefined): { queueAhead?: number } =>
+    w && w.queuePosition >= 1 ? { queueAhead: w.queuePosition - 1 } : {};
   const webLinkFor = (taskId: string) => (config.mcp.webOrigin ? { webLink: `${config.mcp.webOrigin}/#/missions/${taskId}` } : {});
   const aliasFor = (repoPath: string | null | undefined) =>
     repoPath ? Object.keys(config.mcp.repos).find((alias) => config.mcp.repos[alias] === repoPath) : undefined;
@@ -1035,7 +1040,17 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     const parentFilter = req.query.parentTaskId;
     if (parentFilter !== undefined && (typeof parentFilter !== "string" || !parentFilter)) return reply.status(400).send({ error: "parentTaskId must be a task id" });
     const stageOf = stages.all();
-    return tasks.list().filter((t) => parentFilter === undefined || t.parent_task_id === parentFilter).map((t) => ({
+    const rows = tasks.list().filter((t) => parentFilter === undefined || t.parent_task_id === parentFilter).map((t) => {
+      const wait = scheduler.condition(t.id);
+      return { t, wait, stage: stageOf.get(t.id) };
+    });
+    // task-status v1 (API 2.43): one events query for the whole list; the pool queue position is read only for
+    // tasks waiting on a resource, from the same scheduler read the detail serves as `resourceWait`.
+    const statusOf = statuses.statuses(rows.map(({ t, wait, stage }): TaskStatusInput => ({
+      id: t.id, state: t.state, pauseKind: t.pause_kind, stage, wait,
+      ...(wait?.state === "active" && wait.kind === "resource" ? queueAheadOf(scheduler.resourceWaitStatus(t.id)) : {}),
+    })));
+    return rows.map(({ t, wait, stage }) => ({
       id: t.id,
       goal: t.goal,
       state: t.state,
@@ -1044,9 +1059,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       repoPath: t.repo_path,
       createdAt: t.created_at,
       updatedAt: t.updated_at,
-      wait: scheduler.condition(t.id),
+      wait,
       schedulerEnabled: scheduler.enabled,
-      stage: stageOf.get(t.id),
+      stage,
+      status: statusOf.get(t.id),
     }));
   });
 
@@ -1099,6 +1115,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       )
       .all(req.params.id) as Array<Record<string, unknown> & { usage: string | null }>;
     const { parent_task_id: parentTaskId, conversation_id: conversationId, conversation_digest: conversationDigest, ...rowFields } = row;
+    const wait = scheduler.condition(req.params.id);
+    const resourceWait = scheduler.resourceWaitStatus(req.params.id);
+    const stage = stages.of(req.params.id);
     return {
       ...rowFields,
       // conversation-v1 (API 2.42): the thread's root mission (null on a root) and the digest stored at creation.
@@ -1130,9 +1149,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         },
       })),
       active: orchestrator.isActive(req.params.id),
-      wait: scheduler.condition(req.params.id),
+      wait,
       /** K4b: derived pool truth for the Orbital Inspector; null unless the task waits on one. */
-      resourceWait: scheduler.resourceWaitStatus(req.params.id) ?? null,
+      resourceWait: resourceWait ?? null,
       resourceClaim: scheduler.claim(req.params.id) ?? null,
       attempts: scheduler.attemptsOf(req.params.id),
       dispatches: scheduler.dispatches(req.params.id),
@@ -1142,7 +1161,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       // API 2.17 (additive): what `tasks.read` alone could not reach before, so the MCP `get_task`
       // projects them instead of guessing. The stage is the same `deriveStage` answer the task list
       // serves; the approval is a count only (answering stays on the Web).
-      stage: stages.of(req.params.id) ?? null,
+      stage: stage ?? null,
+      // task-status v1 (API 2.43): what the task is doing now or waits on, worded by the plane.
+      status: statuses.of({ id: row.id, state: row.state, pauseKind: row.pause_kind, stage, wait, ...queueAheadOf(resourceWait) }) ?? null,
       pendingApprovals: pendingApprovalCount(db, req.params.id),
       verification: latestVerification(db, req.params.id),
       ...webLinkFor(req.params.id),

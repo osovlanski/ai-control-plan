@@ -9,6 +9,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { CONTRACT_DIR } from "../src/contract.js";
 import { parseConfig } from "../src/config.js";
 import { apiVersionAtLeast } from "../src/plane.js";
+import { readPlaneSecret } from "../src/secrets.js";
 import {
   DEV_BEARER, LOOPBACK_REDIRECT, OWNER_SUB, WEB_ORIGIN, bootRig, mcpClient, ownerBrowser, ownerTokens, pkce, registerClient, tokenRequest, type Rig,
 } from "./harness.js";
@@ -385,6 +386,12 @@ describe("tools against the plane (C2 5, 6, 7)", () => {
     expect(out.get_task(settled), JSON.stringify(out.get_task.errors)).toBe(true);
     expect(settled.pendingApprovals).toBe(0);
     expect(settled.verification).toMatchObject({ runState: "completed" });
+    // task-status v1 (API 2.43): the plane's detail read serves `status`; get_task's projection stays an
+    // allowlist and does not pass it on.
+    const cred = readPlaneSecret(rig.config.plane.credentialFile);
+    const planeDetail = await (await fetch(`${rig.planeUrl}/api/tasks/${String(c.taskId)}`, { headers: { authorization: `Bearer ${cred.secret}` } })).json() as { status?: unknown };
+    expect(planeDetail.status).toEqual({ text: "Done", verb: "done" });
+    expect(settled).not.toHaveProperty("status");
     // API 2.22: the evidence is the plane's, passed through: the task ran in a git worktree, so the
     // pre-verification checkpoint names a commit, and nothing has moved since.
     const ev = (settled.verification as { evidence: { testedSha: string | null; freshness: string } }).evidence;

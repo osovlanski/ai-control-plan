@@ -194,7 +194,11 @@
 // task. GET /api/conversations and GET /api/conversations/:id (tasks.read) read threads. GET /api/tasks/:id
 // adds `conversationId` and `conversationDigest`. A follow-up routes with prefer-same on the thread's last
 // assistant; the routing explanation adds `conversationContinuation`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.42";
+// 2.43 (additive, task-status-v1): GET /api/tasks rows and GET /api/tasks/:id add `status`
+// `{ text, verb, object?, until?, tool?, since? }`, one plane-worded sentence of what the task is doing now or
+// waits on (core `deriveStatus`, docs/contracts/task-status-v1.md). `text` carries no clock time; `until` and
+// `since` are ISO. Redacted like event summaries. Not on the public listener, not in MCP `get_task`.
+export const CONTROL_PLANE_API_VERSION = "2.43";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

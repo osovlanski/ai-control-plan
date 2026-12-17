@@ -190,6 +190,17 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     const workspace = await viaUnix(socketPath, "GET", "/api/workspace", publicSession);
     expect(workspace.status).toBe(200);
     expect(JSON.parse(workspace.body)).toEqual({ workspace: "personal", repoAllowlist: ["example"] });
+    // task-status v1 (2.43): the private reads gain `status`; the public mission projection is an allowlist
+    // and drops it from both the list and the detail.
+    const published = rig.built.tasks.create({ goal: "FAKE status probe", repoPath: rig.home }).taskId;
+    const privateDetail = await fetch(`http://127.0.0.1:${rig.localPort}/api/tasks/${published}`, { headers: rig.bearer() });
+    expect(((await privateDetail.json()) as { status?: unknown }).status).toEqual({ text: "Queued", verb: "queued" });
+    const publicList = JSON.parse((await viaUnix(socketPath, "GET", "/api/tasks", publicSession)).body) as Array<Record<string, unknown>>;
+    const listed = publicList.find((row) => row.id === published);
+    expect(Object.keys(listed!).sort()).toEqual(["createdAt", "id", "repository", "state", "updatedAt"]);
+    const publicDetail = JSON.parse((await viaUnix(socketPath, "GET", `/api/tasks/${published}`, publicSession)).body) as Record<string, unknown>;
+    expect(publicDetail.id).toBe(published);
+    expect(publicDetail).not.toHaveProperty("status");
     expect((await viaUnix(socketPath, "POST", "/api/tasks", [...publicSession, "X-CSRF-Token", csrfToken])).status).toBe(404);
     // conversation-v1 (2.42) is not part of the public mission projection.
     expect((await viaUnix(socketPath, "GET", "/api/conversations", publicSession)).status).toBe(404);
