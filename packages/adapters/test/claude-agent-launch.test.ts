@@ -126,6 +126,14 @@ describe("Claude adapter, agent-user launch", () => {
     expect(existsSync(log)).toBe(false);
   });
 
+  it("A4: bounds the scope by running time plus the approval-wait allowance, since a scope cannot pause", () => {
+    const env = { redactionRules: [], maxRuntimeMs: 1_800_000, approvalWaitMs: 7_200_000 };
+    expect(agentLaunch({ ...AGENT, env }, launcher)!.maxSeconds).toBe(9_000);
+    expect(agentLaunch({ ...AGENT, env: { ...env, approvalWaitMs: undefined } }, launcher)!.maxSeconds).toBe(1_800);
+    // The plane cuts the allowance to fit (control-plane-bridge); an uncut one is still refused here.
+    expect(() => agentLaunch({ ...AGENT, env: { ...env, approvalWaitMs: 12_601_000 } }, launcher)).toThrow(/runtime bound/);
+  });
+
   it("stopAgentUnit never throws and ignores an unsafe unit", async () => {
     await stopAgentUnit({ ...launcher, sudo: join(dir, "missing-sudo") }, "es_1");
     await stopAgentUnit(launcher, "bad unit");

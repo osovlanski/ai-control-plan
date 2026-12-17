@@ -1,6 +1,6 @@
 import { HandoffService } from './harness/handoff.js';
 import { randomUUID } from 'node:crypto';
-import { canTransition, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition, type WindowBound, windowState } from '@agent-plane/core';
+import { canTransition, PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition, type WindowBound, windowState } from '@agent-plane/core';
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
@@ -103,6 +103,10 @@ export class Scheduler {
       // A disabled scheduler promotes no queued occurrence, exactly as it fires
       // no schedule and evaluates no condition. The backlog stays durable.
       schedulerEnabled: () => this.enabled,
+      // C6: the daily cap on user schedules and the calendar it counts in.
+      maxFiresPerDay: () => this.d.config.schedules?.maxFiresPerDay,
+      capTimezone: () => this.d.config.scheduling?.timezone
+        ?? (this.d.config.workspace === 'personal' ? PERSONAL_SCHEDULING_POLICY : WORK_SCHEDULING_POLICY).timezone,
     });
   }
   /** The entry calls this before it reconciles anything; `reconcileOnBoot` lifts it once every recovery has run. */

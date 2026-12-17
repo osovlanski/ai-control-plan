@@ -109,7 +109,8 @@ describe('K5 overlap: queue — migration 024', () => {
     const files = readdirSync(source).filter(f => /^\d+_.+\.sql$/.test(f)).sort();
     const upgrade = files.filter(f => f.startsWith('024_'));
     expect(upgrade).toHaveLength(1);
-    for (const f of files.filter(f => !f.startsWith('024_'))) copyFileSync(join(source, f), join(migrations, f));
+    // Only the migrations BEFORE 024: a later rebuild of the same table (067) presumes 024's columns.
+    for (const f of files.filter(f => f < '024_')) copyFileSync(join(source, f), join(migrations, f));
 
     const old = new Database(join(dir, 'db.sqlite'));
     old.pragma('foreign_keys = ON');

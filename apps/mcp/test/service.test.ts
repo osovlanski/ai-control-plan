@@ -386,7 +386,7 @@ describe("tools against the plane (C2 5, 6, 7)", () => {
     expect(out.get_task(settled), JSON.stringify(out.get_task.errors)).toBe(true);
     expect(settled.pendingApprovals).toBe(0);
     expect(settled.verification).toMatchObject({ runState: "completed" });
-    // task-status v1 (API 2.43): the plane's detail read serves `status`; get_task's projection stays an
+    // task-status v1 (API 2.45): the plane's detail read serves `status`; get_task's projection stays an
     // allowlist and does not pass it on.
     const cred = readPlaneSecret(rig.config.plane.credentialFile);
     const planeDetail = await (await fetch(`${rig.planeUrl}/api/tasks/${String(c.taskId)}`, { headers: { authorization: `Bearer ${cred.secret}` } })).json() as { status?: unknown };

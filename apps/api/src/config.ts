@@ -62,6 +62,13 @@ export interface WorkspaceConfig {
   policy: {
     /** Applied to every run this instance starts. */
     approvalMode: ApprovalMode;
+    /**
+     * A4 (owner decision 2026-12-12): per run, the total time spent awaiting approval answers
+     * that does not count against the run limit. Once it is used up, the pending approval
+     * expires and the run is cancelled (never approved). Default two hours (`approvalWaitMsFor`).
+     * Autopilot launches bounded by a window or budget get none: their end is absolute.
+     */
+    approvalWaitMs?: number;
   };
   failover: {
     auto: boolean;
@@ -94,6 +101,17 @@ export interface WorkspaceConfig {
      */
     admission?: Record<string, AdmissionConfig>;
   };
+  /**
+   * C6: user schedules. Optional; absent keeps the behaviour from before C6.
+   *
+   * `maxFiresPerDay` caps how many tasks all `user` schedules together may start in one day.
+   * An occurrence that comes due (or a queued occurrence whose turn comes) once the cap is used
+   * is recorded `skipped-cap` and starts nothing. `system` schedules and Autopilot windows (which
+   * have their own `maxItems`) are not counted. The day is the operator's calendar day in
+   * `scheduling.timezone` (the workspace default when unset), not UTC: a nightly run at
+   * 01:00 Jerusalem time is 23:00 UTC the day before, and a UTC day would bill it there.
+   */
+  schedules?: { maxFiresPerDay?: number };
   sync: {
     /** Local hour (0-23) for the daily capability sync. */
     dailyHour: number;
@@ -581,6 +599,16 @@ export const AGENT_USER_DEFAULTS: AgentUserConfig = {
   closeSchedule: "/var/lib/aos/schedule/windows",
 };
 
+/** A4: the default approval-wait allowance per run, and the bounds `policy.approvalWaitMs` may take. */
+export const APPROVAL_WAIT_DEFAULT_MS = 2 * 3_600_000;
+export const APPROVAL_WAIT_MIN_MS = 60_000;
+export const APPROVAL_WAIT_MAX_MS = 4 * 3_600_000;
+
+/** A4: the approval-wait allowance a run of this workspace gets (`policy.approvalWaitMs`, default two hours). */
+export function approvalWaitMsFor(config: Pick<ResolvedConfig, "policy">): number {
+  return config.policy.approvalWaitMs ?? APPROVAL_WAIT_DEFAULT_MS;
+}
+
 /** The adapter-facing half of the block: how to reach the wrapper. */
 export function agentLauncher(a: AgentUserConfig): { sudo: string; user: string; group: string; wrapper: string; executable: string } {
   return { sudo: a.sudo, user: a.user, group: a.group, wrapper: a.wrapper, executable: a.executable };
@@ -820,6 +848,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   const windowing = resolveWindowing({ actOnRecommendation, windowMinSliceMs }, configPath);
   const scheduling = resolveScheduling(schedulingIsMapping ? fileScheduling : file.scheduling, file.workspace ?? workspace, configPath);
   const resources = pools(file.scheduler?.resources);
+  const schedules = resolveSchedules(file.schedules, configPath);
   const accounts = resolveAccounts(rawAccounts, {
     assistants: file.assistants ?? defaults.assistants,
     pools: Object.keys(resources),
@@ -849,6 +878,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
     policy: { ...defaults.policy, ...file.policy },
     failover: { ...defaults.failover, ...file.failover },
     sync: { ...defaults.sync, ...file.sync },
+    ...(schedules ? { schedules } : {}),
     scheduler: { enabled: file.scheduler?.enabled ?? true, maxAutoWakes: file.scheduler?.maxAutoWakes ?? 3, quotaProbe: file.scheduler?.quotaProbe ?? false, resources, ...(admission ? { admission } : {}) },
     execution,
   };
@@ -870,6 +900,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   ensureCredential(dir);
 
   return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, windowing, dir, dbPath: join(dir, "agent-plane.db"), warnings };
+}
+
+const SCHEDULES_KEYS = ["maxFiresPerDay"];
+
+/**
+ * C6: what is wrong with a `schedules` block, one line per problem. Empty when the block is
+ * absent or valid. `loadConfig` throws on any of them, so `pnpm config:check` lists them.
+ */
+export function schedulesConfigProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!isRecord(raw)) return ["schedules must be a mapping"];
+  const problems: string[] = [];
+  for (const key of Object.keys(raw)) if (!SCHEDULES_KEYS.includes(key)) problems.push(`schedules.${key} is not a known key`);
+  const cap = raw.maxFiresPerDay;
+  if (cap !== undefined && cap !== null && !isPositiveInteger(cap)) {
+    problems.push(`schedules.maxFiresPerDay must be a positive integer (leave it out for no cap), got ${JSON.stringify(cap)}`);
+  }
+  return problems;
+}
+
+function resolveSchedules(raw: unknown, configPath: string): WorkspaceConfig["schedules"] {
+  const problems = schedulesConfigProblems(raw);
+  if (problems.length) throw new Error(`Invalid config at ${configPath}:\n  - ${problems.join("\n  - ")}`);
+  if (!isRecord(raw) || raw.maxFiresPerDay === undefined || raw.maxFiresPerDay === null) return undefined;
+  return { maxFiresPerDay: raw.maxFiresPerDay as number };
 }
 
 /** qcq-05: acting on a `run-in-window` recommendation. */
@@ -1415,6 +1470,10 @@ function validate(config: WorkspaceConfig, path: string): void {
   const modes: ApprovalMode[] = ["auto-approve", "prompt-on-escalation", "read-only"];
   if (!modes.includes(config.policy.approvalMode)) {
     problems.push(`policy.approvalMode must be one of ${modes.join(" | ")}, got ${config.policy.approvalMode}`);
+  }
+  const wait = config.policy.approvalWaitMs;
+  if (wait !== undefined && (!Number.isInteger(wait) || wait < APPROVAL_WAIT_MIN_MS || wait > APPROVAL_WAIT_MAX_MS)) {
+    problems.push(`policy.approvalWaitMs must be an integer from ${APPROVAL_WAIT_MIN_MS} (one minute) to ${APPROVAL_WAIT_MAX_MS} (four hours), got ${String(wait)}`);
   }
   // Provider and known option types come from core `RUNTIME_KINDS`, so a bad provider fails here
   // with its config path instead of later at `Registry.init` (runtime registry design, PR 2).

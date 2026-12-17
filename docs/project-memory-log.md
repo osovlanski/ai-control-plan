@@ -1329,10 +1329,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - API 2.38 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline.
 
-## 2026-12-12 — Approval waits will pause the run clock (PROPOSED)
+## 2026-12-12 — Approval waits pause the run clock (PROPOSED until A4 merges)
 
-- Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Not built. Two real runs were cancelled on 2026-12-12 while waiting on approval.
-- The limit is enforced in four places, and all four must move together: the session runner (`timeout.hardMs` from `startedAtMs`, also in `timeoutGuard`, verification and recovery), the orchestrator's legacy `setTimeout`s, the Codex app-server timer (`env.maxRuntimeMs`), and the agent lane's systemd `RuntimeMaxSec` set by `setup/run-as-agent`. The last one needs a new privileged wrapper verb, so the change needs a Plane redeploy of the wrapper.
+- Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Two real runs were cancelled on 2026-12-12 while waiting on approval.
+- A4 (2026-12-17): `policy.approvalWaitMs` (default 2 h, 1 min to 4 h) is a per-run allowance summed over every wait. It rides `ExecutionPolicy.timeout.approvalWaitMs` and `RunSpec.env.approvalWaitMs`; absent = the old behaviour. Used up: the approval expires and the run is cancelled, never approved. The session runner, `timeoutGuard`, verification and recovery move the hard deadline by the covered wait; the legacy path uses `PausableRunTimer`. An autopilot launch gets no allowance (its window or budget end is absolute, `applyLaunchDeadline` drops it). No API bump, no migration.
+- Finding: a systemd scope's `RuntimeMaxSec` is only accepted while the transient unit is created (`bus_scope_set_property`, `UNIT_STUB`, systemd v249 to main), so no wrapper verb can extend a running scope. The agent lane instead launches with `RuntimeMaxSec = maxRuntimeMs + approvalWaitMs`, cut to the wrapper's four-hour bound. No wrapper change and no box step. The Codex app-server timer needs nothing: Codex never relays an approval.
 
 ## 2026-12-12 — Read-only pass stage S1, shadow only (PROPOSED)
 
@@ -1375,7 +1376,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `limit.hit` only on an explicit reached type (once per run; the turn/completed regex no longer adds a second). A window at or over 90% is `limit.approaching`; otherwise `usage.updated`. A probe reading with a reached type still records the windows as reported and says so in `detail`; no percent is synthesized.
 - The K3 probe (`codex-app-server-rate-limits`) spawns its own app-server child and runs only when the assistant opted into the app-server owner. Not checked against a logged-in account yet: one read-only RPC on the box is the open live check.
 
-## 2026-12-17 — Task status line, task-status-v1, API 2.43 (PROPOSED until merged)
+## 2026-12-17 — Diff audit, API 2.44 (SHIPPED; merged as #520 with 2.43, renumbered by the follow-up because C6 #519 took 2.43 first)
+
+- `GET /api/tasks/:id/diff-audit` (tasks.read) reads a mission's diff from its `base_ref` to its latest checkpoint `git_ref` from git objects only: git runs with `GIT_DIR` set to the plane-owned main repository's common dir, no work tree, hooks/fsmonitor/ext-diff/textconv/system and global config off. Nothing the agent wrote into its worktree is opened, so a symlink in the diff is reported (mode 120000), never followed. The workspace authority still checks the repository allowlist and that a worktree that still exists resolves inside the worktree root; a refusal is 409 `workspace_refused` with the check.
+- `modules/task-diff.ts` is the reusable read for B4 (files with status, modes, blob ids, numstat and redacted added lines with new-file line numbers, under caps). `modules/diff-audit.ts` holds the rules. Flags are information only and are read by nothing that gates verification, publication or task state.
+- "Named in the summary" means the path, or the bare file name when no other changed file shares it, on a token boundary, in the latest run's last `message` (full `payload.text`, else `summary`). A summary that says "the parser test" does not name `test/parser.test.ts`; that is a flag by design, not a bug.
+- The declared file list is the autopilot attempt's backlog item `files`, read at the attempt's own `backlog_sha`. Any other task has none, and the response says `declaredFiles: "none"`.
+
+## 2026-12-17 — Task status line, task-status-v1, API 2.45 (PROPOSED until merged)
 
 - **Contract change (additive):** `GET /api/tasks` rows and `GET /api/tasks/:id` add `status: { text, verb, object?, until?, tool?, since? }` (`docs/contracts/task-status-v1.md`, schema `contracts/task-status/v1`, its own directory so Cockpit's vendored `task-stage/v1` is unchanged). Worded only by core `deriveStatus` (purity lint), branch picked by the stage rule. Replaces the external-ideas plan's B1 `lastActivity`.
 - **Rules:** `text` never holds a clock time, command text, tool input or error message; clients format `until` locally. Facts come from the task's latest run only, newest 500 events, through the `(run_id, seq)` index; one events query per list read; COMPLETED/CANCELLED tasks are not looked up. Shell calls read "Running tests"/"Running checks" only when the command matches a runner pattern, else "Running a <tool> command".

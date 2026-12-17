@@ -450,6 +450,16 @@ class RunContext {
     return this.runner.d;
   }
 
+  /** A4: the hard deadline on the runner's clock, moved by the approval waits `hardMs` does not count. */
+  private hardDeadlineMs(): number {
+    return this.snapshot.startedAtMs + this.request.policy.timeout.hardMs + (this.snapshot.pausedMs ?? 0);
+  }
+
+  /** A4: running time so far, the time `hardMs` counts (approval waits under an allowance excluded). */
+  private runningMs(): number {
+    return Math.max(0, this.runner.clock() - this.snapshot.startedAtMs - (this.snapshot.pausedMs ?? 0));
+  }
+
   async execute(): Promise<ExecutionResult> {
     if (this.d.store.get(this.sessionId)?.cancelRequested) return this.finalize('PREPARED', 'CANCELLED', { cancellation: { requestedBy: 'plane', at: this.iso() }, checkpoint: await this.attemptCheckpoint('cancel') });
     // --- Prepare ---------------------------------------------------------
@@ -1164,7 +1174,7 @@ class RunContext {
     const live = this.d.store.get(this.sessionId)!;
     this.version = live.version;
     if (live.cancelRequested) return "cancelled";
-    if (this.runner.clock() >= this.snapshot.startedAtMs + this.request.policy.timeout.hardMs) return "deadline";
+    if (this.runner.clock() >= this.hardDeadlineMs()) return "deadline";
     return undefined;
   }
 
@@ -1211,7 +1221,7 @@ class RunContext {
     | { kind: "deadline" }
   > {
     const controller = new AbortController();
-    const remaining = this.snapshot.startedAtMs + this.request.policy.timeout.hardMs - this.runner.clock();
+    const remaining = this.hardDeadlineMs() - this.runner.clock();
     if (remaining <= 0) return { kind: "deadline" };
     const run = operation(controller.signal)
       .then((result) => ({ kind: "result" as const, result }));
@@ -1464,14 +1474,19 @@ class RunContext {
    * Applied in the statements between the commit and the adapter call: no await, no I/O.
    */
   private applyLaunchDeadline(remainingMs: number, admittedMs: number, spec: RunSpec): void {
-    const elapsedMs = Math.max(0, this.runner.clock() - this.snapshot.startedAtMs);
+    const elapsedMs = this.runningMs();
+    // A4: `D` is an absolute end (the window's close or the attempt budget), so no approval wait may
+    // move it. The allowance is dropped: an approval wait counts against `D`, as before A4.
+    const { approvalWaitMs: _droppedPolicyWait, ...timeout } = this.request.policy.timeout;
+    const { approvalWaitMs: _droppedEnvWait, ...env } = this.request.runSpec.env;
+    const { approvalWaitMs: _droppedSpecWait, ...specEnv } = spec.env;
     this.request = {
       ...this.request,
-      policy: { ...this.request.policy, timeout: { ...this.request.policy.timeout, hardMs: Math.min(this.request.policy.timeout.hardMs, elapsedMs + remainingMs) } },
-      runSpec: { ...this.request.runSpec, env: { ...this.request.runSpec.env, maxRuntimeMs: Math.min(this.request.runSpec.env.maxRuntimeMs, remainingMs) } },
+      policy: { ...this.request.policy, timeout: { ...timeout, hardMs: Math.min(timeout.hardMs, elapsedMs + remainingMs) } },
+      runSpec: { ...this.request.runSpec, env: { ...env, maxRuntimeMs: Math.min(env.maxRuntimeMs, remainingMs) } },
     };
     this.snapshot.policy = this.request.policy;
-    spec.env = { ...spec.env, maxRuntimeMs: Math.min(spec.env.maxRuntimeMs, remainingMs) };
+    spec.env = { ...specEnv, maxRuntimeMs: Math.min(specEnv.maxRuntimeMs, remainingMs) };
     this.recordEvents([{
       runId: this.sessionId as never, ts: this.iso(), type: "phase",
       summary: `launch admitted at the provider-entry commit; deadline in ${remainingMs} ms`,
@@ -1520,7 +1535,7 @@ class RunContext {
       const hook = this.d.beforeProviderStart;
       let last: { refuse: string; detail: string } | undefined;
       let gated: number | undefined; // the autopilot's own bound: only then is this launch's deadline tightened
-      const elapsedMs = Math.max(0, this.runner.clock() - this.snapshot.startedAtMs);
+      const elapsedMs = this.runningMs();
       const entry = this.d.store.enterProvider(this.sessionId, this.lease, unit, {
         // The request's own runtime bound, as a duration read in the same synchronous stretch as the commit.
         runtimeBoundMs: Math.floor(Math.min(this.request.policy.timeout.hardMs - elapsedMs, this.request.runSpec.env.maxRuntimeMs)),
@@ -1793,9 +1808,27 @@ class RunContext {
     // Budget/idle clocks are paused while awaiting (§5); poll for the answer,
     // renewing the lease so a long human wait does not cost us the session.
     // carryOut owns the actual CANCELLED transition — this loop only decides.
-    const deadline = this.snapshot.startedAtMs + this.request.policy.timeout.hardMs;
+    //
+    // A4 (owner decision 2026-12-12): with an approval allowance the run clock is paused too. This
+    // wait ends when the allowance left runs out (the approval expires and the run is cancelled,
+    // never approved), and afterwards the hard deadline moves by however long it lasted. Without
+    // an allowance the wait counts against `hardMs`, as before.
+    const waitStartedAtMs = this.runner.clock();
+    const allowanceMs = this.request.policy.timeout.approvalWaitMs ?? 0;
+    const allowanceLeftMs = Math.max(0, allowanceMs - (this.snapshot.pausedMs ?? 0));
+    const deadline = allowanceMs > 0 ? waitStartedAtMs + allowanceLeftMs : this.hardDeadlineMs();
+    const endWait = (): number => {
+      const now = this.runner.clock();
+      const waitedMs = Math.max(0, now - waitStartedAtMs);
+      if (allowanceMs > 0) {
+        this.snapshot.pausedMs = (this.snapshot.pausedMs ?? 0) + Math.min(waitedMs, allowanceLeftMs);
+        this.snapshot.lastEventAtMs = now; // the idle clock restarts with the run
+      }
+      return waitedMs;
+    };
     for (;;) {
       if (this.d.store.get(this.sessionId)?.cancelRequested) {
+        endWait();
         this.cancelBy = "plane";
         return "cancelled";
       }
@@ -1803,12 +1836,28 @@ class RunContext {
       if (row && (row.state === "answered" || row.state === "delivering" || row.state === "delivery_unknown")) break;
       if ((row && row.state === "expired") || this.runner.clock() > deadline) {
         if (!row || row.state === "pending") this.d.approvals.expire(this.sessionId, providerRequestId);
+        const waitedMs = endWait();
+        if (allowanceMs > 0 && !(row && row.state === "expired")) {
+          this.recordEvents([{
+            runId: this.sessionId as never, ts: this.iso(), type: "phase",
+            summary: `approval not answered within the approval wait limit (${allowanceMs} ms per run); the run is cancelled`,
+            payload: { note: "approval_wait_expired", providerRequestId, waitedMs, approvalWaitMs: allowanceMs },
+          }]);
+        }
         this.d.onApprovalRefused?.(this.request, this.sessionId, "expired");
         this.cancelBy = "plane"; // policy-set expiry cancels the session cleanly (§4)
         return "cancelled";
       }
       this.d.store.renewLease(this.sessionId, this.lease);
       await sleep(this.runner.pollMs);
+    }
+    const waitedMs = endWait();
+    if (allowanceMs > 0) {
+      this.recordEvents([{
+        runId: this.sessionId as never, ts: this.iso(), type: "phase",
+        summary: `approval answered after ${waitedMs} ms; the run clock was paused while waiting`,
+        payload: { note: "approval_wait_paused", providerRequestId, waitedMs, pausedMs: this.snapshot.pausedMs ?? 0, approvalWaitMs: allowanceMs },
+      }]);
     }
 
     const answered = this.d.approvals.get(this.sessionId, providerRequestId)!;
@@ -1978,8 +2027,7 @@ class RunContext {
       worktreePath: this.request.context.worktree?.worktreePath,
       signal,
       ...(this.request.policy.runAs === "agent" ? { repositoryCommands: "refused" as const } : {}),
-      remainingMs: () =>
-        Math.max(0, this.snapshot.startedAtMs + this.request.policy.timeout.hardMs - this.runner.clock()),
+      remainingMs: () => Math.max(0, this.hardDeadlineMs() - this.runner.clock()),
     });
   }
 

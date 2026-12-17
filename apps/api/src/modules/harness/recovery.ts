@@ -259,8 +259,9 @@ export class HarnessRecovery {
       if (s.state === "VERIFYING") {
         const recovered = this.recoverVerification(sessionId, s.executionRequestId, "runner interrupted during verification");
         const request = requestVerification(this.deps.store, s.executionRequestId);
+        // A4: the approval waits the allowance kept off `hardMs`, read back from the answered rows.
         const deadline = request.startedAt && request.hardMs !== undefined
-          ? new Date(request.startedAt).getTime() + request.hardMs
+          ? new Date(request.startedAt).getTime() + request.hardMs + answeredApprovalWaitMs(this.deps.store, sessionId, request.approvalWaitMs)
           : undefined;
         const settledRun = this.deps.verification?.latestRunForSession(sessionId);
         const timedOut = settledRun?.state !== "completed" && deadline !== undefined && this.now().getTime() >= deadline;
@@ -638,7 +639,7 @@ function blockedEvaluation(
 function requestVerification(
   store: SessionStore,
   executionRequestId: string,
-): { specs: VerificationSpec[]; hardMs?: number; startedAt?: string } {
+): { specs: VerificationSpec[]; hardMs?: number; approvalWaitMs?: number; startedAt?: string } {
   const row = (store as unknown as {
     db: { prepare(sql: string): { get(id: string): { verification: string; policy: string; started_at: string | null } | undefined } };
   }).db.prepare(
@@ -649,14 +650,35 @@ function requestVerification(
   if (!row) return { specs: [] };
   const specs = safeObjectJson(row.verification);
   const policy = safeObjectJson(row.policy);
-  const hardMs = !Array.isArray(policy) && policy && typeof policy === "object"
-    ? (policy as { timeout?: { hardMs?: unknown } }).timeout?.hardMs
+  const timeout = !Array.isArray(policy) && policy && typeof policy === "object"
+    ? (policy as { timeout?: { hardMs?: unknown; approvalWaitMs?: unknown } }).timeout
     : undefined;
+  const hardMs = timeout?.hardMs;
+  const approvalWaitMs = timeout?.approvalWaitMs;
   return {
     specs: Array.isArray(specs) ? specs.filter(isVerificationSpec) : [],
     ...(typeof hardMs === "number" && Number.isFinite(hardMs) && hardMs >= 0 ? { hardMs } : {}),
+    ...(typeof approvalWaitMs === "number" && Number.isFinite(approvalWaitMs) && approvalWaitMs > 0 ? { approvalWaitMs } : {}),
     ...(row.started_at ? { startedAt: row.started_at } : {}),
   };
+}
+
+/**
+ * A4: how long a session's answered approvals waited, capped at the request's allowance: the time
+ * its `hardMs` did not count. 0 without an allowance. The runner ends a wait when it reads the answer,
+ * so the row's `answered_at` is the same instant within one poll.
+ */
+export function answeredApprovalWaitMs(store: SessionStore, sessionId: string, allowanceMs: number | undefined): number {
+  if (!allowanceMs || allowanceMs <= 0) return 0;
+  const rows = (store as unknown as {
+    db: { prepare(sql: string): { all(id: string): Array<{ created_at: string; answered_at: string | null }> } };
+  }).db.prepare("SELECT created_at, answered_at FROM approvals WHERE session_id = ? AND answered_at IS NOT NULL").all(sessionId);
+  let waited = 0;
+  for (const r of rows) {
+    const ms = Date.parse(r.answered_at!) - Date.parse(r.created_at);
+    if (Number.isFinite(ms) && ms > 0) waited += ms;
+  }
+  return Math.min(waited, allowanceMs);
 }
 
 function safeObjectJson(value: string): unknown {

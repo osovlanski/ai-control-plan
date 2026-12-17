@@ -3,7 +3,7 @@ import type { TaskStage } from "./task-stage.js";
 import type { TaskState } from "./state-machine.js";
 
 /**
- * Task status v1 (docs/contracts/task-status-v1.md, API 2.43): one plane-computed sentence per task
+ * Task status v1 (docs/contracts/task-status-v1.md, API 2.45): one plane-computed sentence per task
  * that says what it is doing now or what it waits on, so the Web, the CLI and Cockpit stop guessing
  * from `state` and generic stage words. Pure: no clock, I/O, environment or locale (held to the
  * Composer's purity lint rule). The api gathers the facts; this module only words them.

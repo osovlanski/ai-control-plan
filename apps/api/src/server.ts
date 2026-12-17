@@ -49,6 +49,9 @@ import { taskProvenance } from "./modules/provenance.js";
 import { ParentEstimates } from "./modules/parent-estimates.js";
 import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
+import { DiffAuditService } from "./modules/diff-audit.js";
+import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
+import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
@@ -117,6 +120,12 @@ export interface ServerDeps {
   geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
   db: Db;
+  /**
+   * Test/drive seam: the Harness session runner's clock (run limit, approval-wait allowance, idle).
+   * Absent = the wall clock, as in production. Kept apart from `now` so a frozen demo clock does not
+   * freeze every running session's deadline.
+   */
+  harnessClock?: () => Date;
   /** Injectable for tests; defaults are built from config. */
   registry?: Registry;
   orchestrator?: Orchestrator;
@@ -406,6 +415,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     onError: (err) => app.log.error(err),
     onQuotaObserved: () => orchestrator.scheduler?.quotaObserved(),
     decisionProviders: deps.decisionProviders,
+    ...(deps.harnessClock ? { now: deps.harnessClock } : {}),
     onWarning: (message) => app.log.warn(message),
     onInfo: (message, fields) => app.log.info(fields, message),
   });
@@ -1044,7 +1054,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       const wait = scheduler.condition(t.id);
       return { t, wait, stage: stageOf.get(t.id) };
     });
-    // task-status v1 (API 2.43): one events query for the whole list; the pool queue position is read only for
+    // task-status v1 (API 2.45): one events query for the whole list; the pool queue position is read only for
     // tasks waiting on a resource, from the same scheduler read the detail serves as `resourceWait`.
     const statusOf = statuses.statuses(rows.map(({ t, wait, stage }): TaskStatusInput => ({
       id: t.id, state: t.state, pauseKind: t.pause_kind, stage, wait,
@@ -1162,7 +1172,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
       // projects them instead of guessing. The stage is the same `deriveStage` answer the task list
       // serves; the approval is a count only (answering stays on the Web).
       stage: stage ?? null,
-      // task-status v1 (API 2.43): what the task is doing now or waits on, worded by the plane.
+      // task-status v1 (API 2.45): what the task is doing now or waits on, worded by the plane.
       status: statuses.of({ id: row.id, state: row.state, pauseKind: row.pause_kind, stage, wait, ...queueAheadOf(resourceWait) }) ?? null,
       pendingApprovals: pendingApprovalCount(db, req.params.id),
       verification: latestVerification(db, req.params.id),
@@ -1867,6 +1877,25 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
   app.get<{ Querystring: { repo?: string; number?: string } }>("/api/task-links", read.tasks, (req, reply) => {
     try { return taskLinks.forTarget(req.query.repo, req.query.number); } catch (err) { return linkError(reply, err); }
+  });
+
+  // C1 (API 2.44): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
+  // commit), read from git objects through the same workspace authority the Harness uses. A flag is
+  // information only: nothing here feeds verification, publication or the task state machine.
+  const diffAudit = new DiffAuditService(db, new TaskDiffReader(db, new WorkspaceAuthority({
+    repoAllowlist: config.repoAllowlist,
+    worktreeRoot: join(config.dir, "worktrees"),
+    ...(config.execution.agentUser ? { agentWorktreeRoot: config.execution.agentUser.worktreesRoot } : {}),
+  })), config.autopilot);
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/diff-audit", read.tasks, async (req, reply) => {
+    try {
+      const audit = await diffAudit.forTask(req.params.id);
+      if (!audit) return reply.status(404).send({ error: "not found" });
+      return audit;
+    } catch (err) {
+      if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", check: err.check });
+      throw err;
+    }
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {

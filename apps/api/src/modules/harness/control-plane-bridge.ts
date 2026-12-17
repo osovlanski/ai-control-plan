@@ -48,6 +48,12 @@ export interface BridgeStartInput {
   target?: ExecutionTarget;
   approvalMode: ApprovalMode;
   maxRuntimeMs: number;
+  /**
+   * A4: the run's approval-wait allowance (`policy.approvalWaitMs`). Becomes
+   * `policy.timeout.approvalWaitMs` and `runSpec.env.approvalWaitMs`; 0 or absent = approval waits
+   * count against `maxRuntimeMs`. On the agent lane it is cut so the scope bound fits the wrapper.
+   */
+  approvalWaitMs?: number;
   routingDecisionRef: string;
   /** Trusted Control Plane plan; absent during the compatibility window. */
   verification?: VerificationSpec[];
@@ -69,6 +75,20 @@ export function stricterApproval(saved: ApprovalMode, current: ApprovalMode): Ap
 const SPEC_APPROVAL: Readonly<Record<AgentSpec["policy"]["permission"], ApprovalMode>> = {
   auto: "auto-approve", "prompt-on-escalation": "prompt-on-escalation", "read-only": "read-only",
 };
+
+/** The agent wrapper's own bound on a scope's `RuntimeMaxSec` (`setup/run-as-agent`), in ms. */
+export const AGENT_SCOPE_MAX_MS = 14_400_000;
+
+/**
+ * A4: the approval-wait allowance a request carries. The agent lane's scope cannot pause, so its
+ * `RuntimeMaxSec` is `maxRuntimeMs + approvalWaitMs`; the allowance is cut to what the wrapper's
+ * four-hour bound leaves. 0 = no allowance (approval waits count).
+ */
+export function effectiveApprovalWaitMs(input: { approvalWaitMs?: number; maxRuntimeMs: number; runAs?: "agent" }): number {
+  const wanted = Math.max(0, Math.floor(input.approvalWaitMs ?? 0));
+  if (input.runAs !== "agent") return wanted;
+  return Math.max(0, Math.min(wanted, AGENT_SCOPE_MAX_MS - input.maxRuntimeMs));
+}
 
 export function effectiveMaxRuntimeMs(planeLimitMs: number, runtimeCapMs?: number): number {
   return Math.min(planeLimitMs, runtimeCapMs ?? planeLimitMs);
@@ -116,6 +136,7 @@ export function composedExecutionPolicy(
 export function buildExecutionRequest(input: BridgeStartInput): ExecutionRequest {
   // CR-33: one derivation, copied into the RunSpec the adapter launches with.
   const model = input.model ? { id: input.model } : undefined;
+  const approvalWaitMs = effectiveApprovalWaitMs(input);
   return {
     schemaVersion: 1,
     executionRequestId: input.dispatchId ?? `erq_${input.taskId}_${input.attempt}`,
@@ -131,11 +152,11 @@ export function buildExecutionRequest(input: BridgeStartInput): ExecutionRequest
       workdir: input.workdir,
       ...(model ? { model } : {}),
       permissionPolicy: { mode: input.approvalMode },
-      env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: input.maxRuntimeMs },
+      env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: input.maxRuntimeMs, ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}) },
     },
     policy: {
       budget: input.budget ?? { enforcement: "advisory" },
-      timeout: { hardMs: input.maxRuntimeMs },
+      timeout: { hardMs: input.maxRuntimeMs, ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}) },
       approval: { mode: input.approvalMode },
       tools: { mode: "audit" },
       checkpoint: { onSoftLimit: true },

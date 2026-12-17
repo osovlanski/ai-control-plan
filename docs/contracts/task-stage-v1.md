@@ -80,7 +80,7 @@ Each element, as served before 2.9, plus `stage`:
 `state` is the `TaskState`; `phase` is the provider-reported `activity_phase` or `null`; `wait` is
 the latest `WaitCondition` (any state) or absent.
 
-From API 2.43 each element also carries `status`, the plane's one-sentence answer to "what is it
+From API 2.45 each element also carries `status`, the plane's one-sentence answer to "what is it
 doing now, or waiting on". It is worded from the stage plus newer facts and is specified in
 `docs/contracts/task-status-v1.md` (schema `contracts/task-status/v1`, outside this vendored
 directory). `GET /api/tasks/:id` serves it beside `stage`. It is not on the SSE `state` frame.

@@ -81,6 +81,7 @@ describe("occurrenceText", () => {
     expect(occurrenceText(o({ outcome: "skipped-overlap" }))).toBe("Skipped: the previous run was still going");
     expect(occurrenceText(o({ outcome: "skipped-catch-up" }))).toBe("Skipped: missed while the plane was off");
     expect(occurrenceText(o({ outcome: "skipped-disabled" }))).toBe("Skipped: the schedule was paused");
+    expect(occurrenceText(o({ outcome: "skipped-cap" }))).toBe("Skipped: daily cap reached");
   });
 });
 

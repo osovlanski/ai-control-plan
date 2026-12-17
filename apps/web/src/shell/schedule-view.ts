@@ -125,6 +125,8 @@ export function occurrenceText(o: ScheduleOccurrence): string {
     case "skipped-overlap": return "Skipped: the previous run was still going";
     case "skipped-catch-up": return "Skipped: missed while the plane was off";
     case "skipped-disabled": return "Skipped: the schedule was paused";
+    // API 2.43: the workspace's schedules.maxFiresPerDay was already used today.
+    case "skipped-cap": return "Skipped: daily cap reached";
   }
 }
 

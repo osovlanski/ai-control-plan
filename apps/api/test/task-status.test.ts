@@ -1,5 +1,5 @@
 /**
- * Task status v1 (docs/contracts/task-status-v1.md, API 2.43): `status` on `GET /api/tasks` rows and on
+ * Task status v1 (docs/contracts/task-status-v1.md, API 2.45): `status` on `GET /api/tasks` rows and on
  * `GET /api/tasks/:id`, read from the plane's own rows with bounded queries and worded by core
  * `deriveStatus`. Seeded rows and fake assistants only; no secrets.
  */

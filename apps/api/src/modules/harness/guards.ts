@@ -22,6 +22,11 @@ export interface GuardSnapshot {
   policy: ExecutionPolicy;
   /** Wall-clock ms the session entered STARTING. */
   startedAtMs: number;
+  /**
+   * A4: ms spent awaiting approval answers so far, which `timeout.hardMs` does not count. Only
+   * grows when `policy.timeout.approvalWaitMs` is set; absent = 0.
+   */
+  pausedMs?: number;
   /** Wall-clock ms of the most recent streamed event. */
   lastEventAtMs: number;
   /** Cumulative tokens observed so far (input + output), recomputed from events. */
@@ -120,11 +125,14 @@ export function budgetGuard(snap: GuardSnapshot, trigger: GuardTrigger): GuardDi
 export function timeoutGuard(snap: GuardSnapshot, trigger: GuardTrigger): GuardDirective {
   const { timeout } = snap.policy;
   const now = trigger.atMs;
-  if (now - snap.startedAtMs >= timeout.hardMs) {
+  const runningMs = now - snap.startedAtMs - (snap.pausedMs ?? 0);
+  if (runningMs >= timeout.hardMs) {
     return {
       guard: "timeout",
       action: "cancel",
-      reason: `hard timeout: ${now - snap.startedAtMs}ms >= ${timeout.hardMs}ms`,
+      reason: snap.pausedMs
+        ? `hard timeout: ${runningMs}ms running (${snap.pausedMs}ms awaiting approval not counted) >= ${timeout.hardMs}ms`
+        : `hard timeout: ${runningMs}ms >= ${timeout.hardMs}ms`,
       failure: { kind: "timeout", retryable: true },
     };
   }

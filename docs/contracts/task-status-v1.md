@@ -1,6 +1,6 @@
 # Task status contract v1
 
-Status: normative for task status v1 (API 2.43, design-ideas plan task U3,
+Status: normative for task status v1 (API 2.45, design-ideas plan task U3,
 `docs/agentic-os-design-ideas-plan.md`). It adds one field, `status`, to the two task reads that
 already serve the task stage (`docs/contracts/task-stage-v1.md`): the `GET /api/tasks` rows and
 `GET /api/tasks/:id`. It replaces the external-ideas plan's B1 (`lastActivity`).
@@ -93,7 +93,7 @@ on a resource pool.
 - A client MUST show `status.text` as the plane's words and MUST NOT re-derive it from `state`.
 - A client MUST tolerate an unknown `verb` from a newer minor (fall back to `text`). A new verb or
   rule is a minor bump of this contract and of the API.
-- The field is additive; a client older than 2.43 ignores it. On an older plane a client keeps its
+- The field is additive; a client older than 2.45 ignores it. On an older plane a client keeps its
   own fallback wording.
 - Cockpit vendors `contracts/task-stage/v1` pinned by SHA. This contract lives in its own directory,
   so the vendored copy is unchanged; Cockpit sees `status` only after it vendors
@@ -101,5 +101,5 @@ on a resource pool.
 
 ## Versioning
 
-`status` arrived in API 2.43. The schema's `$id` carries `v1`; removing a verb or re-meaning one is
+`status` arrived in API 2.45. The schema's `$id` carries `v1`; removing a verb or re-meaning one is
 a v2 and a major API bump.

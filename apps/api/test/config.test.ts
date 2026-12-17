@@ -42,6 +42,15 @@ describe("workspace config", () => {
     expect(config.api.auth).toEqual({ bootstrapTtlSeconds: 10, sessionTtlSeconds: 43200, rotationGraceSeconds: 300 });
   });
 
+  it("A4: policy.approvalWaitMs is one minute to four hours", () => {
+    const dir = join(home, "personal"); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.yaml"), "policy:\n  approvalWaitMs: 600000\n");
+    expect(loadConfig(env()).policy.approvalWaitMs).toBe(600_000);
+    for (const bad of ["1000", "14400001", "1.5", "soon"]) {
+      writeFileSync(join(dir, "config.yaml"), `policy:\n  approvalWaitMs: ${bad}\n`);
+      expect(() => loadConfig(env())).toThrow(/policy\.approvalWaitMs must be an integer/);
+    }
+  });
   it("merges auth TTL overrides", () => { const dir=join(home,"personal");mkdirSync(dir,{recursive:true});writeFileSync(join(dir,"config.yaml"),"api:\n  auth:\n    bootstrapTtlSeconds: 7\n    sessionTtlSeconds: 99\n    rotationGraceSeconds: 12\n");expect(loadConfig(env()).api.auth).toEqual({bootstrapTtlSeconds:7,sessionTtlSeconds:99,rotationGraceSeconds:12}); });
 
   it("refuses an unsafe credential file and symlink",()=>{const config=loadConfig(env());const path=join(config.dir,"api-credential.json");chmodSync(path,0o644);expect(()=>loadConfig(env())).toThrow(/Unsafe credential file/);rmSync(path);symlinkSync(join(config.dir,"config.yaml"),path);expect(()=>loadConfig(env())).toThrow(/Unsafe credential file/);});

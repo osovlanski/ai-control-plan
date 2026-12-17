@@ -194,11 +194,19 @@
 // task. GET /api/conversations and GET /api/conversations/:id (tasks.read) read threads. GET /api/tasks/:id
 // adds `conversationId` and `conversationDigest`. A follow-up routes with prefer-same on the thread's last
 // assistant; the routing explanation adds `conversationContinuation`. Not on the public listener.
-// 2.43 (additive, task-status-v1): GET /api/tasks rows and GET /api/tasks/:id add `status`
+// 2.43 (additive, migration 067): schedule occurrences may carry the outcome `skipped-cap` when the
+// optional `schedules.maxFiresPerDay` is reached for the day (all `user` schedules together). No task is
+// created for such an occurrence. Without the config key nothing changes.
+// 2.44 (additive, C1 diff audit): GET /api/tasks/:id/diff-audit (tasks.read) answers deterministic facts about
+// a mission's diff from its base to its latest checkpoint commit (`TaskDiffAudit`): changed files with status,
+// modes and counts, and flags naming a file and a rule (test file changed, skip marker added, instruction or
+// policy file, mode change, not named in the final summary, outside the declared files). Flags are information
+// only. 409 `workspace_refused` when the workspace authority rejects the task's paths. Not on the public listener.
+// 2.45 (additive, task-status-v1): GET /api/tasks rows and GET /api/tasks/:id add `status`
 // `{ text, verb, object?, until?, tool?, since? }`, one plane-worded sentence of what the task is doing now or
 // waits on (core `deriveStatus`, docs/contracts/task-status-v1.md). `text` carries no clock time; `until` and
 // `since` are ISO. Redacted like event summaries. Not on the public listener, not in MCP `get_task`.
-export const CONTROL_PLANE_API_VERSION = "2.43";
+export const CONTROL_PLANE_API_VERSION = "2.45";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

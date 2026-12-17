@@ -1,5 +1,5 @@
 /**
- * Task status v1 reads (docs/contracts/task-status-v1.md, API 2.43). Gathers the facts core
+ * Task status v1 reads (docs/contracts/task-status-v1.md, API 2.45). Gathers the facts core
  * `deriveStatus` words: the newest tool / error event and the newest approval request of each
  * task's latest run, the assistants' display names, and (from the caller) the stage, the pause kind,
  * the wait condition and the pool queue position. The wording lives in `@agent-plane/core`; this

@@ -13,13 +13,30 @@ export const HISTORY_PREFS_PREFIX = "agentic-os.mission-history.v1:";
 /** Each list keeps the newest ids; an id past the cap is dropped, which only un-pins or un-hides it. */
 export const HISTORY_PREFS_CAP = 1000;
 
-export interface HistoryPrefs { pinned: string[]; archived: string[] }
-export const EMPTY_PREFS: HistoryPrefs = { pinned: [], archived: [] };
+/**
+ * `seen` maps a mission id to the plane's `updatedAt` of that mission when it was last opened here.
+ * `since` is the newest `updatedAt` on the first task list this browser read for the workspace: a
+ * mission that finished before then is not announced as unseen, so a first visit does not light up
+ * the whole history. Absent until that first read. Both are plane times, never this browser's clock,
+ * so a phone with a skewed clock compares like with like.
+ */
+export interface HistoryPrefs { pinned: string[]; archived: string[]; seen: Record<string, string>; since?: string }
+export const EMPTY_PREFS: HistoryPrefs = { pinned: [], archived: [], seen: {} };
+/** Same-tab change notice: the `storage` event only reaches other tabs. */
+export const HISTORY_PREFS_EVENT = "agentic-os.mission-history.changed";
 
 export const historyPrefsKey = (workspace: string) => `${HISTORY_PREFS_PREFIX}${workspace || "default"}`;
 
 const ids = (value: unknown): string[] =>
   Array.isArray(value) ? [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))].slice(-HISTORY_PREFS_CAP) : [];
+
+const seenMap = (value: unknown): Record<string, string> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter((e): e is [string, string] => e[0].length > 0 && typeof e[1] === "string" && Number.isFinite(Date.parse(e[1])));
+  return Object.fromEntries(entries.slice(-HISTORY_PREFS_CAP));
+};
+const isoOrUndefined = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : undefined;
 
 /** Storage can be absent or throw (private mode, blocked site data); a bad value reads as empty. */
 export function readHistoryPrefs(workspace: string, storage?: Pick<Storage, "getItem">): HistoryPrefs {
@@ -27,7 +44,7 @@ export function readHistoryPrefs(workspace: string, storage?: Pick<Storage, "get
     const raw = (storage ?? globalThis.localStorage)?.getItem(historyPrefsKey(workspace));
     if (!raw) return EMPTY_PREFS;
     const parsed = JSON.parse(raw) as Partial<Record<keyof HistoryPrefs, unknown>>;
-    return { pinned: ids(parsed?.pinned), archived: ids(parsed?.archived) };
+    return { pinned: ids(parsed?.pinned), archived: ids(parsed?.archived), seen: seenMap(parsed?.seen), since: isoOrUndefined(parsed?.since) };
   } catch {
     return EMPTY_PREFS;
   }
@@ -35,17 +52,53 @@ export function readHistoryPrefs(workspace: string, storage?: Pick<Storage, "get
 
 export function writeHistoryPrefs(workspace: string, prefs: HistoryPrefs, storage?: Pick<Storage, "setItem">) {
   try {
-    (storage ?? globalThis.localStorage)?.setItem(historyPrefsKey(workspace), JSON.stringify({ pinned: ids(prefs.pinned), archived: ids(prefs.archived) }));
+    (storage ?? globalThis.localStorage)?.setItem(historyPrefsKey(workspace), JSON.stringify({
+      pinned: ids(prefs.pinned), archived: ids(prefs.archived), seen: seenMap(prefs.seen), since: isoOrUndefined(prefs.since),
+    }));
+    // Other views of the same tab (the rail count) follow; deferred so it never fires inside a render.
+    if (typeof window !== "undefined") queueMicrotask(() => window.dispatchEvent(new Event(HISTORY_PREFS_EVENT)));
   } catch {
     /* the change still holds for this page */
   }
 }
 
 /** Add or remove ids from one list. Adding moves an id to the newest end, so the cap drops the oldest. */
-export function setIds(prefs: HistoryPrefs, list: keyof HistoryPrefs, change: readonly string[], on: boolean): HistoryPrefs {
+export function setIds(prefs: HistoryPrefs, list: "pinned" | "archived", change: readonly string[], on: boolean): HistoryPrefs {
   const drop = new Set(change);
   const kept = prefs[list].filter(id => !drop.has(id));
   return { ...prefs, [list]: on ? [...kept, ...change].slice(-HISTORY_PREFS_CAP) : kept };
+}
+
+/** The baseline for a first read: the newest plane update on the list, or the epoch when it is empty. */
+export function baselineSince(tasks: readonly Pick<Mission, "updatedAt">[]): string {
+  const times = tasks.map(t => Date.parse(t.updatedAt)).filter(Number.isFinite);
+  return new Date(times.length ? Math.max(...times) : 0).toISOString();
+}
+
+/** Record that a mission was opened when the plane last updated it (`at`, a plane time). Re-opening moves it to the newest end, so the cap drops the oldest. */
+export function markSeen(prefs: HistoryPrefs, id: string, at: string): HistoryPrefs {
+  const { [id]: _old, ...rest } = prefs.seen;
+  return { ...prefs, seen: { ...rest, [id]: at } };
+}
+
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+/**
+ * Finished, not opened yet: a terminal mission whose last update is after the time it was last opened
+ * here (or that was never opened and finished after this browser first read the list). Information
+ * only: it is not a needs-you state, never reaches the notifier, and uses only the task list the web
+ * already reads. Empty until the first read has set `since`.
+ */
+export function unseenFinished<T extends Pick<Mission, "id" | "state" | "updatedAt">>(tasks: readonly T[], prefs: HistoryPrefs): T[] {
+  if (!prefs.since) return [];
+  const since = Date.parse(prefs.since);
+  return tasks.filter(t => {
+    if (!TERMINAL.has(t.state)) return false;
+    const updated = Date.parse(t.updatedAt);
+    if (!Number.isFinite(updated)) return false;
+    const seen = prefs.seen[t.id];
+    return seen ? updated > Date.parse(seen) : updated > since;
+  });
 }
 
 /**
@@ -102,13 +155,14 @@ export function useHistoryPrefs(workspace: string | null) {
   const [prefs, setPrefs] = useState<HistoryPrefs>(EMPTY_PREFS);
   useEffect(() => {
     if (workspace === null) return;
-    setPrefs(readHistoryPrefs(workspace));
-    // Another tab of the same browser changed the list: follow it.
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === historyPrefsKey(workspace)) setPrefs(readHistoryPrefs(workspace));
-    };
+    const first = readHistoryPrefs(workspace);
+    setPrefs(first);
+    // Another tab or another view of this tab changed the list: follow it.
+    const reload = () => setPrefs(readHistoryPrefs(workspace));
+    const onStorage = (event: StorageEvent) => { if (event.key === historyPrefsKey(workspace)) reload(); };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(HISTORY_PREFS_EVENT, reload);
+    return () => { window.removeEventListener("storage", onStorage); window.removeEventListener(HISTORY_PREFS_EVENT, reload); };
   }, [workspace]);
   const update = useCallback((next: (current: HistoryPrefs) => HistoryPrefs) => {
     if (workspace === null) return;
@@ -119,4 +173,17 @@ export function useHistoryPrefs(workspace: string | null) {
     });
   }, [workspace]);
   return [prefs, update] as const;
+}
+
+/**
+ * Sets the baseline once per workspace, from the first good task read. `loaded` is false while the
+ * list is loading or failed, so an empty placeholder never becomes the baseline.
+ */
+export function useSeenBaseline(workspace: string | null, loaded: boolean, tasks: readonly Pick<Mission, "updatedAt">[],
+  prefs: HistoryPrefs, update: (next: (current: HistoryPrefs) => HistoryPrefs) => void) {
+  const missing = !prefs.since;
+  useEffect(() => {
+    if (workspace === null || !loaded || !missing) return;
+    update(p => p.since ? p : { ...p, since: baselineSince(tasks) });
+  }, [workspace, loaded, missing]);
 }
