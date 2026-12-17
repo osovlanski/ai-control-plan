@@ -49,6 +49,9 @@ import { taskProvenance } from "./modules/provenance.js";
 import { ParentEstimates } from "./modules/parent-estimates.js";
 import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
+import { DiffAuditService } from "./modules/diff-audit.js";
+import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
+import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
@@ -1846,6 +1849,25 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   });
   app.get<{ Querystring: { repo?: string; number?: string } }>("/api/task-links", read.tasks, (req, reply) => {
     try { return taskLinks.forTarget(req.query.repo, req.query.number); } catch (err) { return linkError(reply, err); }
+  });
+
+  // C1 (API 2.43): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
+  // commit), read from git objects through the same workspace authority the Harness uses. A flag is
+  // information only: nothing here feeds verification, publication or the task state machine.
+  const diffAudit = new DiffAuditService(db, new TaskDiffReader(db, new WorkspaceAuthority({
+    repoAllowlist: config.repoAllowlist,
+    worktreeRoot: join(config.dir, "worktrees"),
+    ...(config.execution.agentUser ? { agentWorktreeRoot: config.execution.agentUser.worktreesRoot } : {}),
+  })), config.autopilot);
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/diff-audit", read.tasks, async (req, reply) => {
+    try {
+      const audit = await diffAudit.forTask(req.params.id);
+      if (!audit) return reply.status(404).send({ error: "not found" });
+      return audit;
+    } catch (err) {
+      if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", check: err.check });
+      throw err;
+    }
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {

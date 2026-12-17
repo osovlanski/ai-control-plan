@@ -194,7 +194,12 @@
 // task. GET /api/conversations and GET /api/conversations/:id (tasks.read) read threads. GET /api/tasks/:id
 // adds `conversationId` and `conversationDigest`. A follow-up routes with prefer-same on the thread's last
 // assistant; the routing explanation adds `conversationContinuation`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.42";
+// 2.43 (additive, C1 diff audit): GET /api/tasks/:id/diff-audit (tasks.read) answers deterministic facts about
+// a mission's diff from its base to its latest checkpoint commit (`TaskDiffAudit`): changed files with status,
+// modes and counts, and flags naming a file and a rule (test file changed, skip marker added, instruction or
+// policy file, mode change, not named in the final summary, outside the declared files). Flags are information
+// only. 409 `workspace_refused` when the workspace authority rejects the task's paths. Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.43";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
