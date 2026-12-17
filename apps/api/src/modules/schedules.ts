@@ -229,7 +229,27 @@ export interface ScheduleDeps {
    * automatic promotion, exactly as it performs no automatic firing.
    */
   schedulerEnabled: () => boolean;
+  /**
+   * C6 `schedules.maxFiresPerDay`: how many tasks all `user` schedules together may start in
+   * one day. Undefined means no cap. Read at every fire, so a config reload needs no restart here.
+   */
+  maxFiresPerDay?: () => number | undefined;
+  /** IANA zone whose calendar day the cap counts in (`scheduling.timezone`). Default UTC. */
+  capTimezone?: () => string;
   onError?: (error: unknown) => void;
+}
+
+/**
+ * How far back the cap count looks before it filters by calendar day. Longer than any civil day
+ * (25 h across a DST change) plus the widest UTC offset span, so no start of "today" is missed.
+ */
+const CAP_LOOKBACK_MS = 50 * 60 * 60_000;
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+/** The calendar date (YYYY-MM-DD) of an instant in `timezone`. */
+function calendarDay(ms: number, timezone: string): string {
+  let f = dayFormatters.get(timezone);
+  if (!f) { f = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); dayFormatters.set(timezone, f); }
+  return f.format(new Date(ms));
 }
 
 /** Placeholders for the terminal task states, for the "is this schedule busy" read. */
@@ -307,6 +327,41 @@ export class ScheduleService {
       .get(scheduleId, ...TERMINAL_STATES) as { id: string } | undefined)?.id;
   }
 
+  /* ------------------------------------------- daily cap (C6) ----------
+   * `schedules.maxFiresPerDay` bounds how many TASKS the user's schedules
+   * start in one calendar day (in `capTimezone`), counted across every `user`
+   * schedule together. It exists because a pile of duplicate schedules
+   * (2026-12-10: 17 identical "nightly retro" ones) each looked harmless alone.
+   *
+   * Not counted, and never capped here: `system` schedules (the plane's own
+   * housekeeping) and Autopilot windows, which are not schedules at all and
+   * carry their own `maxItems` bound.
+   *
+   * The count is read from `schedule_occurrences` inside the same transaction
+   * that would create the task, never from memory, so a restart, a duplicate
+   * tick or a concurrent promoter cannot double-count or under-count. A task
+   * "starts" when its occurrence row became `created`: `fired_at` for an
+   * immediate fire, `promoted_at` for one promoted from the queue. Deleting a
+   * schedule deletes its history (ON DELETE CASCADE) and so its share of today.
+   * ---------------------------------------------------------------------- */
+
+  /** True when one more user-schedule task today would exceed the cap. */
+  private capReached(): boolean {
+    const cap = this.d.maxFiresPerDay?.();
+    if (cap === undefined) return false;
+    const nowMs = this.d.now().getTime();
+    const zone = this.d.capTimezone?.() ?? 'UTC';
+    const today = calendarDay(nowMs, zone);
+    const since = new Date(nowMs - CAP_LOOKBACK_MS).toISOString();
+    const started = (this.d.db.prepare(`SELECT COALESCE(o.promoted_at, o.fired_at) AS at FROM schedule_occurrences o
+      JOIN schedules s ON s.schedule_id = o.schedule_id
+      WHERE o.outcome = 'created' AND s.kind = 'user' AND COALESCE(o.promoted_at, o.fired_at) >= ?`)
+      .all(since) as { at: string }[]);
+    let count = 0;
+    for (const r of started) if (calendarDay(Date.parse(r.at), zone) === today) count++;
+    return count >= cap;
+  }
+
   private queuedCount(scheduleId: string): number {
     return (this.d.db.prepare("SELECT COUNT(*) AS n FROM schedule_occurrences WHERE schedule_id = ? AND outcome = 'queued'")
       .get(scheduleId) as { n: number }).n;
@@ -360,6 +415,15 @@ export class ScheduleService {
       // silently rewrite what already-queued work is claimed to have run.
       // Throwing here rolls back the whole transaction before the row is ever
       // touched, so the occurrence stays 'queued', auditable and un-promoted.
+      // C6: a user schedule's queued turn that comes once today's cap is used
+      // is recorded `skipped-cap` and starts nothing. Same compare-and-swap as
+      // a promotion, so of two concurrent promoters exactly one records it.
+      // The queue provenance (queued_at, intent snapshot) stays on the row.
+      if (row.kind === 'user' && this.capReached()) {
+        this.d.db.prepare("UPDATE schedule_occurrences SET outcome = 'skipped-cap' WHERE schedule_id = ? AND occurrence_at = ? AND outcome = 'queued'")
+          .run(scheduleId, front.occurrence_at);
+        return undefined;
+      }
       if (!front.intent_json) throw new Error(`Queued occurrence ${scheduleId}/${front.occurrence_at} has no intent snapshot; refusing to promote it from the current schedule intent`);
       let intent: TaskIntent;
       try { intent = JSON.parse(front.intent_json) as TaskIntent; }
@@ -570,6 +634,12 @@ export class ScheduleService {
     if (blocked) {
       if (row.overlap === 'queue') this.enqueue(row, occurrenceAt);
       else this.occurrence(row.schedule_id, occurrenceAt, 'skipped-overlap');
+      return;
+    }
+    // C6: checked only when this occurrence would really start a task, inside
+    // the caller's transaction, so the count and the row are one atomic step.
+    if (row.kind === 'user' && this.capReached()) {
+      this.occurrence(row.schedule_id, occurrenceAt, 'skipped-cap');
       return;
     }
     const taskId = this.createOccurrenceTask(JSON.parse(row.intent_json) as TaskIntent, occurrenceAt);

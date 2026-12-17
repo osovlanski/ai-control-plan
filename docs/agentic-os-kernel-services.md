@@ -770,7 +770,7 @@ interface Schedule {
 /** One row per scheduled occurrence; UNIQUE(schedule_id, occurrence_at). */
 interface ScheduleOccurrence {
   scheduleId: string; occurrenceAt: string;   // the cron instant in UTC — the dedup key, and the FIFO key
-  firedAt: string; outcome: "created" | "queued" | "skipped-overlap" | "skipped-catch-up" | "skipped-disabled";
+  firedAt: string; outcome: "created" | "queued" | "skipped-overlap" | "skipped-catch-up" | "skipped-disabled" | "skipped-cap";
   taskId?: TaskId;
   queuedAt?: string;               // survives promotion: `created` WITH a queuedAt means "promoted"
   promotedAt?: string;
@@ -800,6 +800,15 @@ interface ScheduleOccurrence {
   no second timer, no resource claim and no routing or K13 recommendation until the promoted
   task reaches the ordinary execution path. Wake is the existing task-terminal event, with the
   bounded tick sweep as the fallback. Full model: [K5 overlap: queue](agentic-os-k5-overlap-queue.md).
+- **Daily cap** (C6, API 2.43, migration 067; optional `schedules.maxFiresPerDay`, a positive
+  integer): all `user` schedules together start at most that many tasks per calendar day in
+  `scheduling.timezone` (the operator's day, so a nightly run just after local midnight counts
+  toward the day it runs on, not the UTC day before). An occurrence that would start one more
+  task, at its cron instant or when its queued turn comes, is recorded `skipped-cap` and creates
+  nothing; a queued one keeps `queuedAt` and its intent snapshot. The count is read from
+  `schedule_occurrences` (`created` rows, by `promotedAt` or else `firedAt`) inside the firing
+  transaction, so a restart neither resets nor double-counts it. `system` schedules and Autopilot
+  windows (their own `maxItems`) are not counted. Absent key: no cap.
 - **Disabled scheduler** (`scheduler.enabled: false`): the timer is not armed, schedules do not
   fire (`skipped-disabled` recorded on the next enable, at most one), conditions are not
   evaluated; `WAITING_RESOURCE` tasks remain, the UI shows a "scheduler disabled" banner, and

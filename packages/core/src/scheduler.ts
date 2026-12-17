@@ -230,7 +230,12 @@ export interface Schedule {
   activeTaskId?: string;
 }
 export type ScheduleOverlap = 'skip' | 'queue';
-export type ScheduleOutcome = 'created' | 'queued' | 'skipped-overlap' | 'skipped-catch-up' | 'skipped-disabled';
+/**
+ * `skipped-cap` (API 2.43): the occurrence came due, or its queued turn came, while the
+ * workspace's `schedules.maxFiresPerDay` was already used up for the day across all `user`
+ * schedules. No task was created.
+ */
+export type ScheduleOutcome = 'created' | 'queued' | 'skipped-overlap' | 'skipped-catch-up' | 'skipped-disabled' | 'skipped-cap';
 /** One row per scheduled occurrence; unique on (scheduleId, occurrenceAt). */
 export interface ScheduleOccurrence {
   scheduleId: string;

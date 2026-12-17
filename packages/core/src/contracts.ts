@@ -199,6 +199,9 @@
 // modes and counts, and flags naming a file and a rule (test file changed, skip marker added, instruction or
 // policy file, mode change, not named in the final summary, outside the declared files). Flags are information
 // only. 409 `workspace_refused` when the workspace authority rejects the task's paths. Not on the public listener.
+// 2.43 (additive, migration 067): schedule occurrences may carry the outcome `skipped-cap` when the
+// optional `schedules.maxFiresPerDay` is reached for the day (all `user` schedules together). No task is
+// created for such an occurrence. Without the config key nothing changes.
 export const CONTROL_PLANE_API_VERSION = "2.43";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
