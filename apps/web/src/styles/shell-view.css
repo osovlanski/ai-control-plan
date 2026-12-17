@@ -2,11 +2,11 @@
    its palette is scoped here so the rest of the console is unchanged. */
 .shell-view {
   color-scheme: dark;
-  --sv-bg: #070b16;
-  --sv-panel: #0d1424;
-  --sv-fg: #d8e1ea;
-  --sv-dim: #8a98ad;
-  --sv-line: rgba(146, 178, 200, 0.18);
+  --sv-bg: #0a0908;
+  --sv-panel: #131210;
+  --sv-fg: #e4dfd7;
+  --sv-dim: #9a9285;
+  --sv-line: rgba(214, 196, 170, 0.16);
   --sv-sel: rgba(155, 185, 255, 0.16);
   --sv-accent: var(--tone-active);
   --sv-human: var(--tone-human);

@@ -64,17 +64,17 @@ a {
   background:
     radial-gradient(
       900px 620px at 62% 42%,
-      rgba(155, 185, 255, 0.075),
+      rgba(155, 185, 255, 0.03),
       transparent 70%
     ),
     radial-gradient(
       700px 500px at 12% 8%,
-      rgba(142, 164, 201, 0.07),
+      rgba(214, 196, 170, 0.035),
       transparent 70%
     ),
     radial-gradient(
       1200px 800px at 90% 100%,
-      rgba(240, 137, 92, 0.035),
+      rgba(240, 137, 92, 0.015),
       transparent 70%
     ),
     linear-gradient(180deg, var(--bg-1), var(--bg-0) 60%);
@@ -103,8 +103,7 @@ a {
   align-items: center;
   padding: 18px 0 20px;
   gap: 8px;
-  border-right: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(146, 178, 200, 0.04), transparent);
+  background: var(--bg-rail);
 }
 .os-mark {
   width: 36px;
@@ -166,8 +165,8 @@ a {
 }
 .os-nav[aria-current="page"] {
   color: var(--accent);
-  background: rgba(155, 185, 255, 0.07);
-  border-color: rgba(155, 185, 255, 0.22);
+  background: var(--surface-2);
+  border-color: transparent;
 }
 .os-rail-foot {
   margin-top: auto;
@@ -188,7 +187,6 @@ a {
   align-items: center;
   gap: 14px;
   height: 60px;
-  border-bottom: 1px solid var(--line);
   margin-bottom: 22px;
 }
 .os-brand {
@@ -404,8 +402,8 @@ button.verification-chip:focus-visible { outline: 2px solid var(--accent); outli
     justify-content: space-around;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     border-right: 0;
-    border-top: 1px solid var(--line);
-    background: rgba(6, 10, 15, 0.92);
+    border-top: 0;
+    background: color-mix(in srgb, var(--bg-rail) 94%, transparent);
     backdrop-filter: blur(12px);
     z-index: 20;
   }

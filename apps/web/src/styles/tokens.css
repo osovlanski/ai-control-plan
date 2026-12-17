@@ -3,20 +3,23 @@
 :root {
   color-scheme: dark;
 
-  /* Environment — near-black, cool, slightly blue so glows read as light. */
-  --bg-0: #040610;
-  --bg-1: #080d1d;
-  --bg-2: #10182b;
-  --surface: rgba(146, 178, 200, 0.045);
-  --surface-2: rgba(146, 178, 200, 0.08);
-  --surface-solid: #10182a;
-  --line: rgba(146, 178, 200, 0.13);
-  --line-strong: rgba(146, 178, 200, 0.26);
+  /* Environment — warm near-black. Quiet on purpose: structure is felt, not seen,
+     so the status colours below are the loudest thing on screen. The rail and side
+     panels (--bg-rail) sit a few steps below the content area. */
+  --bg-0: #0c0b0a;
+  --bg-1: #131210;
+  --bg-2: #1c1a17;
+  --bg-rail: #080706;
+  --surface: rgba(214, 196, 170, 0.045);
+  --surface-2: rgba(214, 196, 170, 0.08);
+  --surface-solid: #1b1916;
+  --line: rgba(214, 196, 170, 0.1);
+  --line-strong: rgba(214, 196, 170, 0.22);
 
   /* Type */
-  --text: #e8eef4;
-  --text-2: #a3b1be;
-  --text-3: #96a3ba;
+  --text: #ece8e2;
+  --text-2: #b3ab9f;
+  --text-3: #a0988c;
   --font-ui:
     "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system,
     "Segoe UI", sans-serif;
@@ -116,6 +119,7 @@
   --bg-0: #fbfbf8;
   --bg-1: #f0f1ec;
   --bg-2: #e7e9e3;
+  --bg-rail: #e8e9e2;
   --surface: rgba(28, 35, 48, 0.04);
   --surface-2: rgba(28, 35, 48, 0.08);
   --surface-solid: #f0f1ec;
@@ -141,10 +145,10 @@
 @media (prefers-color-scheme: dark) {
   :root.shell-overview { color-scheme: dark; }
   :root.shell-overview {
-    --bg-0: #040610; --bg-1: #080d1d; --bg-2: #10182b;
-    --surface: rgba(146, 178, 200, 0.045); --surface-2: rgba(146, 178, 200, 0.08); --surface-solid: #10182a;
-    --line: rgba(146, 178, 200, 0.13); --line-strong: rgba(146, 178, 200, 0.26);
-    --text: #e8eef4; --text-2: #a3b1be; --text-3: #96a3ba; --accent: #9bb9ff;
+    --bg-0: #0c0b0a; --bg-1: #131210; --bg-2: #1c1a17; --bg-rail: #080706;
+    --surface: rgba(214, 196, 170, 0.045); --surface-2: rgba(214, 196, 170, 0.08); --surface-solid: #1b1916;
+    --line: rgba(214, 196, 170, 0.1); --line-strong: rgba(214, 196, 170, 0.22);
+    --text: #ece8e2; --text-2: #b3ab9f; --text-3: #a0988c; --accent: #9bb9ff;
     --tone-active: #9bb9ff; --tone-human: #f3b565; --tone-resource: #8ea4c9; --tone-limit: #f0895c;
     --tone-handoff: #c9bdf5; --tone-complete: #8fd3a8; --tone-failed: #f07c7c; --tone-neutral: #9aa8bc;
     --status-running: #5fd18e; --status-waiting: #f3b565; --status-failed: #f07c7c; --status-idle: #8a97ab;

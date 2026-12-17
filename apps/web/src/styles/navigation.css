@@ -4,7 +4,7 @@
    so these rules own the rail. */
 .os-rail nav { display: flex; flex-direction: column; gap: 0; }
 .os-nav-primary, .os-nav-system { display: flex; flex-direction: column; gap: 8px; }
-.os-nav-system { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.os-nav-system { margin-top: 18px; }
 .os-nav-group { padding: 0 15px 2px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); }
 .os-nav { padding-block: 11px; }
 .os-nav-primary .os-nav:last-child, .os-nav-system .os-nav:last-child { margin-top: 0; }
@@ -59,6 +59,7 @@
   .os-rail nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; width: 100%; }
   .os-nav-primary, .os-nav-system { display: contents; }
   .os-nav-group { display: none; }
+  .os-nav svg { width: 17px; height: 17px; }
 }
 
 /* Phones: one compact header row. The screen name lives in the h1; Search, the Scheduler
@@ -79,7 +80,7 @@
 /* Account block: the foot of the rail on desktop, an avatar at the end of the top bar on phones.
    It replaces the old workspace chip in the top bar and the "Local workspace" line in the rail. */
 .os-rail .os-user-menu.os-rail-foot {
-  position: relative; margin-top: auto; padding: 14px 0 0; border-top: 1px solid var(--line);
+  position: relative; margin-top: auto; padding: 14px 0 0;
   writing-mode: initial; transform: none; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text);
 }
 .os-user-menu-trigger, .os-user-static {
@@ -91,7 +92,7 @@
 .os-user-menu-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .os-user-avatar {
   flex: 0 0 auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  background: linear-gradient(140deg, #7c6cf0, #5b8def); color: #fff; font-size: 13px; font-weight: 600;
+  background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600;
 }
 .os-user-text { display: grid; min-width: 0; flex: 1 1 auto; line-height: 1.3; }
 .os-user-text strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
