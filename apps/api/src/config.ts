@@ -62,6 +62,13 @@ export interface WorkspaceConfig {
   policy: {
     /** Applied to every run this instance starts. */
     approvalMode: ApprovalMode;
+    /**
+     * A4 (owner decision 2026-12-12): per run, the total time spent awaiting approval answers
+     * that does not count against the run limit. Once it is used up, the pending approval
+     * expires and the run is cancelled (never approved). Default two hours (`approvalWaitMsFor`).
+     * Autopilot launches bounded by a window or budget get none: their end is absolute.
+     */
+    approvalWaitMs?: number;
   };
   failover: {
     auto: boolean;
@@ -591,6 +598,16 @@ export const AGENT_USER_DEFAULTS: AgentUserConfig = {
   worktreesRoot: "/var/lib/aos/worktrees",
   closeSchedule: "/var/lib/aos/schedule/windows",
 };
+
+/** A4: the default approval-wait allowance per run, and the bounds `policy.approvalWaitMs` may take. */
+export const APPROVAL_WAIT_DEFAULT_MS = 2 * 3_600_000;
+export const APPROVAL_WAIT_MIN_MS = 60_000;
+export const APPROVAL_WAIT_MAX_MS = 4 * 3_600_000;
+
+/** A4: the approval-wait allowance a run of this workspace gets (`policy.approvalWaitMs`, default two hours). */
+export function approvalWaitMsFor(config: Pick<ResolvedConfig, "policy">): number {
+  return config.policy.approvalWaitMs ?? APPROVAL_WAIT_DEFAULT_MS;
+}
 
 /** The adapter-facing half of the block: how to reach the wrapper. */
 export function agentLauncher(a: AgentUserConfig): { sudo: string; user: string; group: string; wrapper: string; executable: string } {
@@ -1453,6 +1470,10 @@ function validate(config: WorkspaceConfig, path: string): void {
   const modes: ApprovalMode[] = ["auto-approve", "prompt-on-escalation", "read-only"];
   if (!modes.includes(config.policy.approvalMode)) {
     problems.push(`policy.approvalMode must be one of ${modes.join(" | ")}, got ${config.policy.approvalMode}`);
+  }
+  const wait = config.policy.approvalWaitMs;
+  if (wait !== undefined && (!Number.isInteger(wait) || wait < APPROVAL_WAIT_MIN_MS || wait > APPROVAL_WAIT_MAX_MS)) {
+    problems.push(`policy.approvalWaitMs must be an integer from ${APPROVAL_WAIT_MIN_MS} (one minute) to ${APPROVAL_WAIT_MAX_MS} (four hours), got ${String(wait)}`);
   }
   // Provider and known option types come from core `RUNTIME_KINDS`, so a bad provider fails here
   // with its config path instead of later at `Registry.init` (runtime registry design, PR 2).

@@ -1329,10 +1329,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - API 2.38 adds `maxRuntimeMs` to successful composition previews so consumers can display the execution deadline without reading the composition budget as the entire limit. Approval waits count against the current per-run deadline.
 
-## 2026-12-12 — Approval waits will pause the run clock (PROPOSED)
+## 2026-12-12 — Approval waits pause the run clock (PROPOSED until A4 merges)
 
-- Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Not built. Two real runs were cancelled on 2026-12-12 while waiting on approval.
-- The limit is enforced in four places, and all four must move together: the session runner (`timeout.hardMs` from `startedAtMs`, also in `timeoutGuard`, verification and recovery), the orchestrator's legacy `setTimeout`s, the Codex app-server timer (`env.maxRuntimeMs`), and the agent lane's systemd `RuntimeMaxSec` set by `setup/run-as-agent`. The last one needs a new privileged wrapper verb, so the change needs a Plane redeploy of the wrapper.
+- Decision (itay): time spent awaiting an approval stops counting against the per-run limit; a separate approval timeout still cancels a run whose approval is forgotten. Two real runs were cancelled on 2026-12-12 while waiting on approval.
+- A4 (2026-12-17): `policy.approvalWaitMs` (default 2 h, 1 min to 4 h) is a per-run allowance summed over every wait. It rides `ExecutionPolicy.timeout.approvalWaitMs` and `RunSpec.env.approvalWaitMs`; absent = the old behaviour. Used up: the approval expires and the run is cancelled, never approved. The session runner, `timeoutGuard`, verification and recovery move the hard deadline by the covered wait; the legacy path uses `PausableRunTimer`. An autopilot launch gets no allowance (its window or budget end is absolute, `applyLaunchDeadline` drops it). No API bump, no migration.
+- Finding: a systemd scope's `RuntimeMaxSec` is only accepted while the transient unit is created (`bus_scope_set_property`, `UNIT_STUB`, systemd v249 to main), so no wrapper verb can extend a running scope. The agent lane instead launches with `RuntimeMaxSec = maxRuntimeMs + approvalWaitMs`, cut to the wrapper's four-hour bound. No wrapper change and no box step. The Codex app-server timer needs nothing: Codex never relays an approval.
 
 ## 2026-12-12 — Read-only pass stage S1, shadow only (PROPOSED)
 

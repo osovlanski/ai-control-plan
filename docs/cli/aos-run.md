@@ -10,11 +10,11 @@ The CLI creates a task with a generated idempotency key, previews routing, and c
 
 ## Runtime limit
 
-`aos task compose`, `aos run`, and the goal preview in `aos shell` show the effective wall-clock limit per run. The plane allows up to 30 minutes per run, and a workspace composition policy can set a lower cap. Time spent waiting for approval counts toward the limit.
+`aos task compose`, `aos run`, and the goal preview in `aos shell` show the effective limit per run. The plane allows up to 30 minutes of running time per run, and a workspace composition policy can set a lower cap. Time spent waiting for approval does not count toward the limit, as the preview's "time awaiting approval not counted" says.
 
 Use `--max-runtime <minutes>` with `aos run` or `aos task start` to request a lower limit. Decimal minutes are rounded to milliseconds. The plane refuses requests that would raise its limit or the workspace policy cap. The override changes the composition digest. When `task start` receives the flag without `--digest`, it previews and confirms the digest for that override. The flag requires a start that can bind a composition revision.
 
-**Decision (2026-12-12): approval waits will pause the clock.** itay chose this. Time spent waiting on an approval will stop counting against the run limit, and a separate approval timeout will still end a run whose approval is forgotten. This is not built yet. Until it ships, approval waits count against the limit, as the preview's "includes approval waits" says.
+**Approval waits pause the clock (decision 2026-12-12).** A separate approval-wait limit, `policy.approvalWaitMs` in the workspace config (default two hours per run, summed over every wait), still ends a run whose approval is forgotten: the approval expires and the run is cancelled, never approved. An autopilot run bounded by its window or attempt budget gets no allowance, because its end is fixed. On the agent lane the allowance is cut so running time plus allowance fits the wrapper's four-hour scope bound.
 
 ## Approvals and results
 

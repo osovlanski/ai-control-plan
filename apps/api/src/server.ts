@@ -119,6 +119,12 @@ export interface ServerDeps {
   geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
   db: Db;
+  /**
+   * Test/drive seam: the Harness session runner's clock (run limit, approval-wait allowance, idle).
+   * Absent = the wall clock, as in production. Kept apart from `now` so a frozen demo clock does not
+   * freeze every running session's deadline.
+   */
+  harnessClock?: () => Date;
   /** Injectable for tests; defaults are built from config. */
   registry?: Registry;
   orchestrator?: Orchestrator;
@@ -407,6 +413,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     onError: (err) => app.log.error(err),
     onQuotaObserved: () => orchestrator.scheduler?.quotaObserved(),
     decisionProviders: deps.decisionProviders,
+    ...(deps.harnessClock ? { now: deps.harnessClock } : {}),
     onWarning: (message) => app.log.warn(message),
     onInfo: (message, fields) => app.log.info(fields, message),
   });

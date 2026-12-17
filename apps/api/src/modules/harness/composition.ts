@@ -67,6 +67,8 @@ export interface HarnessCompositionDeps {
   onApprovalRefused?: RunnerDeps["onApprovalRefused"];
   /** Replaces `decisionProviders(config.decisions)`. Test/scratch only — production registers `decisionProviders()` (K19d: the model judge). */
   decisionProviders?: DecisionProvider[];
+  /** Test/drive seam: the session runner's clock. Absent = the wall clock. */
+  now?: () => Date;
   /** Where an I-D8 activation refusal is said out loud. */
   onWarning?: (message: string) => void;
   /** Structured info log: provider spawn/first-event timing, fences, reaps (F1/F2). */
@@ -357,6 +359,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     },
   };
   const runner = new SessionRunner({
+    ...(deps.now ? { now: deps.now } : {}),
     store: sessionStore,
     recorder,
     approvals,

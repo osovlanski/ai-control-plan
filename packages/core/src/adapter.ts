@@ -105,6 +105,12 @@ export interface RunSpec {
   env: {
     redactionRules: RedactionRule[];
     maxRuntimeMs: number;
+    /**
+     * A4: copied from `ExecutionPolicy.timeout.approvalWaitMs`. Time awaiting approval is not
+     * counted in `maxRuntimeMs`, so a provider-side bound that cannot pause (the agent lane's
+     * scope `RuntimeMaxSec`) must allow `maxRuntimeMs + approvalWaitMs`. Absent = 0.
+     */
+    approvalWaitMs?: number;
   };
   /**
    * Execution-harness §6: the adapter installs this BEFORE any tool executes

@@ -66,6 +66,9 @@ export class CodexAppServerRuntime {
     state.rpc = rpc;
     child.on("error", () => rpc.disconnect());
     child.on("exit", () => rpc.disconnect());
+    // A4: no approval wait can pause this timer: Codex runs never relay an approval (approvalPolicy
+    // "never"; prompt-on-escalation is refused at codexPermissions), so running time is all there is.
+    // If a relay is ever added, this timer must pause like the Harness runner's.
     state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, run.env.maxRuntimeMs));
     await rpc.initialize();
     const method = ref ? "thread/resume" : "thread/start";

@@ -710,7 +710,11 @@ export function agentLaunch(run: RunSpec, launcher: AgentLauncher | undefined): 
   if (!AGENT_UNIT.test(run.runAs.unit)) throw new Error("agent unit id is not a safe unit name");
   if (run.secretEnv && Object.keys(run.secretEnv).length > 0) throw new Error("an agent-user launch carries no secret environment");
   if (run.profile && run.profile.secretRefs.length > 0) throw new Error("an agent-user launch carries no secret references");
-  const maxSeconds = Math.ceil(run.env.maxRuntimeMs / 1000);
+  // A4: a scope's RuntimeMaxSec cannot change once it runs (systemd accepts it only while the
+  // transient unit is created), so it cannot pause for an approval wait. It is set to the run's
+  // wall-clock ceiling: running time plus the approval-wait allowance. The plane cancels earlier
+  // when either is used up; the scope stays the backstop.
+  const maxSeconds = Math.ceil((run.env.maxRuntimeMs + Math.max(0, run.env.approvalWaitMs ?? 0)) / 1000);
   if (!Number.isFinite(maxSeconds) || maxSeconds < 1 || maxSeconds > AGENT_MAX_SECONDS) {
     throw new Error(`an agent-user launch needs a runtime bound of 1..${AGENT_MAX_SECONDS} s, got ${maxSeconds}`);
   }

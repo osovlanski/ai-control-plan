@@ -79,7 +79,11 @@ export interface PreviewResponse {
   decision: ComposeResult["decision"];
   specDraft: ComposeResult["specDraft"] | null;
   modelSelection?: ModelReadout;
-  /** Effective wall-clock limit per run, including time spent waiting for approval. */
+  /**
+   * Effective limit per run on running time. Time awaiting approval is not counted (A4), up to the
+   * workspace's `policy.approvalWaitMs` per run; an autopilot launch's window or budget bound still
+   * counts it.
+   */
   maxRuntimeMs?: number;
   compositionDigest: string | null;
   outcome: ComposerOutcome;

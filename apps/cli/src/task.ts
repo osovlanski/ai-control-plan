@@ -141,8 +141,8 @@ Write:
                                The plane routes at start. --assistant requests an override and
                                --digest confirms a reviewed composition. Retry with the same
                                arguments, plane and credential to reuse the start key.
-                               --max-runtime tightens the per-run wall-clock limit, including
-                               approval waits. Model and runtime overrides change the digest.
+                               --max-runtime tightens the per-run limit; time awaiting approval
+                               is not counted. Model and runtime overrides change the digest.
 
 Options:
   --json                       print the plane's response body as served (show and verdict: the
