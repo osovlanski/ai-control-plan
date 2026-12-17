@@ -194,7 +194,10 @@
 // task. GET /api/conversations and GET /api/conversations/:id (tasks.read) read threads. GET /api/tasks/:id
 // adds `conversationId` and `conversationDigest`. A follow-up routes with prefer-same on the thread's last
 // assistant; the routing explanation adds `conversationContinuation`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.42";
+// 2.43 (additive, migration 067): schedule occurrences may carry the outcome `skipped-cap` when the
+// optional `schedules.maxFiresPerDay` is reached for the day (all `user` schedules together). No task is
+// created for such an occurrence. Without the config key nothing changes.
+export const CONTROL_PLANE_API_VERSION = "2.43";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

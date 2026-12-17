@@ -94,6 +94,17 @@ export interface WorkspaceConfig {
      */
     admission?: Record<string, AdmissionConfig>;
   };
+  /**
+   * C6: user schedules. Optional; absent keeps the behaviour from before C6.
+   *
+   * `maxFiresPerDay` caps how many tasks all `user` schedules together may start in one day.
+   * An occurrence that comes due (or a queued occurrence whose turn comes) once the cap is used
+   * is recorded `skipped-cap` and starts nothing. `system` schedules and Autopilot windows (which
+   * have their own `maxItems`) are not counted. The day is the operator's calendar day in
+   * `scheduling.timezone` (the workspace default when unset), not UTC: a nightly run at
+   * 01:00 Jerusalem time is 23:00 UTC the day before, and a UTC day would bill it there.
+   */
+  schedules?: { maxFiresPerDay?: number };
   sync: {
     /** Local hour (0-23) for the daily capability sync. */
     dailyHour: number;
@@ -820,6 +831,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   const windowing = resolveWindowing({ actOnRecommendation, windowMinSliceMs }, configPath);
   const scheduling = resolveScheduling(schedulingIsMapping ? fileScheduling : file.scheduling, file.workspace ?? workspace, configPath);
   const resources = pools(file.scheduler?.resources);
+  const schedules = resolveSchedules(file.schedules, configPath);
   const accounts = resolveAccounts(rawAccounts, {
     assistants: file.assistants ?? defaults.assistants,
     pools: Object.keys(resources),
@@ -849,6 +861,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
     policy: { ...defaults.policy, ...file.policy },
     failover: { ...defaults.failover, ...file.failover },
     sync: { ...defaults.sync, ...file.sync },
+    ...(schedules ? { schedules } : {}),
     scheduler: { enabled: file.scheduler?.enabled ?? true, maxAutoWakes: file.scheduler?.maxAutoWakes ?? 3, quotaProbe: file.scheduler?.quotaProbe ?? false, resources, ...(admission ? { admission } : {}) },
     execution,
   };
@@ -870,6 +883,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   ensureCredential(dir);
 
   return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, windowing, dir, dbPath: join(dir, "agent-plane.db"), warnings };
+}
+
+const SCHEDULES_KEYS = ["maxFiresPerDay"];
+
+/**
+ * C6: what is wrong with a `schedules` block, one line per problem. Empty when the block is
+ * absent or valid. `loadConfig` throws on any of them, so `pnpm config:check` lists them.
+ */
+export function schedulesConfigProblems(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!isRecord(raw)) return ["schedules must be a mapping"];
+  const problems: string[] = [];
+  for (const key of Object.keys(raw)) if (!SCHEDULES_KEYS.includes(key)) problems.push(`schedules.${key} is not a known key`);
+  const cap = raw.maxFiresPerDay;
+  if (cap !== undefined && cap !== null && !isPositiveInteger(cap)) {
+    problems.push(`schedules.maxFiresPerDay must be a positive integer (leave it out for no cap), got ${JSON.stringify(cap)}`);
+  }
+  return problems;
+}
+
+function resolveSchedules(raw: unknown, configPath: string): WorkspaceConfig["schedules"] {
+  const problems = schedulesConfigProblems(raw);
+  if (problems.length) throw new Error(`Invalid config at ${configPath}:\n  - ${problems.join("\n  - ")}`);
+  if (!isRecord(raw) || raw.maxFiresPerDay === undefined || raw.maxFiresPerDay === null) return undefined;
+  return { maxFiresPerDay: raw.maxFiresPerDay as number };
 }
 
 /** qcq-05: acting on a `run-in-window` recommendation. */
