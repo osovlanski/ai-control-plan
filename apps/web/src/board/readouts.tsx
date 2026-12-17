@@ -622,7 +622,9 @@ export function ScheduleQueueReadout() {
                           ? `Task ${o.taskId}`
                           : o.outcome === "skipped-overlap"
                             ? "Skipped — the previous occurrence was still running"
-                            : ""}
+                            : o.outcome === "skipped-cap"
+                              ? "Skipped — daily cap reached"
+                              : ""}
                   </span>
                 </div>
               </li>
