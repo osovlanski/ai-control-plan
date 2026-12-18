@@ -9,6 +9,7 @@ import { openDb } from "../db/index.js";
 import type { GeminiShadowObservation } from "../modules/gemini-task-shadow.js";
 import { buildServer } from "../server.js";
 import { cases, experiment, maxRequests, timeouts, type Experiment, type Timeout } from "./gemini-experiment.js";
+import { quotaDiagnostic } from "./quota.js";
 import type { LabRun, Trial } from "./report.js";
 
 export function readLiveKey() {
@@ -36,6 +37,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
   let active = false;
   const trials: Trial[] = [];
   const shutdown: Array<() => Promise<void>> = [];
+  let quota: Trial["quota"];
   const transport: typeof fetch = async (url, options) => {
     if (active || requests >= requestCap) throw new Error("Experiment request limit reached");
     active = true;
@@ -44,7 +46,12 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
     nextRequestAt = requestStartedAt + interval;
     requestOffsetsMs.push(Math.floor(requestStartedAt - start));
     try {
-      if (mode === "live") return await fetch(url, options);
+      if (mode === "live") {
+        const response = await fetch(url, options);
+        if (response.status !== 429) return response;
+        quota = await quotaDiagnostic(response);
+        return new Response(null, { status: 429 });
+      }
       if (mode === "mock-error") return new Response(null, { status: 503 });
       const input = JSON.parse(String(options?.body)) as { contents: [{ parts: [{ text: string }] }] };
       const match = cases.find(item => item.goal === input.contents[0].parts[0].text);
@@ -104,7 +111,9 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
         while (performance.now() < nextRequestAt) {
           await pause(Math.ceil(nextRequestAt - performance.now()));
         }
+        quota = undefined;
         const trial = await submit(item);
+        if (quota && trial.result.outcome === "http_error" && trial.result.status === 429) trial.quota = quota;
         trials.push(trial);
         if (stopAfter?.(trial)) break pairedTrials;
       }

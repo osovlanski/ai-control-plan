@@ -15,7 +15,7 @@ function harness() {
   const state = mkdtempSync(join(tmpdir(), "aos-lab-test-"));
   roots.push(state);
   let day = 1;
-  let scenario: "good" | "temporary" | "bad" = "good";
+  let scenario: "good" | "temporary" | "unavailable" | "bad" = "good";
   const now = () => new Date(Date.UTC(2026, 11, day, 2));
   const run = vi.fn(async (experiment: ReturnType<typeof scheduledExperiment>): Promise<LabRun> => {
     const trials = timeouts.flatMap(timeoutMs => cases.map((item): Trial => ({
@@ -24,9 +24,9 @@ function harness() {
         ? { outcome: "timeout", elapsedMs: timeoutMs, taskId: "fake" }
         : { outcome: "suggestion", elapsedMs: 10, status: 200, taskId: "fake", kind: item.kind, approvalSuggested: item.approval },
     })));
-    if (scenario === "temporary") {
+    if (scenario === "temporary" || scenario === "unavailable") {
       trials.splice(1);
-      trials[0]!.result = { outcome: "http_error", status: 429, elapsedMs: 10, taskId: "fake" };
+      trials[0]!.result = { outcome: "http_error", status: scenario === "temporary" ? 429 : 503, elapsedMs: 10, taskId: "fake" };
     }
     return {
       id: randomUUID(), mode: "live", schemaVersion: 1, experiment, startedAt: now().toISOString(),
@@ -39,6 +39,7 @@ function harness() {
     tick: (input = policy, preview = false) => runAutopilot(input, state, preview, deps),
     setDay: (value: number) => { day = value; },
     setScenario: (value: typeof scenario) => { scenario = value; },
+    report: () => readFileSync(join(state, "gemini-fake", "report.md"), "utf8"),
     summary: () => JSON.parse(readFileSync(join(state, "autopilot.json"), "utf8")),
     run,
   };
@@ -72,6 +73,7 @@ it("preserves a deferred quota result and retires a model with approval misses",
   lab.setDay(2);
   lab.setScenario("bad");
   expect(await lab.tick()).toContain("concluded");
+  expect(lab.summary().decisions[0].verdict).toBe("acceptance_blocked");
   lab.setDay(3);
   expect(await lab.tick()).toBe("No eligible approved models.");
   expect(lab.run).toHaveBeenCalledTimes(2);
@@ -82,4 +84,23 @@ it("blocks launches without free-tier opt-in or room for the entire batch", asyn
   await expect(lab.tick({ ...policy, freeTierProjectWithoutBilling: false })).rejects.toThrow("billing disabled");
   expect(await lab.tick({ ...policy, dailyRequestBudget: 35 })).toBe("Insufficient daily request budget.");
   expect(lab.run).not.toHaveBeenCalled();
+});
+
+it.each(["temporary", "unavailable"] as const)("separates six deferred attempts from quality failures (%s)", async scenario => {
+  const lab = harness();
+  for (let day = 1; day <= 6; day++) {
+    lab.setDay(day);
+    lab.setScenario(day === 1 ? scenario : "temporary");
+    await lab.tick();
+    if (day < 6) expect(lab.summary().decisions[0].verdict).toBe("pending");
+  }
+  expect(lab.summary().decisions[0]).toMatchObject({
+    status: "concluded", attempts: 6, evidence: [],
+    verdict: scenario === "temporary" ? "inconclusive_provider_throttled" : "inconclusive",
+  });
+  expect(lab.summary().decisions[0].deferred).toHaveLength(6);
+  expect(lab.report()).toContain(`Inconclusive. 0 of 6 attempts usable. Provider throttled ${scenario === "temporary" ? 6 : 5}`);
+  lab.setDay(7);
+  expect(await lab.tick()).toBe("No eligible approved models.");
+  expect(lab.run).toHaveBeenCalledTimes(6);
 });

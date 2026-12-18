@@ -119,6 +119,20 @@ attempts without qualifying. Each model needs three qualifying windows under
 the existing paired 3s/6s criteria. The scheduled evidence is separate from
 manual v1 and v2. Each start keeps the six-second spacing.
 
+In `autopilot.json`, `status` controls scheduling and `verdict` describes the
+evidence. When all six attempts stop on HTTP 429, the scheduler remains
+`concluded` and the verdict is `inconclusive_provider_throttled`. Other
+attempt-cap exits without decisive evidence are `inconclusive`. A usable
+run that fails acceptance remains `acceptance_blocked` even after a deferral.
+The other verdicts are `pending` and `recommend`. Republishing the summary
+reassesses historical runs without modifying their files or reopening the queue.
+
+New live 429 trials may include a `quota` object with a recognized quota
+category (or `unknown`), numeric Retry-After seconds and Google RetryInfo
+delay seconds when available. The Lab reads up to 16 KiB of structured
+error data and discards raw provider text and identifiers. A 429 alone
+cannot distinguish daily from minute limits. No retry is issued.
+
 Read the persistent `autopilot.json` for recommendations and links to
 each model's Markdown report. Run decisions and evidence remain on OCI.
 A recommendation is marked as requiring operator approval. Applying it is a
