@@ -6,7 +6,7 @@ Call `compareLedger` once per subtask and task family. A reviewer supplies indep
 
 ## Lab review crosswalk (December 13)
 
-- F1–F2. Outages count against delivery. Fail closed on unknown applicable safety or mandatory checks. Optional credit remains diagnostic.
+- F1–F2. Outages count against delivery. Fail closed on unknown applicable safety or mandatory checks. Optional credit defaults to diagnostic only.
 - F3–F5. Rebuild scores from pinned batches and check freshness at comparison. Expired latency or cost becomes unknown. Quota policy requires fresh quota. Core contracts are internal TypeScript. A signed ingestion path and public Cockpit schema remain future work.
 - F6–F7. The [Gemini recount](gemini-2026-12-13.json) is historical. Evaluate each family against a complete manifest. Scheduling and retries belong to the separate offline scheduler.
 - F8. Joint replay still checks inventory, owner approvals and explicit effort. This function does not dispatch, feed the live planner, or grant rollout eligibility.
@@ -20,3 +20,10 @@ The comparison uses mandatory and end-to-end lower bounds in the quality and rel
 Call `previewLedgerPlan(args, store)` from `operator-optimized-plan.ts` with the same context, files, history and profile options as [optimized preview](../operator-profiles.md). Supply a reviewed `{ suite, policy }` per slot in `args.evidence`. Each policy holds the slot's independent receipt pins and a baseline preference. The caller must bind each suite to its intended phase, especially when both code and tests classify as coding.
 
 Each phase uses the parent's clock, approvals, inventory, overrides and budget. Profiles adjust the preference while preserving the risk tier and quota policy. Missing batches, rejected receipts and ties leave a phase unselected. The decisions include comparison diagnostics even when the plan falls back. In particular, a strict critical floor of one cannot be reached with a finite Wilson lower bound. A profile that weights latency requires a known p95. The planner still needs comparable history and known write sets before it can recommend a split.
+
+## Reviewed exceptions and comparisons
+
+- Supply an independent `safetyManifest` matching the manifest hash to permit all-not-applicable safety for a standard task. Approval tasks still require affirmative checks. Unknown safety on answers remains disqualifying. A broken receipt is isolated to its pin. A database read failure is fatal.
+- Only usable windows provide positive performance evidence. An abandoned window still contributes negative evidence and charges. Per-answer costs use scored answers as the denominator.
+- Returned quality and reliability are point estimates. Inspect `bounds` for the lower bounds used by the conservative scorer. Opt in to `optionalWeight` up to 0.10 only with a common rubric. Missing optional grades disable this component for everyone.
+- For two reviewed pins, specify a predeclared `pairedMargin` to compare delivery on matching cases and window IDs. Each distinct case contributes once. The interval splits a 5% error allowance between a two-sided Hoeffding bound and a zero-discordance upper bound. The latter only narrows the interval for zero discordances. Unmatched or inconclusive evidence and conflicts with a decisive performance result withhold a winner. Equivalence allows utility ranking. This is a conservative offline diagnostic, without a default margin or rollout authority.

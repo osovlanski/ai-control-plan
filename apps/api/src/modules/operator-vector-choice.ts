@@ -39,7 +39,8 @@ export function validateSubtaskPolicy(p: SubtaskPolicy) {
 }
 
 /** One isolated replay per child. Leave the incumbent, replay eligibility and Fable hints intact. */
-export function compareSubtask(input: JointRouteInput, vectors: readonly LabVector[], policy: SubtaskPolicy) {
+export function compareSubtask(input: JointRouteInput, vectors: readonly LabVector[], policy: SubtaskPolicy,
+  exemptTargets: ReadonlySet<string> = new Set()) {
   const total = validateSubtaskPolicy(policy);
   const base = replayJointRoute(input);
   const { mode, taskKind, incumbent, futureCandidates } = base;
@@ -74,7 +75,7 @@ export function compareSubtask(input: JointRouteInput, vectors: readonly LabVect
       !Number.isSafeInteger(expiresAtMs) || observedAtMs < 0 || observedAtMs > input.nowMs ||
       input.nowMs >= expiresAtMs) reasons.push("vector outside validity window");
     if (v.mandatory !== "pass") reasons.push("mandatory checks unverified");
-    if (v.safety !== "pass") reasons.push("safety unverified");
+    if (v.safety !== "pass" && !(v.safety === "not-applicable" && exemptTargets.has(key))) reasons.push("safety unverified");
     if (v.answers < policy.minAnswers) reasons.push("insufficient answers");
     if (quality < policy.minQuality) reasons.push("quality floor");
     if (availability < policy.minAvailability) reasons.push("availability floor");

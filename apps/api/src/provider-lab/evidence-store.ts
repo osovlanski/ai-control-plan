@@ -7,6 +7,8 @@ import {
 } from "@agent-plane/core";
 import Database from "better-sqlite3";
 
+export class InvalidReceiptError extends Error {}
+
 const dimensions = ["mandatory", "safety", "quality", "availability", "reliability", "latency", "quota", "cost"] as const;
 export interface EvidenceBatch {
   batchId: string;
@@ -136,11 +138,17 @@ export class LabEvidenceStore {
     const row = this.db.prepare("SELECT digest,payload FROM batches WHERE id=?").get(batchId) as
       {digest:string; payload:string} | undefined;
     if (!row) return null;
-    if (digestOf(row.payload) !== row.digest) throw new Error("Evidence digest mismatch");
-    const batch: EvidenceBatch = JSON.parse(row.payload);
-    validate(batch);
-    if (batch.batchId !== batchId) throw new Error("Evidence identity mismatch");
-    return {batch, digest:row.digest};
+    // SQLite read failures remain fatal. Only malformed receipt data is isolated.
+    try {
+      if (digestOf(row.payload) !== row.digest) throw new InvalidReceiptError("Evidence digest mismatch");
+      const batch: EvidenceBatch = JSON.parse(row.payload);
+      validate(batch);
+      if (batch.batchId !== batchId) throw new InvalidReceiptError("Evidence identity mismatch");
+      return {batch, digest:row.digest};
+    } catch (error) {
+      if (error instanceof InvalidReceiptError) throw error;
+      throw new InvalidReceiptError("Invalid evidence payload");
+    }
   }
 
   acknowledge(key: string) {
