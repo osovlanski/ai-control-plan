@@ -69,8 +69,10 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
   let consumed = 0;
   for (const [index,window] of plan.windows.entries()) {
     const attempts = rows.filter(r=>r.window===index);
-    const startedAtMs = Math.min(...attempts.map(r=>r.started));
-    const endedAtMs = Math.max(...attempts.map(r=>r.finished));
+    // A later recovery settles the receipt without extending the primary window.
+    const primary = attempts.filter(r => r.pass === 1);
+    const startedAtMs = Math.min(...primary.map(r=>r.started));
+    const endedAtMs = Math.max(...primary.map(r=>r.finished));
     check(day(endedAtMs)-day(startedAtMs)<3);
     const repetitions = new Map<string,number>();
     const seen = new Set<string>();
@@ -83,7 +85,8 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
       for (const [i,row] of history.entries()) {
         check(Object.hasOwn(outcomes,row.outcome) && row.pool===plan.pool && row.pass===i+1 &&
           row.claim===digest([hash,slot.slotId,row.pass]) && Number.isSafeInteger(row.finished) &&
-          row.started>=0 && row.finished>=row.started && row.finished<=row.deadline);
+          row.started>=0 && row.finished>=row.started && row.finished<=row.deadline &&
+          day(row.finished)-day(startedAtMs)<3);
         consumed++;
       }
       if (slot.family!==scope.family) continue;
@@ -124,7 +127,7 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
   }
   check(entries.length && !byClaim.size && rows.length===consumed);
   const {target,effort,taskKind,policyRevision,suite,suiteHash,graderHash,tool,toolAccess,resolvedModel,expiresAtMs} = scope;
-  const observedAtMs = Math.max(...windows.map(w=>w.endedAtMs));
+  const observedAtMs = Math.max(...rows.map(r=>r.finished));
   const batchId = digest([hash,scope.family]);
   const proposal:OperatorProposal = {version:1,target,effort,taskKind,policyRevision,
     evidenceIds:entries.map(e=>e.trial.trialId),reasons:["synthetic-rehearsal"],alternatives:[],

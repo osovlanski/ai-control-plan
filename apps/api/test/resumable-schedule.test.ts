@@ -49,7 +49,7 @@ it("honors cooldown, paces starts and halts on three consecutive rate errors",()
   expect(s.history()).toHaveLength(3);
 });
 
-it("charges every retry after primary and refuses an underfunded third window",()=>{
+it("finishes both primary windows before recovery and refuses an underfunded third window",()=>{
   const s = run();
   for(let i=0;i<24;i++){
     const t = i * 12000;
@@ -57,19 +57,22 @@ it("charges every retry after primary and refuses an underfunded third window",(
     expect(claim.pass).toBe(1);
     s.finish(claim.claim,t,i%2 ? "model-failed":"timeout");
   }
-  expect(s.reserve(500000).status).toBe("wait");
+  expect(s.reserve(600000).status).toBe("wait");
+  expect(s.history()).toHaveLength(24);
+
+  for(let i=0;i<24;i++){
+    const t = day+hour+i*12000;
+    const claim = reserve(s,t);
+    expect(claim).toMatchObject({window:1,pass:1});
+    s.finish(claim.claim,t,"answered");
+  }
   for(let i=0;i<12;i++){
-    const t = 600000+i*12000;
+    const t = day+hour+600000+i*12000;
     const claim = reserve(s,t);
     expect(claim).toMatchObject({pass:2,slotId:"slot-0-"+(i*2)});
     s.finish(claim.claim,t,"provider-error");
   }
-  expect(s.history()).toHaveLength(36);
-  expect(s.reserve(day).status).toBe("wait");
-  for(let i=0;i<24;i++){
-    const t = day+hour+i*12000;
-    s.finish(reserve(s,t).claim,t,"answered");
-  }
+  expect(s.history()).toHaveLength(60);
   expect(s.reserve(2*day+2*hour).status).toBe("budget");
   expect(s.coverage(2*day)[0]).toMatchObject({scheduled:24,attempted:24,retries:12,distinct:24});
 });
@@ -90,18 +93,40 @@ it("can complete three independent windows and enforces daily and overall pool c
   db.close();
 });
 
-it("limits primary and retry attempts per UTC day and tracks abandoned windows",()=>{
+it("shares the UTC daily cap between primary and recovery attempts",()=>{
   const s = run();
-  for(let i=0;i<36;i++){
-    const now = i*60000 + (i>=24 ? 300000 : 0);
+  for(let w=0;w<2;w++){
+    for(let i=0;i<24;i++){
+      const now = w*(day+hour)+i*12000;
+      s.finish(reserve(s,now).claim,now,w === 0 ? "provider-error" : "answered");
+    }
+  }
+  for(let i=0;i<12;i++){
+    const now = day+hour+600000+i*12000;
     s.finish(reserve(s,now).claim,now,"provider-error");
   }
-  expect(s.reserve(4000000).status).toBe("wait");
+  expect(s.reserve(day+2*hour).status).toBe("wait");
+  expect(reserve(s,2*day).pass).toBe(2);
+});
+
+it("keeps a complete primary window when its optional recovery expires",()=>{
+  const s = run();
+  for(let w=0;w<2;w++){
+    for(let i=0;i<24;i++){
+      const now = w*(day+hour)+i*12000;
+      s.finish(reserve(s,now).claim,now,w === 0 ? "provider-error" : "answered");
+    }
+  }
+  expect(reserve(s,3*day+2*hour)).toMatchObject({window:2,pass:1});
+  expect(s.coverage(3*day+2*hour)[0]).toMatchObject({status:"complete",retries:0});
+});
+
+it("preserves abandoned primary windows",()=>{
+  const s = run();
+  s.finish(reserve(s,0).claim,1,"answered");
+  expect(s.coverage(day)[0]).toMatchObject({status:"incomplete",unattempted:23});
+  expect(s.coverage(3*day)[0]?.status).toBe("abandoned");
   expect(s.reserve(3*day).status).toBe("abandoned");
-  const t = run();
-  t.finish(reserve(t,0).claim,1,"answered");
-  expect(t.coverage(day)[0]).toMatchObject({status:"incomplete",unattempted:23});
-  expect(t.coverage(3*day)[0]?.status).toBe("abandoned");
 });
 
 it("resumes without reseeding, invalid schedules and harness failures stop work",()=>{

@@ -156,6 +156,33 @@ it("recovers after a 429 triplet with increasing delays, then stops permanently"
   expect(simulate).toHaveBeenCalledTimes(12);
 });
 
+it("retains account backoff episodes after reopening the SQLite database", () => {
+  const { run, simulate } = shared();
+  const dir = mkdtempSync(join(tmpdir(), "lab-account-restart-"));
+  const file = join(dir, "shared.sqlite");
+  db.close();
+  db = new Database(file);
+  try {
+    simulate.mockReturnValue({ outcome: "429", elapsedMs: 1 });
+    for (const now of [0, 12000, 24000]) expect(run(now).status).toBe("settled");
+    db.close();
+    db = new Database(file);
+
+    const firstResume = 24001 + 300000;
+    expect(run(firstResume - 1).status).toBe("wait");
+    for (const offset of [0, 12000, 24000]) expect(run(firstResume + offset).status).toBe("settled");
+    db.close();
+    db = new Database(file);
+
+    const secondResume = firstResume + 24001 + 600000;
+    expect(run(secondResume - 1).status).toBe("wait");
+    expect(run(secondResume).status).toBe("settled");
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("uses longer retry-after across account targets when the third throttle arrives",()=>{
   const {run,target,simulate} = shared();
   simulate.mockReturnValue({outcome:"429",elapsedMs:1});
