@@ -82,6 +82,7 @@ const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal ==
 test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you asked for it", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill(`@${B} Summarise the parser module`);
   await expect(shell.getByRole("status").filter({ hasText: `Asked for ${B}` })).toBeVisible();
@@ -103,6 +104,7 @@ test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you
 test("@fake-c, which fails a filter, stops at a preview with the plane's reason and no other agent runs", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill(`@${C} Refactor the scheduler`);
   await goal.press("Enter");
@@ -119,6 +121,7 @@ test("@fake-c, which fails a filter, stops at a preview with the plane's reason 
 test("An unknown mention is refused in the composer before any request", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("@claude Explain the retry policy");
   await goal.press("Enter");
