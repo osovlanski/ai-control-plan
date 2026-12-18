@@ -139,6 +139,42 @@ A recommendation is marked as requiring operator approval. Applying it is a
 separate explicit operator action. Pause the schedule with
 `systemctl --user disable --now aos-provider-lab.timer`.
 
+### Scheduled V2 retry (opt-in, separate from manual paced v2)
+
+The default timer still runs scheduled V1. Neither merging nor previewing
+this change starts a V2 batch. Use the same state root and billing-disabled
+policy as V1. This example only previews the proposed settings.
+
+```sh
+pnpm provider:lab autopilot --preview --version v2 \
+  --service-timeout-seconds 1200 --interval-seconds 20 \
+  --config "$HOME/.config/aos/provider-lab.json" \
+  --out "$HOME/.local/state/aos/provider-lab"
+```
+
+Before a separately approved live run, verify the effective service timeout.
+The shipped 10-minute unit is too short. The timeout argument is an operator
+declaration, not a systemd probe. V2 rejects declarations below 20 minutes
+and stops admitting work at an 18-minute batch deadline, allowing time to
+save partial evidence. It defers a start too close to UTC midnight.
+
+Request starts are 20 seconds apart by default (35 gaps take 700 seconds).
+Choose 15–20 whole seconds before the first run. Changing the interval after
+evidence exists is rejected. Both arms keep their 3s and 6s deadlines and
+all acceptance gates. The V2 summary, model reports and runs live under
+`gemini-task-shadow-autopilot-v2/` within the state root. The default status
+view still reads V1. Both versions claim the same root UTC day file before
+sending. Never pass the V2 subdirectory as the state root.
+
+All 36 requests are needed to score a run. A 429 consumes one physical
+request and defers the batch. No partial runs are combined. The next
+eligible timer invocation retries a complete batch. Consecutive throttled
+batches wait at least 6, 12, 24 and then 48 hours plus up to one minute of
+stable jitter. Longer numeric provider hints take precedence. A daily quota
+signal imposes a conservative 25-hour minimum, so a daily slot may be
+skipped. See `retryNotBefore` in the V2 summary. A blocked slot consumes no
+claim or attempt. Six saved attempts still close the experiment.
+
 ## Ollama classification benchmark on a personal Mac
 
 Start the local Ollama server and install the candidate with `ollama pull qwen3:4b`.
