@@ -167,6 +167,16 @@ export class RegistryFederation {
     private readonly logger?: Logger,
   ) {}
 
+  // Preserve observedAt for unchanged preview/start pins. Never attach a cached
+  // installed package after the producer becomes unreachable or disables it.
+  async refreshInstalled(previous: string): Promise<boolean> {
+    try {
+      const snapshot = await this.source.snapshot();
+      if (snapshot.snapshotDigest !== previous) this.store(snapshot, this.now().toISOString());
+      return this.read().snapshotDigest === snapshot.snapshotDigest;
+    } catch { return false; }
+  }
+
   async sync(): Promise<RegistrySyncResult> {
     if (!this.config.enabled) return { ok: false, reason: "disabled" };
     const at = this.now().toISOString();

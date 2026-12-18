@@ -669,6 +669,16 @@ export const api = {
   assistants: () => req<Assistant[]>("/api/assistants"),
   changes: () => req<CapabilityChange[]>("/api/assistants/changes"),
   syncAssistant: (id: string) => req<unknown>(`/api/assistants/${id}/sync`, { method: "POST" }),
+  installedAgents: async () => {
+    const snapshot = await req<{assets: Array<{kind:string; enabled:boolean; installedAgent?: {
+      manifest?: {name?:string; id?:string; version?:string};
+    }}>}>("/api/registry/assets");
+    return snapshot.assets.flatMap(asset => {
+      const m = asset.installedAgent?.manifest;
+      return asset.kind === "skill" && typeof m?.name === "string" && typeof m.id === "string" && typeof m.version === "string"
+        ? [{id:m.id, name:m.name, version:m.version, enabled:asset.enabled}] : [];
+    });
+  },
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

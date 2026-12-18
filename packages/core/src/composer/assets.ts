@@ -129,12 +129,22 @@ export function assetsStage(
   const excludedRefs = new Map(excluded.map((e) => [e.ref, e.reason]));
   const assets = [...registry.assets].sort((a, b) => byCodeUnit(a.id, b.id));
 
+  const goal = " " + inputs.task.goal.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   const evaluated: Evaluated[] = assets.map((asset) => {
     const hard = hardFilter(asset, inputs, harness);
-    const matched = sortedUnique(asset.tags.filter((t) => wanted.has(t)));
+    const agent = asset.installed;
+    const matched = agent
+      ? sortedUnique(asset.tags.filter(t => goal.includes(" " + t.replace(/-/g, " ") + " ")))
+      : sortedUnique(asset.tags.filter((t) => wanted.has(t)));
+    if (agent?.id === "diy" && inputs.task.continuingProject) matched.push("project-plan");
+    if (agent && (!matched.length || registry.stale ||
+        (agent.needsApproval && inputs.workspacePolicy.approvalMode === "read-only"))) {
+      hard.filter ??= "disabled_in_producer";
+    }
     const hasStaleOptIn = !hard.optIn && inputs.optIns.some((o) => o.assetId === asset.id);
     const evidence = [
       ...hard.detail,
+      ...(agent ? ["installed agent " + agent.id + " " + agent.packageDigest] : []),
       `tags matched: ${matched.length ? matched.join(", ") : "none"}`,
       `lineage: ${asset.lineage.origin}`,
       trustEvidence(hard, hasStaleOptIn),
@@ -186,6 +196,15 @@ export function assetsStage(
     }
   }
 
+  // Neither a cap, renderer exclusion nor an override may orphan half a plugin.
+  const selected = new Set(finalIds);
+  finalIds = finalIds.filter(id => {
+    const entry = evaluated.find(e => e.asset.id === id)!;
+    const pair = entry.asset.installed;
+    if (!pair || (selected.has(pair.skillId) && selected.has(pair.serverId))) return true;
+    entry.filter = "missing_requirement";
+    return false;
+  });
   const finalSet = new Set(finalIds);
   const candidates: RawCandidate[] = evaluated.map((e) => ({ ref: e.asset.id, digest: e.asset.digest, evidence: e.evidence }));
   const filters: RawFilter[] = ASSET_FILTERS.flatMap((name): RawFilter[] => {

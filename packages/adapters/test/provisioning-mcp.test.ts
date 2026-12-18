@@ -216,3 +216,26 @@ describe("launch: the secret value reaches the process environment and nothing e
     expect(mcpSecretEnv(undefined, { EXAMPLE_TOKEN_REF: SECRET })).toEqual({});
   });
 });
+
+it("installed MCP calls await the kernel even with provider bypass enabled", async () => {
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  let options: Options | undefined;
+  const adapter = claude(((args: {options: Options}) => {
+    options = args.options;
+    return (async function* () { await wait; yield { type:"result" }; })();
+  }) as unknown as typeof query);
+  const server = launch({env:{}});
+  const profile = await verified(adapter, input("claude-code", [{ref:ref("installed.example.server",server),launch:server}]));
+  const handle = await adapter.start({...RUN,profile});
+  try {
+    const hook = options!.hooks!.PreToolUse![0]!.hooks[0]!;
+    const answer = hook({hook_event_name:"PreToolUse",tool_name:"mcp__installed_example_server__send",
+      tool_input:{},tool_use_id:"tool",session_id:"session",transcript_path:"",cwd:"/tmp"}, "tool", {signal:new AbortController().signal});
+    const event = (await adapter.events(handle)[Symbol.asyncIterator]().next()).value;
+    expect(event.type).toBe("approval.requested");
+    expect(event.payload.installedAgentReview).toBe(true);
+    await adapter.send(handle,{kind:"approval",requestId:event.payload.requestId,approved:false});
+    expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
+  } finally { finish(); }
+});
