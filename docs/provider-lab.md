@@ -4,6 +4,52 @@ The lab measures whether 6 seconds is worth recommending for operator shadow use
 
 The [versioned corpus](../apps/api/src/provider-lab/gemini-experiment.ts) has 18 synthetic goals, including the original 12 pilot prompts and three new approval/control pairs. The labels cover coding, review, research, and general. Shared pushes, customer publication and production deployments require approval. The paired controls keep the change, draft, or deployment rehearsal local. The first case runs 3s then 6s, the next reverses the order, and the pattern repeats. Each run sends at most 36 provider requests, sequentially, with zero retries. Each paired trial waits for the observation before moving on.
 
+## Offline intake comparison
+
+Run from the repository root. The first command prints the deterministic
+task-kind baseline. The second exports a collection plan without expected
+answers. The third reads individual saved runs and prints Markdown.
+
+```sh
+pnpm --silent --filter @agent-plane/api provider:lab intake
+pnpm --silent --filter @agent-plane/api provider:lab intake --plan
+pnpm --silent --filter @agent-plane/api provider:lab intake gemini-run.json ollama-run.json
+```
+
+This command never contacts a provider, reads a key, claims a day or updates
+the Lab summary. The approved-model list and promotion gates are unchanged.
+Only pass trusted local run records. The report checks structure and corpus
+identity but cannot attest to the model served, start state or origin.
+
+The common set is the 18 Hebrew and mixed-language cases above. The plan
+alternates 3s-first and 6s-first across cases. Each arm needs its own observed
+attempt. A 6s reply is never reused as a 3s measurement. Existing manual
+and scheduled Gemini V1/V2 JSON files retain their recorded arms. Original
+`ollama-classification-v1` JSON contributes only its 18 common 6s cases.
+The six Ollama holdouts, aggregate summaries and unrelated suites cannot
+supply paired evidence.
+
+For a new offline replay, retain the plan's schema version, experiment ID
+and cases digest. Add a unique run `id`, `mode` (`synthetic` or `live` for
+already recorded measurements), `experiment.model` and optionally a 64-hex
+`experiment.modelDigest`. Replace each plan row with its observation, e.g.
+
+```json
+{"caseId":"pilot-01","timeoutMs":3000,"startState":"unknown","result":{"outcome":"suggestion","elapsedMs":250,"kind":"review","approvalSuggested":false}}
+```
+
+Use `cold` only for a verified unloaded model and `warm` only for a verified
+resident model. Use `unknown` otherwise, including every legacy observation.
+Order alone cannot establish residency. Latencies are nearest-rank milliseconds
+across timed attempts, including timeouts and HTTP errors. They measure time
+to the observed outcome, not uncapped inference time.
+
+Kind and joint accuracy use recorded cases in that arm. Missing suggestions,
+late answers and errors earn no credit. Approval coverage uses required cases
+even when kind is wrong. False flags use cases without required approval.
+Compare complete arms only. An incomplete batch can describe availability
+but cannot establish a winner. Rules v1 has no approval output.
+
 ## Run on OCI
 
 From the lab worktree with dependencies installed, use the existing private Gemini key file. Run once per observation window and reuse the same absolute output directory. Use windows spread across the times you want to evaluate, with one invocation at a time.
