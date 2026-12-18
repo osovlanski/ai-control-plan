@@ -56,14 +56,43 @@ export function isCaseResult(value: unknown): value is CaseResult {
 
 const ratio = (n: number, d: number) => d ? n / d : null;
 
-// Two-sided 95% Wilson score interval. Repetitions never increase the sample size.
-function wilson(wins: number, n: number) {
+const alpha = 0.05;
+
+// Invert the upper binomial tail for the one-sided Clopper–Pearson lower bound.
+function exactLower(wins: number, n: number) {
+  if (wins === 0) return 0;
+  if (wins === n) return alpha ** (1 / n);
+
+  let logChoose = 0;
+  for (let k = 1; k <= Math.min(wins, n - wins); k++) {
+    logChoose += Math.log((n - k + 1) / k);
+  }
+
+  let lower = 0;
+  let upper = wins / n;
+  for (let step = 0; step < 53; step++) {
+    const p = (lower + upper) / 2;
+    const logFirst = logChoose + wins * Math.log(p) + (n - wins) * Math.log1p(-p);
+    // At p <= wins/n, subsequent terms decrease. Scale by the first
+    // term to keep the sum stable even if that term would underflow.
+    let term = 1;
+    let sum = 1;
+    const odds = p / (1 - p);
+    for (let k = wins; k < n; k++) {
+      term *= ((n - k) / (k + 1)) * odds;
+      sum += term;
+      if (term === 0) break;
+    }
+    if (logFirst + Math.log(sum) <= Math.log(alpha)) lower = p;
+    else upper = p;
+  }
+  return lower;
+}
+
+// Each endpoint has one-sided 95% coverage under independent Bernoulli sampling.
+function exactBounds(wins: number, n: number) {
   if (!n) return { lower: null, upper: null };
-  const z = 1.95996398454, z2 = z * z, p = wins / n;
-  const center = wins + z2 / 2;
-  const radius = z * Math.sqrt(n * p * (1 - p) + z2 / 4);
-  return { lower: wins === 0 ? 0 : (center - radius) / (n + z2),
-    upper: wins === n ? 1 : (center + radius) / (n + z2) };
+  return { lower: exactLower(wins, n), upper: 1 - exactLower(n - wins, n) };
 }
 
 // Bound every right-censored duration by [deadline, infinity]. Emit the
@@ -147,9 +176,9 @@ export function summarizeCases(rows: readonly CaseResult[], caseIds: readonly st
   const clusters = [...byCase.values()];
   const withAnswers = clusters.map(c => c.filter(delivered)).filter(c => c.length);
   const known = !scored.some(r => delivered(r) && r.mandatoryPass === null);
-  const mandatory = known ? wilson(withAnswers.filter(c => c.every(success)).length, withAnswers.length) : wilson(0, 0);
-  const availability = wilson(clusters.filter(c => c.every(delivered)).length, clusters.length);
-  const overall = known ? wilson(clusters.filter(c => c.every(success)).length, clusters.length) : wilson(0, 0);
+  const mandatory = known ? exactBounds(withAnswers.filter(c => c.every(success)).length, withAnswers.length) : exactBounds(0, 0);
+  const availability = exactBounds(clusters.filter(c => c.every(delivered)).length, clusters.length);
+  const overall = known ? exactBounds(clusters.filter(c => c.every(success)).length, clusters.length) : exactBounds(0, 0);
   const answers = scored.filter(delivered);
   const wins = answers.filter(success).length;
   const optional = answers.flatMap(r => r.optionalScore === null ? [] : [r.optionalScore]);

@@ -106,7 +106,7 @@ it("reopens, derives confidence from cases, and expires before approval does",()
   store.close(); store = new LabEvidenceStore(dir);
   const r = run();
   expect(r.proposed?.vector.quality).toBe(1);
-  expect(r.proposed?.bounds.mandatoryLower).toBeCloseTo(0.676,2);
+  expect(r.proposed?.bounds.mandatoryLower).toBeCloseTo(0.05 ** (1 / 8), 12);
   expect(r.proposed?.vector.p95Ms).toBeNull();
   cfg.riskTier = "approval";
   expect(run().proposed).toBeNull();
@@ -115,6 +115,27 @@ it("reopens, derives confidence from cases, and expires before approval does",()
   expect(run().diagnostics[0]?.reason).toBe("stale");
   expect(run().proposed).toBeNull();
 });
+it.each([58, 59])("evaluates the 0.95 approval floor with %i distinct failure-free cases", cases => {
+  const { input, policy } = vectorFixture();
+  const cfg = record(input, policy, undefined, 1, cases);
+  cfg.riskTier = "approval";
+
+  const result = compareLedger(store, input, cfg);
+
+  if (cases === 58) {
+    expect(result.proposed).toBeNull();
+    expect(result.diagnostics[0]?.reason).toBe("insufficient-confidence");
+  } else {
+    expect(result.proposed?.bounds.mandatoryLower).toBeGreaterThanOrEqual(0.95);
+  }
+});
+
+it("rejects a policy that lowers the approval floor", () => {
+  const { cfg, run } = fixture();
+  cfg.mandatoryLowerFloor.approval = 0.94;
+  expect(run).toThrow("Invalid ledger policy");
+});
+
 it("keeps point estimates out of confidence floors and does not guess latency",()=>{
   const {cfg,run}=fixture();
   cfg.preference.minQuality=0.8;

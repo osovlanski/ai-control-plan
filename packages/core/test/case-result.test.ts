@@ -25,14 +25,15 @@ it("counts clustered success once per case and compares fully observed windows o
   const complete = [ok,{...ok,caseId:"two"}];
   const a = summarizeCases(complete,ids);
   const b = summarizeCases([...complete,...complete.map(r=>({...r,windowId:"b"}))],ids);
-  expect(a.mandatoryLower).toBeCloseTo(0.34238);
+  expect(a.mandatoryLower).toBeCloseTo(Math.sqrt(0.05), 12);
   expect(b.mandatoryLower).toBe(a.mandatoryLower);
   const c = summarizeCases([...complete, {...ok,windowId:"b",windowStatus:"resumed"},
     {...timeout,windowId:"b",windowStatus:"resumed"}, {...ok,windowId:"c",windowStatus:"incomplete"},
     {...ok,windowId:"d",windowStatus:"abandoned",safety:"fail"}],ids);
   expect(c).toMatchObject({quality:1, safety:"fail", reliability:0.75, reliabilityMin:0.5, reliabilityMax:1,
     scheduled:8, attempted:6, distinctCases:2, completeWindows:2, scoredAnswers:3, scoredSlots:4});
-  expect(c.endToEndLower!).toBeLessThan(c.mandatoryLower!);
+  expect(c.endToEndLower).toBeCloseTo(1 - Math.sqrt(0.95), 12);
+  expect(c.endToEndUpper).toBeCloseTo(Math.sqrt(0.95), 12);
 });
 
 it("keeps mandatory failures independent from optional scores, unknowns and cost estimates",()=>{

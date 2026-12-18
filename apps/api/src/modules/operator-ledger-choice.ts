@@ -46,7 +46,7 @@ export function compareLedger(
   const { preference, quota, mandatoryLowerFloor: floors, riskTier } = policy;
   if (!["standard","approval"].includes(riskTier) ||
       ![floors.standard, floors.approval].every(f=>Number.isFinite(f) && f>=0 && f<=1) ||
-      floors.approval < floors.standard || (quota !== undefined &&
+      floors.approval < Math.max(0.95, floors.standard) || (quota !== undefined &&
         (!Number.isFinite(quota.maxUnitsPerAnswer) || quota.maxUnitsPerAnswer <= 0 ||
          !Number.isFinite(quota.weight) || quota.weight < 0 || quota.weight > 1)) ||
       new Set(policy.pins.map(p=>p.batchId)).size !== policy.pins.length) throw new Error("Invalid ledger policy");

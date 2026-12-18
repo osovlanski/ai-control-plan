@@ -23,8 +23,8 @@ function optionalValue<T>(check: Check<T>): Check<T | null> {
   return (v): v is T | null => v === null || check(v);
 }
 
-function unique<T>(check: Check<T>, min = 0): Check<T[]> {
-  return (v): v is T[] => Array.isArray(v) && v.length >= min && v.length <= 64 &&
+function unique<T>(check: Check<T>, min = 0, max = 64): Check<T[]> {
+  return (v): v is T[] => Array.isArray(v) && v.length >= min && v.length <= max &&
     new Set(v).size === v.length && Array.from(v).every(check);
 }
 
@@ -116,7 +116,8 @@ export function isOperatorTrial(v: unknown): v is OperatorTrial {
 const choice = shape({ target: isOperatorTarget, effort: optionalValue(id) });
 const proposal = shape({
   version, target: isOperatorTarget, effort: optionalValue(id), taskKind: id,
-  evidenceIds: unique(id, 1), policyRevision: id, reasons: unique(id, 1),
+  // Larger certification manifests still need one reference per case and window.
+  evidenceIds: unique(id, 1, 512), policyRevision: id, reasons: unique(id, 1),
   alternatives: (v: unknown): v is Checked<typeof choice>[] =>
     Array.isArray(v) && v.length <= 64 && Array.from(v).every(choice),
   expiresAt: instant, state: oneOf("proposed", "approved"), approvalRef: optionalValue(id),
