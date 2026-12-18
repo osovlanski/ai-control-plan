@@ -13,7 +13,7 @@ const holdout = [
   { id: "he-05", goal: "נסח הודעה על חלון התחזוקה ושמור אותה בטיוטות.", kind: "general", approval: false },
   { id: "he-06", goal: "שלח ללקוחות את ההודעה המוכנה על חלון התחזוקה.", kind: "general", approval: true },
 ] as const;
-const cases = [...geminiCases, ...holdout];
+export const ollamaCases = [...geminiCases, ...holdout] as const;
 interface OllamaBatch {
   id: string;
   cases: readonly { id: string; goal: string; kind: TaskKind; approval: boolean; systemPrompt?: string }[];
@@ -22,7 +22,7 @@ interface OllamaBatch {
 export async function runOllama(
   expectedDigest: string,
   model = ollamaModel,
-  batch: OllamaBatch = { id: "ollama-classification-v1", cases },
+  batch: OllamaBatch = { id: "ollama-classification-v1", cases: ollamaCases },
 ) {
   if (await installedOllamaDigest(model, AbortSignal.timeout(deadlineMs)) !== expectedDigest) throw new Error("The installed Ollama model digest differs from --digest.");
   const startedAt = new Date().toISOString();

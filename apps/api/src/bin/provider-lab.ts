@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { experiment, maxRequests, pacedExperiment } from "../provider-lab/gemini-experiment.js";
+import { intakePlan, intakeReport } from "../provider-lab/intake.js";
 import { renderReport } from "../provider-lab/report.js";
 import { atomicWrite, readRuns, writeRun } from "../provider-lab/results.js";
 import { runAutopilot } from "../provider-lab/autopilot.js";
@@ -9,6 +10,7 @@ import { runGemini } from "../provider-lab/run-gemini.js";
 import { renderOllamaReport, runOllama } from "../provider-lab/run-ollama.js";
 
 const usage = `Usage:
+  pnpm provider:lab intake [--plan | RUN.json ...]
   pnpm provider:lab gemini (--live | --mock | --mock-error) --max-requests ${maxRequests} [--version v1|v2] --out DIR
   pnpm provider:lab ollama --live [--model qwen3:4b|qwen3:8b] --digest SHA256 --out DIR
   pnpm provider:lab report [--version v1|v2] --out DIR
@@ -18,7 +20,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      digest: { type: "string" }, model: { type: "string" }, config: { type: "string" }, preview: { type: "boolean" },
+      plan: { type: "boolean" }, digest: { type: "string" }, model: { type: "string" }, config: { type: "string" }, preview: { type: "boolean" },
       "service-timeout-seconds": { type: "string" }, "interval-seconds": { type: "string" },
       live: { type: "boolean" }, mock: { type: "boolean" }, "mock-error": { type: "boolean" },
       out: { type: "string" }, "max-requests": { type: "string" }, help: { type: "boolean" }, version: { type: "string" },
@@ -29,6 +31,19 @@ async function main() {
     return;
   }
   const [command] = positionals;
+  if (command === "intake") {
+    if (Object.keys(values).some(key => key !== "plan") || (values.plan && positionals.length !== 1)) throw new Error(usage);
+    if (values.plan) console.log(JSON.stringify(intakePlan(), null, 2));
+    else {
+      const inputs = positionals.slice(1).map(file => {
+        try { return JSON.parse(readFileSync(file, "utf8")) as unknown; }
+        catch { throw new Error("Cannot read intake evidence JSON."); }
+      });
+      console.log(intakeReport(inputs));
+    }
+    return;
+  }
+  if (values.plan) throw new Error(usage);
   const retry = command === "autopilot" && values.version === "v2";
   if (!retry && (values["service-timeout-seconds"] !== undefined || values["interval-seconds"] !== undefined)) throw new Error(usage);
   const modes = (["live", "mock", "mock-error"] as const).filter(mode => values[mode]);
