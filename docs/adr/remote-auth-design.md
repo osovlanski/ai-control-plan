@@ -485,6 +485,11 @@ remote callers" applies once the grant inventory lands. A grant set without `com
 is held to the 2.14 narrow-credential rules (idempotency key, `mcp.repos` alias) by the existing
 handlers. Grants are read from configuration on every request.
 
+On the private Web link, include `registry.read` in `api.remote.grants` to view Apps.
+The Apps Enable and Disable buttons require `commands.write`. With a read-only
+grant, the owner can inspect the app, its compatible runtimes and its digest pins.
+
+
 ### A6. Sessions, CSRF and streams
 
 As designed above, with: 256-bit handle in `__Host-acp_remote_session` (Strict); only hashes
