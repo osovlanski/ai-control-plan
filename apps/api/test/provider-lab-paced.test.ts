@@ -1,10 +1,11 @@
+import type * as Timers from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { maxRequests, scheduledExperiment } from "../src/provider-lab/gemini-experiment.js";
 import { runGemini } from "../src/provider-lab/run-gemini.js";
 
 const clock = vi.hoisted(() => ({ elapsed: 0 }));
 vi.mock("node:timers/promises", async importOriginal => {
-  const timers = await importOriginal<typeof import("node:timers/promises")>();
+  const timers = await importOriginal<typeof Timers>();
   return { ...timers, setTimeout: (ms: number) => {
     if (ms < 15000) return timers.setTimeout(ms);
     clock.elapsed += ms;
