@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { accountLedger, initAccountLedger, type AccountLimits } from "./account-reservation.js";
 import { jcs } from "@agent-plane/core";
+import { initGeminiExecution, isGeminiVersion, pinGeminiScope, readGeminiScope,
+  recordGeminiReceipt, validGeminiReceipt, type GeminiExecutionReceipt, type GeminiExecutionScope,
+} from "./gemini-execution.js";
 
 const second = 1000, hour = 3600 * second, day = 24 * hour;
 const date = (t: number) => Math.floor(t / day);
@@ -77,6 +80,7 @@ export interface RehearsalLimits {
   daily: number;
   expiresAtMs: number;
   account?: AccountLimits;
+  geminiExecution?: GeminiExecutionScope;
 }
 
 /** Dedicated offline SQLite database. Each reservation is committed before returning. */
@@ -91,6 +95,9 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
   }
   const { campaign, pool, track, windows } = plan;
   const gemini = track === "gab1";
+  const execution = bounds?.geminiExecution;
+  if (execution && (!gemini || !bounds?.account || !isGeminiVersion(execution.requestedModel) ||
+      !isGeminiVersion(execution.expectedVersion))) throw new Error("Invalid Gemini execution scope");
   const timeout = (gemini ? 120 : track.startsWith("A-") ? 1200 : 300) * second;
   const passes = windows.map((window, index) => ({ window, index, pass: 1 }));
   if (gemini) {
@@ -98,6 +105,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
   }
   const hash = createHash("sha256").update(jcs(plan)).digest("hex");
   initAccountLedger(db);
+  initGeminiExecution(db);
   db.exec(`CREATE TABLE IF NOT EXISTS lab_schedule_pool_v1(pool TEXT PRIMARY KEY, track TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_rehearsal_pool_v1(pool TEXT PRIMARY KEY, policy TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_schedule_v1(campaign TEXT PRIMARY KEY, hash TEXT NOT NULL);
@@ -132,6 +140,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
         db.prepare("INSERT INTO lab_rehearsal_pool_v1 VALUES (?,?)").run(pool, policy);
       }
     }
+    pinGeminiScope(db, campaign, execution);
     const hold = accountLedger(db,plan.targetHash,pool,bounds?.account);
     // An interrupted request is charged. No automatic replay of an unknown outcome.
     db.prepare(`UPDATE lab_reservation_v1 SET outcome='unknown', finished=deadline
@@ -190,15 +199,25 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
     return { status:"complete" };
   });
 
-  function finish(claim: string, now: number, outcome: Outcome | "unknown", retryAfterMs = 0) {
+  function finish(claim: string, now: number, outcome: Outcome | "unknown", retryAfterMs = 0,
+    receipt?: GeminiExecutionReceipt) {
     if (db.inTransaction) throw new Error("Independent transaction required");
     clock(now);
     if ((outcome !== "unknown" && !outcomes.includes(outcome)) || !digest(claim) || !Number.isSafeInteger(retryAfterMs) ||
         retryAfterMs < 0 || !Number.isSafeInteger(now + retryAfterMs)) throw new Error("Invalid settlement");
-    const result = db.prepare(`UPDATE lab_reservation_v1 SET outcome=?,finished=?,cooldown=?
-      WHERE campaign=? AND claim=? AND outcome IS NULL AND started<=? AND deadline>=?`)
-      .run(outcome, now, now + retryAfterMs, campaign, claim, now, now);
-    if (!result.changes) throw new Error("Unknown, late or already settled claim");
+    return db.transaction(() => {
+      const expectedVersion = readGeminiScope(db, campaign)?.expectedVersion;
+      if (receipt && (!expectedVersion || outcome !== "answered")) throw new Error("Unexpected Gemini execution receipt");
+      // A bad or duplicate receipt consumes the original hold and stops the campaign.
+      const settled = expectedVersion && outcome === "answered" &&
+        (!receipt || !validGeminiReceipt(receipt, expectedVersion) || !recordGeminiReceipt(db, claim, receipt))
+        ? "harness-fault" : outcome;
+      const result = db.prepare(`UPDATE lab_reservation_v1 SET outcome=?,finished=?,cooldown=?
+        WHERE campaign=? AND claim=? AND outcome IS NULL AND started<=? AND deadline>=?`)
+        .run(settled, now, now + retryAfterMs, campaign, claim, now, now);
+      if (!result.changes) throw new Error("Unknown, late or already settled claim");
+      return settled;
+    }).immediate();
   }
 
   function history() {
