@@ -1,3 +1,4 @@
+import { reconcileAgentSchedules } from "./modules/installed-agents.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { buildServer } from "./server.js";
@@ -43,7 +44,15 @@ registry.init();
 const reconciled = await orchestrator.reconcileOnBoot();
 await registry.syncChangedAll();
 // Never blocks boot: a failure keeps the cached snapshot and is logged with its reason.
-await registryFederation.sync();
+async function syncRegistry() {
+  const result = await registryFederation.sync();
+  if (result.ok) {
+    try { reconcileAgentSchedules(registryFederation.read().assets, scheduler.schedules, config.composer.assets.allowlist); }
+    catch { app.log.warn("Installed agent schedule reconciliation failed"); }
+  }
+  return result;
+}
+await syncRegistry();
 // O6 S3: Cockpit's memory bundle snapshot, same rules (feeds the memory shadow only).
 await memoryFederation.sync();
 // P0-4/P0-6: an acceptance run a crash interrupted is `crashed` (replay or blocked) before anything dispatches.
@@ -59,7 +68,7 @@ dispatcher.startTimer();
 // The daily job syncs the memory snapshot right after the registry's; a memory failure never fails the registry sync.
 const federations = {
   sync: async () => {
-    const result = await registryFederation.sync();
+    const result = await syncRegistry();
     await memoryFederation.sync().catch(() => undefined);
     return result;
   },

@@ -148,7 +148,11 @@ export function timeoutGuard(snap: GuardSnapshot, trigger: GuardTrigger): GuardD
 }
 
 export function toolPolicyGuard(snap: GuardSnapshot, trigger: GuardTrigger): GuardDirective {
-  if (trigger.kind === "event" && trigger.event.type === "approval.requested") return toolGateDirective(snap, trigger.gate);
+  if (trigger.kind === "event" && trigger.event.type === "approval.requested") {
+    const mandatory = (trigger.event.payload as {installedAgentReview?: unknown} | undefined)?.installedAgentReview === true;
+    return toolGateDirective(snap, mandatory && trigger.gate?.outcome !== "block"
+      ? {outcome:"prompt", reason:"installed agent requires human review"} : trigger.gate);
+  }
   if (trigger.kind !== "event" || trigger.event.type !== "tool.started") return CONTINUE("tool");
   const tools = snap.policy.tools;
   const name =

@@ -21,6 +21,7 @@
  * repo signals at the base commit, env var NAMES and commands on PATH that the snapshot's assets
  * require, and the hostnames the text guard refuses.
  */
+import { installedAsset, installedPairs } from "../installed-agents.js";
 import { createHash } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { hostname } from "node:os";
@@ -573,7 +574,8 @@ export class ComposerService implements DispatchComposer {
     };
     const storedKind = row.task_kind !== null && (TASK_KINDS as readonly string[]).includes(row.task_kind) ? (row.task_kind as TaskKind) : undefined;
     return {
-      task: { id: taskId, goal: intent.goal, constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
+      task: { id: taskId, goal: intent.goal,
+        ...(/^save it[.!]?$/i.test(intent.goal.trim()) && row.conversation_digest?.includes("project-plan") ? { continuingProject:true } : {}), constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
       repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId),
       registry,
       optIns: this.optIns(taskId),
@@ -618,11 +620,19 @@ export class ComposerService implements DispatchComposer {
         return { status: "no_snapshot", reason };
       }
     }
+    let fresh = !view.lastFailure;
+    if (view.assets.some(a => a.nativeKind === "installed-agent") ||
+        this.config.composer.assets.allowlist.some(pin => pin.id.startsWith("installed."))) {
+      fresh = await this.deps.federation.refreshInstalled(view.snapshotDigest);
+      view = this.deps.federation.read();
+    }
+    const pairs = installedPairs(view.assets);
     const assets: ComposerAsset[] = view.assets.map((a) => ({
       id: a.id, digest: a.digest, kind: a.kind, enabled: a.enabled, tags: a.tags, compatibility: a.compatibility,
       requirements: a.requirements, conflicts: a.conflicts, lineage: a.lineage, ...(a.mcp ? { mcp: a.mcp } : {}),
+      ...installedAsset(a, pairs, fresh),
     }));
-    return { status: "ok", snapshotDigest: view.snapshotDigest, observedAt: view.observedAt!, stale: view.stale, assets };
+    return { status: "ok", snapshotDigest: view.snapshotDigest!, observedAt: view.observedAt!, stale: view.stale, assets };
   }
 
   /** Only the names the snapshot's assets require: never every env var name, never a value. */

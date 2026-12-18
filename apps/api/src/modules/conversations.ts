@@ -75,9 +75,22 @@ export class ConversationService {
   /** The agent's last message on the mission's latest run: the closest thing to its final summary. */
   private finalSummary(taskId: string): string | null {
     const row = this.db.prepare(
-      `SELECT e.summary FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      `SELECT e.summary, e.payload FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
        AND e.type = 'message' AND e.summary IS NOT NULL AND e.summary != '' ORDER BY e.seq DESC LIMIT 1`,
-    ).get(taskId) as { summary: string } | undefined;
+    ).get(taskId) as { summary: string; payload: string | null } | undefined;
+    // Preserve the bounded card in follow-up context. Never quote arbitrary transcript text.
+    if (row?.payload) {
+      try {
+        const text = JSON.parse(row.payload)?.text;
+        if (typeof text === "string" && text.length <= 32768) {
+          const card = JSON.parse(/```project-plan\s+([\s\S]*?)```/.exec(text)?.[1] ?? text);
+          if (card?.type === "project-plan" && Array.isArray(card.data?.steps) && Array.isArray(card.data?.materials)) {
+            const compact = oneLine(redactText(JSON.stringify(card)));
+            if (compact.length <= 2400) return compact;
+          }
+        }
+      } catch { /* ordinary text uses the standard bounded summary */ }
+    }
     return row ? cut(oneLine(redactText(row.summary)), SUMMARY_MAX) : null;
   }
 

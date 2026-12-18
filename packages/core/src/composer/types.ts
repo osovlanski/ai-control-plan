@@ -40,6 +40,7 @@ export interface ComposerTask {
   constraints: readonly string[];
   /** The stored `tasks.task_kind` (classifier v1). Absent on a pre-031 task: v1 labels it at read time. */
   storedKind?: TaskKind;
+  continuingProject?: boolean;
 }
 
 // ---- stage 3 inputs ---------------------------------------------------------
@@ -48,7 +49,9 @@ export interface ComposerTask {
  * A registry asset as stage 3 sees it: the volatile fields (`installedAt`, `lastUsedAt`, `stats`)
  * are dropped, and `name`/`description` are never read, so third-party prose cannot enter a decision.
  */
-export type ComposerAsset = Pick<RegistryAsset, "id" | "digest" | "kind" | "enabled" | "tags" | "compatibility" | "requirements" | "conflicts" | "lineage" | "mcp">;
+export type ComposerAsset = Pick<RegistryAsset, "id" | "digest" | "kind" | "enabled" | "tags" | "compatibility" | "requirements" | "conflicts" | "lineage" | "mcp"> & {
+  installed?: {id: string; skillId: string; serverId: string; packageDigest: string; needsApproval: boolean};
+};
 
 export type RegistryView =
   /** Registry federation is off (`registry.cockpit.enabled: false`); bundles are off with it. */

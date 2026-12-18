@@ -1,3 +1,4 @@
+import { ProjectPlan } from "./ProjectPlan.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
@@ -96,6 +97,7 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
         <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
       </div>;
     })}
+    {expanded && snapshot && <ProjectPlan events={snapshot.events} />}
     {expanded && snapshot && <section className="shell-result-summary" aria-label="Mission result and verification">
       <div><strong>Result &amp; verification</strong><a href={`#/missions/${encodeURIComponent(task.id)}`}>Mission details</a></div>
       <p>Mission status <strong>{state.label}</strong></p>

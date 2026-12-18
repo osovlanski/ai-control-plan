@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { query, type McpServerConfig, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SpawnedProcess, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { query, type HookCallback, type McpServerConfig, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SpawnedProcess, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AdapterContextSample,
   AgentAdapter,
@@ -210,6 +210,27 @@ export class ClaudeAdapter implements AgentAdapter {
     this.runs.set(runId, state);
 
     const handle: RunHandle = { runId, assistantId: this.id };
+    const installed = run.profile?.launch.harness === "claude-code"
+      ? Object.entries(run.profile.launch.mcpServers).filter(([,s]) => s.asset.id.startsWith("installed."))
+      : [];
+    // A manifest cannot exempt itself. Only the reviewed local DIY release has
+    // exemptions. Unknown tools, revisions and packages require a human reply.
+    const review: HookCallback = async (input, _id, {signal}) => {
+      if (input.hook_event_name !== "PreToolUse") return {};
+      const match = installed.find(([name]) => input.tool_name.startsWith("mcp__" + name + "__"));
+      if (!match) return {};
+      const [name, server] = match;
+      const tool = input.tool_name.slice(("mcp__" + name + "__").length);
+      if (server.asset.id === "installed.diy.server" &&
+          server.args.at(-1) === "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2" &&
+          /^diy[.](plan_project|list_materials|estimate_cost|save_project|list_projects|update_status)$/.test(tool)) return {};
+      const deny = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"deny" as const}};
+      if (signal.aborted || run.permissionPolicy.mode === "read-only") return deny;
+      const answer = await this.onPermissionRequest(runId, input.tool_name,
+        {arguments:input.tool_input}, {signal, title:"Review installed agent call " + input.tool_name}, true);
+      // Leave ordinary provider permissions and deny rules intact after review.
+      return answer.behavior === "allow" && !signal.aborted ? {} : deny;
+    };
 
     // Live-input mode mints the CLI session id here rather than reading it back
     // from `system/init`, because the session-addressed input adapter needs the
@@ -246,6 +267,7 @@ export class ClaudeAdapter implements AgentAdapter {
           : this.options.profile
             ? { settings: profileSettings(this.options.profile), strictMcpConfig: true, mcpServers: this.options.profile.mcpServers }
             : {}),
+        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[review] }] } } : {}),
         allowedTools: [...SEARCH_TOOL_RULES],
         permissionMode: run.permissionPolicy.mode === "auto-approve" ? "bypassPermissions" : "default",
         allowDangerouslySkipPermissions: run.permissionPolicy.mode === "auto-approve" ? true : undefined,
@@ -539,6 +561,7 @@ export class ClaudeAdapter implements AgentAdapter {
     toolName: string,
     input: Record<string, unknown>,
     opts: { signal: AbortSignal; title?: string },
+    installedAgentReview = false,
   ): Promise<PermissionResult> {
     const state = this.runs.get(runId);
     if (!state) return Promise.resolve({ behavior: "deny", message: "Run no longer active" });
@@ -548,7 +571,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ts: new Date().toISOString(),
       type: "approval.requested",
       summary: opts.title ?? `Allow ${toolName}?`,
-      payload: { requestId, tool: toolName, input, title: opts.title },
+      payload: { requestId, tool: toolName, input, title: opts.title, ...(installedAgentReview ? {installedAgentReview:true} : {}) },
     });
     return new Promise<PermissionResult>((resolve) => {
       state.pendingApprovals.set(requestId, resolve);
@@ -844,7 +867,10 @@ export function provisionedOptions(profile: VerifiedProfile): Pick<Options, "set
       command: server.command,
       args: [...server.args],
       // A reference the CLI expands from its own environment, never the value: this config is argv.
-      env: Object.fromEntries(Object.keys(server.envRefs).map((envVar) => [envVar, `\${${envVar}}`])),
+      env: {
+        ...Object.fromEntries(Object.keys(server.envRefs).map((envVar) => [envVar, `\${${envVar}}`])),
+        ...(server.asset.id.startsWith("installed.") ? { AOS_RUN_PROFILE: profile.root } : {}),
+      },
     }])),
     settings: { disableClaudeAiConnectors: launch.disableClaudeAiConnectors },
     ...(launch.systemPromptAppend !== undefined
