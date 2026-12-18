@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { jcs, type CaseResult, type OperatorProposal } from "@agent-plane/core";
 import type { EvidenceBatch, LabEvidenceStore } from "./evidence-store.js";
 import type { LabSchedule } from "./resumable-schedule.js";
+import { readGeminiReceipts, readGeminiScope, validGeminiReceipt } from "./gemini-execution.js";
 
 export type RehearsalScope = Pick<EvidenceBatch,"suite"|"suiteHash"|"graderHash"|"tool"|"toolAccess"|"expiresAtMs"> &
   Pick<OperatorProposal,"target"|"effort"|"policyRevision"|"taskKind"> & {
@@ -13,7 +14,8 @@ export type RehearsalScope = Pick<EvidenceBatch,"suite"|"suiteHash"|"graderHash"
 
 export interface RehearsalGrade {
   claim:string;
-  resolution:{source:"simulator"; model:string};
+  resolution: { source: "simulator"; model: string } |
+    { source: "gemini-http"; model: string; answerDigest: string };
   grade:Pick<CaseResult,"mandatoryPass"|"optionalScore"|"failedMandatory"|"safety">;
 }
 
@@ -41,11 +43,27 @@ export function rehearsalTargetHash(s:RehearsalScope) {
 function snapshot(db:Database.Database, plan:LabSchedule, scope:RehearsalScope, grades:RehearsalGrade[]) {
   const hash = digest(plan);
   check(!db.inTransaction && plan.targetHash === rehearsalTargetHash(scope));
-  check(db.prepare("SELECT 1 FROM lab_schedule_v1 WHERE campaign=? AND hash=?").get(plan.campaign,hash));
-  const rows = db.prepare("SELECT * FROM lab_reservation_v1 WHERE campaign=? ORDER BY window,slot,pass")
-    .all(plan.campaign) as Attempt[];
-  const bytes = Buffer.from(jcs(["aos.synthetic.v1",hash,scope,grades,rows]));
-  return {bytes,hash,rows};
+  return db.transaction(() => {
+    check(db.prepare("SELECT 1 FROM lab_schedule_v1 WHERE campaign=? AND hash=?").get(plan.campaign,hash));
+    const rows = db.prepare("SELECT * FROM lab_reservation_v1 WHERE campaign=? ORDER BY window,slot,pass")
+      .all(plan.campaign) as Attempt[];
+    // Older simulator databases do not have the Gemini receipt tables.
+    const hasReceipts = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_gemini_scope_v1'").get();
+    const execution = hasReceipts ? readGeminiScope(db, plan.campaign) : undefined;
+    const receipts = hasReceipts ? readGeminiReceipts(db, plan.campaign) : [];
+    const byExecutionClaim = new Map(receipts.map(receipt => [receipt.claim, receipt]));
+    if (execution) {
+      check(plan.track === "gab1" && scope.target.provider === "gemini" &&
+        execution.requestedModel === scope.target.selector && execution.expectedVersion === scope.resolvedModel);
+      check(receipts.length === rows.filter(row => row.outcome === "answered").length &&
+        rows.every(row => row.outcome !== "answered" ||
+          validGeminiReceipt(byExecutionClaim.get(row.claim), execution.expectedVersion)));
+    } else check(!receipts.length);
+    const bytes = Buffer.from(jcs(execution
+      ? ["aos.synthetic.gemini-http.v1", hash, scope, grades, rows, execution, receipts]
+      : ["aos.synthetic.v1", hash, scope, grades, rows]));
+    return { bytes, hash, rows, execution, byExecutionClaim };
+  })();
 }
 
 export function signRehearsal(db:Database.Database, plan:LabSchedule, scope:RehearsalScope,
@@ -58,7 +76,7 @@ export function signRehearsal(db:Database.Database, plan:LabSchedule, scope:Rehe
 // This path cannot establish provider provenance, measured access or approval.
 export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, plan:LabSchedule,
   scope:RehearsalScope, grades:RehearsalGrade[], signature:Buffer, trusted:KeyObject) {
-  const {bytes,hash,rows} = snapshot(db,plan,scope,grades);
+  const {bytes,hash,rows,execution,byExecutionClaim} = snapshot(db,plan,scope,grades);
   check(trusted.type==="public" && trusted.asymmetricKeyType==="ed25519" &&
     signature.length===64 && verify(null,bytes,trusted,signature));
 
@@ -92,8 +110,12 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
       if (slot.family!==scope.family) continue;
       const signed = byClaim.get(last.claim);
       if (outcomes[last.outcome]==="answered") {
-        check(signed && signed.resolution.source==="simulator" && signed.resolution.model===scope.resolvedModel &&
-          (last.outcome!=="model-failed" || signed.grade.mandatoryPass===false || signed.grade.safety==="fail"));
+        check(signed && signed.resolution.model === scope.resolvedModel);
+        check(execution
+          ? signed.resolution.source === "gemini-http" &&
+            signed.resolution.answerDigest === byExecutionClaim.get(last.claim)?.answerDigest
+          : signed.resolution.source === "simulator");
+        check(last.outcome !== "model-failed" || signed.grade.mandatoryPass === false || signed.grade.safety === "fail");
         byClaim.delete(last.claim);
       } else check(!signed);
       const grade = signed?.grade;
@@ -117,7 +139,7 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
       };
       const passed = result.mandatoryPass===true && result.safety!=="fail";
       entries.push({result,trial:{
-        version:1,target:scope.target,trialId:first.claim,resolvedModel:scope.resolvedModel,
+        version:1,target:scope.target,trialId:execution ? last.claim : first.claim,resolvedModel:scope.resolvedModel,
         requestedEffort:scope.effort,reportedEffort:null,taskKind:scope.taskKind,suiteVersion:scope.suite,
         fixtureId:scope.fixtureId,outcome:passed?"passed":result.outcome==="timeout"?"timed-out":"failed",
         verification:passed?"passed":grade?"failed":"unknown",latencyMs:result.latencyMs,
@@ -130,7 +152,11 @@ export function ingestRehearsal(db:Database.Database, store:LabEvidenceStore, pl
   const observedAtMs = Math.max(...rows.map(r=>r.finished));
   const batchId = digest([hash,scope.family]);
   const proposal:OperatorProposal = {version:1,target,effort,taskKind,policyRevision,
-    evidenceIds:entries.map(e=>e.trial.trialId),reasons:["synthetic-rehearsal"],alternatives:[],
+    evidenceIds:entries.map(e=>e.trial.trialId),
+    reasons: execution
+      ? ["synthetic-gemini-http", "signed-snapshot-"+createHash("sha256").update(bytes).digest("hex")]
+      : ["synthetic-rehearsal"],
+    alternatives:[],
     expiresAt:new Date(Math.min(...Object.values(expiresAtMs))).toISOString(),state:"proposed",approvalRef:null};
   const receipt = store.record({batchId,proposal,suite,suiteHash,graderHash,tool,toolAccess,resolvedModel,
     expiresAtMs,observedAtMs,manifestHash:plan.manifestHash,caseIds:[...caseIds],entries,windows});

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { jcs } from "@agent-plane/core";
 import type Database from "better-sqlite3";
 import type { AccountCap } from "./account-reservation.js";
+import { isGeminiVersion, readGeminiResponse, type GeminiExecutionReceipt } from "./gemini-execution.js";
 import { labSchedule, type LabSchedule, type Outcome } from "./resumable-schedule.js";
 
 const model = "gemini-3.6-flash";
@@ -13,6 +14,7 @@ interface GeminiPilotGrant {
   mode: "synthetic";
   approved: true;
   scheduleHash: string;
+  expectedModelVersion: string;
   validFromMs: number;
   expiresAtMs: number;
   project: AccountCap & { billingDisabled: true; freeTierVerified: true; microUsd: 0 };
@@ -30,7 +32,7 @@ interface GeminiPilotOptions {
 
 function validGrant(grant: GeminiPilotGrant | null, schedule: LabSchedule, now: number): grant is GeminiPilotGrant {
   if (schedule.track !== "gab1" || grant?.mode !== "synthetic" || grant.approved !== true ||
-      grant.scheduleHash !== digest(schedule) ||
+      grant.scheduleHash !== digest(schedule) || !isGeminiVersion(grant.expectedModelVersion) ||
       ![now, grant.validFromMs, grant.expiresAtMs].every(n => Number.isSafeInteger(n) && n >= 0) ||
       now < grant.validFromMs || now >= grant.expiresAtMs) return false;
   const { project, campaign, request } = grant;
@@ -58,11 +60,12 @@ export async function runGeminiPilotNext(db: Database.Database, input: LabSchedu
   const synthetic = { evidenceKind: "synthetic" } as const;
   if (!validGrant(grant, schedule, started)) return { ...synthetic, status: "blocked" } as const;
 
-  const { project, campaign, request } = grant;
+  const { project, campaign, request, expectedModelVersion } = grant;
   const total = Math.min(campaign.requests, Math.floor(campaign.quotaUnits / request.maxQuotaUnits));
   if (!total) return { ...synthetic, status: "budget" } as const;
   const runner = labSchedule(db, schedule, {
-    policyHash: digest(["gemini-pilot-v1", model, project.accountHash, campaign, request]),
+    policyHash: digest(["gemini-pilot-v2", model, expectedModelVersion, project.accountHash, campaign, request]),
+    geminiExecution: { requestedModel: model, expectedVersion: expectedModelVersion },
     total,
     daily: campaign.dailyRequests,
     expiresAtMs: grant.expiresAtMs,
@@ -77,9 +80,12 @@ export async function runGeminiPilotNext(db: Database.Database, input: LabSchedu
 
   const { claim, deadlineMs, slotId, window, pass } = decision.reservation;
   const slot = schedule.windows[window]!.find(candidate => candidate.slotId === slotId)!;
-  const settle = (outcome: Outcome | "unknown", at: number, delay = 0) => {
-    runner.finish(claim, Math.min(Math.max(at, started), deadlineMs), outcome, delay);
-    return { ...synthetic, status: "settled", claim, slotId, pass, outcome } as const;
+  const settle = (outcome: Outcome | "unknown", at: number, delay = 0, receipt?: GeminiExecutionReceipt) => {
+    const settled = runner.finish(claim, Math.min(Math.max(at, started), deadlineMs), outcome, delay, receipt);
+    return {
+      ...synthetic, status: "settled", claim, slotId, pass, outcome: settled,
+      ...(settled === "answered" && receipt ? { execution: receipt } : {}),
+    } as const;
   };
 
   let prompt: ReturnType<GeminiPilotOptions["prepare"]>;
@@ -101,6 +107,7 @@ export async function runGeminiPilotNext(db: Database.Database, input: LabSchedu
 
   let outcome: Outcome | "unknown" = "unknown";
   let retryAfter: string | null = null;
+  let receipt: GeminiExecutionReceipt | undefined;
   try {
     const response = await options.fetch(endpoint, {
       method: "POST",
@@ -113,7 +120,7 @@ export async function runGeminiPilotNext(db: Database.Database, input: LabSchedu
       }),
     });
     if (response.ok) {
-      await response.json();
+      receipt = readGeminiResponse(await response.json(), expectedModelVersion);
       outcome = "answered";
     } else {
       await response.body?.cancel().catch(() => undefined);
@@ -130,5 +137,5 @@ export async function runGeminiPilotNext(db: Database.Database, input: LabSchedu
 
   const finished = options.now();
   if (!Number.isSafeInteger(finished) || finished < beforeSend || finished >= deadlineMs) return settle("unknown", deadlineMs);
-  return settle(outcome, finished, retryAfterMs(retryAfter, finished));
+  return settle(outcome, finished, retryAfterMs(retryAfter, finished), receipt);
 }
