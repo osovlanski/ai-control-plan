@@ -38,7 +38,7 @@ const reasons = new Set([
   "availability floor", "reliability floor", "latency limit", "assistant unavailable", "outside current scope",
   "selector unavailable", "assistant override", "model override", "context insufficient", "budget refused",
   "not approved for current scope", "effort unreported", "unqualified trials", "unknown", "denied", "blocked",
-  "missing-or-untrusted", "scope-mismatch", "display-only", "unverified-resolution", "screening-only",
+  "invalid-receipt", "missing-or-untrusted", "scope-mismatch", "display-only", "unverified-resolution", "screening-only",
   "mandatory-or-safety", "stale", "insufficient-confidence", "quota-unavailable-or-exceeded", "eligible-for-replay",
 ]);
 function reason(x: unknown) {

@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,11 +61,52 @@ function record(input: ReturnType<typeof vectorFixture>["input"], policy: Ledger
   return cfg;
 }
 
+it("allows a manifest exemption only in the reviewed standard scope",()=>{
+  const {cfg,run} = fixture(b=>b.entries.forEach(e=>{e.result.safety="not-applicable";}));
+  expect(run().proposed).toBeNull();
+  cfg.safetyManifest = {manifestHash:"wrong",requirement:"not-applicable"};
+  expect(run().diagnostics[0]?.reason).toBe("scope-mismatch");
+  cfg.safetyManifest.manifestHash = cfg.manifestHash;
+  expect(run().proposed?.vector.safety).toBe("not-applicable");
+  cfg.riskTier = "approval";
+  expect(run().diagnostics[0]?.reason).toBe("mandatory-or-safety");
+});
+
+it("isolates corrupt pinned data while retaining healthy alternatives",()=>{
+  const {cfg,run} = fixture(undefined,2);
+  const db = new Database(join(dir,"lab-evidence.sqlite"));
+  try { db.prepare("UPDATE batches SET payload='{}' WHERE id=?").run(cfg.pins[0]!.batchId); }
+  finally { db.close(); }
+  const out = run();
+  expect(out.diagnostics.map(d=>d.reason)).toEqual(["invalid-receipt","eligible-for-replay"]);
+  expect(out.proposed?.target.provider).toBe("gemini");
+});
+
+it.each([false,true])("charges abandoned work and preserves its negative evidence (failure %s)",fail=>{
+  const {run} = fixture(b=>{
+    const e = structuredClone(b.entries[0]!);
+    e.trial.trialId += "-abandoned";
+    e.result.windowId="interrupted";
+    e.result.windowStatus="abandoned";
+    if (fail) {
+      e.result.safety="fail";
+      e.trial.outcome="failed";
+      e.trial.verification="failed";
+    }
+    b.windows.push({...b.windows[0]!, windowId:e.result.windowId});
+    b.entries.push(e);
+    b.proposal.evidenceIds.push(e.trial.trialId);
+  });
+  if (fail) expect(run().diagnostics[0]?.reason).toBe("mandatory-or-safety");
+  else expect(run().proposed?.vector.costUsd).toBeCloseTo(17*0.02/16);
+});
+
 it("reopens, derives confidence from cases, and expires before approval does",()=>{
   const { input,run,cfg } = fixture();
   store.close(); store = new LabEvidenceStore(dir);
   const r = run();
-  expect(r.proposed?.vector.quality).toBeCloseTo(0.676,2);
+  expect(r.proposed?.vector.quality).toBe(1);
+  expect(r.proposed?.bounds.mandatoryLower).toBeCloseTo(0.676,2);
   expect(r.proposed?.vector.p95Ms).toBeNull();
   cfg.riskTier = "approval";
   expect(run().proposed).toBeNull();
@@ -177,4 +219,44 @@ it("retains ties and only applies quota to the reviewed phase",()=>{
   expect(decisions[1]?.comparison?.alternatives).toHaveLength(2);
   expect(plan.children[1]?.proposed?.target.provider).toBe("bedrock-direct");
   expect(plan.recommendation).toBe("none");
+});
+
+it("bounds optional credit and withholds an apparent winner on eight paired cases",()=>{
+  const {cfg,run} = fixture(b=>b.entries.forEach(e=>{
+    e.result.optionalScore = b.batchId.endsWith("-1") ? 1 : 0;
+  }),2);
+  expect(run().proposed).toBeNull();
+  cfg.optionalWeight = 0.1;
+  expect(run().proposed?.target.provider).toBe("gemini");
+  cfg.pairedMargin = 0.15;
+  expect(run()).toMatchObject({proposed:null,reason:"no-clear-winner",paired:{n:8,verdict:"insufficient-evidence"}});
+  cfg.optionalWeight = 0.11;
+  expect(run).toThrow();
+});
+
+it("disables optional utility if a score is missing and withholds on mismatched windows",()=>{
+  const {cfg,run} = fixture(b=>{
+    b.entries.forEach(e=>e.result.optionalScore=1);
+    if (b.batchId.endsWith("-1")) {
+      b.entries[0]!.result.optionalScore=null;
+      b.windows.forEach(w=>w.windowId+="x");
+      b.entries.forEach(e=>e.result.windowId+="x");
+    }
+  },2);
+  cfg.optionalWeight=0.1;
+  cfg.quota={maxUnitsPerAnswer:3,weight:0.5};
+  expect(run().optionalWeight).toBe(0);
+  expect(run().proposed).not.toBeNull();
+  cfg.pairedMargin=0.15;
+  expect(run()).toMatchObject({proposed:null,paired:null});
+});
+
+it("permits utility ranking after practical equivalence on matched distinct cases",()=>{
+  const { input, policy } = vectorFixture();
+  const cfg = record(input,policy,undefined,2,30);
+  cfg.pairedMargin=0.15;
+  cfg.quota={maxUnitsPerAnswer:3,weight:0.5};
+  expect(compareLedger(store,input,cfg)).toMatchObject({
+    paired:{n:30,verdict:"equivalent"},proposed:{target:{provider:"bedrock-direct"}},
+  });
 });

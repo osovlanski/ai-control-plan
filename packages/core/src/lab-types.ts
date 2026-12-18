@@ -25,7 +25,7 @@ export interface LabVector {
   reliability: number | null; // worst window average quality incl failures as 0, null if <2 windows
   p95Ms: number | null; // only estimable with sufficient uncensored data
   costUsd: number | null; // per answer incl failures
-  safety: "pass" | "fail" | "unknown";
+  safety: "pass" | "fail" | "unknown" | "not-applicable";
   mandatory: "pass" | "fail" | "unknown";
   optionalScore?: number | null;
 }
