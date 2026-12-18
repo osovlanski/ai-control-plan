@@ -7,6 +7,7 @@ import { StandaloneShell } from "./shell/StandaloneShell.js";
 import type { NewTaskDraftHandle } from "./NewTask.js";
 import { MissionIdeas } from "./shell/MissionIdeas.js";
 import { ScheduledMissions } from "./shell/ScheduledMissions.js";
+import { Apps } from "./shell/Apps.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
 import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
@@ -107,11 +108,12 @@ export function App() {
       taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
     {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId} focusApproval={route.focus === "approval"}
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
+    {route.screen === "apps" && <Apps />}
     {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
       <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
-    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
+    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
       <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
   </WorkspaceFrame>;
 }

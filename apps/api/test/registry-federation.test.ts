@@ -321,4 +321,18 @@ describe("GET /api/registry/assets", () => {
     const changes = await built.app.inject({ method: "GET", url: "/api/registry/changes", headers: { authorization: `Bearer ${secretWith(cfgDir, ["registry.read"])}` } });
     expect(changes.json()).toEqual({ changes: [] });
   });
+  it("guards app reads and writes with separate capabilities", async () => {
+    const cfgDir = loadConfig({ AGENT_PLANE_HOME: home }).dir;
+    const reader = { authorization: `Bearer ${secretWith(cfgDir, ["registry.read"])}` };
+    const withoutRead = { authorization: `Bearer ${secretWith(cfgDir, ["tasks.read"])}` };
+    const writer = { authorization: `Bearer ${secretWith(cfgDir, ["commands.write"])}` };
+    const list = "/api/installed-agents";
+    expect((await built.app.inject({ url: list, headers: reader })).json()).toEqual([]);
+    const denied = await built.app.inject({ url: list, headers: withoutRead });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).toEqual({ error: "registry.read required" });
+    expect((await built.app.inject({ method: "POST", url: list + "/diy/disable", headers: reader })).statusCode).toBe(403);
+    expect((await built.app.inject({ method: "POST", url: list + "/diy/disable", headers: writer })).statusCode).toBe(404);
+  });
+
 });

@@ -83,9 +83,18 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
   };
+  const route = snapshot?.routing.at(-1);
+  const noAssistant = route?.explanation.ruleFired === "no-eligible-candidate";
+  const attachedApps = snapshot?.detail.attachedApps ?? [];
+  const matchingApps = snapshot?.detail.matchingApps ?? [];
   return <div className="mission-conversation">
     <div className="shell-conversation-head"><Heading>{task.goal}</Heading><span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span></div>
     <p className="fine-print shell-next-step">{nextStep(effective, state.label)}</p>
+    {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
+    {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
+      <strong>No eligible assistant</strong>
+      {matchingApps.map(name => <p key={name}>{name} needs a runtime with skill + MCP support. None is available now.</p>)}
+    </div>}
     {loading && <p role="status">Checking for approvals…</p>}
     {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
     {pending.map(a => {

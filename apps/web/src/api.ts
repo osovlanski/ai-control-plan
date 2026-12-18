@@ -348,7 +348,20 @@ export interface Conversation {
   truncated: boolean;
 }
 
+export interface InstalledApp {
+  id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  pinned: boolean;
+  runtimes: string[];
+  toolCount: number;
+  effects: string[];
+}
+
 export interface TaskDetail {
+  attachedApps?: string[];
+  matchingApps?: string[];
   sourceIdea?: MissionIdeaSource;
   /** API 2.17; absent on an older plane, null when the task has no Harness verification. */
   verification?: TaskVerificationSummary | null;
@@ -669,16 +682,9 @@ export const api = {
   assistants: () => req<Assistant[]>("/api/assistants"),
   changes: () => req<CapabilityChange[]>("/api/assistants/changes"),
   syncAssistant: (id: string) => req<unknown>(`/api/assistants/${id}/sync`, { method: "POST" }),
-  installedAgents: async () => {
-    const snapshot = await req<{assets: Array<{kind:string; enabled:boolean; installedAgent?: {
-      manifest?: {name?:string; id?:string; version?:string};
-    }}>}>("/api/registry/assets");
-    return snapshot.assets.flatMap(asset => {
-      const m = asset.installedAgent?.manifest;
-      return asset.kind === "skill" && typeof m?.name === "string" && typeof m.id === "string" && typeof m.version === "string"
-        ? [{id:m.id, name:m.name, version:m.version, enabled:asset.enabled}] : [];
-    });
-  },
+  installedAgents: () => req<InstalledApp[]>("/api/installed-agents"),
+  setInstalledAgentEnabled: (id: string, enabled: boolean) =>
+    req<{ ok: true }>(`/api/installed-agents/${encodeURIComponent(id)}/${enabled ? "enable" : "disable"}`, { method: "POST" }),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

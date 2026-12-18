@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { RegistryAsset, Schedule } from "@agent-plane/core";
-import { installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
+import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
 function fixture(effect: string) {
@@ -56,4 +56,17 @@ it("requires a needs-you decision even with auto approval, and preserves blocks"
     runId:"run" as never,ts:"2026-12-18T10:00:00Z"} as const;
   expect(toolPolicyGuard(snapshot,{kind:"event",atMs:0,event}).action).toBe("pause");
   expect(toolPolicyGuard(snapshot,{kind:"event",atMs:0,event,gate:{outcome:"block",reason:"deny"}}).action).toBe("cancel");
+});
+
+it("projects one card per complete pair with support and both exact pins", () => {
+  const assets = fixture("read");
+  const harnesses = ["claude-code", "codex"] as const;
+  expect(installedAppCards(assets, assets, harnesses)).toEqual([{
+    id: "diy", name: "DIY", version: "1.0.0", enabled: true, pinned: true,
+    runtimes: ["claude-code"], effects: ["read"], toolCount: 1,
+  }]);
+  const disabled = assets.map(asset => ({ ...asset, enabled: false }));
+  expect(installedAppCards(disabled, assets.slice(0, 1), harnesses))
+    .toMatchObject([{ enabled: false, pinned: false }]);
+  expect(installedAppCards(assets.slice(0, 1), assets, harnesses)).toEqual([]);
 });

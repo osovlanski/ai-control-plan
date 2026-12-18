@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { APPLICATIONS, MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
 
 describe("application routes", () => {
-  it("opens Missions by default and round-trips all eight applications", () => {
+  it("opens Missions by default and round-trips all nine applications", () => {
     for (const hash of ["", "#", "#/", "#/missions", "#/missions/"]) expect(readRoute(hash)).toMatchObject({ screen: "shell", key: "shell" });
     expect(readRoute("#/shell")).not.toHaveProperty("taskId");
-    expect(APPLICATIONS).toHaveLength(8);
+    expect(APPLICATIONS).toHaveLength(9);
     for (const { screen } of APPLICATIONS) expect(readRoute(`#/${screen}`).screen).toBe(screen);
   });
   it("addresses Shell history and an existing mission without path traversal", () => {
@@ -42,10 +42,10 @@ describe("application routes", () => {
     expect(screenLabel(scheduled)).toBe("Missions");
     expect(readRoute("#/missions/scheduled")).toMatchObject({ screen: "mission", taskId: "scheduled" });
   });
-  it("puts four destinations on the rail and every other application behind Settings, each exactly once", () => {
+  it("puts five destinations on the rail and every other application behind Settings, each exactly once", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].map(n => n.screen);
-    expect(screens).toEqual(["shell", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "about"]);
-    expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["shell", "overview"]);
+    expect(screens).toEqual(["shell", "apps", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "about"]);
+    expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["shell", "apps", "overview"]);
     expect(NAVIGATION.system.map(n => n.screen)).toEqual(["agents", "settings"]);
     expect(NAVIGATION.hidden.map(n => n.screen)).toEqual(["memory", "routing", "traces", "tools", "about"]);
     for (const { screen } of APPLICATIONS) expect(screens).toContain(screen);

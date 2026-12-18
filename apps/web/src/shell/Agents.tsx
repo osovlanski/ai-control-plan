@@ -371,7 +371,6 @@ type Action = "sync" | "test" | "disable" | "enable";
 const BUSY_TEXT: Record<Action, string> = { sync: "Syncing…", test: "Testing…", disable: "Disabling…", enable: "Enabling…" };
 
 export function Catalog() {
-  const [installed, setInstalled] = useState<Awaited<ReturnType<typeof api.installedAgents>> | null>(null);
   const [activeTab, setActiveTab] = useState<"runtimes" | "provider-lab">("runtimes");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
@@ -390,10 +389,9 @@ export function Catalog() {
   const toggle = (id: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(id)) next.add(id); return next; });
 
   const load = async () => {
-    const [agents, limits, updates, runtimes, sched, packages] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog(), api.schedulerStatus(), api.installedAgents()]);
+    const [agents, limits, updates, runtimes, sched] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog(), api.schedulerStatus()]);
     // A read refused with 429 keeps what is on screen (the label below still says it is unavailable).
     const kept = (r: PromiseSettledResult<unknown>) => r.status === "rejected" && isRateLimited(r.reason);
-    if (!kept(packages)) setInstalled(packages.status === "fulfilled" ? packages.value : null);
     if (!kept(agents)) setAssistants(agents.status === "fulfilled" ? agents.value : []);
     if (!kept(limits)) setCooldowns(limits.status === "fulfilled" ? limits.value : []);
     if (!kept(updates)) setChanges(updates.status === "fulfilled" ? updates.value : []);
@@ -454,12 +452,6 @@ export function Catalog() {
 
   return (
     <div className="agents-workspace">
-      <section aria-label="Installed agents">
-        <h2>Installed agents</h2>
-        {installed?.length ? <ul>{installed.map(agent => <li key={agent.id}>
-          <strong>{agent.name}</strong> · v{agent.version} · {agent.enabled ? "Enabled" : "Disabled"}
-        </li>)}</ul> : <p className="fine-print">{installed ? "No installed agents in Cockpit." : "Cockpit registry unavailable."}</p>}
-      </section>
       <div className="agents-tabs" role="tablist" aria-label="Agents workspace" onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();

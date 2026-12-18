@@ -9,11 +9,11 @@ const render = (hash: string) => {
 };
 
 describe("public console wiring", () => {
-  it("puts four destinations in the rail, Missions first, with no mode switch", () => {
+  it("puts five destinations in the rail, Missions first, with no mode switch", () => {
     const markup = render("#/overview");
     expect(markup).toMatch(/href="#\/shell">.*Missions.*href="#\/overview" aria-current="page">.*Overview.*href="#\/agents">.*Agents.*href="#\/settings">.*Settings/);
     const rail = /<nav aria-label="System">(.*?)<\/nav>/.exec(markup)![1]!;
-    expect(rail.match(/class="os-nav"/g)).toHaveLength(4);
+    expect(rail.match(/class="os-nav"/g)).toHaveLength(5);
     for (const off of ["#/memory", "#/routing", "#/traces", "#/tools", "#/about"]) expect(rail).not.toContain(off);
     expect(markup).not.toContain("Mission mode");
     expect(markup).not.toContain("Operator mode");
