@@ -20,6 +20,7 @@ export interface LabRun {
   id: string;
   startedAt: string;
   finishedAt: string;
+  batchStopped?: "deadline";
   requestCap: number;
   requests: number;
   trials: Trial[];
@@ -90,7 +91,7 @@ export function assessRecommendation(runs: LabRun[], protocol: Experiment = expe
     const window = windowOf(run);
     const improvements = candidate.correct > baseline.correct;
     windows.set(window, (windows.get(window) ?? true) && complete && improvements);
-    if (!paced) blockers.push(`${run.id}: need recorded request starts at least 6s apart.`);
+    if (!paced && "minimumRequestIntervalMs" in protocol) blockers.push(`${run.id}: need recorded request starts at least ${protocol.minimumRequestIntervalMs / 1000}s apart.`);
     else if (!complete) blockers.push(`${run.id}: need all paired requests and successful task creations.`);
     if (candidate.approvalMisses || candidate.falseApprovals) {
       blockers.push(`${run.id}: 6s approval misses: ${candidate.approvalMisses}. False approvals: ${candidate.falseApprovals}.`);

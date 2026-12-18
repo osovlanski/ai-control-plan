@@ -1,5 +1,6 @@
+import { retryAfter } from "../src/provider-lab/scheduled-retry.js";
 import { expect, it } from "vitest";
-import { cases, experiment, maxRequests, pacedExperiment, timeouts } from "../src/provider-lab/gemini-experiment.js";
+import { cases, experiment, maxRequests, pacedExperiment, scheduledExperiment, timeouts } from "../src/provider-lab/gemini-experiment.js";
 import { recommendation, renderReport, summarize, type LabRun, type Trial } from "../src/provider-lab/report.js";
 
 function run(hour: number, mode: LabRun["mode"] = "live"): LabRun {
@@ -49,4 +50,22 @@ it("requires independently paced v2 evidence across both arms", () => {
   expect(recommendation(v2, pacedExperiment)).toEqual([]);
   v2[0]!.requestOffsetsMs[1] = 5999;
   expect(recommendation(v2, pacedExperiment)).toContain("run-0: need recorded request starts at least 6s apart.");
+});
+
+it("does not score six-second spacing in a twenty-second scheduled experiment", () => {
+  const protocol = scheduledExperiment("gemini-fake", { serviceTimeoutSeconds: 1200 });
+  const item = { ...run(0), experiment: protocol, requestOffsetsMs: Array.from({ length: 36 }, (_, i) => i * 6000) };
+  expect(recommendation([item], protocol)).toContain("run-0: need recorded request starts at least 20s apart.");
+});
+
+it("honors provider hints and allows a full Pacific quota day for daily throttling", () => {
+  const item = run(0);
+  const trial = item.trials[0]!;
+  trial.result = { outcome: "http_error", status: 429, elapsedMs: 5, taskId: "fake" };
+  const delay = () => Date.parse(retryAfter([item])!) - Date.parse(item.finishedAt);
+  trial.quota = { limit: "requests_per_minute", retryAfterSeconds: 30000, retryDelaySeconds: 40000 };
+  expect(delay()).toBeGreaterThanOrEqual(40_000_000);
+  trial.quota = { limit: "requests_per_day" };
+  expect(delay()).toBeGreaterThanOrEqual(25 * 3600_000);
+  expect(retryAfter(Array(6).fill(item))).toBe(retryAfter(Array(5).fill(item)));
 });

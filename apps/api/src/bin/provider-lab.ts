@@ -12,13 +12,14 @@ const usage = `Usage:
   pnpm provider:lab gemini (--live | --mock | --mock-error) --max-requests ${maxRequests} [--version v1|v2] --out DIR
   pnpm provider:lab ollama --live [--model qwen3:4b|qwen3:8b] --digest SHA256 --out DIR
   pnpm provider:lab report [--version v1|v2] --out DIR
-  pnpm provider:lab autopilot --config FILE --out DIR [--preview]`;
+  pnpm provider:lab autopilot --config FILE --out DIR [--preview] [--version v2 --service-timeout-seconds N [--interval-seconds N]]`;
 
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
       digest: { type: "string" }, model: { type: "string" }, config: { type: "string" }, preview: { type: "boolean" },
+      "service-timeout-seconds": { type: "string" }, "interval-seconds": { type: "string" },
       live: { type: "boolean" }, mock: { type: "boolean" }, "mock-error": { type: "boolean" },
       out: { type: "string" }, "max-requests": { type: "string" }, help: { type: "boolean" }, version: { type: "string" },
     },
@@ -28,6 +29,8 @@ async function main() {
     return;
   }
   const [command] = positionals;
+  const retry = command === "autopilot" && values.version === "v2";
+  if (!retry && (values["service-timeout-seconds"] !== undefined || values["interval-seconds"] !== undefined)) throw new Error(usage);
   const modes = (["live", "mock", "mock-error"] as const).filter(mode => values[mode]);
   if (command === "ollama" && positionals.length === 1 && values.out && values.digest
     && /^[0-9a-f]{64}$/.test(values.digest) && modes.length === 1 && values.live
@@ -44,8 +47,12 @@ async function main() {
   }
   if (values.digest !== undefined || values.model !== undefined) throw new Error(usage);
   if (command === "autopilot" && positionals.length === 1 && values.out && values.config
-    && modes.length === 0 && values.version === undefined && values["max-requests"] === undefined) {
-    console.log(await runAutopilot(JSON.parse(readFileSync(resolve(values.config), "utf8")), resolve(values.out), values.preview === true));
+    && modes.length === 0 && (values.version === undefined || retry) && values["max-requests"] === undefined) {
+    console.log(await runAutopilot(JSON.parse(readFileSync(resolve(values.config), "utf8")), resolve(values.out), values.preview === true,
+      undefined, retry ? {
+        serviceTimeoutSeconds: Number(values["service-timeout-seconds"]),
+        intervalSeconds: Number(values["interval-seconds"] ?? 20),
+      } : undefined));
     return;
   }
   const version = values.version ?? "v1";

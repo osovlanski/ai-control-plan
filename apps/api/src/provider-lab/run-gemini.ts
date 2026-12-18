@@ -24,7 +24,7 @@ export function readLiveKey() {
   return key;
 }
 
-export async function runGemini(mode: LabRun["mode"], requestCap: number, protocol: Experiment = experiment, stopAfter?: (trial: Trial) => boolean): Promise<LabRun> {
+export async function runGemini(mode: LabRun["mode"], requestCap: number, protocol: Experiment = experiment, stopAfter?: (trial: Trial) => boolean, deadlineMs?: number): Promise<LabRun> {
   if (requestCap !== maxRequests) throw new Error(`Use --max-requests ${maxRequests} for one complete paired run.`);
   const key = mode === "live" ? readLiveKey() : "FAKE-gemini-not-real";
   const root = mkdtempSync(join(tmpdir(), "aos-provider-lab-"));
@@ -32,6 +32,9 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
   const start = performance.now();
   const requestOffsetsMs: number[] = [];
   const interval = "minimumRequestIntervalMs" in protocol ? protocol.minimumRequestIntervalMs : 0;
+  // Leave room for the longest observer deadline and its observation grace.
+  const expired = (waitMs = 0) => deadlineMs !== undefined && Date.now() + waitMs + 7000 >= deadlineMs;
+  let deadlineReached = false;
   let nextRequestAt = start;
   let requests = 0;
   let active = false;
@@ -39,6 +42,10 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
   const shutdown: Array<() => Promise<void>> = [];
   let quota: Trial["quota"];
   const transport: typeof fetch = async (url, options) => {
+    if (expired()) {
+      deadlineReached = true;
+      throw new Error("Lab batch deadline reached");
+    }
     if (active || requests >= requestCap) throw new Error("Experiment request limit reached");
     active = true;
     requests++;
@@ -108,6 +115,10 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
     pairedTrials: for (const [index, item] of cases.entries()) {
       for (const submit of (index % 2 === 0 ? [short, long] : [long, short])) {
         // Wait before creating the task so the observer's timeout measures only the provider call.
+        if (expired(Math.max(0, nextRequestAt - performance.now()))) {
+          deadlineReached = true;
+          break pairedTrials;
+        }
         while (performance.now() < nextRequestAt) {
           await pause(Math.ceil(nextRequestAt - performance.now()));
         }
@@ -115,7 +126,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
         const trial = await submit(item);
         if (quota && trial.result.outcome === "http_error" && trial.result.status === 429) trial.quota = quota;
         trials.push(trial);
-        if (stopAfter?.(trial)) break pairedTrials;
+        if (deadlineReached || stopAfter?.(trial)) break pairedTrials;
       }
     }
   } finally {
@@ -124,6 +135,7 @@ export async function runGemini(mode: LabRun["mode"], requestCap: number, protoc
   }
   return {
     schemaVersion: 1, id: randomUUID(), experiment: protocol, mode, startedAt, finishedAt: new Date().toISOString(),
+    ...(deadlineReached ? { batchStopped: "deadline" as const } : {}),
     requestCap, requests, trials, ...(interval ? { requestOffsetsMs } : {}),
   };
 }

@@ -1,3 +1,4 @@
+import { retryInterval, scheduledV2, type RetryOptions } from "./scheduled-retry.js";
 import { createHash } from "node:crypto";
 import type { TaskKind } from "@agent-plane/core";
 import { GEMINI_TASK_SHADOW_MODEL } from "../modules/gemini-task-shadow.js";
@@ -49,6 +50,7 @@ export const pacedExperiment = {
 
 export type Experiment = typeof experiment | typeof pacedExperiment;
 
-export function scheduledExperiment(model: string) {
+export function scheduledExperiment(model: string, retry?: RetryOptions) {
+  if (retry) return { ...pacedExperiment, id: scheduledV2, model, minimumRequestIntervalMs: retryInterval(retry) };
   return { ...pacedExperiment, id: "gemini-task-shadow-autopilot-v1", model };
 }
