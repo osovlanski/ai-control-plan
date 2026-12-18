@@ -40,7 +40,6 @@ const PARITY: readonly Row[] = [
  * the Agents app means adding it to PARITY (with a CLI command) or here (with a reason).
  */
 const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
-  installedAgents: "Cockpit plugin metadata from Registry v1, outside the provider runtime lifecycle in §E",
   models: "ModelCatalogCard: the K7 model catalogue (models, not runtimes), outside design §E",
   refreshModels: "ModelCatalogCard: the K7 model catalogue refresh, outside design §E",
   providerLabStatus: "Provider Lab tab: a saved scheduled-experiment summary, outside runtime registry design §E",
@@ -69,15 +68,24 @@ describe("UI / CLI parity (design §E)", () => {
     for (const fn of Object.keys(NOT_RUNTIME_ACTIONS)) expect(called, `${fn} is still called; drop the stale exemption`).toContain(fn);
   });
 
-  it("reads installed plugins through the existing Cockpit asset snapshot", async () => {
-    const manifest = { id: "diy", name: "DIY Agent", version: "1.0.0" };
-    const assets = ["skill", "mcp_server"].map(kind => ({ kind, enabled: false, installedAgent: { manifest } }));
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ assets }));
+  it("reads and toggles installed apps through the Plane", async () => {
+    const app = {
+      id: "diy", name: "DIY Agent", version: "1.0.0", enabled: false, pinned: true,
+      runtimes: ["claude-code"], effects: ["read", "write_local"], toolCount: 6,
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([app]))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
-    expect(await api.installedAgents()).toEqual([{ ...manifest, enabled: false }]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]![0]).toBe("/api/registry/assets");
-    expect(fetchMock.mock.calls[0]![1]?.method ?? "GET").toBe("GET");
+    expect(await api.installedAgents()).toEqual([app]);
+    await api.setInstalledAgentEnabled(app.id, true);
+    await api.setInstalledAgentEnabled(app.id, false);
+    expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", url])).toEqual([
+      ["GET", "/api/installed-agents"],
+      ["POST", "/api/installed-agents/diy/enable"],
+      ["POST", "/api/installed-agents/diy/disable"],
+    ]);
   });
 
   it("each web client function reaches exactly its row's route", async () => {
