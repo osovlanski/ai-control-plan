@@ -38,8 +38,18 @@ function assess(runs: LabRun[], protocol: ReturnType<typeof scheduledExperiment>
   const { blockers, runBlocked } = assessRecommendation(usable, protocol);
   const status = blockers.length === 0 ? "recommend"
     : runBlocked || live.length >= maxWindowsPerModel ? "concluded" : "eligible";
+  const throttled = deferred.filter(run => run.trials.some(({ result }) =>
+    result.outcome === "http_error" && result.status === 429)).length;
+  const verdict = status === "recommend" ? "recommend"
+    : runBlocked ? "acceptance_blocked"
+    : status === "eligible" ? "pending"
+    : throttled === live.length ? "inconclusive_provider_throttled"
+    : "inconclusive";
+  if (verdict === "inconclusive_provider_throttled" || verdict === "inconclusive") {
+    blockers.unshift(`Inconclusive. ${usable.length} of ${live.length} attempts usable. Provider throttled ${throttled} (HTTP 429).`);
+  }
   return {
-    status, attempts: live.length, blockers,
+    verdict, status, attempts: live.length, blockers,
     evidence: usable.map(run => run.id),
     deferred: deferred.map(run => run.id),
   };

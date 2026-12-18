@@ -1,9 +1,11 @@
+import type { QuotaDiagnostic } from "./quota.js";
 import type { GeminiShadowObservation } from "../modules/gemini-task-shadow.js";
 import { cases, experiment, maxRequests, timeouts, type Experiment, type Timeout } from "./gemini-experiment.js";
 
 type TrialOutcome = GeminiShadowObservation | { outcome: "task_error" | "ineligible" | "missing_observation" };
 
 export interface Trial {
+  quota?: QuotaDiagnostic;
   caseId: string;
   timeoutMs: Timeout;
   taskCreated: boolean;
