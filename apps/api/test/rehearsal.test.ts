@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { jcs } from "@agent-plane/core";
@@ -96,4 +99,102 @@ it("preserves retry-after and stops on three throttles",()=>{
   run(42000);
   expect(run(63000).status).toBe("halted");
   expect(simulate).toHaveBeenCalledTimes(3);
+});
+
+function shared() {
+  const ctx = setup();
+  ctx.options.grant.account = {
+    accountHash:"c".repeat(64),requests:72,dailyRequests:36,microUsd:144,quotaUnits:216,
+  };
+  function target(name: string) {
+    ctx.plan.campaign = ctx.plan.pool = "target-" + name;
+    ctx.plan.targetHash = ctx.options.simulator.targetHash = name.repeat(64);
+    ctx.options.grant.scheduleHash = ctx.pin();
+  }
+  target("a");
+  return {...ctx, target};
+}
+
+it.each([{requests:24},{microUsd:48},{quotaUnits:72}])("shares account holds across target pools %o", cap=>{
+  const {options,run,target,simulate} = shared();
+  Object.assign(options.grant.account!,cap);
+  expect(run().status).toBe("settled");
+  target("b");
+  // Only 23 claims left. The second pool needs 24 to open a window.
+  expect(run(12000).status).toBe("budget");
+  expect(simulate).toHaveBeenCalledTimes(1);
+  expect(db.prepare("SELECT count(*) AS n FROM lab_account_hold_v1").get()).toEqual({n:1});
+});
+
+it("preserves account cooldowns, daily limits and binding across workers",()=>{
+  const {options,run,simulate,target} = shared();
+  options.grant.account!.dailyRequests = 2;
+  simulate.mockReturnValueOnce({outcome:"429",elapsedMs:1,retryAfterMs:50000});
+  run();
+  target("b");
+  expect(run(50000).status).toBe("wait");
+  expect(run(50001).status).toBe("settled");
+  target("a");
+  expect(run(80000).status).toBe("wait");
+  expect(run(day).status).toBe("settled");
+  options.grant.account!.requests++;
+  expect(()=>run(day+12000)).toThrow("Account cap changed");
+  delete options.grant.account;
+  expect(()=>run(day+12000)).toThrow("Account binding changed");
+});
+
+it("recovers after a 429 triplet with increasing delays, then stops permanently",()=>{
+  const {run,simulate} = shared();
+  simulate.mockReturnValue({outcome:"429",elapsedMs:1});
+  let now = 0;
+  for (const delay of [300000,600000,1200000,0]) {
+    for (const offset of [0,12000,24000]) expect(run(now+offset).status).toBe("settled");
+    now += 24001 + delay;
+    if (delay) expect(run(now-1).status).toBe("wait");
+  }
+  expect(run(now+day).status).toBe("halted");
+  expect(simulate).toHaveBeenCalledTimes(12);
+});
+
+it("uses longer retry-after across account targets when the third throttle arrives",()=>{
+  const {run,target,simulate} = shared();
+  simulate.mockReturnValue({outcome:"429",elapsedMs:1});
+  run();
+  target("b");
+  run(12000);
+  simulate.mockReturnValueOnce({outcome:"429",elapsedMs:1,retryAfterMs:640000});
+  run(24000);
+  target("a");
+  expect(run(664000).status).toBe("wait");
+  expect(run(664001).status).toBe("settled");
+});
+
+it("commits the last account hold before invoking a simulator on another connection",()=>{
+  const {plan,options,target,run,simulate} = shared();
+  db.close();
+  const dir = mkdtempSync(join(tmpdir(),"lab-account-"));
+  const file = join(dir,"shared.sqlite");
+  db = new Database(file);
+  const peer = new Database(file);
+  try {
+    options.grant.account!.requests = 25;
+    target("b");
+    const peerPlan = structuredClone(plan);
+    const peerOptions = {...options,grant:structuredClone(options.grant),simulator:{...options.simulator}};
+    expect(rehearseNext(peer,peerPlan,0,peerOptions).status).toBe("settled");
+    target("a");
+    for(let i=1;i<=23;i++) expect(run(i*12000).status).toBe("settled");
+    let concurrent: string | undefined;
+    simulate.mockImplementationOnce(()=>{
+      concurrent = rehearseNext(peer,peerPlan,24*12000,peerOptions).status;
+      return {elapsedMs:1,outcome:"answered"};
+    });
+    expect(run(24*12000).status).toBe("settled");
+    expect(concurrent).toBe("in-flight");
+    expect(rehearseNext(peer,peerPlan,25*12000,peerOptions).status).toBe("budget");
+    expect(simulate).toHaveBeenCalledTimes(25);
+  } finally {
+    peer.close();
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

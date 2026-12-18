@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import { accountLedger, initAccountLedger, type AccountLimits } from "./account-reservation.js";
 import { jcs } from "@agent-plane/core";
 
 const second = 1000, hour = 3600 * second, day = 24 * hour;
@@ -9,7 +10,7 @@ const digest = (s: string) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 
 export interface LabSchedule {
   campaign: string;
-  // Same dedicated reservation pool across targets sharing an experiment budget.
+  // Dedicated per-target pool when an account grant spans multiple targets.
   pool: string;
   // Caller binds exact execution scope including tool access, login, effort and resolved model.
   targetHash: string;
@@ -75,6 +76,7 @@ export interface RehearsalLimits {
   total: number;
   daily: number;
   expiresAtMs: number;
+  account?: AccountLimits;
 }
 
 /** Dedicated offline SQLite database. Each reservation is committed before returning. */
@@ -91,6 +93,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
   const gemini = track === "gab1";
   const timeout = (gemini ? 120 : track.startsWith("A-") ? 1200 : 300) * second;
   const hash = createHash("sha256").update(jcs(plan)).digest("hex");
+  initAccountLedger(db);
   db.exec(`CREATE TABLE IF NOT EXISTS lab_schedule_pool_v1(pool TEXT PRIMARY KEY, track TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_rehearsal_pool_v1(pool TEXT PRIMARY KEY, policy TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS lab_schedule_v1(campaign TEXT PRIMARY KEY, hash TEXT NOT NULL);
@@ -125,6 +128,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
         db.prepare("INSERT INTO lab_rehearsal_pool_v1 VALUES (?,?)").run(pool, policy);
       }
     }
+    const hold = accountLedger(db,plan.targetHash,pool,bounds?.account);
     // An interrupted request is charged. No automatic replay of an unknown outcome.
     db.prepare(`UPDATE lab_reservation_v1 SET outcome='unknown', finished=deadline
       WHERE pool=? AND outcome IS NULL AND deadline<=?`).run(pool, now);
@@ -134,7 +138,8 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
     if (rows.some(r => r.outcome === "harness-fault")) return { status:"halted" };
     if (all.some(r => !r.outcome)) return { status:"in-flight" };
     const last = all.at(-1);
-    if (gemini && all.length >= 3 && all.slice(-3).every(r => r.outcome === "429" || r.outcome === "503")) {
+    if (gemini && all.length >= 3 && (!hold || all.slice(-3).some(r=>r.outcome === "503")) &&
+        all.slice(-3).every(r => r.outcome === "429" || r.outcome === "503")) {
       return { status:"halted" };
     }
     const cap = Math.min(gemini ? 72 : 2 * sizes[track], bounds?.total ?? Infinity);
@@ -169,6 +174,8 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
       }
       if (last && (last.cooldown > now || (gemini && now < last.started + 12 * second))) return { status:"wait" };
       const claim = createHash("sha256").update(jcs([hash, next.slotId, pass])).digest("hex");
+      const refused = hold?.(claim,now,start === undefined ? window.length : 1,gemini);
+      if (refused) return { status:refused };
       const deadlineMs = now + timeout;
       db.prepare(`INSERT INTO lab_reservation_v1(claim,pool,campaign,slot,window,pass,started,deadline)
         VALUES(?,?,?,?,?,?,?,?)`).run(claim, pool, campaign, next.slotId, index, pass, now, deadlineMs);
