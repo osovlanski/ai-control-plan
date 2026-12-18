@@ -125,8 +125,10 @@ it("leaves ambiguous transport outcomes charged after reopening SQLite", async (
 
 it("keeps an interrupted outgoing claim charged across a worker restart", async () => {
   const { fetch, run } = fixture();
-  const response = Promise.withResolvers<Response>();
-  fetch.mockReturnValueOnce(response.promise);
+  let respond!: (value: Response) => void;
+  fetch.mockReturnValueOnce(new Promise<Response>(resolve => {
+    respond = resolve;
+  }));
   const interrupted = run();
   expect(fetch).toHaveBeenCalledTimes(1);
   db.close();
@@ -134,7 +136,7 @@ it("keeps an interrupted outgoing claim charged across a worker restart", async 
   await expect(run(119_999)).resolves.toMatchObject({ status: "in-flight" });
   await expect(run(120_000)).resolves.toMatchObject({ slotId: "slot-0-1", outcome: "answered" });
 
-  response.resolve(Response.json({}));
+  respond(Response.json({}));
   await expect(interrupted).rejects.toThrow("database connection is not open");
   expect(db.prepare("SELECT outcome FROM lab_reservation_v1 ORDER BY started").all())
     .toEqual([{ outcome: "unknown" }, { outcome: "answered" }]);
