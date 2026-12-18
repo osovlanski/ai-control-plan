@@ -1179,7 +1179,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     const attachedApps = spec?.assets.skills.flatMap(skill => {
       const id = /^installed\.skill:([a-z0-9-]+)$/.exec(skill.id)?.[1];
       if (!id || !spec.assets.mcp_servers.some(server => server.id === `installed.${id}.server`)) return [];
-      return [pairs.get(skill.id)?.manifest.name ?? (id === "diy" ? "DIY" : id)];
+      return [id === "diy" ? "DIY" : pairs.get(skill.id)?.manifest.name ?? id];
     }) ?? [];
     const matchingApps = config.composer.enabled && !registryView.stale && !attachedApps.length
       ? installedAppCards(registryView.assets, config.composer.assets.allowlist, []).filter(app =>
