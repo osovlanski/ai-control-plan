@@ -3,6 +3,8 @@ import type Database from "better-sqlite3";
 import { jcs } from "@agent-plane/core";
 import { labSchedule, outcomes, type LabSchedule, type Outcome } from "./resumable-schedule.js";
 
+import type { AccountCap } from "./account-reservation.js";
+
 interface Budget {
   requests: number;
   dailyRequests: number;
@@ -20,6 +22,7 @@ export interface RehearsalGrant {
   validFromMs: number;
   expiresAtMs: number;
   budget: Budget;
+  account?: AccountCap;
 }
 
 interface Simulation {
@@ -63,6 +66,8 @@ export function rehearseNext(db: Database.Database, schedule: LabSchedule, now: 
   const total = capacity(grant.budget);
   if (!total || !grant.budget.dailyRequests) return { ...result, status:"budget" } as const;
   const runner = labSchedule(db, schedule, {
+    ...(grant.account === undefined ? {} : {account:{...grant.account,
+      maxMicroUsdPerClaim:grant.budget.maxMicroUsdPerClaim, maxQuotaUnitsPerClaim:grant.budget.maxQuotaUnitsPerClaim}}),
     policyHash:digest(grant.budget), total, daily:grant.budget.dailyRequests, expiresAtMs:grant.expiresAtMs,
   });
   const decision = runner.reserve(now);

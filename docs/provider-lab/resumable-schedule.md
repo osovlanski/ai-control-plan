@@ -38,3 +38,11 @@ Coverage reports distinguish primary reservations from retries. A resumed primar
 - Settlement returns only synthetic status and outcome metadata. An exception or malformed reply becomes a campaign-stopping harness fault. A model failure remains visible and the campaign can continue. A reply reaching the deadline counts as timeout unless it identifies a harness fault. The synchronous fake reports simulated elapsed time. No wall-clock cancellation is implied.
 
 Run `pnpm --filter @agent-plane/api exec vitest run test/rehearsal.test.ts test/resumable-schedule.test.ts` for the synthetic claims, stop rules, budget and restart scenarios. The limits in tests are examples. A real executor still needs independent authorization, verified access, provider-enforced cost and quota bounds, cancellation, and separate review of measured evidence.
+
+## Share a synthetic account budget
+
+Supply `grant.account` with an independently reviewed opaque account hash, cumulative requests, daily requests, micro-USD and quota caps. Give each target its own pool in the same SQLite database. Per-target limits remain active. A committed claim charges both scopes at worst-case rates. Treat interruptions as spent. This mechanism does not cover external executors or establish real spend.
+
+With the account grant, each group of three consecutive 429s pauses new reservations for 5, 10 and then 20 minutes. Honor longer provider cooldowns. The fourth group stops automated recovery. Grant validity and remaining budget still apply after a pause. Keep unscoped rehearsals on the original stop policy.
+
+Run `pnpm --filter @agent-plane/api exec vitest run test/rehearsal.test.ts test/resumable-schedule.test.ts` to exercise the shared ledger with synthetic inputs.
