@@ -190,10 +190,10 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
     return { status:"complete" };
   });
 
-  function finish(claim: string, now: number, outcome: Outcome, retryAfterMs = 0) {
+  function finish(claim: string, now: number, outcome: Outcome | "unknown", retryAfterMs = 0) {
     if (db.inTransaction) throw new Error("Independent transaction required");
     clock(now);
-    if (!outcomes.includes(outcome) || !digest(claim) || !Number.isSafeInteger(retryAfterMs) ||
+    if ((outcome !== "unknown" && !outcomes.includes(outcome)) || !digest(claim) || !Number.isSafeInteger(retryAfterMs) ||
         retryAfterMs < 0 || !Number.isSafeInteger(now + retryAfterMs)) throw new Error("Invalid settlement");
     const result = db.prepare(`UPDATE lab_reservation_v1 SET outcome=?,finished=?,cooldown=?
       WHERE campaign=? AND claim=? AND outcome IS NULL AND started<=? AND deadline>=?`)
