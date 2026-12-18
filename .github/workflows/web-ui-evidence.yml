@@ -43,7 +43,9 @@ jobs:
       - name: Verify mission run results discovery
         run: pnpm --filter @agent-plane/web exec playwright test e2e/review.spec.ts --project=chromium --grep "Runs & results|real Harness approval"
       - name: Verify phone navigation hierarchy
-        run: pnpm --filter @agent-plane/web exec playwright test e2e/shell.spec.ts --project=chromium --grep "phone shows all four destinations in one row"
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/shell.spec.ts --project=chromium --grep "phone shows all five destinations in one row"
+      - name: Verify installed apps and mission labels
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/installed-agents.spec.ts --project=chromium
       - name: Verify Missions home and Settings
         run: pnpm --filter @agent-plane/web exec playwright test e2e/navigation-home.spec.ts --project=chromium
       - name: Verify visible route focus
