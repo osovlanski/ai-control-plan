@@ -92,6 +92,10 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
   const { campaign, pool, track, windows } = plan;
   const gemini = track === "gab1";
   const timeout = (gemini ? 120 : track.startsWith("A-") ? 1200 : 300) * second;
+  const passes = windows.map((window, index) => ({ window, index, pass: 1 }));
+  if (gemini) {
+    passes.splice(2, 0, ...passes.slice(0, 2).map(stage => ({ ...stage, pass: 2 })));
+  }
   const hash = createHash("sha256").update(jcs(plan)).digest("hex");
   initAccountLedger(db);
   db.exec(`CREATE TABLE IF NOT EXISTS lab_schedule_pool_v1(pool TEXT PRIMARY KEY, track TEXT NOT NULL);
@@ -143,22 +147,24 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
       return { status:"halted" };
     }
     const cap = Math.min(gemini ? 72 : 2 * sizes[track], bounds?.total ?? Infinity);
-    for (const [index, window] of windows.entries()) {
+    for (const { index, window, pass } of passes) {
       const attempts = rows.filter(r => r.window === index);
-      const start = attempts[0]?.started;
-      let next = window.find(s => !attempts.some(r => r.slot === s.slotId));
-      const pass = next ? 1 : 2;
-      if (!next && gemini) {
-        next = window.find(s => {
-          const history = attempts.filter(r => r.slot === s.slotId);
-          return history.length === 1 && ["429","503","timeout","provider-error"].includes(history[0]!.outcome!);
-        });
-      }
-      if (start !== undefined && attempts.some(r => date(r.finished!) >= date(start) + 3)) {
+      const primary = attempts.filter(r => r.pass === 1);
+      const start = primary[0]?.started;
+      const lastPrimary = primary.at(-1);
+      const expired = start !== undefined && date(now) >= date(start) + 3;
+      if (pass === 2 && start !== undefined && date(now + timeout) >= date(start) + 3) continue;
+      if (start !== undefined && lastPrimary && date(lastPrimary.finished!) >= date(start) + 3) {
         return { status:"abandoned" };
       }
+      const next = pass === 1
+        ? window.find(slot => !primary.some(r => r.slot === slot.slotId))
+        : window.find(slot => {
+          const history = attempts.filter(r => r.slot === slot.slotId);
+          return history.length === 1 && ["429","503","timeout","provider-error"].includes(history[0]!.outcome!);
+        });
       if (!next) continue;
-      if (start !== undefined && date(now) >= date(start) + 3) return { status:"abandoned" };
+      if (expired) return { status:"abandoned" };
       if (all.length >= cap || (start === undefined && cap - all.length < window.length)) return { status:"budget" };
       if (bounds && (now + timeout >= bounds.expiresAtMs ||
           all.filter(r => date(r.started) === date(now)).length >= bounds.daily)) return { status:"wait" };
@@ -168,7 +174,7 @@ export function labSchedule(db: Database.Database, input: LabSchedule, limits?: 
           (date(now) === date(prior.started) || now - prior.started < 12 * hour ||
            Math.floor(now / hour) % 24 === Math.floor(prior.started / hour) % 24)) return { status:"wait" };
         if (all.filter(r => date(r.started) === date(now)).length >= 36 ||
-            (pass === 2 && now < attempts.filter(r => r.pass === 1).at(-1)!.finished! + 300 * second)) {
+            (pass === 2 && now < lastPrimary!.finished! + 300 * second)) {
           return { status:"wait" };
         }
       }

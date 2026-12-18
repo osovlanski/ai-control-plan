@@ -20,7 +20,7 @@ afterEach(()=>{
   rmSync(path,{recursive:true,force:true});
 });
 
-function fixture(track:"gab1"|"S"="gab1", stopEarly=false) {
+function fixture(track:"gab1"|"S"="gab1", stopEarly=false, recover=false) {
   path = mkdtempSync(join(tmpdir(),"signed-lab-"));
   db = new Database(":memory:");
   store = new LabEvidenceStore(path);
@@ -43,11 +43,21 @@ function fixture(track:"gab1"|"S"="gab1", stopEarly=false) {
       const r = runner.reserve(now);
       if (r.status!=="reserved") throw new Error("No reservation");
       const claim = r.reservation.claim;
-      runner.finish(claim, now+10,"answered");
-      if (slot.family===scope.family) grades.push({claim,resolution:{source:"simulator",model:"fake-model"},
+      const needsRecovery = recover && slot.slotId === "slot-0-0";
+      runner.finish(claim, now+10, needsRecovery ? "timeout" : "answered");
+      if (!needsRecovery && slot.family===scope.family) grades.push({claim,resolution:{source:"simulator",model:"fake-model"},
         grade:{mandatoryPass:true,optionalScore:0.5,failedMandatory:[],safety:"pass"}});
       now+=12000;
     }
+  }
+  if (recover) {
+    const now = day + 2 * 3600000;
+    const result = runner.reserve(now);
+    if (result.status !== "reserved") throw new Error("No recovery reservation");
+    const { claim } = result.reservation;
+    runner.finish(claim, now + 10, "answered");
+    grades.push({claim,resolution:{source:"simulator",model:"fake-model"},
+      grade:{mandatoryPass:true,optionalScore:0.5,failedMandatory:[],safety:"pass"}});
   }
   const key = generateKeyPairSync("ed25519");
   const sign = () => signRehearsal(db,plan,scope,grades,key.privateKey);
@@ -67,6 +77,16 @@ it("binds one synthetic family to scheduler timestamps and rejects replay",()=>{
   });
   expect(batch.proposal.approvalRef).toBeNull();
   expect(()=>ingest()).toThrow(/UNIQUE/);
+});
+
+it("preserves primary window boundaries when signed recovery settles later", () => {
+  const receipt = fixture("gab1", false, true).ingest();
+  const { batch } = store.read(receipt.batchId)!;
+  expect(batch.windows[0]!.endedAtMs).toBeLessThan(batch.windows[1]!.startedAtMs);
+  expect(batch.observedAtMs).toBe(day + 2 * 3600000 + 10);
+  expect(batch.entries[0]?.result).toMatchObject({
+    windowStatus: "complete", attempts: 2, firstAttemptOutcome: "timeout",
+  });
 });
 
 it("keeps repeated coding trials clustered by case",()=>{
