@@ -10,7 +10,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await h.close(); });
 
-test("phone shows all four destinations in one row and opens Agents without a More menu", async ({ context }, info) => {
+test("phone shows all five destinations in one row and opens Agents without a More menu", async ({ context }, info) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -18,10 +18,10 @@ test("phone shows all four destinations in one row and opens Agents without a Mo
   await page.screenshot({ path: info.outputPath("navigation-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link")).toHaveCount(5);
   await expect(nav.getByRole("button")).toHaveCount(0);
   const tops = new Set<number>();
-  for (const label of ["Missions", "Overview", "Agents", "Settings"]) {
+  for (const label of ["Missions", "Apps", "Overview", "Agents", "Settings"]) {
     const link = nav.getByRole("link", { name: label, exact: true });
     await expect(link).toBeInViewport();
     tops.add(Math.round((await link.boundingBox())!.y));
@@ -59,16 +59,16 @@ test("keyboard route changes show a visible workspace focus cue on desktop and p
   await page.screenshot({ path: info.outputPath("route-focus-phone.png"), fullPage: true });
 });
 
-test("four destinations, keyboard focus, private draft retention, pages behind Settings, history and reload", async ({ context }) => {
+test("five destinations, keyboard focus, private draft retention, pages behind Settings, history and reload", async ({ context }) => {
   const page = await h.openApp(context);
   const nav = page.getByRole("navigation", { name: "System" });
   // A fresh load, so keyboard order starts at the top of the page rather than after the focused workspace.
   await page.reload();
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link")).toHaveCount(5);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to workspace", exact: true })).toBeFocused();
-  for (const label of ["Missions", "Overview", "Agents", "Settings"]) {
+  for (const label of ["Missions", "Apps", "Overview", "Agents", "Settings"]) {
     await page.keyboard.press("Tab");
     await expect(nav.getByRole("link", { name: label, exact: true })).toBeFocused();
   }
@@ -181,8 +181,8 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
     for (const label of ["Summary", "Processes", "Map"]) await expect(views.getByRole("button", { name: label, exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System" });
-    // Four destinations at every width, all on screen; no More menu.
-    await expect(nav.getByRole("link")).toHaveCount(4);
+    // Five destinations at every width, all on screen; no More menu.
+    await expect(nav.getByRole("link")).toHaveCount(5);
     await expect(nav.getByRole("button")).toHaveCount(0);
     for (const link of await nav.getByRole("link").all()) await expect(link).toBeInViewport();
     await page.screenshot({ path: info.outputPath(`empty-${width}.png`), fullPage: true });

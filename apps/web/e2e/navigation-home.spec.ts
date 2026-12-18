@@ -83,12 +83,12 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   await expect(page.getByRole("main").getByRole("region", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("menu", { name: "Account" })).toHaveCount(0);
 
-  // Phones: the rail is one row of four destinations; the account is an avatar at the end of the top bar.
+  // Phones: the rail is one row of five destinations; the account is an avatar at the end of the top bar.
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.locator(".os-rail").getByRole("button", { name: /^Account:/ })).toBeHidden();
   const avatar = page.locator(".os-topbar").getByRole("button", { name: /^Account: personal, Local workspace$/ });
   await expect(avatar).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "System" }).getByRole("link")).toHaveCount(4);
+  await expect(page.getByRole("navigation", { name: "System" }).getByRole("link")).toHaveCount(5);
   await avatar.click();
   const phoneMenu = page.getByRole("menu", { name: "Account" });
   await expect(phoneMenu).toBeVisible();
