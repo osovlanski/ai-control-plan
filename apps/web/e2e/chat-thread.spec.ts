@@ -22,7 +22,7 @@ let cockpit: FakeCockpit;
 let h: Harness;
 let consoleErrors: string[];
 
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context }, info) => {
   root = mkdtempSync(join(tmpdir(), "chat-thread-"));
   repo = join(root, "repo");
   mkdirSync(repo);
@@ -36,7 +36,9 @@ test.beforeEach(async ({ context }) => {
   cockpit = await fakeCockpit();
   h = await boot(4322, "chat-thread", { [A]: { provider: "fake" }, [B]: { provider: "fake" }, [C]: { provider: "fake", enabled: false } }, undefined, (config) => {
     config.repoAllowlist = [repo];
-    config.policy.approvalMode = "auto-approve";
+    // The live-session case must actually hold at approval, not race an auto-approved
+    // fake run that can finish before the browser observes the running state.
+    config.policy.approvalMode = info.tags.includes("@live-approval") ? "prompt-on-escalation" : "auto-approve";
     config.execution = { harnessModes: { single: true } };
     config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath, maxCacheAgeHours: 48 };
     config.composer.enabled = true;
@@ -83,6 +85,7 @@ const assistantsOf = (taskId: string) =>
 test("a message to a finished mission continues its chat as a new mission on the same agent", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   // The first mission is pinned to fake-b, so staying on fake-b afterwards is the thread's doing.
   await goal.fill(`@${B} Add a health endpoint`);
@@ -94,7 +97,9 @@ test("a message to a finished mission continues its chat as a new mission on the
   // The finished mission's page now offers the chat composer, with the same repository already chosen.
   const reply = shell.getByRole("form", { name: "Continue this chat" });
   await expect(reply).toBeVisible({ timeout: 15_000 });
+  await reply.getByRole("button", { name: "Composer options" }).click();
   await expect(reply.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
+  await reply.getByRole("button", { name: "Keyboard shortcuts and send behavior" }).click();
   await expect(reply).toContainText("A follow-up is a new mission in this chat");
   await reply.getByRole("textbox", { name: "Continue this chat" }).fill("Now add a test for it");
   await reply.getByRole("textbox", { name: "Continue this chat" }).press("Enter");
@@ -126,8 +131,9 @@ test("a message to a finished mission continues its chat as a new mission on the
   await expect(shell.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: "Add a health endpoint" })).toHaveAttribute("aria-current", "page");
 });
 
-test("a running mission keeps the session follow-up line, not the chat composer", async ({ context }) => {
+test("a running mission keeps the session follow-up line, not the chat composer", { tag: "@live-approval" }, async ({ context }) => {
   const { page, shell, goal } = await composer(context);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("Rename the config loader [FAKE:APPROVAL]");
   await goal.press("Enter");

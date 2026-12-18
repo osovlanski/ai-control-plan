@@ -48,7 +48,7 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
         <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>
           <p>Set a goal. Inspect the route. Follow the work here.</p></div>
         {/* The needs-you line rides in the dock, so it stays on screen with the composer at every width. */}
-        <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
+        <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
       {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}
     </section>

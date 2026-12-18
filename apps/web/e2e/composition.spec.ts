@@ -79,6 +79,7 @@ test.afterEach(async () => {
 async function preview(page: Page, goal = GOAL) {
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
   const shell = page.getByRole("region", { name: "Mission workspace" });
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByText("Context & constraints", { exact: true }).click();
   await shell.getByLabel(/^Repository path/).fill(repo);
   await shell.getByRole("button", { name: "Preview routing", exact: true }).click();

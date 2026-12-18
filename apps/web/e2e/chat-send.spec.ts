@@ -80,6 +80,7 @@ const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal ==
 test("Enter sends: one mission, started on the proposed route, with a route chip saying why", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("Summarise the parser module");
   await page.screenshot({ path: info.outputPath("chat-send-ready.png"), fullPage: true });
@@ -103,6 +104,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
 
   // The repository is remembered for the next Send in this browser.
   await openMissions(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await expect(shell.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
   await api.dispose();
 });
@@ -110,6 +112,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
 test("Shift+Enter adds a line and sends nothing", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("First line");
   await goal.press("Shift+Enter");
@@ -141,6 +144,7 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
     body.estimate.spend.billing = "api";
     await route.fulfill({ status: 200, json: body });
   });
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("Refactor the scheduler");
   await goal.press("Enter");
@@ -160,6 +164,7 @@ test("A route that changed before the start stops at a preview and starts nothin
   await page.route("**/api/tasks/*/start", (route) => route.fulfill({
     status: 409, json: { error: "the route changed since it was proposed; nothing started", reason: "route_changed" },
   }));
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   await goal.fill("Tidy the CLI help text");
   await goal.press("Enter");

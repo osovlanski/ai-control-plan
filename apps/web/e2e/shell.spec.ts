@@ -117,6 +117,7 @@ test("inline preview never executes, starts a real mission in its conversation, 
   await openMissions(page);
   const composer = page.getByRole("region", { name: "Mission workspace" });
   await composer.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Inspect retry behavior");
+  await composer.getByRole("button", { name: "Composer options" }).click();
   await composer.getByText("Context & constraints", { exact: true }).click();
   await composer.getByRole("textbox", { name: "Constraints (one per line)", exact: true }).fill("Keep API compatibility");
   await composer.getByRole("button", { name: "Preview routing", exact: true }).click();

@@ -2,8 +2,9 @@ import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
-import { Button, Field, inputStyle, QuotaBar, tokens } from "./ui.jsx";
+import { Button, Field, QuotaBar, tokens } from "./ui.jsx";
 
 /**
  * The composition shown next to the route. `off` is advertised by the plane (or a legacy 404 `composer_disabled`),
@@ -34,15 +35,21 @@ export interface NewTaskDraftHandle {
 /** conversation-v1 (API 2.42): the chat a message continues, and the repository its last mission used. */
 export interface ChatThread { id: string; repoPath: string | null }
 
-export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
+export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, active = true }: {
   onStarted: (taskId: string) => void;
   onPreviewed: () => void;
   draftHandle?: Ref<NewTaskDraftHandle>;
+  active?: boolean;
   /** Set when this composer continues a finished mission's chat: every create joins that thread. */
   conversation?: ChatThread;
 }) {
   const inputId = useId();
   const helpId = useId();
+  const optionsId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const goalInput = useRef<HTMLTextAreaElement>(null);
   const contextDetails = useRef<HTMLDetailsElement>(null);
   const [goal, setGoal] = useState("");
@@ -73,13 +80,26 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
     setTarget(undefined);
     setNotice(null);
   };
-  const reset = () => { setGoal(""); setSourceIdea(undefined); invalidatePreview(); };
+  const voice = useComposerVoice(active && !busy, text => {
+    setGoal(current => current + (current && !/\s$/.test(current) ? " " : "") + text);
+    invalidatePreview();
+  });
+  const reset = () => { setGoal(""); setSourceIdea(undefined); setOptionsOpen(false); setHelpOpen(false); invalidatePreview(); };
+  useEffect(() => {
+    if (!optionsOpen && !helpOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!formRef.current?.contains(event.target as Node)) { setOptionsOpen(false); setHelpOpen(false); }
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [optionsOpen, helpOpen]);
 
   useImperativeHandle(draftHandle, () => ({
     loadDraft(nextGoal, nextConstraints, nextSourceIdea) {
       if (busy) return "busy";
       const hasDraft = goal.trim() || constraints.trim() || repoPath.trim() || profile !== "auto" || taskId;
       if (hasDraft && !window.confirm("Replace the current Shell draft with this idea?")) return "cancelled";
+      voice.abort();
       invalidatePreview();
       setError(null);
       setGoal(nextGoal);
@@ -87,6 +107,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
       setConstraints(nextConstraints);
       setRepoPath("");
       setProfile("auto");
+      setOptionsOpen(Boolean(nextConstraints));
       if (contextDetails.current) contextDetails.current.open = Boolean(nextConstraints);
       return "opened";
     },
@@ -143,6 +164,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
    */
   const send = async () => {
     if (busy || !goal.trim() || taskId) return;
+    voice.abort();
+    setOptionsOpen(false);
     const asked = request();
     if (!asked) return;
     if (!repoPath.trim()) {
@@ -198,6 +221,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
   };
 
   const previewRoute = async () => {
+    voice.abort();
+    setOptionsOpen(false);
     setError(null);
     const asked = taskId ? { goal } : request();
     if (!asked) return;
@@ -284,55 +309,89 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation }: {
 
   return (
     <div className="shell-intake">
-      <form className={conversation ? "shell-composer shell-composer-thread" : "shell-composer"} aria-label={conversation ? "Continue this chat" : "Command"} onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}>
+      <form ref={formRef} className={conversation ? "shell-composer shell-composer-thread" : "shell-composer"} aria-label={conversation ? "Continue this chat" : "Command"} onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}
+        onKeyDown={e => {
+          if (e.key === "Escape" && (optionsOpen || helpOpen)) {
+            e.preventDefault();
+            setOptionsOpen(false); setHelpOpen(false);
+            if (optionsOpen) optionsButton.current?.focus();
+          }
+        }}>
         <label className="shell-goal-label" htmlFor={inputId}>{conversation ? "Continue this chat" : "What should Agentic OS do?"}</label>
-        <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
-          onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
-          placeholder={conversation ? "Ask a follow-up. It starts a new mission in this chat." : "What do you want Agentic OS to do?"}
-          onKeyDown={e => {
-            const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
-            if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
-            // With a preview open, Enter does nothing: the Run button below is the one way to start it.
-            if (action === "send") { e.preventDefault(); if (!taskId) void send(); }
-          }} />
-        <div className="shell-composer-actions">
-          <span className="shell-repo-chip">
-            <select aria-label="Repository" title="Repository for this mission" disabled={busy} value={repoPath.trim()} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }}>
+        <div className="shell-composer-pill">
+          <button ref={optionsButton} className="shell-composer-icon" type="button" aria-label="Composer options"
+            aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
+          <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
+            onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
+            placeholder={conversation ? "Follow-up (new mission)…" : "Ask Agentic OS…"}
+            onKeyDown={e => {
+              const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
+              if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
+              if (action === "send") { e.preventDefault(); if (!taskId) void send(); }
+            }} />
+          {voice.supported && <button className="shell-composer-icon" type="button" aria-label={voice.listening ? "Stop dictation" : "Start dictation"}
+            aria-pressed={voice.listening} title={voice.listening ? "Stop dictation" : "Dictate using your browser"}
+            disabled={busy} onClick={voice.toggle}>
+            <svg aria-hidden="true" viewBox="0 0 24 24">{voice.listening
+              ? <rect x="7" y="7" width="10" height="10" rx="1" />
+              : <><rect x="9" y="3" width="6" height="13" rx="3" /><path d="M5 11v2a7 7 0 0 0 14 0v-2M12 20v2M9 22h6" /></>}</svg>
+          </button>}
+          {!taskId && <button className="shell-composer-icon shell-send" type="button" aria-label="Send" title="Send (Enter)"
+            disabled={busy || !goal.trim()} onClick={() => void send()}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+          </button>}
+        </div>
+        <div className="shell-composer-secondary">
+          <span className="shell-repo-label" title={repoPath || undefined}>{repoPath.trim() ? repoLabel(repoPath.trim()) : "No repository"}</span>
+          <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : profile === "auto" ? "Automatic routing" : profile.replaceAll("-", " ")}</span>
+          <button className="shell-composer-link" type="submit" disabled={busy || !goal.trim()}>
+            {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
+          </button>
+          <button className="shell-composer-icon shell-help" type="button" aria-label="Keyboard shortcuts and send behavior" aria-controls={helpId}
+            aria-expanded={helpOpen} title="Enter sends · Shift+Enter new line · Ctrl/⌘+Enter previews · @claude / @codex"
+            onClick={() => { setHelpOpen(!helpOpen); setOptionsOpen(false); }}>?</button>
+        </div>
+        <div id={optionsId} className="shell-composer-options" hidden={!optionsOpen}>
+          <Field label="Repository">
+            <select disabled={busy} value={repoPath.trim()} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }}>
               <option value="">No repository</option>
               {repoChoices(workspace?.repoAllowlist ?? [], repoPath).map(entry => <option key={entry} value={entry}>{repoLabel(entry)}</option>)}
             </select>
-          </span>
-          <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : "Automatic routing"}</span>
-          <span className="shell-composer-buttons">
-            <button className={taskId ? "btn btn-primary" : "btn"} type="submit" disabled={busy || !goal.trim()}>
-              {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
-            </button>
-            {!taskId && <button className="btn btn-primary shell-send" type="button" aria-label="Send" title="Send (Enter)"
-              disabled={busy || !goal.trim()} onClick={() => void send()}>
-              <span aria-hidden="true">Send ➤</span>
-            </button>}
-          </span>
+          </Field>
+          <Field label="Routing profile">
+            <select disabled={busy} value={profile} onChange={e => { setProfile(e.target.value); invalidatePreview(); }}>
+              <option value="auto">Auto</option><option value="preserve-quota">Preserve Quota</option>
+              <option value="fastest">Fastest (measured)</option><option value="best-quality">Best Quality (measured)</option><option value="lowest-tokens">Lowest Tokens (measured)</option>
+            </select>
+          </Field>
+          <details ref={contextDetails} className="shell-context">
+            <summary>Context &amp; constraints</summary>
+            <div className="shell-context-fields">
+              <Field label="Repository path (must be in the workspace allowlist)">
+                <input disabled={busy} value={repoPath} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }} placeholder="/path/to/your/repository" />
+              </Field>
+              <Field label="Constraints (one per line)">
+                <textarea disabled={busy} value={constraints} onChange={e => { setConstraints(e.target.value); invalidatePreview(); }} rows={2} placeholder="Keep the public API compatible" />
+              </Field>
+            </div>
+          </details>
+          {voice.supported && <Field label="Dictation language">
+            <select value={voice.language} disabled={busy || voice.listening} onChange={e => voice.setLanguage(e.target.value)}>
+              <option value="en-US">English</option><option value="he-IL">Hebrew / עברית</option>
+            </select>
+          </Field>}
+          <p className="fine-print">Image attachments are not available yet.</p>
         </div>
-        <details ref={contextDetails} className="shell-context">
-          <summary>Context & constraints</summary>
-          <div className="shell-context-fields">
-            <Field label="Repository path (must be in the workspace allowlist)">
-              <input disabled={busy} value={repoPath} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }} style={inputStyle} placeholder="/path/to/your/repository" />
-            </Field>
-            <Field label="Constraints (one per line)">
-              <textarea disabled={busy} value={constraints} onChange={e => { setConstraints(e.target.value); invalidatePreview(); }} rows={2} style={inputStyle} placeholder="Keep the public API compatible" />
-            </Field>
-            <Field label="Routing profile">
-              <select disabled={busy} value={profile} onChange={e => { setProfile(e.target.value); invalidatePreview(); }} style={inputStyle}>
-                <option value="auto">Auto</option><option value="preserve-quota">Preserve Quota</option>
-                <option value="fastest">Fastest (measured)</option><option value="best-quality">Best Quality (measured)</option>
-                <option value="lowest-tokens">Lowest Tokens (measured)</option>
-              </select>
-            </Field>
-            <p className="fine-print">Repository context is available. File upload, memory recall and per-mission tool selection are planned.</p>
-          </div>
-        </details>
-        <p id={helpId} className="fine-print">{conversation && "A follow-up is a new mission in this chat. It is told what the earlier missions did and stays on the same agent when that agent can take it. "}Enter sends and starts when the route can be confirmed{agentLane ? " (as the agent user)" : ""}. Paid-per-use routes and missions without a repository stop at a preview. Shift + Enter adds a line; Ctrl/⌘ + Enter previews only. Start with @claude or @codex to ask for one agent.</p>
+        <div id={helpId} className="shell-composer-help fine-print" hidden={!helpOpen}>
+          {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
+          <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
+          <p>Paid routes, unconfirmable routes and missions without a repository stop for review.</p>
+          {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
+        </div>
+        {voice.listening && <p className="shell-composer-voice-status fine-print" role="status">Listening… Dictation never sends automatically.</p>}
+        {voice.error && <p role="alert" className="error">{voice.error}</p>}
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">

@@ -281,6 +281,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   // 2 · REAL — the goal, its route preview and its composition preview, before anything runs.
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   const shell = await openShell(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository", exact: true }).selectOption(repo);
   const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
   const goal1 = "Add a changelog entry for the retry fix [FAKE:APPROVAL]";
