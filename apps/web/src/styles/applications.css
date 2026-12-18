@@ -166,3 +166,9 @@
 }
 .application-back { display: inline-block; margin-bottom: 14px; color: var(--text-2); font-size: 14px; text-decoration: none; }
 .application-back:hover { color: var(--text); }
+
+.app-card { padding: 14px; }
+.app-card h2 { margin: 0 0 10px; }
+.app-card small, .app-card p { color: var(--text-2); }
+.app-card p { margin: 6px 0; }
+.app-card .btn { margin-top: 8px; }

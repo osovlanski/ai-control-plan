@@ -20,6 +20,8 @@ import {
   redactSecrets,
   registerSecret,
   redactValue,
+  installedIntentMatches,
+  type AgentSpec,
   type AssistantId,
   type ComposerOverrides,
   type DecisionProvider,
@@ -68,6 +70,8 @@ import { renderScope } from "./modules/autopilot-scope.js";
 import { AutopilotDispatcher, type DispatchGit } from "./modules/autopilot-dispatcher.js";
 import { QuotaProbeService, type QuotaProbeFn } from "./modules/quota-probe.js";
 import { ModelCatalogService, CATALOG_REVISION, type CatalogSource } from "./modules/model-catalog.js";
+import { harnessOf } from "./modules/composer/ports.js";
+import { installedAppCards, installedPairs } from "./modules/installed-agents.js";
 import { RegistryFederation } from "./modules/registry-federation.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
@@ -648,6 +652,44 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.get("/api/registry/assets", registryRead, () => registryFederation.read());
   app.get("/api/registry/changes", registryRead, () => ({ changes: registryFederation.recentChanges() }));
 
+  const appCards = () => {
+    const harnesses = registry.list().flatMap(assistant => {
+      const manifest = assistant.manifestParsed;
+      if (!assistant.enabled || assistant.operator_state === "disabled" || !manifest ||
+          manifest.harness?.provisioning === undefined || manifest.harness.provisioning === "none") return [];
+      const harness = harnessOf(manifest);
+      return harness ? [harness] : [];
+    });
+    return installedAppCards(registryFederation.read().assets, config.composer.assets.allowlist, [...new Set(harnesses)].sort());
+  };
+  app.get("/api/installed-agents", registryRead, async (_req, reply) => {
+    const view = registryFederation.read();
+    if (!view.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    if (view.stale || !view.snapshotDigest) {
+      const synced = await registryFederation.sync();
+      if (!synced.ok) return reply.code(503).send({ error: "Cockpit registry is unavailable" });
+    }
+    return appCards();
+  });
+  app.post<{ Params: { id: string; action: string } }>("/api/installed-agents/:id/:action", write, async (req, reply) => {
+    const { id, action } = req.params;
+    if (action !== "enable" && action !== "disable") return reply.code(404).send({ error: "Unknown app action" });
+    if (!config.registry.cockpit.enabled || !appCards().some(app => app.id === id)) {
+      return reply.code(404).send({ error: "App is not installed in Cockpit" });
+    }
+    try {
+      const url = new URL(`/api/installed-agents/${encodeURIComponent(id)}/${action}`, config.registry.cockpit.baseUrl);
+      const response = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000) });
+      await response.body?.cancel();
+      if (!response.ok) return reply.code(response.status === 403 ? 403 : 502).send({ error: `Cockpit refused the app change (HTTP ${response.status})` });
+    } catch {
+      return reply.code(502).send({ error: "Could not reach Cockpit" });
+    }
+    const synced = await registryFederation.sync();
+    if (!synced.ok) return reply.code(502).send({ error: "Cockpit accepted the change, but the registry could not be refreshed" });
+    return { ok: true };
+  });
+
   app.post("/api/models/refresh", write, async () => ({ attempts: await modelCatalog.refresh() }));
 
   // ---- Usage ingestion (M1; Cockpit M11 posts into it) ----
@@ -1128,8 +1170,26 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     const wait = scheduler.condition(req.params.id);
     const resourceWait = scheduler.resourceWaitStatus(req.params.id);
     const stage = stages.of(req.params.id);
+    const revisionId = runs.at(-1)?.composition_revision_id;
+    const specRow = revisionId ? db.prepare("SELECT spec_json FROM agent_specs WHERE composition_revision_id = ? AND task_id = ?")
+      .get(revisionId, row.id) as { spec_json: string } | undefined : undefined;
+    const spec = specRow ? JSON.parse(specRow.spec_json) as AgentSpec : undefined;
+    const registryView = registryFederation.read();
+    const pairs = installedPairs(registryView.assets);
+    const attachedApps = spec?.assets.skills.flatMap(skill => {
+      const id = /^installed\.skill:([a-z0-9-]+)$/.exec(skill.id)?.[1];
+      if (!id || !spec.assets.mcp_servers.some(server => server.id === `installed.${id}.server`)) return [];
+      return [id === "diy" ? "DIY" : pairs.get(skill.id)?.manifest.name ?? id];
+    }) ?? [];
+    const matchingApps = config.composer.enabled && !registryView.stale && !attachedApps.length
+      ? installedAppCards(registryView.assets, config.composer.assets.allowlist, []).filter(app =>
+        app.enabled && app.pinned && installedIntentMatches(pairs.get(`installed.skill:${app.id}`)!.manifest.intentTags, row.goal).length)
+        .map(app => app.name)
+      : [];
     return {
       ...rowFields,
+      ...(attachedApps.length ? { attachedApps } : {}),
+      ...(matchingApps.length ? { matchingApps } : {}),
       // conversation-v1 (API 2.42): the thread's root mission (null on a root) and the digest stored at creation.
       conversationId: conversationId ?? null,
       conversationDigest: conversationDigest ?? null,

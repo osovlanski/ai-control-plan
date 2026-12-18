@@ -18,7 +18,7 @@ type SpotlightItem = SpotlightDestination & {
 };
 type Shortcut = { code: string; label: string };
 
-/** The rail's four destinations plus the pages that are off the rail, which Spotlight still opens. */
+/** The rail's five destinations plus the pages that are off the rail, which Spotlight still opens. */
 const destinations: SpotlightDestination[] = [
   ...NAVIGATION.primary.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "Daily work", keywords: item.screen === "shell" ? "home" : "processes running" })),
   { label: "Mission ideas", href: `#/${MISSION_IDEAS_PATH}`, group: "Daily work", keywords: "ideas backlog" },

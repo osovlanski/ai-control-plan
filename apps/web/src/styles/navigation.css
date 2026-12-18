@@ -1,4 +1,4 @@
-/* N1 navigation: one rail on every screen with four destinations. Missions and
+/* N1 navigation: one rail on every screen with five destinations. Missions, Apps and
    Overview first, the System group (Agents, Settings) second. Phones show all
    four in one row; there is no More menu. Loaded after every other stylesheet,
    so these rules own the rail. */

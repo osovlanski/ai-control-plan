@@ -53,6 +53,20 @@ interface Evaluated {
   optIn?: ComposerOptIn;
 }
 
+export function assetSurfaceProblem(asset: Pick<ComposerAsset, "kind" | "compatibility">, harness: Harness): AssetFilterName | undefined {
+  const registryAssistant = REGISTRY_ASSISTANT[harness];
+  const compatible = asset.compatibility.assistants.includes(harness) || (registryAssistant !== undefined && asset.compatibility.assistants.includes(registryAssistant));
+  if (!compatible) return "incompatible_harness";
+  if (asset.kind === "skill" && !SKILL_PATH_HARNESSES.has(harness)) return "no_skill_path";
+  if (asset.kind === "mcp_server" && !MCP_HARNESSES.has(harness)) return "no_mcp_path";
+  return undefined;
+}
+
+export function installedIntentMatches(tags: readonly string[], goal: string) {
+  const words = " " + goal.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  return sortedUnique(tags.filter(tag => words.includes(" " + tag.replace(/-/g, " ") + " ")));
+}
+
 function hardFilter(asset: ComposerAsset, inputs: ComposerInputs, harness: Harness): { filter?: AssetFilterName; detail: string[]; allowlisted: boolean; optIn?: ComposerOptIn } {
   const allowlisted = inputs.config.allowlist.some((a) => a.id === asset.id && a.digest === asset.digest);
   const optIns = inputs.optIns.filter((o) => o.assetId === asset.id);
@@ -60,12 +74,9 @@ function hardFilter(asset: ComposerAsset, inputs: ComposerInputs, harness: Harne
   const base = { allowlisted, ...(optIn ? { optIn } : {}) };
   if (asset.kind !== "skill" && asset.kind !== "mcp_server") return { ...base, filter: "kind_not_attachable", detail: [] };
   if (!asset.enabled) return { ...base, filter: "disabled_in_producer", detail: [] };
-  const registryAssistant = REGISTRY_ASSISTANT[harness];
-  const compatible = asset.compatibility.assistants.includes(harness) || (registryAssistant !== undefined && asset.compatibility.assistants.includes(registryAssistant));
-  if (!compatible) return { ...base, filter: "incompatible_harness", detail: [] };
-  if (asset.kind === "skill" && !SKILL_PATH_HARNESSES.has(harness)) return { ...base, filter: "no_skill_path", detail: [] };
+  const surfaceProblem = assetSurfaceProblem(asset, harness);
+  if (surfaceProblem) return { ...base, filter: surfaceProblem, detail: [] };
   if (asset.kind === "mcp_server") {
-    if (!MCP_HARNESSES.has(harness)) return { ...base, filter: "no_mcp_path", detail: [] };
     const problem = mcpLaunchProblem(asset.mcp);
     if (problem) return { ...base, filter: "mcp_not_provisionable", detail: [`not provisionable: ${problem}`] };
   }
@@ -129,12 +140,11 @@ export function assetsStage(
   const excludedRefs = new Map(excluded.map((e) => [e.ref, e.reason]));
   const assets = [...registry.assets].sort((a, b) => byCodeUnit(a.id, b.id));
 
-  const goal = " " + inputs.task.goal.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   const evaluated: Evaluated[] = assets.map((asset) => {
     const hard = hardFilter(asset, inputs, harness);
     const agent = asset.installed;
     const matched = agent
-      ? sortedUnique(asset.tags.filter(t => goal.includes(" " + t.replace(/-/g, " ") + " ")))
+      ? installedIntentMatches(asset.tags, inputs.task.goal)
       : sortedUnique(asset.tags.filter((t) => wanted.has(t)));
     if (agent?.id === "diy" && inputs.task.continuingProject) matched.push("project-plan");
     if (agent && (!matched.length || registry.stale ||

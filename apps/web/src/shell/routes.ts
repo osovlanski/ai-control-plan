@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 export const APPLICATIONS = [
+  { screen: "apps", label: "Apps", icon: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" },
   { screen: "overview", label: "Overview", icon: "m3 10 9-7 9 7v10h-6v-6H9v6H3Z" },
   { screen: "agents", label: "Agents", icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0" },
   { screen: "memory", label: "Memory", icon: "M20 6c0 2-4 3-8 3S4 8 4 6s4-3 8-3 8 1 8 3ZM4 6v12c0 2 4 3 8 3s8-1 8-3V6M4 12c0 2 4 3 8 3s8-1 8-3" },
@@ -16,12 +17,11 @@ export type Application = typeof APPLICATIONS[number]["screen"];
 export const MISSIONS = { screen: "shell", label: "Missions", icon: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1 1 21 12ZM8.5 10.5h7M8.5 14h4.5" } as const;
 const app = (screen: Application) => APPLICATIONS.find(a => a.screen === screen)!;
 /**
- * The rail holds four destinations: Missions (home, where work is written) and Overview (what is
- * running) first, Agents and Settings second. Memory, Routing, Traces, Tools and About stay off the
+ * The rail starts with Missions, Apps and Overview, Agents and Settings second. Memory, Routing, Traces, Tools and About stay off the
  * rail: their URLs keep working, Settings links them and Spotlight lists them.
  */
 export const NAVIGATION = {
-  primary: [MISSIONS, app("overview")],
+  primary: [MISSIONS, app("apps"), app("overview")],
   system: [app("agents"), app("settings")],
   hidden: [app("memory"), app("routing"), app("traces"), app("tools"), app("about")],
 } as const;

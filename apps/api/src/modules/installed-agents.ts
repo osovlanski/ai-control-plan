@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import type { RegistryAsset, Schedule, ScheduleInput } from "@agent-plane/core";
+import { assetSurfaceProblem, type Harness, type RegistryAsset, type Schedule, type ScheduleInput } from "@agent-plane/core";
 
 interface Manifest {
   id: string;
@@ -37,6 +37,23 @@ export function installedPairs(assets: readonly RegistryAsset[]) {
     pairs.set(serverId, pair);
   }
   return pairs;
+}
+
+export function installedAppCards(assets: readonly RegistryAsset[], allowlist: readonly { id: string; digest: string }[], harnesses: readonly Harness[]) {
+  const byId = new Map(assets.map(asset => [asset.id, asset]));
+  return [...new Set(installedPairs(assets).values())].map(({ manifest, skillId, serverId }) => {
+    const skill = byId.get(skillId)!;
+    const server = byId.get(serverId)!;
+    const { id, name, version, tools } = manifest;
+    return {
+      id, name, version,
+      enabled: skill.enabled && server.enabled,
+      pinned: [skill, server].every(asset => allowlist.some(pin => pin.id === asset.id && pin.digest === asset.digest)),
+      runtimes: harnesses.filter(harness => !assetSurfaceProblem(skill, harness) && !assetSurfaceProblem(server, harness)),
+      toolCount: tools.length,
+      effects: [...new Set(tools.map(tool => tool.effect))].sort(),
+    };
+  });
 }
 
 export function installedAsset(a: RegistryAsset, pairs: Map<string, Pair>, fresh: boolean) {
