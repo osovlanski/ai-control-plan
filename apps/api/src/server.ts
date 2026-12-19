@@ -275,7 +275,18 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   }
 
   if (process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
-  if (taskShadows.length > 0) {
+  const localShadow = process.env.AOS_LOCAL_TASK_SHADOW === "1";
+  if (localShadow) {
+    app.addHook("onReady", async () => {
+      try {
+        const { createLocalTaskShadow } = await import("./modules/local-task-shadow.js");
+        taskShadows.push(createLocalTaskShadow(app.log));
+      } catch {
+        app.log.warn({ event: "local_task_shadow", outcome: "disabled", reason: "initialization_failed" });
+      }
+    });
+  }
+  if (localShadow || taskShadows.length > 0) {
     const observe = (taskId: string) => {
       // Read the row after the synchronous creation transaction settles.
       setImmediate(() => {

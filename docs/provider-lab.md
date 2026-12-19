@@ -81,6 +81,39 @@ bytes exclude vocabulary strings, containers and process overhead. Measure
 memory and latency on the target host separately. The command accepts no
 inputs, calls no providers, and makes no approval or routing decisions.
 
+### Optional local task-kind observer
+
+The API loads this observer only with `AOS_LOCAL_TASK_SHADOW=1`. Leave it
+off pending separate host measurement and owner approval. Enabling it adds
+a synchronous fit during server readiness using the digest-pinned 304
+synthetic examples from #548. Initialization failure logs a warning and
+leaves intake available. This flag requires no provider or credentials.
+
+After creation the observer reads the stored goal for rules-v1 `general`
+tasks containing Hebrew script, up to 2,000 UTF-16 code units. Scoring is
+deferred but still uses the server event loop. A `local_task_shadow` log
+entry records task ID, model and training identity, kinds, elapsed time
+and the difference between the two highest scores. The margin is uncalibrated.
+Agreement yields `agreement`. Disagreements below 1.6 yield `abstained`,
+and those at or above 1.6 yield `suggestion`. Only suggestions include a
+non-null suggested kind. No goal text or raw error is logged by this observer.
+Neither task kind, routing nor approval decisions change. Disagreement
+counts alone cannot establish accuracy.
+
+To measure resource use separately, run from the repository root in an
+isolated checkout with dependencies installed.
+
+```sh
+pnpm --filter @agent-plane/api exec node --import tsx src/bin/local-shadow-benchmark.ts
+```
+
+This standalone process uses the 18 shared synthetic general goals twice
+each. It starts no server and needs no flag, database or provider. Startup
+includes module loading and fitting. Compare RSS and heap snapshots before
+and after fitting with peak process RSS and available host headroom.
+These snapshots include temporary allocations. The p50 and p95 times cover
+observation with an in-memory counter and exclude server load and log I/O.
+
 ## Run on OCI
 
 From the lab worktree with dependencies installed, use the existing private Gemini key file. Run once per observation window and reuse the same absolute output directory. Use windows spread across the times you want to evaluate, with one invocation at a time.
