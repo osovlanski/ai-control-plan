@@ -17,6 +17,7 @@ import { DecisionService, decisionProviders } from "../src/modules/decision.js";
 import { TypeSafeDecisionProvider } from "../src/modules/decision-typesafe.js";
 import { discoverFloorCandidates } from "../src/modules/floor-discovery.js";
 import { buildServer } from "../src/server.js";
+import { expectCancelledSession } from "./helpers/cancelled-session.js";
 
 const KEY = "ts-test-key-0001";
 
@@ -353,6 +354,7 @@ describe("Jev serves the offline roles only (K19i)", () => {
         await provider(fetch).decide(req());
         expect(sent).toHaveLength(2);
         await built.orchestrator.cancelTask(taskId);
+        await expectCancelledSession(db, taskId);
       } finally {
         await built.app.close();
         db.close();

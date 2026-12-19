@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AssistantId, ExecutionPolicy } from "@agent-plane/core";
 import { AGENT_USER_DEFAULTS } from "../src/config.js";
 import { AutopilotLaunchRefused, AutopilotStartRefused } from "../src/modules/autopilot.js";
+import { expectCancelledSession } from "./helpers/cancelled-session.js";
 import { bootRig, reaches, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
 
 const T0 = Date.parse("2030-01-01T23:00:00.000Z");
@@ -534,6 +535,8 @@ describe("windows and the attempt budget (G5, G6, G7)", () => {
     expect(await reaches(rig!.built, taskId, ["CANCELLED"])).toBe("CANCELLED");
     expect(attempt(attemptId)).toMatchObject({ state: "cancelled", reason: "stop: operator" });
     expect(ap().status()).toMatchObject({ status: "stopped", attempt: null });
+    await expectCancelledSession(rig!.db, taskId);
+    expect(profiles()).toEqual([]);
   });
 });
 
