@@ -84,7 +84,7 @@ test("a command from the UI carries the CSRF token and runs once", async ({ page
   const posts: Array<{ url: string; csrf: string | undefined }> = [];
   page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/tasks") posts.push({ url: r.url(), csrf: r.headers()["x-csrf-token"] }); });
   await page.getByRole("form", { name: "Command" }).getByRole("textbox").fill("Created from the phone over the private link");
-  await page.getByRole("form", { name: "Command" }).getByRole("button").first().click();
+  await page.getByRole("form", { name: "Command" }).getByRole("button", { name: "Preview routing", exact: true }).click();
   await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
   expect(posts).toHaveLength(1);
   expect(posts[0]!.csrf).toMatch(/^[A-Za-z0-9_-]{40,}$/);
