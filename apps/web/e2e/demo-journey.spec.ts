@@ -470,7 +470,8 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
 
   await page.evaluate(() => document.getElementById("demo-scene")?.remove());
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await nav.getByRole("link", { name: "Missions", exact: true }).click();
+  // Earlier scenes can leave a finished-mission count in the link's accessible name.
+  await nav.getByRole("link", { name: /^Missions(?: \d+ finished, not opened yet)?$/ }).click();
   const main = page.getByRole("main");
   await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Ideas", exact: true }).click();
   const search = main.getByRole("searchbox", { name: "Search ideas" });
