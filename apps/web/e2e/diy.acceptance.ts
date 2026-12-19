@@ -189,11 +189,9 @@ test("a private mission renders the paired DIY server's project plan after reloa
     await expect(app).toContainText("6 tools · local only");
     await expect(app).toContainText("Runs on: Claude Code");
     await expect(app).toContainText("Enabled · Pinned");
-    // Give each registry observation a distinct time on the rig’s frozen clock.
-    rig.clock.now = new Date(rig.clock.now.getTime() + 1000);
+    // Keep the rig clock frozen. Re-enabling returns to the first snapshot digest.
     await app.getByRole("button", { name: "Disable" }).click();
     await expect(app).toContainText("Disabled · Pinned");
-    rig.clock.now = new Date(rig.clock.now.getTime() + 1000);
     await app.getByRole("button", { name: "Enable" }).click();
     await expect(app).toContainText("Enabled · Pinned");
     await page.goto(rig.canonicalOrigin + "/#/shell");

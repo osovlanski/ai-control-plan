@@ -1,6 +1,16 @@
 # Phase A · DIY in private Missions
 
-**19 December 2026 · NO-GO for live integration.** The paired DIY path passes offline with distinct registry observation times. Identical timestamps expose a P1 registry ordering defect. Public Gateway V1.1 remains NO-GO. This slice does not assess production readiness.
+**19 December 2026 · NO-GO for live integration.** Public Gateway V1.1 remains NO-GO. This slice does not assess production readiness.
+
+## Registry ordering follow-up · PASS offline
+
+On `105bb4906b8f4b9ee37a0dc07b21ebd559820de4` (#546), removing the clock increments left the mission with zero MCP servers. Both toggle directions also returned the wrong digest after a database reopen, and a clock rollback broke membership refresh.
+
+Migration 068 adds a per-source observation sequence. Existing rows retain their previous ordering until a successful observation. An old tie cannot be reconstructed from stored timestamps alone. The next successful store makes the observed digest current. The clock still supplies freshness and preview timestamps.
+
+With the fix, the probe below returned both values true at 0 and 1 ms. The private browser run passed 4/4 with the clock frozen and `--repeat-each=2`, using the same Cockpit revision. Run `pnpm --filter @agent-plane/api exec vitest run test/registry-federation.test.ts` for the upgrade, restart, disabled-state, producer failure and preview checks. The original matrix and probe results below record the pre-fix baseline.
+
+## Original #546 inputs
 
 | Input | Revision and scope |
 | --- | --- |
@@ -64,7 +74,7 @@ pnpm test:native:codex
 for pkg in cli mcp gateway-poc; do pnpm --filter "@agent-plane/$pkg" test; done
 ```
 
-## Next independent change · P1 registry ordering
+## Original P1 registry ordering reproducer
 
 With the rig clock frozen across all three observations the first run had no MCP server. A separate composition preview reported `disabled_in_producer` for both pins. The harness now advances the injected clock by one second per toggle without sleeping. The smaller in-memory probe below isolates the failure from Playwright, provider behavior and Cockpit.
 

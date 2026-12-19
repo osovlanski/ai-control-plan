@@ -156,7 +156,7 @@ export type RegistrySyncResult =
 
 interface Logger { warn(obj: object, msg: string): void; info?(obj: object, msg: string): void }
 
-interface SnapshotRow { id: number; snapshot_digest: string; schema_version: string; observed_at: string }
+interface SnapshotRow { id: number; snapshot_digest: string; schema_version: string; observed_at: string; observation_seq: number }
 
 export class RegistryFederation {
   constructor(
@@ -196,7 +196,9 @@ export class RegistryFederation {
 
   private latest(): SnapshotRow | undefined {
     return this.db.prepare(
-      "SELECT id, snapshot_digest, schema_version, observed_at FROM registry_snapshots WHERE source = ? ORDER BY observed_at DESC, id DESC LIMIT 1",
+      `SELECT id, snapshot_digest, schema_version, observed_at, observation_seq
+         FROM registry_snapshots WHERE source = ?
+         ORDER BY observation_seq DESC, observed_at DESC, id DESC LIMIT 1`,
     ).get(SOURCE) as SnapshotRow | undefined;
   }
 
@@ -220,11 +222,15 @@ export class RegistryFederation {
          WHERE registry_assets.metadata <> excluded.metadata OR registry_assets.kind <> excluded.kind`,
       );
       for (const asset of snapshot.assets) insertAsset.run(asset.id, asset.digest, asset.kind, JSON.stringify(asset), at);
+      // Advance the source's sequence in the same transaction as its membership
+      // and metadata. Keep the actual clock reading for freshness and preview pins.
+      const sequence = (previous?.observation_seq ?? 0) + 1;
       this.db.prepare(
-        `INSERT INTO registry_snapshots (source, snapshot_digest, schema_version, asset_count, first_seen_at, observed_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (source, snapshot_digest) DO UPDATE SET observed_at = excluded.observed_at, schema_version = excluded.schema_version`,
-      ).run(SOURCE, snapshot.snapshotDigest, snapshot.schemaVersion, snapshot.assets.length, at, at);
+        `INSERT INTO registry_snapshots (source, snapshot_digest, schema_version, asset_count, first_seen_at, observed_at, observation_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (source, snapshot_digest) DO UPDATE SET
+           observation_seq = excluded.observation_seq, observed_at = excluded.observed_at, schema_version = excluded.schema_version`,
+      ).run(SOURCE, snapshot.snapshotDigest, snapshot.schemaVersion, snapshot.assets.length, at, at, sequence);
       const { id } = this.db.prepare("SELECT id FROM registry_snapshots WHERE source = ? AND snapshot_digest = ?").get(SOURCE, snapshot.snapshotDigest) as { id: number };
       this.db.prepare("DELETE FROM registry_snapshot_assets WHERE snapshot_id = ?").run(id);
       const member = this.db.prepare("INSERT INTO registry_snapshot_assets (snapshot_id, asset_id, digest) VALUES (?, ?, ?)");
