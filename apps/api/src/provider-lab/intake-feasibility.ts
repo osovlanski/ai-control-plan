@@ -26,7 +26,7 @@ const english: Record<TaskKind, string[]> = {
   ],
 };
 
-const cohorts = [
+export const cohorts = [
   { name: "Shared Hebrew and mixed", items: cases },
   { name: "Additional Hebrew", items: ollamaCases.slice(cases.length) },
   { name: "English controls", items: TASK_KINDS.flatMap(kind => english[kind].map((goal, i) =>
