@@ -52,14 +52,17 @@ export function fitKinds(training: Record<TaskKind, readonly string[]>) {
       }
     }
   }
+  function score(goal: string): { kind: TaskKind; margin: number } {
+    const scores = logits(features(goal));
+    const best = Math.max(...scores);
+    const index = scores.indexOf(best);
+    const margin = best - Math.max(...scores.filter((_, i) => i !== index));
+    return { kind: best === 0 || margin === 0 ? "general" : TASK_KINDS[index]!, margin };
+  }
   return {
     grams: weights.size,
     weightBytes: weights.size * TASK_KINDS.length * Float64Array.BYTES_PER_ELEMENT,
-    predict(goal: string): TaskKind {
-      const scores = logits(features(goal));
-      const best = Math.max(...scores);
-      return best === 0 || scores.indexOf(best) !== scores.lastIndexOf(best)
-        ? "general" : TASK_KINDS[scores.indexOf(best)]!;
-    },
+    score,
+    predict(goal: string): TaskKind { return score(goal).kind; },
   };
 }
