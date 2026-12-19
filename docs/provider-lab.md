@@ -50,6 +50,35 @@ even when kind is wrong. False flags use cases without required approval.
 Compare complete arms only. An incomplete batch can describe availability
 but cannot establish a winner. Rules v1 has no approval output.
 
+## Local task-kind feasibility
+
+Run the offline benchmark from the repository root.
+
+```sh
+pnpm --filter @agent-plane/api exec node --import tsx src/bin/intake-feasibility.ts
+```
+
+This command fits a four-class logistic regression on 64 fixed synthetic
+examples, 16 per kind. It uses word-local character sequences of length 2–5
+with double weight on the opening word, L2-normalized counts, and 30 passes
+in fixed order. Training has no evaluation inputs. Normalized duplicates
+fail the run. Similar wording and shared verbs remain possible, especially
+because the small evaluation sets were already known during development.
+
+The report compares rules v1 with the model on the 18 common cases, six
+additional Hebrew examples and 16 English controls. Gains and regressions
+refer to the standalone model. The exploratory Hebrew fallback retains rules
+v1 except on Hebrew goals within the existing shadow length bound that v1
+labels general. This comparison was added after observing English regressions.
+Use a fresh independently authored set before considering activation.
+
+Each shared goal is timed twice using the alternating deadline plan. Accuracy
+counts each goal once. Timing covers synchronous in-process feature extraction
+and prediction after fitting. Deadlines are checked after completion. Weight
+bytes exclude vocabulary strings, containers and process overhead. Measure
+memory and latency on the target host separately. The command accepts no
+inputs, calls no providers, and makes no approval or routing decisions.
+
 ## Run on OCI
 
 From the lab worktree with dependencies installed, use the existing private Gemini key file. Run once per observation window and reuse the same absolute output directory. Use windows spread across the times you want to evaluate, with one invocation at a time.

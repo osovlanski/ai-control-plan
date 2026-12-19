@@ -1,0 +1,77 @@
+import type { TaskKind } from "@agent-plane/core";
+
+// Synthetic examples only. No dependency on evaluation fixtures.
+export const training: Record<TaskKind, readonly string[]> = {
+  "coding": [
+    "תקן את לולאת ההתחברות באפליקציה",
+    "הוסף כפתור ביטול לטופס",
+    "ממש תמיכה בקבצי PDF",
+    "שנה את צבע הרקע במצב לילה",
+    "עדכן את הגדרות המטמון בקוד",
+    "כתוב בדיקות יחידה לרכיב החיפוש",
+    "החלף את החיבור הסינכרוני בגרסה אסינכרונית",
+    "פתור את הבאג במחשבון המס",
+    "בנה endpoint להזמנת חברים",
+    "צור migration לטבלת הבניינים",
+    "תקן את החישוב של שערי החליפין",
+    "הוסף תמיכה בסינון לפי תאריך",
+    "Fix the login redirect loop",
+    "Implement a CSV reader",
+    "Add pagination to the inbox",
+    "Refactor the billing client"
+  ],
+  "review": [
+    "סקור את הקוד של תהליך התשלום",
+    "תן ביקורת על מבנה המחלקות",
+    "עבור על השאילתה וחפש טעויות",
+    "בדוק את איכות הקוד בבקשת המיזוג",
+    "חווה דעה על תכנון מסד הנתונים",
+    "סקור את מדיניות הגיבויים",
+    "כתוב הערות לסקירת קוד",
+    "זהה בעיות אבטחה ביישום המצורף",
+    "בצע review למנגנון ההרשאות",
+    "בחן את ה־PR וחפש רגרסיות",
+    "תן ביקורת בונה על הממשק",
+    "עבור על החוזה ודווח על ליקויים",
+    "Review the authentication handler",
+    "Audit this schema for security issues",
+    "Critique the proposed architecture",
+    "Look for regressions in the pull request"
+  ],
+  "research": [
+    "בדוק למה השרת קורס בלילה",
+    "השווה בין חלופות לאחסון תמונות",
+    "חקור את מקור הדליפה בזיכרון",
+    "הסבר איך עובד מנגנון הבחירות",
+    "מצא את הסיבה לעיכוב בהודעות",
+    "ברר מדוע הבנייה נכשלה",
+    "נתח את השפעת הריבית על השוק",
+    "מה ההבדל בין HTTP ל־HTTPS",
+    "בדוק מדוע ה־CI איטי",
+    "השווה בין מסלולי תמחור בענן",
+    "חפש מקורות על אנרגיה מתחדשת",
+    "חקור אפשרויות להעברת נתונים",
+    "Compare the database vendors",
+    "Investigate intermittent packet loss",
+    "Explain how queues work",
+    "Research options for offline maps"
+  ],
+  "general": [
+    "נסח ברכת יום הולדת לעובד",
+    "תמצת את המאמר על תזונה",
+    "שלח מייל הזמנה לסדנה",
+    "פרסם את התמונה באתר",
+    "פרוס את השירות לסביבת הבדיקות",
+    "תעשה סדר ברשימת הקניות",
+    "שמור את החשבונית בתיקייה",
+    "תרגם את הפסקה לספרדית",
+    "בצע deployment של החבילה המאושרת",
+    "הכן מצגת על יעדי הרבעון",
+    "סכם את החדשות השבועיות",
+    "קבע פגישה עם המועמדים",
+    "Send the invitation to everyone",
+    "Deploy the signed artifact",
+    "Draft an announcement",
+    "Summarize the quarterly report"
+  ]
+};
