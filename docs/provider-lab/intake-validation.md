@@ -86,3 +86,43 @@ It prevented all five errors at the cost of 31 corrections. Rules alone
 scored 35/100. Keep this experiment offline. Further work should test
 whether more varied training examples improve separation on new data.
 No approval suggestions, provider calls or routing changes are involved.
+
+## Expanded training comparison
+
+Run the offline task-kind comparison from the repository root.
+
+```sh
+pnpm --filter @agent-plane/api exec node --import tsx src/bin/intake-comparison.ts
+```
+
+Commit `17583f3` froze the original 64 training goals plus 240 additional
+synthetic examples, giving 76 per kind. The new examples include reminders,
+routine writing and requests that explicitly rule out technical work.
+Fitting and Hebrew eligibility follow the earlier experiment. The original
+training set remains the default outside this comparison.
+
+The two 32-case fixtures under `fixtures/ollama-hebrew` were labeled for
+a separate experiment before this classifier existed. They are new to this
+comparison, not newly collected production data. Some fixture text was visible
+during discovery. Their digests are pinned. The runner rejects normalized
+duplicates across training, development, prior benchmarks and evaluation.
+Related wording can still occur. No Ollama process or provider key is needed.
+
+The existing development procedure selected 1.5 for the original model and
+1.6 for the expanded model. The common 1.5 cutoff isolates the effect of
+training. Do not reselect a cutoff on evaluation results.
+
+| Training goals | Margin | Evaluation correct | New errors vs rules | Regression correct | New errors vs rules |
+|---|---:|---:|---:|---:|---:|
+| Rules alone | — | 16/64 | — | 35/100 | — |
+| 64 | 0 | 40/64 | 1 | 64/100 | 5 |
+| 64 | 1.5 | 22/64 | 0 | 38/100 | 0 |
+| 304 | 0 | 54/64 | 4 | 76/100 | 2 |
+| 304 | 1.5 | 42/64 | 0 | 63/100 | 0 |
+| 304 | 1.6 | 40/64 | 0 | 61/100 | 0 |
+
+With the selected 1.6 cutoff all 24 evaluation overrides were correct.
+The model withheld 25 proposed overrides and 24 goals remained misclassified.
+Zero observed regressions on these synthetic samples does not establish
+safety or approval quality. Keep the comparison offline. Numeric weight
+size excludes the vocabulary and runtime. OCI performance is unmeasured.

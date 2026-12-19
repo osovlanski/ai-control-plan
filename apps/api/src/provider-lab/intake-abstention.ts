@@ -9,8 +9,7 @@ interface Example { id: string; goal: string; expected: TaskKind }
 export const devCases = TASK_KINDS.flatMap(expected => development[expected].map((goal, i) =>
   ({ id: `dev-${expected}-${i + 1}`, goal, expected })));
 
-export function predictions(cases: Example[]) {
-  const model = fitKinds(training);
+export function predictions(cases: Example[], model = fitKinds(training)) {
   return cases.map(({ id, goal, expected }) => {
     const rules = classifyTaskV1(goal);
     const eligible = goal.length <= TASK_SHADOW_GOAL_LIMIT && hasHebrewGeneralGoal(goal, rules);
@@ -39,8 +38,8 @@ export function assess(rows: Row[], minimum: number) {
 
 // Select without taking any regression inputs. A rules-only candidate
 // guarantees an option when no finite cutoff avoids all new errors.
-export function selectThreshold() {
-  const rows = predictions(devCases);
+export function selectThreshold(model = fitKinds(training)) {
+  const rows = predictions(devCases, model);
   const grid = [...Array.from({ length: 21 }, (_, i) => i / 10), Infinity];
   const sweep = grid.map(t => assess(rows, t));
   const selected = sweep.filter(s => !s.losses.length).sort((a, b) =>
