@@ -1,6 +1,49 @@
-# Combined offline acceptance · Phase A, slice 1
+# Combined offline acceptance · Phase A
 
-**19 December 2026 · NO-GO for live integration.** The offline mission path is the subject of this slice. The remaining gaps include a real DIY result moving through a Plane-created profile into Missions and the unavailable Linux checks. No production conclusion follows. Public Gateway V1.1 remains NO-GO.
+## Decision after #550 · 19 December 2026
+
+**GO to request separate approval for one private Phase B canary.** The decision covers the offline paths below. No live run is authorized. Production readiness stays with Claude. Public Gateway V1.1, public mutations and public SSE expansion remain **NO-GO**.
+
+The full review used Plane `db7ef384b2dabfc0877d887f9c594efb378eb7a6` (#549) and read-only Cockpit `14aede52acf2241b7027edcb10baf087d686e657`. When #550 merged, the focused recheck used Plane `4c7aa8be0e9d95667d57fb8eaa508ccb30a36365` with the new test at `f01b31475b788661365d16d563f4ae82b8d708ae`. Hosted jobs cover merged code only. See the [original matrix](#acceptance-matrix) for test names and the [DIY evidence](phase-a-diy-acceptance.md) for the package boundary. This decision supersedes both earlier NO-GO recommendations for private acceptance.
+
+| Risk | Offline scenario | Verdict | What was observed |
+| --- | --- | --- | --- |
+| P0 | A · Mission lifecycle | PASS | Two journey checks covered Web, CLI, approval, quota handoff and output scanning. Private readback and continuation passed. Demo A passed on replay after a browser timeout described below. |
+| P0 | B · Evidence and shadow selection | PASS | Six signed rehearsal tests and 16 Operator shadow tests passed. Demo B passed 5/5 including the actual fake request. No selection, effort or cost flag promoted. |
+| P0 | C · Quota, scheduling and charges | PASS | Quota scheduler 25, Gemini pilot 12, Autopilot window limit 2. Demo A.5 passed dependency and recurring dispatch. These exercise synthetic limits. |
+| P0 | D/G · Approval authority | PASS | Approval link and private auth 9/9. The new test sent A's valid request ID to B, received 409 and found two undecided rows. Approving A completed only A. B remained in AWAITING_APPROVAL until its own answer. |
+| P0 | E/G · Persistence and isolation | PASS | Both histories matched after closing and reopening the server and SQLite with boot reconciliation. One run and terminal event per mission. Process interruption is covered separately by 12 crash cases and 58 recovery checks. G15/G17/G18 unchanged. |
+| P1 | F/G · Private Apps and installed agent | PASS | Four matching schemas, one pinned Registry 1.1 card, six Cockpit tests. Frozen-clock private DIY 4/4 including re-enable, denied write, missing pin and the real local plan rendered after reload. #547 closes the ordering failure for new observations. Older tied rows need a successful refresh. |
+| P0 | G · Public mutation denied | PASS | Six Plane public-auth tests and 18 Gateway package tests passed on Linux. Authenticated public task creation with valid CSRF and the Gateway task-start route each returned 404 in their respective fixtures. |
+| P2 | A/G · Mobile Web | PASS | 19 Chromium checks across chat, composer, Apps, schedules, polling and PWA. Speech was simulated. |
+| — | Live providers, physical phone, external delivery, hosted recovery and Codex installed-agent execution | NOT APPLICABLE | Outside Phase A. DIY used a fake assistant with the supported Claude Code profile and local stdio. |
+
+### Gate evidence and remaining risks
+
+- **P0 Linux gap closed on #549.** [Deterministic tests](https://github.com/osovlanski/ai-control-plan/actions/runs/50504428480/job/155834675975) passed 5,022 with 87 skipped. [Integration](https://github.com/osovlanski/ai-control-plan/actions/runs/50504428480/job/155834675728) passed the offline native Codex check, 488 forced Harness cases and 58 recovery cases. Counts overlap. [Static checks](https://github.com/osovlanski/ai-control-plan/actions/runs/50504428480/job/155834675934) passed. [Scratch readiness](https://github.com/osovlanski/ai-control-plan/actions/runs/50504428446/job/155834675933) passed 10/10 in sections 1, 2 and 4 and shut down cleanly.
+- **P1 teardown.** [Before #549](https://github.com/osovlanski/ai-control-plan/actions/runs/50484671892/job/155774030795) nine closed-database messages occurred despite a green job. The #549 test log had zero matches for `The database connection is not open` or `Unhandled Errors`. This verifies the observed test cleanup issue. It cannot rule out every timer race or establish production shutdown safety.
+- **Local deterministic gate · FAIL with the new test.** API 3,196 passed on #549 and 3,199 on #550, each with 86 skipped. On both revisions only the same six public-auth cases failed during setup (missing `setfacl`, Unix socket EPERM). They passed on hosted Linux. The new test passed in both runs and alongside the 70 cleanup cases. Baseline focused checks passed 42/42. Build, typecheck and lint passed.
+- **#550 recheck.** Build, typecheck, lint, 74 focused API checks including local shadow behavior, private auth and approval 9/9, and frozen-clock DIY 4/4 passed. The isolation and browser fixtures had `AOS_LOCAL_TASK_SHADOW` unset. [Integration](https://github.com/osovlanski/ai-control-plan/actions/runs/50505276453/job/155837316064) passed the native, forced Harness and recovery suites again. [Scratch readiness](https://github.com/osovlanski/ai-control-plan/actions/runs/50505276511/job/155837316388) repeated 10/10. [Linux tests](https://github.com/osovlanski/ai-control-plan/actions/runs/50505276453/job/155837315968) passed 5,025 including all six public-auth cases. There were 87 skips. Zero closed-database messages or unhandled errors.
+- **P2 browser timing, open.** On #549 the first Demo A run failed at `demo-a.spec.ts:201`. The kernel had reached COMPLETED. The selected task inspector did not report Completed within 8 s. An unchanged rerun and two more serial repeats passed. The cause remains unknown. Preserve the timeout and collect the failing browser trace if it recurs. Earlier port and load-sensitive failures also remain watch items.
+
+### Replay and next step
+
+Use the isolated host and browser versions below, a temporary HOME, no provider credentials, and locked dependencies. Use #549 for the 42-test baseline. To replay the local gate there, copy just `apps/api/test/mission-isolation.test.ts` from the test commit into a clean #549 worktree. For #550 use the test commit and append `test/local-task-shadow.test.ts` to the second command. Run the [browser commands](#replay-and-proposed-ci-subset) sequentially after build. For the two probes at the end of this file, substitute the sibling name `cockpit` for `review`. Use the [DIY setup](phase-a-diy-acceptance.md#reproduce) before the final command.
+
+```sh
+pnpm --filter @agent-plane/api exec vitest run test/legacy-approval-idempotency.test.ts test/harness/characterization-harness.test.ts test/harness/approval-service.test.ts test/signed-rehearsal.test.ts test/registry-federation.test.ts test/provider-lab-comparison.test.ts
+pnpm --filter @agent-plane/api exec vitest run test/mission-isolation.test.ts test/autopilot-core.test.ts test/qcq-04b-direct.test.ts test/decision-typesafe.test.ts
+pnpm --filter @agent-plane/web exec playwright test --project=demo-a --repeat-each=2 --workers=1
+AOS_COCKPIT_ROOT="$(cd ../cockpit && pwd -P)" pnpm --filter @agent-plane/web exec playwright test --config e2e/diy.config.ts --repeat-each=2
+```
+
+**Minimal CI addition.** The deterministic gate discovers the new test. The next independent PR should add the nine approval and private-auth cases to Web evidence. Run the DIY job separately with trusted, pre-staged pinned sources and no credentials. Coordinate workflow edits first. #550 changed server intake and Provider Lab. It shares task creation with this test and has no file overlap. Cockpit had no open PR at review. No workflow or runtime change here.
+
+**Proposed Phase B boundary.** First obtain owner approval for the exact revision, provider, spend ceiling and deadline, plus Claude's operational clearance. Use one synthetic shelf plan on a private workspace with verified pins, grants and quota. Allow only the read-only planning call. Stop on missing evidence, unexpected tool or model, timeout or quota error. No retry, fallback, publication or external notification. Require one run, the actual model receipt and the same result after reload.
+
+## Original slice 1 · #544
+
+**Historical verdict · 19 December 2026 · NO-GO for live integration.** The offline mission path is the subject of this slice. The remaining gaps include a real DIY result moving through a Plane-created profile into Missions and the unavailable Linux checks. No production conclusion follows. Public Gateway V1.1 remains NO-GO.
 
 The [second slice](phase-a-diy-acceptance.md) updates the DIY and private Apps verdicts below and records a registry ordering failure.
 
