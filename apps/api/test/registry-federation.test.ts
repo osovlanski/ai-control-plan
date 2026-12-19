@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTROL_PLANE_API_VERSION, OBSERVABILITY_CAPABILITIES } from "@agent-plane/core";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
@@ -71,6 +72,78 @@ describe("RegistryFederation", () => {
     expect(view.assets).toEqual(valid().assets);
     expect(computeSnapshotDigest(view.assets)).toBe(view.snapshotDigest);
     expect(fed.recentChanges()).toEqual([]);
+  });
+
+  it.each([true, false])("keeps the last toggle (enabled=%s) across a restart at a frozen time", async (enabled) => {
+    const source = new FakeSource();
+    const snapshot = (on: boolean) => withAssets(valid().assets.map(a => ({ ...a, enabled: on })));
+    const original = snapshot(enabled);
+    const other = snapshot(!enabled);
+    const fed = new RegistryFederation(db, cockpit(), source, () => clock);
+    for (const next of [original, other, original]) {
+      source.next = next;
+      expect(await fed.sync()).toMatchObject({ ok: true, changes: 0 });
+    }
+
+    db.close();
+    db = openDb(join(dir, "t.db"));
+    const reopened = new RegistryFederation(db, cockpit(), source, () => clock);
+    const view = reopened.read();
+    expect(view.snapshotDigest).toBe(original.snapshotDigest);
+    expect(view.assets).toEqual(original.assets);
+    expect(view.observedAt).toBe(clock.toISOString());
+    expect(reopened.recentChanges()).toEqual([]);
+
+    // An unchanged pre-launch check must keep the preview's observation time.
+    clock = new Date(clock.getTime() + 1000);
+    expect(await reopened.refreshInstalled(original.snapshotDigest)).toBe(true);
+    expect(reopened.read().observedAt).toBe(view.observedAt);
+    source.next = new RegistrySyncError("unreachable");
+    expect(await reopened.refreshInstalled(original.snapshotDigest)).toBe(false);
+    expect(reopened.read()).toEqual(view);
+  });
+
+  it("preserves the pre-068 cache order until the next successful observation", async () => {
+    const legacy = new Database(":memory:");
+    try {
+      const migration = (name: string) => readFileSync(join(import.meta.dirname, "../src/db/migrations", name), "utf8");
+      legacy.exec(migration("032_registry_federation.sql"));
+      const insert = legacy.prepare(`INSERT INTO registry_snapshots
+        (source, snapshot_digest, schema_version, asset_count, first_seen_at, observed_at)
+        VALUES ('cockpit', ?, '1.0', 0, ?, ?)`);
+      const now = clock.toISOString();
+      const earlier = new Date(clock.getTime() - 1000).toISOString();
+      insert.run("first", earlier, now);
+      insert.run("latest", now, now);
+      insert.run("older", earlier, earlier);
+      legacy.exec(migration("068_registry_observation_order.sql"));
+      const source = new FakeSource();
+      const fed = new RegistryFederation(legacy, cockpit(), source, () => clock);
+      expect(fed.read().snapshotDigest).toBe("latest");
+      source.next = new RegistrySyncError("unreachable");
+      expect(await fed.sync()).toMatchObject({ ok: false });
+      expect(fed.read().snapshotDigest).toBe("latest");
+      source.next = valid();
+      await fed.sync();
+      expect(fed.read().snapshotDigest).toBe(valid().snapshotDigest);
+    } finally {
+      legacy.close();
+    }
+  });
+
+  it("refreshes membership when an older digest returns and the wall clock moves back", async () => {
+    const source = new FakeSource();
+    const fed = new RegistryFederation(db, cockpit(), source, () => clock);
+    const empty = withAssets([]);
+    source.next = empty;
+    await fed.sync();
+    source.next = valid();
+    expect(await fed.refreshInstalled(empty.snapshotDigest)).toBe(true);
+    clock = new Date(clock.getTime() - 1000);
+    source.next = empty;
+    expect(await fed.refreshInstalled(valid().snapshotDigest)).toBe(true);
+    expect(fed.read()).toMatchObject({ snapshotDigest: empty.snapshotDigest, assets: [], observedAt: clock.toISOString() });
+    expect(await fed.sync()).toMatchObject({ ok: true, changes: 0 });
   });
 
   it("records added, removed and digest_changed rows, and nothing for an unchanged resync", async () => {
