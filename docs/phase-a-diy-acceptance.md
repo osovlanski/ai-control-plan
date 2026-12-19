@@ -1,6 +1,8 @@
 # Phase A · DIY in private Missions
 
-**19 December 2026 · NO-GO for live integration.** Public Gateway V1.1 remains NO-GO. This slice does not assess production readiness.
+See the [combined decision](phase-a-integration-acceptance.md) for the latest offline verdict.
+
+**Original #546 verdict · 19 December 2026 · NO-GO for live integration.** Public Gateway V1.1 remains NO-GO. This slice does not assess production readiness.
 
 ## Registry ordering follow-up · PASS offline
 
