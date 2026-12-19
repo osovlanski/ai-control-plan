@@ -52,6 +52,8 @@ but cannot establish a winner. Rules v1 has no approval output.
 
 ## Local task-kind feasibility
 
+See the [100-case follow-up](provider-lab/intake-validation.md) for the frozen validation protocol, results and limitations.
+
 Run the offline benchmark from the repository root.
 
 ```sh
