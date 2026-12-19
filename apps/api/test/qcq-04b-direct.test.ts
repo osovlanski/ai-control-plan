@@ -15,6 +15,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { AttemptStore, HELD_LAUNCH_MS, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { expectCancelledSession } from "./helpers/cancelled-session.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
@@ -159,8 +160,17 @@ describe("a queued direct start (PR #300 review)", () => {
     const t1 = task("hold [FAKE:APPROVAL]"); const t2 = task("hold [FAKE:APPROVAL]");
     const [r1, r2] = await Promise.all([start(t1, { assistantId: A }), start(t2, { assistantId: B })]);
     expect([r1.statusCode, r2.statusCode].sort()).toEqual([200, 202]);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(live()).toHaveLength(1);
+    const [holder, waiter] = r1.statusCode === 200 ? [t1, t2] : [t2, t1];
+    await until(() => pendingApproval(holder) !== undefined, "the holder to pause for approval");
+    expect(live().map(c => c.task_id)).toEqual([holder]);
+    expect(built.tasks.get(waiter)?.state).toBe("WAITING_RESOURCE");
+
+    // Releasing the holder first would grant the other approval-blocked start during shutdown.
+    await built.orchestrator.cancelTask(waiter);
+    await built.orchestrator.cancelTask(holder);
+    await expectCancelledSession(db, holder);
+    await until(() => live().length === 0, "the holder to release the account");
+    expect(attemptsOf(waiter)).toMatchObject([{ state: "dropped" }]);
   });
 
   it("a held direct start whose launch throws is FAILED and releases its claim", async () => {
