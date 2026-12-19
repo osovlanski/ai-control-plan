@@ -2,6 +2,8 @@
 
 **19 December 2026 · NO-GO for live integration.** The offline mission path is the subject of this slice. The remaining gaps include a real DIY result moving through a Plane-created profile into Missions and the unavailable Linux checks. No production conclusion follows. Public Gateway V1.1 remains NO-GO.
 
+The [second slice](phase-a-diy-acceptance.md) updates the DIY and private Apps verdicts below and records a registry ordering failure.
+
 ## Inputs and boundaries
 
 | Input | Revision and use |
