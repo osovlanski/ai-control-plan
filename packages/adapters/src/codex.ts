@@ -1,3 +1,4 @@
+import type { AgentLauncher } from "./claude.js";
 import { isolatedCodexContext } from "./codex-home.js";
 import { codexTerminalError } from "./codex-terminal-error.js";
 import { existsSync } from "node:fs";
@@ -48,6 +49,8 @@ export interface CodexAdapterOptions {
   isolatedCodexHome?: string;
   /** Explicit execution-transport opt-in; session input still needs a per-session grant. */
   appServerInput?: boolean;
+  profiledCodex?: boolean;
+  agentLauncher?: AgentLauncher;
   /**
    * M3 S5b: `verify` also renders the profile with `codex debug prompt-input` and checks the
    * model-visible input carries it. Off by default; needs the Codex binary, not credentials.
@@ -81,12 +84,21 @@ export class CodexAdapter implements AgentAdapter {
   private codex?: Codex;
   private readonly appServer?: CodexAppServerRuntime;
 
-  get sessionInput() { return this.appServer?.sessionInput; }
+  readonly send?: AgentAdapter["send"];
+  get sessionInput() { return this.options.appServerInput ? this.appServer?.sessionInput : undefined; }
   private runs = new Map<string, CodexRunState>();
   /** The last thread total each thread reported in this process: a resume's baseline. */
   private threadTotals = new Map<string, ThreadTotals>();
 
   constructor(readonly id: AssistantId, private options: CodexAdapterOptions = {}) {
+    if (options.profiledCodex) {
+      if (options.isolatedCodexHome || options.codex || options.provider || options.appServerInput || options.authEnvVars) {
+        throw new NotSupportedError("profiled Codex with a second transport or credential source");
+      }
+      const runtime = new CodexAppServerRuntime(id, undefined, { launcher: options.agentLauncher });
+      this.appServer = runtime;
+      this.send = (handle, input) => runtime.send(handle, input);
+    }
     if (options.isolatedCodexHome !== undefined && (options.appServerInput || options.authEnvVars ||
         (options.provider && options.provider !== "openai") ||
         Object.keys(options.codex ?? {}).some(key => key !== "codexPathOverride"))) {
@@ -104,24 +116,29 @@ export class CodexAdapter implements AgentAdapter {
       provider: this.options.provider ?? "openai",
       core: {
         models: this.options.models ?? [{ id: "default", displayName: "Codex default (CLI-configured)" }],
-        canResume: true, // resumeThread(threadId); threads persisted in ~/.codex/sessions
+        canResume: !this.options.profiledCodex, // resumeThread(threadId); threads persisted in ~/.codex/sessions
         canMcp: true,
         supportsMidRunInput: false,
         reportsUsage: true,
         // SDK: no quota-% payload, limit hits via error classification. App-server: account/rateLimits/updated.
         reportsLimits: this.appServer !== undefined,
         execution: { shell: true, filesystem: true, web: "unknown" },
-        auth: this.options.isolatedCodexHome === undefined ? detectAuth(this.options.authEnvVars)
+        auth: this.options.profiledCodex
+          ? (existsSync(join(homedir(), ".codex", "auth.json")) && existsSync("/usr/local/lib/aos/codex-profile")
+              ? { state: "ok", account: "codex-cli-login" } : { state: "missing" })
+          : this.options.isolatedCodexHome === undefined ? detectAuth(this.options.authEnvVars)
           : isolatedCodexContext(this.options.isolatedCodexHome).hasLoginFile
             ? { state: "ok", account: "codex-isolated-login" } : { state: "missing" },
       },
       // M3: the SDK path delivers a profile's instructions but leaves ~/.codex visible
-      // (`codexProvisioningPlan`); the app-server transport delivers nothing yet. The other fields
+      // (`codexProvisioningPlan`). Only the dedicated app-server launcher isolates user config. Other fields
       // are the defaults an absent block already meant, so Prepare decides exactly as before.
       // Usage: the SDK path emits the run's share once, so it is cumulative for the run. The
       // app-server transport keeps the last model request's figure (`tokenUsage.last`), not the
       // turn's, so it stays uncounted. No `usageReporting` contract: a token cap stays advisory.
-      harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: false, processIsolation: "none", provisioning: this.appServer ? "none" : "partial" },
+      harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
+        processIsolation: "none", provisioning: this.options.profiledCodex ? "full" : this.appServer ? "none" : "partial",
+        ...(this.options.profiledCodex ? { provisioningContractVersion: "codex-profile-v1", agentUser: !!this.options.agentLauncher } : {}) },
       // M14 K9: `turn.completed` token accounting is NOT established as live
       // context occupancy, and this SDK layer exposes no context-usage payload.
       // App Server `thread/compact/start` + `thread/tokenUsage/updated` exist
@@ -146,6 +163,8 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async start(run: RunSpec): Promise<RunHandle> {
+    if (this.options.profiledCodex) return this.appServer!.start(run);
+    if (run.runAs) throw new NotSupportedError(this.options.isolatedCodexHome ? "isolated Codex home on agent lane" : "Codex agent lane without a profiled launcher");
     codexPermissions(run.permissionPolicy); // refuse before any process starts
     this.refuseProfileOnAppServer(run);
     if (this.appServer) return this.appServer.start(run);
@@ -154,6 +173,7 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async resume(ref: ProviderSessionRef, run: RunSpec): Promise<RunHandle> {
+    if (this.options.profiledCodex || run.runAs) throw new NotSupportedError("resume outside a fresh Codex profile");
     codexPermissions(run.permissionPolicy);
     this.refuseProfileOnAppServer(run);
     if (this.appServer) return this.appServer.start(run, ref);
@@ -162,6 +182,12 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async prepare(input: ProvisioningInput): Promise<ProvisioningPlan> {
+    if (this.options.profiledCodex) {
+      const plan = codexProvisioningPlan(input);
+      if (plan.secretRefs.length) throw new ProvisioningError("secret_in_profile", "profiled Codex carries no secrets");
+      return { ...plan, fidelity: "full", visible: ["worktree instructions", "system policy"],
+        excluded: ["user configuration", "user skills", "ambient MCP servers"] };
+    }
     if (this.appServer) throw new ProvisioningError("unsupported_transport", "the Codex app-server transport does not take a provisioned profile yet");
     return codexProvisioningPlan(input);
   }
@@ -199,7 +225,6 @@ export class CodexAdapter implements AgentAdapter {
   private codexFor(run: RunSpec): Codex {
     const launch = run.profile?.launch;
     if (this.options.isolatedCodexHome !== undefined) {
-      if (run.runAs) throw new NotSupportedError("isolated Codex home on agent lane");
       const { env, hasLoginFile } = isolatedCodexContext(this.options.isolatedCodexHome);
       if (!hasLoginFile) throw new NotSupportedError("missing isolated Codex login");
       const config = launch?.harness === "codex" ? codexProfileConfig(undefined, launch, run.profile?.root) : {};

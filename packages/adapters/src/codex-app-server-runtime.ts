@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { agentLaunch, stopAgentUnit, type AgentLauncher } from "./claude.js";
+import { profileEvidence, profileSettingsFor, PROFILE_EXECUTABLE } from "./codex-profile-runtime.js";
+import type { RunInput } from "@agent-plane/core";
 import { codexTerminalError } from "./codex-terminal-error.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { ModelReasoningEffort } from "@openai/codex-sdk";
@@ -28,6 +32,13 @@ interface State {
   usage?: Record<string, unknown>;
   /** A `limit.hit` was already emitted for this run (from `account/rateLimits/updated`). */
   limitHit?: boolean;
+  agent?: ReturnType<typeof agentLaunch>;
+  settings?: ReturnType<typeof profileSettingsFor>;
+  pending?: { id: number | string; requestId: string };
+  seen?: Set<string | number>;
+  runningMs: number;
+  waitMs: number;
+  since: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -41,7 +52,7 @@ export class CodexAppServerRuntime {
   private readonly runs = new Map<string, State>();
   readonly sessionInput: CodexSessionInputAdapter;
 
-  constructor(private readonly id: AssistantId, private readonly binary?: string) {
+  constructor(private readonly id: AssistantId, private readonly binary?: string, private readonly profiled?: { launcher?: AgentLauncher }) {
     this.sessionInput = new CodexSessionInputAdapter(id, (ref) => {
       for (const state of this.runs.values()) if (!state.ended && !state.cancelling && state.input?.threadId === ref) return state.input;
       return undefined;
@@ -49,38 +60,50 @@ export class CodexAppServerRuntime {
   }
 
   async start(run: RunSpec, ref?: ProviderSessionRef): Promise<RunHandle> {
-    const state: State = { handle: { runId: newRunId(), assistantId: this.id }, queue: new EventQueue(), ended: false };
+    const state: State = { handle: { runId: newRunId(), assistantId: this.id }, queue: new EventQueue(), ended: false,
+      runningMs: run.env.maxRuntimeMs, waitMs: run.env.approvalWaitMs ?? 0, since: Date.now() };
+    if (this.profiled) {
+      state.agent = agentLaunch(run, this.profiled.launcher);
+      state.settings = profileSettingsFor(run);
+    } else if (run.runAs) throw new NotSupportedError("agent lane without launcher");
     this.runs.set(state.handle.runId, state);
     void this.launch(state, run, ref).catch(() => this.finish(state, false, "Codex app-server execution failed"));
     return state.handle;
   }
 
   private async launch(state: State, run: RunSpec, ref?: ProviderSessionRef): Promise<void> {
-    const child = spawn(this.binary ?? codexSdkBinary(), ["app-server", "--listen", "stdio://"], {
-      cwd: run.workdir, env: { ...process.env, ...run.secretEnv }, stdio: ["pipe", "pipe", "pipe"],
+    const agent = state.agent;
+    const l = agent?.launcher;
+    const binary = l?.sudo ?? (state.settings ? PROFILE_EXECUTABLE : this.binary ?? codexSdkBinary());
+    const args = agent && l ? ["-n", "-u", l.user, "-g", l.group, "--", l.wrapper, "run", agent.unit,
+      String(agent.maxSeconds), agent.cwd, "--", PROFILE_EXECUTABLE] : state.settings ? [] : ["app-server", "--listen", "stdio://"];
+    const child = spawn(binary, args, {
+      cwd: run.workdir, env: state.settings ? { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" }
+        : { ...process.env, ...run.secretEnv }, stdio: ["pipe", "pipe", "pipe"],
     });
     state.child = child;
     child.stderr.resume(); // Diagnostics can contain credentials or transcript text.
     const rpc = new CodexAppServerProtocol(child.stdin, child.stdout, (frame) => this.notification(state, frame), 10_000,
-      () => this.finish(state, false, "Codex app-server disconnected"));
+      () => this.finish(state, false, "Codex app-server disconnected"),
+      state.settings ? frame => this.approval(state, frame) : undefined);
     state.rpc = rpc;
     child.on("error", () => rpc.disconnect());
     child.on("exit", () => rpc.disconnect());
-    // A4: no approval wait can pause this timer: Codex runs never relay an approval (approvalPolicy
-    // "never"; prompt-on-escalation is refused at codexPermissions), so running time is all there is.
-    // If a relay is ever added, this timer must pause like the Harness runner's.
-    state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, run.env.maxRuntimeMs));
+    if (state.settings) child.stdin.write(state.settings.prelude);
+    this.arm(state);
     await rpc.initialize();
     const method = ref ? "thread/resume" : "thread/start";
     const response = await rpc.request(method, {
       ...(ref ? { threadId: ref } : {}), cwd: run.workdir,
       model: run.model?.id === "default" ? undefined : run.model?.id,
-      ...appServerPermissions(run),
+      ...(state.settings?.params ?? appServerPermissions(run)),
     });
     const thread = object(response.result?.thread);
     if (response.error) return this.finish(state, false, "Codex thread start failed", JSON.stringify(response.error));
     if (typeof thread.id !== "string" || (ref && thread.id !== ref)) throw new Error("thread identity unavailable");
     if (state.ended) return;
+    const evidence = state.settings ? await profileEvidence(rpc, state.settings, response, thread.id, run.workdir) : undefined;
+    if (state.ended || state.cancelling) return;
     state.handle.providerSessionRef = thread.id as ProviderSessionRef;
     // Only the correlated RPC result for this thread. Never promote client
     // configuration to payload.effort (the provider report consumed by K13).
@@ -90,6 +113,7 @@ export class CodexAppServerRuntime {
       summary: "Codex app-server thread started",
       payload: {
         providerSessionRef: thread.id,
+        ...(evidence ? { profileEvidence: evidence } : {}),
         ...(thread.id.trim() && typeof value === "string" && CLIENT_EFFORTS.has(value)
           ? { clientReasoningEffort: { value, source: `codex-app-server.${method}`, scope: "thread" } }
           : {}),
@@ -100,6 +124,48 @@ export class CodexAppServerRuntime {
     if (turnResponse.error) return this.finish(state, false, "Codex turn start failed", JSON.stringify(turnResponse.error));
     if (typeof turn.id !== "string") throw new Error("turn identity unavailable");
     if (!state.ended && !state.cancelling) state.input = { threadId: thread.id, turnId: turn.id, rpc };
+  }
+
+  private arm(state: State) {
+    clearTimeout(state.timer);
+    state.since = Date.now();
+    state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, state.pending ? state.waitMs : state.runningMs));
+  }
+
+  private approval(state: State, frame: RpcFrame): boolean {
+    const p = frame.params;
+    const command = frame.method === "item/commandExecution/requestApproval";
+    if (!command && frame.method !== "item/fileChange/requestApproval") return false;
+    const id = frame.id;
+    if (state.ended || state.cancelling || !state.input || state.pending ||
+        state.settings?.params.approvalPolicy !== "on-request" || !p || p.threadId !== state.input.threadId ||
+        p.turnId !== state.input.turnId || typeof p.itemId !== "string" || p.grantRoot || p.additionalPermissions ||
+        (command && ((p.kind !== undefined && p.kind !== "command") || typeof p.command !== "string" || !p.command.trim())) ||
+        (typeof id !== "number" && typeof id !== "string") || state.seen?.has(id)) return false;
+    (state.seen ??= new Set()).add(id);
+    const requestId = "apr_" + randomUUID();
+    if (state.waitMs > 0) state.runningMs -= Math.max(0, Date.now() - state.since);
+    if (state.runningMs <= 0) return false;
+    state.pending = { id, requestId };
+    if (state.waitMs > 0) this.arm(state);
+    const tool = command ? "shell" : "fileChange";
+    this.emit(state, { type: "approval.requested", summary: "Review Codex " + tool,
+      payload: { requestId, tool, input: { itemId: p.itemId, command: p.command, cwd: p.cwd, reason: p.reason } } });
+    return true;
+  }
+
+  async send(handle: RunHandle, input: RunInput): Promise<void> {
+    const state = this.runs.get(handle.runId);
+    if (!state?.pending || state.ended || state.cancelling || !state.rpc || input.kind !== "approval" ||
+        input.requestId !== state.pending.requestId) throw new NotSupportedError("approval not pending");
+    const { id } = state.pending;
+    state.pending = undefined;
+    if (state.waitMs > 0) {
+      state.waitMs -= Math.max(0, Date.now() - state.since);
+      if (state.waitMs <= 0) return this.finish(state, false, "Approval expired");
+      this.arm(state);
+    }
+    state.rpc.decision(id, input.approved === true);
   }
 
   private notification(state: State, frame: RpcFrame): void {
@@ -195,6 +261,7 @@ export class CodexAppServerRuntime {
     this.emit(state, { type: "run.ended", summary, payload: { ok } });
     state.queue.end();
     state.rpc?.disconnect();
+    if (state.agent && state.child) void stopAgentUnit(state.agent.launcher, state.agent.unit);
     state.child?.kill();
     // Bound child cleanup even if a broken runtime ignores SIGTERM.
     const child = state.child;
