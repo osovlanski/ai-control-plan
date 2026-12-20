@@ -16,6 +16,8 @@ export function profileSettingsFor(run: RunSpec) {
     : codexPermissions(run.permissionPolicy);
   const config = codexProfileConfig(undefined, p.launch, p.root);
   const lines = codexConfigArgs({ ...config, cli_auth_credentials_store: "file", forced_login_method: "chatgpt",
+    // ChatGPT login otherwise adds codex_apps outside the pinned MCP inventory.
+    features: { apps: false },
     approval_policy: approvalPolicy, approvals_reviewer: "user", sandbox_mode: sandboxMode,
     sandbox_workspace_write: { network_access: false } })
     .filter((_, i) => i % 2 === 1);
