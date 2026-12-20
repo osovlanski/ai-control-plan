@@ -26,10 +26,14 @@ type CodexLaunch = Extract<ProfileLaunch, { harness: "codex" }>;
  * The SDK `config` a profile launches with: operator config, then the profile's overrides, then
  * its MCP servers with secrets named in `env_vars`. `CodexAdapter` launches with exactly this.
  */
-export function codexProfileConfig(base: CodexConfig | undefined, launch: CodexLaunch): CodexConfig {
+export function codexProfileConfig(base: CodexConfig | undefined, launch: CodexLaunch, root?: string): CodexConfig {
   const servers = launch.mcpServers ?? {};
   const mcp_servers = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, {
     command: server.command,
+    ...(root && server.asset.id === "installed.diy.server" ? {
+      env: { AOS_RUN_PROFILE: root },
+      enabled_tools: ["diy.plan_project", "diy.list_materials", "diy.estimate_cost", "diy.save_project", "diy.list_projects", "diy.update_status"],
+    } : {}),
     args: [...server.args],
     ...(Object.keys(server.envRefs).length > 0 ? { env_vars: Object.keys(server.envRefs) } : {}),
   }]));

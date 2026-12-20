@@ -53,11 +53,12 @@ interface Evaluated {
   optIn?: ComposerOptIn;
 }
 
-export function assetSurfaceProblem(asset: Pick<ComposerAsset, "kind" | "compatibility">, harness: Harness): AssetFilterName | undefined {
+export function assetSurfaceProblem(asset: Pick<ComposerAsset, "kind" | "compatibility" | "id">, harness: Harness): AssetFilterName | undefined {
   const registryAssistant = REGISTRY_ASSISTANT[harness];
   const compatible = asset.compatibility.assistants.includes(harness) || (registryAssistant !== undefined && asset.compatibility.assistants.includes(registryAssistant));
   if (!compatible) return "incompatible_harness";
-  if (asset.kind === "skill" && !SKILL_PATH_HARNESSES.has(harness)) return "no_skill_path";
+  if (asset.kind === "skill" && !SKILL_PATH_HARNESSES.has(harness) &&
+      !(harness === "codex" && asset.id === "installed.skill:diy")) return "no_skill_path";
   if (asset.kind === "mcp_server" && !MCP_HARNESSES.has(harness)) return "no_mcp_path";
   return undefined;
 }
@@ -143,6 +144,8 @@ export function assetsStage(
   const evaluated: Evaluated[] = assets.map((asset) => {
     const hard = hardFilter(asset, inputs, harness);
     const agent = asset.installed;
+    if (harness === "codex" && (asset.id === "installed.skill:diy" || asset.id === "installed.diy.server") &&
+        (!agent || agent.id !== "diy" || !hard.allowlisted)) hard.filter ??= "not_allowlisted";
     const matched = agent
       ? installedIntentMatches(asset.tags, inputs.task.goal)
       : sortedUnique(asset.tags.filter((t) => wanted.has(t)));

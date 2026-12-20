@@ -10,6 +10,7 @@ import type { AgentSpec, AssistantId, BundleResponse, ProvisioningInput, RunSpec
 import { jcs, ProvisioningError } from "@agent-plane/core";
 import type { Options, query } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter, CodexAdapter, FakeAdapter, PROFILE_MARKER, verifiedProfile } from "../src/index.js";
+import { codexProfileConfig } from "../src/codex-probe.js";
 import { sha256 } from "../src/provisioning.js";
 
 const CLAUDE_MD = "# Composed\n\nPrefer small, typed functions.\n";
@@ -332,4 +333,32 @@ describe("agent-readable profile (access: group)", () => {
     registerSecret(value);
     expect(await refusal(claude().prepare(groupInput(agentRoot(), [["CLAUDE.md", `x ${value} y\n`]])))).toBe("secret_in_profile");
   });
+});
+
+it("binds DIY instructions and the launcher's byte-identical file to the selected pair", async () => {
+  const path = ".claude/skills/diy/SKILL.md";
+  const b = bundle("codex", [[path, SKILL_MD], ["AGENTS.md", AGENTS_MD]]);
+  const skill = {id:"installed.skill:diy", digest:sha256(sha256(SKILL_MD).slice(7)+" SKILL.md\n"), allowlisted:true};
+  const ref = {id:"installed.diy.server", digest:sha256("server"), allowlisted:true, secret_refs:[], tools_allowed:[]};
+  b.manifest.included.push({kind:"skill",ref:skill.id,digest:skill.digest,relPath:path,reason:"selected"});
+  const i: ProvisioningInput = {...input("codex"),bundle:b,spec:spec("codex",b,{skills:[skill],mcp_servers:[ref]}),
+    mcpServers:[{ref,launch:{transport:"stdio",command:"node",args:["launch",sha256("package")],env:{}}}]};
+  const adapter = new CodexAdapter("codex" as AssistantId);
+  expect(await refusal(adapter.prepare(i))).toBe("unsupported_asset");
+  i.mcpServers![0]!.launch.args = ["launch","sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2"];
+  const profile = await adapter.provision(await adapter.prepare(i));
+  try {
+    if (profile.plan.launch.harness !== "codex") throw Error();
+    expect(codexProfileConfig(undefined,profile.plan.launch,profile.plan.root)).toMatchObject({
+      mcp_servers:{installed_diy_server:{env:{AOS_RUN_PROFILE:profile.plan.root},enabled_tools:expect.arrayContaining(["diy.plan_project"])}}
+    });
+    expect(readFileSync(join(profile.plan.root,"plugin/skills/diy/SKILL.md"),"utf8")).toBe(SKILL_MD);
+    expect(readFileSync(join(profile.plan.root,"AGENTS.md"),"utf8")).toBe(AGENTS_MD+"\n"+SKILL_MD);
+    expect(profile.plan.launch).toMatchObject({config:{developer_instructions:AGENTS_MD+"\n"+SKILL_MD}});
+    expect((await adapter.verify(profile)).ok).toBe(true);
+  } finally { await adapter.dispose(profile); }
+  skill.digest = sha256("stale");
+  expect(await refusal(adapter.prepare(i))).toBe("invalid_bundle");
+  i.spec.assets.skills = [];
+  expect(await refusal(adapter.prepare(i))).toBe("invalid_bundle");
 });
