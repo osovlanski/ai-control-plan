@@ -32,3 +32,14 @@ it("isolates the registry probe and SDK adapter from the interactive login and P
     expect((await adapter.describe()).core.auth.account).toBe("codex-isolated-login");
   } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+it("keeps the profiled app-server exclusive and declares only the configured lane", async () => {
+  const options = {profiledCodex:true};
+  expect(runtimeConfigProblems("c","openai",options)).toEqual([]);
+  for (const extra of [{appServerInput:true},{isolatedCodexHome:"/other"}]) {
+    expect(runtimeConfigProblems("c","openai",{...options,...extra})).not.toEqual([]);
+  }
+  expect(runtimeConfigProblems("c","openrouter",options)).not.toEqual([]);
+  const adapter = createAdapter("c" as AssistantId,"openai",options,{sessionInputEnabled:true});
+  expect((await adapter.describe()).harness).toMatchObject({approvalRelay:true,provisioning:"full",agentUser:false});
+});

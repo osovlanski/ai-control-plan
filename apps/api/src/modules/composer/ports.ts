@@ -19,7 +19,7 @@ import {
 } from "@agent-plane/core";
 import type { BundledComposition, RenderedBundle } from "../bundle-request.js";
 import { modelPrice } from "../model-selection.js";
-import { explainRoute, persistRoutingDecision, route, routeInputs, type RouteDeps, type RouteInputs, type RouteOptions, type RouteOrigin } from "../router.js";
+import { hasCodexRelay, explainRoute, persistRoutingDecision, route, routeInputs, type RouteDeps, type RouteInputs, type RouteOptions, type RouteOrigin } from "../router.js";
 
 /** `pickModel`'s source names as stage 2's `modelSource` (the composer's names predate D2). */
 const COMPOSER_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, ModelSource>> = {
@@ -35,8 +35,8 @@ const COMPOSER_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, ModelSource>
  * - claude-code: all three. `prompt-on-escalation` relays approvals through `canUseTool`;
  *   `read-only` runs in the SDK's default permission mode, which still allows rule-allowed tools
  *   (unchanged here, as today for a read-only workspace).
- * - codex (Codex SDK and app-server, so OpenRouter too): `auto-approve` → `workspace-write`,
- *   `read-only` → `read-only`; `prompt-on-escalation` is refused (no approval relay).
+ * - codex defaults (SDK and session-input app-server, including OpenRouter): `auto-approve` → `workspace-write`,
+ *   `read-only` → `read-only`; `prompt-on-escalation` is refused unless the dedicated profile relay is present.
  * - cursor: `auto-approve` only (`agent -p` has write and shell access).
  * - bedrock: none. Tools run remotely and the adapter enforces no mode; claiming one would be
  *   false. Bundle v1 has no bedrock renderer, so the pipeline stops before stage 5 anyway.
@@ -229,7 +229,8 @@ export class RouteHarnessModelPort implements HarnessModelPort {
       assistantId: String(chosenId),
       ...pick,
       harness,
-      acceptedApprovalModes: HARNESS_APPROVAL_MODES[harness],
+      acceptedApprovalModes: hasCodexRelay(manifest)
+        ? [...HARNESS_APPROVAL_MODES[harness], "prompt-on-escalation"] : HARNESS_APPROVAL_MODES[harness],
       usageReporting: manifest.harness?.usageReporting !== undefined,
       ...(price ? { price } : {}),
     };
