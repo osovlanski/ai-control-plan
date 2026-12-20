@@ -177,7 +177,11 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = Object.freeze([
       resolve: (owner) => { const agent = owner(); return agent instanceof CodexAdapter ? agent.sessionInput : undefined; },
     },
     create: (ctx, id, options) => new CodexAdapter(id, {
-      ...(options.profiledCodex === true ? { profiledCodex: true, agentLauncher: ctx.agentLauncher } : {}),
+      // The shared workspace launcher may already be in use by Claude.
+      ...(options.profiledCodex === true ? {
+        profiledCodex: true,
+        ...(options.profiledCodexAgentUser === true ? { agentLauncher: ctx.agentLauncher } : {}),
+      } : {}),
       ...(typeof options.isolatedCodexHome === "string" ? { isolatedCodexHome: options.isolatedCodexHome } : {}),
       appServerInput: ctx.sessionInputEnabled && options.appServerInput === true, ...(Array.isArray(options.models) ? { models: options.models } : {}) }),
   }),

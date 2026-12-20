@@ -43,3 +43,21 @@ it("keeps the profiled app-server exclusive and declares only the configured lan
   const adapter = createAdapter("c" as AssistantId,"openai",options,{sessionInputEnabled:true});
   expect((await adapter.describe()).harness).toMatchObject({approvalRelay:true,provisioning:"full",agentUser:false});
 });
+
+it("requires explicit profiled Codex agent-user consent as well as a workspace launcher", async () => {
+  const id = "personal-codex" as AssistantId;
+  const launcher = { user: "aos-agent", group: "aos", sudo: "/usr/bin/sudo", wrapper: "/wrapper", executable: "/claude" };
+  const profile = { profiledCodex: true };
+  const both = { ...profile, profiledCodexAgentUser: true };
+  const describe = async (options: Record<string, unknown>, withLauncher: boolean) => {
+    const adapter = createAdapter(id, "openai", options, { sessionInputEnabled: false, agentLauncher: withLauncher ? launcher : undefined });
+    return (await adapter.describe()).harness;
+  };
+  expect(await describe(profile, true)).toMatchObject({ approvalRelay: true, provisioning: "full", agentUser: false });
+  expect(await describe(both, false)).toMatchObject({ agentUser: false });
+  expect(await describe(both, true)).toMatchObject({ agentUser: true });
+  expect(runtimeConfigProblems(id, "openai", both)).toEqual([]);
+  expect(runtimeConfigProblems(id, "openai", { profiledCodexAgentUser: true })).not.toEqual([]);
+  expect(runtimeConfigProblems(id, "openai", { ...profile, profiledCodexAgentUser: "true" })).not.toEqual([]);
+  expect(runtimeConfigProblems(id, "openrouter", both)).not.toEqual([]);
+});

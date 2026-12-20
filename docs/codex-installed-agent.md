@@ -21,6 +21,12 @@ The host owner must review the root-owned launcher and pinned Codex binary befor
 
 The setup script expects /usr/local/lib/aos/codex-profile and /usr/local/lib/aos/codex (pinned 0.154.0), plus the launching user's own private CLI file login. The parent transmits profile TOML on stdin before JSONL. The script uses a fresh private HOME and CODEX_HOME and links only that user's login. Check credential refresh and cleanup after interrupted runs before rollout. The agent lane uses the existing bounded sudo wrapper. It must have its own usable login and network authorization.
 
+## Separate rollout for the two Unix users
+
+For a Plane-user trial set only the assistant option `profiledCodex: true` after the launcher and Plane-user prerequisites are verified. Leave `profiledCodexAgentUser` unset or false. A shared `execution.agentUser` block can remain configured for Claude. Check the refreshed manifest for full provisioning, approval relay and `agentUser: false`. Verify that an agent-user route still excludes Codex.
+
+Only after separate agent-user acceptance may the owner opt that assistant into `profiledCodexAgentUser: true`. It also requires `profiledCodex: true` and the workspace launcher. Verify login, egress, cancellation and an agent-owned store independently. Removing the per-assistant agent option withdraws that lane after configuration reload without changing Claude. A mismatched capability cache stays unavailable until refresh.
+
 ## Still requires owner-controlled host acceptance
 
 1. Verify binary ownership/version, wrapper and scope cancellation, provider egress, separate login and access to the reviewed Cockpit package and its private SQLite store under the correct user. Never open the owner's private store to another user as a workaround.
