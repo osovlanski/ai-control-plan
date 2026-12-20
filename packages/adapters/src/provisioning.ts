@@ -267,12 +267,34 @@ export function codexProvisioningPlan(input: ProvisioningInput): ProvisioningPla
   const bundle = checkedBundle(input, "codex");
   const mcp = profileMcpServers(input);
   const files: ProfileFile[] = [];
-  let instructions: string | undefined;
-  for (const f of bundle.files) {
-    if (f.relPath !== "AGENTS.md") throw new ProvisioningError("invalid_bundle", `codex bundle file ${f.relPath} is outside the bundle v1 allowlist`);
-    instructions = f.content;
-    files.push(file("AGENTS.md", f.content));
+  const path = ".claude/skills/diy/SKILL.md";
+  const diy = bundle.files.find(f => f.relPath === path);
+  const server = input.spec.assets.mcp_servers.find(s => s.id === "installed.diy.server");
+  for (const entry of Object.values(mcp.servers)) {
+    if (!entry.asset.id.startsWith("installed.")) continue;
+    if (entry.asset.id !== "installed.diy.server" || Object.keys(entry.envRefs).length ||
+        entry.args.at(-1) !== "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2") {
+      throw new ProvisioningError("unsupported_asset", "Codex can only run the reviewed local DIY package");
+    }
   }
+  const [skill] = input.spec.assets.skills;
+  if (bundle.files.some(f => f.relPath !== "AGENTS.md" && f.relPath !== path) ||
+      new Set(bundle.files.map(f => f.relPath)).size !== bundle.files.length) {
+    throw new ProvisioningError("invalid_bundle", "codex bundle contains duplicate or unsupported files");
+  }
+  if (diy || server || skill) {
+    // DIY is a single-file registry asset. Recompute its registry digest, not just the file hash.
+    if (!diy || !server?.allowlisted || !skill?.allowlisted || input.spec.assets.skills.length !== 1 ||
+        skill.id !== "installed.skill:diy" || skill.digest !== sha256(diy.digest.slice(7) + " SKILL.md\n") ||
+        !bundle.manifest.included.some(e => e.kind === "skill" && e.ref === skill.id &&
+          e.digest === skill.digest && e.relPath === path)) {
+      throw new ProvisioningError("invalid_bundle", "Codex DIY requires both pinned assets and the selected skill bytes");
+    }
+    files.push(file("plugin/skills/diy/SKILL.md", diy.content));
+  }
+  const base = bundle.files.find(f => f.relPath === "AGENTS.md")?.content;
+  const instructions = diy ? [base, diy.content].filter(s => s !== undefined).join("\n") : base;
+  if (instructions !== undefined) files.push(file("AGENTS.md", instructions));
   return plan(input, mcp.secretRefs, {
     harness: "codex",
     files,

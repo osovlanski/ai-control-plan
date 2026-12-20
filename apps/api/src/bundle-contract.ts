@@ -30,7 +30,7 @@ export type {
 /** The closed allowlist, per harness. The schema pattern is the union; this narrows it. */
 const HARNESS_PATHS: Record<BundleHarness, RegExp> = {
   "claude-code": /^(CLAUDE\.md|\.claude\/skills\/[a-z0-9][a-z0-9-]{0,63}\/SKILL\.md)$/,
-  codex: /^AGENTS\.md$/,
+  codex: /^(AGENTS\.md|\.claude\/skills\/diy\/SKILL\.md)$/,
 };
 const SKILL_PATH = /^\.claude\/skills\/[^/]+\/SKILL\.md$/;
 /** Guards for the determinism and secret rules. They catch common leaks; the normative rules are the requirement. */
@@ -161,6 +161,9 @@ export function validateBundleResponse(body: unknown, request?: BundleRequest, s
   if (new Set(keys).size !== keys.length) errors.push("/manifest lists an input more than once across included and excluded");
 
   // A skill file exists only because an included skill names it, and every included skill has its file.
+  if (manifest.harness === "codex" && manifest.included.some(e => e.kind === "skill" && e.ref !== "installed.skill:diy")) {
+    errors.push("/manifest unsupported Codex skill");
+  }
   const skillPaths = manifest.included.filter((e) => e.kind === "skill").map((e) => e.relPath!);
   const skillFiles = bundle.files.map((f) => f.relPath).filter((p) => SKILL_PATH.test(p));
   for (const path of skillFiles) if (!skillPaths.includes(path)) errors.push(`/files ${path} is not named by an included skill`);

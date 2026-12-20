@@ -202,7 +202,7 @@ export class CodexAdapter implements AgentAdapter {
       if (run.runAs) throw new NotSupportedError("isolated Codex home on agent lane");
       const { env, hasLoginFile } = isolatedCodexContext(this.options.isolatedCodexHome);
       if (!hasLoginFile) throw new NotSupportedError("missing isolated Codex login");
-      const config = launch?.harness === "codex" ? codexProfileConfig(undefined, launch) : {};
+      const config = launch?.harness === "codex" ? codexProfileConfig(undefined, launch, run.profile?.root) : {};
       if (launch?.harness === "codex" && Object.keys(mcpSecretEnv(run.profile!, run.secretEnv)).length) {
         throw new NotSupportedError("MCP secret environment in isolated Codex home");
       }
@@ -218,7 +218,7 @@ export class CodexAdapter implements AgentAdapter {
     const secretEnv = mcpSecretEnv(run.profile, run.secretEnv);
     return new Codex({
       ...this.options.codex,
-      config: codexProfileConfig(this.options.codex?.config, launch),
+      config: codexProfileConfig(this.options.codex?.config, launch, run.profile?.root),
       ...(Object.keys(secretEnv).length > 0 ? { env: { ...(this.options.codex?.env ?? inheritedEnv()), ...secretEnv } } : {}),
     });
   }
