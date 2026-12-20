@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AssistantId, CapabilityManifest } from "@agent-plane/core";
-import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { AGENT_USER_DEFAULTS, loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
 import { CooldownStore } from "../src/modules/cooldown.js";
 import { Registry } from "../src/modules/registry.js";
@@ -316,4 +316,42 @@ describe("telemetry-fed profiles", () => {
     expect(result.chosen).toBe("codex");
     expect(result.ruleFired).toContain("2000");
   });
+});
+
+it("withdraws cached Codex agent eligibility immediately when the owner returns to plane-only", async () => {
+  const home = mkdtempSync(join(tmpdir(), "codex-lane-"));
+  const db = openDb(":memory:");
+  try {
+    const id = "personal-codex";
+    const config = loadConfig({ AGENT_PLANE_HOME: home });
+    config.execution.agentUser = AGENT_USER_DEFAULTS;
+    const boot = (options: Record<string, unknown>) => {
+      config.assistants = { [id]: { provider: "openai", options } };
+      const registry = new Registry(db, config, async () => ({
+        fingerprint: "same-cli", version: "fixture", models: [], authState: "ok", configHash: "same"
+      }));
+      registry.init();
+      return registry;
+    };
+    const sdk = boot({});
+    await sdk.syncChanged(id);
+    const profile = boot({ profiledCodex: true, profiledCodexAgentUser: true });
+    expect((await profile.syncChanged(id)).manifest?.harness?.agentUser).toBe(true);
+    const plane = boot({ profiledCodex: true });
+    expect(plane.manifest(id)?.harness?.agentUser).not.toBe(true);
+    expect(plane.get(id)?.manifestParsed?.harness?.agentUser).not.toBe(true);
+    const refreshed = await plane.syncChanged(id);
+    expect(refreshed.changed).toBe(true);
+    expect(refreshed.manifest?.harness).toMatchObject({ provisioning: "full", agentUser: false });
+    const m = refreshed.manifest!;
+    const candidates = [candidate(id, { ...m, core: { ...m.core, auth: { state: "ok" } } })];
+    expect(route(baseReq(), candidates).chosen).toBe(id);
+    expect(route(baseReq({ needsAgentUser: true }), candidates).candidates[0]?.filterFailures)
+      .toContain("cannot launch as the agent user");
+    expect((await plane.syncChanged(id)).changed).toBe(false);
+    expect((await boot({}).syncChanged(id)).manifest?.harness?.provisioning).toBe("partial");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

@@ -48,7 +48,7 @@ export const RUNTIME_KINDS: readonly RuntimeKind[] = Object.freeze([
     // value check stays in quota-probe.ts.
     options: { credentialsPath: "string", usageEndpoint: "string" },
   }),
-  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { profiledCodex: "boolean", isolatedCodexHome: "string", appServerInput: "boolean", models: "model-list" } }),
+  kind({ provider: "openai", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"], options: { profiledCodex: "boolean", profiledCodexAgentUser: "boolean", isolatedCodexHome: "string", appServerInput: "boolean", models: "model-list" } }),
   kind({
     provider: "openrouter", harness: "codex", registryAssistant: "codex", approvalModes: ["auto-approve", "read-only"],
     options: {
@@ -115,6 +115,9 @@ export function runtimeConfigProblems(id: string, provider: unknown, options: un
   const opts = options as Record<string, unknown>;
   if (opts.profiledCodex === true && (provider !== "openai" || opts.appServerInput === true || opts.isolatedCodexHome !== undefined)) {
     problems.push(at + ".options.profiledCodex requires an exclusive OpenAI profile transport");
+  }
+  if (opts.profiledCodexAgentUser === true && (provider !== "openai" || opts.profiledCodex !== true)) {
+    problems.push(at + ".options.profiledCodexAgentUser requires the OpenAI profiledCodex transport");
   }
   if (opts.isolatedCodexHome !== undefined) {
     if (provider !== "openai" || opts.appServerInput === true) {

@@ -72,9 +72,25 @@ export class Registry {
     return rows.map((r) => this.parsed(r));
   }
 
+  // CLI probes can stay identical across transport and lane changes. Withhold an
+  // incompatible cached manifest even if the next probe fails. syncChanged then
+  // re-describes the adapter without granting capabilities from configuration.
+  private currentManifest(id: string, raw: string | null): CapabilityManifest | null {
+    if (!raw) return null;
+    const manifest = JSON.parse(raw) as CapabilityManifest;
+    const cfg = this.config.assistants[id];
+    if (cfg?.provider === "openai") {
+      const profiled = cfg.options?.profiledCodex === true;
+      const agent = profiled && cfg.options?.profiledCodexAgentUser === true && !!this.config.execution.agentUser;
+      if (profiled !== (manifest.harness?.provisioningContractVersion === "codex-profile-v1") ||
+          agent !== (manifest.harness?.agentUser === true)) return null;
+    }
+    return manifest;
+  }
+
   /** Attaches the parsed manifest. Throws on an unreadable manifest, so call it only for rows the caller needs. */
   parsed(r: AssistantRow): AssistantRow & { manifestParsed: CapabilityManifest | null } {
-    return { ...r, manifestParsed: r.manifest ? (JSON.parse(r.manifest) as CapabilityManifest) : null };
+    return { ...r, manifestParsed: this.currentManifest(r.id, r.manifest) };
   }
 
   /**
@@ -112,18 +128,24 @@ export class Registry {
     })();
   }
 
-  manifest(id: string): CapabilityManifest | null {
+  private storedManifest(id: string): string | null {
     const row = this.db.prepare("SELECT manifest FROM assistants WHERE id = ?").get(id) as
       | { manifest: string | null }
       | undefined;
-    return row?.manifest ? (JSON.parse(row.manifest) as CapabilityManifest) : null;
+    return row?.manifest ?? null;
+  }
+
+  manifest(id: string): CapabilityManifest | null {
+    return this.currentManifest(id, this.storedManifest(id));
   }
 
   /** Calls adapter.describe(), diffs against the cached manifest, records changes. */
   async sync(id: string): Promise<CapabilityManifest> {
     const adapter = this.adapter(id);
     const next = await adapter.describe();
-    const prev = this.manifest(id);
+    // Diff against the stored observation even when it is no longer routable.
+    const raw = this.storedManifest(id);
+    const prev = raw ? JSON.parse(raw) as CapabilityManifest : null;
     const now = new Date().toISOString();
 
     if (prev) {
