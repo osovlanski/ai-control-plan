@@ -4,17 +4,17 @@ import { StackedBar } from "./AboutCharts.js";
 import { AboutLive } from "./AboutLive.js";
 
 const COMPONENTS = [
-  ["Shell / desktop", "Operator UI", "Describe a goal, preview its route, answer approvals and inspect the work in Overview or Missions."],
+  ["Shell / desktop", "Operator UI", "Describe a goal in a Missions chat thread, preview its route, answer approvals, open installed agents in Apps and inspect the work in Overview."],
   ["Kernel / scheduler", "Control plane", "Owns task and run state, durable waits, resource admission, checkpoints and recovery. The router records why an assistant is eligible and why it was chosen."],
   ["Processes", "Tasks and runs", "A task holds the goal; a run is an execution attempt by an assistant. Repository work uses isolated worktrees. Compare and race can run alternative attempts."],
   ["Device drivers", "Provider adapters", "A shared execution interface connects Claude Code, Codex and other configured environments. Each adapter declares its capabilities; support differs by provider."],
-  ["Package manager / configuration", "Cockpit and the Composer", "Cockpit owns installed assets and global configuration. When enabled, the Composer selects supported assets, requests a context bundle and binds a per-run profile."],
+  ["Package manager / configuration", "Cockpit and the Composer", "Cockpit owns installed assets and global configuration. Installed agents such as DIY are listed in Apps and pinned by digest. When enabled, the Composer selects supported assets, requests a context bundle and binds a per-run profile."],
   ["Memory / filesystem", "Context and checkpoints", "Context bundles supply instructions and selected memory. Checkpoints preserve work for continuation. Cockpit owns durable memory; context observations report what a provider exposes."],
   ["System logs / accounting", "Events and usage evidence", "Normalized events, routing decisions, verification results and usage records explain what happened. Unknown model identity, tokens or cost remain explicit."],
 ] as const;
 
 const LIFECYCLE = [
-  { title: "Prompt", text: "Describe the goal, repository and constraints. Previewing records a task and its route without starting an agent." },
+  { title: "Prompt", text: "Describe the goal, repository and constraints in a Missions thread. Previewing records a task and its route without starting an agent; follow-ups stay in the same thread." },
   { title: "Routing", text: "Filter configured assistants by capability, availability and policy, then explain the choice. When enabled, composition also prepares assets, context and a run policy." },
   { title: "Execution", text: "Start the selected adapter in the task workspace and stream events. Approvals can pause the run; configured waits and failover can continue from a checkpoint." },
   { title: "Verification", text: "Evaluate the configured checks and preserve their evidence. Checks can pass, fail, be blocked or be skipped. Required failures or blocked checks need operator attention." },
@@ -23,13 +23,13 @@ const LIFECYCLE = [
 
 const LAYERS: ReadonlyArray<{ name: string; role: string; parts: ReadonlyArray<[string, ScopeBucket]>; flow?: string }> = [
   { name: "Shell", role: "Where you work", flow: "Goals, approvals and answers go down",
-    parts: [["Missions", "implemented"], ["Overview", "implemented"], ["aos CLI", "implemented"], ["Phone over MCP", "implemented"], ["Needs-you alerts", "gated"]] },
+    parts: [["Missions and chat threads", "implemented"], ["Scheduled", "implemented"], ["Apps", "gated"], ["Overview", "implemented"], ["aos CLI", "implemented"], ["Phone app", "implemented"], ["Phone over MCP", "implemented"], ["Needs-you alerts", "gated"]] },
   { name: "Kernel", role: "The control plane", flow: "Runs start in isolated workspaces",
     parts: [["Router", "implemented"], ["Model selection", "shadow"], ["Composer", "gated"], ["Scheduler", "implemented"], ["Autopilot", "gated"], ["Approvals", "implemented"]] },
   { name: "Drivers", role: "Assistant runtimes", flow: "Events, usage and results come back up",
     parts: [["Claude Code", "implemented"], ["Codex", "implemented"], ["Cursor", "implemented"], ["Bedrock", "implemented"], ["OpenRouter", "gated"]] },
   { name: "Services", role: "Evidence and state",
-    parts: [["Verification", "implemented"], ["Checkpoints and recovery", "implemented"], ["Usage and telemetry", "implemented"], ["Memory via Cockpit", "shadow"], ["Assets via Cockpit", "gated"], ["Cost dashboard", "planned"]] },
+    parts: [["Verification", "implemented"], ["Checkpoints and recovery", "implemented"], ["Usage and telemetry", "implemented"], ["Memory via Cockpit", "shadow"], ["Installed agents via Cockpit", "gated"], ["Cost dashboard", "planned"]] },
 ];
 
 const scopeTone = (id: ScopeBucket) => `about-scope-tone about-scope-${id}`;

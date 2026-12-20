@@ -75,7 +75,7 @@ describe("About V2 page", () => {
       expect(html).toContain(heading);
     }
     for (const layer of ["Shell", "Kernel", "Drivers", "Services"]) expect(html).toContain(`<h3>${layer}</h3>`);
-    expect(html).toContain('aria-label="15 areas: ');
+    expect(html).toContain('aria-label="16 areas: ');
     expect(html).toContain("Reading your workspace…");
   });
 
