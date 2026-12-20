@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
+import { profileSettingsFor } from "../src/codex-profile-runtime.js";
 import { CodexAdapter } from "../src/codex.js";
 
 const run: RunSpec = { taskId: "AG-test" as never, prompt: "prompt", workdir: "/tmp", permissionPolicy: { mode: "read-only" }, env: { redactionRules: [], maxRuntimeMs: 2000 } };
@@ -196,6 +197,14 @@ describe("profiled Codex", () => {
     launch:{harness:"codex",config:{developer_instructions:"DIY"}}} as unknown as RunSpec["profile"];
   const spec: RunSpec = {...run,env:{...run.env,approvalWaitMs:1000},profile,permissionPolicy:{mode:"prompt-on-escalation"}};
   const approved = {approvalPolicy:"on-request",approvalsReviewer:"user",sandbox:{type:"workspaceWrite",networkAccess:false,writableRoots:[]}};
+  it("excludes the default codex_apps server at source and preserves escalation settings", () => {
+    const settings = profileSettingsFor(spec);
+    const lines = Buffer.from(settings.prelude, "base64").toString("utf8").split("\n");
+    expect(lines).toContain("features.apps=false");
+    expect(lines).toContain('approval_policy="on-request"');
+    expect(lines).toContain('sandbox_mode="workspace-write"');
+    expect(lines).toContain("sandbox_workspace_write.network_access=false");
+  });
   it("refuses missing and partial profiles before spawning", async () => {
     await expect(owner().start(run)).rejects.toThrow(/full/);
     await expect(owner().start({...spec,profile:{...profile!,fidelity:"partial"}})).rejects.toThrow(/full/);
