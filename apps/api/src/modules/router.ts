@@ -17,6 +17,12 @@ import { continuationProvenance } from "./context-continuation.js";
 import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 
+export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
+  const h = manifest?.harness;
+  return manifest?.provider === "openai" && h?.provisioningContractVersion === "codex-profile-v1" &&
+    h.provisioning === "full" && h.approvalRelay === true;
+}
+
 export interface RouteCandidate {
   id: AssistantId;
   /** Config `enabled` (and not the excluded handoff source). */
@@ -361,7 +367,9 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     const modelFailures = new Map<string, string>();
     const policyFailures: string[] = [];
     if ((deps.config.composer.enabled || costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
-      !runtimeKindFor(a.provider)?.approvalModes.includes(approval)) {
+      !runtimeKindFor(a.provider)?.approvalModes.includes(approval) &&
+      !(approval === "prompt-on-escalation" && a.provider === "openai" &&
+        deps.config.assistants[a.id]?.options?.profiledCodex === true && hasCodexRelay(a.manifestParsed))) {
       policyFailures.push(`runtime cannot enforce ${approval} approval mode`);
     }
     if (deps.config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&

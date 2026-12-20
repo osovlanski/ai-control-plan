@@ -178,6 +178,7 @@ describe("composer routing policy", () => {
   function routeWithComposer(
     approvalMode: ResolvedConfig["policy"]["approvalMode"],
     policy: Partial<Pick<ResolvedConfig["composer"]["policy"], "permitPartial" | "permitAmbient">> = {},
+    profiled = false,
   ) {
     const home = mkdtempSync(join(tmpdir(), "router-composer-"));
     const db = openDb(":memory:");
@@ -187,7 +188,7 @@ describe("composer routing policy", () => {
       Object.assign(config.composer.policy, policy);
       config.policy.approvalMode = approvalMode;
       config.assistants = {
-        "personal-codex": { provider: "openai" },
+        "personal-codex": { provider: "openai", options: { profiledCodex: profiled } },
         "personal-claude": { provider: "anthropic" },
       };
       expect(config.models.costRouting).toBeUndefined();
@@ -200,7 +201,7 @@ describe("composer routing policy", () => {
         ["personal-claude", "anthropic", "full"],
       ] as const) {
         const observed = manifest({});
-        update.run(JSON.stringify({ ...observed, assistantId, provider, harness: { provisioning } }), assistantId);
+        update.run(JSON.stringify({ ...observed, assistantId, provider, harness: profiled && provider === "openai" ? { provisioning:"full", approvalRelay:true, provisioningContractVersion:"codex-profile-v1" } : { provisioning } }), assistantId);
       }
       const tasks = new TaskStore(db);
       const task = tasks.create({ goal: "What is 1+1?" });
@@ -211,6 +212,11 @@ describe("composer routing policy", () => {
       rmSync(home, { recursive: true, force: true });
     }
   }
+
+  it("admits the profiled approval relay under strict composer policy", () => {
+    expect(routeWithComposer("prompt-on-escalation", {}, true).candidates.find(c => c.assistantId === "personal-codex"))
+      .toMatchObject({passedFilters:true,filterFailures:[]});
+  });
 
   it("filters unsupported approval modes without cost routing", () => {
     const result = routeWithComposer("prompt-on-escalation", { permitPartial: true });
