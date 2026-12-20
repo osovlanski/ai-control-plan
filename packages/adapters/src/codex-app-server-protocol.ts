@@ -22,6 +22,7 @@ export class CodexAppServerProtocol {
     private observe: (frame: RpcFrame) => void = () => {},
     private timeoutMs = 5_000,
     private onDisconnect: () => void = () => {},
+    private handleRequest?: (frame: RpcFrame) => boolean,
   ) {
     output.setEncoding("utf8");
     output.on("data", (chunk: string) => {
@@ -36,7 +37,10 @@ export class CodexAppServerProtocol {
         let frame: RpcFrame;
         try { frame = JSON.parse(line) as RpcFrame; } catch { this.disconnect(); return; }
         if (!frame || typeof frame !== "object" || Array.isArray(frame)) { this.disconnect(); return; }
-        try { this.observe(frame); } catch { this.disconnect(); return; }
+        try {
+          if (frame.method && frame.id !== undefined && this.handleRequest?.(frame)) continue;
+          this.observe(frame);
+        } catch { this.disconnect(); return; }
         if (this.closed) return;
         if (typeof frame.id === "number" && !frame.method) {
           const pending = this.pending.get(frame.id);
@@ -73,6 +77,11 @@ export class CodexAppServerProtocol {
         this.input.write(JSON.stringify({ id, method, params }) + "\n", (error) => { if (error) this.disconnect(); });
       } catch { this.disconnect(); }
     });
+  }
+
+  decision(id: string | number, approved: boolean): void {
+    if (this.closed) throw new Error("Codex disconnected");
+    this.write({ id, result: { decision: approved ? "accept" : "decline" } });
   }
 
   private write(frame: RpcFrame): void {

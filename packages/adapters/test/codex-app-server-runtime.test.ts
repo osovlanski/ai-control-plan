@@ -11,16 +11,18 @@ let child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: Pas
 let requests: Array<{ id: number; method: string; params: Record<string, unknown> }>;
 let turnResponse = true;
 let threadResponse = true;
+let inventory: unknown[] = [];
 let threadFields: Record<string, unknown>;
 const notify = (method: string, params: Record<string, unknown>) => child.stdout.write(JSON.stringify({ method, params: { threadId: "thread", ...params } }) + "\n");
 beforeEach(() => {
   requests = []; turnResponse = true; threadResponse = true;
-  threadFields = {};
+  threadFields = {}; inventory = [];
   child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.signalCode = "SIGTERM"; return true; }), exitCode: null, signalCode: null });
   child.stdin.on("data", chunk => {
+    if (!String(chunk).startsWith("{")) return;
     const request = JSON.parse(String(chunk)); requests.push(request);
     if (!request.id || (request.method === "turn/start" && !turnResponse) || (request.method === "thread/start" && !threadResponse)) return;
-    const result = request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
+    const result = request.method === "config/read" ? {config:{developer_instructions:"DIY"}} : request.method === "mcpServerStatus/list" ? {data:inventory} : request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
     queueMicrotask(() => child.stdout.write(JSON.stringify({ id: request.id, result }) + "\n"));
   });
   mock.spawn.mockReset().mockReturnValue(child);
@@ -184,5 +186,68 @@ describe("opt-in Codex execution owner", () => {
       expect(events.map(e => e.type)).toEqual(["run.started", "usage.updated", "error", "run.ended"]);
       expect(JSON.stringify(events)).not.toContain("FAKE-reached-not-real");
     });
+  });
+});
+
+describe("profiled Codex", () => {
+  const launcher = { sudo:"/usr/bin/sudo", user:"aos-agent", group:"aos", wrapper:"/agent", executable:"/claude" };
+  const owner = (agent = false) => new CodexAdapter("codex" as AssistantId,{profiledCodex:true,...(agent ? {agentLauncher:launcher} : {})});
+  const profile = {harness:"codex",fidelity:"full",profileDigest:"digest",secretRefs:[],root:"/profiles/run",
+    launch:{harness:"codex",config:{developer_instructions:"DIY"}}} as unknown as RunSpec["profile"];
+  const spec: RunSpec = {...run,env:{...run.env,approvalWaitMs:1000},profile,permissionPolicy:{mode:"prompt-on-escalation"}};
+  const approved = {approvalPolicy:"on-request",approvalsReviewer:"user",sandbox:{type:"workspaceWrite",networkAccess:false,writableRoots:[]}};
+  it("refuses missing and partial profiles before spawning", async () => {
+    await expect(owner().start(run)).rejects.toThrow(/full/);
+    await expect(owner().start({...spec,profile:{...profile!,fidelity:"partial"}})).rejects.toThrow(/full/);
+    expect(mock.spawn).not.toHaveBeenCalled();
+  });
+  it("requires a configured agent launcher and refuses secrets", async () => {
+    const agentRun = {...spec, runAs:{kind:"agent" as const,unit:"unit"}};
+    expect((await owner().describe()).harness?.agentUser).toBeFalsy();
+    await expect(owner().start(agentRun)).rejects.toThrow(/launcher/);
+    await expect(owner(true).start({...agentRun,secretEnv:{KEY:"FAKE-key-not-real"}})).rejects.toThrow(/secret/);
+    expect(mock.spawn).not.toHaveBeenCalled();
+    const adapter = owner(true);
+    expect((await adapter.describe()).harness?.agentUser).toBe(true);
+    const handle = await adapter.start(agentRun);
+    expect(mock.spawn.mock.calls[0]?.[0]).toBe("/usr/bin/sudo");
+    expect(mock.spawn.mock.calls[0]?.[1]).toEqual(["-n","-u","aos-agent","-g","aos","--","/agent","run","unit","3","/tmp","--","/usr/local/lib/aos/codex-profile"]);
+    await adapter.cancel(handle);
+  });
+  it.each([true,false])("requires user decision %s and consumes the correlated request once", async answer => {
+    threadFields = approved;
+    const adapter = owner();
+    const handle = await adapter.start(spec);
+    const events: NormalizedEvent[] = [];
+    const pump = (async () => { for await (const e of adapter.events(handle)) events.push(e); })();
+    await vi.waitFor(()=>expect(requests.some(r=>r.method==="turn/start")).toBe(true));
+    expect(requests.find(r=>r.method==="thread/start")?.params).toMatchObject({sandbox:"workspace-write",approvalPolicy:"on-request",approvalsReviewer:"user"});
+    expect(events[0]?.payload).toMatchObject({profileEvidence:{ok:true,profileDigest:"digest"}});
+    child.stdout.write(JSON.stringify({method:"item/commandExecution/requestApproval",id:74,
+      params:{threadId:"other",turnId:"turn",itemId:"cmd",command:"echo demo"}})+"\n");
+    expect(requests.at(-1)).toMatchObject({id:74,error:{code:-32601}});
+    child.stdout.write(JSON.stringify({method:"item/commandExecution/requestApproval",id:75,
+      params:{threadId:"thread",turnId:"turn",itemId:"cmd",command:"echo demo"}})+"\n");
+    await vi.waitFor(()=>expect(events.at(-1)?.type).toBe("approval.requested"));
+    expect(requests.some(r=>r.id===75)).toBe(false);
+    const requestId = (events.at(-1)?.payload as {requestId:string}).requestId;
+    const input = {kind:"approval" as const,requestId,approved:answer};
+    await adapter.send!(handle,input);
+    expect(requests.at(-1)).toEqual({id:75,result:{decision:answer?"accept":"decline"}});
+    await expect(adapter.send!(handle,input)).rejects.toThrow();
+    notify("turn/completed",{turn:{id:"turn",status:"completed"}});
+    await pump;
+  });
+  it.each(["sandbox","inventory"])("stops before the turn on unexpected %s", async kind => {
+    if (kind === "inventory") {
+      threadFields = approved;
+      inventory = [{name:"ambient",tools:{ambient:{}}}];
+    }
+    const adapter = owner();
+    const handle = await adapter.start(spec);
+    const events = [];
+    for await (const event of adapter.events(handle)) events.push(event);
+    expect(events.at(-1)?.payload).toMatchObject({ok:false});
+    expect(requests.some(r=>r.method==="turn/start")).toBe(false);
   });
 });

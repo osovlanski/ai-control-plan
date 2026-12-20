@@ -1,0 +1,29 @@
+# Codex installed-agent acceptance
+
+## Baseline exclusions
+
+Plane e96dd98 and Cockpit 14aede5. Paths below are relative to the Plane unless prefixed with Cockpit.
+
+| Boundary | Evidence | Effect |
+| --- | --- | --- |
+| Registry | Cockpit installedAgents.ts:80, packages/core/src/composer/assets.ts:56–61 | Both DIY assets advertise only Claude. Compatibility fails before the skill path check. |
+| Selection | packages/core/src/composer/assets.ts:19,60,74–95,150–152,213–215 | Even with compatibility fixed, Codex lacks a skill path. Removing either asset removes the pair. Freshness, enablement, intent, pinned trust and requirements still apply. |
+| Rendering | Cockpit bundleRender.ts:208, apps/api/src/bundle-contract.ts:33, packages/adapters/src/provisioning.ts:272 | Renderer excludes the skill. Plane and adapter only accept AGENTS.md for Codex. |
+| Launch | packages/adapters/src/codex-probe.ts:30–37, Cockpit agentLaunch.mjs:6–18 | Codex supplies neither the profile environment nor the byte-identical paired file. The launcher also checks ownership, package pin and enabled state. |
+| Approval | packages/core/src/runtime-kinds.ts:51, apps/api/src/modules/router.ts:363–365, apps/api/src/modules/composer/ports.ts:232, packages/core/src/composer/policy.ts:180, packages/adapters/src/codex-permissions.ts:24–27 | The SDK refuses escalation. Both selection stages enforce that refusal. |
+| Approval delivery | packages/adapters/src/codex.ts:124,149–159, packages/adapters/src/codex-app-server-protocol.ts:45–48, apps/api/src/modules/harness/session-runner.ts:1264–1267 | No answer path. The existing app-server rejects server requests. |
+| Fidelity | packages/adapters/src/codex.ts:124,165,191, packages/adapters/src/provisioning.ts:284–290, apps/api/src/modules/router.ts:367–369, packages/core/src/composer/policy.ts:176–177,213 | SDK exposes user config. Existing app-server input takes no profile. Strict workspaces reject partial and ambient. A full profile also needs startup evidence at session-runner.ts:1593–1612. |
+| Agent user | apps/api/src/modules/runtime-catalog.ts:162,179–181, packages/adapters/src/codex.ts:124,202, apps/api/src/modules/router.ts:89,417, apps/api/src/modules/harness/session-runner.ts:1306–1310 | Only Claude receives the production launcher. Agent tasks require a launcher, accessible worktree and no secret references. |
+
+## Optional transport
+
+The host owner must review the root-owned launcher and pinned Codex binary before enabling OpenAI assistant option `profiledCodex: true`. Existing SDK, OpenRouter and session-input configurations do not acquire this capability. The transport requires composition, a fresh thread and a verified profile on every start. Resume, custom credential sources, secret-bearing MCP and interactive session input are unavailable. Keep the current workspace approval mode and partial/ambient restrictions.
+
+The setup script expects /usr/local/lib/aos/codex-profile and /usr/local/lib/aos/codex (pinned 0.154.0), plus the launching user's own private CLI file login. The parent transmits profile TOML on stdin before JSONL. The script uses a fresh private HOME and CODEX_HOME and links only that user's login. Check credential refresh and cleanup after interrupted runs before rollout. The agent lane uses the existing bounded sudo wrapper. It must have its own usable login and network authorization.
+
+## Still requires owner-controlled host acceptance
+
+1. Verify binary ownership/version, wrapper and scope cancellation, provider egress, separate login and access to the reviewed Cockpit package and its private SQLite store under the correct user. Never open the owner's private store to another user as a workaround.
+2. Refresh registry and assistant capabilities. Confirm the reviewed package and both exact pins, then check route, compose and estimate for a floating shelf. An unchanged SDK assistant must remain excluded.
+3. With separate live approval, confirm the thread reports workspace-write, on-request, human reviewer, no network expansion, matching developer instructions and the selected MCP inventory before the first turn. Check an explicit denial and a one-shot approval, including expiry and cancellation.
+4. Verify a DIY plan and an explicitly requested save. Verify disablement and pin drift fail closed. Check scope exit, profile removal and absence of changes to the interactive login.

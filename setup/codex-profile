@@ -1,0 +1,20 @@
+#!/bin/bash
+# Install root-owned at /usr/local/lib/aos/codex-profile on a reviewed host.
+# First line is the profile TOML. The remaining stdin is app-server JSONL.
+set -euo pipefail
+umask 077
+export PATH=/usr/local/bin:/usr/bin:/bin
+home="$(getent passwd "$(id -u)" | cut -d: -f6)"
+login="$home/.codex/auth.json"
+[[ -f "$login" && ! -L "$login" && -O "$login" && "$(stat -c %a "$login")" == 600 ]] || exit 77
+scratch="$(mktemp -d "$home/.aos-codex.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+IFS= read -r config
+printf '%s' "$config" | base64 -d > "$scratch/config.toml"
+ln -s "$login" "$scratch/auth.json"
+# No shell startup files, provider environment or user configuration.
+env -i PATH="$PATH" HOME="$scratch" CODEX_HOME="$scratch" LANG=C.UTF-8 \
+  /usr/local/lib/aos/codex app-server --strict-config --listen stdio:// <&0 &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" || true; exit 143' TERM INT
+wait "$child"
