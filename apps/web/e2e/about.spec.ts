@@ -111,6 +111,6 @@ test("About V2 charts the live workspace from the board read, with text alternat
   const map = article.getByRole("list", { name: "Agentic OS layers, top to bottom" });
   await expect(map.getByRole("heading", { level: 3 })).toHaveText(["Shell", "Kernel", "Drivers", "Services"]);
   const scope = article.getByRole("region", { name: "Implemented, gated and planned" });
-  await expect(scope.getByRole("img")).toHaveAccessibleName(/^15 areas: /);
+  await expect(scope.getByRole("img")).toHaveAccessibleName(/^16 areas: /);
   expect(h.built.tasks.list()).toHaveLength(5);
 });
