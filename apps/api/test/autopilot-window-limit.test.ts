@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_USER_DEFAULTS } from "../src/config.js";
 import type { AcceptanceExecutor } from "../src/modules/acceptance-run.js";
-import { dispatchGitCli } from "../src/modules/autopilot-dispatcher.js";
+import { dispatchGitCli, type DispatchGit } from "../src/modules/autopilot-dispatcher.js";
 import { gitCli, type GitCommit, type PullRequest, type ReservationCommitInput, type ReservationGitHub, type PublicationGitHub } from "../src/modules/publications.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
@@ -118,6 +118,24 @@ afterEach(async () => {
   instant = T0;
 });
 
+// Only this fixture's main is immutable: the fake opens PRs but never merges.
+// Share its real first fetch across backlog and base checks. Item refs, Git
+// object reads, reservations, checkpoints and pushes still use real Git.
+function fixtureGit(git: DispatchGit): DispatchGit {
+  let fetchedRepo: string | undefined;
+  return {
+    ...git,
+    async fetch(repo, specs) {
+      if (specs.length !== 1 || specs[0] !== "+refs/heads/main:refs/remotes/origin/main") {
+        return git.fetch(repo, specs);
+      }
+      if (repo === fetchedRepo) return;
+      await git.fetch(repo, specs);
+      fetchedRepo = repo;
+    },
+  };
+}
+
 async function boot(): Promise<Rig> {
   idle = { ok: true };
   gh = new FakeGitHub();
@@ -137,13 +155,14 @@ async function boot(): Promise<Rig> {
       config.autopilot.repos = { "ai-control-plan": { github: REPO, path: repo, base: "main" } };
       const bare = join(root, "origin.git");
       gh.bare = bare;
-      execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
       mkdirSync(join(repo, "docs", "progress"), { recursive: true });
       writeFileSync(join(repo, "docs", "progress", "backlog.yaml"), backlogYaml(ITEMS));
       git(repo, "add", ".");
       git(repo, "commit", "-q", "-m", "backlog");
+      // Seed the bare origin locally without a push. The dispatcher performs
+      // the first fetch, so a missing fetch cannot leave a usable tracking ref.
+      git(repo, "clone", "--bare", "--local", "-q", repo, bare);
       git(repo, "remote", "add", "origin", bare);
-      git(repo, "push", "-q", "origin", "main");
     },
     autopilotHostGate: () => ({ ok: true }),
     serverDeps: {
@@ -152,7 +171,7 @@ async function boot(): Promise<Rig> {
       publicationSleep: async () => {},
       autopilotGit: gitCli(30_000),
       autopilotGitHub: gh,
-      autopilotDispatchGit: dispatchGitCli(),
+      autopilotDispatchGit: fixtureGit(dispatchGitCli()),
     },
   });
   const schedule = join(rig.config.dir, "test-close-windows");
@@ -271,6 +290,7 @@ describe("G1: three items in one window, the fourth refused by the window count"
     const next = ap().addWindow({ opensAt: at(instant - MIN), closesAt: at(instant + 8 * 60 * MIN), maxItems: 3 }, "op_test");
     const fourth = await oneItem("item-d");
     expect(chargesOf(next.id)).toEqual([{ attempt_id: fourth.attemptId, charged_at: fourth.launchedAt }]);
+    expect(bareRef("main")).toBe(git(rig!.repo, "rev-parse", "refs/remotes/origin/main"));
     expect(chargesOf(window.id)).toHaveLength(3); // the first window's count never moved
   });
 
