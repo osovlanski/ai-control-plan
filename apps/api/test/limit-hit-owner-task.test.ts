@@ -51,7 +51,7 @@ async function boot(lane: "plane" | "agent") {
     const tree = join(root, "aos");
     mkdirSync(join(tree, "worktrees"), { recursive: true });
     mkdirSync(join(tree, "profiles"), { recursive: true });
-    config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
+    config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
     config.assistants = { [CLAUDE]: { provider: "fake", options: { agentUser: true } }, [CODEX]: { provider: "fake" } };
   } else {
     config.assistants = { [A]: { provider: "fake" }, [B]: { provider: "fake" } };
