@@ -1,3 +1,4 @@
+import { AdmissionBlocked, TaskAdmission, type TaskTicket } from "./modules/task-admission.js";
 import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -240,6 +241,16 @@ export interface BuiltServer {
 const MAX_ASSISTANT_ID_LENGTH = 128;
 
 export function buildServer(deps: ServerDeps): BuiltServer {
+  return assembleServer(deps);
+}
+
+// Staged composition for isolated qualification. Wire the entry point only
+// with held bootstrap and worker fencing. Never fall back on a failed read.
+export function buildGuardedServer(deps: Omit<ServerDeps, "tasks">): BuiltServer {
+  return assembleServer(deps, new TaskAdmission(deps.db, deps.config.workspace));
+}
+
+function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServer {
   const { config, db } = deps;
   const now = deps.now ?? (() => new Date());
   const bus = deps.bus ?? new TaskEventBus();
@@ -247,7 +258,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const stages = new TaskStageReader(db);
   const statuses = new TaskStatusReader(db);
   bus.setStageSource((taskId) => stages.of(taskId));
-  const tasks = deps.tasks ?? new TaskStore(db);
+  const tasks = admission ? new TaskStore(db, admission) : deps.tasks ?? new TaskStore(db);
   const registry = deps.registry ?? new Registry(db, config);
   const checkpoints = new CheckpointService(db, tasks);
   const cooldowns = new CooldownStore(db, now);
@@ -308,6 +319,15 @@ export function buildServer(deps: ServerDeps): BuiltServer {
 
   const credentials = new CredentialStore(credentialPath(config.dir), now, config.dir);
   const authSessions: SessionMap = new Map();
+  const tickets = new WeakMap<FastifyRequest, TaskTicket>();
+  if (admission) {
+    app.addHook("onRequest", async req => {
+      const path = req.routeOptions.url;
+      if (req.method === "POST" && (path === "/api/tasks" || path === "/api/tasks/:id/subtasks")) {
+        tickets.set(req, admission.capture());
+      }
+    });
+  }
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
   const missionIdeas = registerMissionIdeas(app, db, now);
   for (const warning of config.warnings ?? []) app.log.warn(warning);
@@ -970,6 +990,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const conversations = new ConversationService(db);
   type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown; conversationId?: unknown };
   const createTask = async (req: FastifyRequest<{ Body: CreateBody }>, reply: FastifyReply) => {
+    const ticket = tickets.get(req);
+    const blocked = () => refuse(reply, 409, "admission_blocked", "task admission blocked", { retryable: false });
     const parentTaskId = (req.params as { id?: string } | undefined)?.id;
     if (parentTaskId !== undefined && !tasks.get(parentTaskId)) return reply.status(404).send({ error: "not found" });
     const body = req.body ?? {};
@@ -1030,6 +1052,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
         const seen = idempotency.lookup(kid, "task.create", idempotencyKey, print);
         if (seen.kind === "conflict") return refuse(reply, 409, "idempotency_conflict", "this idempotencyKey was used with different input");
         if (seen.kind === "replay") {
+          // Under a hold only return an already committed answer. Do not
+          // recompute a proposal or complete a partial receipt.
+          if (admission && !seen.record.response) return blocked();
           // A NULL answer means the process stopped after the task was created: rebuild it.
           const first = seen.record.response ?? {
             ...tasks.envelope(seen.record.taskId), ...extras(), ...parentField, ...conversationField, ...webLinkFor(seen.record.taskId),
@@ -1039,6 +1064,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
           return reply.status(seen.record.statusCode ?? 201).send({ ...first, replayed: true });
         }
       }
+      if (admission && !ticket) return blocked();
       let envelope: TaskEnvelope;
       try {
         if (wait && mode && mode !== 'single') throw new Error('K1 waits require single mode');
@@ -1059,19 +1085,21 @@ export function buildServer(deps: ServerDeps): BuiltServer {
           if (mode && mode !== 'single') throw new Error('runAs "agent" requires single mode');
         }
         // The key record and the task row commit together: never a key without its task, or a task without its key.
-        envelope = db.transaction(() => {
+        const insert = db.transaction(() => {
           if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
           if (parentTaskId !== undefined) subtasks.assertCanAdopt(parentTaskId, { mode, wait });
           // The digest is read inside the same transaction as the insert, so it describes exactly the
           // missions that existed when this follow-up was created.
           const conversation = conversationRoot !== undefined ? { id: conversationRoot, digest: conversations.digest(conversationRoot) } : undefined;
-          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }));
+          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket);
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
           return tasks.envelope(task.taskId);
-        })();
+        });
+        envelope = admission ? insert.immediate() : insert();
       } catch (err) {
+        if (err instanceof AdmissionBlocked) return blocked();
         if (err instanceof SubtaskError) return refuse(reply, err.status, err.reason, err.message);
         return reply.status(400).send({ error: message(err) });
       }
