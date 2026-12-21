@@ -38,10 +38,11 @@ export function repairCancelled(db: Db, tasks: string[], apply: boolean) {
     const archived = new Map<string, number>();
     const retention = new EventRetention(db);
     const settlements = db.prepare(`SELECT r.id AS sessionId, a.provider_request_id AS requestId,
-        a.state, a.decision, r.session_state AS terminalState
+        a.state, a.decision, a.settled_reason AS reason, r.session_state AS terminalState
       FROM approvals a JOIN runs r ON a.session_id=r.id
-      WHERE r.task_id=? AND (a.settled_reason='cancelled_with_task' OR a.state='pending')`);
-    const live = db.prepare("SELECT seq, payload FROM events WHERE run_id=? AND type='approval.settled'");
+      WHERE r.task_id=? AND (a.settled_reason='cancelled_with_task' OR a.state='pending'
+        OR (r.session_state='CANCELLED' AND a.state='expired'))`);
+    const live = db.prepare("SELECT seq, type, payload FROM events WHERE run_id=? ORDER BY seq");
     for (const taskId of tasks) {
       const events = retention.events(taskId);
       const count = db.prepare("SELECT event_count FROM event_archives WHERE task_id=?").pluck().get(taskId);
@@ -55,18 +56,35 @@ export function repairCancelled(db: Db, tasks: string[], apply: boolean) {
       // An empty pending set is a successful retry only if every prior
       // cancellation expiry still has exactly one matching audit record.
       const prior = settlements.all(taskId) as Array<{
-        sessionId: string; requestId: string; state: string; decision: string | null; terminalState: string;
+        sessionId: string; requestId: string; state: string; decision: string | null; reason: string | null; terminalState: string;
       }>;
-      for (const row of prior) {
-        const entries = events.filter(e => e.run_id === row.sessionId && e.type === "approval.settled");
-        for (const entry of live.all(row.sessionId) as Array<{ seq: number; payload: string }>) {
-          if (entry.seq <= (archived.get(row.sessionId) ?? 0)) throw new Error("Overlapping audit sequence");
-          entries.push({ payload: JSON.parse(entry.payload) });
+      // Validate each settlement against its immediate predecessor, including
+      // non-approval events and the boundary between archived and live history.
+      const bySession = new Map<string, Array<{ payload: unknown }>>();
+      for (const { sessionId } of prior) {
+        if (bySession.has(sessionId)) continue;
+        const entries: Array<{ payload: unknown }> = [];
+        const history = events.filter(e => e.run_id === sessionId).sort((a, b) => Number(a.seq) - Number(b.seq));
+        let previous = 0;
+        for (const event of history.concat(live.all(sessionId) as Record<string, unknown>[])) {
+          const seq = Number(event.seq);
+          if (!Number.isSafeInteger(seq) || seq <= previous) throw new Error("Overlapping audit sequence");
+          if (event.type === "approval.settled") {
+            if (seq !== previous + 1) throw new Error("Gap before approval settlement");
+            entries.push({ payload: typeof event.payload === "string" ? JSON.parse(event.payload) : event.payload });
+          }
+          previous = seq;
         }
+        bySession.set(sessionId, entries);
+      }
+      for (const row of prior) {
+        const entries = bySession.get(row.sessionId)!;
         const matches = entries.map(e => e.payload as Record<string, unknown> | null)
           .filter(payload => payload?.requestId === row.requestId);
         if (row.state === "pending" && matches.length === 0) continue;
-        if (row.state !== "expired" || row.decision !== null || row.terminalState !== "CANCELLED" ||
+        // Deadline expiries have no settlement reason or settlement event.
+        if (row.state === "expired" && row.reason === null && matches.length === 0) continue;
+        if (row.reason !== "cancelled_with_task" || row.state !== "expired" || row.decision !== null || row.terminalState !== "CANCELLED" ||
             matches.length !== 1 || matches[0]?.reason !== "cancelled_with_task" ||
             matches[0]?.terminalState !== "CANCELLED") {
           throw new Error("Invalid cancellation settlement audit for session " + row.sessionId);
