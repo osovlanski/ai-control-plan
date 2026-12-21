@@ -1,3 +1,4 @@
+import type { TaskAdmission, TaskTicket } from "./task-admission.js";
 import type { PauseKind, TransitionGrant, TaskIntent, RoutingProfile, TaskEnvelope, TaskId, TaskMode, TaskState } from "@agent-plane/core";
 import { CLASSIFIER_VERSION, assertTransition, classifyTaskV1, isTaskState, isTerminal, newTaskId, redactValue } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
@@ -50,7 +51,7 @@ export interface TaskRow {
 }
 
 export class TaskStore {
-  constructor(private db: Db) {}
+  constructor(private db: Db, private admission?: TaskAdmission) {}
 
   /**
    * Set by the Scheduler. Fires after a task reaches a terminal state so K4
@@ -62,7 +63,8 @@ export class TaskStore {
 
   onCreated?: (taskId: string) => void;
 
-  create(input: CreateTaskInput): TaskEnvelope {
+  create(input: CreateTaskInput, ticket?: TaskTicket): TaskEnvelope {
+    this.admission?.checkInsert(ticket);
     input = redactValue(input);
     const taskId = newTaskId();
     const now = new Date().toISOString();
