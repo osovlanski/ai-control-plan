@@ -126,3 +126,40 @@ test("never append a second settlement for a pending row with an existing event"
     expect(db.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(3);
   } finally { db.close(); }
 });
+
+test.each([
+  "UPDATE approvals SET settled_reason='ended_with_session'",
+  "UPDATE approvals SET settled_reason=NULL",
+  "UPDATE events SET seq=77 WHERE seq=7",
+])("round 3: reject damaged archived or live evidence on both paths: %s", sql => {
+  for (const archive of [false, true]) {
+    const db = fixture();
+    try {
+      db.exec("DELETE FROM approvals WHERE id='b'");
+      repairCancelled(db, ["t"], true);
+      db.exec(sql);
+      if (archive) {
+        const events = db.prepare("SELECT * FROM events").all();
+        db.prepare("INSERT INTO event_archives VALUES ('t',?,2)").run(gzipSync(JSON.stringify(events)));
+        db.exec("DELETE FROM events");
+      }
+      for (const apply of [false, true]) expect(() => repairCancelled(db, ["t"], apply)).toThrow();
+      db.exec("INSERT INTO approvals VALUES ('c','s','new','pending',NULL,NULL,NULL)");
+      expect(() => repairCancelled(db, ["t"], true)).toThrow();
+      expect(db.prepare("SELECT state FROM approvals WHERE id='c'").pluck().get()).toBe("pending");
+    } finally { db.close(); }
+  }
+});
+
+test("a deadline expiry has no cancellation settlement and an intervening event counts", () => {
+  const db = fixture();
+  try {
+    db.exec("UPDATE approvals SET state='expired' WHERE id='b'");
+    repairCancelled(db, ["t"], true);
+    db.exec("INSERT INTO events(run_id,seq,type) VALUES ('s',8,'note')");
+    db.exec("INSERT INTO approvals VALUES ('c','s','new','pending',NULL,NULL,NULL)");
+    repairCancelled(db, ["t"], true);
+    expect(repairCancelled(db, ["t"], false)).toEqual([]);
+    expect(db.prepare("SELECT MAX(seq) FROM events").pluck().get()).toBe(9);
+  } finally { db.close(); }
+});
