@@ -37,7 +37,12 @@ export function repairCancelled(db: Db, tasks: string[], apply: boolean) {
     // belong to individual runs and live events can follow an archive.
     const archived = new Map<string, number>();
     const retention = new EventRetention(db);
-    for (const taskId of new Set(rows.map(row => row.taskId))) {
+    const settlements = db.prepare(`SELECT r.id AS sessionId, a.provider_request_id AS requestId,
+        a.state, a.decision, r.session_state AS terminalState
+      FROM approvals a JOIN runs r ON a.session_id=r.id
+      WHERE r.task_id=? AND (a.settled_reason='cancelled_with_task' OR a.state='pending')`);
+    const live = db.prepare("SELECT seq, payload FROM events WHERE run_id=? AND type='approval.settled'");
+    for (const taskId of tasks) {
       const events = retention.events(taskId);
       const count = db.prepare("SELECT event_count FROM event_archives WHERE task_id=?").pluck().get(taskId);
       if (events.length !== (count ?? 0)) throw new Error("Incomplete event archive");
@@ -46,6 +51,26 @@ export function repairCancelled(db: Db, tasks: string[], apply: boolean) {
           throw new Error("Invalid archived event sequence");
         }
         archived.set(run_id, Math.max(archived.get(run_id) ?? 0, seq));
+      }
+      // An empty pending set is a successful retry only if every prior
+      // cancellation expiry still has exactly one matching audit record.
+      const prior = settlements.all(taskId) as Array<{
+        sessionId: string; requestId: string; state: string; decision: string | null; terminalState: string;
+      }>;
+      for (const row of prior) {
+        const entries = events.filter(e => e.run_id === row.sessionId && e.type === "approval.settled");
+        for (const entry of live.all(row.sessionId) as Array<{ seq: number; payload: string }>) {
+          if (entry.seq <= (archived.get(row.sessionId) ?? 0)) throw new Error("Overlapping audit sequence");
+          entries.push({ payload: JSON.parse(entry.payload) });
+        }
+        const matches = entries.map(e => e.payload as Record<string, unknown> | null)
+          .filter(payload => payload?.requestId === row.requestId);
+        if (row.state === "pending" && matches.length === 0) continue;
+        if (row.state !== "expired" || row.decision !== null || row.terminalState !== "CANCELLED" ||
+            matches.length !== 1 || matches[0]?.reason !== "cancelled_with_task" ||
+            matches[0]?.terminalState !== "CANCELLED") {
+          throw new Error("Invalid cancellation settlement audit for session " + row.sessionId);
+        }
       }
     }
     if (!apply || !rows.length) return rows;
