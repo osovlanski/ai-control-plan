@@ -15,7 +15,7 @@
  * Evidence doc: docs/autopilot/g1-window-limit-evidence.md.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_USER_DEFAULTS } from "../src/config.js";
@@ -132,7 +132,7 @@ async function boot(): Promise<Rig> {
       mkdirSync(join(tree, "worktrees"), { recursive: true });
       mkdirSync(join(tree, "profiles"), { recursive: true });
       chmodSync(join(tree, "profiles"), 0o2750);
-      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
+      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
       config.scheduler = { ...config.scheduler!, resources: { "oci-heavy": 1 } };
       config.autopilot.repos = { "ai-control-plan": { github: REPO, path: repo, base: "main" } };
       const bare = join(root, "origin.git");
@@ -155,6 +155,9 @@ async function boot(): Promise<Rig> {
       autopilotDispatchGit: dispatchGitCli(),
     },
   });
+  const schedule = join(rig.config.dir, "test-close-windows");
+  expect(rig.config.execution.agentUser?.closeSchedule).toBe(schedule);
+  expect(readFileSync(schedule, "utf8")).toContain("# aos close schedule:");
   return rig;
 }
 

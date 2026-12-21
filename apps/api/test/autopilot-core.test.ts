@@ -48,7 +48,7 @@ async function boot(setup: Setup = {}): Promise<Rig> {
       mkdirSync(join(tree, "worktrees"), { recursive: true });
       mkdirSync(join(tree, "profiles"), { recursive: true });
       chmodSync(join(tree, "profiles"), 0o2750); // what `setup/aos-setup` leaves: setgid, group-readable, closed to others
-      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
+      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
       config.scheduler = { ...config.scheduler!, resources: { "oci-heavy": 1 } };
       // These tests drive the approval path itself, so the autopilot session prompts too (the default for it is auto-approve).
       if (setup.approvalMode) { config.policy.approvalMode = setup.approvalMode; config.autopilot.approvalMode = setup.approvalMode; }
