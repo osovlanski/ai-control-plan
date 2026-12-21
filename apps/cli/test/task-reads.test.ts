@@ -135,10 +135,18 @@ it("checkpoints a live task and follows its handoff to the receiving run verdict
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [bin, "task", ...args], {
     env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
   });
-  const { taskId } = JSON.parse((await cli("new", "Review the change [FAKE:APPROVAL]", "--json")).stdout);
-  expect(JSON.parse((await cli("handoffs", taskId, "--json")).stdout)).toEqual([]);
+  // Keep real processes for checkpoint, both handoff outcomes, and concurrent
+  // follow/approve. Setup and reads use the same runTask and real HTTP server
+  // without eight additional cold Node + tsx starts on a single CPU.
+  const inProcess = async (...args: string[]) => {
+    const result = await task(args);
+    expect(result.code, result.err).toBe(0);
+    return { stdout: result.out };
+  };
+  const { taskId } = JSON.parse((await inProcess("new", "Review the change [FAKE:APPROVAL]", "--json")).stdout);
+  expect(JSON.parse((await inProcess("handoffs", taskId, "--json")).stdout)).toEqual([]);
   const requested = awaitEvent(taskId, "approval.requested");
-  await cli("start", taskId, "--assistant", "fake-a");
+  await inProcess("start", taskId, "--assistant", "fake-a");
   await requested;
   const manual = JSON.parse((await cli("checkpoint", taskId, "--json")).stdout);
   expect(manual.id).toEqual(expect.any(String));
@@ -148,20 +156,20 @@ it("checkpoints a live task and follows its handoff to the receiving run verdict
   const receiverRequested = awaitEvent(taskId, "approval.requested");
   const receipt = JSON.parse((await cli("handoff", taskId, "--to", "fake-b", "--json")).stdout);
   expect(receipt).toEqual({ assistantId: "fake-b", runId: expect.any(String) });
-  const rows = JSON.parse((await cli("handoffs", taskId, "--json")).stdout);
+  const rows = JSON.parse((await inProcess("handoffs", taskId, "--json")).stdout);
   expect(rows).toEqual([expect.objectContaining({
     from_assistant: "fake-a", to_assistant: "fake-b", trigger: "manual", checkpoint_id: expect.any(String),
   })]);
-  expect((await cli("handoffs", taskId)).stdout).toContain("fake-a → fake-b");
+  expect((await inProcess("handoffs", taskId)).stdout).toContain("fake-a → fake-b");
   expect(rows[0].checkpoint_id).not.toBe(manual.id);
-  const checkpoints = JSON.parse((await cli("checkpoint", taskId, "--list", "--json")).stdout);
+  const checkpoints = JSON.parse((await inProcess("checkpoint", taskId, "--list", "--json")).stdout);
   expect(checkpoints).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: manual.id, reason: "manual" }),
     expect.objectContaining({ id: rows[0].checkpoint_id, reason: "handoff" }),
   ]));
 
   await receiverRequested;
-  const approvals = JSON.parse((await cli("approvals", taskId, "--json")).stdout);
+  const approvals = JSON.parse((await inProcess("approvals", taskId, "--json")).stdout);
   expect(approvals.approvals).toHaveLength(1);
   const following = cli("events", taskId, "--follow", "--json");
   await Promise.race([
@@ -171,7 +179,7 @@ it("checkpoints a live task and follows its handoff to the receiving run verdict
   await cli("approve", taskId, "--request", approvals.approvals[0].requestId);
   const frames = (await following).stdout.trim().split("\n").map((line) => JSON.parse(line));
   expect(frames.at(-1)).toMatchObject({ kind: "state", state: { state: "COMPLETED" } });
-  expect(JSON.parse((await cli("verdict", taskId, "--json")).stdout)).toMatchObject({
+  expect(JSON.parse((await inProcess("verdict", taskId, "--json")).stdout)).toMatchObject({
     taskId, state: "COMPLETED",
     run: { id: receipt.runId, assistantId: "fake-b", state: "COMPLETED" },
     verdict: { label: "passed" },
