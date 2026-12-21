@@ -1,3 +1,4 @@
+import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { createHash } from "node:crypto";
@@ -120,6 +121,7 @@ import { parseFeedQuery, readAssetUsagePage, validateAssetUsagePage } from "./as
 import { defaultProviderLabStateDir, registerProviderLabStatusRoute } from "./modules/provider-lab-status.js";
 
 export interface ServerDeps {
+  maintenance?: boolean;
   /** Provider lab only. The normal API entry point uses the pilot environment and default timeout. */
   geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
@@ -257,8 +259,9 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const routerOptions = { maxParamLength: 2 * (MAX_ASSISTANT_ID_LENGTH + 1) };
   // pino's default `base` adds the machine's hostname to every line; the plane never logs hostnames.
   const app = Fastify({ routerOptions, logger: { base: { pid: process.pid }, stream: { write: (line) => process.stdout.write(redactSecrets(line)) }, serializers: { req: (r) => ({ method: r.method, url: String(r.url).split("?")[0] }), res: (r) => ({ statusCode: r.statusCode }) }, redact: ["req.headers.authorization", "req.headers.cookie", "res.headers[\"set-cookie\"]"] } });
+  if (deps.maintenance) installMaintenanceGate(app);
   const taskShadows: ReturnType<typeof createGeminiTaskShadow>[] = [];
-  if (deps.geminiShadowLab || process.env.AOS_GEMINI_TASK_SHADOW === "1") {
+  if (!deps.maintenance && (deps.geminiShadowLab || process.env.AOS_GEMINI_TASK_SHADOW === "1")) {
     let key = deps.geminiShadowLab?.key;
     const keyFile = process.env.AOS_GEMINI_TASK_SHADOW_KEY_FILE;
     try {
@@ -274,8 +277,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     }
   }
 
-  if (process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
-  const localShadow = process.env.AOS_LOCAL_TASK_SHADOW === "1";
+  if (!deps.maintenance && process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
+  const localShadow = !deps.maintenance && process.env.AOS_LOCAL_TASK_SHADOW === "1";
   if (localShadow) {
     app.addHook("onReady", async () => {
       try {
@@ -2356,7 +2359,7 @@ export function buildServer(deps: ServerDeps): BuiltServer {
     void publications.sweep().catch((err) => app.log.error(err, "publication sweep failed"));
   }, 60_000);
   publicationSweep.unref();
-  heartbeat?.start();
+  if (!deps.maintenance) heartbeat?.start();
   app.addHook("onClose", async () => { clearInterval(leaseSweep); clearInterval(publicationSweep); heartbeat?.stop(); dispatcher.stop(); scheduler.stop(); await dispatcher.idle(); });
   // ---- Durable session-addressed conversational input (default OFF) ----
   //
