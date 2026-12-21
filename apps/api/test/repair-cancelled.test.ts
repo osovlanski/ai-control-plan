@@ -82,3 +82,47 @@ test.each(["invalid", "[]", '[{"run_id":"s","seq":null}]'])("abort on inconsiste
     expect(db.prepare("SELECT COUNT(*) FROM approvals WHERE state='pending'").pluck().get()).toBe(2);
   } finally { db.close(); }
 });
+
+test.each([
+  "DELETE FROM events WHERE type='approval.settled' AND seq=7",
+  "UPDATE events SET payload='{}' WHERE seq=7",
+  "UPDATE events SET payload='broken' WHERE seq=7",
+  "UPDATE events SET run_id='wrong' WHERE seq=7",
+  "UPDATE events SET payload=replace(payload,'CANCELLED','FAILED') WHERE seq=7",
+  "UPDATE approvals SET decision='approved' WHERE id='a'",
+  "INSERT INTO events SELECT run_id,9,ts,type,summary,payload FROM events WHERE seq=7",
+])("refuses a damaged settlement on preview and retry: %s", sql => {
+  const db = fixture();
+  try {
+    repairCancelled(db, ["t"], true);
+    db.exec(sql);
+    for (const apply of [false, true]) expect(() => repairCancelled(db, ["t"], apply)).toThrow();
+    db.exec("INSERT INTO approvals VALUES ('c','s','three','pending',NULL,NULL,NULL)");
+    expect(() => repairCancelled(db, ["t"], true)).toThrow();
+    expect(db.prepare("SELECT state FROM approvals WHERE id='c'").pluck().get()).toBe("pending");
+  } finally { db.close(); }
+});
+
+test("retry verifies archived settlements and rejects a live duplicate", () => {
+  const db = fixture();
+  try {
+    repairCancelled(db, ["t"], true);
+    const events = db.prepare("SELECT * FROM events").all();
+    db.prepare("INSERT INTO event_archives VALUES ('t',?,3)").run(gzipSync(JSON.stringify(events)));
+    db.exec("DELETE FROM events");
+    expect(repairCancelled(db, ["t"], true)).toEqual([]);
+    db.exec(`INSERT INTO events(run_id,seq,type,payload) VALUES
+      ('s',9,'approval.settled','{"requestId":"one","reason":"cancelled_with_task","terminalState":"CANCELLED"}')`);
+    expect(() => repairCancelled(db, ["t"], false)).toThrow();
+  } finally { db.close(); }
+});
+
+test("never append a second settlement for a pending row with an existing event", () => {
+  const db = fixture();
+  try {
+    repairCancelled(db, ["t"], true);
+    db.exec("UPDATE approvals SET state='pending', settled_reason=NULL WHERE id='a'");
+    expect(() => repairCancelled(db, ["t"], true)).toThrow();
+    expect(db.prepare("SELECT COUNT(*) FROM events").pluck().get()).toBe(3);
+  } finally { db.close(); }
+});
