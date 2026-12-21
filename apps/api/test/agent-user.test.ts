@@ -60,7 +60,7 @@ async function boot(setup: { agentUser?: boolean; fakeDeclares?: boolean; harnes
   config.policy.approvalMode = "auto-approve";
   config.execution.harnessModes.single = setup.harness ?? true;
   if (setup.agentUser !== false) {
-    config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(agentTree, "profiles"), worktreesRoot: join(agentTree, "worktrees") };
+    config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(agentTree, "profiles"), worktreesRoot: join(agentTree, "worktrees") };
   }
   db = openDb(config.dbPath);
   built = buildServer({ config, db });

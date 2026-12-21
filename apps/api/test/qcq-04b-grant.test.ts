@@ -30,7 +30,7 @@ async function boot(opts: { harness: boolean; limit?: number; resources?: Record
   config = loadConfig({ AGENT_PLANE_HOME: home });
   const options = opts.agentLane ? { agentUser: true } : undefined;
   config.assistants = { [A]: { provider: "fake", ...(options ? { options } : {}) }, [B]: { provider: "fake", ...(options ? { options } : {}) } };
-  if (opts.agentLane) config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(home, "aos", "profiles"), worktreesRoot: join(home, "aos", "worktrees") };
+  if (opts.agentLane) config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(home, "aos", "profiles"), worktreesRoot: join(home, "aos", "worktrees") };
   config.scheduler = { ...config.scheduler, enabled: true, resources: opts.resources ?? {} };
   config.execution.harnessModes.single = opts.harness;
   // The packet 2.12 seam: enforcement through the policy object, never through config load.

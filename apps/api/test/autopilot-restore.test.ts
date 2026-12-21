@@ -180,7 +180,7 @@ async function bootAutopilot(gh: FakeGitHub, slice: { ok: boolean }): Promise<Ri
       mkdirSync(join(tree, "worktrees", "acceptance"), { recursive: true });
       mkdirSync(join(tree, "profiles"), { recursive: true });
       chmodSync(join(tree, "profiles"), 0o2750);
-      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
+      config.execution.agentUser = { ...AGENT_USER_DEFAULTS, closeSchedule: join(config.dir, "test-close-windows"), profilesRoot: join(tree, "profiles"), worktreesRoot: join(tree, "worktrees") };
       config.scheduler = { ...config.scheduler!, resources: { "oci-heavy": 1 } };
       config.autopilot.repos = { "ai-control-plan": { github: REPO, path: config.repoAllowlist[0]!, base: "main" } };
     },
