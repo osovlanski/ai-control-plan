@@ -30,18 +30,10 @@ export function fitKinds(training: Record<TaskKind, readonly string[]>) {
     return { vector, label };
   }));
 
-  function logits(vector: ReturnType<typeof features>) {
-    const scores = TASK_KINDS.map(() => 0);
-    for (const [gram, value] of vector) {
-      const row = weights.get(gram);
-      if (row) for (let k = 0; k < row.length; k++) scores[k] = scores[k]! + value * row[k]!;
-    }
-    return scores;
-  }
-
+  const model = kindModel(weights);
   for (let epoch = 0; epoch < 30; epoch++) {
     for (const { vector, label } of examples) {
-      const scores = logits(vector);
+      const scores = model.logits(vector);
       const max = Math.max(...scores);
       const exp = scores.map(s => Math.exp(s - max));
       const sum = exp.reduce((a, b) => a + b, 0);
@@ -52,6 +44,19 @@ export function fitKinds(training: Record<TaskKind, readonly string[]>) {
       }
     }
   }
+  return { ...model, weights };
+}
+
+export function kindModel(weights: ReadonlyMap<string, Float64Array>) {
+  function logits(vector: ReturnType<typeof features>) {
+    const scores = TASK_KINDS.map(() => 0);
+    for (const [gram, value] of vector) {
+      const row = weights.get(gram);
+      if (row) for (let k = 0; k < row.length; k++) scores[k] = scores[k]! + value * row[k]!;
+    }
+    return scores;
+  }
+
   function score(goal: string): { kind: TaskKind; margin: number } {
     const scores = logits(features(goal));
     const best = Math.max(...scores);
@@ -60,6 +65,7 @@ export function fitKinds(training: Record<TaskKind, readonly string[]>) {
     return { kind: best === 0 || margin === 0 ? "general" : TASK_KINDS[index]!, margin };
   }
   return {
+    logits,
     grams: weights.size,
     weightBytes: weights.size * TASK_KINDS.length * Float64Array.BYTES_PER_ELEMENT,
     score,
