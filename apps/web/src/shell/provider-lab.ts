@@ -59,7 +59,7 @@ export const UNREAD_LAB_PROVIDERS: ReadonlyArray<{ brand: string; tested: string
   {
     brand: "Jev (TypeSafe)",
     tested: "Judges tool-call floor discovery through OpenRouter. It is a decision provider, not a Lab study.",
-    models: "jev-1.13",
+    models: "jev-1.16",
     where: "Floor discovery job output (CLI)",
     href: `${DOCS}/project-memory-log.md`,
   },

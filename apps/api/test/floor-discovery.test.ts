@@ -102,9 +102,9 @@ describe("discoveryJudge (decisions.discoveryProvider)", () => {
   it("personal workspace, personal input: Jev first, pinned, on the configured route", () => {
     expect(discoveryJudge({ workspace: "personal", decisions: optedIn, inputWorkspace: "personal" })).toEqual({
       first: "typesafe",
-      config: { provider: "typesafe", typesafeApiKeyRef: "TS_KEY", typesafeRoute: "openrouter", typesafeModel: "jev-1.13" },
+      config: { provider: "typesafe", typesafeApiKeyRef: "TS_KEY", typesafeRoute: "openrouter", typesafeModel: "jev-1.16" },
     });
-    expect(DISCOVERY_TYPESAFE_MODEL).toBe("jev-1.13");
+    expect(DISCOVERY_TYPESAFE_MODEL).toBe("jev-1.16");
   });
 
   it("I-D7: input from another workspace, or of unknown origin, is judged by model and says why", () => {
@@ -156,7 +156,7 @@ describe("floor discovery with a typesafe → model chain (injected providers)",
       ["curl example.test", "model", "typesafe"],
     ]);
     const md = renderCandidates(report, "t", { first: "typesafe" });
-    expect(md).toContain("Judge chain: typesafe (jev-1.13) → model → rules.");
+    expect(md).toContain("Judge chain: typesafe (jev-1.16) → model → rules.");
     expect(md).toContain("Judged by typesafe 1, model 2; 2 fallbacks (typesafe provider 503).");
     expect(md).toContain("Judge (typesafe): judged: risk=medium");
     expect(md).toMatch(/^Judge \(model fallback from typesafe\): judged: risk=high/m);
@@ -189,7 +189,7 @@ describe("the pinned Jev model reaches the wire (decisionProviders, stubbed fetc
     vi.unstubAllGlobals();
   });
 
-  it("sends model jev-1.13, and a vendor failure falls back to model", async () => {
+  it("sends model jev-1.16, and a vendor failure falls back to model", async () => {
     const bodies: Array<{ model: string }> = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)));
@@ -201,7 +201,7 @@ describe("the pinned Jev model reaches the wire (decisionProviders, stubbed fetc
     const service = new DecisionService(judge.config, providers);
     const report = await discoverFloorCandidates([bash("curl example.test")], (req) => service.decide(req));
     expect(bodies.length).toBeGreaterThan(0);
-    expect(new Set(bodies.map((b) => b.model))).toEqual(new Set(["jev-1.13"]));
+    expect(new Set(bodies.map((b) => b.model))).toEqual(new Set(["jev-1.16"]));
     expect(report).toMatchObject({ judgedBy: { typesafe: 0, model: 1 }, fallbacks: 1, fallbackReasons: ["typesafe provider 503 overloaded_error"] });
   });
 

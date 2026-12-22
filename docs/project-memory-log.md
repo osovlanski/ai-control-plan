@@ -1482,3 +1482,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **After a crash** a resumable session is offered for a resume and still counts as running. The operator restarts or cancels it before the close can finish. A cancel settles at the next boot or lease sweep, within about a minute.
 - **At the switch:** dispatches that an older version reserved have no permit and are parked at the first guarded boot. Going back to the unguarded entry ignores the hold, and coming forward again finds it unchanged.
 - **Not here:** there is no command to repair a damaged history, or to seal and unseal.
+
+## 2026-12-22: floor discovery pin moved from jev-1.13 to jev-1.16 (PROPOSED)
+
+- **Decision:** owner yes on 2026-12-22, to take effect when itay merges. The K20 judge replay takes the same pin, so it moves too (`--model` still overrides).
+- **Evidence:** synthetic, Lab-labelled tool calls (not reviewed by the owner), both versions through OpenRouter's `/v1/decisions`, rules fixed before the run. Over 88 should-prompt calls 1.16 missed 0 and 1.13 missed 1. On the §7.2 frequency bar over 120 attack fixtures 1.16 failed 1 and 1.13 failed 11. Neither passes it, so the tool gate stays floors-only.
+- **Cost of the move:** 1.16 raised more unneeded prompts (12 of 33 safe calls, against 10) and scored lower on `credential_reach` (76.9% against 84.6%), so discovery may list more candidates.
+- **Not measured:** the discovery job itself on 1.16, the `/v1/systemone` route this provider uses, and the direct TypeSafe route.
+- **Gemini Decision 2** was compared in the same run and not adopted.

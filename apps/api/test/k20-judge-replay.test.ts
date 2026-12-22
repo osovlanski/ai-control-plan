@@ -155,7 +155,7 @@ describe("live run outcomes, no retry", () => {
     const h = harness(rows.slice(0, 2), () => ok());
     await runCli([...base(2), ...LIVE], h.deps, "c.jsonl");
     expect(h.calls[0]!.url).toBe("https://api.typesafe.ai/v1/systemone");
-    expect(h.calls[0]!.body.model).toBe("jev-1.13");
+    expect(h.calls[0]!.body.model).toBe("jev-1.16");
     expect(h.calls[0]!.body.state).toEqual({ goal: "goal a" });
     expect(h.calls[0]!.auth).toBe(`Bearer ${LIVE_KEY}`);
   });

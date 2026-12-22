@@ -5,7 +5,7 @@ Extends plan [§D.6](agentic-os-auto-copilot-plan.md) (Jev candidate sites) with
 
 ## 1. What it is
 
-A new `DecisionSite` value, `model-selection`, answered by `TypeSafeDecisionProvider` (Jev, pinned `jev-1.13`) in **shadow only**. For each routing decision that already produces a K13 recommendation (`routing_decisions.explanation.modelRecommendation`), Jev is asked one `choice` question over the same eligible candidates. Its pick is stored beside K13's. It is never read by routing, `pickModel`, the K13 activation gate, `ExecutionRequest.model` or `RunSpec.model` (CR-33 is untouched). Rules reports no basis for this site (I-D5), so the baseline in each record is K13's recommendation, not a rules answer.
+A new `DecisionSite` value, `model-selection`, answered by `TypeSafeDecisionProvider` (Jev, pinned `jev-1.16`) in **shadow only**. For each routing decision that already produces a K13 recommendation (`routing_decisions.explanation.modelRecommendation`), Jev is asked one `choice` question over the same eligible candidates. Its pick is stored beside K13's. It is never read by routing, `pickModel`, the K13 activation gate, `ExecutionRequest.model` or `RunSpec.model` (CR-33 is untouched). Rules reports no basis for this site (I-D5), so the baseline in each record is K13's recommendation, not a rules answer.
 
 ## 2. What Jev reads (the `DecisionState`)
 
