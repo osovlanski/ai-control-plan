@@ -222,6 +222,8 @@ export interface BuiltServer {
   heartbeat?: AutopilotHeartbeat;
   /** P0-7b: restore detection, reconciliation and the start gate (§C.5). */
   restore: AutopilotRestore;
+  /** Agentic OS: the guarded composition's own gate. It alone knows the calls that have no row. */
+  admission?: TaskAdmission;
   quotaProbes: QuotaProbeService;
   modelCatalog: ModelCatalogService;
   registryFederation: RegistryFederation;
@@ -2680,7 +2682,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {

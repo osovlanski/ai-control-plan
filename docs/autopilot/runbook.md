@@ -38,6 +38,14 @@ New work is refused as soon as the close begins. Running sessions go on. Exit co
 time is up and the listed work still runs: wait longer with `workspace wait --minutes N`, or cancel
 those tasks and run `wait` again. A close drains the Autopilot, and a reopen does not start it.
 
+The first time, with the plane stopped, `workspace initialize --reason first-setup` creates the state,
+closed. Start the plane, read `status`, then reopen. A plane that finds the state missing, damaged or
+sealed starts nothing and answers only `status` and a few reads.
+
+A restart never opens or finishes a close. After a crash, restart or cancel each task that `status`
+lists, then run `wait`: a cancel takes up to a minute to settle. A database restored while the workspace
+was open comes back closing, so run `wait`, look at `status`, and reopen it yourself.
+
 ## 1. One-time setup (box, itay)
 
 1. Host: `setup/README.md` ("Apply"): `sudo ./aos-setup --no-net`, then `sudo ./aos-setup`, then

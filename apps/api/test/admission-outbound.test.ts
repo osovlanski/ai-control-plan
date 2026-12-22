@@ -223,10 +223,9 @@ const counts = (list: Record<string, Site>) => Object.fromEntries(Object.entries
  * READ     reads, sends no task content and changes nothing outside.
  * LOCAL    this machine only: sign-in, listeners, or stopping and watching processes.
  * OFFLINE  only a separate command uses it.
- * BOOT     the production entry, still unguarded. D-3 gives it the gate: until then nothing here holds it.
  * PORT     a client whose callers are classified under EFFECTS.
  */
-type Label = "GUARDED" | "SESSION" | "READ" | "LOCAL" | "OFFLINE" | "BOOT" | "PORT";
+type Label = "GUARDED" | "SESSION" | "READ" | "LOCAL" | "OFFLINE" | "PORT";
 type Site = readonly [count: number, label: Label, why: string];
 
 const NETWORK: Record<string, Site> = {
@@ -277,7 +276,6 @@ const PROCESSES: Record<string, Site> = {
 };
 const EFFECTS: Record<string, Site> = {
   "auth/index.ts": [1, "LOCAL", "describes a sign-in session"],
-  "index.ts": [5, "BOOT", "four snapshot reads from Cockpit, and one assistant sync at boot"],
   "modules/autopilot-dispatcher.ts": [7, "GUARDED", "C2a: ticket before each selection or reservation step; `scope` only reads"],
   "modules/composer/service.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
   "modules/decision.ts": [1, "LOCAL", "lists the configured judges"],
@@ -286,12 +284,16 @@ const EFFECTS: Record<string, Site> = {
   "modules/registry.ts": [1, "PORT", "inside an assistant sync"],
   "modules/scheduler.ts": [1, "GUARDED", "the wake's and the tick's quota probes"],
   "packages/adapters/src/openrouter.ts": [1, "PORT", "delegates to the Codex adapter"],
+  "plane.ts": [5, "GUARDED", "D-3: the assistant sync at boot asks before each one; four snapshot reads from Cockpit on loopback go on"],
   "server.ts": [5, "GUARDED", "assistant sync, model refresh, the shadow; the two registry syncs are loopback reads"],
 };
 
 describe("every outbound call site is classified", () => {
   it("network: each use of fetch", () => {
     expect(sites(/(?<![.\w])(?:globalThis\.)?fetch\b(?=\s*[(;,)]|\s*$)|(?:(?<!git|real)\.fetch|fetchImpl|fetchFn|fetcher)\(/gm)).toEqual(counts(NETWORK));
+  });
+  it("the boot gives the daily job the gate", () => {
+    expect(code("apps/api/src/plane.ts")).toMatch(/scheduleDailyJobs\([^\n]*, admission\);/);
   });
   it("processes, sockets and provider SDKs: each module that can start or open one", () => {
     expect(sites(/from "(?:node:)?(?:child_process|http|https|http2|net|tls|dgram)"|import\("(?:node:)?(?:child_process|http|https|http2|net|tls|dgram)"\)|from "(?:@anthropic-ai|@openai|@cursor|openai)[^"]*"/g)).toEqual(counts(PROCESSES));

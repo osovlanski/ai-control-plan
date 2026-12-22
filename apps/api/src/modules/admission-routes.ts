@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { WORKSPACE_CONTROL_CAPABILITY } from "../auth/operate-secret.js";
 import type { Db } from "../db/index.js";
-import { AdmissionRefused, recordAdmission } from "../db/workspace-admission.js";
-import { StillOutstanding, admissionStatus, closeAdmission, settleAdmission, type AdmissionRequest } from "./admission-drain.js";
+import { AdmissionRefused } from "../db/workspace-admission.js";
+import { StillOutstanding, admissionStatus, closeAdmission, reopenAdmission, settleAdmission, type AdmissionRequest } from "./admission-drain.js";
 import type { AutopilotService } from "./autopilot.js";
 import type { TaskAdmission } from "./task-admission.js";
 
@@ -36,5 +36,5 @@ export function registerAdmissionRoutes(app: FastifyInstance, d: { db: Db; works
     };
   app.post<{ Body: Body }>("/api/admission/close", control, act((request, body) => closeAdmission(d.db, d.autopilot, request, body.drainMinutes as number)));
   app.post<{ Body: Body }>("/api/admission/settle", control, act(request => settleAdmission(d.db, d.admission, request)));
-  app.post<{ Body: Body }>("/api/admission/reopen", control, act(request => recordAdmission(d.db, { ...request, action: "reopen" })));
+  app.post<{ Body: Body }>("/api/admission/reopen", control, act(request => reopenAdmission(d.db, d.admission, request)));
 }

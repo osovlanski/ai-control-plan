@@ -99,6 +99,17 @@ it("invalidates pre-restore authority after a backup rewind to a reused generati
   }
 });
 
+it("a restore leaves no phase open and keeps a finished close and a seal", () => {
+  const act = (action: "restore" | "reopen" | "close" | "settle" | "seal") =>
+    recordAdmission(db, { ...owner, action, operation: `${action}-${status().generation}`, expected: status() });
+  recordAdmission(db, init); const phases: string[] = [];
+  for (const action of ["restore", "reopen", "restore", "restore", "settle", "seal", "restore"] as const) {
+    const before = status(); act(action); phases.push(status().phase);
+    if (action === "restore") expect(status().epoch).not.toBe(before.epoch);
+  }
+  expect(phases).toEqual(["closed", "open", "closing", "closing", "closed", "sealed", "sealed"]);
+});
+
 it("rolls back the audit if singleton persistence fails", () => {
   const expected = open();
   db.exec("CREATE TRIGGER fail_write BEFORE UPDATE ON workspace_admission BEGIN SELECT RAISE(ABORT, 'interrupted'); END");

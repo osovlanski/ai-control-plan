@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { RegistryAsset, Schedule } from "@agent-plane/core";
+import { AdmissionBlocked } from "../src/modules/task-admission.js";
 import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
@@ -47,6 +48,16 @@ it("creates a reviewed schedule once, paused, and disables it on removal", () =>
   rows[0]!.enabled = true;
   sync([]);
   expect(rows[0]!.enabled).toBe(false);
+});
+
+it("adds no schedule while the workspace is held, and still disables a removed one", () => {
+  const assets = fixture("read");
+  const old = {scheduleId:"old",enabled:true,intent:{constraints:["Installed agent schedule gone 1 0"]}} as unknown as Schedule;
+  const created: unknown[] = [];
+  const schedules = {list:()=>[old], create:(input: unknown)=>{ created.push(input); return old; }, update:(_id: string,patch: object)=>Object.assign(old,patch)};
+  reconcileAgentSchedules(assets, schedules, assets, () => { throw new AdmissionBlocked(); });
+  expect([created, old.enabled]).toEqual([[], false]);
+  expect(() => reconcileAgentSchedules(assets, schedules, assets, () => { throw new Error("disk"); })).toThrow("disk");
 });
 
 it("requires a needs-you decision even with auto approval, and preserves blocks", async () => {
