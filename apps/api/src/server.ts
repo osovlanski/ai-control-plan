@@ -255,6 +255,7 @@ const TICKETED = new Set([
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
   "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
   "POST /api/autopilot/publications/:id/resolve",
+  "POST /api/assistants/:id/test", "POST /api/assistants/:id/sync", "POST /api/installed-agents/:id/:action", "POST /api/models/refresh",
 ]);
 
 export function buildServer(deps: ServerDeps): BuiltServer {
@@ -319,8 +320,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   }
   if (localShadow || taskShadows.length > 0) {
     const observe = (taskId: string) => {
+      const ticket = admission?.capture();
       // Read the row after the synchronous creation transaction settles.
       setImmediate(() => {
+        if (admission && !admission.holds(ticket)) return; // a shadow may send the goal to its provider
         if (tasks.onCreated !== observe) return;
         const task = tasks.get(taskId);
         if (!task) return;
@@ -340,6 +343,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   /** The 409 every refused request gets. Not retryable: a request made in one generation never becomes valid in another. */
   const admissionRefused = (reply: FastifyReply, extra: Record<string, unknown> = {}) =>
     reply.status(409).send({ error: ADMISSION_BLOCKED, reason: "admission_blocked", retryable: false, ...extra });
+  /** Before a call no transaction can cover: the request's generation is over. Never in the unguarded composition. */
+  const held = (req: FastifyRequest): boolean => !!admission && !admission.holds(tickets.get(req));
   if (admission) {
     app.addHook("onRequest", async req => {
       if (TICKETED.has(`${req.method} ${req.routeOptions.url}`)) tickets.set(req, admission.capture());
@@ -645,6 +650,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // starts a generation, installs anything or writes config; it stores one version-bound row.
   const conformance = new RuntimeConformance(db, config, registry, now, deps.conformance);
   app.post<{ Params: { id: string } }>("/api/assistants/:id/test", assistantWrite, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
     try {
       const result = await conformance.test(req.params.id);
       if (!result) return reply.status(404).send({ error: `Unknown assistant: ${req.params.id}` });
@@ -657,6 +663,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
 
   app.post<{ Params: { id: string } }>("/api/assistants/:id/sync", assistantWrite, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
     try {
       return await registry.sync(req.params.id);
     } catch (err) {
@@ -726,6 +733,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return appCards();
   });
   app.post<{ Params: { id: string; action: string } }>("/api/installed-agents/:id/:action", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
     const { id, action } = req.params;
     if (action !== "enable" && action !== "disable") return reply.code(404).send({ error: "Unknown app action" });
     if (!config.registry.cockpit.enabled || !appCards().some(app => app.id === id)) {
@@ -744,7 +752,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return { ok: true };
   });
 
-  app.post("/api/models/refresh", write, async () => ({ attempts: await modelCatalog.refresh() }));
+  app.post("/api/models/refresh", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
+    return { attempts: await modelCatalog.refresh(() => held(req)) };
+  });
 
   // ---- Usage ingestion (M1; Cockpit M11 posts into it) ----
   // Idempotent on (provider, sessionRef, eventId): 201 on first delivery, 200 with the stored

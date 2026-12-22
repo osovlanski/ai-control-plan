@@ -220,12 +220,14 @@ export class Registry {
   /**
    * One unavailable provider must not block the others, but a permanently
    * failing probe must not be invisible either — failures are returned so the
-   * caller can log them rather than swallowed here.
+   * caller can log them rather than swallowed here. `held` is asked before each
+   * provider is probed; the rest keep their cached manifest.
    */
-  async syncChangedAll(): Promise<{ synced: number; failed: Array<{ id: string; error: string }> }> {
+  async syncChangedAll(held: () => boolean = () => false): Promise<{ synced: number; failed: Array<{ id: string; error: string }> }> {
     const failed: Array<{ id: string; error: string }> = [];
     let synced = 0;
     for (const id of this.adapters.keys()) {
+      if (held()) break;
       try {
         await this.syncChanged(id);
         synced += 1;

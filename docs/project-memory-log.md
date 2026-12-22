@@ -1436,10 +1436,17 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Exit:** `POST /api/autopilot/attempts/:id/continue` (operate, guarded composition only) renews the permit under the current generation. It refuses while the attempt is not held or a run is still going.
 - **Not covered:** a passed run under a hold leaves the attempt `accepted`, and the publication that follows is not guarded until C2c-2.
 
-## 2026-12-22 — Workspace admission for publications, slice C2c-2 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission for publications, slice C2c-2 (SHIPPED staged only, PR #581)
 
 - **Ticket:** the same `phaseTicket` as acceptance. One publish step reads it before its first await and never again.
 - **Where it is proved:** in the transaction that records the intent, and in the transaction that records each push or PR create before it is sent. The mutation row is therefore the proof, and no migration is needed.
 - **Always allowed under a hold:** reading GitHub, settling a push or create that was out, adopting a PR by its marker, and moving to `conflict`, `closed` or `publish_uncertain`. The sweep keeps doing that for parked publications, so a lost answer is still found.
 - **Exit:** `continue` also takes `accepted` and `publishing`. `resolve` with `retry` needs its own request's ticket and moves the attempt to it, so no second step is needed. `abandon` needs none.
 - **Not covered:** a push or create already sent when the workspace closes can still land. It is recorded, not undone.
+
+## 2026-12-22 — Workspace admission for other outbound calls, slice C2c-3 (PROPOSED until merged)
+
+- **Rule:** every outbound call site in the server is guarded or listed with a reason in `apps/api/test/admission-outbound.test.ts`. A new `fetch`, process or socket import, provider SDK import, or caller of an outbound port fails that test until it is classified.
+- **Guarded:** quota probes (tick and wake), model catalog refresh, assistant sync and test, installed-agent enable and disable, the Gemini and Ollama task shadows, and the daily job's provider and catalog calls. Loops ask before each provider or source. An answer already on its way is kept.
+- **Allowed under a hold:** snapshot reads from Cockpit on loopback, the autopilot heartbeat (it only says the plane is alive, and silence would raise a false alarm), GitHub reads, sign-in, and the calls of a session that is already running.
+- **For D-3:** `index.ts` is still unguarded. It has to pass the gate to `scheduleDailyJobs` and to the boot-time `syncChangedAll`, and give `reconcileAgentSchedules` a ticket, because schedule writes need one in the guarded composition.
