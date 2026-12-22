@@ -42,6 +42,7 @@ import type { AgentUserConfig, ResolvedAutopilotConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { commitCheckpoint } from "../repo/git.js";
 import { restoreInsideWindow } from "./autopilot.js";
+import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 
 const execFileP = promisify(execFile);
 
@@ -520,6 +521,11 @@ export interface AcceptanceDeps {
    * A throw blocks the run: `pnpm install --offline` could not succeed without it.
    */
   prefetch?: (snapshot: string) => Promise<void>;
+  /**
+   * Agentic OS C2c-1: present only in the guarded composition. A run is still the work of the attempt's own request,
+   * so it needs that ticket at its start and before each process it starts. A process already running may finish.
+   */
+  admission?: { gate: TaskAdmission; ticketOf(attemptId: string): TaskTicket };
 }
 
 interface RunRow {
@@ -617,6 +623,9 @@ export class AcceptanceRunner {
     // §C.2.9: nothing new while the autopilot is not running (a drain finishes the phase it is in; acceptance is a new one).
     const status = this.autopilotStatus();
     if (status !== "running") return notStarted(`autopilot is ${status}`);
+    // One run, one ticket. Refused here, the attempt is untouched: no state, no checkpoint commit, no run.
+    const ticket = this.d.admission?.ticketOf(attemptId);
+    if (this.blocked(ticket)) return notStarted(ADMISSION_BLOCKED);
 
     // §C.2.7 step 2: the run's scope is empty.
     const liveRun = this.db.prepare("SELECT id FROM runs WHERE task_id = ? AND ended_at IS NULL LIMIT 1").get(attempt.task_id) as { id: string } | undefined;
@@ -652,6 +661,7 @@ export class AcceptanceRunner {
     const runNo = (last?.runNo ?? 0) + 1;
     const startedAt = this.iso();
     const source = await readTrustedAcceptance(this.d.backlog, attempt.item_id);
+    if (this.blocked(ticket)) return notStarted(ADMISSION_BLOCKED);
     let sha: string | undefined;
     let problem: string | undefined;
     if (replay) {
@@ -684,20 +694,33 @@ export class AcceptanceRunner {
 
     // `settled` → `accepting` with the run row, one transaction (§C.2.1).
     const snapshot = join(this.d.snapshotsRoot, runId);
-    this.db.transaction(() => {
+    const open = () => {
       this.db.prepare(`INSERT INTO acceptance_runs(id, attempt_id, run_no, sha, source_ref, source_sha, snapshot_path, state, commands_json, writable_json, deadline_at, deadline_bound, started_at)
         VALUES(?,?,?,?,?,?,?,'preparing',?,?,?,?,?)`).run(runId, attemptId, runNo, sha, source.ref, source.sourceSha ?? null, snapshot,
         JSON.stringify(commands), JSON.stringify([...spec.writable, ...spec.writableFiles.map((file) => ({ file }))]), deadlineAt, bound, startedAt);
       this.setAttempt(attemptId, "accepting", null);
-    })();
+    };
+    try { admitted(this.db, this.d.admission?.gate, ticket, open); } catch (err) {
+      if (err instanceof AdmissionBlocked) return notStarted(ADMISSION_BLOCKED);
+      throw err;
+    }
 
     const t0 = this.now().getTime();
     let verdict: { state: "passed" | "failed" | "blocked" | "cut"; reason?: string; attempt: string; attemptReason: string | null };
     let treeDiff: string[] | undefined;
     let treeAfter: string | undefined;
+    // Stopped by a hold between two steps: nothing was interrupted. Only a command that already ran and is not
+    // replay-safe rules a new run out, as for a window cut.
+    const heldVerdict = (): typeof verdict => {
+      const reason = `${ADMISSION_BLOCKED}: the workspace was closed during the run`;
+      return commands.every((c) => c.replaySafe || c.status === "pending")
+        ? { state: "cut", reason, attempt: "suspended", attemptReason: "admission_blocked: acceptance stopped; an operator continues it" }
+        : { state: "cut", reason, attempt: "blocked", attemptReason: "acceptance stopped by the admission hold after a command that is not replay-safe" };
+    };
     try {
       mkdirSync(this.d.snapshotsRoot, { recursive: true });
       await git(task.repo_path!, ["worktree", "add", "--detach", snapshot, sha!]);
+      this.assertAdmitted(ticket);
       await this.d.prefetch?.(snapshot);
       const derived = workspaceNodeModules(snapshot).filter((w) => !spec.writable.includes(w) && !lstatOrUndefined(join(snapshot, w))?.isSymbolicLink());
       const writable = [...spec.writable, ...derived];
@@ -708,12 +731,12 @@ export class AcceptanceRunner {
       lockDown(snapshot, writable, spec.writableFiles);
       const paths = await trackedPaths(snapshot);
       const binTargets = workspaceBinTargets(snapshot, new Set(paths));
-      await handBinTargetsToAgent(snapshot, binTargets, (command) => this.prepare(runId, snapshot, command, deadlineAtMs));
+      await handBinTargetsToAgent(snapshot, binTargets, (command) => { this.assertAdmitted(ticket); return this.prepare(runId, snapshot, command, deadlineAtMs); });
       const bins = new Set(binTargets);
       const before = hashTrackedTree(snapshot, paths, bins);
       this.db.prepare("UPDATE acceptance_runs SET state = 'running', tree_before = ? WHERE id = ?").run(before.hash, runId);
 
-      const outcome = await this.runCommands(runId, snapshot, commands, deadlineAtMs);
+      const outcome = await this.runCommands(runId, snapshot, commands, deadlineAtMs, ticket);
 
       const after = hashTrackedTree(snapshot, paths, bins);
       treeAfter = after.hash;
@@ -721,13 +744,14 @@ export class AcceptanceRunner {
 
       if (outcome.kind === "stopped") verdict = { state: "blocked", reason: "stop now", attempt: "cancelled", attemptReason: "stop: acceptance stopped" };
       else if (treeDiff) verdict = { state: "blocked", reason: `tracked tree changed during the run: ${treeDiff.join(", ")}`, attempt: "blocked", attemptReason: "acceptance: tracked tree changed" };
+      else if (outcome.kind === "held") verdict = heldVerdict();
       else if (outcome.kind === "passed") verdict = { state: "passed", attempt: "accepted", attemptReason: null };
       else if (outcome.kind === "failed") verdict = { state: "failed", reason: outcome.reason, attempt: "failed", attemptReason: `acceptance failed: ${outcome.reason}` };
       else if (bound === "budget") verdict = { state: "cut", reason: "attempt budget reached", attempt: "failed", attemptReason: "budget_exhausted: acceptance cut at the deadline" };
       else if (commands.every((c) => c.replaySafe)) verdict = { state: "cut", reason: "window deadline reached", attempt: "suspended", attemptReason: "window_closed: acceptance cut; a new run in the next window" };
       else verdict = { state: "cut", reason: "window deadline reached", attempt: "blocked", attemptReason: "acceptance cut during a command that is not replay-safe" };
     } catch (err) {
-      verdict = { state: "blocked", reason: `acceptance could not run: ${err instanceof Error ? err.message : String(err)}`, attempt: "blocked", attemptReason: "acceptance could not run" };
+      verdict = err instanceof AdmissionBlocked ? heldVerdict() : { state: "blocked", reason: `acceptance could not run: ${err instanceof Error ? err.message : String(err)}`, attempt: "blocked", attemptReason: "acceptance could not run" };
     } finally {
       await removeSnapshot(task.repo_path!, snapshot);
     }
@@ -744,6 +768,10 @@ export class AcceptanceRunner {
     return { started: true, run: this.run(runId)!, attemptState: this.attemptRow(attemptId)!.state };
   }
 
+  private blocked(ticket: TaskTicket | undefined): boolean { return !!this.d.admission && !this.d.admission.gate.holds(ticket); }
+  /** Before a step no transaction can cover (a worktree, a fetch, a process): it narrows the gap and cannot close it. */
+  private assertAdmitted(ticket: TaskTicket | undefined): void { if (this.blocked(ticket)) throw new AdmissionBlocked(); }
+
   /** A plane-built step run as the agent before the commands: unit `-0`, at most 60 s and never past the deadline. */
   private async prepare(runId: string, cwd: string, command: string, deadlineAtMs: number): Promise<AcceptanceExecResult> {
     const timeoutMs = Math.min(60_000, deadlineAtMs - this.now().getTime());
@@ -753,8 +781,8 @@ export class AcceptanceRunner {
     try { return await this.d.executor.exec({ unit: `acc-${runId.slice(4, 16)}-0`, cwd, command, timeoutMs }, abort.signal); } finally { clearTimeout(timer); }
   }
 
-  private async runCommands(runId: string, cwd: string, commands: CommandRecord[], deadlineAtMs: number):
-    Promise<{ kind: "passed" } | { kind: "failed"; reason: string } | { kind: "cut" } | { kind: "stopped" }> {
+  private async runCommands(runId: string, cwd: string, commands: CommandRecord[], deadlineAtMs: number, ticket: TaskTicket | undefined):
+    Promise<{ kind: "passed" } | { kind: "held" } | { kind: "failed"; reason: string } | { kind: "cut" } | { kind: "stopped" }> {
     const save = () => this.db.prepare("UPDATE acceptance_runs SET commands_json = ? WHERE id = ?").run(JSON.stringify(commands), runId);
     const short = runId.slice(4, 16);
     for (const [i, c] of commands.entries()) {
@@ -765,7 +793,11 @@ export class AcceptanceRunner {
       const timeoutMs = Math.min(own, left);
       const capByDeadline = timeoutMs === left;
       // Recorded BEFORE the process exists: a crash from here on is an unknown effect unless replay-safe.
-      c.status = "running"; c.startedAt = this.iso(); save();
+      // With the gate the record and the proof of the ticket are one commit: a close is before this command or after its start.
+      try { admitted(this.db, this.d.admission?.gate, ticket, () => { c.status = "running"; c.startedAt = this.iso(); save(); }); } catch (err) {
+        if (err instanceof AdmissionBlocked) return { kind: "held" };
+        throw err;
+      }
 
       const abort = new AbortController();
       this.live = { runId, abort };

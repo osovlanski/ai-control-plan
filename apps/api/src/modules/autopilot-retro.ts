@@ -63,6 +63,7 @@ interface RunRow { attempt_id: string; run_no: number; state: string; reason: st
 const ACCEPTANCE_ATTEMPT_REASONS = new Set([
   "stop: acceptance stopped", "acceptance: tracked tree changed", "budget_exhausted: acceptance cut at the deadline",
   "acceptance cut during a command that is not replay-safe", "acceptance could not run",
+  "acceptance stopped by the admission hold after a command that is not replay-safe",
 ]);
 const endedByRun = (attemptReason: string | null, last: RunRow | undefined): boolean =>
   !!last && last.state !== "passed" && attemptReason !== null &&

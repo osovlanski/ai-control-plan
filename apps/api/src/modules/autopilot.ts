@@ -156,6 +156,9 @@ const toExternal = (r: ExternalRow): AutopilotExternal => ({
 export class ExternalNotFound extends Error {}
 export class ExternalInvalid extends Error {}
 
+/** An operator named an attempt that does not exist. */
+export class AttemptNotFound extends Error {}
+
 export class AutopilotService {
   private readonly db: Db;
   private readonly now: () => Date;
@@ -488,6 +491,35 @@ export class AutopilotService {
       return this.toAttempt(this.row(attemptId)!);
     }).immediate();
   }
+  /**
+   * Agentic OS C2c: the ticket for what follows an attempt's session (acceptance, publication). It is still the work
+   * of the request that session ran under, or of the operator who last continued the attempt. Null when neither is
+   * current, so what a close stopped stays parked after the reopen.
+   */
+  phaseTicket(attemptId: string): TaskTicket {
+    const gate = this.d.admission;
+    if (!gate) return null;
+    const session = this.db.prepare(`SELECT e.attempt_id FROM autopilot_sessions s JOIN execution_attempts e ON e.session_id = s.session_id
+      WHERE s.attempt_id = ? ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1`).get(attemptId) as { attempt_id: string } | undefined;
+    const tickets = [gate.issued("autopilot_attempt", attemptId), session ? gate.issued("attempt", session.attempt_id) : null];
+    return tickets.find((t) => gate.holds(t)) ?? null;
+  }
+  /** `autopilot.operate`: an attempt whose acceptance a close stopped may go on, under the ticket of this request. It starts nothing itself. */
+  continueAttempt(attemptId: string, ticket?: TaskTicket): AutopilotAttempt {
+    const gate = this.d.admission;
+    if (!gate) throw new Error("the workspace has no admission gate");
+    return admitted(this.db, gate, ticket, () => {
+      const row = this.row(attemptId);
+      if (!row) throw new AttemptNotFound(`unknown attempt ${attemptId}`);
+      const waits = row.state === "settled" || row.state === "accepting" || (row.state === "suspended" && !!row.task_id && this.taskState(row.task_id) === "COMPLETED");
+      if (!waits) throw new Error(`attempt ${attemptId} is ${row.state}; it does not wait for acceptance`);
+      if (this.db.prepare("SELECT 1 FROM acceptance_runs WHERE attempt_id = ? AND state IN ('preparing','running')").get(attemptId)) throw new Error(`an acceptance run of attempt ${attemptId} is still running`);
+      if (gate.holds(this.phaseTicket(attemptId))) throw new Error(`attempt ${attemptId} is not held; the dispatcher drives it`);
+      gate.renew(attemptId, ticket);
+      return this.toAttempt(row);
+    });
+  }
+
   /** Whether the generation this attempt was reserved in is over. Never in the unguarded composition. */
   reservationIsStale(attemptId: string): boolean {
     return !!this.d.admission?.over(this.d.admission.issued("autopilot_attempt", attemptId));

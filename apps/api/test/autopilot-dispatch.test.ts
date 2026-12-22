@@ -1041,6 +1041,68 @@ describe("the workspace admission hold (guarded composition)", () => {
     });
   });
 
+  describe("acceptance", () => {
+    const send = (path: string, secret: string) => rig!.built.app.inject({ method: "POST", url: `/api/autopilot/${path}`, headers: { authorization: `Bearer ${secret}` }, payload: {} });
+    const operator = () => { const { secret, hash } = generateOperateSecret(); writeOperateSecretHash(operateSecretPath(rig!.config.dir), hash); return secret; };
+    /** An attempt whose session completed and whose acceptance has not started. */
+    async function settled() {
+      await guarded(); gh.beforeCreateRef = undefined;
+      await dispatcher().tick();
+      const a = ap().currentAttempt()!;
+      idle.ok = false;
+      await runTask(a.taskId!);
+      await dispatcher().idle();
+      expect(ap().attempt(a.id)).toMatchObject({ state: "settled" });
+      return a;
+    }
+
+    it.each(races)("of a session that ended before the workspace was %s waits for an operator", async (_name, change) => {
+      const a = await settled(); const secret = operator();
+      change(); idle.ok = true;
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(rig!.built.acceptance!.runs(a.id)).toEqual([]);
+      expect((await send(`attempts/${a.id}/continue`, secret)).statusCode).toBe(readAdmission(peer!, rig!.config.workspace).phase === "open" ? 200 : 409);
+      if (readAdmission(peer!, rig!.config.workspace).phase !== "open") {
+        expect(rig!.built.acceptance!.runs(a.id)).toEqual([]);
+        reopen();
+        expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "settled", detail: expect.stringContaining("task admission blocked") });
+        expect(rig!.built.acceptance!.runs(a.id)).toEqual([]);
+        expect((await send(`attempts/${a.id}/continue`, secret)).statusCode).toBe(200);
+      }
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(rig!.built.acceptance!.runs(a.id)).toHaveLength(1);
+    });
+
+    it("runs without an operator while the generation is current, and cannot be continued then", async () => {
+      const a = await settled(); const secret = operator();
+      expect((await send(`attempts/${a.id}/continue`, secret)).statusCode).toBe(409);
+      expect((await send("attempts/apa_missing/continue", secret)).statusCode).toBe(404);
+      expect((await send(`attempts/${a.id}/continue`, rig!.auth().authorization.slice(7))).statusCode).toBe(403);
+      idle.ok = true;
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(rig!.built.acceptance!.runs(a.id)).toHaveLength(1);
+    });
+
+    it("cannot be continued while a run of the old generation is still finishing, nor renewed without a current request", async () => {
+      const a = await settled(); idle.ok = true;
+      let refusal = "";
+      onExec = () => { cycle(); try { ap().continueAttempt(a.id, admission().capture()); } catch (err) { refusal = (err as Error).message; } };
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(refusal).toMatch(/still running/);
+      const old = admission().capture(); cycle();
+      for (const ticket of [undefined, null, old]) expect(() => ap().continueAttempt(a.id, ticket)).toThrow("task admission blocked");
+    });
+
+    it("follows the session, not the reservation: a task that waited through a hold and ran after it needs no operator", async () => {
+      await guarded();
+      await dispatcher().tick();
+      const a = ap().currentAttempt()!;
+      cycle();
+      await runTask(a.taskId!); await dispatcher().tick(); await dispatcher().idle();
+      expect(rig!.built.acceptance!.runs(a.id)).toHaveLength(1);
+    });
+  });
+
   it("operator requests that start work are refused under a hold; stop is not", async () => {
     await guarded();
     const { secret: operator, hash } = generateOperateSecret();
@@ -1049,7 +1111,7 @@ describe("the workspace admission hold (guarded composition)", () => {
     const snapshot = () => ["autopilot_state", "autopilot_windows", "autopilot_attempts", "autopilot_externals", "wait_conditions"].map((t) => peer!.prepare(`SELECT * FROM ${t}`).all());
     hold();
     const before = snapshot();
-    for (const url of ["start", "release", "dispatch", "windows", "attempts/apa_x/requeue", "externals/1/resolve"]) {
+    for (const url of ["start", "release", "dispatch", "windows", "attempts/apa_x/requeue", "attempts/apa_x/continue", "externals/1/resolve"]) {
       const res = await send(`/api/autopilot/${url}`, { opensAt: at(instant + 600 * MIN), closesAt: at(instant + 700 * MIN), action: "dismiss" });
       expect({ url, status: res.statusCode, body: res.json() }).toEqual({ url, status: 409, body: { reason: "admission_blocked", error: "task admission blocked", retryable: false } });
     }
