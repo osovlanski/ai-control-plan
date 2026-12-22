@@ -114,3 +114,23 @@ it("blocks missing pins, credentials, flags and non-personal workspaces before s
   expect(h.fetch).not.toHaveBeenCalled();
   expect(h.writeFile).not.toHaveBeenCalled();
 });
+
+it("accepts independently rounded probabilities and names why an answer is refused", async () => {
+  const p = decision();
+  p.answers.kind!.probabilities = { review: 0.9373, coding: 0.0211, research: 0.0209, general: 0.0206 };
+  p.answers.kind!.confidence = 0.9373;
+  expect((await harness(p).run(...google, ...live)).stdout).toContain("answered=1");
+  delete p.answers.needs_repo!.confidence;
+  const h = harness(p);
+  await h.run(...google, ...live);
+  expect(h.writeFile.mock.calls[0]![1]).toContain("invalid noul confidence");
+});
+
+it("stops after the first refusal that every later goal would repeat", async () => {
+  for (const status of [400, 403, 404]) {
+    const h = harness({}, "personal", status);
+    h.deps.readFile = () => [1, 2, 3].map(i => JSON.stringify({ id: `g${i}`, goal: `synthetic ${i}`, source: "synthetic" })).join("\n");
+    await h.run("--max-requests", "3", ...google, ...live);
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+  }
+});

@@ -85,6 +85,9 @@ const TOKEN = /^[\w@~.-]+(?:\/[\w.-]+)*$/;
 /** A vendor error class is a short snake_case word, e.g. `rate_limit_error`; anything else is not echoed. */
 const ERROR_CLASS = /^[a-z][a-z_]{0,39}$/;
 
+/** Vendors round each probability on its own, so sums and derived confidences drift in the fourth decimal. */
+const ROUNDING = 1e-3;
+
 function wireQuestions(describe: boolean): Record<string, unknown> {
   return Object.fromEntries(
     JUDGE_KEYS.map((k) => {
@@ -119,14 +122,14 @@ export function parseK20Answers(answers: unknown, google = false): JudgeAnswer {
   }
   const values = Object.values(probabilities);
   const top = Math.max(...values);
-  if (!dist || Object.keys(dist).length !== TASK_KINDS.length || Math.abs(values.reduce((a, b) => a + b) - 1) > 1e-5 ||
-      probabilities[kind.choice] !== top || (google && Math.abs(kind.confidence - top) > 1e-5)) {
+  if (!dist || Object.keys(dist).length !== TASK_KINDS.length || Math.abs(values.reduce((a, b) => a + b) - 1) > ROUNDING ||
+      probabilities[kind.choice] !== top || (google && Math.abs(kind.confidence - top) > ROUNDING)) {
     throw new Error("invalid choice distribution");
   }
   const noul = (key: "needs_repo" | "high_stakes"): number => {
     const n = a[key];
     if (!n || n.type !== "noul" || !isProbability(n.noul)) throw new Error(`${key} is not a noul probability`);
-    if (google && (!isProbability(n.confidence) || Math.abs(n.confidence - Math.max(n.noul, 1 - n.noul)) > 1e-5)) {
+    if (google && (!isProbability(n.confidence) || Math.abs(n.confidence - Math.max(n.noul, 1 - n.noul)) > ROUNDING)) {
       throw new Error("invalid noul confidence");
     }
     return n.noul;
@@ -197,6 +200,10 @@ export function createK20Client(opts: ClientOptions): K20Judge {
         return done({ outcome: name === "TimeoutError" || name === "AbortError" ? "timeout" : "error", detail: `transport ${name}` });
       }
       if (res.status === 401) return done({ outcome: "error", detail: "401 unauthorized: key rejected", fatal: true });
+      // A wrong key, permission or model id fails every goal the same way: stop before the rest leave the machine.
+      if (res.status === 400 || res.status === 403 || res.status === 404) {
+        return done({ outcome: "error", detail: `${res.status} request refused`, fatal: true });
+      }
       let payload: unknown;
       try {
         payload = await res.json();
@@ -221,8 +228,10 @@ export function createK20Client(opts: ClientOptions): K20Judge {
         metadata.usage = tokenUsage(p.usage, clef, google);
         if (google && p.prompt_feedback?.block_reason) throw new Error();
         return done({ outcome: "answered", answer: parseK20Answers(p.answers, google), ...metadata });
-      } catch {
-        return done({ outcome: "invalid", detail: "malformed judgement", ...metadata });
+      } catch (err) {
+        // Only our own fixed reasons reach here; no response text is echoed.
+        const why = err instanceof Error && err.message ? `: ${err.message}` : "";
+        return done({ outcome: "invalid", detail: `malformed judgement${why}`, ...metadata });
       }
     },
   };
