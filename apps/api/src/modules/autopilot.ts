@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { isTerminal, redactSecrets, type ExecutionRequest, type ExecutionResult, type TaskState, type WaitCondition, type WaitInput } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 import type { CreateTaskInput, TaskStore } from "./tasks.js";
 
 export const AUTOPILOT_REFUSAL_REASONS = [
@@ -93,8 +94,8 @@ export interface AutopilotLaunch { attemptId: string; windowId: string; deadline
 
 /** The slice of the scheduler `admit` and `release` need. Set by the composition root. */
 export interface AutopilotSchedulerPort {
-  attach(taskId: string, input: WaitInput): WaitCondition;
-  autopilotRelease(taskId: string): WaitCondition;
+  attach(taskId: string, input: WaitInput, ticket?: TaskTicket): WaitCondition;
+  autopilotRelease(taskId: string, ticket?: TaskTicket): WaitCondition;
   publish(taskId: string): void;
 }
 
@@ -102,6 +103,8 @@ export interface AutopilotDeps {
   db: Db;
   config: ResolvedConfig;
   tasks: TaskStore;
+  /** Agentic OS C2a: present only in the guarded composition. Then an intent and its task each need a current ticket. */
+  admission?: TaskAdmission;
   now?: () => Date;
   /** §C.2.6 host gate. P0-3 supplies the real probes; absent = admitted. Unreadable must answer `ok: false`. */
   hostGate?: () => { ok: true } | { ok: false; detail: string };
@@ -394,9 +397,9 @@ export class AutopilotService {
     itemId: string; reservationId: string; reservationSha?: string;
     /** P0-6: the intent's provenance, persisted before any GitHub request. */
     repo?: string; baseSha?: string; reservationDate?: string; itemRevision?: string; backlogSha?: string;
-  }): AutopilotAttempt {
+  }, ticket?: TaskTicket): AutopilotAttempt {
     if (!input.itemId || !input.reservationId) throw new Error("an attempt needs an item id and a reservation id");
-    return this.db.transaction(() => {
+    return admitted(this.db, this.d.admission, ticket, () => {
       const open = this.currentRow();
       if (open) throw new Error(`attempt ${open.id} is ${open.state}; the autopilot runs one attempt at a time`);
       const last = (this.db.prepare("SELECT MAX(attempt_no) AS n FROM autopilot_attempts WHERE item_id = ?").get(input.itemId) as { n: number | null }).n ?? 0;
@@ -407,8 +410,9 @@ export class AutopilotService {
         repo, base_sha, reservation_date, item_revision, backlog_sha)
         VALUES(?,?,?,?,?,'reserving',?,?,?,?,?,?,?,?)`).run(id, input.itemId, last + 1, input.reservationId, input.reservationSha ?? null, this.cfg.runtimeBudgetMs, at, at,
         input.repo ?? null, input.baseSha ?? null, input.reservationDate ?? null, input.itemRevision ?? null, input.backlogSha ?? null);
+      this.d.admission?.issue("autopilot_attempt", id, ticket);
       return this.toAttempt(this.row(id)!);
-    })();
+    });
   }
 
   /**
@@ -484,18 +488,18 @@ export class AutopilotService {
    * attempt's `task_id` commit in ONE transaction (invariant 2): a crash leaves either all three
    * or an attempt that is still `reserving`. The task runs as the agent user, always.
    */
-  admit(attemptId: string, task: Pick<CreateTaskInput, "goal" | "repoPath" | "constraints" | "profile">): AutopilotAttempt {
+  admit(attemptId: string, task: Pick<CreateTaskInput, "goal" | "repoPath" | "constraints" | "profile">, ticket?: TaskTicket): AutopilotAttempt {
     const scheduler = this.scheduler;
     if (!scheduler) throw new Error("the autopilot has no scheduler");
     if (!task.repoPath) throw new Error("an autopilot task needs a repository");
-    const taskId = this.db.transaction((): string => {
+    const taskId = admitted(this.db, this.d.admission, ticket, (): string => {
       const row = this.row(attemptId);
       if (row?.state !== "reserving") throw new Error(`attempt ${attemptId} is ${row?.state ?? "unknown"}, not reserving`);
-      const created = this.d.tasks.create({ ...task, runAs: "agent" });
-      scheduler.attach(created.taskId, { kind: "resource", resource: this.cfg.pool, units: 1, reason: `autopilot item ${row.item_id} attempt ${row.attempt_no}` });
+      const created = this.d.tasks.create({ ...task, runAs: "agent" }, ticket);
+      scheduler.attach(created.taskId, { kind: "resource", resource: this.cfg.pool, units: 1, reason: `autopilot item ${row.item_id} attempt ${row.attempt_no}` }, ticket);
       this.db.prepare("UPDATE autopilot_attempts SET state = 'admitted', task_id = ?, updated_at = ? WHERE id = ?").run(created.taskId, this.iso(), attemptId);
       return created.taskId;
-    })();
+    });
     scheduler.publish(taskId);
     return this.attempt(attemptId)!;
   }
@@ -726,13 +730,13 @@ export class AutopilotService {
    * anything: the task waits its turn and passes both checks like any other launch, so releasing
    * while the cause still holds parks it again.
    */
-  release(): { taskId: string; reason: string } {
+  release(ticket?: TaskTicket): { taskId: string; reason: string } {
     const scheduler = this.scheduler;
     if (!scheduler) throw new Error("the autopilot has no scheduler");
     const attempt = this.currentRow();
     const reason = attempt?.task_id ? this.heldReason(attempt.task_id) : undefined;
     if (!attempt?.task_id || !reason) throw new Error("no autopilot task is held");
-    scheduler.autopilotRelease(attempt.task_id);
+    scheduler.autopilotRelease(attempt.task_id, ticket);
     return { taskId: attempt.task_id, reason };
   }
 
