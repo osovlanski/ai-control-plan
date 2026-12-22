@@ -1392,6 +1392,20 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 ## 2026-12-22 — First upgrade from e96dd98 under external control (PROPOSED until merged)
 
 - Decision proposed: the hold for a release that knows no admission state is file ownership plus a unit assertion, both root-owned (`setup/aos-hold`, procedure `docs/autopilot/first-upgrade-procedure.md`). Closing `~/.agent-plane` one level above the workspace is deliberate: `loadConfig` runs `chmod` on the workspace directory, so a workspace owned by root cannot boot held.
-- Observed in the rehearsal: migration 069 is additive and the #565 build runs on a 069 database, so rolling the code back needs no restore and keeps later work. A restore is only for damaged data.
+- Observed in the rehearsal: migrations 069 to 071 only add admission tables and the #565 build runs on that database, so rolling the code back needs no restore and keeps later work. A restore is only for damaged data.
 - Observed: the first boot after a restore, even with `AOS_MAINTENANCE=1`, writes `autopilot_restores` and `autopilot_state` (the fail-closed restore record). A held boot is otherwise free of work writes, including past the 60 s sweeps.
 - Admission stays uninitialized by this upgrade: today's entry point does not read it. Initialization belongs with slice D's entry switch.
+
+## 2026-12-22 — Workspace admission across Scheduler and Autopilot, slice C2a (SHIPPED, staged composition only)
+
+- **Decision:** a ticket (epoch and generation) belongs to the event or request that asked. A durable wait, queue row or schedule is demand, so a later tick may serve it under its own ticket. A reservation (a `dispatches` row, an autopilot attempt in `reserving`) is authority already given out: it keeps the ticket it was made under in `admission_permits` (migration 070), and a reopen never revives it.
+- **Consequence, left open on purpose:** after a close and reopen a stale `reserved` dispatch keeps its claims until the task is cancelled, and a stale `reserving` attempt keeps the one autopilot slot with no operator exit yet. Recovering either is C2b.
+- **Still allowed under a hold:** cancel, autopilot stop, settling, releasing and re-parking. They record what happened and start nothing.
+- **Not covered:** provider entry after `ROUTING` for direct and parallel starts, handoff, resume and failover (C2b); acceptance and publications (C2c); boot, constructor writes and operator transitions (D). `buildServer`, the production composition, passes no gate and is unchanged. Do not wire `buildGuardedServer` before D.
+
+## 2026-12-22 — Workspace admission at provider entry, slice C2b-1 (PROPOSED until merged)
+
+- **Decision:** the provider-entry commit (`enterInTransaction`) proves the ticket on both execution paths. It reads the attempt's own permit, else its dispatch's, else its task's `start` permit (migration 071). A dispatch never borrows the task's start. A missing permit refuses.
+- **Decision:** a refused entry pauses the task `harness_error`, which an operator can defer again with `/wait` after the reopen. No timer and no boot starts it again. A race whose every candidate is refused still ends `FAILED`, as for any other refusal.
+- **Outstanding work is the attempt row itself:** an entered attempt stays open until its exit is proven, so the drain (D) counts attempts and needs no second ledger. Its `attempt` permit says which generation admitted it.
+- **Until C2b-2:** failover and handoff write no permit of their own. After a dispatch, or after a reopen, their start is refused at entry in the guarded composition.

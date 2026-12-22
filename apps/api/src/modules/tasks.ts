@@ -64,7 +64,7 @@ export class TaskStore {
   onCreated?: (taskId: string) => void;
 
   create(input: CreateTaskInput, ticket?: TaskTicket): TaskEnvelope {
-    this.admission?.checkInsert(ticket);
+    this.admission?.check(ticket);
     input = redactValue(input);
     const taskId = newTaskId();
     const now = new Date().toISOString();

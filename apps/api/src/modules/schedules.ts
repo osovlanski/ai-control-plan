@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
 import { redactValue, TERMINAL_STATES, type Schedule, type ScheduleInput, type ScheduleOccurrence, type ScheduleOutcome, type ScheduleOverlap, type TaskIntent } from '@agent-plane/core';
 import type { Db } from '../db/index.js';
+import { admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
 import type { TaskStore } from './tasks.js';
 
 /**
@@ -223,7 +224,9 @@ export interface ScheduleDeps {
    * Parks a freshly created task on a due `time` wait so the occurrence is
    * dispatched by the existing K1 wake protocol. K5 adds no execution path.
    */
-  park: (taskId: string, occurrenceAt: string, reason: string) => void;
+  park: (taskId: string, occurrenceAt: string, reason: string, ticket?: TaskTicket) => void;
+  /** Agentic OS C2a: present only in the guarded composition. Then nothing fires or is promoted without a current ticket. */
+  admission?: TaskAdmission;
   /**
    * The global `scheduler.enabled` switch. A disabled scheduler performs no
    * automatic promotion, exactly as it performs no automatic firing.
@@ -398,9 +401,9 @@ export class ScheduleService {
    *
    * Returns the promoted task id, if any.
    */
-  promote(scheduleId: string): string | undefined {
+  promote(scheduleId: string, ticket?: TaskTicket): string | undefined {
     if (!this.d.schedulerEnabled()) return undefined;
-    return this.d.db.transaction((): string | undefined => {
+    return admitted(this.d.db, this.d.admission, ticket, (): string | undefined => {
       const row = this.d.db.prepare('SELECT * FROM schedules WHERE schedule_id = ?').get(scheduleId) as Row | undefined;
       // A disabled schedule keeps its backlog durable but promotes none of it.
       if (!row || !row.enabled) return undefined;
@@ -429,7 +432,7 @@ export class ScheduleService {
       try { intent = JSON.parse(front.intent_json) as TaskIntent; }
       catch (error) { throw new Error(`Queued occurrence ${scheduleId}/${front.occurrence_at} has a corrupt intent snapshot: ${error instanceof Error ? error.message : String(error)}`); }
       const at = this.iso();
-      const taskId = this.createOccurrenceTask(intent, front.occurrence_at);
+      const taskId = this.createOccurrenceTask(intent, front.occurrence_at, ticket);
       // outcome, promoted_at and task_id move together in one statement: the
       // schema CHECK never sees a 'created' row without a task, or a 'queued'
       // row with one. The CAS is still `outcome = 'queued'` in the WHERE.
@@ -442,13 +445,13 @@ export class ScheduleService {
       this.d.db.prepare('UPDATE schedules SET last_fired_at = ?, last_task_id = ?, updated_at = ? WHERE schedule_id = ?')
         .run(front.occurrence_at, taskId, at, scheduleId);
       return taskId;
-    })();
+    });
   }
 
   /** Drains every schedule with a backlog. The bounded fallback for a lost event. */
-  drain(): void {
+  drain(ticket?: TaskTicket): void {
     for (const scheduleId of this.backlogged()) {
-      try { this.promote(scheduleId); } catch (error) { this.d.onError?.(error); }
+      try { this.promote(scheduleId, ticket); } catch (error) { this.d.onError?.(error); }
     }
   }
 
@@ -463,11 +466,11 @@ export class ScheduleService {
    * TaskIntent produces. `repository` is path intent only: the task still gets
    * its own ordinary branch/worktree identity at creation, never a frozen one.
    */
-  private createOccurrenceTask(intent: TaskIntent, occurrenceAt: string): string {
+  private createOccurrenceTask(intent: TaskIntent, occurrenceAt: string, ticket?: TaskTicket): string {
     const task = this.d.tasks.create({ goal: intent.goal, constraints: intent.constraints,
       repoPath: intent.repository?.path, profile: intent.profile, overrides: intent.overrides,
-      requirements: intent.requirements });
-    this.d.park(task.taskId, occurrenceAt, `Scheduled occurrence ${occurrenceAt}`);
+      requirements: intent.requirements }, ticket);
+    this.d.park(task.taskId, occurrenceAt, `Scheduled occurrence ${occurrenceAt}`, ticket);
     return task.taskId;
   }
 
@@ -590,17 +593,17 @@ export class ScheduleService {
    * inside the window), while the first tick after the scheduler is re-enabled
    * records exactly one `skipped-disabled` instead.
    */
-  fireDue(mode: 'catch-up' | 'disabled' = 'catch-up'): void {
+  fireDue(mode: 'catch-up' | 'disabled' = 'catch-up', ticket?: TaskTicket): void {
     for (const row of this.due()) {
-      try { this.advance(row, mode); } catch (error) { this.d.onError?.(error); }
+      try { this.advance(row, mode, ticket); } catch (error) { this.d.onError?.(error); }
     }
   }
 
-  private advance(row: Row, mode: 'catch-up' | 'disabled'): void {
+  private advance(row: Row, mode: 'catch-up' | 'disabled', ticket?: TaskTicket): void {
     const nowMs = this.d.now().getTime();
     const { latest, older } = this.missed(row, nowMs);
-    if (!latest) { this.resync(row, new Date(nowMs), nowMs); return; }
-    this.d.db.transaction(() => {
+    if (!latest) { admitted(this.d.db, this.d.admission, ticket, () => this.resync(row, new Date(nowMs), nowMs)); return; }
+    admitted(this.d.db, this.d.admission, ticket, () => {
       // Re-read inside the transaction: a concurrent edit or fire wins.
       const current = this.d.db.prepare('SELECT * FROM schedules WHERE schedule_id = ?').get(row.schedule_id) as Row | undefined;
       if (!current || !current.enabled || current.next_fire_at !== row.next_fire_at) return;
@@ -608,16 +611,16 @@ export class ScheduleService {
         this.occurrence(row.schedule_id, latest.toISOString(), 'skipped-disabled');
       } else {
         for (const skipped of older) this.occurrence(row.schedule_id, skipped.toISOString(), 'skipped-catch-up');
-        this.fire(current, latest);
+        this.fire(current, latest, ticket);
       }
       // Strictly past the whole downtime interval: `latest` is the newest real
       // occurrence at or before now, so the next one after it is after now too.
       this.resync(current, latest, nowMs);
-    })();
+    });
   }
 
   /** One occurrence: overlap check, task creation, occurrence row, next fire. */
-  private fire(row: Row, occurrence: Date): void {
+  private fire(row: Row, occurrence: Date, ticket?: TaskTicket): void {
     const occurrenceAt = occurrence.toISOString();
     if (this.d.db.prepare('SELECT 1 FROM schedule_occurrences WHERE schedule_id = ? AND occurrence_at = ?').get(row.schedule_id, occurrenceAt)) return;
     // One question, one answer, both modes: is a task of this schedule still
@@ -642,7 +645,7 @@ export class ScheduleService {
       this.occurrence(row.schedule_id, occurrenceAt, 'skipped-cap');
       return;
     }
-    const taskId = this.createOccurrenceTask(JSON.parse(row.intent_json) as TaskIntent, occurrenceAt);
+    const taskId = this.createOccurrenceTask(JSON.parse(row.intent_json) as TaskIntent, occurrenceAt, ticket);
     this.occurrence(row.schedule_id, occurrenceAt, 'created', taskId);
     this.d.db.prepare('UPDATE schedules SET last_fired_at = ?, last_task_id = ?, updated_at = ? WHERE schedule_id = ?')
       .run(occurrenceAt, taskId, this.iso(), row.schedule_id);

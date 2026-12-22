@@ -15,7 +15,7 @@ import { assembleBundle, fileDigest, type BundleRequest } from "../../src/bundle
 import { loadConfig, type ResolvedConfig } from "../../src/config.js";
 import { openDb, type Db } from "../../src/db/index.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER, type RegistryAsset } from "../../src/registry-contract.js";
-import { buildServer, type BuiltServer, type ServerDeps } from "../../src/server.js";
+import { buildGuardedServer, buildServer, type BuiltServer, type ServerDeps } from "../../src/server.js";
 
 export const COCKPIT_TOKEN = "FAKE-cockpit-registry-token-not-real-s6";
 export const TS_REVIEW = "claude-skills:ts-review";
@@ -110,6 +110,8 @@ export interface RigOptions {
   autopilotHeartbeatFetch?: ServerDeps["autopilotHeartbeatFetch"];
   /** P0-6: any other server dependency (fake GitHub, acceptance executor, ...). */
   serverDeps?: Partial<ServerDeps>;
+  /** Agentic OS C2a: the staged admission composition. The test initializes the workspace itself. */
+  guarded?: boolean;
 }
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
@@ -146,7 +148,7 @@ export async function bootRig(options: RigOptions = {}): Promise<Rig> {
   config.composer.policy.budget = options.budget ?? {};
   options.configure?.(config);
   const db = openDb(config.dbPath);
-  const built = buildServer({
+  const built = (options.guarded ? buildGuardedServer : buildServer)({
     config, db, composerHostname: "fake-host-s6.example", ...(options.now ? { now: options.now } : {}),
     ...(options.assetShadowScorer ? { assetShadowScorer: options.assetShadowScorer } : {}),
     ...(options.memoryShadowScorer ? { memoryShadowScorer: options.memoryShadowScorer } : {}),

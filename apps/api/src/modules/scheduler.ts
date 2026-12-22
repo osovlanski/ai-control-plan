@@ -9,7 +9,8 @@ import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
-import { AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
+import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
+import { ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
@@ -53,6 +54,13 @@ export interface SchedulerDeps {
    * `run-in-window` bound, or why there is none. Absent: a closed window always pauses for the operator.
    */
   windowing?: { replan(taskId: string, prior: WindowBound): WindowBound | { action: string; reasons: string[] } };
+  /**
+   * Agentic OS C2a: the workspace admission gate, present only in the guarded composition. With it, every
+   * reservation, grant, wait an operator writes and schedule occurrence needs the ticket of the event or request
+   * that asked for it, and a dispatch keeps the ticket it was reserved under. Releases and re-parks need none:
+   * they record what already happened and authorize nothing.
+   */
+  admission?: TaskAdmission;
   now?: () => Date;
   /** Deterministic fault injection at committed crash boundaries. */
   boundary?: (phase: 'reserved' | 'routed' | 'materialized' | 'start_attempted' | 'session_created', dispatch: Dispatch) => Promise<void>;
@@ -82,6 +90,7 @@ export class Scheduler {
   /** qcq-04a: the attempt rows that own every claim (packet 2.1). */
   private readonly attempts: AttemptStore;
   private passScheduled = false;
+  private passTicket?: TaskTicket;
   /** Set by the entry until boot has reconciled everything (#272 round 6): nothing is woken, granted or started by an event meanwhile. */
   private bootHeld = false;
   private readonly unlisten: () => void;
@@ -93,13 +102,14 @@ export class Scheduler {
     this.unlisten = onClaimsReleased(d.db, released => this.afterRelease(released));
     configureAccounts(d.db, () => this.accounts);
     configureBarrier(d.db, () => this.bootHeld);
+    configureAdmission(d.db, d.admission);
     d.orchestrator.scheduler = this;
     d.tasks.onTerminal = taskId => this.taskTerminal(taskId);
     this.schedules = new ScheduleService({
-      db: d.db, tasks: d.tasks, now: this.now, onError: d.onError,
+      db: d.db, tasks: d.tasks, now: this.now, onError: d.onError, admission: d.admission,
       // An occurrence is parked on a due time wait, so the existing K1 wake
       // protocol dispatches it. K5 adds no execution path of its own.
-      park: (taskId, occurrenceAt, reason) => this.attach(taskId, { kind: 'time', notBefore: occurrenceAt, reason }),
+      park: (taskId, occurrenceAt, reason, ticket) => this.attach(taskId, { kind: 'time', notBefore: occurrenceAt, reason }, ticket),
       // A disabled scheduler promotes no queued occurrence, exactly as it fires
       // no schedule and evaluates no condition. The backlog stays durable.
       schedulerEnabled: () => this.enabled,
@@ -113,6 +123,14 @@ export class Scheduler {
   holdBoot(): void { this.bootHeld = true; }
   get enabled(): boolean { return this.d.config.scheduler?.enabled !== false; }
   private iso(): string { return this.now().toISOString(); }
+  /** The ticket of an event happening now. Read it before any microtask or await, then carry it. */
+  private ticket(): TaskTicket | undefined { return this.d.admission?.capture(); }
+  /** An early stop before an await or an outside call; the write that follows proves the ticket again. */
+  private blocked(ticket: TaskTicket | undefined): boolean { return !!this.d.admission && !this.d.admission.holds(ticket); }
+  /** One transaction that commits only under this ticket (see `admitted`); a plain transaction without the gate. */
+  admitted<T>(ticket: TaskTicket | undefined, work: () => T): T { return admitted(this.d.db, this.d.admission, ticket, work); }
+  /** In the transaction that moves the task to ROUTING: the ticket its provider entry will need. */
+  admitStart(taskId: string, ticket: TaskTicket | undefined): void { this.d.admission?.issue('start', taskId, ticket); }
   status() {
     const due = this.d.db.prepare("SELECT COUNT(*) AS count FROM wait_conditions WHERE state = 'active' AND not_before <= ?").get(this.iso()) as { count: number };
     const open = this.d.db.prepare("SELECT COUNT(*) AS count FROM dispatches WHERE phase IN ('reserved','start_attempted')").get() as { count: number };
@@ -444,6 +462,8 @@ export class Scheduler {
       return generation;
     })();
     this.publish(taskId); this.arm();
+    // With the gate on, the caller has no ticket to pass yet (C2b carries it through a handoff), so this wake
+    // grants nothing: the continuation stays a durable wait, and a tick grants it under its own ticket.
     return this.wake(taskId, generation, options.actor);
   }
 
@@ -603,7 +623,8 @@ export class Scheduler {
     if (!this.enabled || this.bootHeld) return;
     const front = this.queue(resource)[0];
     if (!front) return;
-    queueMicrotask(() => { void this.wake(front.taskId, front.generation, 'event').catch(error => this.d.onError?.(error)); });
+    const ticket = this.ticket();
+    queueMicrotask(() => { void this.wakeUnder(ticket, front.taskId, front.generation, 'event').catch(error => this.d.onError?.(error)); });
   }
 
   validate(input: WaitInput): WaitInput {
@@ -774,7 +795,8 @@ export class Scheduler {
    * routed, reserved or claimed now: the wake at the window start goes through W, R, G and the commit as any
    * scheduler start does. Inside the caller's transaction (the start's idempotency record commits with it).
    */
-  deferToWindow(taskId: string, bound: WindowBound): WaitCondition {
+  deferToWindow(taskId: string, bound: WindowBound, ticket?: TaskTicket): WaitCondition {
+    this.d.admission?.check(ticket);
     const row = this.d.tasks.get(taskId);
     if (!row || row.mode !== 'single' || row.state !== 'CREATED') throw new Error('Only a CREATED single task can be deferred to a window');
     if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a deferral');
@@ -793,8 +815,8 @@ export class Scheduler {
    * bound only adds `start <= now < end - minSlice`. Refused on a task paused for an operator decision, on a
    * wait already bounded, and when `generation` (if given) is not the active one.
    */
-  boundWait(taskId: string, bound: WindowBound, generation?: number): WaitCondition {
-    const c = this.d.db.transaction(() => {
+  boundWait(taskId: string, bound: WindowBound, generation?: number, ticket?: TaskTicket): WaitCondition {
+    const c = this.admitted(ticket, () => {
       const row = this.d.tasks.get(taskId);
       if (!row) throw new Error('Unknown task');
       if (row.state === 'WAITING_INPUT') throw new Error('The task is paused for an operator decision; a window bound never answers one');
@@ -805,13 +827,13 @@ export class Scheduler {
       this.d.db.prepare("UPDATE wait_conditions SET window_json = ? WHERE task_id = ? AND generation = ? AND state = 'active'").run(JSON.stringify(bound), taskId, c.generation);
       this.record(taskId, 'wait.bounded', c.generation, undefined, { kind: c.kind, window: { kind: bound.kind, start: bound.start, end: bound.end }, assistantId: bound.assistantId });
       return this.condition(taskId)!;
-    })();
+    });
     this.publish(taskId); this.arm();
     return c;
   }
-  attach(taskId: string, input: WaitInput): WaitCondition {
+  attach(taskId: string, input: WaitInput, ticket?: TaskTicket): WaitCondition {
     input = this.validate(input);
-    this.d.db.transaction(() => {
+    this.admitted(ticket, () => {
       const row = this.d.tasks.get(taskId);
       if (!row || row.mode !== 'single' || !['CREATED','WAITING_RESOURCE','WAITING_INPUT','LIMIT_PAUSED'].includes(row.state)) throw new Error('Only single tasks in a wait-eligible state may be deferred');
       if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a new time wait');
@@ -833,7 +855,7 @@ export class Scheduler {
         { resource: old?.resource, units: old?.units });
       if (row.state !== 'WAITING_RESOURCE') this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, repair ? 'resource-repair' : undefined);
       this.record(taskId, old ? 'wait.replaced' : 'wait.attached', this.condition(taskId)!.generation, undefined, repair ? { repair: 'resource.unsatisfiable' } : {});
-    })();
+    });
     this.publish(taskId); this.arm();
     return this.condition(taskId)!;
   }
@@ -974,15 +996,23 @@ export class Scheduler {
     // next queued occurrence become a task. Same microtask discipline as the
     // claim release above — the transition may still be inside a transaction.
     const schedule = this.schedules.scheduleOf(taskId);
-    if (schedule) queueMicrotask(() => { try { this.schedules.promote(schedule); } catch (error) { this.d.onError?.(error); } });
+    const ticket = this.ticket();
+    if (schedule) queueMicrotask(() => { try { this.schedules.promote(schedule, ticket); } catch (error) { this.d.onError?.(error); } });
     if (!waiters.length) return;
     queueMicrotask(() => {
-      for (const w of waiters) void this.wake(w.task_id, w.generation, 'event').catch(error => this.d.onError?.(error));
+      for (const w of waiters) void this.wakeUnder(ticket, w.task_id, w.generation, 'event').catch(error => this.d.onError?.(error));
     });
   }
 
-  async wake(taskId: string, expectedGeneration: number, actor: Actor): Promise<WakeResult> {
+  /** `wake` with a ticket where the gate exists, and exactly as before where it does not. */
+  private wakeUnder(ticket: TaskTicket | undefined, taskId: string, generation: number, actor: Actor): Promise<WakeResult> {
+    return this.d.admission ? this.wake(taskId, generation, actor, ticket) : this.wake(taskId, generation, actor);
+  }
+
+  async wake(taskId: string, expectedGeneration: number, actor: Actor, ticket?: TaskTicket): Promise<WakeResult> {
     if (this.bootHeld) return { outcome: 'stale', reason: 'The plane is booting' }; // boot's own tick wakes what is due once it is done
+    // Before the quota probe, which asks a provider. The reservation below proves the ticket again.
+    if (this.blocked(ticket)) return { outcome: 'stale', reason: ADMISSION_BLOCKED };
     await this.revalidateQuota(taskId, expectedGeneration);
     // A stale wake that nevertheless MOVED the task (a failed dependency, an
     // unsatisfiable resource request) still owes the board an update.
@@ -991,7 +1021,7 @@ export class Scheduler {
     let claimedResource: string | undefined;
     let passWanted = false;
     const released: Released[] = [];
-    const result = this.d.db.transaction((): WakeResult => {
+    const reserve = (): WakeResult => {
       const c = this.condition(taskId);
       if (!c || c.state !== 'active' || c.generation !== expectedGeneration || this.d.tasks.get(taskId)?.state !== 'WAITING_RESOURCE' || this.hasOwner(taskId)) {
         return { outcome: 'stale', reason: 'Condition generation or task ownership changed' };
@@ -1067,8 +1097,14 @@ export class Scheduler {
       if (c.resource) claimedResource = c.resource;
       this.d.tasks.transition(taskId, 'ROUTING');
       this.record(taskId, 'dispatch.reserved', c.generation, id, { actor });
+      this.d.admission?.issue('dispatch', id, ticket);
       return { outcome: 'dispatched', dispatchId: id };
-    })();
+    };
+    let result: WakeResult;
+    try { result = this.admitted(ticket, reserve); } catch (error) {
+      if (!(error instanceof AdmissionBlocked)) throw error;
+      return { outcome: 'stale', reason: ADMISSION_BLOCKED }; // rolled back: the wait is as it was
+    }
     this.afterRelease(released);
     if (passWanted) this.schedulePass();
     if (result.outcome === 'stale' && (stateChanged || result.reason.startsWith('Dependency failed'))) this.publish(taskId);
@@ -1169,9 +1205,9 @@ export class Scheduler {
    * `runNow` on a handoff park: the same wait `/wait` would attach, from the park's anchor, carrying
    * the park's handoff intent so the grant excludes the source and applies the explicit target (D2).
    */
-  private rearmHandoffPark(taskId: string, park: WaitCondition): number | string {
+  private rearmHandoffPark(taskId: string, park: WaitCondition, ticket?: TaskTicket): number | string {
     try {
-      return this.d.db.transaction((): number | string => {
+      return this.admitted(ticket, (): number | string => {
         const row = this.d.tasks.get(taskId)!;
         if (!canTransition('WAITING_INPUT', 'WAITING_RESOURCE', row.pause_kind ?? undefined)) return `Task ${taskId} is paused (${row.pause_kind}) for an operator decision; use handoff`;
         if (!park.checkpointId) return `Task ${taskId} has no checkpoint to continue from; use handoff`;
@@ -1182,16 +1218,17 @@ export class Scheduler {
         const generation = this.condition(taskId)!.generation;
         this.record(taskId, 'wait.attached', generation, undefined, { rearmed: 'handoff park', from: park.generation });
         return generation;
-      })();
+      });
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
   }
 
-  runNow(taskId: string, generation = this.condition(taskId)?.generation ?? 0, confirmNoLiveOwner = false): Promise<WakeResult> {
+  runNow(taskId: string, generation = this.condition(taskId)?.generation ?? 0, confirmNoLiveOwner = false, ticket?: TaskTicket): Promise<WakeResult> {
+    if (this.blocked(ticket)) return Promise.resolve({ outcome: 'stale', reason: ADMISSION_BLOCKED });
     const park = this.handoffPark(taskId);
     if (park && park.generation === generation) {
-      const rearmed = this.rearmHandoffPark(taskId, park);
+      const rearmed = this.rearmHandoffPark(taskId, park, ticket);
       if (typeof rearmed === 'string') return Promise.resolve({ outcome: 'stale', reason: rearmed });
       this.publish(taskId);
       generation = rearmed;
@@ -1218,7 +1255,7 @@ export class Scheduler {
       generation = this.condition(taskId)!.generation;
       this.record(taskId, 'dispatch.aborted', ambiguous.condition_generation, ambiguous.dispatch_id, { reason: 'Operator confirmed no live execution owner' });
     }
-    return this.wake(taskId, generation, 'operator');
+    return this.wakeUnder(ticket, taskId, generation, 'operator');
   }
   async cancel(taskId: string): Promise<void> {
     // Orchestrator co-commits task/condition/dispatch and durable Harness cancel intent.
@@ -1237,6 +1274,10 @@ export class Scheduler {
     if (dispatch.phase !== 'reserved') return;
     const taskId = dispatch.task_id;
     if (this.d.tasks.get(taskId)?.state === 'CANCELLED') { this.phase(id, 'cancelled'); return; }
+    // The dispatch runs under the ticket it was reserved with, whoever drives it now. Once that generation is over
+    // it stays `reserved` and untouched, also after a reopen: a cancel ends it, and recovering it is a later slice.
+    const ticket = this.d.admission?.issued('dispatch', id);
+    if (this.blocked(ticket)) return;
     // A continuation that had to defer for a slot: the operator's target and the
     // assistant it is moving away from steer THIS routing decision, and the
     // reason is what the receiving agent is shown. Routing itself still runs now.
@@ -1244,7 +1285,7 @@ export class Scheduler {
     let disabledStored: string | undefined;
     /** R's outcome for this dispatch's attempt (packet 2.4), decided in the route transaction. */
     let reservation: Reservation = { outcome: 'held' };
-    const routed = this.d.db.transaction(() => {
+    const route = () => {
       const current = this.dispatch(id);
       if (current.routing_decision_id !== null) {
         const row = this.d.db.prepare('SELECT explanation FROM routing_decisions WHERE id = ? AND task_id = ?').get(current.routing_decision_id, taskId) as { explanation: string };
@@ -1265,7 +1306,12 @@ export class Scheduler {
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;
-    })();
+    };
+    let routed: ReturnType<typeof route>;
+    try { routed = this.admitted(ticket, route); } catch (error) {
+      if (error instanceof AdmissionBlocked) return;
+      throw error;
+    }
     const reserved = reservation as Reservation; // assigned inside the transaction callback
     if (reserved.outcome !== 'held') {
       // The re-park (resource_wait) or the refusal (account_requires_harness) committed with the route.
@@ -1274,6 +1320,7 @@ export class Scheduler {
       return;
     }
     if (this.d.boundary) await this.d.boundary('routed', this.dispatch(id));
+    if (this.blocked(ticket)) return;
     // qcq-05: the window may close while the route is made (early check at R; the commit is authoritative).
     if (this.windowClosedFor(dispatch)) { this.repark(dispatch, 'recommendation_window_closed'); return; }
     // qcq-05b: a bounded start's rechecks before any other outcome of the route, so a confirmed assistant that is
@@ -1293,6 +1340,7 @@ export class Scheduler {
     // M2 S6 (I-S1): a dispatch composes a new revision over the route it just made; a K11
     // continuation on the same assistant reuses its revision. No composer: nothing changes.
     const recomposed = await this.d.orchestrator.recompose(taskId, routed.explanation.chosen, recomposeOrigin(dispatch.origin, intent), routed.routingDecisionId, id);
+    if (this.blocked(ticket)) return;
     if (recomposed?.kind === 'blocked') {
       // §C.2.10: an autopilot run is never downgraded and never left to a generic pause. No
       // revision (Cockpit's bundle service down, no budget) is the typed `composition_unavailable`.
@@ -1318,11 +1366,11 @@ export class Scheduler {
         ...(recomposed?.kind === 'compose' ? { composition: recomposed.composition } : {}),
         beforeStart: async () => {
           if (this.d.boundary) await this.d.boundary('materialized', this.dispatch(id));
-          this.d.db.transaction(() => {
+          this.admitted(ticket, () => {
             if (this.dispatch(id).phase !== 'reserved' || this.d.tasks.get(taskId)?.state !== 'ROUTING') throw new Error('Dispatch no longer owns task');
             this.phase(id, 'start_attempted');
             this.record(taskId, 'dispatch.start_attempted', dispatch.condition_generation, id);
-          })();
+          });
           if (this.d.boundary) await this.d.boundary('start_attempted', this.dispatch(id));
         },
       });
@@ -1335,6 +1383,8 @@ export class Scheduler {
       })();
       this.publish(taskId);
     } catch (error) {
+      // Refused at `start_attempted`: the dispatch is still `reserved` and no provider was called.
+      if (error instanceof AdmissionBlocked && this.dispatch(id).phase === 'reserved') return;
       // §C.2.3: a typed refusal is thrown by the early check, before `start_attempted`, so the
       // dispatch is still `reserved` and no provider was called. It is parked by its reason, not
       // left reserved for the sweep to retry and not counted as an automatic wake.
@@ -1352,8 +1402,9 @@ export class Scheduler {
       // bound, so its wake re-plans.
       // qcq-05b: the other bounded-start rechecks: quota re-routes the same way, the rest hold for an operator.
       const windowRefusal = this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id))
-        ? [...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS].find((r) => this.attempts.forDispatch(id)?.reason === `provider entry refused: ${r}`) : undefined;
-      if (windowRefusal && isWindowHold(windowRefusal)) { this.holdNeverEntered(this.dispatch(id), windowRefusal); return; }
+        ? [ADMISSION_REFUSAL, ...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS].find((r) => this.attempts.forDispatch(id)?.reason === `provider entry refused: ${r}`) : undefined;
+      // The admission generation it was reserved under is over: held for an operator, never started again by itself.
+      if (windowRefusal && (windowRefusal === ADMISSION_REFUSAL || isWindowHold(windowRefusal))) { this.holdNeverEntered(this.dispatch(id), windowRefusal); return; }
       if (windowRefusal) {
         this.rerouteNeverEntered(this.dispatch(id), windowRefusal === 'recommendation_window_closed' ? 'its recommended window closed before the commit' : `${windowRefusal} at the commit`, true);
         return;
@@ -1411,9 +1462,10 @@ export class Scheduler {
    * on a wait naming the attempt, and the grant pass launches it later on this route. On the legacy
    * path an account is refused (`account_requires_harness`).
    */
-  reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', confirm?: { assistantId?: string; compositionDigest?: string | null }):
+  reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', confirm?: { assistantId?: string; compositionDigest?: string | null }, ticket?: TaskTicket):
     { outcome: 'none' } | { outcome: 'held'; attemptId: string } | { outcome: 'refused'; account: string } |
     { outcome: 'waiting'; attemptId: string; account: string; limit: number | null; reason: string; liveOwners: number } {
+    this.admitStart(taskId, ticket); // also with enforcement off: the caller's transaction starts the task
     if (!this.accounts.enforce) return { outcome: 'none' };
     const task = this.d.tasks.get(taskId);
     if (!task || task.mode !== 'single') return { outcome: 'none' };
@@ -1584,11 +1636,12 @@ export class Scheduler {
     this.block(dispatch, reason, 'intervention_required');
     this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, detail, outcome: 'held', at, ...this.windowEvidence(c) });
   }
-  /** qcq-05b: a legacy dispatch whose bounded start the commit refused for a hold reason (the attempt is already dropped `never_entered`). */
+  /** qcq-05b, C2b: a legacy dispatch the commit refused for a hold reason (the attempt is already dropped `never_entered`). */
   private holdNeverEntered(dispatch: Dispatch, reason: string): void {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || !['reserved', 'start_attempted'].includes(this.dispatch(dispatch.dispatch_id).phase)) return;
       this.releaseDispatchInTx(dispatch, reason);
+      if (reason === ADMISSION_REFUSAL) { this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'harness_error'); return; } // as in `parkEntryRefused`
       this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'intervention_required');
       this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, outcome: 'held', at: 'commit',
         ...this.windowEvidence(this.conditionAt(dispatch.task_id, dispatch.condition_generation)) });
@@ -1658,11 +1711,14 @@ export class Scheduler {
 
   /** One grant pass per event-loop turn, however many events asked for one (packet 2.5.1). */
   private schedulePass(): void {
-    if (this.passScheduled || !this.enabled || this.bootHeld) return;
+    if (!this.enabled || this.bootHeld) return;
+    // The latest event's ticket: a pass is asked for by every event it stands for, so the newest one may carry it.
+    this.passTicket = this.ticket();
+    if (this.passScheduled) return;
     this.passScheduled = true;
     queueMicrotask(() => {
       this.passScheduled = false;
-      void this.grantPass().catch(error => this.d.onError?.(error));
+      void this.grantPass(this.passTicket).catch(error => this.d.onError?.(error));
     });
   }
 
@@ -1673,9 +1729,10 @@ export class Scheduler {
    * A granted attempt gets a fresh `reserved` dispatch carrying its route, its claims and the task's
    * move to ROUTING, in that order; the dispatch then launches on the route it waited for.
    */
-  async grantPass(): Promise<string[]> {
+  async grantPass(ticket?: TaskTicket): Promise<string[]> {
     const candidates: string[] = [];
-    const granted = this.d.db.transaction((): string[] => {
+    if (this.blocked(ticket)) return [];
+    const grant = (): string[] => {
       const closed = new Set<string>();
       const free = new Map<string, number>();
       const freeOf = (r: string) => { if (!free.has(r)) free.set(r, (this.capacity(r) ?? 0) - this.inUse(r)); return free.get(r)!; };
@@ -1692,6 +1749,7 @@ export class Scheduler {
             this.record(a.task_id, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
               capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: a.attempt_id });
           }
+          this.d.admission?.issue('attempt', a.attempt_id, ticket); // this pass grants it, not the request that queued it
           for (const r of reqs) free.set(r.resource, freeOf(r.resource) - r.units);
           candidates.push(a.attempt_id);
           continue;
@@ -1701,13 +1759,18 @@ export class Scheduler {
         const blocked = reqs.some(r => closed.has(r.resource) || this.capacity(r.resource) === undefined || freeOf(r.resource) < r.units)
           || reqs.some(r => { const front = this.queue(r.resource)[0]; return front !== undefined && front.taskId !== a.task_id; });
         if (blocked) { for (const r of reqs) closed.add(r.resource); continue; }
-        const id = this.grantWaitingInTx(a.attempt_id);
+        const id = this.grantWaitingInTx(a.attempt_id, ticket);
         if (!id) continue;
         for (const r of reqs) free.set(r.resource, freeOf(r.resource) - r.units);
         out.push(id);
       }
       return out;
-    }).immediate();
+    };
+    let granted: string[];
+    try { granted = this.d.admission ? this.admitted(ticket, grant) : this.d.db.transaction(grant).immediate(); } catch (error) {
+      if (error instanceof AdmissionBlocked) return [];
+      throw error;
+    }
     for (const id of granted) {
       const d = this.dispatch(id);
       this.publish(d.task_id);
@@ -1715,12 +1778,14 @@ export class Scheduler {
       void this.continueDispatch(id).catch(error => this.d.onError?.(error));
     }
     // A granted candidate launches from its bound plan (packet 2.5.2 `grantCandidate`); a launch that cannot start drops it.
+    // Under a hold it is not launched: its launch deadline passes and the sweep drops it with its claims.
+    if (candidates.length && this.blocked(ticket)) return granted;
     for (const id of candidates) void this.d.orchestrator.launchGrantedCandidate(id).catch(error => this.d.onError?.(error));
     return granted;
   }
 
   /** G for one single-path attempt, in the order packet 2.5.2 fixes. Returns the new dispatch id. */
-  private grantWaitingInTx(attemptId: string): string | undefined {
+  private grantWaitingInTx(attemptId: string, ticket?: TaskTicket): string | undefined {
     const a = this.attempts.get(attemptId)!;
     const taskId = a.task_id;
     const c = this.condition(taskId);
@@ -1741,6 +1806,7 @@ export class Scheduler {
     this.grantInTx(attemptId, id, c.generation, taskId);
     this.d.tasks.transition(taskId, 'ROUTING');
     this.record(taskId, 'dispatch.reserved', c.generation, id, { actor: 'grant', attemptId });
+    this.d.admission?.issue('dispatch', id, ticket);
     return id;
   }
 
@@ -1851,6 +1917,11 @@ export class Scheduler {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
+      if (reason === ADMISSION_REFUSAL) {
+        // A pause an operator may defer again (`/wait`) once the workspace is open; no timer does. The dropped attempt has the reason.
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error');
+        return;
+      }
       // qcq-05b: a bounded start the commit refused for something a timer may not decide holds for an operator.
       if (isWindowHold(reason)) {
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
@@ -1910,8 +1981,8 @@ export class Scheduler {
    * `autopilot.operate` release of a typed hold: the task re-enters its pool queue with the
    * requirement and seniority it had. Nothing starts here; the grant and both launch checks decide.
    */
-  autopilotRelease(taskId: string): WaitCondition {
-    this.d.db.transaction(() => {
+  autopilotRelease(taskId: string, ticket?: TaskTicket): WaitCondition {
+    this.admitted(ticket, () => {
       const reason = this.d.autopilot?.heldReason(taskId);
       if (!reason) throw new Error(`Task ${taskId} is not held by the autopilot`);
       if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a release');
@@ -1923,7 +1994,7 @@ export class Scheduler {
         'operator', old.autoWakes, history, this.anchor(taskId) ?? old.checkpointId, [], old.origin, { resource: old.resource, units: old.units, continuation: old.continuation });
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, 'resource-continuation');
       this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { autopilot: 'release', after: reason });
-    })();
+    });
     this.publish(taskId); this.arm();
     return this.condition(taskId)!;
   }
@@ -1978,7 +2049,8 @@ export class Scheduler {
         } else if (this.neverEntered(dispatch)) {
           // The commit refused it before the restart and dropped the attempt `never_entered`: no provider
           // call either, whatever the legacy path did with the refusal (F1, PR #310 review).
-          this.rerouteNeverEntered(dispatch, 'the start was refused before it entered a provider', false);
+          if (this.attempts.forDispatch(dispatch.dispatch_id)?.reason === `provider entry refused: ${ADMISSION_REFUSAL}`) this.holdNeverEntered(dispatch, ADMISSION_REFUSAL);
+          else this.rerouteNeverEntered(dispatch, 'the start was refused before it entered a provider', false);
         } else {
           // Fresh Harness starts always persist a session BEFORE calling the provider.
           // No session proves no call on that path. Legacy has no such evidence.
@@ -2195,7 +2267,9 @@ export class Scheduler {
     const next = this.d.db.prepare("SELECT MIN(not_before) AS at FROM wait_conditions WHERE state = 'active' AND kind NOT IN ('dependency','resource') AND resource IS NULL").get() as { at: string | null };
     // One timer for both waits and schedules (I-S3): the earlier of the two wins.
     const fire = this.schedules.nextDeadline();
-    const at = [next.at, fire].filter((v): v is string => !!v).map(v => Date.parse(v));
+    // Under an admission hold a tick grants and fires nothing, so an overdue deadline would stay overdue and spin
+    // the timer: only the sweep below runs, and it finds the reopened workspace within its cadence.
+    const at = (this.d.admission && !this.ticket() ? [] : [next.at, fire]).filter((v): v is string => !!v).map(v => Date.parse(v));
     const delay = Math.max(1, Math.min(this.nextSweepAt, ...at) - now);
     this.timer = setTimeout(() => { void this.tick().catch(e => this.d.onError?.(e)).finally(() => this.arm()); }, delay);
     this.timer.unref();
@@ -2203,43 +2277,51 @@ export class Scheduler {
   /** Runtime observations trigger the same generation-aware wake once its retry is due. */
   quotaObserved(): void {
     if (!this.enabled) return;
+    const ticket = this.ticket();
     for (const row of this.d.db.prepare("SELECT task_id, generation FROM wait_conditions WHERE kind = 'quota' AND state = 'active' AND not_before <= ?").all(this.iso()) as { task_id: string; generation: number }[]) {
-      void this.wake(row.task_id, row.generation, 'event').catch(error => this.d.onError?.(error));
+      void this.wakeUnder(ticket, row.task_id, row.generation, 'event').catch(error => this.d.onError?.(error));
     }
   }
 
   async tick(): Promise<void> {
+    // One tick, one ticket: whatever this sweep does after an await is still under the generation it began in.
+    const ticket = this.ticket();
     // The sweep deadline advances HERE, on the sweep actually happening. Every
     // wait excluded from an exact deadline depends on this cadence being bounded.
     this.nextSweepAt = this.now().getTime() + RECHECK_MS;
+    // Under a hold only ended work gives its claims back. The durable "was disabled" mark below stays unread, so the
+    // first open tick still sees it.
+    if (this.enabled && this.blocked(ticket)) { this.lastTick = this.iso(); this.releaseIdleClaims(); return; }
     // Recorded even while disabled: the next enable needs to know it was off.
     const wasDisabled = this.schedules.observeEnabled(this.enabled);
     if (!this.enabled) return;
     this.lastTick = this.iso();
     // Schedules fire before the wake sweep, so an occurrence created now is
     // dispatched by this same tick rather than waiting for the next one.
-    this.schedules.fireDue(wasDisabled ? 'disabled' : 'catch-up');
+    this.schedules.fireDue(wasDisabled ? 'disabled' : 'catch-up', ticket);
     // K5 queue: the bounded fallback for a terminal notification lost across a
     // crash. It arms no deadline of its own — K4b's absolute sweep already
     // bounds this cadence, and a queue deadline would be the sliding re-arm
     // that sweep exists to replace. A missed event costs one tick, never
     // permanent starvation.
-    this.schedules.drain();
+    this.schedules.drain(ticket);
     // Bounded re-evaluation: a missed release event costs one tick, never a hang.
     this.releaseIdleClaims();
-    await this.grantPass().catch(error => this.d.onError?.(error));
+    await this.grantPass(ticket).catch(error => this.d.onError?.(error));
     for (const d of this.d.db.prepare("SELECT * FROM dispatches WHERE phase = 'reserved'").all() as Dispatch[]) {
       void this.continueDispatch(d.dispatch_id).catch(error => this.d.onError?.(error));
     }
     for (const r of this.d.db.prepare("SELECT task_id, generation FROM wait_conditions WHERE state = 'active' AND not_before <= ?").all(this.iso()) as { task_id: string; generation: number }[]) {
-      void this.wake(r.task_id, r.generation, 'timer').catch(error => this.d.onError?.(error));
+      void this.wake(r.task_id, r.generation, 'timer', ticket).catch(error => this.d.onError?.(error));
     }
     for (const d of this.d.db.prepare("SELECT * FROM dispatches WHERE phase = 'start_attempted' AND execution_path = 'harness'").all() as Dispatch[]) {
+      // Under the gate a start whose generation is over is not turned into a fresh wait; its recovery is a later slice.
+      if (this.blocked(this.d.admission?.issued('dispatch', d.dispatch_id))) continue;
       if (!this.inFlight.has(d.dispatch_id) && this.now().getTime() - Date.parse(d.updated_at) >= RECOVERY_WINDOW_MS &&
           !this.d.db.prepare('SELECT 1 FROM runs WHERE execution_request_id = ?').get(d.dispatch_id)) this.repark(d, 'start_ambiguous');
     }
     // Idle headroom: due probes for every enabled assistant, not only the ones
     // some task is parked on. Rate-limited per assistant inside the service.
-    if (this.d.probes?.enabled) await this.d.probes.refresh().catch(error => this.d.onError?.(error));
+    if (this.d.probes?.enabled && !this.blocked(ticket)) await this.d.probes.refresh().catch(error => this.d.onError?.(error));
   }
 }

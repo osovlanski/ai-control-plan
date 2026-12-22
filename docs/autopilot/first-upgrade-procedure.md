@@ -10,15 +10,15 @@ operator drain, reopen and held boot inside the Plane stay with slices C2b, C2c 
 
 ## What was checked in the repository
 
-| Claim | Finding at `c95d36e` |
+| Claim | Finding at `f443943` |
 | --- | --- |
-| The upgrade includes migration 069 | True, and it is the only one. No lockfile, `package.json` or API version change. `setup/codex-profile` is the only host file. |
-| 069 has no way back without a database restore | **Not so in practice.** There is no down migration, but 069 only adds two empty tables. The rollback build ran on the migrated database and kept the tasks written after the upgrade. A restore is the fallback for damaged data, because it loses everything written since the backup. |
-| #565 can serve as the rollback | It passed a held boot and an ordinary boot on 069 data at `35eac25`. Plain `e96dd98` cannot be qualified, because it has no held boot. |
+| The upgrade includes migration 069 | True. Since #573 and #575 it also includes 070 and 071. No lockfile, `package.json` or API version change. `setup/codex-profile` is the only host file. |
+| 069 has no way back without a database restore | **Not so in practice.** There is no down migration, but 069 to 071 only add empty admission tables. The rollback build ran on the migrated database and kept the tasks written after the upgrade. A restore is the fallback for damaged data, because it loses everything written since the backup. |
+| #565 can serve as the rollback | It passed a held boot and an ordinary boot on the migrated data at `35eac25`. Plain `e96dd98` cannot be qualified, because it has no held boot. |
 | A running mission may be marked failed at boot | True (`Orchestrator.reconcileOnBoot`). The procedure refuses to stop while any run is unfinished. |
 | Main is held after the upgrade | **No.** The entry point still builds the unguarded server. The hold is external and ends at release. |
 
-If `main` has moved, qualify the exact new commit again (last section). A merged #573 adds migration 070.
+If `main` has moved, qualify the exact new commit again (last section), because its migrations may differ.
 
 ## How exclusive control works
 
@@ -71,6 +71,8 @@ processes that Round 3 could not see without root.
    ROLLBACK=35eac25562cfe9f15617df8f7b10b864efde6cbb
    OP=~/workspace/personal/ai-control-plan-operator
    git -C $OP fetch origin main codex/rollback-plane-e96dd98-maintenance
+   M=$(git -C $OP diff --name-only --diff-filter=A $PREV $NEXT -- apps/api/src/db/migrations | xargs -n1 basename | paste -sd,)
+   echo "$M"   # the migrations step 4 may apply; read each one
    for p in "next $NEXT" "rollback $ROLLBACK"; do set -- $p
      git -C $OP worktree add --detach ~/workspace/personal/upgrade-$1 $2
      (cd ~/workspace/personal/upgrade-$1 && pnpm install --frozen-lockfile)
@@ -110,7 +112,7 @@ Cockpit running: a held boot needs its registry when that is enabled.
 | 1 | ubuntu | `systemctl --user start aos-backup.service`, then read its journal | `integrity: ok` and `off-host copy done` |
 | 2 | **OWNER** | `aos-hold take --authorize-stop` | `held` |
 | 3 | root | `aos-hold run -- node --import tsx src/bin/autopilot-backup.ts` | a second backup, taken under the hold |
-| 4 | root | `aos-hold boot --checkout ~ubuntu/workspace/personal/upgrade-next --sha $NEXT --expect-migrations 069_workspace_admission.sql` | `boots held on this data` |
+| 4 | root | `aos-hold boot --checkout ~ubuntu/workspace/personal/upgrade-next --sha $NEXT --expect-migrations $M` | `boots held on this data` |
 | 5 | root | `aos-hold boot --checkout ~ubuntu/workspace/personal/upgrade-rollback --sha $ROLLBACK` | `boots held on this data` |
 | 6 | ubuntu | `git -C $OP checkout --detach $NEXT`, then in `$OP`: `pnpm install --frozen-lockfile` and `pnpm --filter @agent-plane/web build` | a clean checkout at `$NEXT` |
 | 7 | **OWNER** | `aos-hold release --to $NEXT --rollback $ROLLBACK --authorize-release` | `released. Nothing was started` |

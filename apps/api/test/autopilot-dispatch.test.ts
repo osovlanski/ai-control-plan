@@ -20,8 +20,12 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_USER_DEFAULTS } from "../src/config.js";
+import { openDb, type Db } from "../src/db/index.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import type { AcceptanceExecutor } from "../src/modules/acceptance-run.js";
 import { dispatchGitCli, itemRevision, parseReservation, reservationMessage, type DispatchGit } from "../src/modules/autopilot-dispatcher.js";
+import { generateOperateSecret, operateSecretPath, writeOperateSecretHash } from "../src/auth/operate-secret.js";
+import { TaskAdmission } from "../src/modules/task-admission.js";
 import { GitHubError, gitCli, markerOf, type GitCommit, type PullRequest, type ReservationCommitInput, type ReservationGitHub, type PublicationGitHub } from "../src/modules/publications.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
@@ -51,6 +55,12 @@ class FakeGitHub implements ReservationGitHub, PublicationGitHub {
   refMode: Array<"lose-and-land" | "lose-no-land" | "401"> = [];
   /** Runs right before a create-ref lands (another lane racing us). */
   beforeCreateRef?: (branch: string) => void;
+  /** Runs right after a create-ref landed, before its answer is read. */
+  afterCreateRef?: () => void;
+  /** Runs once the reservation commit exists, before its answer is read. */
+  afterCreateCommit?: () => void;
+  /** Runs before GitHub answers which pull requests an item has. */
+  onListPulls?: () => void;
   /** Serialise the reservation commit differently from git (a different date), as a GitHub that normalises might. */
   skewCommitDate = false;
   private nextNumber = 100;
@@ -60,7 +70,7 @@ class FakeGitHub implements ReservationGitHub, PublicationGitHub {
   async getBranchSha(_repo: string, branch: string) {
     try { return git(this.bare, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`); } catch { return null; }
   }
-  async listPullsForHead(_repo: string, branch: string) { return this.prs.filter((p) => p.headRef === branch).map((p) => ({ ...p })); }
+  async listPullsForHead(_repo: string, branch: string) { this.onListPulls?.(); return this.prs.filter((p) => p.headRef === branch).map((p) => ({ ...p })); }
   async getCommit(_repo: string, sha: string): Promise<GitCommit | null> {
     let raw: string;
     try { raw = execFileSync("git", ["-C", this.bare, "cat-file", "commit", sha], { encoding: "utf8" }); } catch { return null; }
@@ -71,8 +81,10 @@ class FakeGitHub implements ReservationGitHub, PublicationGitHub {
   async createCommit(_repo: string, c: ReservationCommitInput) {
     this.commitCreates++;
     const date = `${Math.floor(Date.parse(c.date) / 1000) + (this.skewCommitDate ? 1 : 0)} +0000`;
-    return gitIn(this.bare, c.message, { GIT_AUTHOR_NAME: c.name, GIT_AUTHOR_EMAIL: c.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: c.name, GIT_COMMITTER_EMAIL: c.email, GIT_COMMITTER_DATE: date },
+    const sha = gitIn(this.bare, c.message, { GIT_AUTHOR_NAME: c.name, GIT_AUTHOR_EMAIL: c.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: c.name, GIT_COMMITTER_EMAIL: c.email, GIT_COMMITTER_DATE: date },
       "commit-tree", c.tree, "-p", c.parent, "-F", "-");
+    this.afterCreateCommit?.();
+    return sha;
   }
   async createRef(_repo: string, branch: string, sha: string): Promise<"created" | "exists"> {
     const mode = this.refMode.shift();
@@ -84,6 +96,7 @@ class FakeGitHub implements ReservationGitHub, PublicationGitHub {
     let created = true;
     try { execFileSync("git", ["-C", this.bare, "update-ref", `refs/heads/${branch}`, sha, ""], { stdio: "pipe" }); } catch { created = false; }
     this.refCreates.push({ branch, sha, answer: created ? (mode ? "201, response lost" : "201") : "422" });
+    this.afterCreateRef?.();
     if (mode === "lose-and-land") throw new GitHubError("unknown", undefined, "POST git/refs: The operation was aborted due to timeout");
     return created ? "created" : "exists";
   }
@@ -112,15 +125,24 @@ class FakeGitHub implements ReservationGitHub, PublicationGitHub {
 /** The real git CLI, with a fetch of `os/*` that can fail (the plane dying between create-ref and the task insert). */
 class FlakyGit implements DispatchGit {
   failOsFetches = 0;
+  /** Runs after each git step that changes the clone finished, before the dispatcher goes on. */
+  after?: (step: "fetch-main" | "fetch-os" | "commit-tree") => void;
+  fetches = 0;
   private readonly real = dispatchGitCli();
   async fetch(repoPath: string, refspecs: string[]) {
+    this.fetches++;
     if (this.failOsFetches > 0 && refspecs.some((r) => r.includes("refs/heads/os/"))) { this.failOsFetches--; throw new Error("git fetch: connection reset"); }
-    return this.real.fetch(repoPath, refspecs);
+    await this.real.fetch(repoPath, refspecs);
+    this.after?.(refspecs.some((r) => r.includes("refs/heads/os/")) ? "fetch-os" : "fetch-main");
   }
   revParse(repoPath: string, rev: string) { return this.real.revParse(repoPath, rev); }
   show(repoPath: string, rev: string, path: string) { return this.real.show(repoPath, rev, path); }
   lastCommitBefore(repoPath: string, rev: string, before: string) { return this.real.lastCommitBefore(repoPath, rev, before); }
-  commitTree(repoPath: string, input: Parameters<DispatchGit["commitTree"]>[1]) { return this.real.commitTree(repoPath, input); }
+  async commitTree(repoPath: string, input: Parameters<DispatchGit["commitTree"]>[1]) {
+    const sha = await this.real.commitTree(repoPath, input);
+    this.after?.("commit-tree");
+    return sha;
+  }
 }
 
 /** Runs once, the next time an acceptance command starts (someone pushing during the run). */
@@ -164,13 +186,14 @@ afterEach(async () => {
   instant = T0;
 });
 
-async function boot(items: Item[]): Promise<Rig> {
+async function boot(items: Item[], guarded = false): Promise<Rig> {
   idle = { ok: true };
   onExec = undefined;
   flaky = new FlakyGit();
   gh = new FakeGitHub();
   rig = await bootRig({
     now,
+    guarded,
     requireRevision: true,
     assistants: { "fake-claude": { provider: "fake", options: { agentUser: true } } },
     configure: (config) => {
@@ -788,5 +811,154 @@ describe("P1-2 estimated scope", () => {
     const text = await rig!.built.app.inject({ method: "GET", url: "/api/autopilot/scope?format=text", headers: rig!.auth() });
     expect(text.body).toContain("33% done — 1 of 3 points");
     expect((await rig!.built.app.inject({ method: "GET", url: "/api/autopilot/scope?day=tomorrow", headers: rig!.auth() })).statusCode).toBe(400);
+  });
+});
+
+/**
+ * Agentic OS Phase 1, slice C2a. A second connection closes, or closes and reopens, the workspace
+ * at an exact step of a reservation. Whatever the plane already did outside is recorded; nothing
+ * new is written, no ref is created and no task exists.
+ */
+describe("the workspace admission hold (guarded composition)", () => {
+  let peer: Db | undefined;
+  let operations = 0;
+  afterEach(() => { peer?.close(); peer = undefined; });
+  const admission = () => new TaskAdmission(rig!.db, rig!.config.workspace);
+  function move(action: "close" | "settle" | "reopen") {
+    recordAdmission(peer!, { workspace: rig!.config.workspace, operation: `op-${++operations}`, actor: "operator", reason: "maintenance", action, expected: readAdmission(peer!, rig!.config.workspace) });
+  }
+  const hold = () => { move("close"); move("settle"); };
+  const cycle = () => { hold(); move("reopen"); };
+  const reopen = () => { if (readAdmission(peer!, rig!.config.workspace).phase !== "open") move("reopen"); };
+  const races = [["held", hold], ["closed and reopened", cycle]] as const;
+  async function guarded(items: Item[] = [{ id: "item-a" }]) {
+    await boot(items, true);
+    peer = openDb(rig!.config.dbPath);
+    recordAdmission(peer, { workspace: rig!.config.workspace, operation: `op-${++operations}`, actor: "operator", reason: "fixture", action: "initialize", prior: "open", expected: null });
+    move("reopen");
+    open();
+  }
+  const once = (change: () => void) => { let done = false; return () => { if (!done) { done = true; change(); } }; };
+  const nothingOutside = () => { expect(gh.commitCreates).toBe(0); expect(gh.refCreates).toEqual([]); expect(bareRef("os/item-a")).toBeNull(); };
+
+  it("runs the ordinary reservation while the workspace is open", async () => {
+    await guarded();
+    expect(await dispatcher().tick()).toMatchObject({ action: "reserved", outcome: "created" });
+    expect(ap().currentAttempt()).toMatchObject({ state: "admitted" });
+    await runTask(ap().currentAttempt()!.taskId!);
+  });
+
+  it("does not even fetch under a hold, nor when a tick carries an older generation", async () => {
+    await guarded();
+    const old = admission().capture();
+    hold();
+    expect(await dispatcher().tick()).toEqual({ action: "idle", reason: "task admission blocked" });
+    move("reopen");
+    expect(await dispatcher().tick(old)).toEqual({ action: "idle", reason: "task admission blocked" });
+    expect(flaky.fetches).toBe(0);
+    expect(ap().attempts()).toEqual([]);
+  });
+
+  it.each(races.flatMap(([name, change]) => (["fetch-main", "list-pulls", "commit-tree"] as const).map((step) => ({ name, change, step }))))(
+    "records no intent when the workspace is $name during selection at $step", async ({ change, step }) => {
+      await guarded();
+      const fire = once(change);
+      if (step === "list-pulls") gh.onListPulls = fire;
+      else flaky.after = (at) => { if (at === step) fire(); };
+      expect(await dispatcher().tick()).toMatchObject({ action: "idle", reason: expect.stringContaining("task admission blocked") });
+      expect(ap().attempts()).toEqual([]);
+      expect(tasks()).toEqual([]);
+      nothingOutside();
+      reopen();
+      expect(await dispatcher().tick()).toMatchObject({ action: "reserved", outcome: "created" });
+    });
+
+  it.each(races)("creates no ref when the workspace is %s after the reservation commit", async (_name, change) => {
+    await guarded();
+    gh.afterCreateCommit = once(change);
+    expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving", detail: expect.stringContaining("task admission blocked") });
+    reopen();
+    // The intent keeps the generation it was made in: a new tick neither retries nor renews it.
+    expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving", detail: expect.stringContaining("task admission blocked") });
+    expect(gh.commitCreates).toBe(1);
+    expect(gh.refCreates).toEqual([]);
+    expect(bareRef("os/item-a")).toBeNull();
+    expect(tasks()).toEqual([]);
+  });
+
+  it.each(races)("does not repeat a create-ref whose answer was lost when the workspace is %s", async (_name, change) => {
+    await guarded();
+    gh.refMode = ["lose-no-land"];
+    const read = gh.getBranchSha.bind(gh);
+    const fire = once(change);
+    gh.getBranchSha = async (repo, branch) => { const sha = await read(repo, branch); if (gh.refCreates.length > 0) fire(); return sha; };
+    expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving" });
+    reopen();
+    await dispatcher().tick();
+    expect(gh.refCreates.map((c) => c.answer)).toEqual(["lost, not landed"]);
+    expect(tasks()).toEqual([]);
+  });
+
+  it.each(races)("records a ref that landed as the workspace was %s, then makes no task for it", async (_name, change) => {
+    await guarded();
+    gh.afterCreateRef = once(change);
+    const fetches = () => flaky.fetches;
+    expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving", detail: expect.stringContaining("task admission blocked") });
+    const a = ap().currentAttempt()!;
+    expect(a).toMatchObject({ state: "reserving", reservationOutcome: "created", reservationSha: bareRef("os/item-a") });
+    const before = fetches();
+    reopen();
+    await dispatcher().tick();
+    expect(fetches()).toBe(before);
+    expect(ap().currentAttempt()).toEqual(a);
+    expect(tasks()).toEqual([]);
+  });
+
+  it.each(races)("admits no task when the workspace is %s after the last fetch", async (_name, change) => {
+    await guarded();
+    flaky.after = (at) => { if (at === "fetch-os") once(change)(); };
+    expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving", detail: expect.stringContaining("task admission blocked") });
+    expect(tasks()).toEqual([]);
+    expect(peer!.prepare("SELECT COUNT(*) AS n FROM wait_conditions").get()).toEqual({ n: 0 });
+    expect(ap().currentAttempt()!.taskId).toBeUndefined();
+  });
+
+  it("a tick queued behind a running one keeps the generation it was asked in", async () => {
+    await guarded([{ id: "manual", lane: "manual-cloud" }]);
+    flaky.after = once(() => { void dispatcher().tick(); cycle(); }); // asked for, then the workspace moved on
+    const result = await dispatcher().tick();
+    expect(result).toEqual({ action: "idle", reason: "task admission blocked" });
+    expect(flaky.fetches).toBe(1);
+  });
+
+  it("refuses reserve and admit without the current generation, writing nothing", async () => {
+    await guarded();
+    const old = admission().capture();
+    cycle();
+    const intent = { itemId: "item-a", reservationId: "r1" };
+    for (const ticket of [undefined, null, old]) expect(() => ap().reserve(intent, ticket)).toThrow("task admission blocked");
+    expect(ap().attempts()).toEqual([]);
+    const a = ap().reserve(intent, admission().capture());
+    cycle();
+    for (const ticket of [undefined, null, old]) expect(() => ap().admit(a.id, { goal: "g", repoPath: rig!.repo }, ticket)).toThrow("task admission blocked");
+    expect(ap().currentAttempt()).toEqual(a);
+    expect(tasks()).toEqual([]);
+  });
+
+  it("operator requests that start work are refused under a hold; stop is not", async () => {
+    await guarded();
+    const { secret: operator, hash } = generateOperateSecret();
+    writeOperateSecretHash(operateSecretPath(rig!.config.dir), hash);
+    const send = (url: string, payload: Record<string, unknown> = {}) => rig!.built.app.inject({ method: "POST", url, headers: { authorization: `Bearer ${url.endsWith("/stop") ? rig!.auth().authorization.slice(7) : operator}` }, payload });
+    const snapshot = () => ["autopilot_state", "autopilot_windows", "autopilot_attempts", "autopilot_externals", "wait_conditions"].map((t) => peer!.prepare(`SELECT * FROM ${t}`).all());
+    hold();
+    const before = snapshot();
+    for (const url of ["start", "release", "dispatch", "windows", "attempts/apa_x/requeue", "externals/1/resolve"]) {
+      const res = await send(`/api/autopilot/${url}`, { opensAt: at(instant + 600 * MIN), closesAt: at(instant + 700 * MIN), action: "dismiss" });
+      expect({ url, status: res.statusCode, body: res.json() }).toEqual({ url, status: 409, body: { reason: "admission_blocked", error: "task admission blocked", retryable: false } });
+    }
+    expect(snapshot()).toEqual(before);
+    expect((await send("/api/autopilot/stop", { mode: "now" })).statusCode).toBe(200);
+    expect(ap().status().status).toBe("stopped");
   });
 });
