@@ -2,11 +2,12 @@
  * K20 Stage B judge replay. The default judge is a scripted fake: no network, no key, no spend.
  *
  *   pnpm --filter @agent-plane/api exec tsx src/bin/k20-judge-replay.ts \
- *     --out <report.md> --max-requests N [--judge fake|typesafe|model] [--live] \
+ *     --out <report.md> --max-requests N [--judge fake|typesafe|cloudflare-clef|google-decision] [--model ID] [--live] \
  *     [--input-workspace personal] [--allow-partial] [--timeout-ms N] [--revision <sha>] [--corpus <jsonl>]
  *
- * `--max-requests` has no default. A live run needs `--judge typesafe --live
- * --input-workspace personal` and the key named by `decisions.typesafeApiKeyRef`
+ * `--max-requests` has no default. A live run needs `--judge <vendor> --live
+ * --input-workspace personal` and the vendor key (decisions.typesafeApiKeyRef,
+ * CLOUDFLARE_API_TOKEN with CLOUDFLARE_ACCOUNT_ID, or GEMINI_API_KEY with --model)
  * in this workspace's environment; anything missing exits 3 (BLOCKED) with the
  * list, sends nothing and writes no report. Exit 2 is bad arguments or a refused cap.
  * See modules/k20-judge-replay.ts.

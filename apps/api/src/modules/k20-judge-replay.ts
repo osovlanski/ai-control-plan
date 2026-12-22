@@ -8,8 +8,8 @@
  * nothing; nothing here is read by the router, K13, activation or the tool gate.
  *
  * Default judge: `fake`, a scripted transport behind the same client code, so
- * no network, no key and no spend. A live run needs `--judge typesafe --live
- * --input-workspace personal` and a key the workspace config names; anything
+ * no network, no key and no spend. A live run needs `--judge <vendor> --live
+ * --input-workspace personal` and the vendor key reference; anything
  * missing returns BLOCKED and writes nothing.
  *
  * Why this is not `TypeSafeDecisionProvider`: that provider judges only the
@@ -55,6 +55,7 @@ export interface JudgeResult {
   answer?: JudgeAnswer;
   /** `modelReported` as the judge said it, never as assumed. */
   modelReported?: string;
+  usage?: Record<string, number>;
   /** Names a status or error class only; never a body, a key or goal text. */
   detail?: string;
   latencyMs: number;
@@ -62,7 +63,7 @@ export interface JudgeResult {
   fatal?: boolean;
 }
 export interface K20Judge {
-  id: "fake" | "typesafe";
+  id: "fake" | "typesafe" | "cloudflare-clef" | "google-decision";
   /** The version sent, e.g. `jev-1.13`. */
   model: string;
   ask(goal: string): Promise<JudgeResult>;
@@ -80,15 +81,15 @@ const UNTRUSTED =
 /** `NAME=value` or whitespace: the key-file mistake the vendor answers with a bare 401. */
 const NOT_A_BARE_KEY = /^[A-Za-z_][A-Za-z0-9_]*=|\s/;
 const isProbability = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
-const TOKEN = /^[\w.-]{1,64}$/;
+const TOKEN = /^[\w@~.-]+(?:\/[\w.-]+)*$/;
 /** A vendor error class is a short snake_case word, e.g. `rate_limit_error`; anything else is not echoed. */
 const ERROR_CLASS = /^[a-z][a-z_]{0,39}$/;
 
-function wireQuestions(): Record<string, unknown> {
+function wireQuestions(describe: boolean): Record<string, unknown> {
   return Object.fromEntries(
     JUDGE_KEYS.map((k) => {
       const q: DecisionQuestion = TASK_CLASSIFIER_BATTERY[k]!;
-      const criteria = q.kind === "choice" ? { criteria: q.criteria } : {};
+      const criteria = q.kind === "choice" ? { criteria: describe ? Object.fromEntries(TASK_KINDS.map(k => [k, k])) : q.criteria } : {};
       return [k, { type: q.kind, instructions: `${q.instructions} ${UNTRUSTED}`, ...criteria }];
     }),
   );
@@ -101,9 +102,10 @@ function wireQuestions(): Record<string, unknown> {
  * checked against a live response; the invalid-streak stop bounds the cost of
  * that being wrong.
  */
-export function parseK20Answers(answers: unknown): JudgeAnswer {
+export function parseK20Answers(answers: unknown, google = false): JudgeAnswer {
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("answers is not an object");
   const a = answers as Record<string, Record<string, unknown> | undefined>;
+  if (Object.keys(a).length !== JUDGE_KEYS.length) throw new Error("unexpected answers");
   const kind = a.kind;
   if (!kind || kind.type !== "choice" || typeof kind.choice !== "string" || !(TASK_KINDS as readonly string[]).includes(kind.choice) || !isProbability(kind.confidence)) {
     throw new Error("kind is not a valid choice");
@@ -115,9 +117,18 @@ export function parseK20Answers(answers: unknown): JudgeAnswer {
     if (!isProbability(p)) throw new Error(`kind probability "${k}"`);
     probabilities[k] = p;
   }
+  const values = Object.values(probabilities);
+  const top = Math.max(...values);
+  if (!dist || Object.keys(dist).length !== TASK_KINDS.length || Math.abs(values.reduce((a, b) => a + b) - 1) > 1e-5 ||
+      probabilities[kind.choice] !== top || (google && Math.abs(kind.confidence - top) > 1e-5)) {
+    throw new Error("invalid choice distribution");
+  }
   const noul = (key: "needs_repo" | "high_stakes"): number => {
     const n = a[key];
     if (!n || n.type !== "noul" || !isProbability(n.noul)) throw new Error(`${key} is not a noul probability`);
+    if (google && (!isProbability(n.confidence) || Math.abs(n.confidence - Math.max(n.noul, 1 - n.noul)) > 1e-5)) {
+      throw new Error("invalid noul confidence");
+    }
     return n.noul;
   };
   return { kind: { value: kind.choice as TaskKind, confidence: kind.confidence, probabilities }, needsRepo: noul("needs_repo"), highStakes: noul("high_stakes") };
@@ -133,9 +144,28 @@ export interface ClientOptions {
   now?: () => number;
 }
 
-/** One request per `ask`, no retry, one deadline. The goal is the request's `state` value, never concatenated into a question. */
+function tokenUsage(raw: unknown, clef: boolean, google: boolean) {
+  if (raw === undefined && !clef) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("invalid usage");
+  const counts: Record<string, number> = {};
+  const fields = google ? ["total_input_tokens", "initial_input_tokens", "total_cached_tokens", "total_output_tokens",
+    "total_thought_tokens", "total_tool_use_tokens", "total_tokens"] : ["input_tokens", "output_tokens", "total_tokens"];
+  for (const field of fields) {
+    const n = (raw as Record<string, unknown>)[field];
+    if (n === undefined && (!clef || field === "total_tokens")) continue;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw new Error("invalid token count");
+    counts[field] = n;
+  }
+  return counts;
+}
+
+/** One request per `ask`, no retry, one deadline. The goal is a separate state or input value, never concatenated into a question. */
 export function createK20Client(opts: ClientOptions): K20Judge {
   const now = opts.now ?? Date.now;
+  const google = opts.id === "google-decision";
+  const clef = opts.id === "cloudflare-clef";
+  const path = google ? "/v1beta/decisions" : clef ? `/ai/run/@cf/cloudflare/${opts.model}` : "/v1/systemone";
+  const auth: Record<string, string> = google ? { "x-goog-api-key": opts.apiKey } : { authorization: `Bearer ${opts.apiKey}` };
   return {
     id: opts.id,
     model: opts.model,
@@ -151,10 +181,15 @@ export function createK20Client(opts: ClientOptions): K20Judge {
       });
       let res: Response;
       try {
-        res = await opts.fetch(`${opts.baseUrl}/v1/systemone`, {
+        res = await opts.fetch(`${opts.baseUrl}${path}`, {
           method: "POST",
-          headers: { authorization: `Bearer ${opts.apiKey}`, "content-type": "application/json" },
-          body: JSON.stringify({ state: { goal }, model: opts.model, questions: wireQuestions() }),
+          redirect: "error",
+          headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify({
+            ...(google ? { input: goal } : { state: { goal } }),
+            model: clef ? "clef-flash" : opts.model,
+            questions: wireQuestions(clef || google),
+          }),
           signal: AbortSignal.timeout(opts.timeoutMs),
         });
       } catch (err) {
@@ -174,12 +209,20 @@ export function createK20Client(opts: ClientOptions): K20Judge {
         const cls = t?.detail?.error_type ?? t?.error_type;
         return done({ outcome: "error", detail: `${res.status}${typeof cls === "string" && ERROR_CLASS.test(cls) ? ` ${cls}` : ""}` });
       }
-      const p = payload as { model?: unknown; answers?: unknown };
+      const metadata: Pick<JudgeResult, "modelReported" | "usage"> = {};
       try {
-        const answer = parseK20Answers(p.answers);
-        return done({ outcome: "answered", answer, ...(typeof p.model === "string" && TOKEN.test(p.model) ? { modelReported: p.model } : {}) });
-      } catch (err) {
-        return done({ outcome: "invalid", detail: `malformed judgement: ${err instanceof Error ? err.message : "unknown"}` });
+        const envelope = payload as { success?: unknown; result?: unknown };
+        if (clef && envelope?.success !== true) throw new Error();
+        const p = (clef ? envelope.result : payload) as { model?: unknown; answers?: unknown; usage?: unknown; prompt_feedback?: { block_reason?: unknown } };
+        if (p.model !== undefined || !google) {
+          if (typeof p.model !== "string" || p.model.length > 128 || !TOKEN.test(p.model)) throw new Error();
+          metadata.modelReported = p.model;
+        }
+        metadata.usage = tokenUsage(p.usage, clef, google);
+        if (google && p.prompt_feedback?.block_reason) throw new Error();
+        return done({ outcome: "answered", answer: parseK20Answers(p.answers, google), ...metadata });
+      } catch {
+        return done({ outcome: "invalid", detail: "malformed judgement", ...metadata });
       }
     },
   };
@@ -210,17 +253,17 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
  * follows v1, plus a few scripted timeouts, 429s and malformed bodies so a
  * driven run exercises every outcome. Never reaches a network.
  */
-export function createFakeFetch(): typeof globalThis.fetch {
+export function createFakeFetch(model = "fake-jev-1"): typeof globalThis.fetch {
   return (async (_url: unknown, init?: RequestInit) => {
     const goal = String((JSON.parse(String(init?.body)) as { state: { goal: unknown } }).state.goal);
     const h = hashOf(goal);
     if (h % 47 === 0) throw new DOMException("fake timeout", "TimeoutError");
     if (h % 41 === 0) return json({ detail: { error_type: "rate_limit_error" } }, 429);
-    if (h % 37 === 0) return json({ model: "fake-jev-1", answers: { kind: { type: "choice", choice: "nonsense" } } });
+    if (h % 37 === 0) return json({ model, answers: { kind: { type: "choice", choice: "nonsense" } } });
     const v1 = classifyTaskV1(goal);
     const v2 = classifyTaskV2({ goal });
     const kind = h % 5 === 0 ? v1 : v2.kind;
-    return json(jevBody(kind, 0.5, v2.highStakes ? 0.9 : 0.1));
+    return json(jevBody(kind, 0.5, v2.highStakes ? 0.9 : 0.1, model));
   }) as typeof globalThis.fetch;
 }
 
@@ -231,7 +274,8 @@ export function createFakeFetch(): typeof globalThis.fetch {
 export interface Options {
   out: string;
   maxRequests: number;
-  judge: "fake" | "typesafe" | "model";
+  judge: K20Judge["id"] | "model";
+  model?: string;
   live: boolean;
   inputWorkspace?: string;
   corpus: string;
@@ -244,7 +288,7 @@ export type ParsedArgs = { ok: true; options: Options } | { ok: false; error: st
 
 export function parseArgs(argv: readonly string[], defaultCorpus: string): ParsedArgs {
   const flags = new Set(["--live", "--allow-partial"]);
-  const valued = new Set(["--out", "--max-requests", "--judge", "--input-workspace", "--corpus", "--revision", "--timeout-ms"]);
+  const valued = new Set(["--model", "--out", "--max-requests", "--judge", "--input-workspace", "--corpus", "--revision", "--timeout-ms"]);
   const v = new Map<string, string>();
   const on = new Set<string>();
   for (let i = 0; i < argv.length; i += 1) {
@@ -263,16 +307,25 @@ export function parseArgs(argv: readonly string[], defaultCorpus: string): Parse
   if (cap === undefined) return { ok: false, error: "--max-requests N is required: the hard request cap has no default" };
   if (!/^[1-9][0-9]*$/.test(cap)) return { ok: false, error: "--max-requests must be a positive integer" };
   const judge = v.get("--judge") ?? "fake";
-  if (judge !== "fake" && judge !== "typesafe" && judge !== "model") return { ok: false, error: "--judge must be fake, typesafe or model" };
+  if (judge !== "fake" && judge !== "typesafe" && judge !== "model" && judge !== "cloudflare-clef" && judge !== "google-decision") {
+    return { ok: false, error: "unknown --judge" };
+  }
+  const model = v.get("--model");
+  if (judge === "google-decision" && !model) return { ok: false, error: "--model is required for google-decision" };
+  if (model !== undefined && (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(model) ||
+      (judge === "cloudflare-clef" && !/^clef-flash(?:-[0-9][a-zA-Z0-9.-]*)?$/.test(model)) ||
+      (judge === "google-decision" && !/^gemini-decision-[0-9]/.test(model)))) {
+    return { ok: false, error: "invalid --model for judge" };
+  }
   const timeout = v.get("--timeout-ms") ?? String(DEFAULT_TIMEOUT_MS);
   if (!/^[1-9][0-9]*$/.test(timeout)) return { ok: false, error: "--timeout-ms must be a positive integer" };
-  if (judge === "fake" && on.has("--live")) return { ok: false, error: "--live applies only to --judge typesafe" };
+  if (judge === "fake" && on.has("--live")) return { ok: false, error: "--live applies only to network judges" };
   return {
     ok: true,
     options: {
       out,
       maxRequests: Number(cap),
-      judge,
+      judge, model,
       live: on.has("--live"),
       ...(v.has("--input-workspace") ? { inputWorkspace: v.get("--input-workspace")! } : {}),
       corpus: v.get("--corpus") ?? defaultCorpus,
@@ -285,7 +338,7 @@ export function parseArgs(argv: readonly string[], defaultCorpus: string): Parse
 
 export interface Deps {
   env: NodeJS.ProcessEnv;
-  /** Used only by `--judge typesafe`. Never touched by the default run. */
+  /** Used only by network judges. Never touched by the default run. */
   fetch: typeof globalThis.fetch;
   readFile: (path: string) => string;
   writeFile: (path: string, text: string) => void;
@@ -307,7 +360,7 @@ export function prepareJudge(o: Options, deps: Deps): { ok: true; prepared: Prep
     return {
       ok: true,
       prepared: {
-        judge: createK20Client({ id: "fake", apiKey: FAKE_KEY, baseUrl: "https://fake.invalid", model: "fake-jev-1", timeoutMs: o.timeoutMs, fetch: createFakeFetch(), now: deps.now }),
+        judge: createK20Client({ id: "fake", apiKey: FAKE_KEY, baseUrl: "https://fake.invalid", model: o.model ?? "fake-jev-1", timeoutMs: o.timeoutMs, fetch: createFakeFetch(o.model), now: deps.now }),
         egress: "none (scripted fake transport; no network, no key)",
         synthetic: true,
       },
@@ -319,18 +372,27 @@ export function prepareJudge(o: Options, deps: Deps): { ok: true; prepared: Prep
   if (!o.live) missing.push("--live (a live run must be asked for explicitly)");
   if (o.inputWorkspace !== "personal") missing.push("--input-workspace personal (I-D7: corpus goals leave the machine only when the operator declares them personal)");
   // The workspace config is read only once the flags are right: loading it can create it on first boot.
+  const clef = o.judge === "cloudflare-clef";
+  const google = o.judge === "google-decision";
   let judgeCfg: ReturnType<typeof discoveryJudge> | undefined;
   if (missing.length === 0) {
     try {
       const ws = deps.workspace();
-      judgeCfg = discoveryJudge({ workspace: ws.name, decisions: ws.decisions, inputWorkspace: o.inputWorkspace });
-      if (judgeCfg.first !== "typesafe") missing.push(judgeCfg.note ?? `workspace "${ws.name}" does not configure the typesafe judge (decisions.typesafeApiKeyRef)`);
+      if (clef || google) {
+        if (ws.name !== "personal") missing.push("personal workspace required");
+      } else {
+        judgeCfg = discoveryJudge({ workspace: ws.name, decisions: ws.decisions, inputWorkspace: o.inputWorkspace });
+        if (judgeCfg.first !== "typesafe") missing.push(judgeCfg.note ?? `workspace "${ws.name}" does not configure the typesafe judge (decisions.typesafeApiKeyRef)`);
+      }
     } catch (err) {
       missing.push(`workspace config could not be read (${err instanceof Error ? err.name : "error"})`);
     }
   }
   let key: string | undefined;
-  const ref = judgeCfg?.first === "typesafe" ? judgeCfg.config.typesafeApiKeyRef : undefined;
+  const account = clef && !missing.length ? deps.env.CLOUDFLARE_ACCOUNT_ID : undefined;
+  if (clef && !/^[a-fA-F0-9]{32}$/.test(account ?? "")) missing.push("CLOUDFLARE_ACCOUNT_ID");
+  if (google && !o.model) missing.push("--model");
+  const ref = clef ? "CLOUDFLARE_API_TOKEN" : google ? "GEMINI_API_KEY" : judgeCfg?.first === "typesafe" ? judgeCfg.config.typesafeApiKeyRef : undefined;
   if (missing.length === 0 && ref) {
     const broker = new SecretBroker((r) => deps.env[r], [ref]);
     try {
@@ -345,6 +407,14 @@ export function prepareJudge(o: Options, deps: Deps): { ok: true; prepared: Prep
       missing.push(`the value behind "${ref}" is not a bare key (a NAME= prefix or whitespace)`);
     }
   }
+  if (!missing.length && key && (o.judge === "cloudflare-clef" || o.judge === "google-decision")) {
+    const baseUrl = clef ? `https://api.cloudflare.com/client/v4/accounts/${account}` : "https://generativelanguage.googleapis.com";
+    return { ok: true, prepared: {
+      judge: createK20Client({ id: o.judge, apiKey: key, baseUrl, model: o.model ?? "clef-flash",
+        timeoutMs: o.timeoutMs, fetch: deps.fetch, now: deps.now }),
+      egress: `third-party (${o.judge}, personal only, I-D7)`, synthetic: false,
+    } };
+  }
   if (missing.length > 0 || !key || !judgeCfg || judgeCfg.first !== "typesafe") return { ok: false, missing: missing.length ? missing : ["typesafe judge not available"] };
   return {
     ok: true,
@@ -353,7 +423,7 @@ export function prepareJudge(o: Options, deps: Deps): { ok: true; prepared: Prep
         id: "typesafe",
         apiKey: key,
         baseUrl: TYPESAFE_ROUTES[judgeCfg.config.typesafeRoute ?? "direct"],
-        model: judgeCfg.config.typesafeModel ?? "jev-latest",
+        model: o.model ?? judgeCfg.config.typesafeModel ?? "jev-latest",
         timeoutMs: o.timeoutMs,
         fetch: deps.fetch,
         now: deps.now,
@@ -368,7 +438,7 @@ export function prepareJudge(o: Options, deps: Deps): { ok: true; prepared: Prep
  * The run
  * ----------------------------------------------------------------------- */
 
-export interface Row {
+export interface Row extends Pick<JudgeResult, "modelReported" | "usage"> {
   row: CorpusRow;
   lang: Lang;
   v1: TaskKind;
@@ -420,7 +490,7 @@ export async function runReplay(corpus: readonly CorpusRow[], judge: K20Judge, c
     attempts += REQUESTS_PER_GOAL;
     const r = await judge.ask(row.goal);
     if (r.modelReported) models.add(r.modelReported);
-    rows.push({ ...base, outcome: r.outcome, ...(r.answer ? { judge: r.answer } : {}), ...(r.detail ? { detail: r.detail } : {}), latencyMs: r.latencyMs });
+    rows.push({ ...base, outcome: r.outcome, ...(r.answer ? { judge: r.answer } : {}), ...(r.detail ? { detail: r.detail } : {}), latencyMs: r.latencyMs, modelReported: r.modelReported, usage: r.usage });
     invalidStreak = r.outcome === "invalid" ? invalidStreak + 1 : 0;
     if (r.fatal) stopped = `stopped after a fatal answer (${r.detail ?? "error"})`;
     else if (invalidStreak >= INVALID_ABORT_STREAK) stopped = `stopped after ${INVALID_ABORT_STREAK} consecutive invalid answers (wire shape probably wrong)`;
@@ -510,9 +580,11 @@ export function renderReport(run: RunResult, meta: ReportMeta): string {
     hs(r.v2),
     r.judge ? pct(r.judge.highStakes) : "-",
     r.latencyMs === undefined || meta.synthetic ? "-" : String(r.latencyMs),
+    r.modelReported ? esc(r.modelReported) : "unreported",
+    r.usage ? Object.entries(r.usage).map(([k, n]) => `${k}=${n}`).join(", ") : "-",
     r.outcome + (r.detail ? ` (${esc(r.detail)})` : ""),
   ];
-  const HEAD = ["id", "v1", "v2 kind", "judge kind", "judge needs_repo p", "v2 high_stakes", "judge high_stakes p", "ms", "outcome"];
+  const HEAD = ["id", "v1", "v2 kind", "judge kind", "judge needs_repo p", "v2 high_stakes", "judge high_stakes p", "ms", "served model", "token usage", "outcome"];
   p("## Per-goal results");
   p();
   p("Hebrew, mixed and other-script goals are listed apart from Latin ones. `needs_repo` is asked without a repository attached, so v2 has no answer to compare it with.");
