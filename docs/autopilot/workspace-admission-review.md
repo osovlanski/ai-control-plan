@@ -3,6 +3,7 @@
 **Proposed design, 21 December 2026. Production remains on hold.**
 This review covers Plane `879b6e7` and the first transition from `e96dd98`.
 It does not authorize a freeze, outage, database change, restore or provider call.
+The first-upgrade procedure it asks for is [first-upgrade-procedure.md](first-upgrade-procedure.md).
 
 ## Decision
 

@@ -1,0 +1,179 @@
+# First upgrade under exclusive control: `e96dd98` to `main`
+
+**Status, 22 December 2026: rehearsed on disposable hosts, never run on the OCI box. This document
+does not authorize a stop, a deploy or a restore.** Every step marked **OWNER** needs itay's explicit
+go at that moment.
+
+It answers the six requirements in [workspace-admission-review.md](workspace-admission-review.md),
+"First upgrade requires exclusive control outside the Plane". It does not replace the admission work:
+operator drain, reopen and held boot inside the Plane stay with slices C2b, C2c and D.
+
+## What was checked in the repository
+
+| Claim | Finding at `c95d36e` |
+| --- | --- |
+| The upgrade includes migration 069 | True, and it is the only one. No lockfile, `package.json` or API version change. `setup/codex-profile` is the only host file. |
+| 069 has no way back without a database restore | **Not so in practice.** There is no down migration, but 069 only adds two empty tables. The rollback build ran on the migrated database and kept the tasks written after the upgrade. A restore is the fallback for damaged data, because it loses everything written since the backup. |
+| #565 can serve as the rollback | It passed a held boot and an ordinary boot on 069 data at `35eac25`. Plain `e96dd98` cannot be qualified, because it has no held boot. |
+| A running mission may be marked failed at boot | True (`Orchestrator.reconcileOnBoot`). The procedure refuses to stop while any run is unfinished. |
+| Main is held after the upgrade | **No.** The entry point still builds the unguarded server. The hold is external and ends at release. |
+
+If `main` has moved, qualify the exact new commit again (last section). A merged #573 adds migration 070.
+
+## How exclusive control works
+
+`setup/aos-hold` runs as root and puts two facts on disk. Both survive a crash of the tool and a
+reboot, and neither depends on the old release cooperating.
+
+1. **The Plane home is closed.** `~/.agent-plane` becomes `root:64117`, mode `0750`. No account is in
+   group 64117, so no process of `ubuntu` or `aos-agent` can open the database, the config or the
+   credentials by path. This covers callers nobody listed: cron, a shell, a second Plane, a backup
+   job, an importer. Files below keep their owner. Release is one `chown` and one `chmod`.
+2. **The unit cannot start.** A drop-in in `/etc/systemd/user/` carries an assertion that always
+   fails, so a manual start, `Restart=` and boot are all refused.
+
+A descriptor opened before the home closed would still work, so the tool then reads every process on
+the host as root: open files, working directories, memory maps, provider and acceptance scopes, and
+`aos-agent` processes. A process it cannot read counts as a blocker. This is what resolves the 205
+processes that Round 3 could not see without root.
+
+| Requirement in the review | Where it is met |
+| --- | --- |
+| 1. Inventory of callers and writers | `inspect`. Unlisted writers are excluded by the closed home, not by the list. |
+| 2. Persistent hold, also after a reboot | Both facts above. No listener exists while held, so ingress has nothing to reach. |
+| 3. No claim of an online freeze | `inspect` is advisory. A commit before the exit is found by comparison and blocks. |
+| 4. Proof of absence, then a fresh comparison | `take`. Late commits, survivors and unfinished work block. It never cancels or restarts anything. |
+| 5. Backup and integrity under custody, no gap before boot | `run` and `boot`, both inside the hold. See "Differences" for initialization. |
+| 6. Replacement and rollback both boot held | `release` refuses unless both passed on the current data. |
+
+### Differences from the review, for itay to accept
+
+- **Admission stays uninitialized.** The review asks for a closed, sealed admission state now. Today's
+  entry point does not read it, so the database would say "closed" while the Plane takes work.
+  An uninitialized state is already refused by the guarded server, never read as open. Slice D should
+  initialize it in the same change that makes the entry point obey it.
+- **No guaranteed quiet interval before the stop.** The old release can still launch work between
+  `inspect` and its exit. That work is then found and blocks the upgrade, but it may be cut off.
+  If that is not acceptable, this procedure is not available.
+- **Accidents, not attacks.** A hostile process running as `ubuntu` could reach the workspace through
+  a held command while one runs, because it has the same user ID. Root is also trusted.
+
+## Before the day
+
+1. Qualify the exact commits: `first-upgrade-rehearsal` is green for that `main` SHA and rollback SHA.
+2. **OWNER** decides on #565: use its head as the rollback build. It is never merged into `main`.
+3. As `ubuntu`, prepare two extra checkouts, so that builds do not add downtime:
+
+   ```sh
+   cd ~/workspace/personal
+   PREV=e96dd98821c3a516ecafc76cc6ea001319c7dbca
+   NEXT=<full main SHA>
+   ROLLBACK=35eac25562cfe9f15617df8f7b10b864efde6cbb
+   OP=~/workspace/personal/ai-control-plan-operator
+   git -C $OP fetch origin main codex/rollback-plane-e96dd98-maintenance
+   for p in "next $NEXT" "rollback $ROLLBACK"; do set -- $p
+     git -C $OP worktree add --detach ~/workspace/personal/upgrade-$1 $2
+     (cd ~/workspace/personal/upgrade-$1 && pnpm install --frozen-lockfile)
+   done
+   (cd upgrade-next && pnpm config:check) && (cd upgrade-rollback && pnpm config:check)
+   ```
+
+4. **OWNER**, with the sudo password, installs the reviewed tool as a root-owned file. Compare the
+   hash with the one in the pull request first, because `ubuntu` can write the checkout:
+
+   ```sh
+   sha256sum upgrade-next/setup/aos-hold
+   sudo install -o root -g root -m 0755 upgrade-next/setup/aos-hold /usr/local/lib/aos/aos-hold
+   sha256sum /usr/local/lib/aos/aos-hold upgrade-next/setup/codex-profile /usr/local/lib/aos/codex-profile
+   ```
+
+5. Look for blockers while the Plane runs. This changes nothing but its own lock file:
+
+   ```sh
+   sudo /usr/local/lib/aos/aos-hold inspect
+   ```
+
+   - Finish, cancel or disable each blocker through the running Plane. Do not use stop-now.
+   - Compare each `REVIEW` task with what you expect. They stay exactly as they are.
+   - An old approval, input, wait, verification or restore record has no process behind it. After
+     reviewing it, except it by exact ID: `--except approval:<id>`. This grants nothing and approves
+     nothing. Pass the same options to `take`.
+
+## The day
+
+Pick a time with no Autopilot window for two hours, away from the nightly backup (03:30 to 04:15 box
+time). The heartbeat stops during the outage, so the external dead-man's switch may alert. Keep
+Cockpit running: a held boot needs its registry when that is enabled.
+
+| # | Who | Command (as root unless noted) | Must end with |
+| --- | --- | --- | --- |
+| 1 | ubuntu | `systemctl --user start aos-backup.service`, then read its journal | `integrity: ok` and `off-host copy done` |
+| 2 | **OWNER** | `aos-hold take --authorize-stop` | `held` |
+| 3 | root | `aos-hold run -- node --import tsx src/bin/autopilot-backup.ts` | a second backup, taken under the hold |
+| 4 | root | `aos-hold boot --checkout ~ubuntu/workspace/personal/upgrade-next --sha $NEXT --expect-migrations 069_workspace_admission.sql` | `boots held on this data` |
+| 5 | root | `aos-hold boot --checkout ~ubuntu/workspace/personal/upgrade-rollback --sha $ROLLBACK` | `boots held on this data` |
+| 6 | ubuntu | `git -C $OP checkout --detach $NEXT`, then in `$OP`: `pnpm install --frozen-lockfile` and `pnpm --filter @agent-plane/web build` | a clean checkout at `$NEXT` |
+| 7 | **OWNER** | `aos-hold release --to $NEXT --rollback $ROLLBACK --authorize-release` | `released. Nothing was started` |
+| 8 | **OWNER** | as ubuntu: `systemctl --user start agent-plane-operator.service` | the ordinary service |
+| 9 | ubuntu | `OP=$OP bash $OP/scripts/verify-deploy.sh $NEXT` and the task list | no failure, and the same unstarted tasks |
+
+Steps 7 and 8 are separate on purpose. Release is the moment ordinary writers can come back, and
+client retries reach the Plane as soon as it starts. Autopilot, unstarted tasks and live Codex
+acceptance each need their own go afterwards. A held boot checks no credential and calls no provider.
+
+`release` leaves its record in `/var/lib/aos-hold/record-<operation>.json`, readable by root only. It
+holds IDs and digests, never row contents.
+
+## When something says BLOCKED
+
+The Plane is down and stays down. Nothing expires and nothing reopens by itself.
+
+| Situation | Do |
+| --- | --- |
+| `take` names a process | Find out what it is and stop it with its owner's consent. Run `take` again. |
+| `take` names a late change or unfinished work | It stays blocked even after the writer is gone. Keep the output, then abort. |
+| `take` or `release` was interrupted, or the host rebooted | Run the same command again. |
+| Before step 4 you want the old release back | **OWNER**: `aos-hold abort --authorize-release`, then start the unit. Refused once the data changed. |
+| Abort reports interrupted work | The old release may mark it failed at boot. **OWNER** adds `--accept-interrupted`. |
+| Step 4 or 5 fails after the migration | Read the log it names. If no work changed and the rollback build passes, release that one (it may be its own `--rollback`). If work changed, restore. |
+| A held command left a process, or the tool was killed during `boot` | Stop that process. If the data differs from the last check, restore. |
+
+**Rollback after release.** Repeat steps 2, 3 and 5, put `$OP` at `$ROLLBACK`, build, then
+`release --to $ROLLBACK --rollback $ROLLBACK --authorize-release`. This keeps the work written since.
+`take` also accepts a Plane that is already down or failing.
+
+**Restore, only for damaged data. OWNER.** Under the hold:
+
+```sh
+aos-hold run --replaces-db -- node --import tsx src/bin/autopilot-backup.ts restore --from latest
+```
+
+`latest` is the newest backup, so name the file when that is not the one you want. An interrupted
+restore can be neither booted nor released: run it again. The next held boot records the restore and
+stops Autopilot. Autopilot then needs the report read back ([restore-runbook.md](restore-runbook.md)),
+and until that restore is cleared a later `take` needs `--except restore:<id>`.
+
+## Evidence
+
+`scripts/rehearse-first-upgrade.sh` runs the real `e96dd98`, candidate and rollback builds as a systemd
+user service with `Restart=on-failure`, and the real `setup/aos-hold`. It covers:
+
+- refusal without authority, with unfinished work, and with another process on the database;
+- a writer that opens the database after the inspection, commits before the close and keeps its
+  connection: found, named, and still blocking after it is gone;
+- `kill -9` of the tool while it takes the hold;
+- a unit start, a Plane started by hand, a backup job and a plain read, all refused under the hold;
+- a restart with the enabled unit: it stays down;
+- a build that crashes, and one that writes work and connects out while held: both refused;
+- upgrade, rollback without a restore, and a restore killed halfway.
+
+The first restart was a hard kill of the whole systemd host followed by a fresh boot of the same disk,
+in a container. The workflow `.github/workflows/first-upgrade-rehearsal.yml` repeats everything on a
+throwaway VM, where it restarts the user's service manager instead of the machine.
+
+**Not covered.** The box itself, its real database, Cockpit registry sync during a held boot, the
+`aos-agent` user manager and sudo rules, live providers, remote sign-in and Autopilot. `inspect` on the
+box is the first real check of the host, and it is safe while the Plane runs. The outbound check in a
+held boot samples once a second, so a very short connection can escape it.
+
+**Qualify a newer commit:** Actions, `first-upgrade-rehearsal`, "Run workflow", with the full SHAs.
