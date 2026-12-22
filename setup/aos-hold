@@ -667,7 +667,10 @@ def cmd_boot(a):
     problems, peers, names = [], set(), set()
     with open(log, "a", encoding="utf8") as out:
         os.fchmod(out.fileno(), 0o600)
-        child = spawn_inside(state, [f"{checkout}/apps/api/node_modules/.bin/tsx", "src/index.ts"], f"{checkout}/apps/api", a.path, out)
+        # node loads tsx in-process. The tsx launcher (node_modules/.bin/tsx) would sit between this
+        # tool and the plane: it gives its child 30 ms to report a SIGTERM, then SIGKILLs it and exits
+        # 143, so on a busy single CPU a clean shutdown was judged a failed one.
+        child = spawn_inside(state, ["node", "--import", "tsx", "src/index.ts"], f"{checkout}/apps/api", a.path, out)
         try:
             deadline = time.time() + a.wait
             while not listening(a.port) and child.poll() is None and time.time() < deadline:
