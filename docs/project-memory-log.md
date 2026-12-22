@@ -1444,9 +1444,19 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Exit:** `continue` also takes `accepted` and `publishing`. `resolve` with `retry` needs its own request's ticket and moves the attempt to it, so no second step is needed. `abandon` needs none.
 - **Not covered:** a push or create already sent when the workspace closes can still land. It is recorded, not undone.
 
-## 2026-12-22 — Workspace admission for other outbound calls, slice C2c-3 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission for other outbound calls, slice C2c-3 (SHIPPED staged only, PR #582)
 
 - **Rule:** every outbound call site in the server is guarded or listed with a reason in `apps/api/test/admission-outbound.test.ts`. A new `fetch`, process or socket import, provider SDK import, or caller of an outbound port fails that test until it is classified.
 - **Guarded:** quota probes (tick and wake), model catalog refresh, assistant sync and test, installed-agent enable and disable, the Gemini and Ollama task shadows, and the daily job's provider and catalog calls. Loops ask before each provider or source. An answer already on its way is kept.
 - **Allowed under a hold:** snapshot reads from Cockpit on loopback, the autopilot heartbeat (it only says the plane is alive, and silence would raise a false alarm), GitHub reads, sign-in, and the calls of a session that is already running.
 - **For D-3:** `index.ts` is still unguarded. It has to pass the gate to `scheduleDailyJobs` and to the boot-time `syncChangedAll`, and give `reconcileAgentSchedules` a ticket, because schedule writes need one in the guarded composition.
+
+## 2026-12-22 — Workspace admission drain and status, slice D-1 (PROPOSED until merged)
+
+- **Decision (itay, 2026-12-22):** running sessions may finish within a time limit he sets for that close. After it the close waits for him. Nothing is stopped silently.
+- **Rule:** `settleAdmission` (`modules/admission-drain.ts`) is the only way the plane goes from closing to closed. It lists what is outstanding inside the settle transaction and refuses while anything is left, naming each item.
+- **Outstanding:** tasks being routed, run or handed off, unended runs, attempts without exit evidence, reserved dispatches, claimed handoffs, messages and approval answers on their way, acceptance runs, `reserving` Autopilot attempts, and pushes or pull requests with an unknown result.
+- **Not outstanding:** waits, schedules, queued work and anything parked for the operator. They are demand and start nothing without a new ticket. Sealing (stricter, in the review) must check them.
+- **Calls without a row** (admitted requests, quota probes, task shadows, the Autopilot tick and its background work, the daily job) are kept in the memory of the server's own `TaskAdmission`. So only the running plane can prove a settle, and a command that writes the database directly must not.
+- **Status:** `GET /api/admission` (`tasks.read`, guarded composition only) gives phase, generation, what is outstanding and `canSettle`. It writes nothing. A missing or damaged state reads `unknown`.
+- **For D-2:** the command that closes, with its own capability and the time limit. **For D-3:** a plane that boots while closing has lost its in-memory calls with the old process, which is correct, but orphaned rows still need the recording half of boot recovery before it can settle.

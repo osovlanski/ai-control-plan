@@ -848,6 +848,19 @@ describe("the workspace admission hold (guarded composition)", () => {
     await runTask(ap().currentAttempt()!.taskId!);
   });
 
+  const waits = async () => ((await rig!.built.app.inject({ method: "GET", url: "/api/admission", headers: rig!.auth() })).json() as { outstanding: { kind: string; state: string }[] }).outstanding.map((o) => `${o.kind} ${o.state}`);
+  it("D-1: a close waits for the fetch of a tick, then for the reservation it leaves", async () => {
+    await guarded();
+    let out!: () => void; let during: string[] = [];
+    const seen = new Promise<void>((r) => { out = r; });
+    const list = gh.listPullsForHead.bind(gh);
+    gh.listPullsForHead = async (...args: Parameters<typeof list>) => { during = await waits(); out(); return list(...args); };
+    gh.afterCreateCommit = once(() => move("close"));
+    await dispatcher().tick(); await seen;
+    expect(during).toEqual(["call autopilot tick"]);
+    expect(await waits()).toEqual(["reservation reserving"]);
+  });
+
   it("does not even fetch under a hold, nor when a tick carries an older generation", async () => {
     await guarded();
     const old = admission().capture();
@@ -1082,6 +1095,15 @@ describe("the workspace admission hold (guarded composition)", () => {
       idle.ok = true;
       await dispatcher().tick(); await dispatcher().idle();
       expect(rig!.built.acceptance!.runs(a.id)).toHaveLength(1);
+    });
+
+    it("D-1: holds a close open while it runs, and not once its result is recorded", async () => {
+      const a = await settled(); let during: Promise<string[]> | undefined;
+      idle.ok = true; onExec = () => { move("close"); during = waits(); };
+      await dispatcher().tick(); await dispatcher().idle();
+      expect((await during!).sort()).toEqual(["acceptance running", `call accept:${a.id}`]);
+      expect(ap().attempt(a.id)!.state).toBe("accepted");
+      expect(await waits()).toEqual([]); // parked for the operator: demand, not outstanding
     });
 
     it.each(races)("that passes as the workspace is %s publishes nothing until an operator continues it", async (_name, change) => {

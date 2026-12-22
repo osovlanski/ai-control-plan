@@ -33,7 +33,7 @@ export function scheduleDailyJobs(
   logger?: JobLogger,
   modelCatalog?: Pick<ModelCatalogService, "refresh">,
   registryFederation?: Pick<RegistryFederation, "sync">,
-  admission?: Pick<TaskAdmission, "capture" | "holds">,
+  admission?: Pick<TaskAdmission, "capture" | "holds" | "track">,
 ): () => void {
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
@@ -69,7 +69,7 @@ export function scheduleDailyJobs(
 
   const schedule = () => {
     timer = setTimeout(() => {
-      void runOnce().finally(() => {
+      void (admission ? admission.track("daily job", runOnce) : runOnce()).finally(() => {
         if (!stopped) schedule();
       });
     }, msUntilDailyHour(hour));

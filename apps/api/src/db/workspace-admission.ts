@@ -98,7 +98,8 @@ export function readAdmission(db: Db, workspace: string): State {
   })();
 }
 
-export function recordAdmission(db: Db, request: Request) {
+/** `prove` runs in the same transaction, right before a new transition is written. Throwing leaves everything as it was. */
+export function recordAdmission(db: Db, request: Request, prove?: () => void) {
   if (db.inTransaction) throw new Error("admission requires an independent writer transaction");
   return db.transaction(() => {
     validate(request);
@@ -108,6 +109,7 @@ export function recordAdmission(db: Db, request: Request) {
       return { generation: receipt.state.generation, replay: true };
     }
     const next = advance(state, request, randomUUID());
+    prove?.();
     const event = JSON.stringify({ request, state: next, at: new Date().toISOString() });
     const audit = db.prepare("INSERT INTO admission_audit (generation, operation, event) VALUES (?, ?, ?)")
       .run(next.generation, request.operation, event);
