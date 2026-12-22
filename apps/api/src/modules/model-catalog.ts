@@ -259,10 +259,11 @@ export class ModelCatalogService {
    * source is recorded in `model_catalog_refresh` and the previously stored rows
    * stay readable under the freshness policy.
    */
-  async refresh(): Promise<RefreshAttempt[]> {
+  async refresh(held: () => boolean = () => false): Promise<RefreshAttempt[]> {
     const attempts = this.refreshLocalEvidence();
 
     for (const source of this.sources) {
+      if (held()) break; // the workspace was closed: no further source is asked
       const startedAt = nowIso(this.now);
       try {
         const result = await source.collect({ fetch: this.fetchImpl });

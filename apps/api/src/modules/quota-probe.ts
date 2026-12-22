@@ -152,8 +152,8 @@ export class QuotaProbeService {
     return !row || this.now().getTime() - Date.parse(row.attempted_at) >= PROBE_INTERVAL_MS;
   }
 
-  /** Probes the named assistants (default: every enabled one). Never throws. */
-  async refresh(assistantIds?: string[]): Promise<ProbeAttempt[]> {
+  /** Probes the named assistants (default: every enabled one). Never throws. `held` is asked before each provider: an answer already on its way is kept. */
+  async refresh(assistantIds?: string[], held: () => boolean = () => false): Promise<ProbeAttempt[]> {
     if (!this.enabled) return [];
     const attempts: ProbeAttempt[] = [];
     for (const a of this.registry.list()) {
@@ -161,6 +161,7 @@ export class QuotaProbeService {
       if (assistantIds?.length && !assistantIds.includes(a.id)) continue;
       const at = this.now().toISOString();
       if (!this.due(a.id)) { attempts.push({ assistantId: a.id, status: 'skipped-fresh', attemptedAt: at }); continue; }
+      if (held()) break;
       let outcome: ProbeOutcome;
       try {
         outcome = await this.probe(a.provider, this.config.assistants[a.id]?.options ?? {});

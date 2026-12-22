@@ -1023,7 +1023,7 @@ export class Scheduler {
     if (this.bootHeld) return { outcome: 'stale', reason: 'The plane is booting' }; // boot's own tick wakes what is due once it is done
     // Before the quota probe, which asks a provider. The reservation below proves the ticket again.
     if (this.blocked(ticket)) return { outcome: 'stale', reason: ADMISSION_BLOCKED };
-    await this.revalidateQuota(taskId, expectedGeneration);
+    await this.revalidateQuota(taskId, expectedGeneration, ticket);
     // A stale wake that nevertheless MOVED the task (a failed dependency, an
     // unsatisfiable resource request) still owes the board an update.
     let stateChanged = false;
@@ -1137,7 +1137,7 @@ export class Scheduler {
    * `outcome: 'probe'` and never increment `autoWakes`. A probe that fails
    * writes no observation, so the projection is unchanged.
    */
-  private async revalidateQuota(taskId: string, generation: number): Promise<void> {
+  private async revalidateQuota(taskId: string, generation: number, ticket?: TaskTicket): Promise<void> {
     if (!this.d.probes?.enabled) return;
     const c = this.condition(taskId);
     if (!c || c.state !== 'active' || c.generation !== generation || c.kind !== 'quota') return;
@@ -1145,7 +1145,7 @@ export class Scheduler {
     // `aos-agent`, whose login the plane must not read, and the plane's own
     // account is not theirs; they rely on K2's limit events instead.
     if (this.d.tasks.get(taskId)?.run_as === 'agent') return;
-    const attempts = await this.d.probes.refresh(c.assistants).catch(error => { this.d.onError?.(error); return []; });
+    const attempts = await this.d.probes.refresh(c.assistants, () => this.blocked(ticket)).catch(error => { this.d.onError?.(error); return []; });
     if (!attempts.length) return;
     const history = [...c.history, { at: this.iso(), actor: 'scheduler', outcome: 'probe',
       reason: attempts.map(a => `${a.assistantId}: ${a.status}`).join('; ') }].slice(-10);
@@ -2374,6 +2374,6 @@ export class Scheduler {
     }
     // Idle headroom: due probes for every enabled assistant, not only the ones
     // some task is parked on. Rate-limited per assistant inside the service.
-    if (this.d.probes?.enabled && !this.blocked(ticket)) await this.d.probes.refresh().catch(error => this.d.onError?.(error));
+    if (this.d.probes?.enabled && !this.blocked(ticket)) await this.d.probes.refresh(undefined, () => this.blocked(ticket)).catch(error => this.d.onError?.(error));
   }
 }
