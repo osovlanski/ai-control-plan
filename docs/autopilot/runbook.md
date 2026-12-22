@@ -17,9 +17,26 @@ ordinary credential: `tasks.read` for reads, `commands.write` for `stop`. Calls 
 |---|---|---|
 | Read state, attempts, publications, externals, report | `GET /api/autopilot`, `/publications`, `/externals`, `/report`, `/restore` | `tasks.read` |
 | Stop (`now` or `drain`) | `POST /api/autopilot/stop` | `commands.write` |
+| Close, settle or reopen the workspace (guarded server only, not in production yet) | `POST /api/admission/close`, `/settle`, `/reopen` | `workspace.control` (the workspace secret only) |
 | Start, release, windows, attestation, dispatch, requeue, resolve a publication or external, restore reconcile/report | the other `POST` routes | `autopilot.operate` (the operator secret only) |
 
 Stopping is always allowed and starting is not, on purpose.
+
+### Close and reopen the workspace
+
+**Not in production yet.** The production entry point still runs the unguarded server, which answers 404.
+
+```sh
+pnpm --filter @agent-plane/api rotate-workspace      # once, in your own terminal: prints the secret once
+read -rs AOS_WORKSPACE_SECRET && export AOS_WORKSPACE_SECRET
+pnpm --filter @agent-plane/api workspace close --minutes 30 --reason upgrade
+pnpm --filter @agent-plane/api workspace status      # the position, what still runs, what a reopen starts
+pnpm --filter @agent-plane/api workspace reopen --seen <position> --reason upgrade-done
+```
+
+New work is refused as soon as the close begins. Running sessions go on. Exit code 3 means that the
+time is up and the listed work still runs: wait longer with `workspace wait --minutes N`, or cancel
+those tasks and run `wait` again. A close drains the Autopilot, and a reopen does not start it.
 
 ## 1. One-time setup (box, itay)
 

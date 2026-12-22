@@ -1,5 +1,6 @@
 import type { Db } from "../db/index.js";
-import { readAdmission, recordAdmission } from "../db/workspace-admission.js";
+import { lastAdmission, recordAdmission } from "../db/workspace-admission.js";
+import type { AutopilotService } from "./autopilot.js";
 import type { TaskAdmission } from "./task-admission.js";
 
 /**
@@ -48,13 +49,24 @@ export class StillOutstanding extends Error {
   constructor(readonly items: Outstanding[]) { super(`${items.length} item(s) still outstanding`); }
 }
 
-type Settle = Extract<Parameters<typeof recordAdmission>[1], { expected: object }>;
+type Transition = Extract<Parameters<typeof recordAdmission>[1], { expected: object }>;
+export type AdmissionRequest = Omit<Transition, "action" | "drainMinutes">;
+
+/**
+ * Begins a close. A running Autopilot goes to `draining` with it, so that a later reopen does not start it again:
+ * only an operator's start does. Sessions keep running; `drainMinutes` is when the close starts to wait for the operator.
+ */
+export function closeAdmission(db: Db, autopilot: Pick<AutopilotService, "runState" | "stop">, request: AdmissionRequest, drainMinutes: number) {
+  return recordAdmission(db, { ...request, action: "close", drainMinutes }, () => {
+    if (autopilot.runState() === "running") autopilot.stop("drain");
+  });
+}
 
 /**
  * The only way the plane moves from closing to closed: the proof that nothing is outstanding and the transition are
  * one transaction, in the process that made the calls. Throws `StillOutstanding`, and then nothing changed.
  */
-export function settleAdmission(db: Db, gate: TaskAdmission, request: Omit<Settle, "action">) {
+export function settleAdmission(db: Db, gate: TaskAdmission, request: AdmissionRequest) {
   return recordAdmission(db, { ...request, action: "settle" }, () => {
     const items = outstanding(db, gate);
     if (items.length) throw new StillOutstanding(items);
@@ -62,27 +74,43 @@ export function settleAdmission(db: Db, gate: TaskAdmission, request: Omit<Settl
 }
 
 export interface AdmissionStatus {
+  workspace: string;
   /** `unknown`: never initialized, or its history does not read as valid. New work is refused in that state. */
   phase: "open" | "closing" | "closed" | "sealed" | "unknown";
   epoch: string | null;
   generation: number | null;
+  prior: "open" | "closed" | null;
   since: string | null;
   outstanding: Outstanding[];
   /** Whether a settle asked for now would be accepted. Reading it changes nothing. */
   canSettle: boolean;
+  /** While closing with a time limit: when it ends. */
+  deadline: string | null;
+  /** The limit is over and something still runs, so the operator decides: wait longer, or stop it. */
+  needsOperator: boolean;
+  /** What may start by itself once the workspace is open again. */
+  demand: { waits: number; schedules: number; queuedRuns: number };
 }
 
+const count = (db: Db, sql: string) => (db.prepare(sql).get() as { n: number }).n;
+
 /** One consistent read. It writes nothing and repairs nothing. */
-export function admissionStatus(db: Db, workspace: string, gate: TaskAdmission): AdmissionStatus {
+export function admissionStatus(db: Db, workspace: string, gate: TaskAdmission, now = new Date()): AdmissionStatus {
   return db.transaction((): AdmissionStatus => {
     const items = outstanding(db, gate);
+    const demand = {
+      waits: count(db, "SELECT COUNT(*) AS n FROM wait_conditions WHERE state = 'active'"),
+      schedules: count(db, "SELECT COUNT(*) AS n FROM schedules WHERE enabled = 1"),
+      queuedRuns: count(db, "SELECT COUNT(*) AS n FROM schedule_occurrences WHERE outcome = 'queued'"),
+    };
     try {
-      const { phase, epoch, generation } = readAdmission(db, workspace);
-      // `readAdmission` has just checked this row against the whole history.
-      const { snapshot } = db.prepare("SELECT snapshot FROM workspace_admission").get() as { snapshot: string };
-      return { phase, epoch, generation, since: (JSON.parse(snapshot) as { at: string }).at, outstanding: items, canSettle: phase === "closing" && !items.length };
+      const { request, state, at } = lastAdmission(db, workspace);
+      const deadline = request.action === "close" && "drainMinutes" in request
+        ? new Date(Date.parse(at) + request.drainMinutes * 60_000).toISOString() : null;
+      return { ...state, since: at, outstanding: items, canSettle: state.phase === "closing" && !items.length,
+        deadline, needsOperator: !!deadline && !!items.length && now.toISOString() >= deadline, demand };
     } catch {
-      return { phase: "unknown", epoch: null, generation: null, since: null, outstanding: items, canSettle: false };
+      return { workspace, phase: "unknown", epoch: null, generation: null, prior: null, since: null, outstanding: items, canSettle: false, deadline: null, needsOperator: false, demand };
     }
   })();
 }

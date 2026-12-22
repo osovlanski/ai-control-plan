@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { AUTOPILOT_OPERATE_CAPABILITY, CONTROL_PLANE_API_VERSION, capabilityGranted, redactSecrets, registerSecret } from "@agent-plane/core";
-import { matchOperateSecret, operateSecretPath } from "./operate-secret.js";
+import { WORKSPACE_CONTROL_CAPABILITY, matchOperateSecret, operateSecretPath, workspaceSecretPath } from "./operate-secret.js";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { CredentialStore } from "./credential-file.js";
@@ -29,7 +29,7 @@ export function registerAuth(app:FastifyInstance, deps:{config:ResolvedConfig;cr
     if (remote) return remote.onRequest(req, reply);
     // C1: the matched route decides, not the raw target (`/%61pi/tasks` routes to `/api/tasks`).
     if(!isApiRequest(req)) return; if(req.routeOptions.config?.listener==="remote") return reply.code(404).send({error:"not found"}); const rule=req.routeOptions.config?.auth; if(rule===null) return;
-    const cred=await authenticate(req,credentials,sessions,now,operateSecretPath(config.dir));
+    const cred=await authenticate(req,credentials,sessions,now,config.dir);
     if(!cred){ reply.header("X-Control-Plane-Api-Version",CONTROL_PLANE_API_VERSION).header("WWW-Authenticate","Bearer"); return reply.code(401).send({error:"unauthenticated"}); }
     if(rule===undefined) return;
     // 2.14: `commands.write` implies `tasks.create` and `tasks.start`.
@@ -57,11 +57,11 @@ export function registerAuth(app:FastifyInstance, deps:{config:ResolvedConfig;cr
   app.get("/api/auth/session",{config:{auth:{require:REMOTE_SESSION_RULE}}},async(req,reply)=>{ const remote = remoteAuthFor(req.raw); if(remote) return remote.describe(req,reply); return reply.header("cache-control","no-store").send({mode:"local"}); });
   const sweep=setInterval(()=>db.prepare("DELETE FROM bootstrap_jti WHERE expires_at <= ?").run(Math.floor(now().getTime()/1000)),60_000); sweep.unref(); app.addHook("onClose",()=>clearInterval(sweep));
 }
-async function authenticate(req:FastifyRequest,store:CredentialStore,sessions:SessionMap,now:()=>Date,operatePath:string):Promise<AuthenticatedCredential|null>{
+async function authenticate(req:FastifyRequest,store:CredentialStore,sessions:SessionMap,now:()=>Date,dir:string):Promise<AuthenticatedCredential|null>{
   const auth=req.headers.authorization; if(auth?.startsWith("Bearer ")){const raw=auth.slice(7); let match=findSecret(raw,store);
-    // P0-A2: the operator secret is matched by hash and carries exactly one capability. It is
+    // P0-A2: an operator secret is matched by hash and carries exactly one capability. It is
     // checked before the reload, so presenting it never costs the credential file a re-read.
-    if(!match){const kid=matchOperateSecret(operatePath,raw); if(kid){registerSecret(raw); return {kind:"bearer",capabilities:[AUTOPILOT_OPERATE_CAPABILITY],kid};}}
+    if(!match) for(const [path,capability] of [[operateSecretPath(dir),AUTOPILOT_OPERATE_CAPABILITY],[workspaceSecretPath(dir),WORKSPACE_CONTROL_CAPABILITY]] as const){const kid=matchOperateSecret(path,raw); if(kid){registerSecret(raw); return {kind:"bearer",capabilities:[capability],kid};}}
     if(!match){await store.reloadOnMiss();match=findSecret(raw,store);} return match?{kind:"bearer",capabilities:match.capabilities,kid:match.kid}:null;}
   const cookie=req.headers.cookie; if(!cookie)return null; const vals=cookie.split(";").map(x=>x.trim()).filter(x=>x.startsWith("__Host-acp_session=")); if(vals.length!==1)return null; const sid=vals[0]!.slice("__Host-acp_session=".length);const s=sessions.get(sid);if(!s||s.expiresAt<=now().getTime())return null;await store.reloadOnMiss();const key=store.byKid(s.kid);return key?{kind:"cookie",capabilities:s.capabilities,kid:s.kid}:null;
 }

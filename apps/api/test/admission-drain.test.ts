@@ -262,7 +262,7 @@ describe("GET /api/admission", () => {
   it("says unknown, and never open, when the state is missing or damaged", async () => {
     await boot();
     peer.prepare("UPDATE workspace_admission SET snapshot = '{}'").run();
-    expect(await status()).toEqual({ phase: "unknown", epoch: null, generation: null, since: null, outstanding: [], canSettle: false });
+    expect(await status()).toMatchObject({ phase: "unknown", epoch: null, generation: null, prior: null, since: null, outstanding: [], canSettle: false, deadline: null, needsOperator: false });
     peer.exec("DELETE FROM workspace_admission; DELETE FROM admission_audit");
     expect(await status()).toMatchObject({ phase: "unknown", canSettle: false });
     expect(admissionStatus(db, "another", new TaskAdmission(db, "another"))).toMatchObject({ phase: "unknown" });

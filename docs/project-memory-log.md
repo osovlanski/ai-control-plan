@@ -1451,7 +1451,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Allowed under a hold:** snapshot reads from Cockpit on loopback, the autopilot heartbeat (it only says the plane is alive, and silence would raise a false alarm), GitHub reads, sign-in, and the calls of a session that is already running.
 - **For D-3:** `index.ts` is still unguarded. It has to pass the gate to `scheduleDailyJobs` and to the boot-time `syncChangedAll`, and give `reconcileAgentSchedules` a ticket, because schedule writes need one in the guarded composition.
 
-## 2026-12-22 — Workspace admission drain and status, slice D-1 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission drain and status, slice D-1 (SHIPPED staged only, PR #583)
 
 - **Decision (itay, 2026-12-22):** running sessions may finish within a time limit he sets for that close. After it the close waits for him. Nothing is stopped silently.
 - **Rule:** `settleAdmission` (`modules/admission-drain.ts`) is the only way the plane goes from closing to closed. It lists what is outstanding inside the settle transaction and refuses while anything is left, naming each item.
@@ -1460,3 +1460,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Calls without a row** (admitted requests, quota probes, task shadows, the Autopilot tick and its background work, the daily job) are kept in the memory of the server's own `TaskAdmission`. So only the running plane can prove a settle, and a command that writes the database directly must not.
 - **Status:** `GET /api/admission` (`tasks.read`, guarded composition only) gives phase, generation, what is outstanding and `canSettle`. It writes nothing. A missing or damaged state reads `unknown`.
 - **For D-2:** the command that closes, with its own capability and the time limit. **For D-3:** a plane that boots while closing has lost its in-memory calls with the old process, which is correct, but orphaned rows still need the recording half of boot recovery before it can settle.
+
+## 2026-12-22 — Workspace operator control, slice D-2 (PROPOSED until merged)
+
+- **Who:** `workspace.control` is carried only by a second operator secret (`workspace-control.json` holds its hash; `rotate-workspace` sets it). No stored credential, browser or remote session, MCP credential or `autopilot.operate` secret can close, settle or reopen. The workspace secret can do nothing else.
+- **Routes** (guarded composition, loopback listener): `POST /api/admission/close`, `/settle`, `/reopen`. Each names an operation id, a reason code and the exact state the operator saw. A repeated request is answered from history.
+- **Command:** `pnpm --filter @agent-plane/api workspace status | close | wait | reopen`, on the plane's machine. `reopen` needs the position that `status` printed.
+- **Time limit:** `close --minutes N` is stored in the audited close request (`drainMinutes`, optional key, no migration). When it is over and something still runs, the status says `needsOperator` and the command exits 3. The workspace stays closing. Nothing is stopped and nothing reopens by itself.
+- **Autopilot:** a close puts a running Autopilot in `draining` in the same transaction, so a reopen never starts it. Only an operator's start does.
+- **What a reopen starts:** waiting tasks, schedules and queued runs that are due start by themselves. The status counts them so that the operator can look first.
+- **Not here:** initialize, seal, unseal and restore stay offline steps. D-3 decides how the first guarded boot initializes the workspace.
