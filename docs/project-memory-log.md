@@ -1427,7 +1427,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Autopilot:** a stale `reserving` attempt has one exit, the operator route `POST /api/autopilot/attempts/:id/abandon` (guarded composition only). It reads GitHub first, never deletes a ref, and ends the attempt `cancelled`, so only a requeue retries the item. A create that lands later names the attempt, so the retry reuses it.
 - **Unchanged:** the lease sweep and Harness boot recovery already only record outcomes; tests now pin that they start no successor under a hold or after it.
 
-## 2026-12-22 — Workspace admission for acceptance runs, slice C2c-1 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission for acceptance runs, slice C2c-1 (SHIPPED staged only, PR #580)
 
 - **Decision (itay, 2026-12-22):** acceptance runs and publications that a hold stopped are parked. They wait for an operator after the reopen and are never requeued by themselves.
 - **Ticket:** acceptance is still the work of the request its session ran under, so it uses that session's `attempt` permit, or the attempt's `autopilot_attempt` permit when an operator renewed it. No new permit kind and no migration. One run keeps one ticket from start to end.
@@ -1435,3 +1435,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **A command already running finishes and is recorded.** If it was the last one, the run gets its normal verdict, also under the hold. Otherwise the run is `cut`, and the attempt is `suspended`, or `blocked` when a command that is not replay-safe had already run.
 - **Exit:** `POST /api/autopilot/attempts/:id/continue` (operate, guarded composition only) renews the permit under the current generation. It refuses while the attempt is not held or a run is still going.
 - **Not covered:** a passed run under a hold leaves the attempt `accepted`, and the publication that follows is not guarded until C2c-2.
+
+## 2026-12-22 — Workspace admission for publications, slice C2c-2 (PROPOSED until merged)
+
+- **Ticket:** the same `phaseTicket` as acceptance. One publish step reads it before its first await and never again.
+- **Where it is proved:** in the transaction that records the intent, and in the transaction that records each push or PR create before it is sent. The mutation row is therefore the proof, and no migration is needed.
+- **Always allowed under a hold:** reading GitHub, settling a push or create that was out, adopting a PR by its marker, and moving to `conflict`, `closed` or `publish_uncertain`. The sweep keeps doing that for parked publications, so a lost answer is still found.
+- **Exit:** `continue` also takes `accepted` and `publishing`. `resolve` with `retry` needs its own request's ticket and moves the attempt to it, so no second step is needed. `abandon` needs none.
+- **Not covered:** a push or create already sent when the workspace closes can still land. It is recorded, not undone.

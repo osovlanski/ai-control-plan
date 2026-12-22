@@ -218,6 +218,8 @@ export class AbandonRefused extends Error {
   constructor(readonly status: 404 | 409, message: string) { super(message); }
 }
 
+const PHASE_HELD = `${ADMISSION_BLOCKED}: its session belongs to an earlier generation; an operator continues it`;
+
 export class AutopilotDispatcher {
   private readonly now: () => Date;
   private readonly git: DispatchGit;
@@ -329,6 +331,11 @@ export class AutopilotDispatcher {
     if (this.d.admission && !this.d.admission.holds(ticket)) throw new AdmissionBlocked();
   }
 
+  /** What follows an attempt's session belongs to a generation that is over. */
+  private phaseHeld(attemptId: string): boolean {
+    return !!this.d.admission && !this.d.admission.holds(this.d.autopilot.phaseTicket(attemptId));
+  }
+
   private async tickOnce(ticket: TaskTicket | undefined): Promise<TickAction> {
     if (this.d.admission && !this.d.admission.holds(ticket)) return { action: "idle", reason: ADMISSION_BLOCKED };
     const current = this.d.autopilot.currentAttempt();
@@ -365,9 +372,7 @@ export class AutopilotDispatcher {
           return drove("suspended with work left; the scheduler resumes it");
         }
         if (this.busy.has(`accept:${a.id}`)) return drove("acceptance is running");
-        if (this.d.admission && !this.d.admission.holds(this.d.autopilot.phaseTicket(a.id))) {
-          return drove(`${ADMISSION_BLOCKED}: its session belongs to an earlier generation; an operator continues it`);
-        }
+        if (this.phaseHeld(a.id)) return drove(PHASE_HELD);
         this.runInBackground(a.id, `accept:${a.id}`, async () => {
           const out = await acceptance.accept(a.id);
           this.log("info", `acceptance for ${a.id}: ${out.started ? `${out.run.state} → attempt ${out.attemptState}` : `not started (${out.reason})`}`);
@@ -376,12 +381,15 @@ export class AutopilotDispatcher {
       }
       case "accepted": {
         if (!this.d.publications.configured) return drove("no GitHub client for publications");
+        if (this.phaseHeld(a.id)) return drove(PHASE_HELD);
         this.runInBackground(a.id, `publish:${a.id}`, () => this.publish(a));
         return drove("publication started");
       }
       case "publishing": {
         const pub = this.d.publications.ofAttempt(a.id);
         if (!pub || !this.d.publications.configured) return drove("no publication to drive");
+        // The sweep still reads GitHub for it, so what a push or a create did is recorded.
+        if (this.phaseHeld(a.id)) return drove(PHASE_HELD);
         this.runInBackground(a.id, `publish:${a.id}`, () => this.d.publications.publish(pub.id));
         return drove("publication resumed");
       }

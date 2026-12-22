@@ -30,6 +30,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { registerSecret } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import type { AutopilotService } from "./autopilot.js";
+import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 
 /* --------------------------------------------------------------- ports -- */
 
@@ -329,6 +330,11 @@ export interface PublicationDeps {
   pushAttempts?: number;
   /** How long after a resolution the sweep keeps looking for a late marker PR. */
   duplicateWatchMs?: number;
+  /**
+   * Agentic OS C2c-2: present only in the guarded composition. A publication is still the work of the attempt's own
+   * request, so its intent and every push and create need that ticket. Reading GitHub and recording what is found do not.
+   */
+  admission?: TaskAdmission;
 }
 
 /** What one step of the re-check decided. */
@@ -393,7 +399,7 @@ export class PublicationService {
     if (!/^[\w.-]+\/[\w.-]+$/.test(input.repo)) throw new PublicationRefused("repo must be owner/name");
     if (!/^[0-9a-f]{40}$/.test(input.verifiedSha)) throw new PublicationRefused("verifiedSha must be a full commit SHA");
     if (!input.base || !input.title?.trim() || !input.repoPath) throw new PublicationRefused("base, title and repoPath are required");
-    return this.db.transaction((): Publication => {
+    return admitted(this.db, this.d.admission, this.d.autopilot.phaseTicket(input.attemptId), (): Publication => {
       const attempt = this.d.autopilot.attempt(input.attemptId);
       if (!attempt) throw new PublicationRefused(`attempt ${input.attemptId} does not exist`);
       if (attempt.state !== "accepted") throw new PublicationRefused(`attempt ${attempt.id} is ${attempt.state}, not accepted`);
@@ -407,7 +413,7 @@ export class PublicationService {
         .run(id, attempt.id, input.repo, input.base, `os/${attempt.itemId}`, input.repoPath, input.remote ?? "origin", attempt.reservationSha, input.verifiedSha, input.title.trim(), body, at, at);
       this.d.autopilot.publicationMoved(attempt.id, "publishing");
       return this.get(id)!;
-    })();
+    });
   }
 
   /* --------------------------------------------------------- transitions -- */
@@ -427,8 +433,10 @@ export class PublicationService {
   private note(id: string, reason: string): void {
     this.db.prepare("UPDATE autopilot_publications SET reason = ?, updated_at = ? WHERE id = ?").run(reason, this.iso(), id);
   }
-  private issue(id: string, kind: "push" | "create_pr", detail: string): number {
-    return Number(this.db.prepare("INSERT INTO autopilot_publication_mutations(publication_id, kind, issued_at, detail) VALUES(?,?,?,?)").run(id, kind, this.iso(), detail).lastInsertRowid);
+  /** The record of a mutation about to be sent. With the gate it commits only while the ticket holds, so a close is before the mutation or after its record. */
+  private issue(id: string, kind: "push" | "create_pr", detail: string, ticket: TaskTicket): number {
+    return admitted(this.db, this.d.admission, ticket, () =>
+      Number(this.db.prepare("INSERT INTO autopilot_publication_mutations(publication_id, kind, issued_at, detail) VALUES(?,?,?,?)").run(id, kind, this.iso(), detail).lastInsertRowid));
   }
   private settle(mutationId: number, outcome: "ok" | "rejected" | "unknown", detail?: string): void {
     this.db.prepare("UPDATE autopilot_publication_mutations SET outcome = ?, settled_at = ?, detail = COALESCE(?, detail) WHERE id = ?").run(outcome, this.iso(), detail ?? null, mutationId);
@@ -526,6 +534,7 @@ export class PublicationService {
     } catch (err) {
       if (err instanceof GitHubError && err.kind === "auth") this.authFailed(id, err);
       else if (err instanceof PublicationRefused) throw err;
+      else if (err instanceof AdmissionBlocked) this.note(id, `${ADMISSION_BLOCKED}: nothing more is sent to GitHub; an operator continues it`);
       else this.note(id, `will retry: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.inFlight.delete(id);
@@ -538,6 +547,8 @@ export class PublicationService {
     if (!r) throw new PublicationRefused(`publication ${id} does not exist`);
     if (r.state !== "publishing") return;
     this.github();
+    // One ticket for the whole step, read before the first await and never again.
+    const ticket = this.d.autopilot.phaseTicket(r.attempt_id);
 
     // A create that left and never settled (the plane died mid-request): uncertain, never re-sent.
     if (this.openCreate(id)) {
@@ -563,7 +574,7 @@ export class PublicationService {
       if (check.kind === "final") return this.move(id, check.state, check.reason);
       if (check.kind !== "ref") return;
       if (check.sha === r.verified_sha) break; // pushed, by this call or an earlier one whose response was lost
-      const m = this.issue(id, "push", `${r.head} ${r.reservation_sha} → ${r.verified_sha}`);
+      const m = this.issue(id, "push", `${r.head} ${r.reservation_sha} → ${r.verified_sha}`, ticket);
       try {
         await this.git().pushWithLease(r.repo_path, r.remote, r.head, r.verified_sha, r.reservation_sha);
         break;
@@ -582,7 +593,7 @@ export class PublicationService {
     if (check.kind === "hold") return this.note(id, check.reason);
     if (check.kind === "adopt") return this.adopt(r, check.pr, check.extras, "adopted by marker");
     if (check.kind === "final") return this.move(id, check.state, check.reason);
-    const m = this.issue(id, "create_pr", `${r.repo} ${r.head} → ${r.base}`);
+    const m = this.issue(id, "create_pr", `${r.repo} ${r.head} → ${r.base}`, ticket);
     let pr: PullRequest;
     try {
       pr = await this.github().createPull(r.repo, { title: r.title, head: r.head, base: r.base, body: r.body, draft: true });
@@ -666,8 +677,9 @@ export class PublicationService {
    * adopted whatever the action. `abandon` ends the publication and its attempt (`cancelled`).
    * `retry` accounts for the unknown create and runs the publisher again, which re-checks
    * everything before it creates; a delayed create landing later is recorded as a duplicate.
+   * With the gate, `retry` needs this request's ticket and moves the attempt to it; `abandon` only stops work and needs none.
    */
-  async resolve(id: string, action: unknown, by: string): Promise<Publication> {
+  async resolve(id: string, action: unknown, by: string, ticket?: TaskTicket): Promise<Publication> {
     if (action !== "retry" && action !== "abandon") throw new PublicationRefused("action must be retry or abandon");
     const r = this.row(id);
     if (!r) throw new PublicationRefused(`publication ${id} does not exist`);
@@ -683,12 +695,14 @@ export class PublicationService {
       }
       if (this.row(id)!.state !== "publish_uncertain") return this.get(id)!;
       const at = this.iso();
-      this.db.transaction(() => {
+      const gate = action === "retry" ? this.d.admission : undefined;
+      admitted(this.db, gate, ticket, () => {
+        gate?.renew(r.attempt_id, ticket);
         this.db.prepare("UPDATE autopilot_publication_mutations SET resolved_at = ? WHERE publication_id = ? AND (outcome IS NULL OR outcome = 'unknown') AND resolved_at IS NULL").run(at, id);
         this.db.prepare("UPDATE autopilot_publications SET resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ?").run(action, by, at, id);
         if (action === "abandon") this.move(id, "abandoned", `abandoned by ${by}`);
         else this.move(id, "publishing", `retry by ${by}`);
-      })();
+      });
     } finally {
       this.inFlight.delete(id);
     }

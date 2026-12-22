@@ -22,7 +22,9 @@ import { generateOperateSecret, operateSecretPath, writeOperateSecretHash } from
 import { loadConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { GitHubError, GitHubRestClient, PublicationService, gitCli, markerOf, type PublicationGit, type PublicationGitHub, type PullRequest } from "../src/modules/publications.js";
-import { buildServer, type BuiltServer } from "../src/server.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
+import { TaskAdmission } from "../src/modules/task-admission.js";
+import { buildGuardedServer, buildServer, type BuiltServer } from "../src/server.js";
 
 // The container's commit-signing server is not part of what is tested.
 const GIT_ENV = {
@@ -406,6 +408,148 @@ describe("§C.2.9: stop", () => {
   it("draining lets the publication finish", async () => {
     built.autopilot.stop("drain");
     expect((await pubs().publish(intend().id)).state).toBe("published");
+  });
+});
+
+/** Agentic OS C2c-2: `peer` is the custodian, a second connection that moves the workspace at an exact point. */
+describe("the workspace admission hold (guarded composition)", () => {
+  let peer: Db; let workspace: string; let operations = 0;
+  const move = (action: "close" | "settle" | "reopen") => { recordAdmission(peer, { workspace, operation: `op-${++operations}`, actor: "operator", reason: "maintenance", action, expected: readAdmission(peer, workspace) }); };
+  const hold = () => { move("close"); move("settle"); };
+  const cycle = () => { hold(); move("reopen"); };
+  const reopen = () => { if (readAdmission(peer, workspace).phase !== "open") move("reopen"); };
+  const once = (fn: () => void) => { let done = false; return () => { if (!done) { done = true; fn(); } }; };
+  const races = [["held", hold], ["closed and reopened", cycle]] as const;
+  const gate = () => new TaskAdmission(db, workspace);
+
+  /** An accepted attempt whose session ran under the current generation, in the guarded server. */
+  async function guarded(): Promise<void> {
+    accepted();
+    await built.app.close();
+    const config = loadConfig({ AGENT_PLANE_HOME: join(home, "plane") });
+    workspace = config.workspace;
+    peer = openDb(config.dbPath);
+    recordAdmission(peer, { workspace, operation: `op-${++operations}`, actor: "operator", reason: "fixture", action: "initialize", prior: "open", expected: null });
+    move("reopen");
+    built = buildGuardedServer({ config, db, autopilotGitHub: github, autopilotGit: gitPort, publicationSleep: async () => {} });
+    db.transaction(() => gate().issue("autopilot_attempt", "apa_1", gate().capture())).immediate();
+  }
+  afterEach(() => { peer?.close(); });
+  const intendGuarded = () => pubs().intend({ attemptId: "apa_1", repo: REPO, base: "main", repoPath: work, verifiedSha: verified, title: "Item 7", body: "Verdict: PASS" });
+  /** An operator lets the parked attempt go on, in a new generation. */
+  const goOn = async (id: string) => { reopen(); built.autopilot.continueAttempt("apa_1", gate().capture()); return pubs().publish(id); };
+  /** Every way the plane itself comes back to a publication. */
+  const comesBack = async (id: string) => { await pubs().sweep(); reopen(); await pubs().sweep(); await pubs().publish(id); };
+  const operator = () => {
+    const { secret, hash } = generateOperateSecret(); writeOperateSecretHash(operateSecretPath(planeDir), hash);
+    return (id: string, action: string) => built.app.inject({ method: "POST", url: `/api/autopilot/publications/${id}/resolve`, headers: { authorization: `Bearer ${secret}` }, payload: { action } });
+  };
+
+  it("publishes as before while the generation is current", async () => {
+    await guarded();
+    expect(await pubs().publish(intendGuarded().id)).toMatchObject({ state: "published", prNumber: 42 });
+  });
+
+  it.each(races)("records no intent once the workspace is %s", async (_name, change) => {
+    await guarded(); change();
+    expect(intendGuarded).toThrow("task admission blocked");
+    expect(attemptState()).toBe("accepted");
+    expect(pubs().list()).toEqual([]);
+  });
+
+  it.each(races)("pushes nothing when the workspace is %s after the last look at the branch", async (_name, change) => {
+    await guarded(); const { id } = intendGuarded();
+    const read = github.getBranchSha.bind(github); const fire = once(change);
+    github.getBranchSha = async (repo, branch) => { const sha = await read(repo, branch); fire(); return sha; };
+    expect(await pubs().publish(id)).toMatchObject({ state: "publishing", reason: expect.stringContaining("task admission blocked"), unresolved: [] });
+    await comesBack(id);
+    expect(gitPort.pushes).toBe(0);
+    expect(mutations(id)).toEqual([]);
+    expect(remoteHead()).toBe(reservation);
+    expect(await goOn(id)).toMatchObject({ state: "published" });
+    expect([gitPort.pushes, github.creates]).toEqual([1, 1]);
+  });
+
+  it.each(races)("settles a push that was out when the workspace was %s, and opens no pull request for it", async (_name, change) => {
+    await guarded(); const { id } = intendGuarded();
+    const push = gitPort.pushWithLease.bind(gitPort); gitPort.loseNextPushResponses = 1;
+    gitPort.pushWithLease = async (...args) => { change(); await push(...args); };
+    expect(await pubs().publish(id)).toMatchObject({ state: "publishing", reason: expect.stringContaining("task admission blocked") });
+    await comesBack(id);
+    expect(mutations(id)).toEqual([{ kind: "push", outcome: "ok" }]); // its answer was lost; the branch shows that it landed
+    expect([gitPort.pushes, github.creates]).toEqual([1, 0]);
+    gitPort.pushWithLease = push;
+    expect(await goOn(id)).toMatchObject({ state: "published" });
+    expect([gitPort.pushes, github.creates]).toEqual([1, 1]);
+  });
+
+  it.each(races)("does not repeat a push that never landed once the workspace was %s", async (_name, change) => {
+    await guarded(); const { id } = intendGuarded(); let tries = 0;
+    gitPort.pushWithLease = async () => { tries++; change(); throw new Error("git push: connection refused"); };
+    await pubs().publish(id); await comesBack(id);
+    expect(tries).toBe(1);
+    expect(remoteHead()).toBe(reservation);
+  });
+
+  it.each(races)("records the pull request that was being created when the workspace was %s", async (_name, change) => {
+    await guarded(); const { id } = intendGuarded();
+    const create = github.createPull.bind(github);
+    github.createPull = async (repo, input) => { change(); return create(repo, input); };
+    expect(await pubs().publish(id)).toMatchObject({ state: "published", prNumber: 42, unresolved: [] });
+  });
+
+  it("adopts, under the hold, a pull request whose answer was lost", async () => {
+    await guarded(); const { id } = intendGuarded();
+    github.createMode = "lose-and-land"; const list = github.listPullsForHead.bind(github);
+    expect((await pubs().publish(id)).state).toBe("publish_uncertain");
+    hold(); github.listPullsForHead = list;
+    await pubs().sweep();
+    expect(pubs().get(id)).toMatchObject({ state: "published", prNumber: 42 });
+    expect(github.creates).toBe(1);
+  });
+
+  describe("resolving an uncertain create", () => {
+    async function uncertain() {
+      await guarded(); const { id } = intendGuarded();
+      github.createMode = "lose-no-land";
+      expect((await pubs().publish(id)).state).toBe("publish_uncertain");
+      github.createMode = "ok";
+      return { id, resolve: operator() };
+    }
+
+    it("refuses retry under a hold and changes nothing; abandon is allowed", async () => {
+      const { id, resolve } = await uncertain(); hold();
+      const refused = await resolve(id, "retry");
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ reason: "admission_blocked" });
+      expect(pubs().get(id)).toMatchObject({ state: "publish_uncertain", unresolved: [{ kind: "create_pr" }] });
+      expect(pubs().get(id)).not.toHaveProperty("resolution");
+      expect((await resolve(id, "abandon")).statusCode).toBe(200);
+      expect(attemptState()).toBe("cancelled");
+      expect(github.creates).toBe(1);
+    });
+
+    it("retries under the operator's own request after a reopen, with no second step", async () => {
+      const { id, resolve } = await uncertain(); cycle();
+      await comesBack(id);
+      expect(github.creates).toBe(1);
+      expect((await resolve(id, "retry")).json()).toMatchObject({ state: "published", resolution: "retry" });
+      expect(github.creates).toBe(2);
+    });
+
+    it.each(races)("refuses a retry when the workspace is %s while it reads GitHub", async (_name, change) => {
+      const { id, resolve } = await uncertain();
+      const list = github.listPullsForHead.bind(github); const fire = once(change);
+      github.listPullsForHead = async (repo, branch) => { const prs = await list(repo, branch); fire(); return prs; };
+      expect((await resolve(id, "retry")).statusCode).toBe(409);
+      expect(pubs().get(id)!.state).toBe("publish_uncertain");
+      expect(github.creates).toBe(1);
+    });
+
+    it("cannot be continued instead: only a resolution accounts for the unknown create", async () => {
+      await uncertain(); cycle();
+      expect(() => built.autopilot.continueAttempt("apa_1", gate().capture())).toThrow(/publish_uncertain/);
+    });
   });
 });
 
