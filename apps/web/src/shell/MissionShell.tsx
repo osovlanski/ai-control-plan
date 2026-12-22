@@ -1,4 +1,4 @@
-import { ProjectPlan } from "./ProjectPlan.js";
+import { ProjectPlan, messageText } from "./ProjectPlan.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
@@ -125,7 +125,7 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
     {expanded && <div className="shell-user-goal"><strong>{asked ? `You asked · ${asked}` : "You asked"}</strong><p>{task.goal}</p></div>}
     <div className="shell-messages" aria-label={expanded ? "Mission transcript" : "Recent mission messages"}>
       {!snapshot ? <p>Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p>Mission messages unavailable.</p>
-        : events.length ? events.map(e => <p key={`${e.run_id}:${e.seq}`}><span>{e.type === "message" ? "Agent" : e.type.replaceAll(".", " · ").replaceAll("_", " ")}</span>{e.summary}{expanded && <small>{e.assistant_id} · session {e.run_id} · <time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString()}</time></small>}</p>)
+        : events.length ? events.map(e => <p key={`${e.run_id}:${e.seq}`}><span>{e.type === "message" ? "Agent" : e.type.replaceAll(".", " · ").replaceAll("_", " ")}</span>{expanded && e.type === "message" ? <span style={{ whiteSpace: "pre-wrap" }}>{messageText(e)}</span> : e.summary}{expanded && <small>{e.assistant_id} · session {e.run_id} · <time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString()}</time></small>}</p>)
         : <p>No agent messages recorded yet.</p>}
     </div>
     {expanded && (snapshot?.events.length ?? 0) > 100 && <p className="fine-print">Showing the latest 100 events. Mission details has the full history.</p>}

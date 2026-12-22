@@ -13,3 +13,20 @@ it("renders a bounded plain-text card, never markup or inconsistent totals", () 
   expect(projectPlan(text.replace("4800","5000"))).toBeUndefined();
   expect(projectPlan("ordinary response")).toBeUndefined();
 });
+
+it("builds the card from the latest run's completed plan_project call when no message repeats it", () => {
+  const event = (seq: number, run_id: string, type: string, payload: Record<string, unknown>) =>
+    ({type, payload, summary:"", ts:"", phase:null, seq, run_id, assistant_id:"a"});
+  const input = { title:"Shelf", steps:["Measure"], materials:[{item:"Board",quantity:2,unitCents:2400}] };
+  const old = "```project-plan\n" + JSON.stringify({type:"project-plan",
+    data:{...input, title:"Old shelf", currency:"USD", totalCents:4800}}) + "\n```";
+  const call = [
+    event(1,"r1","message",{text:old}),
+    event(2,"r2","tool.started",{tool:"mcp__installed_diy_server__diy_plan_project",toolUseId:"t",input}),
+    event(3,"r2","message",{text:"Plan's complete."}),
+  ];
+  expect(renderToStaticMarkup(<ProjectPlan events={call} />)).toBe("");
+  const html = renderToStaticMarkup(<ProjectPlan events={[...call, event(4,"r2","tool.completed",{toolUseId:"t"})]} />);
+  expect(html).toContain("$48.00");
+  expect(html).not.toContain("Old shelf");
+});
