@@ -1461,7 +1461,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Status:** `GET /api/admission` (`tasks.read`, guarded composition only) gives phase, generation, what is outstanding and `canSettle`. It writes nothing. A missing or damaged state reads `unknown`.
 - **For D-2:** the command that closes, with its own capability and the time limit. **For D-3:** a plane that boots while closing has lost its in-memory calls with the old process, which is correct, but orphaned rows still need the recording half of boot recovery before it can settle.
 
-## 2026-12-22 — Workspace operator control, slice D-2 (PROPOSED until merged)
+## 2026-12-22 — Workspace operator control, slice D-2 (SHIPPED staged only, PR #586)
 
 - **Who:** `workspace.control` is carried only by a second operator secret (`workspace-control.json` holds its hash; `rotate-workspace` sets it). No stored credential, browser or remote session, MCP credential or `autopilot.operate` secret can close, settle or reopen. The workspace secret can do nothing else.
 - **Routes** (guarded composition, loopback listener): `POST /api/admission/close`, `/settle`, `/reopen`. Each names an operation id, a reason code and the exact state the operator saw. A repeated request is answered from history.
@@ -1470,3 +1470,15 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Autopilot:** a close puts a running Autopilot in `draining` in the same transaction, so a reopen never starts it. Only an operator's start does.
 - **What a reopen starts:** waiting tasks, schedules and queued runs that are due start by themselves. The status counts them so that the operator can look first.
 - **Not here:** initialize, seal, unseal and restore stay offline steps. D-3 decides how the first guarded boot initializes the workspace.
+
+## 2026-12-22 — Workspace admission at boot, slice D-3 (PROPOSED until merged)
+
+- **Entry:** the boot moved from `index.ts` to `runPlane` in `plane.ts`. `index.ts` passes `guarded: false`, so production behaves as before. Changing that one value turns enforcement on, and only itay decides it.
+- **Before the server is built** (`modules/admission-boot.ts`): a missing, damaged or sealed state gives diagnostics only, the maintenance reads plus `GET /api/admission`. No recovery, probe, snapshot read or timer runs.
+- **Open, closing or closed:** the ordinary boot, with the gate passed to the assistant sync, the daily job and the installed-agent schedules. Recovery records what happened. A closing workspace stays closing until an operator runs `wait`.
+- **Restored database:** each recorded restore gives the workspace a fresh epoch once. Open becomes closing, because the backup may hold work that was running. Closed and sealed stay.
+- **First set-up:** `workspace initialize --reason R`, with the plane stopped and the workspace secret. It leaves the workspace closed. It never creates or migrates a database.
+- **Reopen** now needs the same proof as a settle: nothing outstanding. A crash, a restore or the first set-up can leave a closed workspace with work whose outcome nobody knows.
+- **After a crash** a resumable session is offered for a resume and still counts as running. The operator restarts or cancels it before the close can finish. A cancel settles at the next boot or lease sweep, within about a minute.
+- **At the switch:** dispatches that an older version reserved have no permit and are parked at the first guarded boot. Going back to the unguarded entry ignores the hold, and coming forward again finds it unchanged.
+- **Not here:** there is no command to repair a damaged history, or to seal and unseal.

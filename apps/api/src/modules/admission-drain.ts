@@ -73,6 +73,17 @@ export function settleAdmission(db: Db, gate: TaskAdmission, request: AdmissionR
   });
 }
 
+/**
+ * Closed normally means that nothing is outstanding. A crash, a restored backup or the first set-up can put a workspace
+ * in that phase with work whose outcome nobody knows yet, so the same proof is made again before new work may start.
+ */
+export function reopenAdmission(db: Db, gate: TaskAdmission, request: AdmissionRequest) {
+  return recordAdmission(db, { ...request, action: "reopen" }, () => {
+    const items = outstanding(db, gate);
+    if (items.length) throw new StillOutstanding(items);
+  });
+}
+
 export interface AdmissionStatus {
   workspace: string;
   /** `unknown`: never initialized, or its history does not read as valid. New work is refused in that state. */

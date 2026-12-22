@@ -54,11 +54,9 @@ function advance(current: State | null, r: Request, epoch: string): State {
   }
   if (!current || r.workspace !== current.workspace) throw new AdmissionRefused("wrong admission workspace");
   const generation = current.generation + 1;
-  // A restore requires independent offline custody. Retain any seal.
-  if (r.action === "restore") {
-    if (current.phase !== "closed" && current.phase !== "sealed") throw new AdmissionRefused("restore requires hold");
-    return { ...current, epoch, generation };
-  }
+  // A restored database continues in a fresh epoch and never open: what its backup had running still has to be
+  // settled. It retains a finished close and any seal.
+  if (r.action === "restore") return { ...current, epoch, generation, phase: current.phase === "open" ? "closing" : current.phase };
   if (!Object.hasOwn(edges, r.action)) throw new AdmissionRefused("unknown admission action");
   const [from, phase] = edges[r.action];
   if (current.phase !== from || (phase === "open" && current.prior !== "open")) {

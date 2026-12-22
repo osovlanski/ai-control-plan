@@ -8,8 +8,9 @@ export function maintenanceEnabled(value: string | undefined): boolean {
 
 // No route may start a provider, even indirectly via a hook, sync or resume.
 // Only serve these authenticated reads. Capability data is the cached manifest.
+// `/api/admission` exists only in the guarded server, where it says why the plane is held.
 export function installMaintenanceGate(app: FastifyInstance): void {
-  const reads = new Set(["/api/health", "/api/meta", "/api/registry/assets", "/api/registry/changes"]);
+  const reads = new Set(["/api/health", "/api/meta", "/api/registry/assets", "/api/registry/changes", "/api/admission"]);
   app.addHook("onRequest", async (req, reply) => {
     if (req.method !== "GET" || !reads.has(req.routeOptions.url ?? "")) {
       return reply.code(503).send({ error: "maintenance" });
