@@ -21,7 +21,24 @@ export class AdmissionBlocked extends Error {
 
 /** One gate per workspace. Capture before async request handling, never on retry. */
 export class TaskAdmission {
+  private underway = new Map<number, { what: string; since: string }>();
+  private lastCall = 0;
+
   constructor(private db: Db, private workspace: string) {}
+
+  /**
+   * Runs a guarded call that leaves no row behind, so that a close can wait for it. Prove the ticket and call this
+   * in the same synchronous step. Kept in memory: the call dies with the process, and so does its record.
+   */
+  async track<T>(what: string, call: () => T | Promise<T>): Promise<T> {
+    const id = ++this.lastCall;
+    this.underway.set(id, { what, since: new Date().toISOString() });
+    try { return await call(); } finally { this.underway.delete(id); }
+  }
+
+  calls(): { id: number; what: string; since: string }[] {
+    return [...this.underway].map(([id, call]) => ({ id, ...call }));
+  }
 
   capture(): TaskTicket {
     try {

@@ -284,7 +284,7 @@ const EFFECTS: Record<string, Site> = {
   "modules/jobs.ts": [3, "GUARDED", "the daily job, with the gate; its registry read goes on"],
   "modules/publications.ts": [2, "GUARDED", "C2c-2: the ticket is proved in the transaction that records the push or create"],
   "modules/registry.ts": [1, "PORT", "inside an assistant sync"],
-  "modules/scheduler.ts": [2, "GUARDED", "the wake's and the tick's quota probes"],
+  "modules/scheduler.ts": [1, "GUARDED", "the wake's and the tick's quota probes"],
   "packages/adapters/src/openrouter.ts": [1, "PORT", "delegates to the Codex adapter"],
   "server.ts": [5, "GUARDED", "assistant sync, model refresh, the shadow; the two registry syncs are loopback reads"],
 };

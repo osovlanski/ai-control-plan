@@ -314,7 +314,7 @@ export class AutopilotDispatcher {
     if (this.busy.has(key)) return;
     this.busy.add(key);
     const before = this.d.autopilot.attempt(attemptId)?.state;
-    const p = work()
+    const p = this.tracked(key, work)
       .catch((err) => this.log("error", `${key}: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => {
         this.busy.delete(key); this.background.delete(p);
@@ -331,6 +331,11 @@ export class AutopilotDispatcher {
     if (this.d.admission && !this.d.admission.holds(ticket)) throw new AdmissionBlocked();
   }
 
+  /** D-1: a close waits for work that has no row of its own yet, such as a fetch or a checkpoint commit. */
+  private async tracked<T>(what: string, work: () => Promise<T>): Promise<T> {
+    return this.d.admission ? this.d.admission.track(what, work) : work();
+  }
+
   /** What follows an attempt's session belongs to a generation that is over. */
   private phaseHeld(attemptId: string): boolean {
     return !!this.d.admission && !this.d.admission.holds(this.d.autopilot.phaseTicket(attemptId));
@@ -338,9 +343,10 @@ export class AutopilotDispatcher {
 
   private async tickOnce(ticket: TaskTicket | undefined): Promise<TickAction> {
     if (this.d.admission && !this.d.admission.holds(ticket)) return { action: "idle", reason: ADMISSION_BLOCKED };
-    const current = this.d.autopilot.currentAttempt();
-    if (current) return this.drive(current);
-    return this.selectNext(ticket);
+    return this.tracked("autopilot tick", async () => {
+      const current = this.d.autopilot.currentAttempt();
+      return current ? this.drive(current) : this.selectNext(ticket);
+    });
   }
 
   /* ------------------------------------------------------------- drive -- */

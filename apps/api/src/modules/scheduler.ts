@@ -1137,6 +1137,10 @@ export class Scheduler {
    * `outcome: 'probe'` and never increment `autoWakes`. A probe that fails
    * writes no observation, so the projection is unchanged.
    */
+  private probe(ids: string[] | undefined, ticket?: TaskTicket) {
+    const ask = async () => await this.d.probes?.refresh(ids, () => this.blocked(ticket)) ?? [];
+    return this.d.admission ? this.d.admission.track('quota probe', ask) : ask();
+  }
   private async revalidateQuota(taskId: string, generation: number, ticket?: TaskTicket): Promise<void> {
     if (!this.d.probes?.enabled) return;
     const c = this.condition(taskId);
@@ -1145,7 +1149,7 @@ export class Scheduler {
     // `aos-agent`, whose login the plane must not read, and the plane's own
     // account is not theirs; they rely on K2's limit events instead.
     if (this.d.tasks.get(taskId)?.run_as === 'agent') return;
-    const attempts = await this.d.probes.refresh(c.assistants, () => this.blocked(ticket)).catch(error => { this.d.onError?.(error); return []; });
+    const attempts = await this.probe(c.assistants, ticket).catch(error => { this.d.onError?.(error); return []; });
     if (!attempts.length) return;
     const history = [...c.history, { at: this.iso(), actor: 'scheduler', outcome: 'probe',
       reason: attempts.map(a => `${a.assistantId}: ${a.status}`).join('; ') }].slice(-10);
@@ -2374,6 +2378,6 @@ export class Scheduler {
     }
     // Idle headroom: due probes for every enabled assistant, not only the ones
     // some task is parked on. Rate-limited per assistant inside the service.
-    if (this.d.probes?.enabled && !this.blocked(ticket)) await this.d.probes.refresh(undefined, () => this.blocked(ticket)).catch(error => this.d.onError?.(error));
+    if (this.d.probes?.enabled && !this.blocked(ticket)) await this.probe(undefined, ticket).catch(error => this.d.onError?.(error));
   }
 }

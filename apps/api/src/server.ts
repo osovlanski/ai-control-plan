@@ -1,3 +1,4 @@
+import { admissionStatus } from "./modules/admission-drain.js";
 import { ADMISSION_BLOCKED, AdmissionBlocked, TaskAdmission, admitted, type TaskTicket } from "./modules/task-admission.js";
 import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -327,7 +328,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         if (tasks.onCreated !== observe) return;
         const task = tasks.get(taskId);
         if (!task) return;
-        for (const shadow of taskShadows) void shadow.observe(taskId, task.goal, task.task_kind);
+        for (const shadow of taskShadows) {
+          const ask = () => shadow.observe(taskId, task.goal, task.task_kind);
+          void (admission ? admission.track("task shadow", ask) : ask());
+        }
       });
     };
     tasks.onCreated = observe;
@@ -348,6 +352,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   if (admission) {
     app.addHook("onRequest", async req => {
       if (TICKETED.has(`${req.method} ${req.routeOptions.url}`)) tickets.set(req, admission.capture());
+    });
+    // D-1: a close waits for each of these requests until its handler is done, also when the client has gone.
+    app.addHook("onRoute", route => {
+      const name = `${String(route.method)} ${route.url}`;
+      if (!TICKETED.has(name)) return;
+      const handler = route.handler;
+      route.handler = function (req, reply) { return admission.track(name, () => handler.call(this, req, reply)); };
     });
   }
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
@@ -899,6 +910,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return reply.status(400).send({ error: err instanceof Error ? err.message : String(err) });
   };
   app.get("/api/autopilot", read.tasks, () => ({ ...autopilot.status(), windows: autopilot.windows(), attempts: autopilot.attempts(20), dispatcher: dispatcher.status(), restore: restore.status() }));
+  // D-1, guarded composition only: what a close waits for. A read; nothing here moves the workspace.
+  if (admission) app.get("/api/admission", read.tasks, () => admissionStatus(db, config.workspace, admission));
   registerAutopilotStateRoute(app, read.tasks, { autopilot, dispatcher, restore, now }); // autopilot state v1, API 2.21
   registerAcceptanceCriteriaRoute(app, read.tasks, db); // ver-02 criteria per SHA, API 2.23
   registerAutopilotRetroRoute(app, read.tasks, db, now); // G5 cited retro, API 2.27
