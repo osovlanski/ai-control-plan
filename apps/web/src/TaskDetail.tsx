@@ -1,4 +1,5 @@
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
+import { messageText } from "./shell/ProjectPlan.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
@@ -464,7 +465,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
                 </span>
                 <span style={{ fontFamily: tokens.mono, color: eventColor(e.type) }}>{e.type}</span>
                 <span>
-                  {e.summary}
+                  {e.type === "message" ? <span style={{ whiteSpace: "pre-wrap" }}>{messageText(e)}</span> : e.summary}
                   {e.phase && <em style={{ color: tokens.muted }}> · {e.phase}</em>}
                 </span>
               </div>

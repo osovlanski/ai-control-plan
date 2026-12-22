@@ -61,6 +61,20 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   const plan = page.getByRole("article",{name:"Project plan"});
   await expect(plan).toContainText("$48.00");
   await expect(plan).toContainText("Measure the wall");
+  // The final answer is longer than the summary and repeats no card.
+  const answer = "Plan's complete. " + "x".repeat(300) + " LAST LINE";
+  const event = (seq: number, type: string, payload: Record<string,unknown>, summary = "") =>
+    ({type,payload,summary,run_id:"r2",seq,assistant_id:"fixture",ts:"2026-01-01T00:00:00Z"});
+  fixtures["/api/tasks/AG-test/events"] = [
+    event(1,"tool.started",{tool:"mcp__installed_diy_server__diy_plan_project",toolUseId:"t",
+      input:{title,steps:["Find the studs"],materials:[{item:"Bracket",quantity:1,unitCents:3500}]}}),
+    event(2,"tool.completed",{toolUseId:"t"}),
+    event(3,"message",{text:answer},answer.slice(0,200)),
+  ];
+  await page.reload();
+  await expect(page.locator(".shell-messages")).toContainText("LAST LINE");
+  await expect(plan).toContainText("$35.00");
+  await expect(plan).toContainText("Find the studs");
   fixtures["/api/tasks/AG-test"] = {
     id:"AG-test",goal:title,state:"ROUTING",profile:"auto",runs:[],repo_path:null,matchingApps:["DIY"],
   };
