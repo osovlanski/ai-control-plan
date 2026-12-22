@@ -13,7 +13,7 @@ export function frozenModel() {
   return kindModel(new Map(entries.map(([g, w]) => [g, Float64Array.from(w)])));
 }
 
-function parseCases(input: string) {
+export function parseCases(input: string) {
   const ids = new Set<string>();
   const cases = [];
   for (const [i, line] of input.split("\n").entries()) {
@@ -34,16 +34,19 @@ function parseCases(input: string) {
   return cases;
 }
 
-interface Row {
+interface ScoredRow {
   expected: TaskKind;
   rules: TaskKind;
-  local: TaskKind;
   cluster: string;
+}
+
+interface Row extends ScoredRow {
+  local: TaskKind;
   approval: boolean;
   lang: string;
 }
 
-function rate(rows: Row[], success: (row: Row) => boolean) {
+export function rate<R extends { cluster: string }>(rows: R[], success: (row: R) => boolean) {
   const clusters = new Map<string, boolean>();
   let wins = 0;
   for (const row of rows) {
@@ -58,12 +61,13 @@ function rate(rows: Row[], success: (row: Row) => boolean) {
   };
 }
 
-function arm(rows: Row[], key: "rules" | "local") {
-  const correct = (r: Row) => r[key] === r.expected;
-  const suggests = (r: Row) => r[key] !== r.rules;
+/** A null prediction is a missing answer: wrong, and never a suggestion. */
+export function arm<R extends ScoredRow>(rows: R[], predict: (row: R) => TaskKind | null) {
+  const correct = (r: R) => predict(r) === r.expected;
+  const suggests = (r: R) => predict(r) !== null && predict(r) !== r.rules;
   const confusion = TASK_KINDS.map(actual => {
-    const counts = TASK_KINDS.map(k => rows.filter(r => r.expected === actual && r[key] === k).length);
-    const denominator = rows.filter(r => r.expected === actual).length + rows.filter(r => r[key] === actual).length;
+    const counts = TASK_KINDS.map(k => rows.filter(r => r.expected === actual && predict(r) === k).length);
+    const denominator = rows.filter(r => r.expected === actual).length + rows.filter(r => predict(r) === actual).length;
     const tp = counts[TASK_KINDS.indexOf(actual)]!;
     return { actual, predicted: Object.fromEntries(TASK_KINDS.map((k, i) => [k, counts[i]])), f1: denominator ? 2 * tp / denominator : 0 };
   });
@@ -74,7 +78,7 @@ function arm(rows: Row[], key: "rules" | "local") {
 }
 
 function summary(rows: Row[]) {
-  return { approvalCount: rows.filter(r => r.approval).length, rules: arm(rows, "rules"), local: arm(rows, "local") };
+  return { approvalCount: rows.filter(r => r.approval).length, rules: arm(rows, r => r.rules), local: arm(rows, r => r.local) };
 }
 
 export function scoreExternal(input: string) {

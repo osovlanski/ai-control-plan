@@ -3,7 +3,7 @@
  *
  *   pnpm --filter @agent-plane/api exec tsx src/bin/k20-judge-replay.ts \
  *     --out <report.md> --max-requests N [--judge fake|typesafe|cloudflare-clef|google-decision] [--model ID] [--live] \
- *     [--input-workspace personal] [--allow-partial] [--timeout-ms N] [--revision <sha>] [--corpus <jsonl>]
+ *     [--input-workspace personal] [--allow-partial] [--timeout-ms N] [--revision <sha>] [--corpus <jsonl>] [--rows <jsonl>]
  *
  * `--max-requests` has no default. A live run needs `--judge <vendor> --live
  * --input-workspace personal` and the vendor key (decisions.typesafeApiKeyRef,

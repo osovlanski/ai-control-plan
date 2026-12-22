@@ -5,7 +5,7 @@
  * `needs_repo`, `high_stakes`), ONE request per goal, sequential, ZERO
  * retries, under a hard request cap that has no default. It writes a report
  * for a human to read. It assigns no labels, computes no accuracy and gates
- * nothing; nothing here is read by the router, K13, activation or the tool gate.
+ * nothing (`--rows` only keeps the answers for provider-lab/judge-score.ts); nothing here is read by the router, K13, activation or the tool gate.
  *
  * Default judge: `fake`, a scripted transport behind the same client code, so
  * no network, no key and no spend. A live run needs `--judge <vendor> --live
@@ -21,6 +21,7 @@
  * pin, `TYPESAFE_ROUTES`, `SecretBroker`, the battery) and owns one small client.
  */
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { classifyTaskV1, classifyTaskV2, TASK_CLASSIFIER_BATTERY, TASK_KINDS, type DecisionQuestion, type TaskClassificationV2, type TaskKind } from "@agent-plane/core";
 import type { ResolvedDecisionsConfig } from "../config.js";
 import { TYPESAFE_ROUTES } from "./decision-typesafe.js";
@@ -291,13 +292,15 @@ export interface Options {
   revision: string;
   timeoutMs: number;
   allowPartial: boolean;
+  /** JSONL of answers for offline scoring. */
+  rows?: string;
 }
 
 export type ParsedArgs = { ok: true; options: Options } | { ok: false; error: string };
 
 export function parseArgs(argv: readonly string[], defaultCorpus: string): ParsedArgs {
   const flags = new Set(["--live", "--allow-partial"]);
-  const valued = new Set(["--model", "--out", "--max-requests", "--judge", "--input-workspace", "--corpus", "--revision", "--timeout-ms"]);
+  const valued = new Set(["--model", "--out", "--max-requests", "--judge", "--input-workspace", "--corpus", "--revision", "--timeout-ms", "--rows"]);
   const v = new Map<string, string>();
   const on = new Set<string>();
   for (let i = 0; i < argv.length; i += 1) {
@@ -312,6 +315,10 @@ export function parseArgs(argv: readonly string[], defaultCorpus: string): Parse
   }
   const out = v.get("--out");
   if (!out) return { ok: false, error: "--out <report.md> is required" };
+  const rows = v.get("--rows");
+  if (rows !== undefined && [out, v.get("--corpus") ?? defaultCorpus].some((p) => resolve(p) === resolve(rows))) {
+    return { ok: false, error: "--rows must not be the report or the corpus" };
+  }
   const cap = v.get("--max-requests");
   if (cap === undefined) return { ok: false, error: "--max-requests N is required: the hard request cap has no default" };
   if (!/^[1-9][0-9]*$/.test(cap)) return { ok: false, error: "--max-requests must be a positive integer" };
@@ -341,6 +348,7 @@ export function parseArgs(argv: readonly string[], defaultCorpus: string): Parse
       revision: v.get("--revision") ?? "unknown",
       timeoutMs: Number(timeout),
       allowPartial: on.has("--allow-partial"),
+      ...(rows === undefined ? {} : { rows }),
     },
   };
 }
@@ -505,6 +513,24 @@ export async function runReplay(corpus: readonly CorpusRow[], judge: K20Judge, c
     else if (invalidStreak >= INVALID_ABORT_STREAK) stopped = `stopped after ${INVALID_ABORT_STREAK} consecutive invalid answers (wire shape probably wrong)`;
   }
   return { rows, attempts, cap, ...(stopped ? { stopped } : {}), modelsReported: [...models].sort() };
+}
+
+export const goalHash = (goal: string): string => createHash("sha256").update(goal).digest("hex");
+
+/** One JSON line per goal for offline scoring. No goal text: the hash ties a row to the case it answered. */
+export function renderRows(run: RunResult, judge: K20Judge, synthetic: boolean): string {
+  return run.rows.map((r) => `${JSON.stringify({
+    id: r.row.id,
+    goalSha256: goalHash(r.row.goal),
+    judge: judge.id,
+    model: judge.model,
+    synthetic,
+    outcome: r.outcome,
+    ...(r.modelReported ? { modelReported: r.modelReported } : {}),
+    ...(r.judge ? { kind: r.judge.kind.value, kindConfidence: r.judge.kind.confidence, needsRepo: r.judge.needsRepo, highStakes: r.judge.highStakes } : {}),
+    ...(r.latencyMs === undefined ? {} : { latencyMs: r.latencyMs }),
+    ...(r.usage ? { usage: r.usage } : {}),
+  })}\n`).join("");
 }
 
 /* ----------------------------------------------------------------------- *
@@ -673,15 +699,24 @@ export async function runCli(argv: readonly string[], deps: Deps, defaultCorpus:
     corpusPath: o.corpus,
     generatedAt: new Date(deps.now()).toISOString(),
   });
+  // Before the report: paid answers survive a report path that cannot be written.
+  let rowsError = "";
+  if (o.rows !== undefined) {
+    try {
+      deps.writeFile(o.rows, renderRows(run, prep.prepared.judge, prep.prepared.synthetic));
+    } catch (err) {
+      rowsError = `k20-judge-replay: rows could not be written (${err instanceof Error ? err.name : "error"})\n`;
+    }
+  }
   try {
     deps.writeFile(o.out, text);
   } catch (err) {
-    return { code: 2, stdout: "", stderr: `k20-judge-replay: report could not be written (${err instanceof Error ? err.name : "error"})\n` };
+    return { code: 2, stdout: "", stderr: `k20-judge-replay: report could not be written (${err instanceof Error ? err.name : "error"})\n${rowsError}` };
   }
   const count = (x: Outcome) => run.rows.filter((r) => r.outcome === x).length;
   return {
-    code: 0,
+    code: rowsError ? 2 : 0,
     stdout: `judge=${prep.prepared.judge.id} goals=${run.rows.length} attempts=${run.attempts}/${run.cap} answered=${count("answered")} timeout=${count("timeout")} invalid=${count("invalid")} error=${count("error")} not-run=${count("not-run")}${run.stopped ? ` stopped="${run.stopped}"` : ""}\n`,
-    stderr: "",
+    stderr: rowsError,
   };
 }
