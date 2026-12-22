@@ -504,15 +504,15 @@ export class AutopilotService {
     const tickets = [gate.issued("autopilot_attempt", attemptId), session ? gate.issued("attempt", session.attempt_id) : null];
     return tickets.find((t) => gate.holds(t)) ?? null;
   }
-  /** `autopilot.operate`: an attempt whose acceptance a close stopped may go on, under the ticket of this request. It starts nothing itself. */
+  /** `autopilot.operate`: an attempt whose acceptance or publication a close stopped may go on, under the ticket of this request. It starts nothing itself. */
   continueAttempt(attemptId: string, ticket?: TaskTicket): AutopilotAttempt {
     const gate = this.d.admission;
     if (!gate) throw new Error("the workspace has no admission gate");
     return admitted(this.db, gate, ticket, () => {
       const row = this.row(attemptId);
       if (!row) throw new AttemptNotFound(`unknown attempt ${attemptId}`);
-      const waits = row.state === "settled" || row.state === "accepting" || (row.state === "suspended" && !!row.task_id && this.taskState(row.task_id) === "COMPLETED");
-      if (!waits) throw new Error(`attempt ${attemptId} is ${row.state}; it does not wait for acceptance`);
+      const waits = ["settled", "accepting", "accepted", "publishing"].includes(row.state) || (row.state === "suspended" && !!row.task_id && this.taskState(row.task_id) === "COMPLETED");
+      if (!waits) throw new Error(`attempt ${attemptId} is ${row.state}; it does not wait for acceptance or publication`);
       if (this.db.prepare("SELECT 1 FROM acceptance_runs WHERE attempt_id = ? AND state IN ('preparing','running')").get(attemptId)) throw new Error(`an acceptance run of attempt ${attemptId} is still running`);
       if (gate.holds(this.phaseTicket(attemptId))) throw new Error(`attempt ${attemptId} is not held; the dispatcher drives it`);
       gate.renew(attemptId, ticket);

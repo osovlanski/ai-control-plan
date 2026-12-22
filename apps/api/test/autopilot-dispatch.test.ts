@@ -1053,6 +1053,7 @@ describe("the workspace admission hold (guarded composition)", () => {
       await runTask(a.taskId!);
       await dispatcher().idle();
       expect(ap().attempt(a.id)).toMatchObject({ state: "settled" });
+      writeFileSync(join(rig!.built.tasks.get(a.taskId!)!.worktree_path!, "item-a.txt"), "done\n");
       return a;
     }
 
@@ -1081,6 +1082,36 @@ describe("the workspace admission hold (guarded composition)", () => {
       idle.ok = true;
       await dispatcher().tick(); await dispatcher().idle();
       expect(rig!.built.acceptance!.runs(a.id)).toHaveLength(1);
+    });
+
+    it.each(races)("that passes as the workspace is %s publishes nothing until an operator continues it", async (_name, change) => {
+      const a = await settled(); const secret = operator();
+      idle.ok = true; onExec = change;
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(ap().attempt(a.id)!.state).toBe("accepted");
+      reopen();
+      expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "accepted", detail: expect.stringContaining("task admission blocked") });
+      await dispatcher().idle();
+      expect(rig!.built.publications.list()).toEqual([]);
+      expect(bareRef("os/item-a")).toBe(a.reservationSha);
+      expect((await send(`attempts/${a.id}/continue`, secret)).statusCode).toBe(200);
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(ap().attempt(a.id)!.state).toBe("published");
+      expect(gh.prs).toHaveLength(1);
+    });
+
+    it("whose publication a close stopped is reported, not driven, until an operator continues it", async () => {
+      const a = await settled(); const secret = operator();
+      idle.ok = true;
+      const read = gh.getBranchSha.bind(gh); const fire = once(cycle);
+      gh.getBranchSha = async (repo, branch) => { const sha = await read(repo, branch); fire(); return sha; };
+      await dispatcher().tick(); await dispatcher().idle(); await dispatcher().tick(); await dispatcher().idle();
+      expect(ap().attempt(a.id)!.state).toBe("publishing");
+      expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "publishing", detail: expect.stringContaining("task admission blocked") });
+      expect(gh.prs).toEqual([]);
+      expect((await send(`attempts/${a.id}/continue`, secret)).statusCode).toBe(200);
+      await dispatcher().tick(); await dispatcher().idle();
+      expect(gh.prs).toHaveLength(1);
     });
 
     it("cannot be continued while a run of the old generation is still finishing, nor renewed without a current request", async () => {

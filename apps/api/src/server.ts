@@ -244,6 +244,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * Agentic OS C2a: the requests that create, wake, reserve or schedule work. In the guarded composition each takes its
  * admission ticket as it arrives, before authentication, and is refused in any other generation. Stopping work (cancel,
  * autopilot stop, confirm-stopped, stop-unit) is never here. Handoff and candidate choice are provider paths (C2b).
+ * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
   "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
@@ -253,6 +254,7 @@ const TICKETED = new Set([
   "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
   "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
+  "POST /api/autopilot/publications/:id/resolve",
 ]);
 
 export function buildServer(deps: ServerDeps): BuiltServer {
@@ -404,6 +406,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     ...(publicationGitHub ? { github: publicationGitHub } : {}),
     ...(deps.autopilotGit ? { git: deps.autopilotGit } : {}),
     ...(deps.publicationSleep ? { sleep: deps.publicationSleep } : {}),
+    ...(admission ? { admission } : {}),
   });
   // P0-3: the close timer's schedule, from the windows this database holds (the gate rewrites it at every launch check).
   const syncSchedule = () => {
@@ -948,7 +951,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.get<{ Params: { id: string } }>("/api/autopilot/attempts/:id/acceptance", read.tasks, (req) => ({ runs: acceptance?.runs(req.params.id) ?? [] }));
   app.get("/api/autopilot/publications", read.tasks, () => ({ publications: publications.list(50) }));
   app.post<{ Params: { id: string }; Body: { action?: unknown } }>("/api/autopilot/publications/:id/resolve", operate, async (req, reply) => {
-    try { const resolved = await publications.resolve(req.params.id, req.body?.action, operatorKid(req)); dispatcher.kick(); return resolved; } catch (err) {
+    try { const resolved = await publications.resolve(req.params.id, req.body?.action, operatorKid(req), tickets.get(req)); dispatcher.kick(); return resolved; } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
       if (err instanceof PublicationRefused) return reply.status(409).send({ error: err.message });
       throw err;
     }
