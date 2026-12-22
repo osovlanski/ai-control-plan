@@ -473,6 +473,26 @@ export class AutopilotService {
     })();
   }
 
+  /**
+   * Agentic OS C2b-3: an operator ends a `reserving` attempt whose admission generation is over, after the
+   * dispatcher looked for its ref. `cancelled`, so the item is retried only by a requeue in the current generation.
+   * A ref of ours is recorded and kept: the retry reuses it. Allowed under a hold, since it only stops work.
+   */
+  reservationAbandoned(attemptId: string, reason: string, ref?: { sha: string; outcome: "owned" }): AutopilotAttempt {
+    return this.db.transaction(() => {
+      const row = this.row(attemptId);
+      if (row?.state !== "reserving") throw new Error(`attempt ${attemptId} is ${row?.state ?? "unknown"}, not reserving`);
+      if (!this.reservationIsStale(attemptId)) throw new Error(`attempt ${attemptId} belongs to the current admission generation; the dispatcher finishes it`);
+      if (ref) this.reservationOwned(attemptId, ref.sha, ref.outcome);
+      this.finalize(row, "cancelled", reason);
+      return this.toAttempt(this.row(attemptId)!);
+    }).immediate();
+  }
+  /** Whether the generation this attempt was reserved in is over. Never in the unguarded composition. */
+  reservationIsStale(attemptId: string): boolean {
+    return !!this.d.admission?.over(this.d.admission.issued("autopilot_attempt", attemptId));
+  }
+
   /** `reserving` → `external`: the ref belongs to another lane. Never re-run. */
   external(attemptId: string): AutopilotAttempt {
     return this.db.transaction(() => {

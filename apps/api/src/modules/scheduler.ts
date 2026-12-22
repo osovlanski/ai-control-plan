@@ -1285,7 +1285,7 @@ export class Scheduler {
     const taskId = dispatch.task_id;
     if (this.d.tasks.get(taskId)?.state === 'CANCELLED') { this.phase(id, 'cancelled'); return; }
     // The dispatch runs under the ticket it was reserved with, whoever drives it now. Once that generation is over
-    // it stays `reserved` and untouched, also after a reopen: a cancel ends it, and recovering it is a later slice.
+    // it is never started, also after a reopen: the next tick or boot parks it (`parkStale`).
     const ticket = this.d.admission?.issued('dispatch', id);
     if (this.blocked(ticket)) return;
     // A continuation that had to defer for a slot: the operator's target and the
@@ -1658,6 +1658,45 @@ export class Scheduler {
     })();
     this.publish(dispatch.task_id);
     this.arm();
+  }
+  /**
+   * Agentic OS C2b-3: a dispatch whose admission generation is over and which provably never entered a provider.
+   * It gives back its slot, account and handoff claim, and the task pauses for an operator (`/wait` after the
+   * reopen). It never becomes a new wait: a later tick would serve that, and so renew what the close ended.
+   * Allowed under a hold, since it only stops work. False when there is nothing to park, or no proof yet.
+   */
+  private parkStale(seen: Dispatch): boolean {
+    const gate = this.d.admission;
+    if (!gate || this.inFlight.has(seen.dispatch_id)) return false;
+    let released: Released[] = [];
+    const parked = this.d.db.transaction((): boolean => {
+      const dispatch = this.dispatch(seen.dispatch_id);
+      if (!['reserved', 'start_attempted'].includes(dispatch.phase) || this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING') return false;
+      if (!gate.over(gate.issued('dispatch', dispatch.dispatch_id))) return false;
+      if (this.d.db.prepare('SELECT 1 FROM runs WHERE dispatch_id = ? OR execution_request_id = ?').get(dispatch.dispatch_id, dispatch.dispatch_id)) return false;
+      const attempt = this.attempts.forDispatch(dispatch.dispatch_id);
+      // The entry invariant (packet 2.4.1): only a commit moves an attempt past `held`, and it comes before the provider call.
+      // With no attempt at all, a Harness start with no session after the recovery window is the proof `repark` uses.
+      const notEntered = dispatch.phase === 'reserved' || (attempt ? ['queued', 'held'].includes(attempt.state) || attempt.exit_proof === 'never_entered'
+        : dispatch.execution_path === 'harness' && this.now().getTime() - Date.parse(dispatch.updated_at) >= RECOVERY_WINDOW_MS);
+      if (!notEntered) return false;
+      this.releaseDispatchInTx(dispatch, ADMISSION_REFUSAL);
+      if (attempt?.state === 'held') released = this.attempts.finalize(attempt, 'never_entered', ADMISSION_REFUSAL);
+      else if (attempt) this.attempts.dropQueued(attempt.attempt_id, ADMISSION_REFUSAL);
+      this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'harness_error'); // as in `parkEntryRefused`
+      this.record(dispatch.task_id, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: ADMISSION_REFUSAL, held: true });
+      return true;
+    }).immediate();
+    if (!parked) return false;
+    this.afterRelease(released);
+    this.publish(seen.task_id);
+    return true;
+  }
+  private parkStaleDispatches(): void {
+    if (!this.d.admission) return;
+    for (const d of this.d.db.prepare("SELECT * FROM dispatches WHERE phase IN ('reserved','start_attempted')").all() as Dispatch[]) {
+      try { this.parkStale(d); } catch (error) { this.d.onError?.(error); }
+    }
   }
   /** qcq-05: whether the bound on the condition this dispatch consumed has closed. */
   private windowClosedFor(dispatch: Dispatch): boolean {
@@ -2042,6 +2081,8 @@ export class Scheduler {
         if (session) {
           this.d.db.prepare("UPDATE dispatches SET phase = 'started', session_id = ?, updated_at = ? WHERE dispatch_id = ?").run(session.id, this.iso(), dispatch.dispatch_id);
           this.record(dispatch.task_id, 'dispatch.started', dispatch.condition_generation, dispatch.dispatch_id, { sessionId: session.id, recovered: true });
+        } else if (this.parkStale(dispatch)) {
+          continue;
         } else if (dispatch.phase === 'reserved') {
           const held = this.attempts.forDispatch(dispatch.dispatch_id);
           if (held?.state === 'held' && this.attempts.accountChanged(held)) {
@@ -2299,9 +2340,9 @@ export class Scheduler {
     // The sweep deadline advances HERE, on the sweep actually happening. Every
     // wait excluded from an exact deadline depends on this cadence being bounded.
     this.nextSweepAt = this.now().getTime() + RECHECK_MS;
-    // Under a hold only ended work gives its claims back. The durable "was disabled" mark below stays unread, so the
+    // Under a hold only ended work, and work that can no longer start, gives its claims back. The durable "was disabled" mark below stays unread, so the
     // first open tick still sees it.
-    if (this.enabled && this.blocked(ticket)) { this.lastTick = this.iso(); this.releaseIdleClaims(); return; }
+    if (this.enabled && this.blocked(ticket)) { this.lastTick = this.iso(); this.parkStaleDispatches(); this.releaseIdleClaims(); return; }
     // Recorded even while disabled: the next enable needs to know it was off.
     const wasDisabled = this.schedules.observeEnabled(this.enabled);
     if (!this.enabled) return;
@@ -2316,6 +2357,7 @@ export class Scheduler {
     // permanent starvation.
     this.schedules.drain(ticket);
     // Bounded re-evaluation: a missed release event costs one tick, never a hang.
+    this.parkStaleDispatches();
     this.releaseIdleClaims();
     await this.grantPass(ticket).catch(error => this.d.onError?.(error));
     for (const d of this.d.db.prepare("SELECT * FROM dispatches WHERE phase = 'reserved'").all() as Dispatch[]) {
@@ -2325,7 +2367,7 @@ export class Scheduler {
       void this.wake(r.task_id, r.generation, 'timer', ticket).catch(error => this.d.onError?.(error));
     }
     for (const d of this.d.db.prepare("SELECT * FROM dispatches WHERE phase = 'start_attempted' AND execution_path = 'harness'").all() as Dispatch[]) {
-      // Under the gate a start whose generation is over is not turned into a fresh wait; its recovery is a later slice.
+      // Under the gate a start whose generation is over is not turned into a fresh wait. What could be proven is parked above.
       if (this.blocked(this.d.admission?.issued('dispatch', d.dispatch_id))) continue;
       if (!this.inFlight.has(d.dispatch_id) && this.now().getTime() - Date.parse(d.updated_at) >= RECOVERY_WINDOW_MS &&
           !this.d.db.prepare('SELECT 1 FROM runs WHERE execution_request_id = ?').get(d.dispatch_id)) this.repark(d, 'start_ambiguous');

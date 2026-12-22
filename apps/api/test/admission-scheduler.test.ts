@@ -160,25 +160,24 @@ describe.each([true, false])("a reserved dispatch (Harness=%s)", (harness) => {
       await s.tick(); await drain();
       const restarted = scheduler();
       await restarted.tick(); await drain();
-      expect(restarted.dispatches(id)).toEqual([stopped]);
-      expect(built.tasks.get(id)?.state).toBe("ROUTING");
+      expect(restarted.dispatches(id)).toMatchObject([{ dispatch_id: stopped!.dispatch_id, phase: "reparked", reason: "admission_blocked" }]);
+      expect(built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "harness_error" });
+      expect(live()).toEqual([]);
       expect(provider).not.toHaveBeenCalled();
       expect(count("runs")).toBe(0);
-      // Stopping is always allowed: the operator can end the stuck task.
+      // Stopping is always allowed: the operator can end the parked task.
       await restarted.cancel(id);
       expect(built.tasks.get(id)?.state).toBe("CANCELLED");
-      expect(restarted.dispatches(id)[0]?.phase).toBe("cancelled");
-      expect(live()).toEqual([]);
     });
   });
 
-  it("whose authority was never recorded does not start", async () => {
+  it("whose authority was never recorded does not start, and is parked", async () => {
     await boot({ harness }); const provider = starts();
     const s = scheduler({ boundary: async (at) => { if (at === "reserved") peer.exec("DELETE FROM admission_permits"); } });
     const id = waiting(s);
     await s.runNow(id, 1, false, admission.capture());
     await s.tick(); await drain();
-    expect(s.dispatches(id)).toEqual([expect.objectContaining({ phase: "reserved" })]);
+    expect(s.dispatches(id)).toEqual([expect.objectContaining({ phase: "reparked", reason: "admission_blocked" })]);
     expect(provider).not.toHaveBeenCalled();
   });
 });

@@ -69,7 +69,7 @@ import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTok
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
 import { AcceptanceRunner, agentAcceptanceExecutor, pnpmStorePrefetch, type AcceptanceExecutor } from "./modules/acceptance-run.js";
 import { renderScope } from "./modules/autopilot-scope.js";
-import { AutopilotDispatcher, type DispatchGit } from "./modules/autopilot-dispatcher.js";
+import { AbandonRefused, AutopilotDispatcher, type DispatchGit } from "./modules/autopilot-dispatcher.js";
 import { QuotaProbeService, type QuotaProbeFn } from "./modules/quota-probe.js";
 import { ModelCatalogService, CATALOG_REVISION, type CatalogSource } from "./modules/model-catalog.js";
 import { harnessOf } from "./modules/composer/ports.js";
@@ -930,6 +930,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // A blocked attempt is final and never retried; the operator may turn it into a failed one (counts toward attemptsPerItem).
   app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/requeue", operate, (req, reply) => {
     try { const attempt = guarded(req, () => autopilot.requeue(req.params.id, operatorKid(req))); dispatcher.kick(); return { attempt }; } catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+  // C2b-3, guarded composition only: ends a `reserving` attempt a close left behind. It stops work, so it takes no ticket.
+  if (admission) app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/abandon", operate, async (req, reply) => {
+    try { return { attempt: await dispatcher.abandonReservation(req.params.id, operatorKid(req)) }; } catch (err) {
+      return reply.status(err instanceof AbandonRefused ? err.status : 502).send({ error: message(err) });
+    }
   });
   app.get<{ Params: { id: string } }>("/api/autopilot/attempts/:id/acceptance", read.tasks, (req) => ({ runs: acceptance?.runs(req.params.id) ?? [] }));
   app.get("/api/autopilot/publications", read.tasks, () => ({ publications: publications.list(50) }));
