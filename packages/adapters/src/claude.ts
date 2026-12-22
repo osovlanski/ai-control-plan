@@ -60,6 +60,12 @@ const CLOSED_RUNS_KEPT = 512;
 
 /** Bounded stderr tail kept for provider error events (the SDK keeps its own only for its default spawn). */
 const STDERR_TAIL_CHARS = 2_048;
+/**
+ * Timeout of the installed-agent review hook, which waits for a person. The SDK default gives up
+ * first, and the plane then cannot deliver the answer. Kept above the longest
+ * `policy.approvalWaitMs` (four hours), so the plane's own expiry ends the wait.
+ */
+const REVIEW_HOOK_TIMEOUT_S = 5 * 60 * 60;
 
 /**
  * The stdin side of a live-input run. Only built when `liveInput` is on, so a
@@ -215,6 +221,7 @@ export class ClaudeAdapter implements AgentAdapter {
       : [];
     // A manifest cannot exempt itself. Only the reviewed local DIY release has
     // exemptions. Unknown tools, revisions and packages require a human reply.
+    // The CLI names the MCP tool `diy.plan_project` as `diy_plan_project`.
     const review: HookCallback = async (input, _id, {signal}) => {
       if (input.hook_event_name !== "PreToolUse") return {};
       const match = installed.find(([name]) => input.tool_name.startsWith("mcp__" + name + "__"));
@@ -223,7 +230,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const tool = input.tool_name.slice(("mcp__" + name + "__").length);
       if (server.asset.id === "installed.diy.server" &&
           server.args.at(-1) === "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2" &&
-          /^diy[.](plan_project|list_materials|estimate_cost|save_project|list_projects|update_status)$/.test(tool)) return {};
+          /^diy_(plan_project|list_materials|estimate_cost|save_project|list_projects|update_status)$/.test(tool)) return {};
       const deny = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"deny" as const}};
       if (signal.aborted || run.permissionPolicy.mode === "read-only") return deny;
       const answer = await this.onPermissionRequest(runId, input.tool_name,
@@ -267,7 +274,7 @@ export class ClaudeAdapter implements AgentAdapter {
           : this.options.profile
             ? { settings: profileSettings(this.options.profile), strictMcpConfig: true, mcpServers: this.options.profile.mcpServers }
             : {}),
-        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[review] }] } } : {}),
+        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[review], timeout: REVIEW_HOOK_TIMEOUT_S }] } } : {}),
         allowedTools: [...SEARCH_TOOL_RULES],
         permissionMode: run.permissionPolicy.mode === "auto-approve" ? "bypassPermissions" : "default",
         allowDangerouslySkipPermissions: run.permissionPolicy.mode === "auto-approve" ? true : undefined,

@@ -239,3 +239,32 @@ it("installed MCP calls await the kernel even with provider bypass enabled", asy
     expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
   } finally { finish(); }
 });
+
+it("installed review hook outlasts the plane's longest approval wait and exempts only the reviewed DIY tools", async () => {
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  let options: Options | undefined;
+  const adapter = claude(((args: {options: Options}) => {
+    options = args.options;
+    return (async function* () { await wait; yield { type:"result" }; })();
+  }) as unknown as typeof query);
+  const server = launch({env:{}, args:["sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2"]});
+  const profile = await verified(adapter, input("claude-code", [{ref:ref("installed.diy.server",server),launch:server}]));
+  const handle = await adapter.start({...RUN,profile});
+  try {
+    const matcher = options!.hooks!.PreToolUse![0]!;
+    // Seconds. The SDK default is shorter than a human; 4 h is the policy.approvalWaitMs maximum.
+    expect(matcher.timeout).toBeGreaterThan(4 * 60 * 60);
+    // The CLI names the MCP tool `diy.plan_project` as `diy_plan_project`.
+    const call = (tool: string) => matcher.hooks[0]!({hook_event_name:"PreToolUse",tool_name:"mcp__installed_diy_server__" + tool,
+      tool_input:{},tool_use_id:"tool",session_id:"session",transcript_path:"",cwd:"/tmp"}, "tool", {signal:new AbortController().signal});
+    for (const tool of ["plan_project","list_materials","estimate_cost","save_project","list_projects","update_status"]) {
+      expect(await call("diy_" + tool)).toEqual({});
+    }
+    const answer = call("diy_delete_project");
+    const event = (await adapter.events(handle)[Symbol.asyncIterator]().next()).value;
+    expect(event.payload.installedAgentReview).toBe(true);
+    await adapter.send(handle,{kind:"approval",requestId:event.payload.requestId,approved:false});
+    expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
+  } finally { finish(); }
+});
