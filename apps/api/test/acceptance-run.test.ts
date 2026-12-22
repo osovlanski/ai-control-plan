@@ -18,6 +18,8 @@ import {
   AcceptanceRunner, agentAcceptanceExecutor, parseBacklogAcceptance, type AcceptanceExecutor, type AcceptanceDeps,
   pnpmStorePrefetch, workspaceBinTargets,
 } from "../src/modules/acceptance-run.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
+import { TaskAdmission } from "../src/modules/task-admission.js";
 import { criteriaAtSha, criteriaShas } from "../src/modules/acceptance-criteria.js";
 
 const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
@@ -407,6 +409,125 @@ describe("G25 stop and the window during acceptance", () => {
     const out = await runner(w).accept(w.attemptId);
     expect(out.started && out.run.deadlineBound).toBe("budget");
     expect(attemptState(w)).toEqual({ state: "failed", reason: "budget_exhausted: acceptance cut at the deadline" });
+  }, 15_000);
+});
+
+/** Agentic OS C2c-1: `peer` is the custodian, a second connection that moves the workspace at an exact point of a run. */
+describe("the workspace admission hold", () => {
+  let operations = 0;
+  function admissionOf(w: World) {
+    const peer = openDb(join(w.root, "plane.db")); dbs.push(peer);
+    const move = (action: "close" | "settle" | "reopen") => recordAdmission(peer, { workspace: "personal", operation: `op-${++operations}`, actor: "operator", reason: "maintenance", action, expected: readAdmission(peer, "personal") });
+    recordAdmission(peer, { workspace: "personal", operation: `op-${++operations}`, actor: "operator", reason: "fixture", action: "initialize", prior: "open", expected: null });
+    move("reopen");
+    const gate = new TaskAdmission(w.db, "personal");
+    const ticket = gate.capture();
+    const hold = () => { move("close"); move("settle"); };
+    return { gate, hold, cycle: () => { hold(); move("reopen"); }, extra: { admission: { gate, ticketOf: () => ticket } } };
+  }
+  const once = (fn: () => void) => { let done = false; return () => { if (!done) { done = true; fn(); } }; };
+  /** Moves the workspace when command number `at` starts (0 is the first). */
+  function movingExecutor(at: number, change: () => void) {
+    const real = localExecutor(); let i = 0; const ran: string[] = [];
+    return { ran, executor: { ...real, exec: (req: Parameters<AcceptanceExecutor["exec"]>[0], signal: AbortSignal) => { ran.push(req.command); if (i++ === at) change(); return real.exec(req, signal); } } as AcceptanceExecutor };
+  }
+  const runsOf = (w: World) => (w.db.prepare("SELECT COUNT(*) AS n FROM acceptance_runs").get() as { n: number }).n;
+  const races = ["hold", "cycle"] as const;
+
+  it.each(races)("starts nothing and changes nothing after a %s", async (change) => {
+    const w = setup(cmds(["true", true])); const a = admissionOf(w); a[change]();
+    const head = g(w.worktree, "rev-parse", "HEAD");
+    expect(await runner(w, localExecutor(), a.extra).accept(w.attemptId)).toEqual({ started: false, reason: "task admission blocked", attemptState: "settled" });
+    expect(runsOf(w)).toBe(0);
+    expect(g(w.worktree, "rev-parse", "HEAD")).toBe(head); // no checkpoint commit either
+  });
+
+  it("does not suspend or fail an attempt under a hold, whatever its window says", async () => {
+    const w = setup(cmds(["true", true]), { windowMs: 500 }); const a = admissionOf(w); a.hold();
+    await runner(w, localExecutor(), a.extra).accept(w.attemptId);
+    expect(attemptState(w)).toEqual({ state: "settled", reason: null });
+  });
+
+  it.each(races)("writes no run when a %s lands after the checkpoint", async (change) => {
+    const w = setup(cmds(["true", true])); const a = admissionOf(w);
+    let reads = 0; const holds = a.gate.holds.bind(a.gate);
+    a.gate.holds = (t) => { const answer = holds(t); if (++reads === 2) a[change](); return answer; }; // the check before the checkpoint passes, then the workspace moves
+    const x = localExecutor();
+    expect(await runner(w, x, a.extra).accept(w.attemptId)).toMatchObject({ started: false, reason: "task admission blocked", attemptState: "settled" });
+    expect(runsOf(w)).toBe(0);
+    expect(x.seen).toEqual([]);
+  });
+
+  it.each(races)("runs no command when a %s lands during the dependency fetch, and keeps the attempt for later", async (change) => {
+    const w = setup(cmds(["true", false])); const a = admissionOf(w); const x = localExecutor();
+    const out = await runner(w, x, { ...a.extra, prefetch: async () => { a[change](); } }).accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(x.seen).toEqual([]);
+    expect(out.run).toMatchObject({ state: "cut", reason: expect.stringContaining("task admission blocked"), commands: [{ status: "pending" }] });
+    expect(attemptState(w)).toEqual({ state: "suspended", reason: "admission_blocked: acceptance stopped; an operator continues it" });
+    expect(existsSync(out.run.snapshotPath!)).toBe(false);
+  });
+
+  it.each(races)("fetches no dependency when a %s lands while the snapshot is made", async (change) => {
+    const w = setup(cmds(["true", true])); const a = admissionOf(w); let fetched = 0; let reads = 0;
+    const holds = a.gate.holds.bind(a.gate);
+    a.gate.holds = (t) => { if (++reads === 3) queueMicrotask(a[change]); return holds(t); }; // the third proof commits the run; the workspace moves right after
+    const out = await runner(w, localExecutor(), { ...a.extra, prefetch: async () => { fetched++; } }).accept(w.attemptId);
+    expect(out.started && out.run.state).toBe("cut");
+    expect(fetched).toBe(0);
+  });
+
+  it("does not start the agent's own preparing step either", async () => {
+    const w = setup(cmds(["true", true]), { worktreeChange: (wt) => {
+      writeFileSync(join(wt, "pnpm-workspace.yaml"), "packages:\n  - tool\n"); mkdirSync(join(wt, "tool"));
+      writeFileSync(join(wt, "tool/package.json"), JSON.stringify({ name: "tool", bin: "cli.js" })); writeFileSync(join(wt, "tool/cli.js"), "x\n");
+    } });
+    const a = admissionOf(w); const open = localExecutor(); const held = localExecutor();
+    await runner(w, held, { ...a.extra, prefetch: async () => { a.hold(); } }).accept(w.attemptId);
+    expect(held.seen).toEqual([]);
+    w.db.prepare("UPDATE autopilot_attempts SET state = 'settled' WHERE id = ?").run(w.attemptId);
+    await runner(w, open).accept(w.attemptId); // the same tree without the gate does run it, before the one command
+    expect(open.seen).toHaveLength(2);
+  });
+
+  it.each(races)("lets the running command finish after a %s, records it, and starts no next one", async (change) => {
+    const w = setup(cmds(["echo first", true], ["echo second", false])); const a = admissionOf(w);
+    const m = movingExecutor(0, a[change]);
+    const r = runner(w, m.executor, a.extra);
+    const out = await r.accept(w.attemptId);
+    if (!out.started) throw new Error(out.reason);
+    expect(m.ran).toEqual(["echo first"]);
+    expect(out.run).toMatchObject({ state: "cut", commands: [{ status: "passed", exitCode: 0 }, { status: "pending" }] });
+    expect(attemptState(w).state).toBe("suspended");
+    // Nothing takes it up again by itself, in this process or after a restart.
+    await r.reconcileOnBoot();
+    expect(await r.accept(w.attemptId)).toMatchObject({ started: false, reason: "task admission blocked" });
+    expect(m.ran).toEqual(["echo first"]);
+  });
+
+  it("blocks the attempt when a command that is not replay-safe had already run", async () => {
+    const w = setup(cmds(["echo deploy", false], ["echo second", true])); const a = admissionOf(w);
+    await runner(w, movingExecutor(0, a.hold).executor, a.extra).accept(w.attemptId);
+    expect(attemptState(w)).toEqual({ state: "blocked", reason: "acceptance stopped by the admission hold after a command that is not replay-safe" });
+  });
+
+  it.each([["passes", "true", "passed", "accepted"], ["fails", "false", "failed", "failed"]] as const)("records the verdict when the last command %s after the close", async (_name, command, run, attempt) => {
+    const w = setup(cmds([command, true])); const a = admissionOf(w);
+    const out = await runner(w, movingExecutor(0, once(a.hold)).executor, a.extra).accept(w.attemptId);
+    expect(out.started && out.run.state).toBe(run);
+    expect(attemptState(w).state).toBe(attempt);
+  });
+
+  it.each(races)("does not replay a crashed run after a %s", async (change) => {
+    const w = setup(cmds(["sleep 1", true])); const a = admissionOf(w);
+    void runner(w, localExecutor({ hang: true }), a.extra).accept(w.attemptId).catch(() => {});
+    await waitFor(() => (w.db.prepare("SELECT state FROM acceptance_runs").get() as { state: string } | undefined)?.state === "running");
+    a[change]();
+    const db2 = openDb(join(w.root, "plane.db")); dbs.push(db2);
+    const x = localExecutor(); const booted = runner({ ...w, db: db2 }, x, a.extra);
+    expect((await booted.reconcileOnBoot())[0]!.state).toBe("crashed");
+    expect(await booted.accept(w.attemptId)).toMatchObject({ started: false, reason: "task admission blocked", attemptState: "accepting" });
+    expect(x.seen).toEqual([]);
   }, 15_000);
 });
 

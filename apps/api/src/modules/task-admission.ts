@@ -69,6 +69,13 @@ export class TaskAdmission {
       .run(kind, subject, ticket!.epoch, ticket!.generation);
   }
 
+  /** An operator's request takes over an Autopilot attempt whose own generation is over. Nothing renews by itself. */
+  renew(attemptId: string, ticket?: TaskTicket): void {
+    this.check(ticket);
+    this.db.prepare("INSERT OR REPLACE INTO admission_permits (kind, subject, epoch, generation) VALUES ('autopilot_attempt', ?, ?, ?)")
+      .run(attemptId, ticket!.epoch, ticket!.generation);
+  }
+
   /** The ticket a reservation was made under; null when none was recorded, which authorizes nothing. */
   issued(kind: Reserved, subject: string): TaskTicket {
     const row = this.db.prepare("SELECT epoch, generation FROM admission_permits WHERE kind = ? AND subject = ?")

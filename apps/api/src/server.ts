@@ -64,7 +64,7 @@ import { registerAcceptanceCriteriaRoute } from "./modules/acceptance-criteria.j
 import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
 import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
 import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
-import { AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
+import { AttemptNotFound, AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
 import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
 import { AcceptanceRunner, agentAcceptanceExecutor, pnpmStorePrefetch, type AcceptanceExecutor } from "./modules/acceptance-run.js";
@@ -252,7 +252,7 @@ const TICKETED = new Set([
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
   "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
-  "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/externals/:id/resolve",
+  "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
 ]);
 
 export function buildServer(deps: ServerDeps): BuiltServer {
@@ -420,6 +420,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       db, now, executor: acceptanceExecutor, bounds: config.autopilot,
       backlog: { repoPath: backlogRepo.path },
       snapshotsRoot: deps.acceptanceSnapshotsRoot ?? join(agentUser!.worktreesRoot, "acceptance"),
+      ...(admission ? { admission: { gate: admission, ticketOf: (id: string) => autopilot.phaseTicket(id) } } : {}),
       agentIdle: deps.acceptanceAgentIdle ?? agentIdleFromConfig(config),
       // The wrapper points pnpm at this store (setup/accept-as-agent); the plane fills it before each run.
       ...(!deps.acceptanceExecutor && agentUser ? { prefetch: pnpmStorePrefetch(join(dirname(agentUser.worktreesRoot), "pnpm-store")) } : {}),
@@ -930,6 +931,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // A blocked attempt is final and never retried; the operator may turn it into a failed one (counts toward attemptsPerItem).
   app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/requeue", operate, (req, reply) => {
     try { const attempt = guarded(req, () => autopilot.requeue(req.params.id, operatorKid(req))); dispatcher.kick(); return { attempt }; } catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+  // C2c-1, guarded composition only: what a close stopped after the session goes on under this request.
+  if (admission) app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/continue", operate, (req, reply) => {
+    try { const attempt = autopilot.continueAttempt(req.params.id, tickets.get(req)); dispatcher.kick(); return { attempt }; } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+      return reply.status(err instanceof AttemptNotFound ? 404 : 409).send({ error: message(err) });
+    }
   });
   // C2b-3, guarded composition only: ends a `reserving` attempt a close left behind. It stops work, so it takes no ticket.
   if (admission) app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/abandon", operate, async (req, reply) => {

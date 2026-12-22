@@ -1418,7 +1418,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Session input:** a message is stored, retried and sent only under a ticket. One stored before a close but not sent stays `queued` with reason `admission_blocked`; sending it again with the same client id delivers it, and no event does.
 - **Not covered:** an approval recorded before a close is still delivered to its running session, and a session in `auto-approve` still answers itself. What a close does to running sessions is an open owner decision for D. Boot recovery and stale reservations are C2b-3.
 
-## 2026-12-22 — Workspace admission for recovery, slice C2b-3 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission for recovery, slice C2b-3 (SHIPPED staged only, PR #579)
 
 - **Decision:** a dispatch whose admission generation is over and which provably never entered a provider is parked by the next tick or boot, also under the hold: slot, account and handoff claim are released and the task pauses `WAITING_INPUT`/`harness_error`. It never becomes a new wait, because a later tick would serve that. `/wait` after the reopen continues it.
 - **Proof used:** phase `reserved`, or an attempt still `queued`/`held` or dropped `never_entered`. A start that may have entered keeps its existing recovery; on the legacy path that is still an operator's cancel.
@@ -1426,3 +1426,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Groups:** at boot a held candidate of an old generation is dropped, not requeued, and the group settles without it. A candidate that was never granted is still demand.
 - **Autopilot:** a stale `reserving` attempt has one exit, the operator route `POST /api/autopilot/attempts/:id/abandon` (guarded composition only). It reads GitHub first, never deletes a ref, and ends the attempt `cancelled`, so only a requeue retries the item. A create that lands later names the attempt, so the retry reuses it.
 - **Unchanged:** the lease sweep and Harness boot recovery already only record outcomes; tests now pin that they start no successor under a hold or after it.
+
+## 2026-12-22 — Workspace admission for acceptance runs, slice C2c-1 (PROPOSED until merged)
+
+- **Decision (itay, 2026-12-22):** acceptance runs and publications that a hold stopped are parked. They wait for an operator after the reopen and are never requeued by themselves.
+- **Ticket:** acceptance is still the work of the request its session ran under, so it uses that session's `attempt` permit, or the attempt's `autopilot_attempt` permit when an operator renewed it. No new permit kind and no migration. One run keeps one ticket from start to end.
+- **Where it is proved:** before the checkpoint commit, in the transaction that writes the run row, before the dependency fetch and the bin-target step, and in the transaction that records each command as `running`. The checks before the fetch and the bin-target step narrow the gap but cannot close it.
+- **A command already running finishes and is recorded.** If it was the last one, the run gets its normal verdict, also under the hold. Otherwise the run is `cut`, and the attempt is `suspended`, or `blocked` when a command that is not replay-safe had already run.
+- **Exit:** `POST /api/autopilot/attempts/:id/continue` (operate, guarded composition only) renews the permit under the current generation. It refuses while the attempt is not held or a run is still going.
+- **Not covered:** a passed run under a hold leaves the attempt `accepted`, and the publication that follows is not guarded until C2c-2.

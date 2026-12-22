@@ -365,6 +365,9 @@ export class AutopilotDispatcher {
           return drove("suspended with work left; the scheduler resumes it");
         }
         if (this.busy.has(`accept:${a.id}`)) return drove("acceptance is running");
+        if (this.d.admission && !this.d.admission.holds(this.d.autopilot.phaseTicket(a.id))) {
+          return drove(`${ADMISSION_BLOCKED}: its session belongs to an earlier generation; an operator continues it`);
+        }
         this.runInBackground(a.id, `accept:${a.id}`, async () => {
           const out = await acceptance.accept(a.id);
           this.log("info", `acceptance for ${a.id}: ${out.started ? `${out.run.state} → attempt ${out.attemptState}` : `not started (${out.reason})`}`);
