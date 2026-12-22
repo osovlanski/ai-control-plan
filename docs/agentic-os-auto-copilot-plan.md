@@ -277,7 +277,7 @@ names a different product, it is not integrated anywhere in either repo.
 | Item | Status | Evidence |
 |---|---|---|
 | `TypeSafeDecisionProvider` behind the `DecisionProvider` seam | SHIPPED | `decision-typesafe.ts`, `decision-typesafe.test.ts` |
-| Role | **offline only**: floor discovery (`decision:floor-discovery`), Jev first and Haiku behind it, pinned `jev-1.13` (owner yes, 2026-10-21) | PROJECT_MEMORY 2026-10-04 / 2026-10-21 |
+| Role | **offline only**: floor discovery (`decision:floor-discovery`), Jev first and Haiku behind it, pinned `jev-1.16` (owner yes 2026-10-21 for Jev; version moved from 1.13 on 2026-12-22) | PROJECT_MEMORY 2026-10-04 / 2026-10-21 |
 | Hot path | **none, by owner decision**: the tool gate reads rules and deterministic floors only | PROJECT_MEMORY "Owner decision: M16 converts" |
 | Measured | p50 303 ms, $0.047 per 1,000 decisions via OpenRouter, 0/150 benign removed, agrees with 29/29 floors; §7.2 risk-cross bar FAILED for Jev and Haiku | PROJECT_MEMORY 2026-10-04 |
 | Live operator config | missing `decisions.typesafeApiKeyRef` / `typesafeRoute` | O2, 2026-11-05 |

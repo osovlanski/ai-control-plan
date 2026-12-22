@@ -27,9 +27,11 @@ import type { DecisionServiceConfig } from "./decision.js";
 
 /**
  * The Jev version floor discovery sends, pinned so a vendor alias move cannot
- * change what the job measured (2026-10-04: 29/29 corpus floors, p50 303 ms).
+ * change what the job measured. Moved from 1.13 on 2026-12-22 (owner yes) after
+ * a synthetic tool-gate comparison: see docs/project-memory-log.md. The 1.13
+ * job figures (29/29 corpus floors, p50 303 ms) have not been re-measured.
  */
-export const DISCOVERY_TYPESAFE_MODEL = "jev-1.13";
+export const DISCOVERY_TYPESAFE_MODEL = "jev-1.16";
 
 export type DiscoveryJudgeId = "typesafe" | "model";
 

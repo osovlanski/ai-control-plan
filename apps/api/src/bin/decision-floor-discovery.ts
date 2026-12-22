@@ -7,7 +7,7 @@
  * and writes floor CANDIDATES for a human to accept. It never gates anything.
  *
  * The judge is `decisions.discoveryProvider`: Jev (`typesafe`, pinned to
- * `jev-1.13`) by default once the workspace names `typesafeApiKeyRef`, with
+ * `jev-1.16`) by default once the workspace names `typesafeApiKeyRef`, with
  * `ModelDecisionProvider` on `ANTHROPIC_API_KEY` behind it; else `model` alone.
  * I-D7: Jev sees only the personal workspace's own calls. `--db` of another
  * workspace's DB, or `--actions`, is judged by `model` unless
