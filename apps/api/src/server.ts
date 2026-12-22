@@ -1,4 +1,4 @@
-import { AdmissionBlocked, TaskAdmission, type TaskTicket } from "./modules/task-admission.js";
+import { ADMISSION_BLOCKED, AdmissionBlocked, TaskAdmission, admitted, type TaskTicket } from "./modules/task-admission.js";
 import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -240,6 +240,19 @@ export interface BuiltServer {
 
 const MAX_ASSISTANT_ID_LENGTH = 128;
 
+/**
+ * Agentic OS C2a: the requests that create, wake, reserve or schedule work. In the guarded composition each takes its
+ * admission ticket as it arrives, before authentication, and is refused in any other generation. Stopping work (cancel,
+ * autopilot stop, confirm-stopped, stop-unit) is never here. Handoff and candidate choice are provider paths (C2b).
+ */
+const TICKETED = new Set([
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
+  "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
+  "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
+  "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/externals/:id/resolve",
+]);
+
 export function buildServer(deps: ServerDeps): BuiltServer {
   return assembleServer(deps);
 }
@@ -320,12 +333,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   const credentials = new CredentialStore(credentialPath(config.dir), now, config.dir);
   const authSessions: SessionMap = new Map();
   const tickets = new WeakMap<FastifyRequest, TaskTicket>();
+  /** The 409 every refused request gets. Not retryable: a request made in one generation never becomes valid in another. */
+  const admissionRefused = (reply: FastifyReply, extra: Record<string, unknown> = {}) =>
+    reply.status(409).send({ error: ADMISSION_BLOCKED, reason: "admission_blocked", retryable: false, ...extra });
   if (admission) {
     app.addHook("onRequest", async req => {
-      const path = req.routeOptions.url;
-      if (req.method === "POST" && (path === "/api/tasks" || path === "/api/tasks/:id/subtasks")) {
-        tickets.set(req, admission.capture());
-      }
+      if (TICKETED.has(`${req.method} ${req.routeOptions.url}`)) tickets.set(req, admission.capture());
     });
   }
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
@@ -371,7 +384,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // approval rule are the service's own; it gets the scheduler below, once that exists.
   // P0-3: the real host gate (§C.2.6) unless a test injects one. It is fail-closed: without
   // `scheduler.admission.<pool>` every autopilot launch is refused `host_busy`.
-  const autopilot: AutopilotService = new AutopilotService({ db, config, tasks, now, hostGate: deps.autopilotHostGate ?? hostGateFromConfig(config, { windows: () => autopilot.windows(), openWindow: () => autopilot.openWindow(), now }) });
+  const autopilot: AutopilotService = new AutopilotService({ db, config, tasks, now, ...(admission ? { admission } : {}), hostGate: deps.autopilotHostGate ?? hostGateFromConfig(config, { windows: () => autopilot.windows(), openWindow: () => autopilot.openWindow(), now }) });
   // P0-7b (§C.5): a restored database is detected here, before any boot reconciliation, timer or
   // route: one transaction records it and stops the autopilot, so nothing can start from it.
   const restored = detectRestore(db, config.dir, now, (msg) => app.log.warn(msg));
@@ -413,6 +426,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     : undefined;
   const dispatcher = new AutopilotDispatcher({
     config, autopilot, publications, now,
+    ...(admission ? { admission } : {}),
     ...(acceptance ? { acceptance } : {}),
     ...(reservationGitHub ? { github: reservationGitHub } : {}),
     ...(deps.autopilotDispatchGit ? { git: deps.autopilotDispatchGit } : {}),
@@ -501,7 +515,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     !repoPath || config.repoAllowlist.some((allowed) => repoPath === allowed || repoPath.startsWith(`${allowed}/`));
 
   const probes = deps.quotaProbes ?? new QuotaProbeService(db, config, registry, deps.quotaProbeFn, now);
-  const scheduler = new Scheduler({ db, tasks, orchestrator, bus, config, probes, now, autopilot, onError: error => app.log.error(error),
+  const scheduler = new Scheduler({ db, tasks, orchestrator, bus, config, probes, now, autopilot, ...(admission ? { admission } : {}), onError: error => app.log.error(error),
     // qcq-05: a closed window re-plans against a fresh recommendation for the route the operator confirmed.
     windowing: { replan: (taskId, prior) => windowBound(taskId, prior.assistantId, prior.compositionDigest) } });
   autopilot.scheduler = scheduler;
@@ -859,8 +873,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // windows or the billing attestation need `autopilot.operate`; stopping stays on
   // `commands.write`, so stopping is always allowed and starting is not. Reads are `tasks.read`.
   // P0-5: `resolve` is per publication, `/api/autopilot/publications/:id/resolve` (§C.2.4).
+  /** A synchronous operator change, committed only in the generation its request arrived in. */
+  const guarded = <T>(req: FastifyRequest, work: () => T): T => admission ? admitted(db, admission, tickets.get(req), work) : work();
   const operatorKid = (req: FastifyRequest): string => req.cred?.kid ?? "operator";
   const autopilotError = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof AdmissionBlocked) return admissionRefused(reply);
     if (err instanceof AutopilotStartRefused) return reply.status(409).send({ error: "autopilot_start_refused", setting: err.setting, detail: err.message });
     return reply.status(400).send({ error: err instanceof Error ? err.message : String(err) });
   };
@@ -889,23 +906,28 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.post<{ Params: { id: string }; Body: { action?: unknown; note?: unknown } }>("/api/autopilot/externals/:id/resolve", operate, (req, reply) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id <= 0) return reply.status(400).send({ error: "external record id must be a positive integer" });
-    try { const external = autopilot.resolveExternal(id, req.body?.action, req.body?.note, operatorKid(req)); dispatcher.kick(); return { external }; } catch (err) {
+    try { const external = guarded(req, () => autopilot.resolveExternal(id, req.body?.action, req.body?.note, operatorKid(req))); dispatcher.kick(); return { external }; } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
       if (err instanceof ExternalNotFound) return reply.status(404).send({ error: err.message });
       if (err instanceof ExternalInvalid) return reply.status(400).send({ error: err.message });
       return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) });
     }
   });
   app.post("/api/autopilot/start", operate, (req, reply) => {
-    try { const started = autopilot.start(operatorKid(req)); dispatcher.kick(); void heartbeat?.tick(); return started; } catch (err) { return autopilotError(reply, err); }
+    try { const started = guarded(req, () => autopilot.start(operatorKid(req))); dispatcher.kick(); void heartbeat?.tick(); return started; } catch (err) { return autopilotError(reply, err); }
   });
-  app.post("/api/autopilot/release", operate, (_req, reply) => {
-    try { const released = autopilot.release(); dispatcher.kick(); return { released, autopilot: autopilot.status() }; } catch (err) { return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
+  app.post("/api/autopilot/release", operate, (req, reply) => {
+    if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
+    try { const released = autopilot.release(tickets.get(req)); dispatcher.kick(); return { released, autopilot: autopilot.status() }; } catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
   });
   // P0-6: one dispatcher tick now, the same the timer runs (selectNext, acceptance, publication).
-  app.post("/api/autopilot/dispatch", operate, async () => ({ tick: await dispatcher.tick(), dispatcher: dispatcher.status(), autopilot: autopilot.status() }));
+  app.post("/api/autopilot/dispatch", operate, async (req, reply) => {
+    if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
+    return { tick: await dispatcher.tick(tickets.get(req)), dispatcher: dispatcher.status(), autopilot: autopilot.status() };
+  });
   // A blocked attempt is final and never retried; the operator may turn it into a failed one (counts toward attemptsPerItem).
   app.post<{ Params: { id: string } }>("/api/autopilot/attempts/:id/requeue", operate, (req, reply) => {
-    try { const attempt = autopilot.requeue(req.params.id, operatorKid(req)); dispatcher.kick(); return { attempt }; } catch (err) { return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
+    try { const attempt = guarded(req, () => autopilot.requeue(req.params.id, operatorKid(req))); dispatcher.kick(); return { attempt }; } catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(409).send({ error: err instanceof Error ? err.message : String(err) }); }
   });
   app.get<{ Params: { id: string } }>("/api/autopilot/attempts/:id/acceptance", read.tasks, (req) => ({ runs: acceptance?.runs(req.params.id) ?? [] }));
   app.get("/api/autopilot/publications", read.tasks, () => ({ publications: publications.list(50) }));
@@ -916,7 +938,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
   });
   app.post<{ Body: { opensAt?: unknown; closesAt?: unknown; maxItems?: unknown } }>("/api/autopilot/windows", operate, (req, reply) => {
-    try { const window = autopilot.addWindow(req.body ?? {}, operatorKid(req)); dispatcher.kick(); return reply.status(201).send(window); } catch (err) { return autopilotError(reply, err); }
+    try { const window = guarded(req, () => autopilot.addWindow(req.body ?? {}, operatorKid(req))); dispatcher.kick(); return reply.status(201).send(window); } catch (err) { return autopilotError(reply, err); }
   });
   app.post<{ Body: { extraUsageOff?: unknown; autoReloadOff?: unknown } }>("/api/autopilot/attestations", operate, (req, reply) => {
     try { return reply.status(201).send(autopilot.attest({ extraUsageOff: req.body?.extraUsageOff, autoReloadOff: req.body?.autoReloadOff }, operatorKid(req))); } catch (err) { return autopilotError(reply, err); }
@@ -991,7 +1013,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown; conversationId?: unknown };
   const createTask = async (req: FastifyRequest<{ Body: CreateBody }>, reply: FastifyReply) => {
     const ticket = tickets.get(req);
-    const blocked = () => refuse(reply, 409, "admission_blocked", "task admission blocked", { retryable: false });
+    const blocked = () => admissionRefused(reply);
     const parentTaskId = (req.params as { id?: string } | undefined)?.id;
     if (parentTaskId !== undefined && !tasks.get(parentTaskId)) return reply.status(404).send({ error: "not found" });
     const body = req.body ?? {};
@@ -1093,7 +1115,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           const conversation = conversationRoot !== undefined ? { id: conversationRoot, digest: conversations.digest(conversationRoot) } : undefined;
           const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket);
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
-          if (wait) scheduler.attach(task.taskId, wait);
+          if (wait) scheduler.attach(task.taskId, wait, ticket);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
           return tasks.envelope(task.taskId);
         });
@@ -1337,17 +1359,18 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return reply.status(409).send({ error: `the recommendation is ${bound.action}, not run-in-window; nothing changed`, reason: "not_deferrable", recommendation: bound.action, reasons: bound.reasons });
     }
     try {
-      const c = scheduler.boundWait(taskId, bound, generation as number | undefined);
+      const c = scheduler.boundWait(taskId, bound, generation as number | undefined, tickets.get(req));
       return { bounded: true, taskId, generation: c.generation, kind: c.kind, window: bound, assistantId: chosen };
     } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
       return refuse(reply, 409, "invalid_state", message(err), { currentState: tasks.get(taskId)?.state });
     }
   });
 
   app.post<{ Params: { id: string }; Body: WaitInput }>('/api/tasks/:id/wait', write, (req, reply) => {
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: 'not found' });
-    try { return scheduler.attach(req.params.id, req.body); }
-    catch (err) { return reply.status(409).send({ error: message(err) }); }
+    try { return scheduler.attach(req.params.id, req.body, tickets.get(req)); }
+    catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(409).send({ error: message(err) }); }
   });
   // K5 recurring schedules. Reads need `schedules.read`; every mutation is a command.
   app.get('/api/schedules', schedulerRead, () => scheduler.schedules.list());
@@ -1360,22 +1383,24 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       queuedOccurrences: scheduler.schedules.queuedOccurrences(req.params.id) };
   });
   app.post<{ Body: ScheduleInput }>('/api/schedules', write, (req, reply) => {
-    try { return reply.status(201).send(scheduler.schedules.create(req.body)); }
-    catch (err) { return reply.status(400).send({ error: message(err) }); }
+    try { return reply.status(201).send(guarded(req, () => scheduler.schedules.create(req.body))); }
+    catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(400).send({ error: message(err) }); }
   });
   app.patch<{ Params: { id: string }; Body: Partial<ScheduleInput> }>('/api/schedules/:id', write, (req, reply) => {
     if (!scheduler.schedules.get(req.params.id)) return reply.status(404).send({ error: 'not found' });
-    try { return scheduler.schedules.update(req.params.id, req.body ?? {}); }
-    catch (err) { return reply.status(400).send({ error: message(err) }); }
+    try { return guarded(req, () => scheduler.schedules.update(req.params.id, req.body ?? {})); }
+    catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); return reply.status(400).send({ error: message(err) }); }
   });
   app.delete<{ Params: { id: string } }>('/api/schedules/:id', write, (req, reply) => {
-    if (!scheduler.schedules.remove(req.params.id)) return reply.status(404).send({ error: 'not found' });
+    try { if (!guarded(req, () => scheduler.schedules.remove(req.params.id))) return reply.status(404).send({ error: 'not found' }); }
+    catch (err) { if (err instanceof AdmissionBlocked) return admissionRefused(reply); throw err; }
     return reply.status(204).send();
   });
 
   app.post<{ Params: { id: string }; Body: { generation?: number; confirmNoLiveOwner?: boolean } }>('/api/tasks/:id/run-now', write, async (req, reply) => {
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: 'not found' });
-    const result = await scheduler.runNow(req.params.id, req.body?.generation, req.body?.confirmNoLiveOwner === true);
+    const result = await scheduler.runNow(req.params.id, req.body?.generation, req.body?.confirmNoLiveOwner === true, tickets.get(req));
+    if (result.outcome === 'stale' && result.reason === ADMISSION_BLOCKED) return admissionRefused(reply);
     return reply.status(result.outcome === 'stale' ? 409 : 200).send(result);
   });
 
@@ -1504,7 +1529,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   type StartOutcome = { status: number; body: Record<string, unknown> };
   interface StartConfirm { assistantId?: string; compositionDigest?: string | null }
   /** What the handler threads through both start paths: the confirm check and the key record. */
-  interface StartGuard { confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
+  interface StartGuard { ticket?: TaskTicket; confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
   const DIGEST = /^sha256:[0-9a-f]{64}$/;
   const ASSISTANT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const parseConfirm = (value: unknown): { ok: true; confirm?: StartConfirm } | { ok: false; error: string } => {
@@ -1525,6 +1550,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   const routeChanged = async (taskId: string): Promise<StartOutcome> => ({
     status: 409, body: { error: "the route changed since it was proposed; nothing started", reason: "route_changed", proposal: await buildProposal(taskId) },
   });
+  const startBlocked = (): StartOutcome => ({ status: 409, body: { error: ADMISSION_BLOCKED, reason: "admission_blocked", retryable: false } });
   /**
    * The one place a start takes effect: CREATED -> ROUTING and the idempotency record commit together,
    * then the orchestrator starts the run. A task that left CREATED meanwhile is `invalid_state`.
@@ -1542,8 +1568,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
       } else {
         try {
-          db.transaction(() => { scheduler.deferToWindow(taskId, bound); guard.record?.(); })();
+          admitted(db, admission, guard.ticket, () => { scheduler.deferToWindow(taskId, bound, guard.ticket); guard.record?.(); });
         } catch (err) {
+          if (err instanceof AdmissionBlocked) return startBlocked();
           const state = tasks.get(taskId)?.state;
           return { status: 409, body: { error: message(err), reason: "invalid_state", ...(state ? { currentState: state } : {}) } };
         }
@@ -1555,15 +1582,16 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     let reserved: ReturnType<Scheduler["reserveDirect"]> = { outcome: "none" };
     try {
-      db.transaction(() => {
+      admitted(db, admission, guard.ticket, () => {
         tasks.transition(taskId, "ROUTING");
         // qcq-04b part 2b (packet 2.4): the launch reservation of a direct start, in this transaction.
-        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), guard.confirm);
+        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), guard.confirm, guard.ticket);
         guard.record?.();
-      })();
+      });
       guard.recorded = guard.record !== undefined;
       guard.startedAt = now().toISOString();
     } catch (err) {
+      if (err instanceof AdmissionBlocked) return startBlocked();
       const state = tasks.get(taskId)?.state;
       // The reservation rolled back with the transaction: the task is still CREATED and may be started later.
       if (err instanceof DirectQueueUnavailableError) {
@@ -1644,6 +1672,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
             return reply.status(seen.record.statusCode ?? 200).send({ ...first, replayed: true });
           }
         }
+        // Before the route and the composition, which write their own records.
+        if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
         if (row.state !== "CREATED") {
           return refuse(reply, 409, "invalid_state", `Task is ${row.state}; only CREATED tasks can start`, { currentState: row.state, ...webLinkFor(taskId) });
         }
@@ -1665,6 +1695,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           }
         }
         const guard: StartGuard = {
+          ticket: tickets.get(req),
           ...(deferToWindow === true ? { deferToWindow: true } : {}),
           ...(parsedConfirm.confirm ? { confirm: parsedConfirm.confirm } : {}),
           ...(key !== undefined ? { record: () => idempotency.record(kid, "task.start", key, print, taskId) } : {}),
@@ -1848,6 +1879,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const taskId = req.params.id;
     if (!tasks.get(taskId)) return reply.status(404).send({ error: "not found" });
     if (!scheduler.enabled) return reply.status(409).send({ error: "A restart continues through the scheduler, which is disabled (scheduler.enabled is false)" });
+    // Before the session is released: a refused restart leaves the offer as it was.
+    if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
     let released: { sessionId: string; checkpointId: string };
     try {
       released = await orchestrator.releaseResumeOffered(taskId);
@@ -1855,10 +1888,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return reply.status(409).send({ error: message(err) });
     }
     try {
-      scheduler.attach(taskId, { kind: "time", notBefore: now().toISOString(), reason: "Operator restart after a crash" });
-      const wake = await scheduler.runNow(taskId);
+      scheduler.attach(taskId, { kind: "time", notBefore: now().toISOString(), reason: "Operator restart after a crash" }, tickets.get(req));
+      const wake = admission ? await scheduler.runNow(taskId, undefined, false, tickets.get(req)) : await scheduler.runNow(taskId);
       return { ...released, wake };
     } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply, released);
       return reply.status(409).send({ error: message(err), ...released });
     }
   });
@@ -2027,8 +2061,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         return reply.status(400).send({ error: "Provide at least two assistants to run in parallel" });
       }
       try {
-        return await orchestrator.startParallel(req.params.id, assistants, mode ?? "compare");
+        if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
+        return await orchestrator.startParallel(req.params.id, assistants, mode ?? "compare", tickets.get(req));
       } catch (err) {
+        if (err instanceof AdmissionBlocked) return admissionRefused(reply);
         return reply.status(409).send({ error: message(err) });
       }
     },

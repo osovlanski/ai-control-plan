@@ -74,6 +74,7 @@ import { runSessionRefStored } from "./usage.js";
 import { AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import type { TaskEventBus } from "./sse.js";
+import type { TaskTicket } from "./task-admission.js";
 import type { TaskRow, TaskStore } from "./tasks.js";
 import type { ProjectVerificationDiscovery } from "./project-verification.js";
 
@@ -2663,6 +2664,8 @@ export class Orchestrator {
     taskId: string,
     assistantIds: AssistantId[],
     mode: "compare" | "race",
+    /** Agentic OS C2a: the request's admission ticket; required by the guarded composition, ignored without it. */
+    ticket?: TaskTicket,
   ): Promise<{ runs: Array<{ runId: string; assistantId: string }> }> {
     if (assistantIds.length < 2) throw new Error("Parallel execution needs at least two assistants");
     // P0-2 (§C.2.3): compare and race, legacy or composed, refuse autopilot tasks outright.
@@ -2707,8 +2710,12 @@ export class Orchestrator {
       }
     }
 
-    this.tasks.setMode(taskId, mode);
-    if (row.state === "CREATED") this.tasks.transition(taskId, "ROUTING");
+    // The composition above awaited, so the ticket is proved with the task's first move.
+    const take = () => {
+      this.tasks.setMode(taskId, mode);
+      if (row.state === "CREATED") this.tasks.transition(taskId, "ROUTING");
+    };
+    if (this.scheduler) this.scheduler.admitted(ticket, take); else take();
     const envelope = this.tasks.envelope(taskId);
 
     // A shared base branch, then one branch + worktree per competitor off it,
@@ -2733,7 +2740,7 @@ export class Orchestrator {
     // qcq-04c (packet 2.7 step 1): with account enforcement on, one transaction creates every candidate
     // attempt (queued, with its bound plan), routes it, grants what is free and moves the task to RUNNING.
     // With it off nothing is written here and the candidates start as before.
-    const opened = this.openGroup(taskId, mode, assistantIds, plans, worktrees);
+    const opened = this.openGroup(taskId, mode, assistantIds, plans, worktrees, ticket);
     try {
       if (opened && !opened.some((c) => c.state === "held")) {
         // Nothing launches now (every candidate queued or refused): the group settles on what the drops decide.
@@ -2926,13 +2933,14 @@ export class Orchestrator {
     assistantIds: AssistantId[],
     plans: Map<string, { routingDecisionRef: string; composition?: StartComposition }>,
     worktrees: Map<string, { worktreePath: string; branch: string; baseRef: string }>,
+    ticket?: TaskTicket,
   ): OpenedCandidate[] | undefined {
     if (!this.scheduler) return undefined;
     const path = plans.size > 0 ? "harness" as const : "legacy" as const;
-    const opened = this.db.transaction(() => this.scheduler!.openGroup(taskId, assistantIds.map((assistantId) => ({
+    const opened = this.scheduler.admitted(ticket, () => this.scheduler!.openGroup(taskId, assistantIds.map((assistantId) => ({
       assistantId, path,
       plan: { mode, share: assistantIds.length, worktree: worktrees.get(assistantId) ?? null, routingDecisionRef: plans.get(assistantId)?.routingDecisionRef ?? null },
-    }))))();
+    }))));
     if (opened.outcome === "none") return undefined;
     this.scheduler.groupOpened(taskId);
     return opened.slots;

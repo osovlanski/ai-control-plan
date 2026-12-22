@@ -50,6 +50,7 @@ import type { AcceptanceRunner } from "./acceptance-run.js";
 import { BACKLOG_PATH } from "./acceptance-run.js";
 import type { AutopilotAttempt, AutopilotService } from "./autopilot.js";
 import { GitHubError, type PublicationService, type PullRequest, type ReservationGitHub } from "./publications.js";
+import { ADMISSION_BLOCKED, AdmissionBlocked, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 
 /* ------------------------------------------------------------- backlog -- */
 
@@ -203,6 +204,8 @@ export interface DispatcherDeps {
   /** Absent = no GitHub token configured: nothing is selected or reserved. */
   github?: ReservationGitHub;
   git?: DispatchGit;
+  /** Agentic OS C2a: present only in the guarded composition. */
+  admission?: TaskAdmission;
   now?: () => Date;
   log?: (level: "info" | "warn" | "error", msg: string) => void;
 }
@@ -215,6 +218,7 @@ export class AutopilotDispatcher {
   private readonly git: DispatchGit;
   private ticking?: Promise<TickAction>;
   private again = false;
+  private againTicket?: TaskTicket;
   private readonly background = new Set<Promise<unknown>>();
   private readonly busy = new Set<string>();
   private timer?: NodeJS.Timeout;
@@ -275,13 +279,16 @@ export class AutopilotDispatcher {
     }
   }
 
-  /** One tick, single-flight. A caller that arrives during a tick gets that tick's result and a follow-up tick is queued. */
-  tick(): Promise<TickAction> {
-    if (this.ticking) { this.again = true; return this.ticking; }
+  /**
+   * One tick, single-flight. A caller that arrives during a tick gets that tick's result and a follow-up tick is queued.
+   * `ticket` is the admission generation the trigger came in; the follow-up keeps the one of its latest trigger.
+   */
+  tick(ticket: TaskTicket | undefined = this.d.admission?.capture()): Promise<TickAction> {
+    if (this.ticking) { this.again = true; this.againTicket = ticket; return this.ticking; }
     this.ticking = (async () => {
       try {
-        let result = await this.tickOnce();
-        while (this.again) { this.again = false; result = await this.tickOnce(); }
+        let result = await this.tickOnce(ticket);
+        while (this.again) { this.again = false; result = await this.tickOnce(this.againTicket); }
         this.last = { at: this.now().toISOString(), result };
         return result;
       } finally {
@@ -309,10 +316,19 @@ export class AutopilotDispatcher {
     this.background.add(p);
   }
 
-  private async tickOnce(): Promise<TickAction> {
+  /**
+   * An early stop before a step outside the database (a fetch, a GitHub call). It narrows the gap and
+   * cannot close it: a hold that lands while the call is out finds an effect already made, which is recorded.
+   */
+  private assertAdmitted(ticket: TaskTicket | undefined): void {
+    if (this.d.admission && !this.d.admission.holds(ticket)) throw new AdmissionBlocked();
+  }
+
+  private async tickOnce(ticket: TaskTicket | undefined): Promise<TickAction> {
+    if (this.d.admission && !this.d.admission.holds(ticket)) return { action: "idle", reason: ADMISSION_BLOCKED };
     const current = this.d.autopilot.currentAttempt();
     if (current) return this.drive(current);
-    return this.selectNext();
+    return this.selectNext(ticket);
   }
 
   /* ------------------------------------------------------------- drive -- */
@@ -408,6 +424,9 @@ export class AutopilotDispatcher {
    * an existing ref is judged by the reservation commit in its history.
    */
   private async finishReservation(a: AutopilotAttempt): Promise<TickAction> {
+    // The intent's own ticket, not this tick's: an intent made before a hold is not resumed after a reopen.
+    const ticket = this.d.admission?.issued("autopilot_attempt", a.id);
+    this.assertAdmitted(ticket);
     const github = this.d.github!;
     const repo = a.repo ? this.cfg.repos[a.repo] : undefined;
     if (!repo || !a.baseSha || !a.reservationDate) {
@@ -417,7 +436,7 @@ export class AutopilotDispatcher {
     const branch = `os/${a.itemId}`;
     let attempt = a;
     if (!a.reservationOutcome) {
-      const outcome = await this.claimRef(github, repo, branch, a);
+      const outcome = await this.claimRef(github, repo, branch, a, ticket);
       if (outcome.kind === "pending") return { action: "drove", attemptId: a.id, state: "reserving", detail: outcome.detail };
       if (outcome.kind === "external") {
         this.d.autopilot.external(a.id);
@@ -430,18 +449,19 @@ export class AutopilotDispatcher {
       }
       attempt = this.d.autopilot.reservationOwned(a.id, outcome.sha, outcome.how);
     }
+    this.assertAdmitted(ticket);
     // Lineage: the reservation commit must exist locally before a worktree can start at it.
     await this.git.fetch(repo.path, [`+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
     const local = await this.git.revParse(repo.path, `${attempt.reservationSha}^{commit}`);
     if (local !== attempt.reservationSha) throw new Error(`reservation commit ${attempt.reservationSha} is not in ${repo.path} after the fetch`);
-    if (attempt.reservationOutcome === "reused" && !attempt.workBaseSha) attempt = await this.refreshReusedBase(attempt, repo, branch);
+    if (attempt.reservationOutcome === "reused" && !attempt.workBaseSha) attempt = await this.refreshReusedBase(attempt, repo, branch, ticket);
     const item = await this.itemAt(attempt);
     const admitted = this.d.autopilot.admit(attempt.id, {
       goal: taskGoal(attempt.itemId, item),
       repoPath: repo.path,
       constraints: taskConstraints(branch, item),
       profile: item && (PROFILES as readonly string[]).includes(item.profile) ? item.profile as RoutingProfile : "auto",
-    });
+    }, ticket);
     this.log("info", `admitted ${attempt.itemId} attempt ${attempt.attemptNo} as task ${admitted.taskId} (${attempt.reservationOutcome ?? "owned"})`);
     return { action: "reserved", attemptId: attempt.id, itemId: attempt.itemId, outcome: attempt.reservationOutcome ?? "owned" };
   }
@@ -455,13 +475,14 @@ export class AutopilotDispatcher {
    * stays a fast-forward. The reservation commit has its parent's tree, so the merge's tree is the
    * base's tree: nothing to resolve.
    */
-  private async refreshReusedBase(attempt: AutopilotAttempt, repo: AutopilotRepoConfig, branch: string): Promise<AutopilotAttempt> {
+  private async refreshReusedBase(attempt: AutopilotAttempt, repo: AutopilotRepoConfig, branch: string, ticket: TaskTicket | undefined): Promise<AutopilotAttempt> {
     const reservation = attempt.reservationSha!;
     const baseSha = attempt.baseSha!;
     const parent = await this.git.revParse(repo.path, `${reservation}^`);
     if (parent === baseSha) return attempt;
     const tree = await this.git.revParse(repo.path, `${baseSha}^{tree}`);
     if (!tree) throw new Error(`base ${baseSha} is not in ${repo.path}`);
+    this.assertAdmitted(ticket);
     const merge = await this.git.commitTree(repo.path, {
       tree, parent: reservation, extraParents: [baseSha],
       message: `Merge ${repo.base} at ${baseSha.slice(0, 12)} into ${branch}\n`, ...RESERVATION_AUTHOR, date: attempt.reservationDate!,
@@ -471,7 +492,7 @@ export class AutopilotDispatcher {
   }
 
   /** Steps 3–4 of §C.2.2. Bounded: a create whose outcome stays unknown leaves the attempt `reserving` for the next tick. */
-  private async claimRef(github: ReservationGitHub, repo: AutopilotRepoConfig, branch: string, a: AutopilotAttempt):
+  private async claimRef(github: ReservationGitHub, repo: AutopilotRepoConfig, branch: string, a: AutopilotAttempt, ticket: TaskTicket | undefined):
     Promise<{ kind: "owned"; sha: string; how: "created" | "owned" | "reused" } | { kind: "external" | "failed" | "pending"; detail: string }> {
     // The base's tree is local (the base was fetched before the intent); after a restore, fetch it.
     let tree = await this.git.revParse(repo.path, `${a.baseSha}^{tree}`);
@@ -481,6 +502,7 @@ export class AutopilotDispatcher {
       if (!tree) return { kind: "failed", detail: `base ${a.baseSha} is not in ${repo.path}` };
     }
     const content = { tree, parent: a.baseSha!, message: reservationMessage(a.itemId, RESERVATION_LANE, a.reservationId), ...RESERVATION_AUTHOR, date: a.reservationDate! };
+    this.assertAdmitted(ticket);
     let sha: string;
     try {
       sha = await github.createCommit(repo.github, content);
@@ -494,6 +516,7 @@ export class AutopilotDispatcher {
       this.log("warn", `GitHub's reservation commit ${sha} differs from the local ${a.reservationSha}; using GitHub's`);
     }
     for (let i = 0; i < 3; i++) {
+      this.assertAdmitted(ticket); // before every try: a retry is a new effect
       let answer: "created" | "exists" | "unknown";
       try {
         answer = await github.createRef(repo.github, branch, sha);
@@ -546,8 +569,10 @@ export class AutopilotDispatcher {
    * while any attempt is non-final, the autopilot is not running, no window has room, the
    * attestation is stale or the instance is not configured.
    */
-  async selectNext(): Promise<TickAction> {
+  async selectNext(ticket: TaskTicket | undefined = this.d.admission?.capture()): Promise<TickAction> {
     const idle = (reason: string): TickAction => ({ action: "idle", reason });
+    const held = () => !!this.d.admission && !this.d.admission.holds(ticket);
+    if (held()) return idle(ADMISSION_BLOCKED);
     const problems = this.problems();
     if (problems.length > 0) return idle(problems[0]!);
     const status = this.d.autopilot.status();
@@ -573,6 +598,7 @@ export class AutopilotDispatcher {
       if ("problem" in parsed) return idle(`backlog at ${backlogSha.slice(0, 12)}: ${parsed.problem}`);
       const views: ItemView[] = [];
       for (const item of parsed.items) {
+        this.assertAdmitted(ticket);
         const view = await this.view(item, parsed.items);
         views.push(view);
         if (!picked && (view.status === "queued" || view.status === "retryable")) picked = { item, items: parsed.items, backlogSha };
@@ -585,6 +611,7 @@ export class AutopilotDispatcher {
 
     // Base: the item repo's base branch, fetched now; the reservation commit is built on it.
     const repo = this.cfg.repos[picked.item.repo]!;
+    if (held()) return idle(ADMISSION_BLOCKED);
     try {
       await this.git.fetch(repo.path, [`+refs/heads/${repo.base}:refs/remotes/origin/${repo.base}`]);
     } catch (err) {
@@ -593,6 +620,7 @@ export class AutopilotDispatcher {
     const baseSha = await this.git.revParse(repo.path, `origin/${repo.base}^{commit}`);
     const tree = baseSha ? await this.git.revParse(repo.path, `${baseSha}^{tree}`) : null;
     if (!baseSha || !tree) return idle(`origin/${repo.base} does not resolve in ${repo.path}`);
+    if (held()) return idle(ADMISSION_BLOCKED);
     const reservationId = randomUUID();
     const date = new Date(Math.floor(this.now().getTime() / 1000) * 1000).toISOString().replace(".000Z", "Z");
     const localSha = await this.git.commitTree(repo.path, { tree, parent: baseSha, message: reservationMessage(picked.item.id, RESERVATION_LANE, reservationId), ...RESERVATION_AUTHOR, date });
@@ -601,7 +629,7 @@ export class AutopilotDispatcher {
       attempt = this.d.autopilot.reserve({
         itemId: picked.item.id, reservationId, reservationSha: localSha, repo: picked.item.repo, baseSha,
         reservationDate: date, itemRevision: itemRevision(picked.item.raw), backlogSha: picked.backlogSha,
-      });
+      }, ticket);
     } catch (err) {
       return idle(`intent refused: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -702,6 +730,7 @@ export class AutopilotDispatcher {
 
   /** 401/403 stops the autopilot (`github-auth`, as for publications); anything else waits for the next tick. */
   private githubFailure(err: unknown, where: string): string {
+    if (err instanceof AdmissionBlocked) return `${where}: ${ADMISSION_BLOCKED}`; // not a failure, and nothing here retries it
     const msg = err instanceof Error ? err.message : String(err);
     if (err instanceof GitHubError && err.kind === "auth") {
       this.d.autopilot.halt("github-auth");
