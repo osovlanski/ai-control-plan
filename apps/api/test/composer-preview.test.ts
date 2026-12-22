@@ -174,6 +174,8 @@ async function boot(setup: Setup = {}): Promise<BuiltServer> {
   config.assistants = setup.assistants ?? { "fake-claude": { provider: "fake" }, "fake-codex": { provider: "fake", options: { harness: "codex" } } };
   config.repoAllowlist = [repo];
   config.policy.approvalMode = setup.approvalMode ?? "auto-approve";
+  // A preview on the legacy path is skipped (`legacy_execution_path`): only the Harness path carries a revision.
+  config.execution.harnessModes.single = true;
   config.registry.cockpit = { enabled: setup.federation ?? true, baseUrl: cockpit.url, tokenPath: join(home, ".cockpit", "registry-token"), maxCacheAgeHours: 48 };
   config.composer.enabled = setup.enabled ?? true;
   config.composer.assets.allowlist = [{ id: TS_REVIEW, digest: digestOf(cockpit.skills.get(TS_REVIEW)!.body) }];
@@ -269,12 +271,15 @@ describe("POST /api/tasks/:id/compose", () => {
     await boot();
     const id = task("Summarise the meeting notes", false);
     const { body } = await compose(id);
-    expect(body.outcome).toEqual({ status: "composed" });
+    // With no repository the start can carry no revision, so the preview is skipped and offers no digest,
+    // but the stages still run and say what they would have chosen.
+    expect(body.outcome).toEqual({ status: "skipped", reason: "no_repository" });
+    expect(body.compositionDigest).toBeNull();
+    expect(body.specDraft).toBeNull();
     const assets = stage(body, "assets");
     expect(assets.chosen).toEqual([]);
     expect(assets.why).toMatch(/^no optional asset fits/);
     expect(assets.filters.find((f) => f.filter === "no_tag_match")).toBeDefined();
-    expect(body.specDraft!.assets.skills).toEqual([]);
   });
 
   it("records federation off: no Cockpit request, no bundle, attempt failed: disabled", async () => {
