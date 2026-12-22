@@ -71,10 +71,10 @@ import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { runSessionRefStored } from "./usage.js";
-import { AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
+import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import type { TaskEventBus } from "./sse.js";
-import type { TaskTicket } from "./task-admission.js";
+import { AdmissionBlocked, type TaskTicket } from "./task-admission.js";
 import type { TaskRow, TaskStore } from "./tasks.js";
 import type { ProjectVerificationDiscovery } from "./project-verification.js";
 
@@ -289,6 +289,11 @@ const DEFAULT_MAX_RUNTIME_MS = 30 * 60 * 1000;
  * a provider limit checkpoints the task and reroutes it to the next eligible
  * assistant, which resumes from the portable handoff package (arch §8).
  */
+/** A legacy start's entry refusal. An admission refusal keeps its type: the task holds for an operator instead of failing. */
+const entryError = (entry: { kind: "not_owner" | "refused"; reason: string }): Error =>
+  entry.reason === ADMISSION_REFUSAL ? new AdmissionBlocked()
+    : new Error(`Provider entry ${entry.kind === "not_owner" ? "not owned" : "refused"}: ${entry.reason}`);
+
 export class Orchestrator {
   /**
    * Keyed by runId, not taskId: since Phase 5 a task may have several runs in
@@ -1097,7 +1102,7 @@ export class Orchestrator {
     // qcq-04a (packet 2.4.1): the provider-entry commit, after the run spec is built; the adapter call
     // is the next statement.
     const entry = enterProvider(this.db, { attemptId: legacy.attemptId, path: "legacy" });
-    if (!entry.ok) throw new Error(`Provider entry ${entry.kind === "not_owner" ? "not owned" : "refused"}: ${entry.reason}`);
+    if (!entry.ok) throw entryError(entry);
     const handle = await this.legacyCall(entry.attempt.attempt_id, () => priorRef ? adapter.resume(priorRef, runSpec) : adapter.start(runSpec));
     legacy.started = { adapter, handle, attemptId: entry.attempt.attempt_id };
 
@@ -1281,7 +1286,7 @@ export class Orchestrator {
     // qcq-04a (packet 2.4.1): the provider-entry commit; `beforeStart` already marked the dispatch
     // `start_attempted`. The adapter call is the next statement.
     const entry = enterProvider(this.db, { dispatchId: request.executionRequestId, path: 'legacy' });
-    if (!entry.ok) throw new Error(`Provider entry ${entry.kind === 'not_owner' ? 'not owned' : 'refused'}: ${entry.reason}`);
+    if (!entry.ok) throw entryError(entry);
     const handle = await this.legacyCall(entry.attempt.attempt_id, () => adapter.start(request.runSpec));
     legacy.started = { adapter, handle, attemptId: entry.attempt.attempt_id, dispatch: true };
     if (this.tasks.get(taskId)?.state === 'CANCELLED') await adapter.cancel(handle);
@@ -2714,6 +2719,7 @@ export class Orchestrator {
     const take = () => {
       this.tasks.setMode(taskId, mode);
       if (row.state === "CREATED") this.tasks.transition(taskId, "ROUTING");
+      this.scheduler?.admitStart(taskId, ticket);
     };
     if (this.scheduler) this.scheduler.admitted(ticket, take); else take();
     const envelope = this.tasks.envelope(taskId);
@@ -2771,6 +2777,8 @@ export class Orchestrator {
       if (opened) {
         announceReleased(this.db, this.db.transaction(() => new AttemptStore(this.db).dropUnenteredCandidates(taskId, `launch_failed: ${message(err)}`, { withoutSession: true }))());
         await this.settleGroupIfDone(taskId, mode).catch(() => undefined);
+      } else if (err instanceof AdmissionBlocked && !this.isActive(taskId)) {
+        this.scheduler?.parkEntryRefused(taskId, ADMISSION_REFUSAL); // no candidate runs: nothing else would settle it
       }
       throw err;
     }

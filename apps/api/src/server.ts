@@ -83,7 +83,7 @@ import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
-import { configureWindowRechecks } from "./modules/attempts.js";
+import { ADMISSION_REFUSAL, configureWindowRechecks } from "./modules/attempts.js";
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { ConversationError, ConversationService } from "./modules/conversations.js";
@@ -1623,6 +1623,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       // The start hung past its launch deadline: the sweep dropped its reservation and holds the task. Leave it held.
       if (err instanceof DirectStartLostError) {
         return { status: 409, body: { error: message(err), reason: err.reason, taskId, state: tasks.get(taskId)?.state } };
+      }
+      // The hold landed while the start was prepared: no provider ran, so the task holds instead of failing.
+      if (err instanceof AdmissionBlocked) {
+        scheduler.parkEntryRefused(taskId, ADMISSION_REFUSAL);
+        return startBlocked();
       }
       // Worktree/adapter startup failure: park the task as FAILED with the reason.
       const current = tasks.get(taskId);

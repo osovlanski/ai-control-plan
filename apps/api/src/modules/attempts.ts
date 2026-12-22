@@ -14,6 +14,7 @@
  * The entry invariant: at runtime the only transition into `starting` is `enterProvider`, and the
  * adapter call is the statement after it. So a `queued` or `held` attempt has never entered a provider.
  */
+import type { TaskAdmission, TaskTicket } from "./task-admission.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isTerminal, redactText, redactValue, windowState, type TaskState, type WindowBound } from "@agent-plane/core";
@@ -326,6 +327,21 @@ const launchBarriers = new WeakMap<Db, () => boolean>();
 export function configureBarrier(db: Db, closed: () => boolean): void { launchBarriers.set(db, closed); }
 function barrierClosed(db: Db): boolean { return launchBarriers.get(db)?.() ?? false; }
 
+/** Agentic OS C2b: the entry refusal of a start whose admission generation is over. It holds for an operator. */
+export const ADMISSION_REFUSAL = "admission_blocked";
+const admissionGates = new WeakMap<Db, TaskAdmission>();
+/** The workspace admission gate of the guarded composition. None configured: provider entry asks nothing of it. */
+export function configureAdmission(db: Db, gate: TaskAdmission | undefined): void {
+  if (gate) admissionGates.set(db, gate); else admissionGates.delete(db);
+}
+/**
+ * The ticket an attempt may enter a provider under: its own, else its dispatch's, else its task's start.
+ * A dispatch without one never falls back to the start: that start was another request.
+ */
+function entryTicket(gate: TaskAdmission, a: AttemptRow): TaskTicket {
+  return gate.issued("attempt", a.attempt_id) ?? (a.dispatch_id ? gate.issued("dispatch", a.dispatch_id) : gate.issued("start", a.task_id));
+}
+
 /**
  * The runner registers its adapter's spawn-closed report as soon as the provider call settled, so
  * an absent, never-registered unit can be read as `unscoped_exit` once the spawn path is closed.
@@ -449,7 +465,9 @@ export function announceReleased(db: Db, released: Released[]): void {
  * next statement is the adapter call, guarded by `.ok`.
  */
 export function enterProvider(db: Db, ctx: EntryContext, now: () => Date = () => new Date()): EntryResult {
-  const result = db.transaction(() => new AttemptStore(db, now).enterInTransaction(ctx))();
+  const entry = db.transaction(() => new AttemptStore(db, now).enterInTransaction(ctx));
+  // With the gate the write lock comes first, so a close waits for this entry or refuses it.
+  const result = admissionGates.has(db) ? entry.immediate() : entry();
   if (!result.ok && result.kind === "refused") announceReleased(db, result.released);
   if (result.ok) return { ok: true, attempt: result.attempt, ...(result.remainingMs !== undefined ? { remainingMs: result.remainingMs } : {}) };
   return { ok: false, kind: result.kind, reason: result.reason };
@@ -1341,6 +1359,9 @@ export class AttemptStore {
     // Step 2: the account is resolved again; a regrouped or re-limited account is not the one the
     // attempt was granted under. With enforcement off the expected key is none.
     if (barrierClosed(this.db)) return refuse("boot_barrier");
+    const gate = admissionGates.get(this.db);
+    const ticket = gate && entryTicket(gate, a);
+    if (gate && !gate.holds(ticket)) return refuse(ADMISSION_REFUSAL);
     // Two changes are compatible (2c, PR #300 review finding 3): enforcement turned off, which only
     // loosens what the attempt was granted under, and a raised limit on the same account shape.
     // Everything else (a regroup, a removed member, a lowered limit, a newly declared account) refuses.
@@ -1406,6 +1427,8 @@ export class AttemptStore {
     if (remainingMs !== undefined) {
       this.db.prepare("UPDATE execution_attempts SET deadline_at = ? WHERE attempt_id = ?").run(new Date(nowMs + Math.floor(remainingMs)).toISOString(), a.attempt_id);
     }
+    // What this provider process was admitted under, for as long as it lives.
+    if (gate && !gate.issued("attempt", a.attempt_id)) gate.issue("attempt", a.attempt_id, ticket);
     // Open until the runner reports the provider call settled and its event stream closed.
     inc.streams.add(a.attempt_id);
     this.event(a.task_id, "attempt.entered", a.dispatch_id, { attemptId: a.attempt_id, path: a.execution_path, slot: a.candidate_slot, ...(unit ? { unit } : {}) });
