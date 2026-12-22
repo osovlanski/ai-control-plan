@@ -213,6 +213,11 @@ export interface DispatcherDeps {
 /** A failed attempt, or a blocked or cancelled one the operator released, may be retried. */
 const retryable = (a: { state: string; requeuedAt?: string }): boolean => a.state === "failed" || ((a.state === "blocked" || a.state === "cancelled") && !!a.requeuedAt);
 
+/** Why an abandon did nothing, with its HTTP status. */
+export class AbandonRefused extends Error {
+  constructor(readonly status: 404 | 409, message: string) { super(message); }
+}
+
 export class AutopilotDispatcher {
   private readonly now: () => Date;
   private readonly git: DispatchGit;
@@ -426,6 +431,9 @@ export class AutopilotDispatcher {
   private async finishReservation(a: AutopilotAttempt): Promise<TickAction> {
     // The intent's own ticket, not this tick's: an intent made before a hold is not resumed after a reopen.
     const ticket = this.d.admission?.issued("autopilot_attempt", a.id);
+    if (this.d.autopilot.reservationIsStale(a.id)) {
+      return { action: "drove", attemptId: a.id, state: "reserving", detail: `${ADMISSION_BLOCKED}: reserved before the workspace was closed; an operator abandons it` };
+    }
     this.assertAdmitted(ticket);
     const github = this.d.github!;
     const repo = a.repo ? this.cfg.repos[a.repo] : undefined;
@@ -530,6 +538,34 @@ export class AutopilotDispatcher {
       return this.judgeExistingRef(github, repo, branch, a);
     }
     return { kind: "pending", detail: `create of ${branch} has no known outcome after 3 tries; the next tick re-reads it` };
+  }
+
+  /**
+   * Agentic OS C2b-3: the operator's exit for a `reserving` attempt whose admission generation is over, which no tick
+   * finishes. It reads GitHub first and writes nothing there: a ref that landed while its answer was lost is recorded
+   * and kept. A read that fails decides nothing. A create still under way at GitHub can land later; its commit names
+   * this attempt, so a requeued retry recognizes the ref and reuses it.
+   */
+  async abandonReservation(attemptId: string, by: string): Promise<AutopilotAttempt> {
+    while (this.ticking) await this.ticking.catch(() => undefined); // its GitHub call may be the one that makes the ref
+    const a = this.d.autopilot.attempt(attemptId);
+    if (!a) throw new AbandonRefused(404, `unknown attempt ${attemptId}`);
+    if (a.state !== "reserving") throw new AbandonRefused(409, `attempt ${attemptId} is ${a.state}, not reserving`);
+    if (!this.d.autopilot.reservationIsStale(attemptId)) throw new AbandonRefused(409, `attempt ${attemptId} belongs to the current admission generation, or its state cannot be read`);
+    const branch = `os/${a.itemId}`;
+    if (a.reservationOutcome) return this.d.autopilot.reservationAbandoned(a.id, `abandoned by ${by}: ${branch} is kept at its reservation`);
+    const repo = a.repo ? this.cfg.repos[a.repo] : undefined;
+    if (!this.d.github || !repo) throw new AbandonRefused(409, `${branch} cannot be checked on GitHub: ${repo ? "no GitHub client" : "the attempt's repo is not configured"}`);
+    if ((await this.d.github.getBranchSha(repo.github, branch)) === null) {
+      return this.d.autopilot.reservationAbandoned(a.id, `abandoned by ${by}: no ${branch} on GitHub`);
+    }
+    const found = await this.judgeExistingRef(this.d.github, repo, branch, a);
+    if (found.kind === "pending") throw new AbandonRefused(409, `${found.detail}; ask again`);
+    if (found.kind === "external") return this.d.autopilot.external(a.id);
+    if (found.kind !== "owned") return this.d.autopilot.reservationAbandoned(a.id, `abandoned by ${by}: ${found.detail}`);
+    // `reused` is an earlier attempt's ref: this one never took it over, so it is not recorded here.
+    return found.how === "owned" ? this.d.autopilot.reservationAbandoned(a.id, `abandoned by ${by}: ${branch} is kept at its reservation`, { sha: found.sha, outcome: "owned" })
+      : this.d.autopilot.reservationAbandoned(a.id, `abandoned by ${by}: ${branch} is an earlier attempt's`);
   }
 
   /** The 422 rule: walk the ref's first-parent history to its reservation commit and judge whose it is. */

@@ -1410,10 +1410,19 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Outstanding work is the attempt row itself:** an entered attempt stays open until its exit is proven, so the drain (D) counts attempts and needs no second ledger. Its `attempt` permit says which generation admitted it.
 - **Until C2b-2:** failover and handoff write no permit of their own. After a dispatch, or after a reopen, their start is refused at entry in the guarded composition.
 
-## 2026-12-22 — Workspace admission for continuations, slice C2b-2 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission for continuations, slice C2b-2 (SHIPPED, staged composition only)
 
 - **Decision:** what the plane starts because a run ended (failover, context continuation) is still the work of the request that run entered under, so it uses the ticket in that run's `attempt` permit (`Scheduler.ticketOf`). A manual handoff is a new request with its own ticket. Both write it as the task's `start` permit in the transaction that moves the task on, so the successor's entry proves it.
 - **Decision (itay, 2026-12-22):** under a hold a denial is delivered and an approval is refused. The approval stays pending and can be given after the reopen.
 - **What a refusal leaves:** a handoff refused on arrival leaves its source running. One refused after the drain parks with its checkpoint and target, `harness_error`, so `/run-now` or `/handoff` continues it. A refused failover pauses the same way. Only a continuation that is already a wait (quota, pool slot, context) stays one, and a later tick may serve it.
 - **Session input:** a message is stored, retried and sent only under a ticket. One stored before a close but not sent stays `queued` with reason `admission_blocked`; sending it again with the same client id delivers it, and no event does.
 - **Not covered:** an approval recorded before a close is still delivered to its running session, and a session in `auto-approve` still answers itself. What a close does to running sessions is an open owner decision for D. Boot recovery and stale reservations are C2b-3.
+
+## 2026-12-22 — Workspace admission for recovery, slice C2b-3 (PROPOSED until merged)
+
+- **Decision:** a dispatch whose admission generation is over and which provably never entered a provider is parked by the next tick or boot, also under the hold: slot, account and handoff claim are released and the task pauses `WAITING_INPUT`/`harness_error`. It never becomes a new wait, because a later tick would serve that. `/wait` after the reopen continues it.
+- **Proof used:** phase `reserved`, or an attempt still `queued`/`held` or dropped `never_entered`. A start that may have entered keeps its existing recovery; on the legacy path that is still an operator's cancel.
+- **`over` is not `!holds`:** an admission state that cannot be read stops new work but is no reason to give anything up. Only a readable, different generation parks.
+- **Groups:** at boot a held candidate of an old generation is dropped, not requeued, and the group settles without it. A candidate that was never granted is still demand.
+- **Autopilot:** a stale `reserving` attempt has one exit, the operator route `POST /api/autopilot/attempts/:id/abandon` (guarded composition only). It reads GitHub first, never deletes a ref, and ends the attempt `cancelled`, so only a requeue retries the item. A create that lands later names the attempt, so the retry reuses it.
+- **Unchanged:** the lease sweep and Harness boot recovery already only record outcomes; tests now pin that they start no successor under a hold or after it.

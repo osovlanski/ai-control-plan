@@ -1300,6 +1300,9 @@ export class AttemptStore {
         // alive, so it goes back to `queued` with its queue key and is granted again after the barrier
         // (packet 2.8.2). One a session carries is the session's to end.
         if (mode === "boot" && a.kind === "candidate" && !a.session_id && !terminal && this.groupAlive(taskId)) {
+          // Agentic OS C2b-3: a grant of an admission generation that is over is not made again. The group settles without it.
+          const gate = admissionGates.get(this.db);
+          if (gate?.over(entryTicket(gate, a))) { released.push(...this.finalize(a, "never_entered", `boot: ${ADMISSION_REFUSAL}`)); continue; }
           released.push(...this.requeueNotEntered(a.attempt_id, `boot: ${reason}`));
           continue;
         }

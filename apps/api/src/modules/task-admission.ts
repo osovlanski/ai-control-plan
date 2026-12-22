@@ -42,6 +42,20 @@ export class TaskAdmission {
     return !!ticket && !!current && ticket.epoch === current.epoch && ticket.generation === current.generation;
   }
 
+  /**
+   * Whether what was made under this ticket can never act again: the workspace has a readable state and it is
+   * not the ticket's. Generations only move forward, so the answer stays true. Unlike `!holds`, an unreadable
+   * state is not proof: it stops new work, but nothing may be given up on it.
+   */
+  over(ticket?: TaskTicket): boolean {
+    try {
+      const { phase, epoch, generation } = readAdmission(this.db, this.workspace);
+      return !(phase === "open" && ticket?.epoch === epoch && ticket.generation === generation);
+    } catch {
+      return false;
+    }
+  }
+
   /** Inside the writer transaction that depends on it, so the answer and the writes commit together. */
   check(ticket?: TaskTicket): void {
     if (!this.db.inTransaction || !this.holds(ticket)) throw new AdmissionBlocked();
