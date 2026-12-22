@@ -8,8 +8,11 @@ import { readAdmission } from "../db/workspace-admission.js";
  * serve it under its own ticket.
  */
 export type TaskTicket = Readonly<{ epoch: string; generation: number }> | null;
-/** A durable reservation that outlives the request that made it, and keeps that request's ticket. */
-type Reserved = "dispatch" | "autopilot_attempt";
+/**
+ * What a request leaves behind that may still act for it, and so keeps that request's ticket. `start` is a
+ * task's direct or parallel start, by task id; `attempt` is one granted without a dispatch, or one that entered.
+ */
+type Reserved = "dispatch" | "autopilot_attempt" | "start" | "attempt";
 
 export const ADMISSION_BLOCKED = "task admission blocked";
 export class AdmissionBlocked extends Error {
@@ -47,7 +50,8 @@ export class TaskAdmission {
   /** Records the ticket a reservation was made under, in the transaction that writes the reservation. */
   issue(kind: Reserved, subject: string, ticket?: TaskTicket): void {
     this.check(ticket);
-    this.db.prepare("INSERT INTO admission_permits (kind, subject, epoch, generation) VALUES (?, ?, ?, ?)")
+    // A task can be started again by a later request, which then answers for it. Nothing else is ever issued twice.
+    this.db.prepare(`${kind === "start" ? "INSERT OR REPLACE" : "INSERT"} INTO admission_permits (kind, subject, epoch, generation) VALUES (?, ?, ?, ?)`)
       .run(kind, subject, ticket!.epoch, ticket!.generation);
   }
 

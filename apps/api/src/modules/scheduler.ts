@@ -10,7 +10,7 @@ import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
 import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
-import { AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
+import { ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
@@ -102,6 +102,7 @@ export class Scheduler {
     this.unlisten = onClaimsReleased(d.db, released => this.afterRelease(released));
     configureAccounts(d.db, () => this.accounts);
     configureBarrier(d.db, () => this.bootHeld);
+    configureAdmission(d.db, d.admission);
     d.orchestrator.scheduler = this;
     d.tasks.onTerminal = taskId => this.taskTerminal(taskId);
     this.schedules = new ScheduleService({
@@ -128,6 +129,8 @@ export class Scheduler {
   private blocked(ticket: TaskTicket | undefined): boolean { return !!this.d.admission && !this.d.admission.holds(ticket); }
   /** One transaction that commits only under this ticket (see `admitted`); a plain transaction without the gate. */
   admitted<T>(ticket: TaskTicket | undefined, work: () => T): T { return admitted(this.d.db, this.d.admission, ticket, work); }
+  /** In the transaction that moves the task to ROUTING: the ticket its provider entry will need. */
+  admitStart(taskId: string, ticket: TaskTicket | undefined): void { this.d.admission?.issue('start', taskId, ticket); }
   status() {
     const due = this.d.db.prepare("SELECT COUNT(*) AS count FROM wait_conditions WHERE state = 'active' AND not_before <= ?").get(this.iso()) as { count: number };
     const open = this.d.db.prepare("SELECT COUNT(*) AS count FROM dispatches WHERE phase IN ('reserved','start_attempted')").get() as { count: number };
@@ -1399,8 +1402,9 @@ export class Scheduler {
       // bound, so its wake re-plans.
       // qcq-05b: the other bounded-start rechecks: quota re-routes the same way, the rest hold for an operator.
       const windowRefusal = this.dispatch(id).phase === 'start_attempted' && this.neverEntered(this.dispatch(id))
-        ? [...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS].find((r) => this.attempts.forDispatch(id)?.reason === `provider entry refused: ${r}`) : undefined;
-      if (windowRefusal && isWindowHold(windowRefusal)) { this.holdNeverEntered(this.dispatch(id), windowRefusal); return; }
+        ? [ADMISSION_REFUSAL, ...WINDOW_REPARK_REFUSALS, ...WINDOW_HOLD_REFUSALS].find((r) => this.attempts.forDispatch(id)?.reason === `provider entry refused: ${r}`) : undefined;
+      // The admission generation it was reserved under is over: held for an operator, never started again by itself.
+      if (windowRefusal && (windowRefusal === ADMISSION_REFUSAL || isWindowHold(windowRefusal))) { this.holdNeverEntered(this.dispatch(id), windowRefusal); return; }
       if (windowRefusal) {
         this.rerouteNeverEntered(this.dispatch(id), windowRefusal === 'recommendation_window_closed' ? 'its recommended window closed before the commit' : `${windowRefusal} at the commit`, true);
         return;
@@ -1461,7 +1465,7 @@ export class Scheduler {
   reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', confirm?: { assistantId?: string; compositionDigest?: string | null }, ticket?: TaskTicket):
     { outcome: 'none' } | { outcome: 'held'; attemptId: string } | { outcome: 'refused'; account: string } |
     { outcome: 'waiting'; attemptId: string; account: string; limit: number | null; reason: string; liveOwners: number } {
-    this.d.admission?.check(ticket); // also with enforcement off: the caller's transaction starts the task
+    this.admitStart(taskId, ticket); // also with enforcement off: the caller's transaction starts the task
     if (!this.accounts.enforce) return { outcome: 'none' };
     const task = this.d.tasks.get(taskId);
     if (!task || task.mode !== 'single') return { outcome: 'none' };
@@ -1632,11 +1636,12 @@ export class Scheduler {
     this.block(dispatch, reason, 'intervention_required');
     this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, detail, outcome: 'held', at, ...this.windowEvidence(c) });
   }
-  /** qcq-05b: a legacy dispatch whose bounded start the commit refused for a hold reason (the attempt is already dropped `never_entered`). */
+  /** qcq-05b, C2b: a legacy dispatch the commit refused for a hold reason (the attempt is already dropped `never_entered`). */
   private holdNeverEntered(dispatch: Dispatch, reason: string): void {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(dispatch.task_id)?.state !== 'ROUTING' || !['reserved', 'start_attempted'].includes(this.dispatch(dispatch.dispatch_id).phase)) return;
       this.releaseDispatchInTx(dispatch, reason);
+      if (reason === ADMISSION_REFUSAL) { this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'harness_error'); return; } // as in `parkEntryRefused`
       this.d.tasks.transition(dispatch.task_id, 'WAITING_INPUT', 'intervention_required');
       this.record(dispatch.task_id, 'window.refused', dispatch.condition_generation, dispatch.dispatch_id, { reason, outcome: 'held', at: 'commit',
         ...this.windowEvidence(this.conditionAt(dispatch.task_id, dispatch.condition_generation)) });
@@ -1744,6 +1749,7 @@ export class Scheduler {
             this.record(a.task_id, 'resource.claimed', undefined, undefined, { resource: claim.resource, units: claim.units,
               capacity: this.capacity(claim.resource), claimedUnitsAfter: this.claimed(claim.resource), attemptId: a.attempt_id });
           }
+          this.d.admission?.issue('attempt', a.attempt_id, ticket); // this pass grants it, not the request that queued it
           for (const r of reqs) free.set(r.resource, freeOf(r.resource) - r.units);
           candidates.push(a.attempt_id);
           continue;
@@ -1911,6 +1917,11 @@ export class Scheduler {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
+      if (reason === ADMISSION_REFUSAL) {
+        // A pause an operator may defer again (`/wait`) once the workspace is open; no timer does. The dropped attempt has the reason.
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error');
+        return;
+      }
       // qcq-05b: a bounded start the commit refused for something a timer may not decide holds for an operator.
       if (isWindowHold(reason)) {
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
@@ -2038,7 +2049,8 @@ export class Scheduler {
         } else if (this.neverEntered(dispatch)) {
           // The commit refused it before the restart and dropped the attempt `never_entered`: no provider
           // call either, whatever the legacy path did with the refusal (F1, PR #310 review).
-          this.rerouteNeverEntered(dispatch, 'the start was refused before it entered a provider', false);
+          if (this.attempts.forDispatch(dispatch.dispatch_id)?.reason === `provider entry refused: ${ADMISSION_REFUSAL}`) this.holdNeverEntered(dispatch, ADMISSION_REFUSAL);
+          else this.rerouteNeverEntered(dispatch, 'the start was refused before it entered a provider', false);
         } else {
           // Fresh Harness starts always persist a session BEFORE calling the provider.
           // No session proves no call on that path. Legacy has no such evidence.
