@@ -945,6 +945,102 @@ describe("the workspace admission hold (guarded composition)", () => {
     expect(tasks()).toEqual([]);
   });
 
+  describe("abandoning a stale reservation", () => {
+    const operator = () => { const { secret, hash } = generateOperateSecret(); writeOperateSecretHash(operateSecretPath(rig!.config.dir), hash); return secret; };
+    const abandon = (id: string, secret: string) => rig!.built.app.inject({ method: "POST", url: `/api/autopilot/attempts/${id}/abandon`, headers: { authorization: `Bearer ${secret}` }, payload: {} });
+    /** Leaves an intent whose generation is over; `at` is the step the close lands on. */
+    async function stale(change: () => void, at: "commit" | "ref" = "commit") {
+      await guarded();
+      if (at === "commit") gh.afterCreateCommit = once(change); else gh.afterCreateRef = once(change);
+      expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving" });
+      return ap().currentAttempt()!;
+    }
+
+    it.each(races)("frees the autopilot when the workspace was %s before the ref, and only a requeue retries the item", async (_name, change) => {
+      const a = await stale(change); const secret = operator();
+      const res = await abandon(a.id, secret);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().attempt).toMatchObject({ id: a.id, state: "cancelled", reason: expect.stringContaining("no os/item-a on GitHub") });
+      expect(gh.refCreates).toEqual([]);
+      expect(tasks()).toEqual([]);
+      reopen();
+      expect(await dispatcher().tick()).toMatchObject({ action: "idle" });
+      ap().requeue(a.id, "op_test");
+      expect(await dispatcher().tick()).toMatchObject({ action: "reserved", outcome: "created" });
+    });
+
+    it.each(races)("keeps a ref that landed as the workspace was %s, and the retry reuses it", async (_name, change) => {
+      const a = await stale(change, "ref"); const ref = bareRef("os/item-a");
+      expect((await abandon(a.id, operator())).json().attempt).toMatchObject({ state: "cancelled", reservationSha: ref });
+      expect(bareRef("os/item-a")).toBe(ref);
+      reopen();
+      ap().requeue(a.id, "op_test");
+      expect(await dispatcher().tick()).toMatchObject({ action: "reserved", outcome: "reused" });
+      expect(gh.refCreates.filter((c) => c.answer === "201")).toHaveLength(1);
+    });
+
+    it("finds a ref whose create was never answered, records it, and does not delete it", async () => {
+      await guarded();
+      gh.refMode = ["lose-and-land"];
+      const read = gh.getBranchSha.bind(gh);
+      // The answer to the create is lost, and so is the read that follows it: the plane stops not knowing.
+      gh.getBranchSha = async (repo, branch) => { if (gh.refCreates.length > 0) throw new Error("connection lost"); return read(repo, branch); };
+      expect(await dispatcher().tick()).toMatchObject({ action: "drove", state: "reserving" });
+      const a = ap().currentAttempt()!;
+      expect(a.reservationOutcome).toBeUndefined();
+      hold();
+      const secret = operator();
+      // GitHub cannot be read: nothing is decided.
+      const unread = await abandon(a.id, secret);
+      expect(unread.statusCode).toBe(502);
+      expect(ap().currentAttempt()).toEqual(a);
+      gh.getBranchSha = read;
+      expect((await abandon(a.id, secret)).json().attempt).toMatchObject({ state: "cancelled", reservationOutcome: "owned", reservationSha: bareRef("os/item-a") });
+      expect(bareRef("os/item-a")).not.toBeNull();
+      expect(tasks()).toEqual([]);
+    });
+
+    it("ends as external when another lane holds the ref", async () => {
+      const a = await stale(hold);
+      git(gh.bare, "update-ref", "refs/heads/os/item-a", originMain());
+      expect((await abandon(a.id, operator())).json().attempt).toMatchObject({ state: "external" });
+    });
+
+    it("refuses an attempt whose generation is current, one that is past reserving, an unknown one, and a caller without the operator secret", async () => {
+      await guarded(); const secret = operator();
+      gh.refMode = ["lose-no-land", "lose-no-land", "lose-no-land"];
+      expect(await dispatcher().tick()).toMatchObject({ state: "reserving" });
+      const a = ap().currentAttempt()!;
+      expect((await abandon(a.id, secret)).statusCode).toBe(409);
+      expect(() => ap().reservationAbandoned(a.id, "x")).toThrow(/current admission generation/); // proved again where it is written
+      expect(ap().currentAttempt()).toEqual(a);
+      expect((await abandon("apa_missing", secret)).statusCode).toBe(404);
+      expect((await abandon(a.id, rig!.auth().authorization.slice(7))).statusCode).toBe(403);
+      expect(await dispatcher().tick()).toMatchObject({ action: "reserved" });
+      hold();
+      expect((await abandon(a.id, secret)).statusCode).toBe(409);
+      expect(ap().currentAttempt()).toMatchObject({ state: "admitted" });
+    });
+
+    it("waits for a reservation that is still talking to GitHub, and reads what it left", async () => {
+      await guarded(); const secret = operator();
+      let late: ReturnType<typeof abandon> | undefined;
+      const create = gh.createRef.bind(gh);
+      gh.createRef = async (repo, branch, sha) => { // the request is out when the operator asks
+        hold(); late = abandon(ap().currentAttempt()!.id, secret); void late.then(() => {});
+        await new Promise((r) => setTimeout(r, 200));
+        return create(repo, branch, sha);
+      };
+      await dispatcher().tick();
+      expect((await late!).json().attempt).toMatchObject({ state: "cancelled", reservationOutcome: "created", reservationSha: bareRef("os/item-a") });
+    });
+
+    it("does not exist in the unguarded composition", async () => {
+      await boot([{ id: "item-a" }]);
+      expect((await abandon("apa_x", operator())).statusCode).toBe(404);
+    });
+  });
+
   it("operator requests that start work are refused under a hold; stop is not", async () => {
     await guarded();
     const { secret: operator, hash } = generateOperateSecret();
