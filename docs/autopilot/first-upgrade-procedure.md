@@ -138,6 +138,7 @@ The Plane is down and stays down. Nothing expires and nothing reopens by itself.
 | Before step 4 you want the old release back | **OWNER**: `aos-hold abort --authorize-release`, then start the unit. Refused once the data changed. |
 | Abort reports interrupted work | The old release may mark it failed at boot. **OWNER** adds `--accept-interrupted`. |
 | Step 4 or 5 fails after the migration | Read the log it names. If no work changed and the rollback build passes, release that one (it may be its own `--rollback`). If work changed, restore. |
+| Step 4 or 5 is refused only for `exited N on SIGTERM` | The build came up held but did not exit 0 when stopped. The tool starts it with `node --import tsx`, so no launcher sits between them and the exit code is the Plane's own. Read the log it names. Treat it as a failed boot, do not repeat until it passes, and handle it like the row above. A copy of `aos-hold` installed before this was fixed starts the tsx launcher instead, which can exit 143 on a busy single CPU for a healthy build: there, one repeat that passes is enough. |
 | A held command left a process, or the tool was killed during `boot` | Stop that process. If the data differs from the last check, restore. |
 
 **Rollback after release.** Repeat steps 2, 3 and 5, put `$OP` at `$ROLLBACK`, build, then
@@ -166,7 +167,8 @@ user service with `Restart=on-failure`, and the real `setup/aos-hold`. It covers
 - `kill -9` of the tool while it takes the hold;
 - a unit start, a Plane started by hand, a backup job and a plain read, all refused under the hold;
 - a restart with the enabled unit: it stays down;
-- a build that crashes, and one that writes work and connects out while held: both refused;
+- a build that crashes, one that does not exit 0 on SIGTERM, and one that writes work and connects out
+  while held: all refused;
 - upgrade, rollback without a restore, and a restore killed halfway.
 
 The first restart was a hard kill of the whole systemd host followed by a fresh boot of the same disk,

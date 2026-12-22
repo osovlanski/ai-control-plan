@@ -159,6 +159,10 @@ after_restart() {
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/next --sha "$NEXT" --expect-migrations "$EXPECT"
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/rollback --sha "$ROLLBACK"
   pass "the new release and the rollback build both boot held on the migrated data and change no work"
+  as $U git clone -q /home/$U/next /home/$U/dirty
+  as $U bash -c "cd ~/dirty && printf '%s\n' 'process.prependListener(\"SIGTERM\", () => process.exit(3));' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam dirty && pnpm install --frozen-lockfile --offline --silent"
+  expect 1 "it exited 3 on SIGTERM" -- $HOLD boot --checkout /home/$U/dirty --sha "$(as $U git -C /home/$U/dirty rev-parse HEAD)" --dwell 5
+  pass "a build that does not shut down cleanly is still refused"
   expect 1 "the data changed under the hold" -- $HOLD abort --authorize-release
   pass "abort is refused once a migration has run"
 
