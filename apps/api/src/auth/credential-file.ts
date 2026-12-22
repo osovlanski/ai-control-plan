@@ -1,11 +1,13 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { AUTOPILOT_OPERATE_CAPABILITY, COMMAND_CAPABILITIES, INGEST_CAPABILITIES, MCP_CREDENTIAL_CAPABILITIES, OBSERVABILITY_CAPABILITIES, registerSecret } from "@agent-plane/core";
+import { COMMAND_CAPABILITIES, INGEST_CAPABILITIES, MCP_CREDENTIAL_CAPABILITIES, OBSERVABILITY_CAPABILITIES, registerSecret } from "@agent-plane/core";
+import { OPERATOR_ONLY_CAPABILITIES } from "./operate-secret.js";
 
 export interface CredentialSecret { kid: string; secret: string; capabilities: string[]; createdAt: string; notAfter: string | null }
 export interface CredentialFile { version: 1; secrets: CredentialSecret[] }
 export const credentialPath = (dir: string) => join(dir, "api-credential.json");
+const operatorOnly = (capabilities?: string[]) => capabilities?.find(c => OPERATOR_ONLY_CAPABILITIES.includes(c));
 const FULL_CAPABILITIES = (): string[] => [...OBSERVABILITY_CAPABILITIES, ...COMMAND_CAPABILITIES, ...INGEST_CAPABILITIES];
 const fresh = (now = new Date(), name?: string): CredentialSecret => ({ kid: `k_${name ? `${name}_` : ""}${randomBytes(4).toString("hex")}`, secret: randomBytes(32).toString("base64url"), capabilities: FULL_CAPABILITIES(), createdAt: now.toISOString(), notAfter: null });
 
@@ -37,8 +39,9 @@ export function readCredential(path: string): CredentialFile {
   const value = JSON.parse(readFileSync(path, "utf8")) as CredentialFile;
   if (value.version !== 1 || !Array.isArray(value.secrets) || value.secrets.length === 0) throw new Error(`Invalid credential file ${path}`);
   for (const item of value.secrets) { if (!item.kid || !item.secret || !Array.isArray(item.capabilities)) throw new Error(`Invalid credential file ${path}`);
-    // P0-A2: the operator capability lives only behind the operator secret, whose hash alone is on this machine.
-    if (item.capabilities.includes(AUTOPILOT_OPERATE_CAPABILITY)) throw new Error(`Invalid credential file ${path}: ${AUTOPILOT_OPERATE_CAPABILITY} may not be granted by a stored credential`);
+    // P0-A2: an operator capability lives only behind its operator secret, whose hash alone is on this machine.
+    const reserved = operatorOnly(item.capabilities);
+    if (reserved) throw new Error(`Invalid credential file ${path}: ${reserved} may not be granted by a stored credential`);
     registerSecret(item.secret); }
   return value;
 }
@@ -61,7 +64,8 @@ export function atomicWriteCredential(path: string, value: CredentialFile): void
   writeFileSync(tmp, JSON.stringify(value,null,2)+"\n", { mode: 0o600 }); const fd=openSync(tmp,"r"); fsyncSync(fd); closeSync(fd); renameSync(tmp,path); const dfd=openSync(dirname(path),"r"); fsyncSync(dfd); closeSync(dfd);
 }
 export function rotateCredential(path: string, graceSeconds: number, capabilities?: string[], now = new Date(), opts: { fallback?: readonly string[]; name?: string } = {}): CredentialSecret {
-  if (capabilities?.includes(AUTOPILOT_OPERATE_CAPABILITY)) throw new Error(`${AUTOPILOT_OPERATE_CAPABILITY} may not be granted by a stored credential; use rotate-operate`);
+  const reserved = operatorOnly(capabilities);
+  if (reserved) throw new Error(`${reserved} may not be granted by a stored credential; use an operator secret`);
   // Rotation expires only the secrets of THIS file: a named credential is a separate file.
   return withCredentialLock(path, () => { const file=readCredential(path); const active=file.secrets.filter(s=>isActive(s,now)); const cap=capabilities ?? active.at(-1)?.capabilities ?? [...(opts.fallback ?? FULL_CAPABILITIES())]; const until=new Date(now.getTime()+graceSeconds*1000).toISOString(); for (const s of active) s.notAfter=until; const next={...fresh(now,opts.name),capabilities:cap}; file.secrets.push(next); atomicWriteCredential(path,file); registerSecret(next.secret); return next; });
 }
@@ -72,7 +76,8 @@ export function rotateCredential(path: string, graceSeconds: number, capabilitie
  * unless `--capabilities` says otherwise. Other credential files are not touched.
  */
 export function rotateNamedCredential(dir: string, name: string, graceSeconds: number, capabilities?: string[], now = new Date()): CredentialSecret {
-  if (capabilities?.includes(AUTOPILOT_OPERATE_CAPABILITY)) throw new Error(`${AUTOPILOT_OPERATE_CAPABILITY} may not be granted by a stored credential; use rotate-operate`);
+  const reserved = operatorOnly(capabilities);
+  if (reserved) throw new Error(`${reserved} may not be granted by a stored credential; use an operator secret`);
   if (capabilities && capabilities.length === 0) throw new Error("a named credential needs at least one capability");
   const path = namedCredentialPath(dir, name);
   if (!existsSync(path)) {

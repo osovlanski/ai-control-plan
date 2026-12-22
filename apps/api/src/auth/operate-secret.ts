@@ -10,13 +10,22 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { registerSecret } from "@agent-plane/core";
+import { AUTOPILOT_OPERATE_CAPABILITY, registerSecret } from "@agent-plane/core";
 
 export interface OperateSecretFile { version: 1; kid: string; hash: string; createdAt: string }
 export const operateSecretPath = (dir: string) => join(dir, "autopilot-operate.json");
+/**
+ * D-2: closing and reopening the workspace. A second secret of the same kind, so that whoever may start the
+ * Autopilot cannot reopen a workspace, and the other way round. Like the first it is never in a stored credential.
+ */
+export const WORKSPACE_CONTROL_CAPABILITY = "workspace.control";
+export const workspaceSecretPath = (dir: string) => join(dir, "workspace-control.json");
+/** Capabilities that only an operator secret carries. */
+export const OPERATOR_ONLY_CAPABILITIES: readonly string[] = [AUTOPILOT_OPERATE_CAPABILITY, WORKSPACE_CONTROL_CAPABILITY];
 const HASH = /^sha256:[0-9a-f]{64}$/;
 /** The generated form. A caller-supplied secret must be at least this long to be accepted by the bin. */
 export const OPERATE_SECRET_PREFIX = "aop_";
+export const WORKSPACE_SECRET_PREFIX = "aow_";
 
 export const hashOperateSecret = (secret: string) => `sha256:${createHash("sha256").update(secret, "utf8").digest("hex")}`;
 
@@ -50,8 +59,8 @@ export function writeOperateSecretHash(path: string, hash: string, now = new Dat
 }
 
 /** A fresh secret and its hash. The secret is returned to the caller once and stored nowhere. */
-export function generateOperateSecret(): { secret: string; hash: string } {
-  const secret = `${OPERATE_SECRET_PREFIX}${randomBytes(32).toString("base64url")}`;
+export function generateOperateSecret(prefix = OPERATE_SECRET_PREFIX): { secret: string; hash: string } {
+  const secret = `${prefix}${randomBytes(32).toString("base64url")}`;
   registerSecret(secret);
   return { secret, hash: hashOperateSecret(secret) };
 }

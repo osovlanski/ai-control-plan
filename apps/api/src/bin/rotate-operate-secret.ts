@@ -9,18 +9,22 @@
  *       own terminal, never from an agent session: whoever reads the output can start the autopilot.
  *
  * The previous secret stops working at once.
+ *
+ * D-2: `rotate-workspace` takes the same options for the `workspace.control` secret, which closes and
+ * reopens the workspace (`pnpm --filter @agent-plane/api workspace`).
  */
 import { loadConfig } from "../config.js";
-import { generateOperateSecret, operateSecretPath, writeOperateSecretHash } from "../auth/operate-secret.js";
+import { OPERATE_SECRET_PREFIX, WORKSPACE_SECRET_PREFIX, generateOperateSecret, operateSecretPath, workspaceSecretPath, writeOperateSecretHash } from "../auth/operate-secret.js";
 
 const config = loadConfig();
-const path = operateSecretPath(config.dir);
+const workspace = process.argv.includes("--workspace");
+const path = (workspace ? workspaceSecretPath : operateSecretPath)(config.dir);
 const at = process.argv.indexOf("--hash");
 if (at >= 0) {
   const stored = writeOperateSecretHash(path, process.argv[at + 1] ?? "");
   process.stdout.write(`Stored operator secret hash ${stored.kid} in ${path}\n`);
 } else {
-  const { secret, hash } = generateOperateSecret();
+  const { secret, hash } = generateOperateSecret(workspace ? WORKSPACE_SECRET_PREFIX : OPERATE_SECRET_PREFIX);
   const stored = writeOperateSecretHash(path, hash);
   process.stdout.write(`Stored operator secret hash ${stored.kid} in ${path}\n`);
   process.stdout.write(`Operator secret (shown once, keep it off this machine):\n${secret}\n`);

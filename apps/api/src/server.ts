@@ -1,4 +1,4 @@
-import { admissionStatus } from "./modules/admission-drain.js";
+import { registerAdmissionRoutes } from "./modules/admission-routes.js";
 import { ADMISSION_BLOCKED, AdmissionBlocked, TaskAdmission, admitted, type TaskTicket } from "./modules/task-admission.js";
 import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -910,8 +910,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return reply.status(400).send({ error: err instanceof Error ? err.message : String(err) });
   };
   app.get("/api/autopilot", read.tasks, () => ({ ...autopilot.status(), windows: autopilot.windows(), attempts: autopilot.attempts(20), dispatcher: dispatcher.status(), restore: restore.status() }));
-  // D-1, guarded composition only: what a close waits for. A read; nothing here moves the workspace.
-  if (admission) app.get("/api/admission", read.tasks, () => admissionStatus(db, config.workspace, admission));
+  if (admission) registerAdmissionRoutes(app, { db, workspace: config.workspace, admission, autopilot, now }); // D-1, D-2
   registerAutopilotStateRoute(app, read.tasks, { autopilot, dispatcher, restore, now }); // autopilot state v1, API 2.21
   registerAcceptanceCriteriaRoute(app, read.tasks, db); // ver-02 criteria per SHA, API 2.23
   registerAutopilotRetroRoute(app, read.tasks, db, now); // G5 cited retro, API 2.27

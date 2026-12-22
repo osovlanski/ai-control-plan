@@ -5,6 +5,8 @@ import type { Db } from "./index.js";
 // Storage only. No operator endpoint, authorization, execution fence or idle proof.
 // The future custodian must verify prerequisites before recording a transition.
 // An audit receipt is historical evidence, never permission to execute work.
+/** The request does not fit the recorded state, or that state does not read as valid. The message holds no data. */
+export class AdmissionRefused extends Error {}
 type Prior = "open" | "closed";
 type Phase = Prior | "closing" | "sealed";
 type State = { workspace: string; epoch: string; generation: number; phase: Phase; prior: Prior };
@@ -19,6 +21,8 @@ const edges = {
 type Request = { workspace: string; operation: string; actor: string; reason: string } & (
   | { action: "initialize"; expected: null; prior: Prior }
   | { action: keyof typeof edges | "restore"; expected: State }
+  // How long running sessions may take before the close waits for the operator. It ends nothing by itself.
+  | { action: "close"; expected: State; drainMinutes: number }
 );
 type Event = { request: Request; state: State; at: string };
 type Row = { generation: number; operation: string; event: string };
@@ -27,34 +31,38 @@ type Row = { generation: number; operation: string; event: string };
 function validate(r: Request) {
   for (const value of [r.workspace, r.operation, r.actor, r.reason]) {
     if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,127}$/.test(value)) {
-      throw new Error("invalid admission metadata");
+      throw new AdmissionRefused("invalid admission metadata");
     }
   }
   const keys = ["action", "actor", "expected", "operation", "reason", "workspace"];
   if (r.action === "initialize") keys.push("prior");
-  if (!isDeepStrictEqual(Object.keys(r).sort(), keys.sort())) throw new Error("invalid admission request");
+  if (r.action === "close" && "drainMinutes" in r) {
+    if (!Number.isInteger(r.drainMinutes) || r.drainMinutes < 1 || r.drainMinutes > 1_440) throw new AdmissionRefused("invalid admission time limit");
+    keys.push("drainMinutes");
+  }
+  if (!isDeepStrictEqual(Object.keys(r).sort(), keys.sort())) throw new AdmissionRefused("invalid admission request");
 }
 
 function advance(current: State | null, r: Request, epoch: string): State {
   validate(r);
-  if (!isDeepStrictEqual(current, r.expected)) throw new Error("stale admission request");
+  if (!isDeepStrictEqual(current, r.expected)) throw new AdmissionRefused("stale admission request");
   if (r.action === "initialize") {
     if (current || r.expected !== null || (r.prior !== "open" && r.prior !== "closed")) {
-      throw new Error("invalid admission initialization");
+      throw new AdmissionRefused("invalid admission initialization");
     }
     return { workspace: r.workspace, epoch, generation: 1, phase: "closed", prior: r.prior };
   }
-  if (!current || r.workspace !== current.workspace) throw new Error("wrong admission workspace");
+  if (!current || r.workspace !== current.workspace) throw new AdmissionRefused("wrong admission workspace");
   const generation = current.generation + 1;
   // A restore requires independent offline custody. Retain any seal.
   if (r.action === "restore") {
-    if (current.phase !== "closed" && current.phase !== "sealed") throw new Error("restore requires hold");
+    if (current.phase !== "closed" && current.phase !== "sealed") throw new AdmissionRefused("restore requires hold");
     return { ...current, epoch, generation };
   }
-  if (!Object.hasOwn(edges, r.action)) throw new Error("unknown admission action");
+  if (!Object.hasOwn(edges, r.action)) throw new AdmissionRefused("unknown admission action");
   const [from, phase] = edges[r.action];
   if (current.phase !== from || (phase === "open" && current.prior !== "open")) {
-    throw new Error("invalid admission transition");
+    throw new AdmissionRefused("invalid admission transition");
   }
   return { ...current, generation, phase };
 }
@@ -73,50 +81,58 @@ function inspect(db: Db, workspace: string, operation?: string) {
     const next: State = advance(state, request, saved.epoch);
     if (request.action === "restore" || request.action === "initialize") {
       if (typeof saved.epoch !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(saved.epoch)
-          || epochs.has(saved.epoch)) throw new Error("invalid admission epoch");
+          || epochs.has(saved.epoch)) throw new AdmissionRefused("invalid admission epoch");
       epochs.add(saved.epoch);
     }
     if (next.workspace !== workspace || next.generation !== row.generation || request.operation !== row.operation
         || !isDeepStrictEqual(next, saved) || new Date(at).toISOString() !== at
         || JSON.stringify({ request, state: saved, at }) !== row.event) {
-      throw new Error("invalid admission history");
+      throw new AdmissionRefused("invalid admission history");
     }
     state = next;
     last = row.event;
     if (operation === row.operation) receipt = { request, state, at };
   }
   if (state ? head.length !== 1 || head[0]?.singleton !== 1 || head[0].generation !== state.generation
-      || head[0].snapshot !== last : head.length !== 0) throw new Error("inconsistent admission snapshot");
+      || head[0].snapshot !== last : head.length !== 0) throw new AdmissionRefused("inconsistent admission snapshot");
   return { state, receipt };
 }
 
 export function readAdmission(db: Db, workspace: string): State {
   return db.transaction(() => {
     const { state } = inspect(db, workspace);
-    if (!state) throw new Error("admission uninitialized");
+    if (!state) throw new AdmissionRefused("admission uninitialized");
     return state;
   })();
 }
 
-/** `prove` runs in the same transaction, right before a new transition is written. Throwing leaves everything as it was. */
-export function recordAdmission(db: Db, request: Request, prove?: () => void) {
-  if (db.inTransaction) throw new Error("admission requires an independent writer transaction");
+/** The transition that led to the current state, checked against the whole history like `readAdmission`. */
+export function lastAdmission(db: Db, workspace: string): Event {
+  return db.transaction(() => {
+    readAdmission(db, workspace);
+    return JSON.parse((db.prepare("SELECT snapshot FROM workspace_admission").get() as { snapshot: string }).snapshot) as Event;
+  })();
+}
+
+/** `also` runs in the same transaction, right before a new transition is written. Throwing leaves everything as it was. */
+export function recordAdmission(db: Db, request: Request, also?: () => void) {
+  if (db.inTransaction) throw new AdmissionRefused("admission requires an independent writer transaction");
   return db.transaction(() => {
     validate(request);
     const { state, receipt } = inspect(db, request.workspace, request.operation);
     if (receipt) {
-      if (!isDeepStrictEqual(receipt.request, request)) throw new Error("admission operation conflict");
+      if (!isDeepStrictEqual(receipt.request, request)) throw new AdmissionRefused("admission operation conflict");
       return { generation: receipt.state.generation, replay: true };
     }
     const next = advance(state, request, randomUUID());
-    prove?.();
+    also?.();
     const event = JSON.stringify({ request, state: next, at: new Date().toISOString() });
     const audit = db.prepare("INSERT INTO admission_audit (generation, operation, event) VALUES (?, ?, ?)")
       .run(next.generation, request.operation, event);
     const snapshot = db.prepare(`INSERT INTO workspace_admission (singleton, generation, snapshot) VALUES (1, ?, ?)
       ON CONFLICT(singleton) DO UPDATE SET generation = excluded.generation, snapshot = excluded.snapshot`)
       .run(next.generation, event);
-    if (audit.changes !== 1 || snapshot.changes !== 1) throw new Error("incomplete admission write");
+    if (audit.changes !== 1 || snapshot.changes !== 1) throw new AdmissionRefused("incomplete admission write");
     return { generation: next.generation, replay: false };
   }).immediate();
 }
