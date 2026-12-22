@@ -1,0 +1,883 @@
+#!/usr/bin/python3 -I
+"""aos-hold: exclusive control of a stopped plane, from outside the plane (first upgrade).
+
+Procedure: docs/autopilot/first-upgrade-procedure.md. The requirement it answers:
+docs/autopilot/workspace-admission-review.md, "First upgrade requires exclusive control outside the
+Plane". The running release has no admission state, so the hold cannot live in the plane. It is two
+root-owned facts on disk, and both survive a crash of this tool and a host reboot:
+
+  1. The plane home (~/.agent-plane) belongs to root, mode 0750, with a group that no account is in.
+     No process of the plane user or the agent user can open anything below it by path, whatever
+     started it. Files below keep their owner, so releasing is one chown and one chmod.
+  2. A drop-in under /etc/systemd/user makes every start of the plane unit fail.
+
+Commands started here (backup, held boot) run as the plane user plus that one group.
+
+  sudo aos-hold inspect  [options]                     read-only; exit 1 lists what blocks
+  sudo aos-hold take     [options] --authorize-stop    hold starts, STOP the plane, close the home,
+                                                       prove nobody is inside, compare the inventory.
+                                                       Safe to run again after a crash or a block.
+  sudo aos-hold run      [--expect T,T | --replaces-db] -- CMD...     one offline command
+  sudo aos-hold boot     --checkout DIR --sha SHA [--expect-migrations F,F]
+                                                       boot that build with AOS_MAINTENANCE=1, challenge
+                                                       it, stop it, and prove the data did not change
+  sudo aos-hold release  --to SHA --authorize-release  open the home and allow starts. Starts nothing.
+  sudo aos-hold abort    --authorize-release           back to the release that was stopped; refused once
+                                                       the data has changed
+  sudo aos-hold status
+
+It never starts the ordinary service, never edits work, never cancels anything, and reads no
+credential. Exit: 0 done, 1 blocked or refused (the hold stays), 2 usage or setup error.
+"""
+import argparse, fcntl, grp, hashlib, http.client, json, os, pwd, re, signal, socket, sqlite3
+import subprocess, sys, time
+
+STATE_DIR = "/var/lib/aos-hold"
+DROPIN = "/etc/systemd/user/{unit}.d/90-aos-hold.conf"
+DROPIN_TEXT = """# Written by aos-hold. The plane must not start while its home is held.
+# This path never exists, so every start fails. Remove this file only with `aos-hold release` or `abort`.
+[Unit]
+AssertPathExists=/etc/aos/plane-start-is-held
+"""
+HOLD_GID = 64117  # no group entry on purpose: nobody can be a member
+SCOPE_RE = re.compile(r"aos-(?:att|run|accept)-[A-Za-z0-9_-]+\.scope")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+# Tables an idle plane or a held boot may write: observations, caches, logins and boot records.
+# Every other table, including one this file has never heard of, is work and must not change.
+VOLATILE = {
+    "assistants", "autopilot_heartbeats", "bootstrap_jti", "capability_changes", "capability_probes",
+    "memory_bundle_snapshots", "memory_sync_state", "model_catalog", "model_catalog_refresh",
+    "model_prices", "plane_incarnations", "quota_probes", "quota_snapshots", "registry_asset_changes",
+    "registry_assets", "registry_snapshot_assets", "registry_snapshots", "registry_sync_state",
+    "remote_auth_limits", "remote_login_transactions", "remote_sessions", "runtime_conformance",
+    "scheduler_state", "sqlite_sequence",
+}
+
+# What must be empty before the plane may be stopped or released. Kinds in EXCEPTABLE are records
+# with no process behind them: the owner may except exact IDs after reviewing them.
+UNFINISHED = {
+    "task": "SELECT id FROM tasks WHERE state IN ('ROUTING','RUNNING','HANDING_OFF')",
+    "run": "SELECT id FROM runs WHERE ended_at IS NULL OR lease_token IS NOT NULL",
+    "attempt": "SELECT attempt_id FROM execution_attempts WHERE state NOT IN ('settled','dropped')",
+    "dispatch": "SELECT dispatch_id FROM dispatches WHERE phase IN ('reserved','start_attempted')",
+    "claim": "SELECT claim_id FROM resource_claims WHERE released_at IS NULL",
+    "handoff": "SELECT id FROM handoff_envelopes WHERE state NOT IN ('ready','consumed','released')",
+    "acceptance": "SELECT id FROM acceptance_runs WHERE state IN ('preparing','running')",
+    "autopilot": "SELECT id FROM autopilot_attempts WHERE final_at IS NULL",
+    "publication": "SELECT id FROM autopilot_publications WHERE state IN ('publishing','publish_uncertain')",
+    "mutation": "SELECT id FROM autopilot_publication_mutations WHERE (outcome IS NULL OR outcome = 'unknown') AND resolved_at IS NULL",
+    "schedule": "SELECT schedule_id FROM schedules WHERE enabled = 1",
+    "occurrence": "SELECT schedule_id || '@' || occurrence_at FROM schedule_occurrences WHERE outcome = 'queued'",
+    "approval": "SELECT id FROM approvals WHERE state IN ('pending','answered','delivering','delivery_unknown')",
+    "input": "SELECT id FROM session_inputs WHERE state IN ('queued','accepted')",
+    "wait": "SELECT task_id || '@' || generation FROM wait_conditions WHERE state = 'active'",
+    "verification": "SELECT id FROM verification_runs WHERE state IN ('ready','claimed')",
+    "restore": "SELECT id FROM autopilot_restores WHERE cleared_at IS NULL",
+}
+EXCEPTABLE = {"approval", "input", "wait", "verification", "restore"}
+
+
+class Refused(Exception):
+    """The answer is no. The hold, if there is one, stays."""
+
+
+def say(kind, text):
+    print(f"{kind:<8}{text}", flush=True)
+
+
+# ---------------------------------------------------------------- durable state
+
+def load():
+    try:
+        with open(f"{STATE_DIR}/state.json", encoding="utf8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_file(path, text, mode):
+    tmp = f"{path}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf8") as f:
+        f.write(text)
+        os.fchmod(f.fileno(), mode)
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(tmp, path)
+    fsync_dir(os.path.dirname(path))
+
+
+def save(state, event):
+    state.setdefault("log", []).append({"at": now(), "event": event})
+    write_file(f"{STATE_DIR}/state.json", json.dumps(state, indent=1), 0o600)
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def held(phases=("held",)):
+    state = load()
+    if not state or state["phase"] not in phases:
+        raise Refused(f"needs phase {' or '.join(phases)}; the phase is {state['phase'] if state else 'none'}")
+    return state
+
+
+# ---------------------------------------------------------------- acting as the plane user
+
+def demote(user, groups):
+    os.setgroups(groups)
+    os.setresgid(user.pw_gid, user.pw_gid, user.pw_gid)
+    os.setresuid(user.pw_uid, user.pw_uid, user.pw_uid)
+    os.umask(0o077)
+
+
+def own_groups(user):
+    return os.getgrouplist(user.pw_name, user.pw_gid)
+
+
+def as_user(user, groups, fn):
+    """fn() in a forked child with the user's identity; its JSON result, or its error as Refused."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(r)
+        try:
+            demote(user, groups)
+            out = {"ok": fn()}
+        except BaseException as err:  # noqa: B902 - the child must always answer and exit
+            out = {"error": f"{type(err).__name__}: {err}"}
+        with os.fdopen(w, "w") as f:
+            json.dump(out, f)
+        os._exit(0)
+    os.close(w)
+    with os.fdopen(r) as f:
+        text = f.read()
+    os.waitpid(pid, 0)
+    out = json.loads(text) if text else {"error": "the child died"}
+    if "error" in out:
+        raise Refused(out["error"])
+    return out["ok"]
+
+
+def user_env(user, path="/usr/local/bin:/usr/bin:/bin"):
+    run = f"/run/user/{user.pw_uid}"
+    return {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "PATH": path, "LANG": "C.UTF-8",
+            "XDG_RUNTIME_DIR": run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/bus"}
+
+
+def user_cmd(user, args, timeout=180):
+    groups = own_groups(user)
+    return subprocess.run(args, env=user_env(user), cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          timeout=timeout, preexec_fn=lambda: demote(user, groups))
+
+
+def systemctl(user, *args):
+    return user_cmd(user, ["systemctl", "--user", *args])
+
+
+def unit_prop(user, unit, prop):
+    r = systemctl(user, "show", unit, "-p", prop, "--value")
+    if r.returncode != 0:
+        raise Refused(f"cannot read {prop} of {unit}: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def check_checkout(user, path, sha):
+    """The checkout is exactly this commit, with no local change."""
+    git = ["git", "--no-optional-locks", "-C", path]
+    head = user_cmd(user, [*git, "rev-parse", "HEAD"])
+    if head.returncode != 0:
+        raise Refused(f"{path} is not a readable checkout: {head.stderr.strip()}")
+    if sha and head.stdout.strip() != sha:
+        raise Refused(f"{path} is at {head.stdout.strip()}, expected {sha}")
+    status = user_cmd(user, [*git, "status", "--porcelain"])
+    if status.returncode != 0 or status.stdout.strip():
+        raise Refused(f"{path} has local changes")
+    return head.stdout.strip()
+
+
+# ---------------------------------------------------------------- the database, read as the plane user
+
+def inventory(db_path):
+    """Digest of every table and the ID of every unfinished or unstarted item, in one read transaction."""
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10, isolation_level=None)
+    db.text_factory = lambda b: b.decode("utf8", "surrogateescape")
+    db.execute("BEGIN")
+    tables = {}
+    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall():
+        info = db.execute(f'PRAGMA table_info("{name}")').fetchall()
+        columns = [c[1] for c in info]
+        keys = [i for i, c in enumerate(info) if c[5]] or [0]
+        rows = {}
+        digests = []
+        for row in db.execute("SELECT " + ", ".join(f'"{c}"' for c in columns) + f' FROM "{name}"'):
+            d = hashlib.sha256(repr(row).encode("utf8", "surrogateescape")).hexdigest()
+            digests.append(d)
+            if len(digests) <= 5000:
+                rows["/".join(str(row[i])[:80] for i in keys).encode("utf8", "replace").decode()] = d[:16]
+        digests.sort()
+        tables[name] = {"columns": columns, "count": len(digests), "digest": hashlib.sha256("".join(digests).encode()).hexdigest(),
+                        **({"rows": rows} if len(digests) <= 5000 else {})}
+    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))  # noqa: E731
+    result = {
+        "at": now(), "tables": tables,
+        "migrations": [r[0] for r in db.execute("SELECT name FROM schema_migrations ORDER BY name")],
+        "unfinished": {k: [str(r[0]) for r in db.execute(q)] for k, q in UNFINISHED.items()},
+        "windows": [r[0] for r in db.execute("SELECT id FROM autopilot_windows WHERE closes_at > ? AND opens_at < ?",
+                                             (stamp(time.time()), stamp(time.time() + 7200)))],
+        "unstarted": [f"{r[0]} {r[1]}" for r in db.execute(
+            "SELECT id, state FROM tasks WHERE state NOT IN ('COMPLETED','FAILED','CANCELLED') ORDER BY id")],
+        "autopilot": (db.execute("SELECT status FROM autopilot_state").fetchone() or ["none"])[0],
+    }
+    db.execute("COMMIT")
+    db.close()
+    return result
+
+
+def read_db(state, groups):
+    user = pwd.getpwnam(state["user"])
+    return as_user(user, groups, lambda: inventory(state["db"]))
+
+
+def changes(before, after, allowed=()):
+    """Every work table that differs, with the row keys when they are known."""
+    out = []
+    for name in sorted(set(before["tables"]) | set(after["tables"])):
+        a, b = before["tables"].get(name), after["tables"].get(name)
+        if name in VOLATILE or name in allowed or (a and b and a["digest"] == b["digest"] and a["columns"] == b["columns"]):
+            continue
+        if not a or not b:
+            out.append(f"table {name} {'appeared' if b else 'disappeared'}")
+            continue
+        ra, rb = a.get("rows"), b.get("rows")
+        keys = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k)) if ra is not None and rb is not None else []
+        out.append(f"{name}: {a['count']} -> {b['count']} rows" + (f" ({', '.join(keys[:8])}{', ...' if len(keys) > 8 else ''})" if keys else ""))
+    return out
+
+
+def unfinished(inv, excepted):
+    out = []
+    for kind, ids in inv["unfinished"].items():
+        left = [i for i in ids if f"{kind}:{i}" not in excepted]
+        if left:
+            out.append(f"unfinished {kind}: {', '.join(left[:8])}{', ...' if len(left) > 8 else ''} ({len(left)})")
+    return out
+
+
+# ---------------------------------------------------------------- processes, read as root
+
+def scan(state):
+    """Everybody inside the plane home, every provider or acceptance scope, and what could not be read."""
+    home, ws, db = state["home"], state["workspace_dir"], state["db"]
+    inodes = set()
+    for p in (home, ws, db, f"{db}-wal", f"{db}-shm", f"{ws}/plane.lock.db"):
+        try:
+            st = os.stat(p)
+            inodes.add((st.st_dev, st.st_ino))
+        except FileNotFoundError:
+            pass
+    agent = None
+    try:
+        agent = pwd.getpwnam(state["agent_user"]).pw_uid
+    except KeyError:
+        pass
+    inside, scopes, agents, unreadable, insiders = [], [], [], [], []
+    for pid in (p for p in os.listdir("/proc") if p.isdigit() and int(p) != os.getpid()):
+        base = f"/proc/{pid}"
+        try:
+            with open(f"{base}/status", encoding="utf8", errors="replace") as f:
+                status = dict(line.rstrip("\n").split(":", 1) for line in f if ":" in line)
+            with open(f"{base}/cgroup", encoding="utf8") as f:
+                cgroup = f.read().strip().splitlines()[-1]
+            uid, name = int(status["Uid"].split()[0]), status["Name"].strip()
+            who = {"pid": int(pid), "uid": uid, "name": name, "cgroup": cgroup}
+            found = SCOPE_RE.search(cgroup)
+            if found:
+                scopes.append({**who, "scope": found.group()})
+            if uid == agent and not cgroup.endswith("/init.scope"):
+                agents.append(who)
+            if str(HOLD_GID) in status.get("Groups", "").split():
+                insiders.append(who)
+            links = [f"{base}/cwd", f"{base}/root"] + [f"{base}/fd/{n}" for n in os.listdir(f"{base}/fd")]
+            hit = False
+            for link in links:
+                try:
+                    target = os.readlink(link)
+                    if target == home or target.startswith(home + "/"):
+                        hit = True
+                        break
+                    if target.startswith("/"):
+                        st = os.stat(link)
+                        if (st.st_dev, st.st_ino) in inodes:
+                            hit = True
+                            break
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            if not hit:
+                with open(f"{base}/maps", encoding="utf8", errors="replace") as f:
+                    hit = any(f" {home}/" in line for line in f)
+            if hit:
+                inside.append(who)
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # it exited; a kernel thread has no cwd and no descriptors
+        except OSError as err:
+            unreadable.append(f"{pid} ({err.strerror})")
+    return {"inside": inside, "scopes": scopes, "agents": agents, "unreadable": unreadable, "insiders": insiders}
+
+
+def describe(p):
+    return f"{p['name']}[{p['pid']}] uid {p['uid']} {p['cgroup'].split('::')[-1]}"
+
+
+def absence(state, allow_unit=False):
+    """Problems that mean somebody else is, or could be, at work. Transient ones get a few seconds."""
+    problems = []
+    for attempt in range(5):
+        s = scan(state)
+        own = lambda p: allow_unit and f"/{state['unit']}" in p["cgroup"]  # noqa: E731
+        problems = [f"inside the plane home: {describe(p)}" for p in s["inside"] if not own(p)]
+        problems += [f"provider or acceptance scope: {describe(p)}" for p in s["scopes"]]
+        problems += [f"agent user process: {describe(p)}" for p in s["agents"]]
+        problems += [f"left over from this tool: {describe(p)}" for p in s["insiders"]]
+        problems += [f"process {p} could not be read, so it is not accounted for" for p in s["unreadable"]]
+        if not problems:
+            break
+        if attempt < 4:
+            time.sleep(2)
+    return problems
+
+
+# ---------------------------------------------------------------- the two barriers
+
+def close_home(state):
+    os.chown(state["home"], 0, HOLD_GID)
+    os.chmod(state["home"], 0o750)
+    fsync_dir(state["home"])
+
+
+def home_closed(state):
+    st = os.stat(state["home"])
+    return st.st_uid == 0 and st.st_gid == HOLD_GID and (st.st_mode & 0o7777) == 0o750
+
+
+def challenge(state):
+    """Try what an uncooperative caller would try. Every attempt must fail."""
+    problems = []
+    if not home_closed(state):
+        problems.append(f"{state['home']} is not closed")
+    def attempt():
+        try:
+            os.close(os.open(state["db"], os.O_RDWR))
+            return "opened"
+        except PermissionError:
+            return "refused"
+    for name in (state["user"], state["agent_user"]):
+        try:
+            user = pwd.getpwnam(name)
+        except KeyError:
+            continue
+        got = as_user(user, own_groups(user), attempt)
+        if got != "refused":
+            problems.append(f"{name} could open the database")
+    user = pwd.getpwnam(state["user"])
+    if DROPIN.format(unit=state["unit"]) not in unit_prop(user, state["unit"], "DropInPaths").split():
+        problems.append("the unit does not carry the hold drop-in")
+    elif unit_prop(user, state["unit"], "ActiveState") in ("inactive", "failed"):
+        started = systemctl(user, "start", state["unit"])
+        if started.returncode == 0 or unit_prop(user, state["unit"], "ActiveState") not in ("inactive", "failed"):
+            problems.append("the unit could be started")
+    else:
+        problems.append(f"the unit is {unit_prop(user, state['unit'], 'ActiveState')}")
+    return problems
+
+
+def custody(state):
+    """Every held command starts and ends with this."""
+    problems = challenge(state) + absence(state)
+    if problems:
+        for p in problems:
+            say("BLOCKED", p)
+        raise Refused("exclusive control is not proven; nothing was changed and the hold stays")
+
+
+# ---------------------------------------------------------------- commands
+
+def describe_target(a):
+    try:
+        user = pwd.getpwnam(a.user)
+    except KeyError:
+        raise Refused(f"no user {a.user}")
+    home = a.home or f"{user.pw_dir}/.agent-plane"
+    ws = f"{home}/{a.workspace}"
+    db = f"{ws}/agent-plane.db"
+    for p in (home, ws):
+        if os.path.realpath(p) != p or not os.path.isdir(p):
+            raise Refused(f"{p} must be a real directory, reached without symlinks")
+    st = os.lstat(db) if os.path.lexists(db) else None
+    if not st or not os.path.isfile(db) or os.path.islink(db) or st.st_nlink != 1:
+        raise Refused(f"{db} must be a regular file with one name")
+    if os.stat(ws).st_dev != os.stat(home).st_dev or st.st_uid != user.pw_uid:
+        raise Refused("the workspace must be on one filesystem and the database owned by the plane user")
+    try:
+        grp.getgrgid(HOLD_GID)
+        raise Refused(f"group {HOLD_GID} exists on this host; it must have no members, so pick another HOLD_GID")
+    except KeyError:
+        pass
+    bad = [e for e in a.exception if e.split(":", 1)[0] not in EXCEPTABLE or ":" not in e]
+    if bad:
+        raise Refused(f"--except takes KIND:ID with KIND in {', '.join(sorted(EXCEPTABLE))}; refused {', '.join(bad)}")
+    hs = os.stat(home)
+    return {"user": a.user, "agent_user": a.agent_user, "unit": a.unit, "checkout": a.checkout or f"{user.pw_dir}/workspace/personal/ai-control-plan-operator",
+            "home": home, "workspace": a.workspace, "workspace_dir": ws, "db": db, "excepted": a.exception,
+            "restore_home": {"uid": hs.st_uid, "gid": hs.st_gid, "mode": hs.st_mode & 0o7777}}
+
+
+def inspect(a):
+    """All of it advisory: work can still commit until the old process exits."""
+    state = describe_target(a)
+    user = pwd.getpwnam(state["user"])
+    state["previous"] = check_checkout(user, state["checkout"], None)
+    active = unit_prop(user, state["unit"], "ActiveState")
+    problems = []
+    if active == "active":
+        s = scan(state)
+        if not any(f"/{state['unit']}" in p["cgroup"] for p in s["inside"]):
+            problems.append(f"{state['unit']} is running but does not hold {state['db']}: wrong --home, --workspace or --unit")
+    elif active not in ("inactive", "failed"):
+        problems.append(f"{state['unit']} is {active}")
+    problems += absence(state, allow_unit=True)
+    inv = read_db(state, own_groups(user))
+    problems += unfinished(inv, state["excepted"])
+    problems += [f"autopilot window {w} is open or opens within two hours" for w in inv["windows"]]
+    say("INFO", f"checkout {state['previous']}, unit {active}, {len(inv['migrations'])} migrations, last {inv['migrations'][-1]}, autopilot {inv['autopilot']}")
+    for t in inv["unstarted"]:
+        say("REVIEW", f"task that stays as it is: {t}")
+    for e in state["excepted"]:
+        say("REVIEW", f"excepted by the owner: {e}")
+    for p in problems:
+        say("BLOCKED", p)
+    return state, inv, problems
+
+
+def cmd_inspect(a):
+    _, _, problems = inspect(a)
+    if problems:
+        raise Refused(f"{len(problems)} blocker(s). Resolve them with the running plane, then inspect again")
+    say("PASS", "no blocker now. This is advisory until the plane has stopped")
+
+
+def cmd_take(a):
+    if not a.authorize_stop:
+        raise Refused("take stops the plane: it needs --authorize-stop")
+    state = load()
+    if state and state["phase"] == "held":
+        custody(state)
+        return say("PASS", "already held; control proven again")
+    if not state or state["phase"] == "released":
+        state, inv, problems = inspect(a)
+        if problems:
+            raise Refused("not taken; nothing was changed")
+        state.update(phase="taking", op=time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), pre=inv, boots={})
+        save(state, "take started")
+    elif state["phase"] not in ("taking", "blocked"):
+        raise Refused(f"phase {state['phase']}: finish that first")
+    user = pwd.getpwnam(state["user"])
+    # 1. No new start, before the stop: an automatic restart must not win the race.
+    path = DROPIN.format(unit=state["unit"])
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    write_file(path, DROPIN_TEXT, 0o644)
+    reload = systemctl(user, "daemon-reload")
+    if reload.returncode != 0 or path not in unit_prop(user, state["unit"], "DropInPaths").split():
+        raise Refused(f"the hold drop-in is not in force, so the plane was not stopped: {reload.stderr.strip()}")
+    # 2. Stop. The old release can commit until it exits.
+    if "stop" not in state:
+        say("INFO", f"stopping {state['unit']}")
+        stopped = systemctl(user, "stop", state["unit"])
+        result = unit_prop(user, state["unit"], "Result")
+        if stopped.returncode != 0 or unit_prop(user, state["unit"], "ActiveState") not in ("inactive", "failed"):
+            raise Refused(f"the unit did not stop: {stopped.stderr.strip()}")
+        state["stop"] = {"at": now(), "result": result}
+        save(state, "plane stopped")
+    # 3. Close the home. From here nobody can open it; a descriptor from before is found by the scan.
+    close_home(state)
+    problems = challenge(state) + absence(state)
+    # 4. The first stable inventory. The first one read under the closed home is the baseline for good.
+    if not any(p.startswith("inside") for p in problems):
+        inv = read_db(state, [HOLD_GID])
+        state.setdefault("offline", inv)
+        if changes(state["offline"], inv):
+            problems += [f"changed while held: {c}" for c in changes(state["offline"], inv)]
+        problems += [f"changed between the inspection and the stop: {c}" for c in changes(state["pre"], state["offline"])]
+        problems += unfinished(inv, state["excepted"])
+    if state["stop"]["result"] in ("timeout", "watchdog", "oom-kill", "core-dump"):
+        problems.append(f"the plane did not exit by itself: {state['stop']['result']}")
+    state["phase"] = "blocked" if problems else "held"
+    save(state, f"take: {state['phase']}")
+    for p in problems:
+        say("BLOCKED", p)
+    if problems:
+        raise Refused("the plane is stopped and held, but not proven idle. Look at each line, then take again or abort")
+    say("PASS", f"held. Baseline: {len(state['offline']['tables'])} tables, {state['offline']['at']}")
+
+
+def rebase(state, inv):
+    """A change made under the hold on purpose. The stopped release can no longer simply come back."""
+    state["baseline"] = inv
+    state["changed"] = True
+
+
+def current(state):
+    return state.get("baseline", state["offline"])
+
+
+def verify_unchanged(state, allowed=()):
+    inv = read_db(state, [HOLD_GID])
+    drift = changes(current(state), inv, allowed)
+    if drift:
+        for d in drift:
+            say("BLOCKED", f"changed while held: {d}")
+        raise Refused("the data is not what was last verified")
+    return inv
+
+
+def inside_env(state, path):
+    user = pwd.getpwnam(state["user"])
+    if not path:
+        env = unit_prop(user, state["unit"], "Environment").split()
+        path = next((e[5:] for e in env if e.startswith("PATH=")), "/usr/local/bin:/usr/bin:/bin")
+    return {**user_env(user, path), "AGENT_PLANE_HOME": state["home"], "AGENT_PLANE_WORKSPACE": state["workspace"], "AOS_MAINTENANCE": "1"}
+
+
+def spawn_inside(state, args, cwd, path, out=None):
+    user = pwd.getpwnam(state["user"])
+    return subprocess.Popen(args, cwd=cwd, env=inside_env(state, path), stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                            start_new_session=True, preexec_fn=lambda: demote(user, [*own_groups(user), HOLD_GID]))
+
+
+def cmd_run(a):
+    if not a.command:
+        raise Refused("run needs a command after --")
+    state = held()
+    custody(state)
+    if not a.replaces_db:  # a replacement is also the way out of a failed change
+        verify_unchanged(state)
+    allowed = tuple(t for t in a.expect.split(",") if t)
+    known = current(state)["tables"]
+    if [t for t in allowed if t not in known]:
+        raise Refused("--expect names a table that does not exist")
+    if a.replaces_db:  # the outcome of an interrupted restore is unknown until it is read back
+        state["replacing"] = True
+        state["boots"] = {}
+        save(state, "database replacement started")
+    code = spawn_inside(state, a.command, a.cwd or f"{state['checkout']}/apps/api", a.path).wait()
+    custody(state)
+    if a.replaces_db and code != 0:
+        raise Refused(f"the command exited {code}. The hold stays: run the replacement again until it succeeds")
+    inv = read_db(state, [HOLD_GID])
+    if a.replaces_db:
+        del state["replacing"]
+        state["restored"] = "unread"  # the next boot records the restore and stops the autopilot
+        rebase(state, inv)
+    else:
+        drift = changes(current(state), inv, allowed)
+        for d in drift:
+            say("BLOCKED", f"unexpected change: {d}")
+        if drift:
+            raise Refused("the command changed data it was not expected to change; restore or resolve before going on")
+        done = changes(current(state), inv)
+        for d in done:
+            say("INFO", f"expected change: {d}")
+        if done:
+            rebase(state, inv)
+            state["boots"] = {}
+    save(state, f"run exit {code}: {os.path.basename(a.command[0])}")
+    if code != 0:
+        raise Refused(f"the command exited {code}")
+    say("PASS", "the command finished and control is unbroken")
+
+
+def request(port, method, path):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request(method, path, headers={"content-type": "application/json"}, body="{}" if method == "POST" else None)
+        r = c.getresponse()
+        r.read()
+        return r.status, r.getheader("X-AOS-Maintenance")
+    finally:
+        c.close()
+
+
+def listening(port):
+    with socket.socket() as s:
+        s.settimeout(2)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def outbound(pids):
+    """Non-loopback TCP peers of these processes, sampled."""
+    peers = set()
+    for pid in pids:
+        try:
+            socks = {os.readlink(f"/proc/{pid}/fd/{n}")[8:-1] for n in os.listdir(f"/proc/{pid}/fd")
+                     if os.readlink(f"/proc/{pid}/fd/{n}").startswith("socket:[")}
+            for fam in ("tcp", "tcp6"):
+                with open(f"/proc/{pid}/net/{fam}", encoding="utf8") as f:
+                    for line in f.readlines()[1:]:
+                        c = line.split()
+                        addr, port = c[2].split(":")
+                        if c[9] not in socks or int(port, 16) == 0:
+                            continue
+                        raw = b"".join(bytes.fromhex(addr[i:i + 8])[::-1] for i in range(0, len(addr), 8))
+                        ip = socket.inet_ntop(socket.AF_INET if len(raw) == 4 else socket.AF_INET6, raw)
+                        if not (ip.startswith("127.") or ip == "::1" or ip.startswith("::ffff:127.")):
+                            peers.add(ip)
+        except (OSError, ProcessLookupError):
+            continue
+    return peers
+
+
+def cmd_boot(a):
+    if not SHA_RE.match(a.sha):
+        raise Refused("--sha takes the full 40-character commit")
+    state = held()
+    if state.get("replacing"):
+        raise Refused("a database replacement did not finish: run it again first")
+    user = pwd.getpwnam(state["user"])
+    checkout = os.path.realpath(a.checkout)
+    check_checkout(user, checkout, a.sha)
+    custody(state)
+    before = verify_unchanged(state)
+    for port in (a.port, a.remote_port):
+        if listening(port):
+            raise Refused(f"something already listens on 127.0.0.1:{port}")
+    expected = [m for m in a.expect_migrations.split(",") if m]
+    state["boots"].pop(a.sha, None)
+    save(state, f"held boot of {a.sha} started")
+    log = f"{STATE_DIR}/boot-{state['op']}-{a.sha[:12]}.log"
+    problems, peers, names = [], set(), set()
+    with open(log, "a", encoding="utf8") as out:
+        os.fchmod(out.fileno(), 0o600)
+        child = spawn_inside(state, [f"{checkout}/apps/api/node_modules/.bin/tsx", "src/index.ts"], f"{checkout}/apps/api", a.path, out)
+        try:
+            deadline = time.time() + a.wait
+            while not listening(a.port) and child.poll() is None and time.time() < deadline:
+                time.sleep(0.5)
+            if child.poll() is not None or not listening(a.port):
+                problems.append(f"it did not come up held (exit {child.poll()}); see {log}")
+            else:
+                for method, path, want in (("GET", "/api/health", (401, "1")), ("GET", "/", (503, None)), ("GET", "/api/tasks", (503, None)),
+                                           ("POST", "/api/tasks", (503, None)), ("POST", "/api/autopilot/start", (503, None))):
+                    got = request(a.port, method, path)
+                    if got != want:
+                        problems.append(f"{method} {path} answered {got}, a held boot answers {want}")
+                # Longer than the 60 s sweeps, so a timer that ignores the hold has fired by now.
+                end = time.time() + a.dwell
+                while time.time() < end and child.poll() is None:
+                    inside = scan(state)["insiders"]
+                    names |= {p["name"] for p in inside}
+                    peers |= outbound([p["pid"] for p in inside])
+                    time.sleep(1)
+                if listening(a.remote_port):
+                    problems.append(f"the remote listener is up on {a.remote_port}")
+                if child.poll() is not None:
+                    problems.append(f"it exited {child.poll()} while held")
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    if child.wait(45) != 0:
+                        problems.append(f"it exited {child.returncode} on SIGTERM")
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    problems.append("it did not stop within 45 s of SIGTERM")
+    if peers:
+        problems.append(f"it connected to {', '.join(sorted(peers))}")
+    custody(state)
+    after = read_db(state, [HOLD_GID])
+    added = [m for m in after["migrations"] if m not in before["migrations"]]
+    new_tables = {t for t in after["tables"] if t not in before["tables"]}
+    restored = state.get("restored") == "unread"
+    drift = changes(before, after, {"schema_migrations", *new_tables, *(("autopilot_restores", "autopilot_state") if restored else ())})
+    filled = [t for t in new_tables if after["tables"][t]["count"]]
+    if restored:
+        rebase(state, after)
+        if after["autopilot"] == "running" or not after["unfinished"]["restore"]:
+            problems.append("the build did not record the restore and stop the autopilot")
+        else:
+            state["restored"] = "recorded"
+    if added:
+        rebase(state, after)  # the schema moved, whatever the verdict: abort is no longer possible
+    if added != expected and not (added == [] and set(expected) <= set(before["migrations"])):
+        problems.append(f"migrations applied: {added or 'none'}, expected {expected or 'none'}")
+    problems += [f"held boot changed work: {d}" for d in drift] + [f"new table {t} is not empty" for t in filled]
+    say("INFO", f"migrations applied: {', '.join(added) or 'none'}; processes seen: {', '.join(sorted(names)) or 'none'}")
+    if not problems:
+        state["boots"][a.sha] = {"at": now(), "migrations": len(after["migrations"])}
+    save(state, f"held boot of {a.sha}: {'FAIL' if problems else 'PASS'}")
+    for p in problems:
+        say("BLOCKED", p)
+    if problems:
+        raise Refused("this build is not qualified; the hold stays")
+    say("PASS", f"{a.sha} boots held on this data and changed no work")
+
+
+def open_up(state, event):
+    """Reversible in any order: each step is repeated if the command is run again."""
+    user = pwd.getpwnam(state["user"])
+    state["phase"] = "releasing"
+    save(state, event)
+    r = state["restore_home"]
+    os.chmod(state["home"], r["mode"])
+    os.chown(state["home"], r["uid"], r["gid"])
+    fsync_dir(state["home"])
+    path = DROPIN.format(unit=state["unit"])
+    if os.path.exists(path):
+        os.unlink(path)
+        fsync_dir(os.path.dirname(path))
+    systemctl(user, "daemon-reload")
+    if path in unit_prop(user, state["unit"], "DropInPaths").split():
+        raise Refused("systemd still has the hold drop-in: run systemctl --user daemon-reload, then repeat this command")
+    state["phase"] = "released"
+    save(state, "released")
+    write_file(f"{STATE_DIR}/record-{state['op']}.json", json.dumps(state, indent=1), 0o600)
+    say("PASS", f"released. Nothing was started. Next, as {state['user']}: systemctl --user start {state['unit']}")
+
+
+def cmd_release(a):
+    if not a.authorize_release:
+        raise Refused("release needs --authorize-release")
+    if not SHA_RE.match(a.to):
+        raise Refused("--to takes the full 40-character commit")
+    state = held(("held", "releasing"))
+    if state["phase"] == "releasing":
+        if state.get("target") != a.to:
+            raise Refused(f"a release to {state.get('target')} is in progress")
+        return open_up(state, "release resumed")
+    if state.get("replacing"):
+        raise Refused("a database replacement did not finish")
+    if a.to not in state["boots"]:
+        raise Refused(f"{a.to} has not passed a held boot on this data")
+    if not a.rollback or a.rollback not in state["boots"]:
+        raise Refused("--rollback must name a build that also passed a held boot on this data")
+    check_checkout(pwd.getpwnam(state["user"]), state["checkout"], a.to)
+    custody(state)
+    inv = verify_unchanged(state)
+    # A restore made under this hold stays open on purpose: the owner reads its report before any autopilot start.
+    left = [p for p in unfinished(inv, state["excepted"]) if not (state.get("restored") and p.startswith("unfinished restore"))]
+    if left:
+        for p in left:
+            say("BLOCKED", p)
+        raise Refused("unfinished work")
+    state["target"] = a.to
+    open_up(state, f"release to {a.to} authorized, rollback {a.rollback}")
+
+
+def cmd_abort(a):
+    if not a.authorize_release:
+        raise Refused("abort opens the plane home: it needs --authorize-release")
+    state = held(("taking", "blocked", "held", "releasing"))
+    if state["phase"] == "releasing":
+        if state.get("target") != "abort":
+            raise Refused("a release is in progress; finish it with release")
+        return open_up(state, "abort resumed")
+    if state.get("changed") or state.get("replacing"):
+        raise Refused("the data changed under the hold (a migration, a repair or a restore). Boot and release a rollback build instead")
+    check_checkout(pwd.getpwnam(state["user"]), state["checkout"], state["previous"])
+    if "offline" in state:
+        problems = [p for p in absence(state) if not p.startswith("process ")]
+        for p in problems:
+            say("BLOCKED", p)
+        if problems:
+            raise Refused("somebody is still inside")
+        verify_unchanged(state)
+        left = unfinished(state["offline"], state["excepted"])
+        for p in left:
+            say("REVIEW", f"{p}: the old release reconciles this at boot and may mark it failed")
+        if left and not a.accept_interrupted:
+            raise Refused("abort with unfinished work needs --accept-interrupted")
+    state["target"] = "abort"
+    open_up(state, f"abort to {state['previous']} authorized")
+
+
+def cmd_status(_a):
+    state = load()
+    if not state:
+        return say("INFO", "no hold on this host")
+    say("INFO", f"phase {state['phase']}, operation {state['op']}, stopped release {state['previous']}")
+    say("INFO", f"home closed: {home_closed(state)}, drop-in: {os.path.exists(DROPIN.format(unit=state['unit']))}, data changed under the hold: {bool(state.get('changed'))}")
+    for sha, b in state["boots"].items():
+        say("INFO", f"held boot passed: {sha} at {b['at']}")
+    for e in state["log"][-8:]:
+        say("LOG", f"{e['at']} {e['event']}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="aos-hold", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("inspect", "take"):
+        s = sub.add_parser(name)
+        s.add_argument("--user", default="ubuntu")
+        s.add_argument("--agent-user", default="aos-agent")
+        s.add_argument("--unit", default="agent-plane-operator.service")
+        s.add_argument("--home", help="plane home (default ~USER/.agent-plane)")
+        s.add_argument("--workspace", default="personal")
+        s.add_argument("--checkout", help="the checkout the unit runs (default ~USER/workspace/personal/ai-control-plan-operator)")
+        s.add_argument("--except", dest="exception", action="append", default=[], metavar="KIND:ID")
+        if name == "take":
+            s.add_argument("--authorize-stop", action="store_true")
+    s = sub.add_parser("run")
+    s.add_argument("--expect", default="", help="comma-separated tables the command may change")
+    s.add_argument("--replaces-db", action="store_true")
+    s.add_argument("--cwd", help="default: apps/api of the unit checkout")
+    s.add_argument("--path")
+    s.add_argument("command", nargs="*")
+    s = sub.add_parser("boot")
+    s.add_argument("--checkout", required=True)
+    s.add_argument("--sha", required=True)
+    s.add_argument("--expect-migrations", default="")
+    s.add_argument("--port", type=int, default=4176)
+    s.add_argument("--remote-port", type=int, default=4177)
+    s.add_argument("--wait", type=int, default=180)
+    s.add_argument("--dwell", type=int, default=75)
+    s.add_argument("--path")
+    s = sub.add_parser("release")
+    s.add_argument("--to", required=True)
+    s.add_argument("--rollback")
+    s.add_argument("--authorize-release", action="store_true")
+    s = sub.add_parser("abort")
+    s.add_argument("--authorize-release", action="store_true")
+    s.add_argument("--accept-interrupted", action="store_true")
+    sub.add_parser("status")
+    a = p.parse_args()
+    if os.geteuid() != 0:
+        say("ERROR", "run it as root: only root sees every process and can hold the home against the plane user")
+        return 2
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    os.chmod(STATE_DIR, 0o700)
+    lock = os.open(f"{STATE_DIR}/lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        say("ERROR", "another aos-hold is running")
+        return 2
+    try:
+        globals()[f"cmd_{a.cmd}"](a)
+        return 0
+    except Refused as err:
+        say("REFUSED", str(err))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

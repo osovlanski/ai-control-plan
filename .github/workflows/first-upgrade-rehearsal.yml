@@ -1,0 +1,60 @@
+# Rehearses docs/autopilot/first-upgrade-procedure.md on a throwaway VM with systemd: the real
+# previous release, the candidate and the rollback build, with setup/aos-hold holding the host.
+# It never contacts the box, holds no secret and has read-only repository access.
+name: first-upgrade-rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      next:
+        description: "Full SHA of the release to qualify (empty = the selected branch head)"
+        required: false
+        default: ""
+      rollback:
+        description: "Full SHA of the rollback build (empty = the head of PR #565 on 2026-12-22)"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/first-upgrade-rehearsal.yml"
+      - "setup/aos-hold"
+      - "scripts/rehearse-first-upgrade.sh"
+      - "apps/api/src/index.ts"
+      - "apps/api/src/maintenance.ts"
+      - "apps/api/src/db/migrations/**"
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PREV: e96dd98821c3a516ecafc76cc6ea001319c7dbca
+      NEXT: ${{ inputs.next || github.sha }}
+      ROLLBACK: ${{ inputs.rollback || '35eac25562cfe9f15617df8f7b10b864efde6cbb' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the exact builds
+        run: |
+          for sha in "$PREV" "$NEXT" "$ROLLBACK"; do
+            printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::not a full commit SHA"; exit 1; }
+            git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"
+          done
+      - name: Install the previous release as a user service
+        run: sudo NODE_DIR="$(dirname "$(command -v node)")" bash scripts/rehearse-first-upgrade.sh prepare "$PWD" "$PREV" "$NEXT" "$ROLLBACK"
+      - name: Refusals, a racing writer, kill -9 and the hold
+        run: sudo bash scripts/rehearse-first-upgrade.sh before-restart
+      - name: Restart the user's service manager (a hosted runner cannot reboot)
+        run: sudo systemctl restart "user@$(id -u aosplane).service"
+      - name: Held boots, release and rollback
+        run: sudo bash scripts/rehearse-first-upgrade.sh after-restart
+      - name: Interrupted restore
+        run: sudo bash scripts/rehearse-first-upgrade.sh restore

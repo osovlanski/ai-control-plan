@@ -1389,6 +1389,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Rules:** `text` never holds a clock time, command text, tool input or error message; clients format `until` locally. Facts come from the task's latest run only, newest 500 events, through the `(run_id, seq)` index; one events query per list read; COMPLETED/CANCELLED tasks are not looked up. Shell calls read "Running tests"/"Running checks" only when the command matches a runner pattern, else "Running a <tool> command".
 - **Not served** on the public mission listener, MCP `get_task`, the SSE state frame or the notifier (tests pin the first two).
 
+## 2026-12-22 — First upgrade from e96dd98 under external control (PROPOSED until merged)
+
+- Decision proposed: the hold for a release that knows no admission state is file ownership plus a unit assertion, both root-owned (`setup/aos-hold`, procedure `docs/autopilot/first-upgrade-procedure.md`). Closing `~/.agent-plane` one level above the workspace is deliberate: `loadConfig` runs `chmod` on the workspace directory, so a workspace owned by root cannot boot held.
+- Observed in the rehearsal: migrations 069 to 071 only add admission tables and the #565 build runs on that database, so rolling the code back needs no restore and keeps later work. A restore is only for damaged data.
+- Observed: the first boot after a restore, even with `AOS_MAINTENANCE=1`, writes `autopilot_restores` and `autopilot_state` (the fail-closed restore record). A held boot is otherwise free of work writes, including past the 60 s sweeps.
+- Admission stays uninitialized by this upgrade: today's entry point does not read it. Initialization belongs with slice D's entry switch.
+
 ## 2026-12-22 — Workspace admission across Scheduler and Autopilot, slice C2a (SHIPPED, staged composition only)
 
 - **Decision:** a ticket (epoch and generation) belongs to the event or request that asked. A durable wait, queue row or schedule is demand, so a later tick may serve it under its own ticket. A reservation (a `dispatches` row, an autopilot attempt in `reserving`) is authority already given out: it keeps the ticket it was made under in `admission_permits` (migration 070), and a reopen never revives it.
