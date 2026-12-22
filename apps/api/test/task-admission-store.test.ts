@@ -15,8 +15,8 @@ it("requires an original open generation inside the task writer transaction", ()
       recordAdmission(db, { ...owner, operation, action, expected: readAdmission(db, workspace) });
     move("reopen", "start");
     const ticket = gate.capture();
-    const check = db.transaction((permit?: typeof ticket) => gate.checkInsert(permit));
-    expect(() => gate.checkInsert(ticket)).toThrow();
+    const check = db.transaction((permit?: typeof ticket) => gate.check(permit));
+    expect(() => gate.check(ticket)).toThrow();
     expect(() => check.immediate()).toThrow();
     expect(() => check.immediate(early)).toThrow();
     check.immediate(ticket);
