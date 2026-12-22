@@ -90,7 +90,7 @@ function exactLower(wins: number, n: number) {
 }
 
 // Each endpoint has one-sided 95% coverage under independent Bernoulli sampling.
-function exactBounds(wins: number, n: number) {
+export function exactBounds(wins: number, n: number) {
   if (!n) return { lower: null, upper: null };
   return { lower: exactLower(wins, n), upper: 1 - exactLower(n - wins, n) };
 }
