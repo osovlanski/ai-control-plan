@@ -614,6 +614,29 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect(await built!.orchestrator.waitForSettled(id)).toBe("COMPLETED");
   });
 
+  // The Missions "1+2" report (2026-12-22): a repo-less preview showed "Composed" with a digest, and
+  // "Run composed" sent that digest back, which start refused as `revision_unbindable`. A preview must
+  // not offer a composition its own start can never carry.
+  it("previews a repo-less task as not composed, so running what the preview offered starts route-only", async () => {
+    await boot();
+    const id = task("1+2", false);
+    const preview = await compose(id);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({ compositionDigest: null, specDraft: null, outcome: { status: "skipped", reason: "no_repository" } });
+    expect(attempts(id).at(-1)).toMatchObject({ origin: "preview", outcome: "skipped", reason: "no_repository", composition_digest: null });
+    const res = await start(id, preview.body.compositionDigest ? { compositionDigest: preview.body.compositionDigest } : {});
+    expect(res.status).toBe(200);
+    expect(res.body.composition).toMatchObject({ outcome: "skipped", reason: "no_repository" });
+    expect(await built!.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+  });
+
+  it("previews a legacy-path task as not composed", async () => {
+    await boot({ harness: false });
+    const id = task("Add a typed helper to the parser module");
+    const preview = await compose(id);
+    expect(preview.body).toMatchObject({ compositionDigest: null, outcome: { status: "skipped", reason: "legacy_execution_path" } });
+  });
+
   it("leaks no hostname, home path or token into the database", async () => {
     await boot();
     const id = task("Add a typed helper to the parser module");

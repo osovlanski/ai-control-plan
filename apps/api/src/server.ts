@@ -1030,7 +1030,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const ex = routed?.explanation;
     let compositionDigest: string | null = null;
     if (composer) {
-      const preview = await composer.preview(taskId);
+      const preview = await composer.preview(taskId, undefined, orchestrator.compositionUnbindable(taskId));
       if (preview.ok) compositionDigest = preview.preview.compositionDigest;
     }
     const chosen = ex?.chosen ?? null;
@@ -1543,7 +1543,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     const parsed = parseOverrides(body.overrides, registry.list().map((a) => a.id));
     if (!parsed.ok) return reply.status(400).send({ error: parsed.error });
-    const result = await composer.preview(req.params.id, parsed.overrides);
+    const result = await composer.preview(req.params.id, parsed.overrides, orchestrator.compositionUnbindable(req.params.id));
     if (!result.ok) return reply.status(result.status).send({ error: result.error, ...(result.reason ? { reason: result.reason } : {}) });
     return result.preview;
   });

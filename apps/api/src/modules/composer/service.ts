@@ -29,7 +29,7 @@ import { delimiter, join } from "node:path";
 import {
   composerInputsDigest, OVERRIDE_ACTOR, runComposer, TASK_KINDS, toApprovalMode, type AgentSpec, type BudgetCaps, type ComposeResult, type ComposerAsset,
   type ComposerConfig, type ComposerInputs, type ComposerOptIn, type ComposerOutcome, type ComposerOverrides, type ConfirmInput, type RegistryView,
-  type ModelReadout, type RoutingExplanation, type TaskIntent, type TaskKind,
+  type ModelReadout, type UnbindableReason, type RoutingExplanation, type TaskIntent, type TaskKind,
 } from "@agent-plane/core";
 import type { ApprovalMode, ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
@@ -193,8 +193,13 @@ export class ComposerService implements DispatchComposer {
     }
   }
 
-  /** Stages 1 to 5, the preview form of confirm. */
-  async preview(taskId: string, overrides?: ComposerOverrides): Promise<PreviewResult> {
+  /**
+   * Stages 1 to 5, the preview form of confirm. `unbindable` is why this task's start can never
+   * carry a revision (`Orchestrator.compositionUnbindable`): the stages still run, so the operator
+   * sees the route and what would have been chosen, but the preview is `skipped` with that reason
+   * and offers no digest, because start refuses any digest for such a task (`revision_unbindable`).
+   */
+  async preview(taskId: string, overrides?: ComposerOverrides, unbindable?: UnbindableReason): Promise<PreviewResult> {
     if (!this.deps.tasks.get(taskId)) return { ok: false, status: 404, error: "not found" };
     const refused = this.runtimeOverrideRefusal(overrides);
     if (refused) return { ok: false, status: 400, error: "override refused", reason: refused };
@@ -202,6 +207,11 @@ export class ComposerService implements DispatchComposer {
     if (composed.result.outcome.status === "failed" && composed.result.outcome.reason === "override_refused") {
       // Refused overrides are never recorded (§3): no routing row, no attempt.
       return { ok: false, status: 400, error: "override refused", reason: composed.result.outcome.detail ?? "override refused" };
+    }
+    if (unbindable && composed.result.outcome.status === "composed") {
+      // Only a composed answer is rewritten: a pipeline that stopped already offers no digest, and its reason is more specific.
+      const { specDraft: _specDraft, bundle: _bundle, compositionDigest: _digest, ...rest } = composed.result;
+      return { ok: true, preview: this.recordPreview(taskId, PREVIEW_ORIGIN, { ...composed, result: { ...rest, outcome: { status: "skipped", reason: unbindable } } }) };
     }
     return { ok: true, preview: this.recordPreview(taskId, PREVIEW_ORIGIN, composed) };
   }

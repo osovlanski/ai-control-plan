@@ -252,6 +252,10 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   const eligible = explanation?.candidates.filter((c) => c.passedFilters) ?? [];
   const composed = composition.state === "ready" && composition.preview.outcome.status === "composed" ? composition.preview : null;
+  // With composer.requireRevision the plane refuses a start that carries no revision (422), so a preview
+  // that did not compose offers no Run button: pressing it could only fail.
+  const unrunnable = composition.state === "ready" && !composed && workspace?.composer?.requireRevision === true
+    ? composition.preview.outcome : null;
 
   const startParallel = async (mode: "compare" | "race") => {
     if (!taskId) return;
@@ -421,9 +425,13 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             </div>
             <div>
               <dt>Next step</dt>
-              <dd>{explanation.chosen
-                ? <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>
-                : "None yet: every candidate failed a hard filter. Open the routing evidence below."}</dd>
+              <dd>{!explanation.chosen
+                ? "None yet: every candidate failed a hard filter. Open the routing evidence below."
+                : unrunnable
+                  ? unrunnable.status === "skipped" && unrunnable.reason === "no_repository"
+                    ? "None yet: this workspace runs only composed missions, and a mission with no repository cannot be composed. Choose a repository and send it again."
+                    : "None yet: this workspace runs only composed missions, and this one did not compose. The composition below says why."
+                  : <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}</dd>
             </div>
           </dl>
         </div>
