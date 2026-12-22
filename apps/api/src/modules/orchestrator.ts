@@ -74,7 +74,7 @@ import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import type { TaskEventBus } from "./sse.js";
-import { AdmissionBlocked, type TaskTicket } from "./task-admission.js";
+import { ADMISSION_BLOCKED, AdmissionBlocked, type TaskTicket } from "./task-admission.js";
 import type { TaskRow, TaskStore } from "./tasks.js";
 import type { ProjectVerificationDiscovery } from "./project-verification.js";
 
@@ -1623,6 +1623,8 @@ export class Orchestrator {
     })();
     if (!claimed) return;
     this.publishState(taskId, this.tasks.envelope(taskId), assistantId);
+    // C2b-2: the failover belongs to the request the failed run entered under, however long that run took.
+    const ticket = this.scheduler?.ticketOf(fromRunOrSessionId);
 
     const settled = this.harnessBridge?.result(fromRunOrSessionId);
     const anchor = settled?.checkpoint.checkpointId
@@ -1659,8 +1661,15 @@ export class Orchestrator {
       // requirement forward rather than parking a task on a pool queue it would
       // only refuse. This is the same K2 park, reached without a routing decision.
       if (this.quotaPlan(taskId).quotaBlocked && this.scheduler.parkQuota(taskId, checkpoint.id)) return;
-      if (await this.deferResourceContinuation(taskId, { trigger, reason: reasonText, from: assistantId as AssistantId, checkpointId: checkpoint.id })) return;
+      if (await this.deferResourceContinuation(taskId, { trigger, reason: reasonText, from: assistantId as AssistantId, checkpointId: checkpoint.id, ticket })) return;
     }
+    // Its admission generation is over: nobody is started, and only a quota wait (demand, not a start) may still be written.
+    const holdBlocked = (): void => {
+      if (this.quotaPlan(taskId).quotaBlocked && this.scheduler?.parkQuota(taskId, checkpoint.id)) return;
+      this.publishState(taskId, this.tasks.transition(taskId, "WAITING_INPUT", "harness_error"));
+      this.notice(taskId, "warn", `${reasonText}. Not handed to another assistant: ${ADMISSION_BLOCKED}. Work is checkpointed and waiting for an operator.`);
+    };
+    if (this.scheduler?.blocked(ticket)) { holdBlocked(); return; }
 
     const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: assistantId });
 
@@ -1690,7 +1699,13 @@ export class Orchestrator {
       this.notice(taskId, "warn", `${reasonText}. Failover to ${target} was not started: ${recomposed.reason}. Work is checkpointed and waiting for an operator.`);
       return;
     }
-    this.tasks.transition(taskId, "HANDING_OFF");
+    try {
+      this.admittedStart(taskId, ticket, () => { this.tasks.transition(taskId, "HANDING_OFF"); });
+    } catch (err) {
+      if (!(err instanceof AdmissionBlocked)) throw err;
+      holdBlocked();
+      return;
+    }
     this.publishState(taskId, this.tasks.envelope(taskId), target);
     this.notice(
       taskId,
@@ -1837,7 +1852,7 @@ export class Orchestrator {
             tx("WAITING_INPUT", `${reasonText}; automatic failover is off.`, "provider_unavailable");
           }
         } else if (kind === "context") {
-          await this.continueFromContextYield(taskId, assistantId, result, tx);
+          await this.continueFromContextYield(taskId, assistantId, result, tx, this.scheduler?.ticketOf(sessionId));
         } else {
           // handoff yield — no automatic Harness-side target (§8)
           tx("WAITING_INPUT", `${assistantId} requested a handoff — waiting for your call.`, "handoff_requested");
@@ -1928,6 +1943,7 @@ export class Orchestrator {
     assistantId: string,
     result: ExecutionResult,
     tx: (to: TaskState, note?: string, pauseKind?: PauseKind) => void,
+    ticket?: TaskTicket,
   ): Promise<void> {
     const detail = result.yield!.detail as ContextYieldRequest;
     const decision = decideContextContinuation(this.db, detail, result, this.contextPolicy);
@@ -1967,7 +1983,8 @@ export class Orchestrator {
       "info",
       `Context continuation ${decision.continuationNumber}: ${assistantId} checkpointed at critical context pressure; a clean session will continue from ${decision.checkpointId}.`,
     );
-    await this.scheduler!.runNow(taskId).catch(() => undefined);
+    // Under a hold the wake grants nothing and the continuation stays the wait it was just parked as.
+    await (ticket === undefined ? this.scheduler!.runNow(taskId) : this.scheduler!.runNow(taskId, undefined, false, ticket)).catch(() => undefined);
   }
 
   /**
@@ -2001,7 +2018,7 @@ export class Orchestrator {
    */
   private async deferResourceContinuation(
     taskId: string,
-    options: { trigger: 'manual' | 'quota' | 'failure'; reason: string; to?: AssistantId; from?: AssistantId; checkpointId?: string; records?: string[] },
+    options: { trigger: 'manual' | 'quota' | 'failure'; reason: string; to?: AssistantId; from?: AssistantId; checkpointId?: string; records?: string[]; ticket?: TaskTicket },
   ): Promise<HandoffResult | RefusedContinuation | 'expired' | undefined> {
     // qcq-04d part 2: with account enforcement on the continuation goes through W, R and G even when the task owes
     // no pool, because its account is decided only once the successor is routed (`continuesThroughWait`).
@@ -2017,6 +2034,7 @@ export class Orchestrator {
       // Manual is an operator decision; quota/failure is the scheduler's own work.
       actor: options.trigger === 'manual' ? 'operator' : 'event',
       checkpointId,
+      ticket: options.ticket,
       // The pending handoff record commits with the continuation intent that
       // justifies it, so a continuation that loses the race writes neither.
       onPark: () => {
@@ -2146,7 +2164,7 @@ export class Orchestrator {
    * flag is always cleared on the way out; a Harness source's `planeOwnsTerminal` mark is consumed
    * by its own settle, so a settle that arrives after the handoff gave up still publishes nothing.
    */
-  async handoff(taskId: string, to?: AssistantId): Promise<HandoffResult> {
+  async handoff(taskId: string, to?: AssistantId, ticket?: TaskTicket): Promise<HandoffResult> {
     const row = this.tasks.get(taskId);
     if (!row) throw new Error(`Unknown task ${taskId}`);
     if (this.handoffsInFlight.has(taskId)) throw new Error(`Task ${taskId} already has a pending manual continuation: another handoff is in progress`);
@@ -2177,6 +2195,8 @@ export class Orchestrator {
     };
     const harness = this.harnessOwns(taskId);
     const current = harness ? undefined : this.soleRun(taskId);
+    // Last look before the source is cancelled: a request whose admission generation is over leaves it running.
+    if (this.scheduler?.blocked(ticket)) throw new AdmissionBlocked();
     this.handoffsInFlight.add(taskId);
     try {
       let fromAssistantId = this.lastAssistant(taskId);
@@ -2200,8 +2220,9 @@ export class Orchestrator {
       // failed, or an older park) continues from the drained source's last run, never from a
       // run-less checkpoint that loses its provenance (M2).
       if (attempt.owns && !attempt.sourceRunId && !attempt.checkpoint) attempt.sourceRunId = this.latestRunId(taskId);
-      return await this.continueHandoff(taskId, to, fromAssistantId, attempt, park?.generation);
+      return await this.continueHandoff(taskId, to, fromAssistantId, attempt, park?.generation, ticket);
     } catch (err) {
+      if (err instanceof AdmissionBlocked) attempt.pause = "harness_error"; // an operator may defer it again, or repeat the handoff
       if (attempt.owns) await this.parkStoppedHandoff(taskId, attempt, err);
       throw err;
     } finally {
@@ -2246,7 +2267,7 @@ export class Orchestrator {
   /** The shared tail of both paths, once the source (if any) has settled. */
   private async continueHandoff(
     taskId: string, to: AssistantId | undefined, fromAssistantId: string | undefined,
-    attempt: HandoffAttempt, parkGeneration: number | undefined,
+    attempt: HandoffAttempt, parkGeneration: number | undefined, ticket: TaskTicket | undefined,
   ): Promise<HandoffResult> {
     // The drained source's checkpoint is its continuation anchor even if routing (or the pool)
     // refuses, and a pool deferral parks on that same anchor. A run-less one is written only once
@@ -2261,6 +2282,7 @@ export class Orchestrator {
       trigger: 'manual', to, reason: 'A manual handoff was requested by the user.',
       from: fromAssistantId as AssistantId | undefined,
       records: attempt.records,
+      ticket,
       ...(attempt.checkpoint ? { checkpointId: attempt.checkpoint.id } : {}),
     });
     if (deferred === 'expired') {
@@ -2277,6 +2299,7 @@ export class Orchestrator {
     }
     if (deferred) return deferred;
 
+    if (this.scheduler?.blocked(ticket)) throw new AdmissionBlocked();
     // A settled compare/race continues as ONE run (see `parallelContinuationWorktree`), so it is a
     // single task from here: it routes and composes on the single path and settles as one run.
     if (this.tasks.get(taskId)!.mode !== "single") this.tasks.setMode(taskId, "single");
@@ -2303,7 +2326,7 @@ export class Orchestrator {
     const checkpoint = attempt.checkpoint ??= await this.checkpoints.create(taskId, null, "handoff");
 
     const record = newHandoffId();
-    this.db.transaction(() => {
+    this.admittedStart(taskId, ticket, () => {
       assertOwnsPark();
       const state = this.tasks.get(taskId)!.state;
       if (state === "RUNNING" || state === "WAITING_INPUT" || state === "LIMIT_PAUSED") {
@@ -2319,7 +2342,7 @@ export class Orchestrator {
         )
         .run(record, taskId, checkpoint.runId ?? null, checkpoint.id, new Date().toISOString());
       attempt.records.push(record);
-    })();
+    });
     attempt.owns = true;
 
     this.notice(taskId, "info", `Manual handoff to ${explanation.chosen}.`);
@@ -2373,6 +2396,15 @@ export class Orchestrator {
       return parked;
     })();
     if (envelope) this.publishState(taskId, envelope);
+  }
+
+  /**
+   * The transaction that moves a task on to its successor. With the admission gate it proves the ticket and
+   * records it as the one the successor's provider entry will need, in place of the task's earlier start.
+   */
+  private admittedStart(taskId: string, ticket: TaskTicket | undefined, work: () => void): void {
+    if (!this.scheduler) { this.db.transaction(work)(); return; }
+    this.scheduler.admitted(ticket, () => { work(); this.scheduler!.admitStart(taskId, ticket); });
   }
 
   /** Deletes the still-open `handoffs` rows a refused attempt wrote (M5). */
@@ -2474,8 +2506,11 @@ export class Orchestrator {
     return this.tasks.get(taskId)?.run_as === "agent" && this.autopilot?.owns(taskId) ? this.config.autopilot.approvalMode : workspace;
   }
 
-  async respondApproval(taskId: string, requestId: string, approved: boolean): Promise<void> {
+  async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket): Promise<void> {
     this.assertNoMixedOwnership(taskId);
+    // Under an admission hold a denial is always delivered; a grant lets the provider do more, so it needs the
+    // ticket of the request that gives it (itay, 2026-12-22).
+    const granted = <T>(work: () => T): T => approved && this.scheduler ? this.scheduler.admitted(ticket, work) : work();
     if (this.harnessOwns(taskId)) {
       const live = this.liveHarnessSessions(taskId);
       if (live.length === 0) throw new Error(`No live harness session for task ${taskId}`);
@@ -2491,11 +2526,12 @@ export class Orchestrator {
       // exists and is answerable — loud on a mismatch. The runner's
       // AWAITING_APPROVAL poll delivers it via adapter.send. A composed
       // comparison has several live sessions; the request id names one of them.
-      if (live.length === 1) return this.harnessBridge!.answerApproval(live[0]!, requestId, approved);
+      if (live.length === 1) return granted(() => this.harnessBridge!.answerApproval(live[0]!, requestId, approved));
       for (const sid of live) {
         try {
-          return this.harnessBridge!.answerApproval(sid, requestId, approved);
-        } catch {
+          return granted(() => this.harnessBridge!.answerApproval(sid, requestId, approved));
+        } catch (err) {
+          if (err instanceof AdmissionBlocked) throw err;
           // Not this candidate's pending approval; try the next one.
         }
       }
@@ -2521,6 +2557,7 @@ export class Orchestrator {
     const delivery = (async () => {
       for (const run of runs) {
         if (!run.adapter.send) continue;
+        if (approved && this.scheduler?.blocked(ticket)) throw new AdmissionBlocked(); // no row to commit with: the last look before the call
         try {
           await run.adapter.send(run.handle, { kind: "approval", requestId, approved });
           run.timeout.resume(); // A4: answered, so the run clock runs again

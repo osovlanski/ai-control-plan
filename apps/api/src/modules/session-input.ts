@@ -40,6 +40,7 @@ import {
   type SessionInputState,
   type SessionInputTarget,
 } from "@agent-plane/core";
+import { AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 import type { Db } from "../db/index.js";
 
 export interface SessionInputRow {
@@ -182,6 +183,12 @@ export class SessionInputService {
       adapters: SessionInputAdapterResolver;
       now?: () => Date;
       leaseEpoch?: string;
+      /**
+       * Agentic OS C2b-2: the workspace admission gate, present only in the guarded composition. With it a message
+       * is stored, retried and sent only under the ticket of the request or event that asked. Settling, expiring
+       * and cancelling need none.
+       */
+      admission?: TaskAdmission;
     },
   ) {
     this.leaseEpoch = opts.leaseEpoch ?? `epoch_${randomUUID()}`;
@@ -307,7 +314,7 @@ export class SessionInputService {
    * Persist the message. Durable before any delivery attempt; the same client
    * key with the same payload returns the original record untouched.
    */
-  submit(input: SessionInputSubmission): { row: SessionInputRow; created: boolean } {
+  submit(input: SessionInputSubmission, ticket?: TaskTicket): { row: SessionInputRow; created: boolean } {
     const kind = input.kind ?? "text";
     if (kind !== "text") throw new SessionInputInvalidError(`unsupported input kind ${kind}`);
     const clientMessageId = input.clientMessageId?.trim() ?? "";
@@ -335,7 +342,7 @@ export class SessionInputService {
     const at = this.now();
     const id = `msg_${randomUUID()}`;
     try {
-      this.db.transaction(() => {
+      this.admitted(ticket, () => {
         this.db
           .prepare(
             `INSERT INTO session_inputs
@@ -349,7 +356,7 @@ export class SessionInputService {
           );
         // Same transaction as the row: the trace is the durable dispatch intent.
         this.trace("input.queued", id, session, input.actor, at, null, null);
-      })();
+      });
     } catch (err) {
       // Lost the unique-key race: the winning row is the logical message.
       if (!(err instanceof Error) || !/UNIQUE/i.test(err.message)) throw err;
@@ -366,7 +373,7 @@ export class SessionInputService {
    * Safe to call repeatedly: a settled message is returned unchanged, and an
    * unknown-outcome message is reconciled rather than re-sent.
    */
-  async dispatch(messageId: string): Promise<SessionInputRow | undefined> {
+  async dispatch(messageId: string, ticket?: TaskTicket): Promise<SessionInputRow | undefined> {
     const row = this.get(messageId);
     if (!row || isInputTerminal(row.state)) return row;
     const session = this.session(row.sessionId);
@@ -376,7 +383,7 @@ export class SessionInputService {
     const capabilities = adapter?.capabilities();
 
     if (row.state === "accepted") {
-      return row.deliveryUnknown ? this.reconcile(row, session, adapter, capabilities) : row;
+      return row.deliveryUnknown && !this.blocked(ticket) ? this.reconcile(row, session, adapter, capabilities, ticket) : row;
     }
 
     // Expiry is only ever decided for a message that is DEFINITELY undispatched.
@@ -399,11 +406,11 @@ export class SessionInputService {
         .run(policy.reason, this.now(), row.id);
       return this.get(row.id);
     }
-    return this.attempt(row, session, adapter!, capabilities!);
+    return this.attempt(row, session, adapter!, capabilities!, ticket);
   }
 
   /** Dispatch every non-terminal message of a session, oldest first. */
-  async dispatchPending(sessionId: string): Promise<void> {
+  async dispatchPending(sessionId: string, ticket?: TaskTicket): Promise<void> {
     const open = this.db
       .prepare(
         `SELECT id FROM session_inputs
@@ -411,7 +418,7 @@ export class SessionInputService {
           ORDER BY created_at, id`,
       )
       .all(sessionId, this.opts.workspace) as Array<{ id: string }>;
-    for (const { id } of open) await this.dispatch(id);
+    for (const { id } of open) await this.dispatch(id, ticket);
   }
 
   /**
@@ -437,6 +444,7 @@ export class SessionInputService {
     messageId: string,
     actor: string,
     expectedVersion?: number,
+    ticket?: TaskTicket,
   ): Promise<SessionInputRow | undefined> {
     const row = this.get(messageId);
     if (!row) return undefined;
@@ -449,9 +457,9 @@ export class SessionInputService {
     const check = canRetryInput(row.state, row.deliveryUnknown);
     if (!check.allowed) throw new SessionInputCommandRejectedError(check.reason);
     // The command itself is traced, distinctly from anything the retry causes.
-    this.trace("input.retry_requested", row.id, session, actor, this.now(), `from_${row.state}`, null);
-    if (row.state === "accepted") return this.dispatch(row.id);
-    return this.dispatch(this.successor(row, session, actor).id);
+    this.admitted(ticket, () => this.trace("input.retry_requested", row.id, session, actor, this.now(), `from_${row.state}`, null));
+    if (row.state === "accepted") return this.dispatch(row.id, ticket);
+    return this.dispatch(this.successor(row, session, actor, ticket).id, ticket);
   }
 
   /**
@@ -505,7 +513,7 @@ export class SessionInputService {
    * client-initiated send. Losing a race to a concurrent client command is the
    * fence working; it is not a pump failure.
    */
-  async redeliverForTask(taskId: string): Promise<number> {
+  async redeliverForTask(taskId: string, ticket?: TaskTicket): Promise<number> {
     const rows = this.db
       .prepare(
         `SELECT id FROM session_inputs
@@ -517,7 +525,7 @@ export class SessionInputService {
     let moved = 0;
     for (const { id } of rows) {
       try {
-        const after = await this.dispatch(id);
+        const after = await this.dispatch(id, ticket);
         if (after && after.state !== "queued") moved += 1;
       } catch (err) {
         if (!(err instanceof Error) || !/concurrent state change/.test(err.message)) throw err;
@@ -535,12 +543,12 @@ export class SessionInputService {
    * fence — two concurrent retries of the same row compute the same next
    * generation, so exactly one creates it and the other adopts the winner.
    */
-  private successor(row: SessionInputRow, session: SessionRecord, actor: string): SessionInputRow {
+  private successor(row: SessionInputRow, session: SessionRecord, actor: string, ticket?: TaskTicket): SessionInputRow {
     const id = `msg_${randomUUID()}`;
     const at = this.now();
     const generation = row.generation + 1;
     try {
-      this.db.transaction(() => {
+      this.admitted(ticket, () => {
         this.db
           .prepare(
             `INSERT INTO session_inputs
@@ -553,7 +561,7 @@ export class SessionInputService {
           )
           .run(id, actor, at, at, row.id);
         this.trace("input.queued", id, session, actor, at, "retry_of_rejected", null);
-      })();
+      });
     } catch (err) {
       if (!(err instanceof Error) || !/UNIQUE/i.test(err.message)) throw err;
       const winner = this.db
@@ -595,6 +603,14 @@ export class SessionInputService {
 
   // -- internals -----------------------------------------------------------
 
+  private blocked(ticket: TaskTicket | undefined): boolean {
+    return !!this.opts.admission && !this.opts.admission.holds(ticket);
+  }
+
+  private admitted<T>(ticket: TaskTicket | undefined, work: () => T): T {
+    return admitted(this.db, this.opts.admission, ticket, work);
+  }
+
   private byClientKey(sessionId: string, clientMessageId: string): RawInput | undefined {
     return this.db
       .prepare(
@@ -618,8 +634,20 @@ export class SessionInputService {
     session: SessionRecord,
     adapter: SessionInputAdapter,
     capabilities: SessionInputCapabilities,
+    ticket: TaskTicket | undefined,
   ): Promise<SessionInputRow | undefined> {
-    const attemptId = this.openAttempt(row, session, capabilities);
+    let attemptId: string;
+    try {
+      attemptId = this.openAttempt(row, session, capabilities, ticket);
+    } catch (err) {
+      if (!(err instanceof AdmissionBlocked)) throw err;
+      // Nothing was sent. A message behind a pause keeps that reason, so the pump still finds it; any other one
+      // waits for its sender: the same send again (same client id) delivers this record, and a cancel ends it.
+      this.db
+        .prepare("UPDATE session_inputs SET reason = 'admission_blocked', updated_at = ? WHERE id = ? AND state = 'queued' AND reason IS NULL")
+        .run(this.now(), row.id);
+      return this.get(row.id);
+    }
     try {
       const receipt = await adapter.deliver(this.target(session), {
         messageId: row.id,
@@ -656,6 +684,7 @@ export class SessionInputService {
     session: SessionRecord,
     adapter: SessionInputAdapter | undefined,
     capabilities: SessionInputCapabilities | undefined,
+    ticket: TaskTicket | undefined,
   ): Promise<SessionInputRow | undefined> {
     if (!adapter || !capabilities) return row;
     if (capabilities.receiptLookup && adapter.lookupReceipt) {
@@ -682,9 +711,9 @@ export class SessionInputService {
       }
       // The provider is authoritative that it never arrived — a fresh attempt
       // cannot duplicate anything.
-      return this.attempt(row, session, adapter, capabilities);
+      return this.attempt(row, session, adapter, capabilities, ticket);
     }
-    if (capabilities.idempotentSend) return this.attempt(row, session, adapter, capabilities);
+    if (capabilities.idempotentSend) return this.attempt(row, session, adapter, capabilities, ticket);
     return this.needsManualRecovery(row);
   }
 
@@ -735,10 +764,11 @@ export class SessionInputService {
     row: SessionInputRow,
     session: SessionRecord,
     capabilities: SessionInputCapabilities,
+    ticket: TaskTicket | undefined,
   ): string {
     const attemptId = `att_${randomUUID()}`;
     const at = this.now();
-    this.db.transaction(() => {
+    this.admitted(ticket, () => {
       const ordinal =
         ((this.db
           .prepare("SELECT MAX(ordinal) AS n FROM session_input_attempts WHERE message_id = ?")
@@ -753,7 +783,7 @@ export class SessionInputService {
       if (row.state === "queued") {
         this.transition(row, "accepted", null, session, attemptId);
       }
-    })();
+    });
     return attemptId;
   }
 
