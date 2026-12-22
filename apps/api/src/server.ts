@@ -247,6 +247,8 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  */
 const TICKETED = new Set([
   "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
+  "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
   "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
@@ -1834,9 +1836,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return reply.status(400).send({ error: "Body must be {kind:'approval', requestId, approved}" });
     }
     try {
-      await orchestrator.respondApproval(req.params.id, requestId, approved);
+      await orchestrator.respondApproval(req.params.id, requestId, approved, tickets.get(req));
       return { ok: true };
     } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
       return reply.status(409).send({ error: message(err) });
     }
   });
@@ -1870,8 +1873,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     async (req, reply) => {
       if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
       try {
-        return await orchestrator.handoff(req.params.id, req.body?.to);
+        return await orchestrator.handoff(req.params.id, req.body?.to, tickets.get(req));
       } catch (err) {
+        if (err instanceof AdmissionBlocked) return admissionRefused(reply);
         return reply.status(409).send({ error: message(err) });
       }
     },
@@ -2448,7 +2452,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       (assistantId) => (db.prepare("SELECT provider FROM assistants WHERE id = ?").get(assistantId) as { provider: string } | undefined)?.provider,
       (assistantId) => registry.adapter(assistantId),
     );
-    sessionInputs = new SessionInputService(db, { workspace: config.workspace, adapters: resolve, now });
+    sessionInputs = new SessionInputService(db, { workspace: config.workspace, adapters: resolve, now, ...(admission ? { admission } : {}) });
     // A previous incarnation's in-flight attempts are unknown outcomes, not
     // deliveries and not failures. Fence them before serving anything.
     sessionInputs.reconcileOpenAttempts();
@@ -2469,9 +2473,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           kind: body.kind,
           expiresAt: body.expiresAt,
           actor,
-        });
+        }, tickets.get(req));
         messageId = row.id;
       } catch (err) {
+        if (err instanceof AdmissionBlocked) return admissionRefused(reply);
         if (err instanceof SessionInputUnknownSessionError) return reply.status(404).send({ error: "not found" });
         if (err instanceof SessionInputConflictError) return reply.status(409).send({ error: message(err) });
         if (err instanceof SessionInputInvalidError) return reply.status(400).send({ error: message(err) });
@@ -2480,7 +2485,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       // The record is already durable; a dispatch fault must never turn a
       // persisted input into a failed request.
       try {
-        await inputs.dispatch(messageId);
+        await inputs.dispatch(messageId, tickets.get(req));
       } catch (err) {
         app.log.error(err);
       }
@@ -2521,6 +2526,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         if (!adapter) return reply.status(409).send({ reason: "adapter_input_unsupported" });
         if (!req.body.enabled) adapter.disable(session.sessionId);
         else {
+          if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply); // turning it off is always allowed
           if (session.sessionState !== "RUNNING" || session.approvalPending) return reply.status(409).send({ reason: "session_not_running" });
           const probe = await adapter.enable({
             sessionId: session.sessionId, assistantId: session.assistantId,
@@ -2560,7 +2566,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     // silent no-op, because "nothing happened" and "we refused" are different
     // facts to an operator deciding what to do next.
     const command = (
-      run: (id: string, actor: string, expectedVersion?: number) => Promise<SessionInputRow | undefined>,
+      run: (id: string, actor: string, expectedVersion: number | undefined, ticket: TaskTicket | undefined) => Promise<SessionInputRow | undefined>,
     ) =>
       async (
         req: FastifyRequest<{ Params: { id: string }; Body?: { expectedVersion?: number } }>,
@@ -2568,10 +2574,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       ) => {
         const actor = `${req.cred?.kind ?? "unknown"}:${req.cred?.kid ?? "unknown"}`;
         try {
-          const row = await run(req.params.id, actor, req.body?.expectedVersion);
+          const row = await run(req.params.id, actor, req.body?.expectedVersion, tickets.get(req));
           if (!row) return reply.status(404).send({ error: "not found" });
           return reply.status(200).send(inputView(row, inputs));
         } catch (err) {
+          if (err instanceof AdmissionBlocked) return admissionRefused(reply);
           if (err instanceof SessionInputCommandRejectedError) {
             return reply.status(409).send({ error: message(err), reason: err.reason });
           }
@@ -2581,7 +2588,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
     app.post<{ Params: { id: string }; Body?: { expectedVersion?: number } }>(
       "/api/inputs/:id/retry", write,
-      command((id, actor, expectedVersion) => inputs.retry(id, actor, expectedVersion)),
+      command((id, actor, expectedVersion, ticket) => inputs.retry(id, actor, expectedVersion, ticket)),
     );
 
     app.post<{ Params: { id: string }; Body?: { expectedVersion?: number } }>(
@@ -2604,8 +2611,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     sessionInputRedelivery = () => pump;
     const unwatch = bus.subscribeAll((taskId, payload) => {
       if (payload.kind !== "state") return;
+      const ticket = admission?.capture(); // the event's, read before the queue it waits in
       pump = pump.then(() =>
-        inputs.redeliverForTask(taskId).catch((err) => {
+        inputs.redeliverForTask(taskId, ticket).catch((err) => {
           app.log.error(err, "session-input redelivery failed");
         }),
       );

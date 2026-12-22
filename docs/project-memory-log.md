@@ -1403,9 +1403,17 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Still allowed under a hold:** cancel, autopilot stop, settling, releasing and re-parking. They record what happened and start nothing.
 - **Not covered:** provider entry after `ROUTING` for direct and parallel starts, handoff, resume and failover (C2b); acceptance and publications (C2c); boot, constructor writes and operator transitions (D). `buildServer`, the production composition, passes no gate and is unchanged. Do not wire `buildGuardedServer` before D.
 
-## 2026-12-22 — Workspace admission at provider entry, slice C2b-1 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission at provider entry, slice C2b-1 (SHIPPED, staged composition only)
 
 - **Decision:** the provider-entry commit (`enterInTransaction`) proves the ticket on both execution paths. It reads the attempt's own permit, else its dispatch's, else its task's `start` permit (migration 071). A dispatch never borrows the task's start. A missing permit refuses.
 - **Decision:** a refused entry pauses the task `harness_error`, which an operator can defer again with `/wait` after the reopen. No timer and no boot starts it again. A race whose every candidate is refused still ends `FAILED`, as for any other refusal.
 - **Outstanding work is the attempt row itself:** an entered attempt stays open until its exit is proven, so the drain (D) counts attempts and needs no second ledger. Its `attempt` permit says which generation admitted it.
 - **Until C2b-2:** failover and handoff write no permit of their own. After a dispatch, or after a reopen, their start is refused at entry in the guarded composition.
+
+## 2026-12-22 — Workspace admission for continuations, slice C2b-2 (PROPOSED until merged)
+
+- **Decision:** what the plane starts because a run ended (failover, context continuation) is still the work of the request that run entered under, so it uses the ticket in that run's `attempt` permit (`Scheduler.ticketOf`). A manual handoff is a new request with its own ticket. Both write it as the task's `start` permit in the transaction that moves the task on, so the successor's entry proves it.
+- **Decision (itay, 2026-12-22):** under a hold a denial is delivered and an approval is refused. The approval stays pending and can be given after the reopen.
+- **What a refusal leaves:** a handoff refused on arrival leaves its source running. One refused after the drain parks with its checkpoint and target, `harness_error`, so `/run-now` or `/handoff` continues it. A refused failover pauses the same way. Only a continuation that is already a wait (quota, pool slot, context) stays one, and a later tick may serve it.
+- **Session input:** a message is stored, retried and sent only under a ticket. One stored before a close but not sent stays `queued` with reason `admission_blocked`; sending it again with the same client id delivers it, and no event does.
+- **Not covered:** an approval recorded before a close is still delivered to its running session, and a session in `auto-approve` still answers itself. What a close does to running sessions is an open owner decision for D. Boot recovery and stale reservations are C2b-3.

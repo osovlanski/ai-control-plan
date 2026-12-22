@@ -126,11 +126,17 @@ export class Scheduler {
   /** The ticket of an event happening now. Read it before any microtask or await, then carry it. */
   private ticket(): TaskTicket | undefined { return this.d.admission?.capture(); }
   /** An early stop before an await or an outside call; the write that follows proves the ticket again. */
-  private blocked(ticket: TaskTicket | undefined): boolean { return !!this.d.admission && !this.d.admission.holds(ticket); }
+  blocked(ticket: TaskTicket | undefined): boolean { return !!this.d.admission && !this.d.admission.holds(ticket); }
   /** One transaction that commits only under this ticket (see `admitted`); a plain transaction without the gate. */
   admitted<T>(ticket: TaskTicket | undefined, work: () => T): T { return admitted(this.d.db, this.d.admission, ticket, work); }
   /** In the transaction that moves the task to ROUTING: the ticket its provider entry will need. */
   admitStart(taskId: string, ticket: TaskTicket | undefined): void { this.d.admission?.issue('start', taskId, ticket); }
+  /** The ticket a run entered its provider under. What the plane starts because of how that run ended is still that request's work. */
+  ticketOf(sessionId: string): TaskTicket | undefined {
+    if (!this.d.admission) return undefined;
+    const attempt = this.attempts.forSession(sessionId);
+    return attempt ? this.d.admission.issued('attempt', attempt.attempt_id) : null;
+  }
   status() {
     const due = this.d.db.prepare("SELECT COUNT(*) AS count FROM wait_conditions WHERE state = 'active' AND not_before <= ?").get(this.iso()) as { count: number };
     const open = this.d.db.prepare("SELECT COUNT(*) AS count FROM dispatches WHERE phase IN ('reserved','start_attempted')").get() as { count: number };
@@ -421,14 +427,14 @@ export class Scheduler {
    * evidence rather than replayed from a target that may have become ineligible
    * while waiting.
    */
-  async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void }): Promise<WakeResult | undefined> {
+  async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void; ticket?: TaskTicket }): Promise<WakeResult | undefined> {
     const need = this.requirement(taskId);
     if (!need && !this.continuesThroughWait(taskId)) return undefined;
     // The predecessor's claim ends with the predecessor. `releaseIfIdle` is the
     // same ownership test the sweep and every settle path use, so this releases
     // exactly when a live session no longer owns the slot and never while one does.
     this.releaseIfIdle(taskId, `continuation: ${options.intent.trigger} handoff, predecessor settled`);
-    const generation = this.d.db.transaction((): number => {
+    const defer = (): number => {
       const row = this.d.tasks.get(taskId);
       if (!row || isTerminal(row.state)) throw new Error(`Task ${taskId} is ${row?.state ?? 'unknown'}; there is nothing to continue`);
       if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a resource deferral');
@@ -460,11 +466,12 @@ export class Scheduler {
       // commit with the intent that justifies them, or not at all.
       options.onPark?.();
       return generation;
-    })();
+    };
+    // An operator's continuation is a new request and needs its ticket to be written at all. An automatic one is a
+    // re-park: under a hold it stays a durable wait, which a later tick grants under its own ticket.
+    const generation = options.actor === 'operator' ? this.admitted(options.ticket, defer) : this.d.db.transaction(defer)();
     this.publish(taskId); this.arm();
-    // With the gate on, the caller has no ticket to pass yet (C2b carries it through a handoff), so this wake
-    // grants nothing: the continuation stays a durable wait, and a tick grants it under its own ticket.
-    return this.wake(taskId, generation, options.actor);
+    return this.wakeUnder(options.ticket, taskId, generation, options.actor);
   }
 
   /**
@@ -849,7 +856,10 @@ export class Scheduler {
       if (row.state === 'WAITING_INPUT' && !repair && !['limit','provider_unavailable','no_candidate','harness_error','window_replan'].includes(row.pause_kind ?? '')) throw new Error('Pause requires an operator decision');
       const cp = this.d.db.prepare('SELECT id FROM checkpoints WHERE task_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(taskId) as { id: string } | undefined;
       if (this.d.db.prepare('SELECT 1 FROM runs WHERE task_id = ?').get(taskId) && !cp) throw new Error('Continuation requires a checkpoint');
-      this.insert(taskId, input, old ? 'operator' : 'user', old?.autoWakes, old?.history, old?.checkpointId ?? cp?.id,
+      // A start refused by the admission gate leaves a session of its own (or a checkpoint of none) behind the
+      // continuation it was for; the wait must name the newest run's checkpoint, or it could never be written.
+      const anchor = this.d.admission ? this.anchor(taskId) : undefined;
+      this.insert(taskId, input, old ? 'operator' : 'user', old?.autoWakes, old?.history, anchor ?? old?.checkpointId ?? cp?.id,
         input.kind === 'quota' ? this.d.orchestrator.quotaPlan(taskId).blockers : [], undefined,
         // Replacing a wait is not a way to drop a pool requirement the task still has.
         { resource: old?.resource, units: old?.units });
