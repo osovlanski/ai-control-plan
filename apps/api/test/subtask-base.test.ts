@@ -18,6 +18,9 @@ const FILES = ["code", "tests", "docs", "other"];
 
 async function boot(harness: boolean) {
   rig = await bootRig({ assistants: { [A]: { provider: "fake" } }, enabled: false, configure: (c) => { c.execution.harnessModes.single = harness; } });
+  // A CI runner has no git identity, and without one git refuses the plane's checkpoint commits.
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
   seen = {};
   const adapter = rig.built.registry.adapter(A);
   const start = adapter.start.bind(adapter);
