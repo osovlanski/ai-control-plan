@@ -13,7 +13,7 @@ import type { AssistantId } from '@agent-plane/core';
 import { loadConfig, type ResolvedConfig } from '../src/config.js';
 import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
-import { PRICE_SEED_OBSERVED_AT, PRICE_SEED_VERSION, type CatalogSource } from '../src/modules/model-catalog.js';
+import { PRICE_SEED_2026_12_23, PRICE_SEED_OBSERVED_AT, PRICE_SEED_VERSION, type CatalogSource } from '../src/modules/model-catalog.js';
 import { randomBytes } from 'node:crypto';
 import { atomicWriteCredential, credentialPath, readCredential } from '../src/auth/credential-file.js';
 
@@ -415,6 +415,24 @@ describe('price seed 2026-10-30', () => {
     expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-5');
     const old = built.modelCatalog.list().find((m) => m.modelKey === 'anthropic:claude-opus-4-1')!;
     expect(old.aliases).toEqual([]);
+  });
+
+  it('prices the 5.6 models a current CLI is served in a separate 2026-12-23 revision, aliases unmoved', async () => {
+    await boot();
+    await built.modelCatalog.refresh();
+    for (const [modelId, input, output, cacheRead, cacheWrite] of [
+      ['claude-opus-5-6', 4, 20, 0.2, 5], ['claude-sonnet-5-6', 2, 10, 0.1, 2.5],
+    ] as const) {
+      const prices = priceOf(`anthropic:${modelId}`);
+      expect(prices, modelId).toHaveLength(1);
+      expect(prices[0]).toMatchObject({
+        inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite,
+        pricingVersion: PRICE_SEED_2026_12_23, appliesTo: { servingProvider: 'anthropic', accountKind: 'api' },
+      });
+      expect(prices[0]!.provenance.observedAt).toBe('2026-12-23T00:00:00.000Z');
+    }
+    expect(priceOf('anthropic:claude-opus-5-5').map((p) => p.pricingVersion)).toEqual([PRICE_SEED_VERSION]);
+    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
   });
 
   it('leaves unpriced what it cannot price honestly: tiered Haiku 5.5 and the Codex default', async () => {

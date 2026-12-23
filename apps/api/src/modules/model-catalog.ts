@@ -120,6 +120,8 @@ export const PRICE_SEED_VERSION = '2026-10-30';
  * evidence row can do that.
  */
 export const PRICE_SEED_OBSERVED_AT = '2026-10-30T00:00:00.000Z';
+/** The 2026-12-23 revision: the 5.6 models current Claude Code CLIs are served. */
+export const PRICE_SEED_2026_12_23 = '2026-12-23';
 
 type SeedEntry = { modelId: string; provider: string; aliases?: string[]; price: Omit<ModelPriceEvidence, 'provenance' | 'pricingVersion'> };
 interface PriceSeedRevision {
@@ -178,6 +180,19 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
       anthropic('claude-haiku-4-5', 1, 5, 0.1, 1.25),
       // The dated snapshot `claude-haiku-4-5` points to; a provider can report either.
       anthropic('claude-haiku-4-5-20251001', 1, 5, 0.1, 1.25),
+    ],
+  },
+  {
+    // Claude Code v2.1.354+ resolves `opus` and `sonnet` to the 5.6 models on the Anthropic API,
+    // so a run on a current CLI is served by an id the 2026-10-30 revision does not price. The
+    // aliases stay on 5.5: the box's CLI version decides which one it resolves, and K13 binds
+    // aliases from observed resolutions, not from this table.
+    version: PRICE_SEED_2026_12_23,
+    observedAt: '2026-12-23T00:00:00.000Z',
+    source: 'https://platform.claude.com/docs/en/about-claude/pricing',
+    entries: [
+      anthropic('claude-opus-5-6', 4, 20, 0.2, 5),
+      anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5),
     ],
   },
 ];
