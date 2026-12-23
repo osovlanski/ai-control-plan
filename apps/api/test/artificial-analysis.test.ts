@@ -901,7 +901,8 @@ describe('grounded AA effort rows', () => {
     await boot([aaFixtureSource(body)]);
     await built.modelCatalog.refresh();
     expect(built.modelCatalog.resolve('anthropic:claude-fable-5-2').entry).toBeUndefined();
-    expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry).toBeUndefined();
+    // Haiku 5.5 has a manual price seed since 2026-12-23, so its identity comes from that seed, never from AA.
+    expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry?.provenance.source).toBe('manual');
     // Independent provider-reported identities unlock only the exact effort priors.
     db.prepare("INSERT INTO assistants(id, provider) VALUES ('served-by', 'anthropic')").run();
     db.prepare("INSERT INTO tasks(id,goal,envelope,created_at,updated_at) VALUES ('AG-9','g','{}','t','t')").run();

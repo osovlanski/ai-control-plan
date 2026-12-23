@@ -435,10 +435,21 @@ describe('price seed 2026-10-30', () => {
     expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
   });
 
-  it('leaves unpriced what it cannot price honestly: tiered Haiku 5.5 and the Codex default', async () => {
+  it('prices tiered Haiku 5.5 at its upper tier, labelled as a bound that overstates short prompts', async () => {
     await boot();
     await built.modelCatalog.refresh();
-    expect(priceOf('anthropic:claude-haiku-5-5')).toEqual([]);
+    const prices = priceOf('anthropic:claude-haiku-5-5');
+    expect(prices).toHaveLength(1);
+    expect(prices[0]).toMatchObject({
+      inputPerMtok: 0.5, outputPerMtok: 2.5, cacheReadPerMtok: 0.05, cacheWritePerMtok: 0.625,
+      pricingVersion: PRICE_SEED_2026_12_23, appliesTo: { servingProvider: 'anthropic', accountKind: 'api' },
+    });
+    expect(prices[0]!.provenance.attribution).toContain('upper bound that overstates shorter prompts');
+  });
+
+  it('leaves unpriced what it cannot price honestly: the Codex default', async () => {
+    await boot();
+    await built.modelCatalog.refresh();
     expect(built.modelCatalog.list().filter((m) => m.provider !== 'anthropic' && m.pricing.length > 0)).toEqual([]);
   });
 });

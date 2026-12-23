@@ -94,7 +94,7 @@ const COUNTED = 8 + 12_406 + 1_334;
 
 describe("a composed Claude run settles its result usage", () => {
   it("counts the recorded result under cumulative accounting; the result's own cost is measured even for an unpriced model", async () => {
-    // claude-sonnet-5 is priced since the 2026-10-30 seed; claude-haiku-5-5 is still left unpriced there.
+    // claude-sonnet-5 is priced since the 2026-10-30 seed; claude-haiku-5-5 is priced only from 2026-12-23 (upper tier); the run cost here is measured.
     rig = await bootClaude(1_000_000, "claude-haiku-5-5");
     const { taskId, runId } = await composedRun();
     const b = await budget(taskId);

@@ -145,7 +145,7 @@ const anthropic = (modelId: string, inputPerMtok: number, outputPerMtok: number,
  * 2026-10-30 deliberately leaves unpriced:
  * - `claude-haiku-5-5`: its price depends on prompt length (up to / over 100,000
  *   tokens) and `ModelPriceEvidence` has no tier, so one row would misprice one
- *   of the two.
+ *   of the two. (2026-12-23 prices it at the upper tier as a bound; see below.)
  * - Codex (`openai:default`): the adapter advertises `default` and reports no
  *   resolved model, and the CLI picks "a recommended model" when config.toml
  *   names none (developers.openai.com/codex/models). There is no model id a
@@ -193,6 +193,17 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     entries: [
       anthropic('claude-opus-5-6', 4, 20, 0.2, 5),
       anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5),
+    ],
+  },
+  {
+    // Haiku 5.5 is priced by prompt length and a price row has no tier. The row records the
+    // over-100,000-token tier as an upper bound: it never undercounts, and it overstates a
+    // shorter run up to 5x (the lower tier is $0.10 / $0.50 / $0.01 / $0.125).
+    version: PRICE_SEED_2026_12_23,
+    observedAt: '2026-12-23T00:00:00.000Z',
+    source: 'https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5 over-100k-token tier, an upper bound that overstates shorter prompts)',
+    entries: [
+      anthropic('claude-haiku-5-5', 0.5, 2.5, 0.05, 0.625),
     ],
   },
 ];
