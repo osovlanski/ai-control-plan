@@ -354,7 +354,7 @@ export function decisionProviders(config: DecisionServiceConfig): DecisionProvid
 }
 
 /** One reference, resolved from the session env (§9.1) through a broker scoped to it alone. */
-function brokeredSecret(ref: string): string | undefined {
+export function brokeredSecret(ref: string): string | undefined {
   const broker = new SecretBroker((r) => process.env[r], [ref]);
   try {
     return broker.resolve([ref])[ref];

@@ -387,7 +387,9 @@ describe('price seed 2026-10-30', () => {
       'claude-haiku-4-5-20251001': [1, 5, 0.1, 1.25],
     };
     for (const [modelId, [input, output, cacheRead, cacheWrite]] of Object.entries(expected)) {
-      const prices = priceOf(`anthropic:${modelId}`);
+      // Newest first: the same numbers read again on 2026-12-23, then this revision, which stays.
+      const [again, ...prices] = priceOf(`anthropic:${modelId}`);
+      expect(again).toMatchObject({ inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite, pricingVersion: PRICE_SEED_2026_12_23 });
       expect(prices, modelId).toHaveLength(1);
       expect(prices[0]).toMatchObject({
         inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite,
@@ -395,6 +397,16 @@ describe('price seed 2026-10-30', () => {
       });
       expect(prices[0]!.provenance.observedAt).toBe(PRICE_SEED_OBSERVED_AT);
       expect(prices[0]!.provenance.attribution).toContain(PRICING_URL);
+    }
+  });
+
+  it('still has a usable price for each of them after the 2026-10-30 rows expire on 2026-12-29', async () => {
+    clock = new Date('2026-12-30T00:00:00.000Z');
+    await boot();
+    await built.modelCatalog.refresh();
+    for (const modelId of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001']) {
+      const usable = priceOf(`anthropic:${modelId}`).filter((p) => p.freshness !== 'expired');
+      expect(usable.map((p) => p.pricingVersion), modelId).toEqual([PRICE_SEED_2026_12_23]);
     }
   });
 

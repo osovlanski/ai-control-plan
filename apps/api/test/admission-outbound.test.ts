@@ -236,6 +236,7 @@ const NETWORK: Record<string, Site> = {
   "modules/decision-model.ts": [1, "SESSION", "judges a tool call of a running session"],
   "modules/decision-typesafe.ts": [3, "SESSION", "judges a tool call of a running session"],
   "modules/gemini-task-shadow.ts": [2, "GUARDED", "sends the goal; the server checks the creating request's generation first"],
+  "modules/jev-task-shadow.ts": [2, "GUARDED", "sends the goal; same check as the Gemini shadow"],
   "modules/k20-judge-replay.ts": [4, "OFFLINE", "`bin/k20-judge-replay`"],
   "modules/memory-federation.ts": [2, "READ", "the memory bundle snapshot from Cockpit on loopback"],
   "modules/model-catalog.ts": [1, "PORT", "the transport it hands its sources"],
