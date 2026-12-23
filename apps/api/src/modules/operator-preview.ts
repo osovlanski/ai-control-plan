@@ -1,5 +1,5 @@
 import { classifyTask, effortLevelFor, redactSecrets, type TaskIntent } from "@agent-plane/core";
-import { decomposePrompt, phaseIntent } from "./operator-decomposition.js";
+import { PHASE_PROFILES, decomposePrompt, phaseIntent } from "./operator-decomposition.js";
 import { previewPromptPlan } from "./operator-planner.js";
 
 /** Longest goal the preview reads. Same bound as the CLI `/plan` and `decomposePrompt`. */
@@ -8,7 +8,7 @@ export const OPERATOR_PREVIEW_MAX_GOAL = 4096;
 type Effort = "low" | "medium" | "high";
 type Phase = {
   /** The whole request, scored as one task. */
-  id: "single" | "code" | "tests" | "review";
+  id: "single" | "code" | "tests" | "review" | "docs";
   effort: Effort | null;
   modelStatus: "no-evidence" | "withheld-classification";
 };
@@ -28,9 +28,13 @@ export function operatorPreview(goal: string, nowMs: number) {
   // The legacy classifier can label a whole request "review" only because it ends in a review. Never
   // let that approve an edit: a model is withheld for any edit whose classification is not coding.
   const hint = (id: Phase["id"], text: string, edit: boolean): Phase => {
-    const intent: TaskIntent = { goal: text, profile: "auto", constraints: [] };
+    // Each phase is scored under its own profile (PHASE_PROFILES); the whole request keeps `auto`.
+    const intent: TaskIntent = { goal: text, profile: id === "single" ? "auto" : PHASE_PROFILES[id], constraints: [] };
     const classification = classifyTask(intent);
-    return edit && classification.taskKind !== "coding"
+    // A docs phase writes text, so `general` is its honest kind; only a review label is never
+    // allowed to cover an edit.
+    const allowed = id === "docs" ? classification.taskKind !== "review" : classification.taskKind === "coding";
+    return edit && !allowed
       ? { id, effort: null, modelStatus: "withheld-classification" }
       : { id, effort: effortLevelFor(intent.profile, classification).level, modelStatus: "no-evidence" };
   };
@@ -52,7 +56,7 @@ export function operatorPreview(goal: string, nowMs: number) {
     reason: plan.reason,
     single: row(single),
     phases: children.map(c => ({
-      id: c.id as "code" | "tests" | "review",
+      id: c.id as "code" | "tests" | "review" | "docs",
       goal: redactSecrets(c.step.goal).slice(0, 500),
       readOnly: c.step.readOnly,
       dependsOn: c.step.dependsOn as string[],

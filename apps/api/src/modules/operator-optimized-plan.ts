@@ -6,7 +6,7 @@ import { previewPromptPlan, type PlannerInput } from "./operator-planner.js";
 import { profilePolicy, type OptimizationProfile } from "./operator-profiles.js";
 import { compareSubtask, type LabVector, type SubtaskPolicy } from "./operator-vector-choice.js";
 
-type Phase = "code" | "tests" | "review";
+type Phase = "code" | "tests" | "review" | "docs";
 type Slot = "single" | Phase;
 type Evidence = Pick<JointRouteInput, "suite" | "proposals" | "trials"> & {
   vectors: readonly LabVector[];
@@ -15,7 +15,7 @@ type Evidence = Pick<JointRouteInput, "suite" | "proposals" | "trials"> & {
 
 interface PlanInput<B> extends Pick<PlannerInput, "runs" | "tasks" | "maxChildren"> {
   context: Omit<JointRouteInput, "suite" | "proposals" | "trials">;
-  files?: Partial<Record<"code" | "tests", string>>;
+  files?: Partial<Record<"code" | "tests" | "docs", string>>;
   evidence: Partial<Record<Slot, B>>;
   optimize?: OptimizationProfile;
   childProfiles?: Partial<Record<Phase, OptimizationProfile>>;
@@ -40,7 +40,7 @@ export function previewLedgerPlan(args: LedgerPlanInput, store: LabEvidenceStore
 }
 
 const defaults: Record<Slot, OptimizationProfile> = {
-  single: "balanced", code: "balanced", tests: "background", review: "quality",
+  single: "balanced", code: "balanced", tests: "background", review: "quality", docs: "economy",
 };
 
 /** Advisory only. Child snapshots share the parent's pins, policy, clock,

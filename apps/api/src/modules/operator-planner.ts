@@ -78,7 +78,7 @@ export function previewPlan(input: PlannerInput) {
 }
 
 /** Inspect a prose proposal even when the caller cannot establish the write set yet. */
-export function previewPromptPlan(input: PlannerInput & { files?: Partial<Record<"code" | "tests", string>> }) {
+export function previewPromptPlan(input: PlannerInput & { files?: Partial<Record<"code" | "tests" | "docs", string>> }) {
   const { summary, steps, reason } = decomposePrompt(input.prompt, input.maxChildren);
   const writes: string[] = [];
   const prepared = steps.map(step => {
