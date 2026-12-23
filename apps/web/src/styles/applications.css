@@ -18,7 +18,7 @@
 .task-plan li > * { display: block; }
 .task-plan li > .badge { display: inline-block; margin-top: 0.3rem; }
 .task-plan-model { color: var(--accent); }
-.task-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.task-plan-actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 
 [hidden] { display: none !important; }
 .os-nav { text-decoration: none; min-height: 48px; }
