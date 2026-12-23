@@ -3303,13 +3303,14 @@ export class Orchestrator {
   /**
    * Waits until the task reaches a resting state — terminal, or parked waiting
    * for the user. Spans failover, where one run ends and another begins.
+   * A legacy run's settlement counts: the task is COMPLETED before its last checkpoint is committed.
    */
   async waitForSettled(taskId: string, timeoutMs = 15_000): Promise<string> {
     const resting = new Set(["COMPLETED", "FAILED", "CANCELLED", "WAITING_INPUT"]);
     const start = Date.now();
     for (;;) {
       const row = this.tasks.get(taskId);
-      if (row && resting.has(row.state) && !this.isActive(taskId)) return row.state;
+      if (row && resting.has(row.state) && !this.isActive(taskId) && !this.settling.has(taskId)) return row.state;
       if (Date.now() - start > timeoutMs) {
         throw new Error(`Task ${taskId} did not settle in ${timeoutMs}ms (state ${row?.state})`);
       }

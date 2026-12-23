@@ -32,6 +32,8 @@ async function boot(harness: boolean) {
   });
 }
 afterEach(async () => {
+  // The legacy path commits after COMPLETED: let it finish before the repository is deleted.
+  for (const t of rig.built.tasks.list()) if (t.state === "COMPLETED") await rig.built.orchestrator.waitForSettled(t.id);
   await rig.built.orchestrator.shutdown();
   await rig.close();
   vi.restoreAllMocks();

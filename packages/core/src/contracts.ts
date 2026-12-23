@@ -211,6 +211,11 @@
 // `no-clear-winner` (the leader's lead is under CLEAR_WINNER_MARGIN, proposal null). `evidenceAsOf` is the
 // newest prior observation behind a ranked proposal. A leader whose evidence covers under half of the part's
 // weight (MIN_RANKED_COVERAGE) stays `no-evidence`. Nothing is persisted and no task is read.
+// 2.47 (additive, model split slice 5b): GET /api/tasks/:id/plan (tasks.read) is the Operator's plan for one task:
+// `parts` (the preview's phases plus `profile`), `planDigest`, `blockedBy` and `subtaskIds`. POST on the same path
+// (commands.write, body `{ planDigest }` only) creates those parts as subtasks in one transaction and starts none;
+// 409 `plan_changed` | `parent_started` | `parent_is_subtask` | `already_split` | `not_splittable` creates nothing and
+// carries the current plan. A `ranked` part is pinned to the approved assistant and model; the rest are routed at start.
 // 2.48 (additive, migration 073, review-report/1): POST /api/tasks/:id/reviews (commands.write, body
 // `{ assistantId?, criteria? }`) starts a read-only review of the task's latest checkpoint commit by an assistant
 // of another model vendor, as an ordinary task; 201, or 202 when it waits for an account. GET on the same path

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
+import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
 import { previewRecommender } from "./modules/operator-preview-models.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
@@ -255,7 +256,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -1204,6 +1205,51 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
   app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
+
+  // 2.47: the same plan for one existing task, and its approval. The approval creates the parts and starts none.
+  const readPlan = (taskId: string): { parent: PlanParent; plan: TaskPlan } | undefined => {
+    const row = tasks.get(taskId);
+    if (!row) return undefined;
+    const parent: PlanParent = { ...row, constraints: tasks.envelope(taskId).constraints };
+    // A goal longer than the preview reads is one task, like any other goal it cannot split.
+    const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
+    const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview);
+    return { parent, plan: planFor(parent, preview, subtasks.childIds(taskId)) };
+  };
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>
+    readPlan(req.params.id)?.plan ?? reply.status(404).send({ error: "not found" }));
+  app.post<{ Params: { id: string }; Body: { planDigest?: unknown } }>("/api/tasks/:id/plan", write, (req, reply) => {
+    const ticket = tickets.get(req);
+    const digest = req.body?.planDigest;
+    if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest) || Object.keys(req.body).length !== 1) {
+      return refuse(reply, 400, "invalid_input", "planDigest (from GET on this path) is required and is the only field");
+    }
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    if (admission && !ticket) return admissionRefused(reply);
+    try {
+      const apply = db.transaction(() => {
+        const { parent, plan } = readPlan(req.params.id)!;
+        // A repeated approval after a lost answer lands on `already_split`, which names the parts that exist.
+        if (plan.blockedBy) return { refused: plan.blockedBy, plan };
+        if (plan.planDigest !== digest) return { refused: "plan_changed" as const, plan };
+        if (parent.repo_path && !repoAllowed(parent.repo_path)) return { refused: "repo_not_allowed" as const, plan };
+        const parts = createParts(parent, plan, {
+          subtasks,
+          create: (input) => tasks.create(redactValue(input), ticket).taskId,
+          attach: (taskId, wait) => { scheduler.attach(taskId, wait, ticket); },
+        });
+        return { parts, plan };
+      });
+      const done = admission ? apply.immediate() : apply();
+      if ("refused" in done) return refuse(reply, 409, done.refused!, "nothing was created", { plan: done.plan });
+      for (const p of done.parts) if (p.dependsOn.length) scheduler.publish(p.taskId);
+      return reply.status(201).send({ taskId: req.params.id, planDigest: digest, parts: done.parts });
+    } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+      if (err instanceof SubtaskError) return refuse(reply, err.status, err.reason, err.message);
+      throw err;
+    }
+  });
 
   const missions = publicMissions(db, config);
   // `?parentTaskId=` lists one parent's subtasks; the row shape is unchanged (the task-stage contract is vendored).
