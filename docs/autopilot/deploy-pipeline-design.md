@@ -572,8 +572,14 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
    3 refused, 4 wait, 2 could not decide. It is in the `guard` class, so the installed copy is what runs.
    On a host behind a proxy, Node needs `NODE_USE_ENV_PROXY=1`. The admission checks of gate 10 move to
    slice 3, because `verify-deploy.sh` holds no credential and the phase is read from the database there.
-3. `setup/aos-deploy --dry-run`: runs every gate of 11.4 and changes nothing. itay installs it and runs it
-   by hand for a few merges.
+3. **Built (2026-12-23):** `setup/aos-deploy --dry-run` runs gates 1 to 7 on the box and changes nothing.
+   Its only write is its own bare cache of `main` under `~/.cache/aos-deploy`, and it never touches the
+   live checkout's `.git`. It reads the database with `python3` in `mode=ro`. The workspace phase is
+   `state.phase` of the `workspace_admission` snapshot. It censuses the agent slice the way
+   `host-admission.ts` does, and calls the installed `deploy-gate.mjs` and `deploy-classify.mjs`.
+   Exit codes: 0 would deploy, 3 refused, 4 wait, 2 blocked. Without `--dry-run` it does nothing. To try
+   it, itay installs it root-owned with the two scripts (header of the file) and runs it by hand for a
+   few merges. Gate 10's admission checks come with the real run in slice 4.
 4. Release directories and an owner-run real deploy. Exit as phase 1 (section 7): three `PASS` records
    and one deliberate rollback drill.
 5. The timer. Enabling it is itay's go, and that is the moment merges start deploying by themselves.
