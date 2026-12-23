@@ -26,6 +26,9 @@ const FAILURE_HINT: Record<string, string> = {
   disabled: "registry federation is off, so no bundle can be rendered",
   unreachable: "Cockpit could not be reached",
   unsupported_harness: "bundle v1 renders claude-code and codex only",
+  no_repository: "a revision needs a repository, and this task has none",
+  legacy_execution_path: "only the Harness execution path carries a revision",
+  no_worktree_identity: "the plane cannot identify the task's worktree",
   no_snapshot: "no registry snapshot exists yet",
 };
 const hint = (reason: string | null | undefined) => (reason && FAILURE_HINT[reason] ? ` (${FAILURE_HINT[reason]})` : "");
@@ -151,7 +154,7 @@ function OutcomeLine({ outcome, digest, resynced }: { outcome: ComposerOutcome; 
     return <p className="comp-outcome is-composed" role="status">Composed. <span>Digest</span> <Digest value={digest} />{resynced ? <small className="comp-note"> The registry was stale, so it was synced once and recomposed.</small> : null}</p>;
   }
   if (outcome.status === "skipped") {
-    return <p className="comp-outcome is-skipped" role="status">Not composed: skipped, <code>{outcome.reason}</code>{hint(outcome.reason)}. A start runs on routing alone.</p>;
+    return <p className="comp-outcome is-skipped" role="status">Not composed: skipped, <code>{outcome.reason}</code>{hint(outcome.reason)}. A start runs on routing alone, or is refused when the plane requires a revision.</p>;
   }
   return <p className="comp-outcome is-failed" role="status">Not composed: <code>{outcome.reason}</code>{hint(outcome.reason)}{outcome.detail ? `, ${outcome.detail}` : ""}. A start runs on routing alone, or is refused when the plane requires a revision.</p>;
 }

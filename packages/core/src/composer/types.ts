@@ -276,7 +276,16 @@ export type ComposerOutcome =
   | { status: "composed" }
   | { status: "failed"; reason: ComposerFailureReason; detail?: string }
   /** Bundle v1 has no renderer for the harness (cursor, bedrock): route-only. */
-  | { status: "skipped"; reason: "unsupported_harness" };
+  | { status: "skipped"; reason: "unsupported_harness" }
+  /**
+   * The start can never carry a revision whatever the pipeline decides (plan Q4): the legacy
+   * execution path, a task with no repository, or no worktree identity. Set by the api, never by
+   * the pipeline, so a preview does not offer a digest its start would refuse.
+   */
+  | { status: "skipped"; reason: UnbindableReason };
+
+/** Why a start can never carry a revision (`Orchestrator.compositionUnbindable`). */
+export type UnbindableReason = "legacy_execution_path" | "no_repository" | "no_worktree_identity";
 
 export interface ComposeResult {
   outcome: ComposerOutcome;
