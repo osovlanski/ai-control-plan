@@ -1513,3 +1513,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Launch:** the Claude adapter passes only `--thinking-display summarized`, never `--thinking`. Claude 5 models already think adaptively by default with display `omitted` (empty text). The API docs say display "doesn't change what Claude generates, what you're billed". Only the signature-free summary text is stored; signatures, redacted blocks and empty blocks are dropped.
 - **Decision (coordinator, for itay's review):** on by default, stored in the plane database with the mission's other events. Off per assistant with `assistants.<id>.options.thinkingSummaries: false`.
 - **Not exercised:** a real Claude run (paid). Driven with the fake adapter's `[FAKE:THINKING]` marker.
+
+## 2026-12-23: deploy-readiness red since the guarded switch; merge-as-approval design (PROPOSED)
+
+- **Defect:** from #592 every push-to-main `deploy-readiness` run failed: the scratch plane had no admission state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now initializes and reopens the scratch workspace when the build is guarded. The phase 0 ten-green count restarts there.
+- **Design:** `deploy-pipeline-design.md` section 11 (itay asked that a merge deploy by itself). Automatic deploys never close or reopen the workspace (that needs the owner's secret) and never use `aos-hold` (only human classes do). New human class `ci` (`.github/**`, `deploy-readiness.sh`). itay chose the merge as the approval (2026-12-23); the plane's D-3 token (a token of itay's account) can also merge, so `os/*` PRs stay manual.
