@@ -110,7 +110,7 @@ test("task details header shows a verification chip for passed, failed, blocked,
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await chip.click();
       await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Runs & results", exact: true })).toHaveClass(/btn-primary/);
+      await expect(page.getByRole("button", { name: "Runs & results", exact: true })).toHaveAttribute("aria-pressed", "true");
     }
   }
   await api.dispose();

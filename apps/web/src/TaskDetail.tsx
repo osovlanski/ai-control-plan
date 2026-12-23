@@ -1,5 +1,6 @@
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { messageText } from "./shell/ProjectPlan.js";
+import { FoldedRequest } from "./shell/RichText.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
@@ -332,11 +333,11 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {readError && <p role="alert" className="error">Mission refresh unavailable: {readError}</p>}
       {eventError && <p role="status" className="error">{eventError}</p>}
       {!!unavailable.length && <p role="status" className="error">Unavailable evidence: {unavailable.join(", ")}</p>}
-      <div className="task-detail-toolbar" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.8rem", marginBottom: "1rem" }}>
+      <div className="task-detail-toolbar">
         <Button variant="secondary" onClick={onBack}>
           ← Missions
         </Button>
-        <h2 style={{ margin: 0, fontSize: "1.05rem", whiteSpace: "nowrap", fontFamily: tokens.mono }}>{detail.id}</h2>
+        <h2 className="task-detail-id">{detail.id}</h2>
         <StateBadge state={state} />
         <VerificationChip
           verification={latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id)}
@@ -347,7 +348,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         {state === "WAITING_RESOURCE" && detail?.wait && (
           <Button disabled={busy} onClick={() => { setBusy(true); void api.runNow(taskId, detail.wait!.generation).then(refresh).catch((e: Error) => setNotices(prev => [...prev, { level: "warn", text: e.message, at: new Date().toISOString() }])).finally(() => setBusy(false)); }}>Run now</Button>
         )}
-        <span style={{ marginLeft: "auto", display: "flex", gap: "0.4rem" }}>
+        <span className="task-detail-actions">
           <Button
             variant="secondary"
             disabled={busy}
@@ -384,7 +385,10 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
           )}
         </span>
       </div>
-      <p style={{ marginTop: 0, color: tokens.muted }}>{detail.goal}</p>
+      <section className="task-detail-ask" aria-label="Mission request">
+        <strong className="chat-meta">You asked</strong>
+        <FoldedRequest text={detail.goal} />
+      </section>
       {detail.sourceIdea && <p>
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
         {" · Revision "}{detail.sourceIdea.revision}
@@ -435,13 +439,13 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         </Card>
       )}
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginBottom: "0.9rem" }}>
+      <nav className="task-detail-tabs" aria-label="Mission detail sections">
         {(["activity", "usage", "routing", "provenance", "composition", "progress", "handoff", "compare", "sessions"] as Tab[]).map((t) => (
-          <Button key={t} variant={tab === t ? "primary" : "secondary"} onClick={() => setTab(t)}>
+          <button key={t} type="button" className="task-detail-tab" aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t === "sessions" ? "Runs & results" : t[0]!.toUpperCase() + t.slice(1)}
-          </Button>
+          </button>
         ))}
-      </div>
+      </nav>
 
       {tab === "activity" && (
         <Card>

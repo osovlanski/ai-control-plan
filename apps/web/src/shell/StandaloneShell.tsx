@@ -11,7 +11,7 @@ import { MissionConversation } from "./MissionShell.js";
 import { MissionHistory } from "./MissionHistory.js";
 import { NeedsYouRow } from "./NeedsYouRow.js";
 import { RouteChip } from "./RouteChip.js";
-import { ChatThread } from "./ChatThread.js";
+import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
@@ -57,6 +57,8 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
 
 function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: string; revision: number; onChanged: () => void; sessionInput: boolean }) {
   const { snapshot, error } = useMissionSnapshot(taskId, revision, true);
+  // Re-read when this mission changes state, so the chat around it never lags the badge below.
+  const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
   const [orbit, setOrbit] = useState(false);
   const controls = `#/missions/${encodeURIComponent(taskId)}`;
   if (error) return <div className="shell-mission-unavailable"><h1>Mission unavailable</h1><p role="alert">{error}. Execution and delivery state cannot be confirmed.</p>
@@ -92,10 +94,10 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
         {detail.state === "LIMIT_PAUSED" && <p className="tone-limit" role="status">Quota pause recorded. Review recovery evidence in mission controls.</p>}
       </div>
     </details>
-    {/* Re-read when this mission changes state, so its row in the chat never lags the badge below. */}
-    <ChatThread taskId={detail.id} revision={`${revision}:${detail.state}`} href={destination} />
+    <ChatTurns read={chat} taskId={detail.id} part="before" href={destination} />
     <MissionConversation task={task} snapshot={snapshot} expanded onChanged={onChanged}
       onOpen={() => { window.location.hash = controls; }} />
+    <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
     <details className="shell-observations"><summary>Context & quota evidence</summary>
       <ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} />
     </details>
