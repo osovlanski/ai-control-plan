@@ -22,9 +22,10 @@ import type {
 import { newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
 import { CodexAppServerRuntime } from "./codex-app-server-runtime.js";
 import { codexProfileConfig, probeCodexProfile, type CodexProbeRun } from "./codex-probe.js";
-import { codexSdkBinary } from "./codex-sdk-binary.js";
+import { codexSdkBinary, codexSdkPath } from "./codex-sdk-binary.js";
 import { codexPermissions } from "./codex-permissions.js";
 import { EventQueue } from "./event-queue.js";
+import { CODEX_REVIEW_CONFIG, codexReviewLauncher, requireReviewable } from "./review-isolation.js";
 import { codexProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
 interface CodexRunState {
@@ -32,6 +33,8 @@ interface CodexRunState {
   abort: AbortController;
   /** The thread this run continues, when it is a resume. */
   resumedThread?: string;
+  /** Removes what the launch wrote for this run alone (a review's launcher). */
+  cleanup?: () => void;
 }
 
 /** A `turn.completed` usage figure: at SDK 0.154 the thread's running total, not the turn's. */
@@ -138,6 +141,7 @@ export class CodexAdapter implements AgentAdapter {
       // turn's, so it stays uncounted. No `usageReporting` contract: a token cap stays advisory.
       harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
         processIsolation: "none", provisioning: this.options.profiledCodex ? "full" : this.appServer ? "none" : "partial",
+        ...(this.canIsolateReview() ? { reviewIsolation: true } : {}),
         ...(this.options.profiledCodex ? { provisioningContractVersion: "codex-profile-v1", agentUser: !!this.options.agentLauncher } : {}) },
       // M14 K9: `turn.completed` token accounting is NOT established as live
       // context occupancy, and this SDK layer exposes no context-usage payload.
@@ -162,7 +166,29 @@ export class CodexAdapter implements AgentAdapter {
     };
   }
 
+  /** Only the SDK path over the owner's own Codex: the other transports take no per-run launch flags, or serve another vendor. */
+  private canIsolateReview(): boolean {
+    return !this.appServer && !this.options.profiledCodex && (this.options.provider ?? "openai") === "openai";
+  }
+
+  /** A review gets its own launch, built from nothing the assistant's options add except its login and binary. */
+  private startReview(run: RunSpec): Promise<RunHandle> {
+    if (!this.canIsolateReview()) throw new NotSupportedError("a review on this Codex transport");
+    const isolated = this.options.isolatedCodexHome === undefined ? undefined : isolatedCodexContext(this.options.isolatedCodexHome);
+    if (isolated && !isolated.hasLoginFile) throw new NotSupportedError("missing isolated Codex login");
+    const override = this.options.codex?.codexPathOverride;
+    const launcher = codexReviewLauncher(override ? { executablePath: override, pathDirs: [] } : codexSdkPath());
+    const { apiKey, baseUrl, env } = this.options.codex ?? {};
+    const codex = new Codex({
+      ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}), ...(isolated ? { env: isolated.env } : env ? { env } : {}),
+      codexPathOverride: launcher.path,
+      config: { ...CODEX_REVIEW_CONFIG, ...(isolated ? { forced_login_method: "chatgpt", cli_auth_credentials_store: "file" } : {}) },
+    });
+    return this.launch(codex.startThread(this.threadOptions(run)), run, undefined, launcher.dispose);
+  }
+
   async start(run: RunSpec): Promise<RunHandle> {
+    if (requireReviewable(run)) return this.startReview(run);
     if (this.options.profiledCodex) return this.appServer!.start(run);
     if (run.runAs) throw new NotSupportedError(this.options.isolatedCodexHome ? "isolated Codex home on agent lane" : "Codex agent lane without a profiled launcher");
     codexPermissions(run.permissionPolicy); // refuse before any process starts
@@ -173,6 +199,7 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async resume(ref: ProviderSessionRef, run: RunSpec): Promise<RunHandle> {
+    if (run.isolation) throw new NotSupportedError("resuming a review: each review is a fresh session");
     if (this.options.profiledCodex || run.runAs) throw new NotSupportedError("resume outside a fresh Codex profile");
     codexPermissions(run.permissionPolicy);
     this.refuseProfileOnAppServer(run);
@@ -258,9 +285,9 @@ export class CodexAdapter implements AgentAdapter {
     };
   }
 
-  private async launch(thread: Thread, run: RunSpec, resumedThread?: string): Promise<RunHandle> {
+  private async launch(thread: Thread, run: RunSpec, resumedThread?: string, cleanup?: () => void): Promise<RunHandle> {
     const runId = newRunId();
-    const state: CodexRunState = { queue: new EventQueue<NormalizedEvent>(), abort: new AbortController(), ...(resumedThread ? { resumedThread } : {}) };
+    const state: CodexRunState = { queue: new EventQueue<NormalizedEvent>(), abort: new AbortController(), ...(resumedThread ? { resumedThread } : {}), ...(cleanup ? { cleanup } : {}) };
     this.runs.set(runId, state);
     const handle: RunHandle = { runId, assistantId: this.id };
 
@@ -299,6 +326,7 @@ export class CodexAdapter implements AgentAdapter {
       emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
       state.queue.end();
     } finally {
+      state.cleanup?.();
       this.runs.delete(String(runId));
     }
   }

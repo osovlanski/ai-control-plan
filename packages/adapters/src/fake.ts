@@ -16,9 +16,10 @@ import type {
   RunInput,
   RunSpec,
 } from "@agent-plane/core";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
+import { requireReviewable } from "./review-isolation.js";
 import { EventQueue } from "./event-queue.js";
 import { claudeInitEvidence, profileSkillNames } from "./profile-evidence.js";
 import { claudeProvisioningPlan, codexProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, PLUGIN_NAME, sha256, verifyProfileOnDisk } from "./provisioning.js";
@@ -122,7 +123,20 @@ function parseLateSessionMarker(prompt: string): string | true | undefined {
  * text, or undefined when there is no marker or it never closes.
  */
 export function parseMemoryMarker(prompt: string): string | undefined {
-  const tag = "[FAKE:MEMORY:";
+  return parseBlockMarker(prompt, "[FAKE:MEMORY:");
+}
+
+/**
+ * API 2.48, only for a run launched with the review isolation: `[FAKE:REVIEW:<json>]` ends the run
+ * with a `review-report` block holding `<json>` verbatim (bracket rules as in `[FAKE:MEMORY:…]`), and
+ * `[FAKE:REVIEW_WRITE:<path>]` makes the reviewer break its rule and write a file in its worktree.
+ * `[FAKE:WRITE:<path>]` is the implementer's half: a run that is not a review writes that file.
+ */
+export function parseReviewMarker(prompt: string): string | undefined {
+  return parseBlockMarker(prompt, "[FAKE:REVIEW:");
+}
+
+function parseBlockMarker(prompt: string, tag: string): string | undefined {
   const start = prompt.indexOf(tag);
   if (start < 0) return undefined;
   const from = start + tag.length;
@@ -185,6 +199,11 @@ export interface FakeOptions {
    * spawn path is closed as soon as its stream ends. Default off.
    */
   scopedSpawn?: boolean;
+  /**
+   * TEST-ONLY (API 2.48). Declare `harness.reviewIsolation`, so this fake can be picked as a reviewer.
+   * Honest for the fake: it reaches no connector, plugin or hook. Default off, and then it refuses one.
+   */
+  reviewIsolation?: boolean;
 }
 
 const DEFAULT_MODELS: FakeOptions["models"] = [{ id: "fake-1", displayName: "Fake model" }];
@@ -240,7 +259,8 @@ export class FakeAdapter implements AgentAdapter {
       // M3: a fake standing in for Claude Code or Codex runs that harness's real provisioning plan
       // (files, digest, verify, dispose); only the launch is fake. Cursor and Bedrock have none.
       harness: { usageAccounting: "cumulative", toolGating: "none", approvalRelay: true, processIsolation: "none", provisioning: FAKE_PROVISIONING[this.harness],
-        ...(this.options.agentUser === true ? { agentUser: true } : {}) },
+        ...(this.options.agentUser === true ? { agentUser: true } : {}),
+        ...(this.options.reviewIsolation === true ? { reviewIsolation: true } : {}) },
       // K9: `observeContext` returns whatever `[FAKE:CONTEXT:…]` scripted. No
       // compaction control is exposed (that is K10) — `compact: "none"`.
       context: {
@@ -280,6 +300,7 @@ export class FakeAdapter implements AgentAdapter {
   }
 
   async start(run: RunSpec): Promise<RunHandle> {
+    if (requireReviewable(run) && this.options.reviewIsolation !== true) throw new NotSupportedError("a review on this fake assistant");
     if (run.profile && run.profile.harness !== this.harness) {
       throw new ProvisioningError("harness_mismatch", `run carries a ${run.profile.harness} profile; this fake presents as ${this.harness}`);
     }
@@ -399,6 +420,14 @@ export class FakeAdapter implements AgentAdapter {
     if (memory !== undefined && !state.cancelled) {
       const text = `Recording what I learned.\n\n\`\`\`agent-plane-memory\n${memory}\n\`\`\``;
       emit({ type: "message", summary: "Recording what I learned.", payload: { text } });
+    }
+    const review = run.isolation === "review";
+    for (const m of run.prompt.matchAll(review ? /\[FAKE:REVIEW_WRITE:([\w./-]+)\]/g : /\[FAKE:WRITE:([\w./-]+)\]/g)) {
+      writeFileSync(join(run.workdir, m[1]!), `written by ${this.id}\n`);
+    }
+    const report = review ? parseReviewMarker(run.prompt) : undefined;
+    if (report !== undefined && !state.cancelled) {
+      emit({ type: "message", summary: "Review finished.", payload: { text: `Review finished.\n\n\`\`\`review-report\n${report}\n\`\`\`` } });
     }
     // Scripted provider auto-compaction (K9). Emitted AFTER the script events so
     // the Harness's next observation samples the post-compaction relief below.

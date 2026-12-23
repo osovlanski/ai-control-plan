@@ -1,0 +1,251 @@
+/**
+ * Reviews (API 2.48): one assistant reads another's finished work at one commit. Driven over HTTP on
+ * both execution paths with fake assistants standing in for Claude Code and Codex; nothing here
+ * calls a provider. `[FAKE:…]` markers in the goal script both sides: the implementer writes files,
+ * and the reviewer, whose prompt quotes that goal, sends the report.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AssistantId, RunSpec, TaskReviews } from "@agent-plane/core";
+import { NOT_INDEPENDENT, NOT_ISOLATED } from "../src/modules/review-rules.js";
+import type { ResolvedConfig } from "../src/config.js";
+import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+
+const CLAUDE = "impl" as AssistantId, CODEX = "reviewer" as AssistantId, CLAUDE2 = "impl2" as AssistantId;
+const claude = { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } };
+const codex = { provider: "fake", options: { harness: "codex", reviewIsolation: true } };
+let rig: Rig;
+vi.setConfig({ testTimeout: 30_000 }); // each case boots a plane and runs real git
+let runs: Array<{ assistant: string; run: RunSpec }>;
+
+async function boot(opts: { harness?: boolean; assistants?: ResolvedConfig["assistants"]; checks?: string; configure?: (c: ResolvedConfig) => void; requireRevision?: boolean } = {}) {
+  rig = await bootRig({
+    assistants: opts.assistants ?? { [CLAUDE]: claude, [CODEX]: codex }, enabled: opts.requireRevision === true, requireRevision: opts.requireRevision,
+    configure: (c) => { c.execution.harnessModes.single = opts.harness ?? true; opts.configure?.(c); },
+  });
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  if (opts.checks) {
+    writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ name: "x", packageManager: "npm@10.0.0", scripts: { test: opts.checks } }));
+    // npm leaves `.npm/` in the worktree it runs in. Committed, it would make the finished commit another
+    // one than the checks ran on, and the plane rightly would not count them.
+    writeFileSync(join(rig.repo, ".gitignore"), ".npm/\n");
+    git("add", ".");
+    git("commit", "-qm", "scripts");
+  }
+  runs = [];
+  for (const id of Object.keys(rig.config.assistants)) {
+    const adapter = rig.built.registry.adapter(id as AssistantId);
+    const start = adapter.start.bind(adapter);
+    vi.spyOn(adapter, "start").mockImplementation((run) => { runs.push({ assistant: id, run }); return start(run); });
+  }
+}
+afterEach(async () => {
+  await rig.built.orchestrator.shutdown();
+  await rig.close();
+  vi.restoreAllMocks();
+});
+
+const git = (...args: string[]) => execFileSync("git", ["-C", rig.repo, ...args], { stdio: "pipe" }).toString().trim();
+const report = (over: object = {}) => JSON.stringify({
+  schema: "review-report/1", summary: "Read it.", findings: [], criteria: [{ id: "C1", status: "met", note: "ok" }], coverage: ["feature.txt"], limitations: [], score: 9, ...over,
+});
+const blocker = { id: "F1", severity: "blocking", file: "feature.txt", line: 1, claim: "wrong word", failureScenario: "a reader sees the wrong word", evidence: "reasoned" };
+const goal = (body: string | null = report(), extra = "") => `Add the feature [FAKE:WRITE:feature.txt] ${extra} ${body === null ? "" : `[FAKE:REVIEW:${body}]`}`;
+const terminal = (id: string) => vi.waitFor(() => expect(["COMPLETED", "FAILED", "CANCELLED"]).toContain(rig.built.tasks.get(id)!.state), { timeout: 20_000, interval: 20 });
+const post = (id: string, payload: object = {}, headers = rig.auth()) => rig.built.app.inject({ method: "POST", url: `/api/tasks/${id}/reviews`, headers, payload });
+const read = async (id: string) => (await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/reviews`, headers: rig.auth() })).json<TaskReviews>();
+/** A finished target whose work is one commit. */
+async function finished(text = goal(), assistantId: AssistantId = CLAUDE) {
+  const { taskId } = rig.built.tasks.create({ goal: text, repoPath: rig.repo });
+  const res = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: rig.auth(), payload: { assistantId } });
+  expect(res.statusCode, res.body).toBe(200);
+  await terminal(taskId);
+  await rig.built.orchestrator.waitForSettled(taskId);
+  await rig.built.orchestrator.settled(taskId);
+  return taskId;
+}
+/** Asks for a review and waits for its record to settle. */
+async function reviewed(target: string, payload: object = {}) {
+  const res = await post(target, payload);
+  expect(res.statusCode, res.body).toBe(201);
+  const { reviewTaskId } = res.json<{ reviewTaskId: string }>();
+  await terminal(reviewTaskId);
+  return vi.waitFor(async () => {
+    const r = (await read(target)).reviews.find((v) => v.reviewTaskId === reviewTaskId)!;
+    expect(r.state).not.toBe("running");
+    return r;
+  }, { timeout: 10_000 });
+}
+
+describe.each([true, false])("a review (Harness=%s)", (harness) => {
+  it("is picked by the router, reads the commit read-only and isolated, and is bound to it", async () => {
+    await boot({ harness });
+    const target = await finished();
+    const sha = git("rev-parse", `task/${target}`);
+    const r = await reviewed(target);
+    expect(r).toMatchObject({
+      state: "completed", reviewedSha: sha, round: 1, independent: true, freshness: "current", implementers: [CLAUDE],
+      requested: { assistantId: CODEX }, observed: { assistantIds: [CODEX] }, report: { score: 9 }, checks: "none",
+      verdict: { status: "incomplete", reasons: ["the plane has no completed checks at the reviewed commit"] },
+    });
+    // auto-approve is this workspace's mode; the review is still read-only.
+    const { assistant, run } = runs.at(-1)!;
+    expect(rig.config.policy.approvalMode).toBe("auto-approve");
+    expect({ assistant, mode: run.permissionPolicy.mode, isolation: run.isolation, profile: run.profile }).toEqual({ assistant: CODEX, mode: "read-only", isolation: "review", profile: undefined });
+    expect(runs[0]!.run.isolation).toBeUndefined();
+    expect(existsSync(join(run.workdir, "feature.txt"))).toBe(true);
+    expect(run.prompt).toContain("+written by impl");
+    expect(await read(r.reviewTaskId)).toEqual({ taskId: r.reviewTaskId, reviewOf: target, reviews: [] });
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("is invalid when the reviewer writes, or sends no usable report", async () => {
+    await boot({ harness });
+    const wrote = await reviewed(await finished(goal(report(), "[FAKE:REVIEW_WRITE:sneaky.txt]")));
+    expect(wrote).toMatchObject({ state: "invalid", verdict: { status: "invalid" }, report: null });
+    expect(wrote.reason).toMatch(/changed its worktree/);
+    expect(await reviewed(await finished(goal(null)))).toMatchObject({ state: "invalid", reason: "no review-report block in the final message" });
+    expect(await reviewed(await finished(goal(report({ coverage: [] }))))).toMatchObject({ state: "invalid", reason: expect.stringMatching(/coverage/) as unknown });
+  });
+
+  it("goes stale when the target moves on, and the next review is another round", async () => {
+    await boot({ harness });
+    const target = await finished();
+    await reviewed(target);
+    rig.db.prepare("INSERT INTO checkpoints (id, task_id, at, git_ref, envelope_snapshot, reason) SELECT 'cp_later', target_task_id, '2099-01-01T00:00:00.000Z', base_sha, '{}', 'manual' FROM task_reviews").run();
+    expect((await read(target)).reviews[0]).toMatchObject({ freshness: "stale", round: 1 });
+    rig.db.prepare("DELETE FROM checkpoints WHERE id = 'cp_later'").run();
+    expect(await reviewed(target)).toMatchObject({ round: 2, freshness: "current" });
+    expect((await read(target)).reviews.map((r) => r.round)).toEqual([2, 1]);
+  });
+});
+
+describe("the verdict over HTTP", () => {
+  it("passes on no blocker, met criteria and the plane's own checks at the same commit", async () => {
+    await boot({ checks: "node -e 0" });
+    const r = await reviewed(await finished());
+    expect(r).toMatchObject({ checks: "passed", verdict: { status: "pass", reasons: [] } });
+  });
+
+  it("checks that ran at another commit do not count", async () => {
+    await boot({ checks: "node -e \"require('fs').writeFileSync('built.txt','x')\"" });
+    expect(await reviewed(await finished())).toMatchObject({ checks: "none", verdict: { status: "incomplete" } });
+  });
+
+  it("a high score does not outweigh a blocking finding", async () => {
+    await boot({ checks: "node -e 0" });
+    const r = await reviewed(await finished(goal(report({ score: 10, findings: [blocker] }))));
+    expect(r.verdict).toEqual({ status: "changes_requested", reasons: ["blocking findings: F1"] });
+  });
+
+  it("asks the named criteria, and an unanswered one is not a pass", async () => {
+    await boot({ checks: "node -e 0" });
+    const r = await reviewed(await finished(), { criteria: ["does it", "is it documented"] });
+    expect(r.criteria).toEqual([{ id: "C1", text: "does it" }, { id: "C2", text: "is it documented" }]);
+    expect(r.verdict).toEqual({ status: "incomplete", reasons: ["criteria not checked: C2"] });
+  });
+});
+
+describe("who may review", () => {
+  it("never the implementer's vendor unless named, and then it is not independent", async () => {
+    await boot({ assistants: { [CLAUDE]: claude, [CLAUDE2]: claude } });
+    const target = await finished();
+    const before = rig.db.prepare("SELECT COUNT(*) AS n FROM tasks").get();
+    const res = await post(target);
+    expect(res.statusCode).toBe(422);
+    const body = res.json<{ reason: string; candidates: Array<{ assistantId: string; filterFailures: string[] }> }>();
+    expect(body.reason).toBe("no_independent_reviewer");
+    expect(body.candidates.every((c) => c.filterFailures.some((f) => f.startsWith(NOT_INDEPENDENT)))).toBe(true);
+    expect(rig.db.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual(before); // a refusal leaves nothing behind
+    expect(await reviewed(target, { assistantId: CLAUDE2 })).toMatchObject({ state: "completed", independent: false });
+  });
+
+  it("never an assistant that cannot run without connectors, even when named", async () => {
+    await boot({ assistants: { [CLAUDE]: claude, [CODEX]: { provider: "fake", options: { harness: "codex" } } } });
+    const target = await finished();
+    expect((await post(target)).json()).toMatchObject({ reason: "no_independent_reviewer" });
+    const named = await post(target, { assistantId: CODEX });
+    expect(named.statusCode).toBe(422);
+    expect(named.json()).toMatchObject({ reason: "reviewer_not_isolated" });
+    expect(named.body).toContain(NOT_ISOLATED);
+    expect(runs.filter((r) => r.assistant === CODEX)).toEqual([]);
+  });
+
+  it("a reviewer that hits its limit is not replaced by the implementer's vendor", async () => {
+    await boot();
+    const target = await finished();
+    const adapter = rig.built.registry.adapter(CODEX);
+    const start = vi.mocked(adapter.start).getMockImplementation()!;
+    vi.mocked(adapter.start).mockImplementation((run) => start({ ...run, prompt: `${run.prompt}\n[FAKE:LIMIT]` }));
+    const { reviewTaskId } = (await post(target)).json<{ reviewTaskId: string }>();
+    await vi.waitFor(() => expect(rig.built.tasks.get(reviewTaskId)!.state).toBe("WAITING_RESOURCE"), { timeout: 10_000 });
+    expect(runs.filter((r) => r.run.isolation === "review").map((r) => r.assistant)).toEqual([CODEX]);
+    expect((await read(target)).reviews[0]!.verdict.status).toBe("pending"); // it waits for its own reviewer
+  });
+});
+
+describe("what may be reviewed, and by whom it may be asked", () => {
+  it("refuses a target that has no finished commit, and a review of a review", async () => {
+    await boot();
+    expect((await post("nope")).statusCode).toBe(404);
+    const unstarted = rig.built.tasks.create({ goal: "x", repoPath: rig.repo }).taskId;
+    expect((await post(unstarted)).json()).toMatchObject({ reason: "no_commit" });
+    const repoless = rig.built.tasks.create({ goal: "x" }).taskId;
+    expect((await post(repoless)).json()).toMatchObject({ reason: "no_repository" });
+    const r = await reviewed(await finished());
+    expect((await post(r.reviewTaskId)).json()).toMatchObject({ reason: "target_is_review" });
+  });
+
+  it("allows one live review per target, and reviews a subtask like any task", async () => {
+    await boot();
+    const parent = rig.built.tasks.create({ goal: "ship it", repoPath: rig.repo }).taskId;
+    const sub = (await rig.built.app.inject({ method: "POST", url: `/api/tasks/${parent}/subtasks`, headers: rig.auth(), payload: { goal: goal(), repoPath: rig.repo } })).json<{ taskId: string }>().taskId;
+    const started = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${sub}/start`, headers: rig.auth(), payload: { assistantId: CLAUDE } });
+    expect(started.statusCode, started.body).toBe(200);
+    await terminal(sub);
+    await rig.built.orchestrator.waitForSettled(sub);
+    const [a, b] = await Promise.all([post(sub), post(sub)]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
+    expect((a.statusCode === 409 ? a : b).json()).toMatchObject({ reason: "review_running" });
+    await vi.waitFor(async () => expect((await read(sub)).reviews).toMatchObject([{ state: "completed" }]), { timeout: 10_000 });
+  });
+
+  it("refuses in a workspace where every run needs a composed profile", async () => {
+    await boot({ requireRevision: true });
+    const { taskId } = rig.built.tasks.create({ goal: "x", repoPath: rig.repo });
+    expect((await post(taskId)).json()).toMatchObject({ reason: "composer_revision_required" });
+  });
+
+  it("refuses bad input and a narrow credential", async () => {
+    await boot();
+    const target = await finished();
+    for (const payload of [{ criteria: [] }, { criteria: [" "] }, { criteria: "x" }, { criteria: ["x".repeat(501)] }, { assistantId: "ghost" }, { model: "x" }]) {
+      expect((await post(target, payload)).statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await post(target, {}, rig.usageAuth())).statusCode).toBe(403);
+    expect((await rig.built.app.inject({ method: "POST", url: `/api/tasks/${target}/reviews`, payload: {} })).statusCode).toBe(401);
+    expect((await read(target)).reviews).toEqual([]);
+  });
+
+  it("a review interrupted by a restart gets its record at the next boot", async () => {
+    await boot();
+    const target = await finished();
+    const r = await reviewed(target);
+    // Put the record back to how a crash between the task's end and its settlement leaves it.
+    rig.db.exec("DROP TRIGGER IF EXISTS task_reviews_settled_once");
+    rig.db.prepare("UPDATE task_reviews SET state = 'running', report_json = NULL, completed_at = NULL WHERE review_task_id = ?").run(r.reviewTaskId);
+    expect((await read(target)).reviews[0]!.verdict.status).toBe("pending");
+    await rig.built.reviews.reconcile();
+    expect((await read(target)).reviews[0]).toMatchObject({ state: "completed", report: { score: 9 } });
+  });
+
+  it("the record cannot be rebound or resettled", async () => {
+    await boot();
+    await reviewed(await finished());
+    expect(() => rig.db.prepare("UPDATE task_reviews SET reviewed_sha = 'x'").run()).toThrow();
+    expect(() => rig.db.prepare("UPDATE task_reviews SET state = 'failed'").run()).toThrow();
+  });
+});

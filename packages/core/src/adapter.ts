@@ -102,6 +102,12 @@ export interface RunSpec {
   workdir: string;
   model?: ModelRef;
   permissionPolicy: PermissionPolicy;
+  /**
+   * API 2.48: this run reads untrusted work and must reach nothing else. The adapter launches with no
+   * MCP servers, apps, plugins, hooks or user configuration, and read-only. One that cannot must
+   * refuse to start; only an adapter declaring `harness.reviewIsolation` is handed it.
+   */
+  isolation?: "review";
   env: {
     redactionRules: RedactionRule[];
     maxRuntimeMs: number;

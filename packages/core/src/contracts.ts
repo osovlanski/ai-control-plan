@@ -216,7 +216,15 @@
 // (commands.write, body `{ planDigest }` only) creates those parts as subtasks in one transaction and starts none;
 // 409 `plan_changed` | `parent_started` | `parent_is_subtask` | `already_split` | `not_splittable` creates nothing and
 // carries the current plan. A `ranked` part is pinned to the approved assistant and model; the rest are routed at start.
-export const CONTROL_PLANE_API_VERSION = "2.47";
+// 2.48 (additive, migration 073, review-report/1): POST /api/tasks/:id/reviews (commands.write, body
+// `{ assistantId?, criteria? }`) starts a read-only review of the task's latest checkpoint commit by an assistant
+// of another model vendor, as an ordinary task; 201, or 202 when it waits for an account. GET on the same path
+// (tasks.read) serves `TaskReviews`: each report, and the plane's verdict `pending` | `pass` | `changes_requested` |
+// `incomplete` | `invalid`. `pass` needs no blocking finding, every criterion met and the plane's checks passed at
+// the reviewed commit; the reviewer's score is never read. A refusal carries `reason` and creates nothing. Without
+// `assistantId` a review that would not be independent is refused (`no_independent_reviewer`). The capability
+// manifest adds the optional `harness.reviewIsolation`. Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.48";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

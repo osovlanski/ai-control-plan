@@ -151,6 +151,9 @@
 .prov-join--inferred { border-style: dashed; color: var(--tone-limit); }
 .prov-join--unrecorded { color: var(--text-3); }
 .prov-open { color: var(--tone-limit); }
+.review-verdict--good { color: var(--tone-complete); }
+.review-verdict--bad { color: var(--tone-failed); }
+.review-verdict--open { color: var(--tone-limit); }
 @media (max-width: 760px) { .task-provenance .identity-grid { grid-template-columns: 1fr; } }
 /* Settings (N1): workspace facts, appearance, account and the pages that are off the rail. */
 .settings-section { padding: 26px 0; border-top: 1px solid var(--line-strong); }

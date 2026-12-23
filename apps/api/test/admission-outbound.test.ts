@@ -271,6 +271,7 @@ const PROCESSES: Record<string, Site> = {
   "packages/adapters/src/codex-sdk-binary.ts": [1, "LOCAL", "finds the binary"],
   "packages/adapters/src/codex.ts": [1, "SESSION", "entered with an attempt permit (C2b-1)"],
   "packages/adapters/src/cursor.ts": [1, "SESSION", "entered with an attempt permit (C2b-1)"],
+  "packages/adapters/src/review-isolation.ts": [2, "LOCAL", "types only: builds the options a review is launched with"],
   "packages/core/src/protected-unix-listener.ts": [2, "LOCAL", "a listener"],
   "packages/oidc/src/testing.ts": [2, "OFFLINE", "a test issuer"],
   "repo/git.ts": [1, "LOCAL", "local Git only; its one fetch is from the repository itself"],

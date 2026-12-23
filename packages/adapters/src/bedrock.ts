@@ -116,6 +116,7 @@ export class BedrockAdapter implements AgentAdapter {
   }
 
   async start(run: RunSpec): Promise<RunHandle> {
+    if (run.isolation) throw new NotSupportedError("a review: the hosted agent's tools are not the plane's to turn off");
     // AgentCore session ids must be comfortably long; a prefixed UUID clears it.
     return this.launch(run, `agent-plane-${crypto.randomUUID()}${crypto.randomUUID()}` as ProviderSessionRef);
   }

@@ -130,7 +130,8 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
       const changedFiles = checkpoint.changedFiles;
       const worktreePath = request.context.worktree?.worktreePath;
       // An agent-user task's repository commands run only in the isolated acceptance runner.
-      const discovery = worktreePath && request.policy.runAs !== "agent"
+      // A review checks nothing of its own: its worktree must be unchanged, and reviews.ts refuses it otherwise.
+      const discovery = worktreePath && request.policy.runAs !== "agent" && request.runSpec.isolation !== "review"
         ? discoverProjectVerificationCapabilities(snapshotProjectVerification(this.authority, worktreePath))
         : { capabilities: [], warnings: [] };
       throwIfAborted(signal);

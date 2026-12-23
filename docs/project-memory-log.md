@@ -1573,3 +1573,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Artificial Analysis stopped publishing its coding index with v5: the field is always null. So K13 had no quality evidence, and code, tests and review parts always answered `no-evidence`. The free intelligence index (25% coding) now fills the `coding` dimension, one index for all candidates (`qualityBenchmark`).
 - AA scores each reasoning effort as its own row, so a score attaches only after a model's own runs report that effort. **Before activation:** own-run quality (a success rate, near 1) and this index (34 to 65 of 100) are on different scales, so a model with history gains on one without.
+
+## 2026-12-23: one assistant reviews another's finished work, bound to a commit (API 2.48)
+
+- Slice 1 of the implement/review loop: `POST` and `GET /api/tasks/:id/reviews`, table `task_reviews` (migration 073), contract `review-report/1`. A review is an ordinary read-only task; the plane binds it to the target's commit and computes the verdict. Nothing loops, fixes or merges yet.
+- Owner's rule: a pass needs no blocking finding, every criterion met, and the plane's checks passed at the same commit. The score is a trend; the verdict never reads it. Missing evidence is `incomplete`.
+- No second selector. The router picks the reviewer with two more hard filters: it can be isolated, and its model vendor did none of the work. They also hold on failover and wake, so a reviewer at its limit waits instead of being replaced by the implementer's vendor.
+- **Read-only is not isolation.** Codex's `read-only` sandbox still starts every configured MCP server, the user's and the repository's. `--ignore-user-config` is the only switch that keeps the login and drops the user config, and the SDK has no option for it, so a review runs through a per-run launcher. `review-isolation.test.ts` reads the request the real binary sends, with a control run. The owner's `$CODEX_HOME/AGENTS.md` has no switch and is still read.
+- A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
+- Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.

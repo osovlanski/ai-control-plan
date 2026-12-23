@@ -94,6 +94,12 @@ export interface CapabilityManifest {
      * `policy.runAs: "agent"` is rejected at Prepare.
      */
     agentUser?: boolean;
+    /**
+     * API 2.48: the adapter honours `RunSpec.isolation: "review"`: a read-only run with no MCP
+     * servers, apps, plugins, hooks or user configuration. Absent or false: a review is never routed
+     * to it, and a request that asks for it is rejected at Prepare.
+     */
+    reviewIsolation?: boolean;
     provisioningContractVersion?: string;
     /**
      * M3: what the adapter's provisioning lifecycle achieves (risk 1). Absent ⇒ `none`: the

@@ -122,6 +122,7 @@ export class CursorAdapter implements AgentAdapter {
   }
 
   async start(run: RunSpec): Promise<RunHandle> {
+    if (run.isolation) throw new NotSupportedError("a review on Cursor");
     // `agent -p` "has access to all tools, including write and shell"
     // (cursor.com/docs/cli/reference/parameters, read 2026-10-05), which is
     // auto-approve. `--mode ask` and `--sandbox` exist in current docs, but no
