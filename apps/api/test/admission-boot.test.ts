@@ -57,8 +57,8 @@ async function freePort(): Promise<number> {
   const s = createServer(); s.listen(0, "127.0.0.1"); await once(s, "listening");
   const free = (s.address() as AddressInfo).port; s.close(); await once(s, "close"); return free;
 }
-function start(entry: "guarded" | "production" = "guarded", env: Record<string, string> = {}): Plane {
-  const file = entry === "guarded" ? "test/helpers/guarded-entry.ts" : "src/index.ts";
+function start(entry: "guarded" | "unguarded" = "guarded", env: Record<string, string> = {}): Plane {
+  const file = `test/helpers/${entry}-entry.ts`;
   const child = spawn(process.execPath, ["--import", "tsx", file], {
     env: { PATH: process.env.PATH, HOME: home, NODE_ENV: "test", AGENT_PLANE_HOME: home, AGENT_PLANE_PROVIDER_SCOPES: "off", ...env }, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -286,15 +286,15 @@ describe("the first set-up", () => {
     const after = new Database(config.dbPath, { readonly: true }); expect(after.prepare("SELECT name FROM sqlite_master").all()).toEqual([{ name: "tasks" }]); after.close();
   });
   it("is refused while a plane runs, and so is a second plane", async () => {
-    const plane = await boot("production");
+    const plane = await boot("unguarded");
     expect(await command("initialize --reason first-setup")).toBe(1); expect(printed[0]).toContain("Another plane is running");
     const second = start(); expect([await second.exited, second.log()]).toEqual([1, expect.stringContaining("Another plane is running")]);
     expect(await plane.stop()).toBe(0); expect(actions()).toEqual([]);
   }, SLOW);
 });
 
-it("the production entry does not enforce admission yet, and going back to it and forward again keeps the hold", async () => {
-  set("closed"); const old = await boot("production");
+it("an entry that does not enforce admission ignores the hold, and coming forward again finds it unchanged", async () => {
+  set("closed"); const old = await boot("unguarded");
   expect((await http("GET", "/api/admission")).code).toBe(404);
   expect((await http("POST", "/api/tasks", { goal: "work while rolled back" })).code).toBe(201);
   await old.stop();

@@ -3,7 +3,7 @@ import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
 import { buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
-import type { ExecutionRequest, VerificationCheckResult } from '@agent-plane/core';
+import type { ExecutionRequest, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
 import type { Scheduler } from './scheduler.js';
 import { join } from "node:path";
@@ -1239,7 +1239,7 @@ export class Orchestrator {
    * Whether a start of this task can carry a revision (plan Q4: the Harness path only, and a
    * revision's workspace needs a worktree identity). Undefined when it can; otherwise the reason.
    */
-  compositionUnbindable(taskId: string): string | undefined {
+  compositionUnbindable(taskId: string): UnbindableReason | undefined {
     if (!this.harnessRouting(taskId, {})) return "legacy_execution_path";
     if (!this.tasks.envelope(taskId).repository) return "no_repository";
     if (!this.repositoryIdentities) return "no_worktree_identity";
