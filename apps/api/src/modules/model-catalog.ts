@@ -208,7 +208,8 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     observedAt: '2026-12-23T00:00:00.000Z',
     source: 'https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5 over-100k-token tier, an upper bound that overstates shorter prompts)',
     entries: [
-      anthropic('claude-haiku-5-5', 0.5, 2.5, 0.05, 0.625),
+      // The alias stops the advertised `haiku` selector from passing as a model id of its own.
+      anthropic('claude-haiku-5-5', 0.5, 2.5, 0.05, 0.625, ['haiku']),
     ],
   },
 ];

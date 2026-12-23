@@ -62,12 +62,19 @@ import { cohortId, modelCohorts, type ModelCohort } from './telemetry.js';
  */
 
 /**
- * Cost normalization, `price-normalization-v1`. A fixed ABSOLUTE rescale, like
+ * Cost normalization, `price-normalization-v2`. A fixed ABSOLUTE rescale, like
  * K8's benchmark normalization: no cross-model dataset is needed, so ties and
  * outliers have no degenerate case and an out-of-range price simply clamps.
  * Bump the version on ANY change to the mix or the scale.
+ *
+ * v1 was linear from $0 to $50/Mtok, a scale set when the dearest model cost
+ * $15/$75. At 2026-12 list prices it put every Claude model between 0.89 and
+ * 1.0, so a model at a quarter of another's price scored only ~0.04 higher and
+ * cost could not separate them. v2 is logarithmic between COST_FLOOR and
+ * COST_SCALE: each halving of price adds the same score, which is how price
+ * ratios between model tiers actually differ.
  */
-export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v1';
+export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v2';
 /**
  * The reference token mix a cost prior is priced at. Agentic runs are strongly
  * input-heavy (repository context, transcripts, tool output), so a naive
@@ -77,7 +84,31 @@ export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v1';
 export const COST_REFERENCE_MIX = { input: 0.9, output: 0.1 };
 /** USD per Mtok at the reference mix that normalizes to 0.0. Above it clamps. */
 export const COST_SCALE_USD_PER_MTOK = 50;
-/** USD per completed task that normalizes to 0.0 for OWN cost telemetry. */
+/** USD per Mtok at the reference mix that normalizes to 1.0. Below it clamps. */
+export const COST_FLOOR_USD_PER_MTOK = 0.1;
+
+/** `price-normalization-v2`: log-scaled, cheaper is better, clamped to [0, 1]. */
+export function normalizePrice(perMtok: number): number | undefined {
+  if (!Number.isFinite(perMtok) || perMtok < 0) return undefined;
+  if (perMtok <= COST_FLOOR_USD_PER_MTOK) return 1;
+  if (perMtok >= COST_SCALE_USD_PER_MTOK) return 0;
+  return Math.log(COST_SCALE_USD_PER_MTOK / perMtok) / Math.log(COST_SCALE_USD_PER_MTOK / COST_FLOOR_USD_PER_MTOK);
+}
+
+/**
+ * The size of one reference task, in Mtok. It turns a cost per task into the same $/Mtok scale as the
+ * price prior, so own cost telemetry and list price are blended on one curve. Until 2026-12-23 the
+ * telemetry was linear to $1 per task, which pulled a model's cost score down as its runs accrued.
+ * A round-number assumption, not a measured median: about $0.033 scores 1.0 and $16.50 scores 0.0.
+ */
+export const REFERENCE_TASK_MTOK = 0.33;
+export const TASK_COST_NORMALIZATION_VERSION = 'task-cost-normalization-v2';
+/** `task-cost-normalization-v2`: a completed task's cost on the `price-normalization-v2` curve. */
+export function normalizeTaskCost(usd: number): number | undefined {
+  return normalizePrice(usd / REFERENCE_TASK_MTOK);
+}
+
+/** USD per task that normalizes to 0.0 in the offline joint replay (operator-joint-routing.ts) only. */
 export const COST_SCALE_USD_PER_TASK = 1;
 
 /** The cost prior's pinned source label — K7 price evidence, never a benchmark's pricing. */
@@ -748,7 +779,7 @@ function priceEvidencePrior(entry: ModelCatalogEntry, account: AccountIdentity):
   const price = applicablePrices(entry, account)[0];
   if (!price) return undefined;
   const perMtok = blendedPrice(price);
-  const normalized = normalizeBenchmark({ value: perMtok, direction: 'lower', scaleMax: COST_SCALE_USD_PER_MTOK });
+  const normalized = normalizePrice(perMtok);
   if (normalized === undefined) return undefined;
   const provenance: Provenance = {
     ...price.provenance,
@@ -850,12 +881,12 @@ function costTelemetry(
   const outputTokens = cohort.medianOutputTokens ?? 0;
   if (inputTokens + outputTokens === 0) return undefined;
   const usd = (inputTokens * price.inputPerMtok + outputTokens * price.outputPerMtok) / 1_000_000;
-  const value = normalizeBenchmark({ value: usd, direction: 'lower', scaleMax: COST_SCALE_USD_PER_TASK });
+  const value = normalizeTaskCost(usd);
   if (value === undefined) return undefined;
   return {
     value,
     n: cohort.completedUsageRuns,
-    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason})`,
+    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason}; ${TASK_COST_NORMALIZATION_VERSION})`,
     cohort: cohortKey(cohort),
   };
 }

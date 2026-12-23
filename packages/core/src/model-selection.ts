@@ -668,29 +668,75 @@ export function selectModel(input: SelectModelInput): ModelRecommendation {
 /** The smallest blended-score lead a preview treats as a real choice (D2 default, 2026-12-23). */
 export const CLEAR_WINNER_MARGIN = 0.03;
 
+/**
+ * Least share of the classification weight the leader's evidence must cover. `total` is a mean over
+ * only the dimensions that contributed, so without this a coding part could be "won" on price alone.
+ */
+export const MIN_RANKED_COVERAGE = 0.5;
+
 export interface WinnerClarity {
   status: "ranked" | "no-clear-winner" | "no-evidence";
-  /** `assistantId/selector` of the top eligible scored candidate, when there is one. */
+  /** `assistantId/selector` of the top compared candidate, when there is one. */
   winner?: string;
+  /** The rival that comes closest to the winner. */
   runnerUp?: string;
-  /** Winner total minus runner-up total; absent with fewer than two scored candidates. */
+  /** The winner's worst-case lead over `runnerUp`; absent with fewer than two compared candidates. */
+  margin?: number;
+  /** Dimensions that at least one eligible candidate has no evidence for, compared or not. The operator preview does not show it. */
+  omitted?: TaskDimension[];
+}
+
+export interface WinnerClarityOptions {
+  /** Dimensions a candidate must have evidence for to be compared at all. */
+  requires?: readonly TaskDimension[];
   margin?: number;
 }
 
 /**
- * Advisory reading of a recommendation for a preview: a lead under `margin` is reported as no clear
- * winner, so a near tie is never presented as a choice. Reads only the recommendation; selection
- * and its activation are unchanged.
+ * Advisory reading of a recommendation for a preview. It never presents a near tie, or a gap in the
+ * evidence, as a choice:
+ *
+ * - A candidate with no evidence, or without a `requires` dimension, is not compared. When that leaves
+ *   one of several eligible candidates, it won by default and not on evidence: `no-clear-winner`.
+ * - A model cannot become the winner by losing its own evidence. `total` averages only what is known,
+ *   so losing a bad price can raise it. Here a missing score counts as 0 for the leader and as 1 for a
+ *   rival, so with full evidence this is the plain score difference.
+ * - A dimension that neither of the two has is left out. That can still turn a leader's near tie into
+ *   a win, when both have now lost the dimension that kept them close.
+ * - A lead under `margin` is `no-clear-winner`. A leader whose evidence covers less than
+ *   `MIN_RANKED_COVERAGE` of the weight is `no-evidence`.
+ *
+ * Reads only the recommendation; `selectModel`, its `recommended` and its activation are unchanged.
  */
-export function winnerClarity(rec: Pick<ModelRecommendation, "candidates">, margin = CLEAR_WINNER_MARGIN): WinnerClarity {
-  const scored = rec.candidates
-    .filter((c) => c.eligible && c.total !== undefined)
-    .sort((a, b) => b.total! - a.total! || b.evidenceCoverage - a.evidenceCoverage || a.label.localeCompare(b.label));
-  const [first, second] = scored;
-  if (!first) return { status: "no-evidence" };
-  if (!second) return { status: "ranked", winner: first.label };
-  const lead = first.total! - second.total!;
-  return { status: lead >= margin ? "ranked" : "no-clear-winner", winner: first.label, runnerUp: second.label, margin: lead };
+export function winnerClarity(
+  rec: Pick<ModelRecommendation, "candidates" | "classification">,
+  { requires = [], margin = CLEAR_WINNER_MARGIN }: WinnerClarityOptions = {},
+): WinnerClarity {
+  const { weights } = rec.classification;
+  const eligible = rec.candidates
+    .filter((c) => c.eligible)
+    .map((c) => {
+      const scores = new Map(c.dimensions.flatMap((d) => (d.score === undefined ? [] : [[d.dimension, d.score] as const])));
+      const floor = TASK_DIMENSIONS.reduce((sum, d) => sum + weights[d] * (scores.get(d) ?? 0), 0);
+      return { label: c.label, coverage: c.evidenceCoverage, scores, floor };
+    });
+  const compared = eligible
+    .filter((c) => c.scores.size > 0 && requires.every((d) => c.scores.has(d)))
+    .sort((a, b) => b.floor - a.floor || b.coverage - a.coverage || a.label.localeCompare(b.label));
+  const [first, ...rivals] = compared;
+  if (!first || first.coverage < MIN_RANKED_COVERAGE - 1e-9) return { status: "no-evidence" };
+
+  const omitted = TASK_DIMENSIONS.filter((d) => eligible.some((c) => !c.scores.has(d)));
+  const gaps = omitted.length ? { omitted } : {};
+  let closest: { label: string; lead: number } | undefined;
+  for (const rival of rivals) {
+    const known = TASK_DIMENSIONS.filter((d) => first.scores.has(d) || rival.scores.has(d));
+    const weight = known.reduce((sum, d) => sum + weights[d], 0);
+    const lead = known.reduce((sum, d) => sum + weights[d] * ((first.scores.get(d) ?? 0) - (rival.scores.get(d) ?? 1)), 0) / weight;
+    if (!closest || lead < closest.lead) closest = { label: rival.label, lead };
+  }
+  if (!closest) return { status: eligible.length === 1 ? "ranked" : "no-clear-winner", winner: first.label, ...gaps };
+  return { status: closest.lead >= margin ? "ranked" : "no-clear-winner", winner: first.label, runnerUp: closest.label, margin: closest.lead, ...gaps };
 }
 
 // --- activation gate --------------------------------------------------------
