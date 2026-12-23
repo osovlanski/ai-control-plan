@@ -1547,3 +1547,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Built:** `setup/aos-deploy --adopt | --run | --from-main` and `aos-deploy.service/.timer`. Design and the owner's set-up steps: `deploy-pipeline-design.md` section 12. Merges deploy by themselves only after itay installs it, adopts the checkout and enables the timer.
 - **Layout after adoption:** the operator checkout path is a link to `aos-releases/<dir>`. Node resolves it, so `import.meta.url === argv[1]` guards fail for a script started through the link by absolute path (it exits 0 and does nothing). Start such scripts relative to the working directory.
 - **Found by the drive, not by the tests:** systemd forgets the `InvocationID` of a finished oneshot, so its journal is read by time; `git fetch` exits 0 without the ref when the source is shallow; `git worktree repair` does nothing while the old path still resolves through a link.
+
+## 2026-12-23: the October list prices read again
+
+- The seven models of price revision 2026-10-30 were read again on the live pricing page and are unchanged. They are now also in revision 2026-12-23, because a manual price expires 60 days after it was read, so the old rows end on 2026-12-29. **These end on 2027-02-21, and nothing renews them by itself.** The living catalog slice (scan on a schedule or on request) has to cover prices too.
+- Opus 4.1 and Sonnet 4.5 (revision 2026-09-08) stay expired: no adapter advertises them.
