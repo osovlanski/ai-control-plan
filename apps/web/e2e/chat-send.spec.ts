@@ -145,6 +145,8 @@ test("No repository: the preview says it cannot compose, and Run recommended sta
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("No repository is selected");
+  // The route and composition fold under Technical details; the plain card above says enough to run.
+  await proposal.locator(".shell-technical > summary").click();
   const composition = page.getByRole("region", { name: "Composition preview" });
   await expect(composition).toContainText("Not composed: skipped, no_repository");
   await expect(proposal.getByRole("button", { name: "Run composed" })).toHaveCount(0);
@@ -163,7 +165,9 @@ test("No repository with composer.requireRevision: no Run button, and the reason
   await goal.fill("1+2");
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
-  await expect(proposal).toContainText("a mission with no repository cannot be composed. Choose a repository");
+  await expect(proposal).toContainText("a mission with no repository can't be composed. Choose a repository");
+  // The reason nothing can run sits in Technical details, so they open by themselves.
+  await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeVisible();
   await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toHaveCount(0);
   const [task] = tasksWith("1+2");
   expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");

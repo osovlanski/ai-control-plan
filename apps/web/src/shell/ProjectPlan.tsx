@@ -24,6 +24,12 @@ export function projectPlan(text: string): Plan | undefined {
 /** The full message. `summary` is cut to 200 characters. */
 export const messageText = (e: TaskEvent) => typeof e.payload?.text === "string" ? e.payload.text : e.summary;
 
+/** A reply as the chat shows it: a valid plan block is drawn as the card, so its JSON is left out here. */
+export function replyText(text: string): string {
+  if (!projectPlan(text)) return text;
+  return /```project-plan\s/.test(text) ? text.replace(/```project-plan\s+[\s\S]*?```/, "").trim() : "";
+}
+
 /** A completed `plan_project` call's input, checked as a card. The model may not repeat it in a message. */
 function toolPlan(e: TaskEvent, events: readonly TaskEvent[]): Plan | undefined {
   const p = e.payload as {tool?: unknown; toolUseId?: unknown; input?: Partial<Plan>} | null | undefined;

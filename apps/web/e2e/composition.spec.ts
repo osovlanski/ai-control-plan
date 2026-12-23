@@ -83,6 +83,13 @@ async function preview(page: Page, goal = GOAL) {
   await shell.getByText("Context & constraints", { exact: true }).click();
   await shell.getByLabel(/^Repository path/).fill(repo);
   await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
+  await openTechnicalDetails(page);
+}
+
+/** The preview folds the route, composition and evidence under Technical details. */
+async function openTechnicalDetails(page: Page) {
+  const details = page.getByRole("region", { name: "Routing recommendation" }).locator(".shell-technical");
+  if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click();
 }
 
 test.describe("Composer on", () => {
@@ -152,7 +159,7 @@ test.describe("Composer on", () => {
     const detail = await (await api.get(`/api/tasks/${task.id}`)).json();
     expect(detail.runs.map((r: { compositionRevisionId: string }) => r.compositionRevisionId)).toEqual([revisionId]);
 
-    await page.getByRole("button", { name: "Mission details" }).click();
+    await page.getByRole("region", { name: "Mission workspace" }).getByRole("link", { name: "Mission details" }).first().click();
     await page.getByRole("button", { name: "Composition", exact: true }).click();
     const panel = page.locator(".comp-panel");
     await expect(panel).toBeVisible();
@@ -277,6 +284,7 @@ test.describe("Composer on", () => {
     await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(GOAL);
     const shell = page.getByRole("region", { name: "Mission workspace" });
     await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
+    await openTechnicalDetails(page);
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
     await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
     await expect(proposal.locator(".shell-parallel")).toContainText("start on routing only");
