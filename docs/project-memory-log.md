@@ -1577,3 +1577,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Read-only is not isolation.** Codex's `read-only` sandbox still starts every configured MCP server, the user's and the repository's. `--ignore-user-config` is the only switch that keeps the login and drops the user config, and the SDK has no option for it, so a review runs through a per-run launcher. `review-isolation.test.ts` reads the request the real binary sends, with a control run. The owner's `$CODEX_HOME/AGENTS.md` has no switch and is still read.
 - A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
 - Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.
+
+## 2026-12-23: a finished mission reads as a chat, answer first (SHIPPED)
+
+- The owner's rule for every screen: remove detail rather than add it, and a first-time user understands it without a guide. A new fact about a run goes under "How it got here" (`HowItGotHere.tsx`), not in the conversation, unless the person must act on it.
+- The "Completed / Remaining / Decisions" report on every answer came from our own prompt (`render/prompt.ts`). It is now asked only where work was done; a question gets just its answer.
+- Thinking summaries were counted as completed work in the envelope (`envelope-derivation.ts`), so a handoff listed thoughts as results. They no longer are.

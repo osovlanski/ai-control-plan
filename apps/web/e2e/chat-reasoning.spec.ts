@@ -3,7 +3,7 @@
  * assistant whose `[FAKE:THINKING]` run emits a `message` with `kind: "reasoning"`, the shape the
  * Claude adapter forwards a thinking block as. No credentials and no quota spend.
  *
- * The thinking folds with the steps under "Show steps", labelled Thinking, and is never the reply.
+ * The thinking folds with the steps under "How it got here", labelled Thinking, and is never the reply.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -54,15 +54,14 @@ test("thinking folds with the steps, labelled, and the reply stays the agent's a
   await expect(reply).toContainText("Done — change applied and tests pass");
   await expect(reply).not.toContainText(THOUGHT);
 
-  const steps = page.locator("details.chat-activity");
-  await expect(steps.locator("> summary")).toContainText("Show steps");
-  const thinking = steps.locator(".chat-step-reasoning");
-  await expect(thinking).toBeHidden();
-  await steps.locator("> summary").click();
-  await expect(thinking).toBeVisible();
-  await expect(thinking.locator(".chat-step-label")).toHaveText("Thinking");
-  await expect(thinking).toContainText(THOUGHT);
+  await page.getByRole("button", { name: /How it got here/ }).click();
+  const steps = page.getByRole("complementary", { name: "How it got here" });
+  const thinking = steps.locator(".how-step-reasoning");
+  await expect(thinking.locator("summary")).toHaveText("Thinking");
+  await expect(thinking.getByText(THOUGHT)).toBeHidden();
+  await thinking.locator("summary").click();
+  await expect(thinking.getByText(THOUGHT)).toBeVisible();
   // The agent's own earlier note is still a step, without the Thinking label.
-  await expect(steps.locator(".chat-step-thought:not(.chat-step-reasoning)")).toContainText("Planning the change");
+  await expect(steps.locator(".how-step-note")).toContainText("Planning the change");
   if (process.env.REASONING_SHOT) await page.screenshot({ path: process.env.REASONING_SHOT, fullPage: true });
 });

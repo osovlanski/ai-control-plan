@@ -62,6 +62,13 @@ describe("task prompt rendering", () => {
     expect(prompt).toContain("branch task/AG-1042");
   });
 
+  it("asks for a summary only where work was done, so a question gets just its answer", () => {
+    const prompt = renderTaskPrompt(envelope());
+    expect(prompt).toContain("If you changed files or carried out work, also say briefly what was completed");
+    expect(prompt).toContain("If the request only needed an answer, give just the answer");
+    expect(prompt).not.toContain("When you finish, summarize");
+  });
+
   it("omits repository guidance for non-code tasks", () => {
     const prompt = renderTaskPrompt(envelope({ repository: undefined, constraints: [] }));
     expect(prompt).not.toContain("branch");

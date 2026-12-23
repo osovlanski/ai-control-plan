@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string;
@@ -99,6 +99,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
   const api = await h.privileged();
   const history = await (await api.get(`/api/tasks/${task!.id}/composition`)).json();
   expect(history.revisions).toHaveLength(1);
+  await openPanel(page, "Agent");
   const chip = page.getByRole("group", { name: "Route" });
   await expect(chip).toContainText(new RegExp(`(${A}|${B}) · `));
   await chip.locator("summary").click();
