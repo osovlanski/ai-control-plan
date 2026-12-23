@@ -12,6 +12,14 @@
 .task-routing summary { cursor: pointer; font-size: 0.875rem; }
 .task-routing .decision-evidence { margin-top: 0.8rem; }
 
+.task-plan { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.task-plan h3 { font-size: 0.95rem; margin-bottom: 0.4rem; }
+.task-plan ol { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding-left: 1.4rem; }
+.task-plan li > * { display: block; }
+.task-plan li > .badge { display: inline-block; margin-top: 0.3rem; }
+.task-plan-model { color: var(--accent); }
+.task-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+
 [hidden] { display: none !important; }
 .os-nav { text-decoration: none; min-height: 48px; }
 .os-nav:last-child { margin-top: 18px; }

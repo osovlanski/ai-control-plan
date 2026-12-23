@@ -1,3 +1,4 @@
+import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
@@ -432,6 +433,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             : "The model that served the run is shown once it reports."}</span>}
         </div>
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
+        {taskId && <TaskPlan taskId={taskId} onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
         {composition.state === "error" && <p role="alert" className="error">Composition preview unavailable: {composition.message}</p>}
         <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
           <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>

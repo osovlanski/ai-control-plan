@@ -77,6 +77,12 @@ test("the approval link focuses the pending approval card and answers nothing", 
 
   // The approval link, as the notifier sends it, lands on the card.
   await page.goto(link);
+  // The card renders only once the task view has loaded, and the approval is read separately. Hold back one
+  // read only the task view waits for, so the approval always arrives first and focus cannot depend on a race.
+  await page.route(`**/api/tasks/${id}/checkpoints`, async route => {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
   await page.reload();
   await expect(card).toBeVisible();
   await expect(card).toBeFocused();
@@ -103,6 +109,12 @@ test("the approval link focuses the pending approval card and answers nothing", 
 
   // After the answer the same link opens the mission with no approval card and no error.
   await page.goto(link);
+  // The card renders only once the task view has loaded, and the approval is read separately. Hold back one
+  // read only the task view waits for, so the approval always arrives first and focus cannot depend on a race.
+  await page.route(`**/api/tasks/${id}/checkpoints`, async route => {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
   await page.reload();
   await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
   await expect(card).toHaveCount(0);

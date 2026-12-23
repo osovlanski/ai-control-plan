@@ -505,6 +505,25 @@ export interface RecordedEstimates {
 /** `GET /api/tasks/:id/estimate/breakdown` (routing.read, API 2.30): the advisory parent estimate (qcq-06). */
 export type EstimateBreakdown = ParentEstimate;
 
+/** `GET /api/tasks/:id/plan` (tasks.read, API 2.47): the parts the Operator would split this task into. */
+export interface OperatorPlanPart {
+  id: "code" | "tests" | "review" | "docs";
+  goal: string;
+  readOnly: boolean;
+  dependsOn: OperatorPlanPart["id"][];
+  effort: "low" | "medium" | "high" | null;
+  modelStatus: "ranked" | "no-clear-winner" | "no-evidence" | "withheld-classification";
+  proposal: { assistantId: string; model: string } | null;
+}
+export interface OperatorPlan {
+  taskId: string;
+  planDigest: string;
+  blockedBy: "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
+  subtaskIds: string[];
+  parts: OperatorPlanPart[];
+  evidenceAsOf: string | null;
+}
+
 /** A non-2xx answer. `reason` and `body` carry what the plane said beyond the message (M2: `composer_disabled`, `composition_drift`). */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly reason: string | undefined, readonly body: unknown,
@@ -737,6 +756,10 @@ export const api = {
       body: JSON.stringify(assistantId ? { overrides: { harness_model: { assistantId } } } : {}),
     }),
   composition: (id: string) => req<CompositionHistory>(`/api/tasks/${id}/composition`),
+  taskPlan: (id: string) => req<OperatorPlan>(`/api/tasks/${id}/plan`),
+  /** Creates exactly the plan with this digest, or nothing. It starts none of the parts. */
+  approveTaskPlan: (id: string, planDigest: string) =>
+    req<{ taskId: string; planDigest: string; parts: Array<{ taskId: string }> }>(`/api/tasks/${id}/plan`, { method: "POST", body: JSON.stringify({ planDigest }) }),
   estimate: (id: string) => req<TaskEstimate>(`/api/tasks/${id}/estimate`),
   recordedEstimates: (id: string) => req<RecordedEstimates>(`/api/tasks/${id}/estimates/recorded`),
   estimateBreakdown: (id: string) => req<EstimateBreakdown>(`/api/tasks/${id}/estimate/breakdown`),
