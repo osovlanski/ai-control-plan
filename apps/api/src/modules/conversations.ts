@@ -72,6 +72,26 @@ export class ConversationService {
     return row?.assistant_id ?? null;
   }
 
+  /**
+   * The latest run's newest completed `plan_project` call as a card. The agent's own block may be
+   * missing or broken, and a follow-up such as "save it" needs the plan.
+   */
+  private toolPlan(taskId: string): unknown {
+    const row = this.db.prepare(
+      `SELECT s.payload FROM events s JOIN events d ON d.run_id = s.run_id AND d.type = 'tool.completed'
+         AND json_extract(d.payload, '$.toolUseId') = json_extract(s.payload, '$.toolUseId')
+       WHERE s.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+         AND s.type = 'tool.started' AND json_extract(s.payload, '$.tool') = 'mcp__installed_diy_server__diy_plan_project'
+         AND json_type(s.payload, '$.input.steps') = 'array' AND json_type(s.payload, '$.input.materials') = 'array'
+       ORDER BY s.seq DESC LIMIT 1`,
+    ).get(taskId) as { payload: string } | undefined;
+    if (!row) return;
+    const { title, steps, materials } = JSON.parse(row.payload).input;
+    const totalCents = materials.reduce((sum: number, m: { quantity: number; unitCents: number }) => sum + m?.quantity * m?.unitCents, 0);
+    if (typeof title !== "string" || !Number.isInteger(totalCents)) return;
+    return { type: "project-plan", data: { title, steps, materials, currency: "USD", totalCents } };
+  }
+
   /** The agent's last message on the mission's latest run: the closest thing to its final summary. */
   private finalSummary(taskId: string): string | null {
     const row = this.db.prepare(
@@ -79,17 +99,20 @@ export class ConversationService {
        AND e.type = 'message' AND e.summary IS NOT NULL AND e.summary != '' ORDER BY e.seq DESC LIMIT 1`,
     ).get(taskId) as { summary: string; payload: string | null } | undefined;
     // Preserve the bounded card in follow-up context. Never quote arbitrary transcript text.
+    let card: unknown;
     if (row?.payload) {
       try {
         const text = JSON.parse(row.payload)?.text;
         if (typeof text === "string" && text.length <= 32768) {
-          const card = JSON.parse(/```project-plan\s+([\s\S]*?)```/.exec(text)?.[1] ?? text);
-          if (card?.type === "project-plan" && Array.isArray(card.data?.steps) && Array.isArray(card.data?.materials)) {
-            const compact = oneLine(redactText(JSON.stringify(card)));
-            if (compact.length <= 2400) return compact;
-          }
+          card = JSON.parse(/```project-plan\s+([\s\S]*?)```/.exec(text)?.[1] ?? text);
         }
-      } catch { /* ordinary text uses the standard bounded summary */ }
+      } catch { /* ordinary or broken text */ }
+    }
+    for (const candidate of [card, this.toolPlan(taskId)] as Array<{ type?: unknown; data?: { steps?: unknown; materials?: unknown } } | undefined>) {
+      if (candidate?.type === "project-plan" && Array.isArray(candidate.data?.steps) && Array.isArray(candidate.data?.materials)) {
+        const compact = oneLine(redactText(JSON.stringify(candidate)));
+        if (compact.length <= 2400) return compact;
+      }
     }
     return row ? cut(oneLine(redactText(row.summary)), SUMMARY_MAX) : null;
   }
