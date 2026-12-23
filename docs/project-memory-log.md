@@ -1558,3 +1558,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Every task branch was cut at HEAD, so a subtask that waited on a sibling ran after it without seeing its changes. It now starts at the sibling's commit (`sibling-base.ts`), recorded as `dependency.base`. A plain task with a dependency wait is still only ordered.
 - Siblings whose work diverged, or cannot be read, park the subtask as `harness_error`, not `intervention_required`: only the former accepts a new wait, so the other is a dead end.
+
+## 2026-12-23: an approved plan becomes subtasks (SHIPPED, API 2.47)
+
+- `GET`/`POST /api/tasks/:id/plan` (`operator-plan.ts`). The approval names a digest, and the plane computes the plan again, so nobody can submit a plan of their own. It creates all parts or none, and starts none. Starting the first part runs the rest as each one finishes.
+- A `ranked` part is pinned to the model the person approved. **That is a per-task override by a person, not K13 activation**, which stays off. The suggested effort is shown but not stored: a task has no effort field.

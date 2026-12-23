@@ -340,4 +340,12 @@ describe("checkpoints over a real git worktree", () => {
     expect(row.branch).toBe(`task/${envelope.taskId}`);
     expect(row.worktree_path).toContain(envelope.taskId);
   });
+
+  it("is settled only once the completion checkpoint is committed", async () => {
+    const envelope = tasks.create({ goal: "Edit the repo", repoPath: repo });
+    tasks.transition(envelope.taskId, "ROUTING");
+    await orchestrator.startTask(envelope.taskId, PRIMARY);
+    await orchestrator.waitForSettled(envelope.taskId);
+    expect(db.prepare("SELECT reason FROM checkpoints WHERE task_id = ?").pluck().all(envelope.taskId)).toContain("completion");
+  });
 });
