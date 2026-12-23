@@ -157,7 +157,7 @@ describe("shadow soak report", () => {
       resolvedModelKey: "anthropic:claude-opus-5",
       evidence: "the last 3 runs …",
       observation: {
-        rule: "last-n-agreement-v1", requiredRuns: 3, freshnessDays: 14, runsExamined: 3,
+        rule: "last-n-agreement-v2", requiredRuns: 3, freshnessDays: 14, runsExamined: 3,
         resolvedIds: ["claude-opus-5"], newestObservedAt: "2026-11-05T12:00:00.000Z", cliVersions: ["2.1.238"],
       },
     };
@@ -166,7 +166,7 @@ describe("shadow soak report", () => {
       basis: "unresolved",
       evidence: '"sonnet" on personal-claude is not bound by observed resolution: only 1 of the 3 agreeing runs required have reported a resolution',
       observation: {
-        rule: "last-n-agreement-v1", requiredRuns: 3, freshnessDays: 14, runsExamined: 1,
+        rule: "last-n-agreement-v2", requiredRuns: 3, freshnessDays: 14, runsExamined: 1,
         resolvedIds: ["claude-sonnet-5"], newestObservedAt: "2026-11-01T12:00:00.000Z", cliVersions: [],
       },
     };

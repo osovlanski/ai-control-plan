@@ -1507,6 +1507,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
 - **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
 
+- 2026-12-23: K13 `last-n-agreement-v2` (two CLI builds are not a disagreement); unmapped Claude 5.x AA rows map and list themselves; price revision 2026-12-23 (Fable 5.2, Opus 5.6, Sonnet 5.6); Agent SDK 0.3.357 serves `opus`/`sonnet` as 5.6. The agent lane's `/usr/local/lib/aos/claude` stays on its own build until the owner updates it.
 ## 2026-12-23: Claude thinking summaries in the Missions chat (PROPOSED until merged)
 
 - **Shape:** a `message` event with `payload.kind: "reasoning"`, the shape both Codex adapters already used for reasoning items. The web folds it under "Show steps", labelled Thinking, and never picks it as the reply, the chat preview or the plan card.

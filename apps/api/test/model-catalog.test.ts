@@ -411,8 +411,8 @@ describe('price seed 2026-10-30', () => {
   it('moves the opus and sonnet aliases to the models the current CLI resolves them to, with no ambiguity', async () => {
     await boot();
     await built.modelCatalog.refresh();
-    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
-    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-5');
+    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-6');
+    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-6');
     const old = built.modelCatalog.list().find((m) => m.modelKey === 'anthropic:claude-opus-4-1')!;
     expect(old.aliases).toEqual([]);
   });

@@ -147,3 +147,11 @@ Answered 2026-11-06: itay accepted all four recommended answers below. A4 is in 
 | Q2 | Replace the shipped "all runs in 30 days agree" rule with last-N agreement? | Yes. Old disagreeing runs then stop blocking a rebinding after an alias moves; a disagreement inside the last N still refuses |
 | Q3 | May a prior attach when the plane set no effort but cannot see the operator's own Claude settings? | Only with a 30-day operator attestation (`baseConfigAttestedAt`, slice A4) that those settings set no effort or thinking override. Without it, no prior |
 | Q4 | Should a prior ever be required for activation? | No. Keep the gate as is: telemetry from resolved runs is the evidence that activates; priors only shape cold-start shadow output |
+
+## Amendment 2026-12-23: per-build comparison (`last-n-agreement-v2`)
+
+The live plane runs two Claude Code builds, one per lane, and they serve `opus`
+as different models. Under v1 that read as a disagreement, so `opus` carried no
+prior and K13 recommended nothing. v2 keeps the v1 rule and, only when the last
+N disagree, compares the runs of the newest run's build. A build never observed
+N times stays unresolved.

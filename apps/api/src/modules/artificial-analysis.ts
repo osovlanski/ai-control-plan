@@ -279,6 +279,28 @@ interface AaBody {
 const str = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
 
+const AA_CLAUDE_SLUG = /^claude-(fable|opus|sonnet|haiku)-([5-9])(?:-(\d))?(?:-(low|medium|high|xhigh))?$/;
+
+/**
+ * Maps a model released after `AA_MODEL_MAP` was last edited, so a new release
+ * needs no code change. Strict on purpose: Anthropic's creator id, a 5.x-or-later
+ * slug, AND a display name stating the same family, version and effort. AA's
+ * unsuffixed slug is the max-effort row (K8 §17.2 rule 2). Anything else stays
+ * unmatched, as before.
+ */
+function deriveClaudeEntry(id: string, row: AaRow): AaModelMapEntry | undefined {
+  if (str(row.model_creator?.id) !== AA_ANTHROPIC_CREATOR_ID) return undefined;
+  const slug = str(row.slug);
+  const match = slug ? AA_CLAUDE_SLUG.exec(slug) : null;
+  if (!slug || !match) return undefined;
+  const [, family, major, minor, suffix] = match;
+  const effort = (suffix ?? 'max') as AaEffort;
+  const version = minor ? `${major}\\.${minor}` : major;
+  const name = new RegExp(`^claude ${family} ${version} \\(${effort}[,)]`, 'i');
+  if (!name.test(str(row.name) ?? '')) return undefined;
+  return aaEffortRow(id, slug, `claude-${family}-${major}${minor ? `-${minor}` : ''}`, effort);
+}
+
 /** One unmatched Anthropic row, as recorded in the grounding diagnostic. */
 export interface AaUnmatchedRow {
   id: string | null;
@@ -481,7 +503,8 @@ export function parseAaBody(
       noteUnmatched(row);
       continue;
     }
-    const target = byId.get(id);
+    const reviewed = byId.get(id);
+    const target = reviewed ?? deriveClaudeEntry(id, row);
     if (!target) {
       unknownId += 1;
       noteUnmatched(row);
@@ -542,6 +565,7 @@ export function parseAaBody(
     const key = `${target.provider}\u0000${target.modelId}`;
     const existing = byModel.get(key);
     if (existing) {
+      if (!reviewed) existing.establishes = true;
       existing.benchmarks!.push(...priors);
       continue;
     }
@@ -553,6 +577,7 @@ export function parseAaBody(
       // rows), so this is only carried for the unmerged evidence row.
       provenance: priors[0]!.provenance,
       benchmarks: priors,
+      ...(reviewed ? {} : { establishes: true }),
     };
     byModel.set(key, obs);
     observations.push(obs);

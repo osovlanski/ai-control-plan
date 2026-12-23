@@ -900,8 +900,8 @@ describe('grounded AA effort rows', () => {
     ]);
     await boot([aaFixtureSource(body)]);
     await built.modelCatalog.refresh();
-    expect(built.modelCatalog.resolve('anthropic:claude-fable-5-2').entry).toBeUndefined();
-    expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry).toBeUndefined();
+    // Reviewed rows establish nothing; both entries here come from the price seed and carry its priors.
+    expect(observations.some((observation) => observation.establishes)).toBe(false);
     // Independent provider-reported identities unlock only the exact effort priors.
     db.prepare("INSERT INTO assistants(id, provider) VALUES ('served-by', 'anthropic')").run();
     db.prepare("INSERT INTO tasks(id,goal,envelope,created_at,updated_at) VALUES ('AG-9','g','{}','t','t')").run();
@@ -970,9 +970,30 @@ describe('grounded AA effort rows', () => {
     expect(slugOnly.observations).toHaveLength(0);
   });
 
-  it('a row the map does not list (an effort that was cut off the first list) stays unmatched and is listed', () => {
-    const { observations, unmatchedAnthropic } = parse([aaRow('11111111-1111-4111-8111-111111111111', { slug: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' })]);
-    expect(observations).toHaveLength(0);
-    expect(unmatchedAnthropic.rows.map((r) => r.slug)).toEqual(['claude-opus-5-5-high']);
+  it('a release the map does not list yet is mapped and listed in the catalog, with no availability or price', async () => {
+    const data = [
+      aaRow('11111111-1111-4111-8111-111111111111', { slug: 'claude-opus-5-9', name: 'Claude Opus 5.9 (Max, Default Fallback)' }),
+      aaRow('22222222-2222-4222-8222-222222222222', { slug: 'claude-opus-5-9-low', name: 'Claude Opus 5.9 (Low, Default Fallback)' }),
+    ];
+    await boot([createArtificialAnalysisSource({ apiKey: undefined, now, fixtureBody: { intelligence_index_version: 5, data } })]);
+    await built.modelCatalog.refresh();
+    const entry = built.modelCatalog.resolve('anthropic:claude-opus-5-9').entry!;
+    expect(entry.provenance.tier).toBe('external-benchmark');
+    expect([entry.availableVia, entry.pricing, entry.aliases]).toEqual([[], [], []]);
+    expect((entry.benchmarkPriors ?? []).filter((p) => p.dimension === 'coding').map((p) => p.provenance.benchmark?.configuration))
+      .toEqual(['effort=max', 'effort=low']);
+  });
+
+  it('does not derive a mapping when the name, creator or slug disagrees', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    for (const over of [
+      { slug: 'claude-opus-5-9', name: 'Claude Opus 5.8 (Max)' },
+      { slug: 'claude-opus-5-9', name: 'Claude Opus 5.9 (High)' },
+      { slug: 'claude-opus-5-9-thinking', name: 'Claude Opus 5.9 (Reasoning)' },
+      { slug: 'claude-opus-4-9', name: 'Claude Opus 4.9 (Max)' },
+      { slug: 'claude-opus-5-9', name: 'Claude Opus 5.9 (Max)', model_creator: { id: 'someone-else', slug: 'anthropic' } },
+    ]) {
+      expect(parse([aaRow(id, over)]).observations, JSON.stringify(over)).toHaveLength(0);
+    }
   });
 });
