@@ -3,6 +3,7 @@ import { ensureCredential } from "./auth/credential-file.js";
 import { accountCatalogProblems, type AccountCatalog } from "./modules/account-catalog.js";
 import { resolveAccounts, type ResolvedAccountsConfig } from "./modules/accounts.js";
 import { DEFAULT_MAX_SUBTASKS } from "./modules/subtasks.js";
+import { MAX_TASK_JUDGE_DAILY_USD } from "./modules/task-judge-budget.js";
 import { resolvePublicRemoteAuth, resolveRemoteAuth, type PublicRemoteAuthConfig, type RemoteAuthConfig } from "./auth/remote/config.js";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -250,7 +251,16 @@ export interface WorkspaceConfig {
      * judging provider is registered in the chain (I-D8). K19c wires only
      * `tool-gate`; the §7.4 attestations are the activation slice's.
      */
-    sites?: { "tool-gate"?: { mode?: "shadow" | "applied" } };
+    sites?: {
+      "tool-gate"?: { mode?: "shadow" | "applied" };
+      /**
+       * Jev reads each new task's goal and records its complexity beside the rules (modules/jev-task-shadow.ts).
+       * `off` (default) sends nothing. `shadow` sends the goal text to TypeSafe, so it needs
+       * `typesafeApiKeyRef`; the answers change nothing. There is no `applied`. `dailyCapUsd` is a hard
+       * stop over the last 24 hours, at most (and by default) the approved $0.50.
+       */
+      "task-classifier"?: { mode?: "off" | "shadow"; dailyCapUsd?: number };
+    };
     /**
      * K19j: what each MCP tool does, `server → tool → read-only | mutating`.
      * Only this file declares it; an undeclared tool stays `opaque` and
@@ -642,7 +652,7 @@ export interface ResolvedDecisionsConfig {
   /** The floor discovery job's first judge; always resolved (see `WorkspaceConfig.decisions.discoveryProvider`). */
   discoveryProvider: "typesafe" | "model";
   /** The REQUESTED mode. The effective one is resolved against the provider chain (I-D8) at composition. */
-  sites: { "tool-gate": { mode: "shadow" | "applied" } };
+  sites: { "tool-gate": { mode: "shadow" | "applied" }; "task-classifier": { mode: "off" | "shadow"; dailyCapUsd: number } };
   /** Null-prototype maps of own keys only; empty when nothing is declared. */
   mcpTools: McpToolPolicy;
   /** Stage S1 only: `applied` is refused at load. */
@@ -1153,6 +1163,18 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
   if (toolGateMode !== "shadow" && toolGateMode !== "applied") {
     throw new Error(`${configPath}: decisions.sites.tool-gate.mode must be shadow | applied, got ${JSON.stringify(toolGateMode)}`);
   }
+  const judge = file?.sites?.["task-classifier"];
+  const judgeMode = judge?.mode ?? "off";
+  if (judgeMode !== "off" && judgeMode !== "shadow") {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode must be off | shadow, got ${JSON.stringify(judgeMode)}`);
+  }
+  const judgeCap = judge?.dailyCapUsd ?? MAX_TASK_JUDGE_DAILY_USD;
+  if (typeof judgeCap !== "number" || !(judgeCap >= 0 && judgeCap <= MAX_TASK_JUDGE_DAILY_USD)) {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.dailyCapUsd must be a number from 0 to ${MAX_TASK_JUDGE_DAILY_USD}, got ${JSON.stringify(judgeCap)}`);
+  }
+  if (judgeMode === "shadow" && file?.typesafeApiKeyRef === undefined) {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode shadow needs decisions.typesafeApiKeyRef; naming the key reference is this workspace's egress opt-in (I-D7)`);
+  }
   const route = file?.typesafeRoute;
   if (route !== undefined && route !== "direct" && route !== "openrouter") {
     throw new Error(`${configPath}: decisions.typesafeRoute must be direct | openrouter, got ${JSON.stringify(route)}`);
@@ -1164,7 +1186,7 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
   return {
     provider: provider as ResolvedDecisionsConfig["provider"],
     discoveryProvider: discovery,
-    sites: { "tool-gate": { mode: toolGateMode } },
+    sites: { "tool-gate": { mode: toolGateMode }, "task-classifier": { mode: judgeMode, dailyCapUsd: judgeCap } },
     mcpTools: resolveMcpTools(file?.mcpTools, configPath),
     readOnlyPass: { mode: resolveReadOnlyPassMode(file?.readOnlyPass, configPath) },
     ...(file?.typesafeApiKeyRef !== undefined ? { typesafeApiKeyRef: file.typesafeApiKeyRef } : {}),

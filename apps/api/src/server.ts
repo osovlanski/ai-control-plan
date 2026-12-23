@@ -90,6 +90,7 @@ import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { ConversationError, ConversationService } from "./modules/conversations.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
+import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
@@ -311,6 +312,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   }
 
   if (!deps.maintenance && process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
+  const taskJudge = config.decisions.sites["task-classifier"];
+  if (!deps.maintenance && taskJudge.mode === "shadow" && config.decisions.typesafeApiKeyRef) {
+    taskShadows.push(createJevTaskShadow({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd }));
+  }
   const localShadow = !deps.maintenance && process.env.AOS_LOCAL_TASK_SHADOW === "1";
   if (localShadow) {
     app.addHook("onReady", async () => {

@@ -1534,3 +1534,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The offline drive used invented coding and speed scores; it shows the arithmetic, not which model suits a part. The HTTP drive uses the real Claude manifest and price seed with synthetic run rows and no benchmark.
 - **Independent review of #603, three fixes (owner approved, shadow only).** (1) Code, tests and review need coding evidence; speed plus price was exactly 0.5 of the tests weight. (2) In `winnerClarity` a model cannot win by losing its own evidence, nor by default because its rivals were never measured: a missing score is 0 for the leader and 1 for a rival. The review proposed comparing only shared dimensions, but that lifts a model whose expired price was its weak point, against the review's own row 5. (3) Cost telemetry moved from linear $1 per task to the prior's log curve through a 0.33 Mtok reference task (`task-cost-normalization-v2`). `COST_SCALE_USD_PER_TASK` now serves only the offline joint replay.
 - 2c does not reduce tokens and has no effect on subscriptions. Follow-ups before any activation: the same missing-evidence rule and the margin inside `selectModel`, coding floors, failed-run cost, cache-read cost, quota per accepted result.
+
+## 2026-12-23: Jev tags task complexity, shadow only
+
+- Off by default. `decisions.sites.task-classifier.mode: shadow` sends each new task's redacted goal to Jev and stores `complexity`, `high_stakes` and `long_horizon` beside the rules row. Nothing reads them to choose anything. Owner approved real task text at up to $0.50 a day.
+- The cap is a ledger (`task_judge_spend`, migration 072) that reserves the worst case before sending. It uses a rolling 24 hours, because a calendar day allows two caps around midnight. A lost answer keeps its full reservation.
+- It uses the existing task-shadow hook, not the provider chain: `TypeSafeDecisionProvider` claims only tool-gate keys, and widening it would change what the activation gate sees (I-D8).
+- Drive: PASS on a real plane process with a fake Jev. No live call was made.

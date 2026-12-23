@@ -69,3 +69,17 @@ Accepted by itay, 2026-11-20:
 3. The quality bar in §5.4 stands. No paid A/B.
 
 Status: design accepted. Nothing is built, and nothing runs or spends.
+
+## 8. The classification site, built first (`p1-8`, 2026-12-23)
+
+`modules/jev-task-shadow.ts` asks Jev (`jev-1.16`) for `complexity`, `high_stakes` and `long_horizon` on each new task. It is **off by default**.
+
+- **Owner approval, 2026-12-23:** the text of real tasks may be sent to Jev, for comparison only, with no effect on any choice, up to $0.50 a day. This replaces the shared $1 cap of §6 for this site. The model-selection site above has no approval to spend.
+- **What is sent:** the redacted goal, up to 12,000 characters. Not the constraints, the repository or any path field. A path written inside a goal is sent.
+- **What is stored:** the answers in `decision_records`, beside the rules row of the same task, with the full distribution, the confidence and the reported model version. A question without a valid answer stays absent. `high_stakes` and `long_horizon` are probabilities and have no separate confidence.
+- **Where it runs:** in the task-shadow hook, after the task is committed. It cannot delay or fail a creation, and it sends nothing under a workspace hold.
+- **The cap** is kept in `task_judge_spend` (migration 072) over the last 24 hours, so neither a restart nor midnight resets it. The most a request can cost is reserved before it is sent. There is one request per task and no retry. A request that costs more than its reservation stops the site for 24 hours, and three failures in a row stop it for one hour. It covers this site only, not floor discovery or the K20 replay.
+- **Turning it on** (operator, personal workspace, with `typesafeApiKeyRef` set): `decisions.sites.task-classifier: { mode: shadow, dailyCapUsd: 0.5 }`. Config can lower the cap but not raise it.
+- **Reading it:** `GET /api/decisions?site=task-classifier`, or `pnpm jev:task-report` for counts and spend.
+
+Not known yet: whether Jev is right, above all on Hebrew goals. The report counts and does not judge. Labels must come from a person before anything uses these answers.

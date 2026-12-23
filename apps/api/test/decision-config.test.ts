@@ -24,7 +24,7 @@ const env = (overrides: Record<string, string> = {}) => ({ AGENT_PLANE_HOME: hom
 describe("decisions config", () => {
   it("defaults to the rules provider, which makes no network call", () => {
     const config = loadConfig(env());
-    expect(config.decisions).toEqual({ provider: "rules", discoveryProvider: "model", sites: { "tool-gate": { mode: "shadow" } }, mcpTools: {}, readOnlyPass: { mode: "off" } });
+    expect(config.decisions).toEqual({ provider: "rules", discoveryProvider: "model", sites: { "tool-gate": { mode: "shadow" }, "task-classifier": { mode: "off", dailyCapUsd: 0.5 } }, mcpTools: {}, readOnlyPass: { mode: "off" } });
   });
 
   it("renders the decisions block in the first-boot default config", () => {
@@ -39,7 +39,21 @@ describe("decisions config", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "config.yaml"), "decisions:\n  provider: typesafe\n  typesafeApiKeyRef: TYPESAFE_API_KEY\n");
     const config = loadConfig(env({ TYPESAFE_API_KEY: "should-never-be-read" }));
-    expect(config.decisions).toEqual({ provider: "typesafe", discoveryProvider: "typesafe", typesafeApiKeyRef: "TYPESAFE_API_KEY", sites: { "tool-gate": { mode: "shadow" } }, mcpTools: {}, readOnlyPass: { mode: "off" } });
+    expect(config.decisions).toEqual({ provider: "typesafe", discoveryProvider: "typesafe", typesafeApiKeyRef: "TYPESAFE_API_KEY", sites: { "tool-gate": { mode: "shadow" }, "task-classifier": { mode: "off", dailyCapUsd: 0.5 } }, mcpTools: {}, readOnlyPass: { mode: "off" } });
+  });
+
+  it("the Jev task classifier: off by default, needs the egress opt-in, and its cap cannot be raised", () => {
+    const dir = join(home, "personal");
+    mkdirSync(dir, { recursive: true });
+    const load = (site: string, ref = true) => {
+      writeFileSync(join(dir, "config.yaml"), `decisions:\n${ref ? "  typesafeApiKeyRef: TYPESAFE_API_KEY\n" : ""}  sites:\n    task-classifier: ${site}\n`);
+      return loadConfig(env()).decisions.sites["task-classifier"];
+    };
+    expect(load("{ mode: shadow, dailyCapUsd: 0.1 }")).toEqual({ mode: "shadow", dailyCapUsd: 0.1 });
+    expect(() => load("{ mode: shadow }", false)).toThrow(/typesafeApiKeyRef/);
+    expect(() => load("{ mode: applied }")).toThrow(/off \| shadow/);
+    expect(() => load("{ mode: shadow, dailyCapUsd: 0.51 }")).toThrow(/dailyCapUsd/);
+    expect(() => load("{ mode: shadow, dailyCapUsd: .nan }")).toThrow(/dailyCapUsd/);
   });
 
   it("rejects an unknown provider", () => {
