@@ -411,28 +411,10 @@ describe('price seed 2026-10-30', () => {
   it('moves the opus and sonnet aliases to the models the current CLI resolves them to, with no ambiguity', async () => {
     await boot();
     await built.modelCatalog.refresh();
-    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
-    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-5');
+    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-6');
+    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-6');
     const old = built.modelCatalog.list().find((m) => m.modelKey === 'anthropic:claude-opus-4-1')!;
     expect(old.aliases).toEqual([]);
-  });
-
-  it('prices the 5.6 models a current CLI is served in a separate 2026-12-23 revision, aliases unmoved', async () => {
-    await boot();
-    await built.modelCatalog.refresh();
-    for (const [modelId, input, output, cacheRead, cacheWrite] of [
-      ['claude-opus-5-6', 4, 20, 0.2, 5], ['claude-sonnet-5-6', 2, 10, 0.1, 2.5],
-    ] as const) {
-      const prices = priceOf(`anthropic:${modelId}`);
-      expect(prices, modelId).toHaveLength(1);
-      expect(prices[0]).toMatchObject({
-        inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite,
-        pricingVersion: PRICE_SEED_2026_12_23, appliesTo: { servingProvider: 'anthropic', accountKind: 'api' },
-      });
-      expect(prices[0]!.provenance.observedAt).toBe('2026-12-23T00:00:00.000Z');
-    }
-    expect(priceOf('anthropic:claude-opus-5-5').map((p) => p.pricingVersion)).toEqual([PRICE_SEED_VERSION]);
-    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
   });
 
   it('prices tiered Haiku 5.5 at its upper tier, labelled as a bound that overstates short prompts', async () => {

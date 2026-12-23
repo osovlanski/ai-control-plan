@@ -57,6 +57,11 @@ export interface CatalogObservation {
    * to an entry a stronger source already established (§13, §14).
    */
   benchmarks?: BenchmarkPrior[];
+  /**
+   * A release the benchmark list shows before any local source does. It may
+   * create a catalog entry, which grants no availability and no price.
+   */
+  establishes?: boolean;
 }
 
 /** One stored evidence row, as `GET /api/models/:id` returns it unmerged. */
@@ -120,7 +125,7 @@ export const PRICE_SEED_VERSION = '2026-10-30';
  * evidence row can do that.
  */
 export const PRICE_SEED_OBSERVED_AT = '2026-10-30T00:00:00.000Z';
-/** The 2026-12-23 revision: the 5.6 models current Claude Code CLIs are served. */
+/** The 2026-12-23 revisions: the 5.6 models and Fable 5.2, and Haiku 5.5 priced at its upper tier. */
 export const PRICE_SEED_2026_12_23 = '2026-12-23';
 
 type SeedEntry = { modelId: string; provider: string; aliases?: string[]; price: Omit<ModelPriceEvidence, 'provenance' | 'pricingVersion'> };
@@ -153,8 +158,9 @@ const anthropic = (modelId: string, inputPerMtok: number, outputPerMtok: number,
  *
  * The `opus` and `sonnet` aliases follow the Claude Code CLI: since v2.1.280
  * `opus` resolves to Opus 5.5 and since v2.1.284 `sonnet` to Sonnet 5.5 on the
- * Anthropic API (code.claude.com/docs/en/model-config, alias changelog). An
- * older CLI resolves them to older models, so an alias is a lookup convenience
+ * Anthropic API (code.claude.com/docs/en/model-config, alias changelog), and
+ * 2.1.357 resolves both to the 5.6 models. An older CLI resolves them to older
+ * models, so an alias is a lookup convenience
  * here and never prices a run: prices bind to the served model id.
  */
 const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
@@ -173,9 +179,9 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     source: 'https://platform.claude.com/docs/en/about-claude/pricing',
     entries: [
       anthropic('claude-fable-5-1', 10, 50, 0.25, 12.5),
-      anthropic('claude-opus-5-5', 4, 20, 0.2, 5, ['opus']),
+      anthropic('claude-opus-5-5', 4, 20, 0.2, 5),
       anthropic('claude-opus-5', 5, 25, 0.5, 6.25),
-      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5, ['sonnet']),
+      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5),
       anthropic('claude-sonnet-5', 2, 10, 0.2, 2.5),
       anthropic('claude-haiku-4-5', 1, 5, 0.1, 1.25),
       // The dated snapshot `claude-haiku-4-5` points to; a provider can report either.
@@ -183,16 +189,15 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     ],
   },
   {
-    // Claude Code v2.1.354+ resolves `opus` and `sonnet` to the 5.6 models on the Anthropic API,
-    // so a run on a current CLI is served by an id the 2026-10-30 revision does not price. The
-    // aliases stay on 5.5: the box's CLI version decides which one it resolves, and K13 binds
-    // aliases from observed resolutions, not from this table.
-    version: PRICE_SEED_2026_12_23,
+    // Only the models released since the 2026-10-30 snapshot. The aliases moved here:
+    // Claude Code 2.1.357 serves `opus` as Opus 5.6 and `sonnet` as Sonnet 5.6 (observed 2026-12-23).
+    version: '2026-12-23',
     observedAt: '2026-12-23T00:00:00.000Z',
     source: 'https://platform.claude.com/docs/en/about-claude/pricing',
     entries: [
-      anthropic('claude-opus-5-6', 4, 20, 0.2, 5),
-      anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5),
+      anthropic('claude-fable-5-2', 8, 40, 0.2, 10),
+      anthropic('claude-opus-5-6', 4, 20, 0.2, 5, ['opus']),
+      anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5, ['sonnet']),
     ],
   },
   {
@@ -337,7 +342,26 @@ export class ModelCatalogService {
       // built; drop silently if none — a prior is not catalog availability (§13,
       // §14). Ranked last, so `existing` is fully built by now.
       if (row.tier === 'external-benchmark') {
-        const entry = byModel.get(key);
+        let entry = byModel.get(key);
+        if (!entry && observed.establishes) {
+          entry = {
+            schemaVersion: 2,
+            modelKey: key,
+            modelId: row.model_id,
+            provider: row.provider,
+            aliases: [],
+            pricing: prices.get(key) ?? [],
+            availableVia: availability.get(key) ?? [],
+            status: 'unknown',
+            provenance: {
+              source: row.source, tier: row.tier, observedAt: row.observed_at,
+              normalizationVersion: CATALOG_NORMALIZATION_VERSION, attribution: observed.provenance.attribution,
+            },
+            freshness: freshnessOf(row.observed_at, row.tier, nowMs),
+            catalogRevision: row.catalog_revision,
+          };
+          byModel.set(key, entry);
+        }
         if (!entry || !observed.benchmarks?.length) continue;
         entry.benchmarkPriors = [
           ...(entry.benchmarkPriors ?? []),
