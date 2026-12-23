@@ -125,7 +125,7 @@ export const PRICE_SEED_VERSION = '2026-10-30';
  * evidence row can do that.
  */
 export const PRICE_SEED_OBSERVED_AT = '2026-10-30T00:00:00.000Z';
-/** The 2026-12-23 revisions: the 5.6 models and Fable 5.2, and Haiku 5.5 priced at its upper tier. */
+/** The 2026-12-23 revisions: the 5.6 models and Fable 5.2, the 2026-10-30 models read again, and Haiku 5.5 at its upper tier. */
 export const PRICE_SEED_2026_12_23 = '2026-12-23';
 
 type SeedEntry = { modelId: string; provider: string; aliases?: string[]; price: Omit<ModelPriceEvidence, 'provenance' | 'pricingVersion'> };
@@ -189,7 +189,8 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     ],
   },
   {
-    // Only the models released since the 2026-10-30 snapshot. The aliases moved here:
+    // The models released since the 2026-10-30 snapshot, then that snapshot's own models, read again and
+    // unchanged: a manual price expires after 60 days, so those rows end on 2026-12-29. The aliases moved here:
     // Claude Code 2.1.357 serves `opus` as Opus 5.6 and `sonnet` as Sonnet 5.6 (observed 2026-12-23).
     version: '2026-12-23',
     observedAt: '2026-12-23T00:00:00.000Z',
@@ -198,6 +199,13 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
       anthropic('claude-fable-5-2', 8, 40, 0.2, 10),
       anthropic('claude-opus-5-6', 4, 20, 0.2, 5, ['opus']),
       anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5, ['sonnet']),
+      anthropic('claude-fable-5-1', 10, 50, 0.25, 12.5),
+      anthropic('claude-opus-5-5', 4, 20, 0.2, 5),
+      anthropic('claude-opus-5', 5, 25, 0.5, 6.25),
+      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5),
+      anthropic('claude-sonnet-5', 2, 10, 0.2, 2.5),
+      anthropic('claude-haiku-4-5', 1, 5, 0.1, 1.25),
+      anthropic('claude-haiku-4-5-20251001', 1, 5, 0.1, 1.25),
     ],
   },
   {
