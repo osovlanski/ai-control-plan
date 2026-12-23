@@ -3,7 +3,7 @@
 // against real throwaway git repositories and a local HTTP server that answers like the public GitHub API.
 import { execFile, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,6 +31,8 @@ let prs: Map<number, Pr>;
 let runs: Map<string, Run[]>;
 let requests: string[];
 let failWith: number | null;
+let budget: number;
+let rules: object[];
 let server: Server;
 let api = "";
 
@@ -38,6 +40,7 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
     const send = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (budget-- <= 0) return send(403, { message: "rate limit" });
     if (failWith) return send(failWith, { message: "nope" });
     if (req.headers.authorization) return send(400, { message: "the gate must stay anonymous" });
     const url = new URL(req.url ?? "/", "http://x");
@@ -47,6 +50,7 @@ beforeAll(async () => {
     if (m) { const pr = prs.get(Number(m[1])); return pr ? send(200, pr) : send(404, { message: "Not Found" }); }
     m = /^\/repos\/o\/r\/commits\/([0-9a-f]{40})\/check-runs$/.exec(url.pathname);
     if (m) { const list = runs.get(m[1]!) ?? []; return send(200, { total_count: list.length, check_runs: list }); }
+    if (url.pathname === "/repos/o/r/rules/branches/main") return send(200, rules);
     send(404, { message: "Not Found" });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -57,7 +61,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 beforeEach(() => {
-  pulls = new Map(); prs = new Map(); runs = new Map(); requests = []; failWith = null;
+  pulls = new Map(); prs = new Map(); runs = new Map(); requests = []; failWith = null; budget = Infinity; rules = [];
 });
 
 // ---- throwaway repositories ----------------------------------------------------------------------
@@ -225,7 +229,7 @@ describe("deploy-gate: range and timing (11.4 gates 2 and 3)", () => {
 describe("deploy-gate: CI on the exact SHA (11.4 gate 4)", () => {
   it("a pending or missing required check waits", async () => {
     const r = repo();
-    const t = r.merge();
+    const t = r.merge({ at: "2026-12-23T11:30:00Z" });
     runs.set(t, [{ id: 1, name: "check", status: "completed", conclusion: "success" }, { id: 2, name: "readiness", status: "queued", conclusion: null }]);
     const pending = await gate(r.dir, r.base, t);
     expect(pending.code).toBe(4);
@@ -234,6 +238,25 @@ describe("deploy-gate: CI on the exact SHA (11.4 gate 4)", () => {
     const missing = await gate(r.dir, r.base, t);
     expect(missing.code).toBe(4);
     expect(missing.result.ci).toEqual({ check: "success", readiness: "missing" });
+  });
+
+  it("a required check that never started is refused an hour after the merge, so that a human hears of it", async () => {
+    const r = repo();
+    const t = r.merge({ at: "2026-12-23T11:01:00Z" });
+    runs.set(t, [{ id: 2, name: "readiness", status: "completed", conclusion: "success" }]);
+    expect(codes((await gate(r.dir, r.base, t)).result)).toEqual(["ci-pending"]);
+    const late = await gate(r.dir, r.base, t, ["--now", "2026-12-23T12:01:00Z"]);
+    expect(late.code).toBe(3);
+    expect(codes(late.result)).toEqual(["ci-missing"]);
+    runs.set(t, [{ id: 1, name: "check", status: "in_progress", conclusion: null }, { id: 2, name: "readiness", status: "completed", conclusion: "success" }]);
+    expect((await gate(r.dir, r.base, t, ["--now", "2026-12-23T14:00:00Z"])).code).toBe(4);
+  });
+
+  it("CI runs on every push to main: a paths filter would leave a web or docs merge without its check", () => {
+    const ci = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+    const on = ci.slice(ci.indexOf("\non:"), ci.indexOf("\njobs:"));
+    expect(on).toMatch(/push:\n\s+branches: \[main\b/);
+    expect(on).not.toMatch(/^\s+paths(-ignore)?:/m);
   });
 
   it("a failed required check refuses; an unrelated red check does not matter", async () => {
@@ -265,6 +288,46 @@ describe("deploy-gate: CI on the exact SHA (11.4 gate 4)", () => {
     expect(requests.filter((q) => q.includes("check-runs"))).toEqual([`GET /repos/o/r/commits/${t}/check-runs?per_page=100`]);
     expect(requests.every((q) => q.startsWith("GET "))).toBe(true);
     expect(requests.some((q) => q.includes(a))).toBe(true);
+  });
+});
+
+describe("deploy-gate: long ranges and the ruleset", () => {
+  it("--cache: a range that costs more than an hour of anonymous reads is decided over several runs", async () => {
+    const r = repo();
+    let t = "";
+    for (let i = 0; i < 5; i++) t = r.merge();
+    green(t);
+    const args = ["--repo", r.dir, "--github", "o/r", "--main", "main", "--deployed", r.base, "--target", t, "--now", NOW, "--cache", path.join(r.dir, "merged.jsonl")];
+    budget = 7;
+    expect((await run(args)).code).toBe(2);
+    budget = 7;
+    expect((await run(args)).code).toBe(0);
+    requests = [];
+    expect((await run(args)).code).toBe(0);
+    expect(requests).toEqual([expect.stringContaining("check-runs")]);
+  });
+
+  it("--cache: a remembered merge is judged again, and what is not merged is not remembered", async () => {
+    const r = repo();
+    const a = r.merge({ by: "someone-else" });
+    const t = r.merge({ merged: false });
+    green(t);
+    const cache = ["--cache", path.join(r.dir, "merged.jsonl")];
+    for (let i = 0; i < 2; i++) expect(codes((await gate(r.dir, r.base, t, cache)).result)).toEqual(["merged-by", "pr-not-merged"]);
+    const kept = readFileSync(cache[1]!, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as Pr).merge_commit_sha);
+    expect(kept).toEqual([a]);
+  });
+
+  it("--require-rules: main must take pull requests only, no force push, and require `check`", async () => {
+    const r = repo();
+    const t = r.merge();
+    green(t);
+    const need = (...contexts: string[]) => ({ type: "required_status_checks", parameters: { required_status_checks: contexts.map((context) => ({ context })) } });
+    expect(codes((await gate(r.dir, r.base, t, ["--require-rules"])).result)).toEqual(["unprotected"]);
+    rules = [{ type: "pull_request" }, { type: "non_fast_forward" }, need("readiness")];
+    expect((await gate(r.dir, r.base, t, ["--require-rules"])).result.reasons[0]!.detail).toMatch(/lacks: required_status_checks \(check\)$/);
+    rules = [{ type: "pull_request" }, { type: "non_fast_forward" }, need("check")];
+    expect((await gate(r.dir, r.base, t, ["--require-rules"])).code).toBe(0);
   });
 });
 

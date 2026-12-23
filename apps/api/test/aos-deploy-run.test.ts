@@ -1,8 +1,8 @@
 // setup/aos-deploy --adopt, --run and --from-main (design section 12), up to and including a good deploy.
-import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { lines, liveBox } from "./helpers/aos-deploy-box.js";
+import { lines, liveBox, rules, runs } from "./helpers/aos-deploy-box.js";
 
 // Each run is a whole deploy: a dozen processes, and a plane that has to be waited for.
 vi.setConfig({ testTimeout: 60_000 });
@@ -141,5 +141,40 @@ describe("aos-deploy --from-main: unattended", () => {
     expect((await b.deploy(["--from-main"], "")).code).toBe(3);
     expect(b.messages).toEqual([expect.stringContaining("needs you (class)")]);
     expect(b.index()).toMatchObject([{ verdict: "REFUSED" }]);
+  });
+
+  it("refuses while main has no ruleset, and itay's own --run does not", async () => {
+    const b = await liveBox();
+    await b.deploy(["--adopt"]);
+    b.merge();
+    rules.length = 0;
+    const { code, out } = await b.deploy(["--from-main"], "");
+    expect(out).toContain("REFUSE  unprotected: the ruleset of main lacks: pull_request, non_fast_forward, required_status_checks (check)");
+    expect(code).toBe(3);
+    expect((await b.deploy(["--run"])).code).toBe(0);
+  });
+
+  it("tells once about a check that never started, a tool that is missing, and a wait of a day", async () => {
+    const b = await liveBox();
+    await b.deploy(["--adopt"]);
+    const target = b.merge();
+    runs.set(target, [{ id: 2, name: "readiness", status: "completed", conclusion: "success" }]);
+    for (const NOW of ["2026-12-23T12:00:00Z", "2026-12-23T12:10:00Z"]) expect((await b.deploy(["--from-main"], "", { NOW })).code).toBe(3); // merged at 11:00
+    expect(b.messages).toEqual([expect.stringContaining("needs you (approval and CI: ci-missing)")]);
+
+    // A PATH like the timer's, without node.
+    const bare = path.join(b.dir, "bare");
+    mkdirSync(bare);
+    for (const dir of ["/usr/bin", "/bin"]) for (const t of ["bash", "git", "python3", "df", "curl", "stat", "tr", "cat", "date", "dirname", "id", "mkdir", "rm"]) {
+      if (existsSync(path.join(dir, t)) && !existsSync(path.join(bare, t))) symlinkSync(path.join(dir, t), path.join(bare, t));
+    }
+    for (let i = 0; i < 8; i++) expect((await b.deploy(["--from-main"], "", { TOOLS_PATH: bare })).code).toBe(2);
+    expect(b.messages).toHaveLength(2);
+    expect(b.messages[1]).toContain("node is not installed, or not on PATH");
+
+    runs.set(target, ["check", "readiness"].map((name, id) => ({ id, name, status: "completed", conclusion: "success" })));
+    b.db.prepare("INSERT INTO tasks (id, goal, state, envelope, created_at, updated_at) VALUES ('t1','g','RUNNING','{}','x','x')").run();
+    for (const NOW of ["2026-12-23T13:00:00Z", "2026-12-23T14:00:00Z", "2026-12-24T13:00:00Z", "2026-12-24T14:00:00Z"]) expect((await b.deploy(["--from-main"], "", { NOW })).code).toBe(4);
+    expect(b.messages.slice(2)).toEqual([expect.stringContaining("main is at"), expect.stringContaining("has waited for a day (tasks, outstanding)")]);
   });
 });

@@ -3,18 +3,8 @@ name: CI
 on:
   push:
     branches: [main, spike/codex-session-input-correlated-receipts]
-    paths:
-      - ".github/workflows/ci.yml"
-      - "package.json"
-      - "apps/cli/**"
-      - "apps/api/**"
-      - "packages/adapters/**"
-      - "packages/core/**"
-      - "scripts/test-native-codex.mjs"
-      - "README.md"
-      - "docs/codex-session-input-correlated-receipts.md"
-      - "docs/session-input-stack-normalization.md"
-      - "docs/evidence/codex-correlated-**"
+    # No paths filter: aos-deploy needs a `check` run on every merge commit, a web or docs one too
+    # (docs/autopilot/deploy-pipeline-design.md, 11.4 gate 4).
   pull_request:
 
 jobs:

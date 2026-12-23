@@ -7,6 +7,7 @@
 //
 //   node scripts/deploy-gate.mjs --github OWNER/REPO --deployed SHA --target SHA
 //        [--repo DIR] [--main REF] [--owner LOGIN] [--min-age-minutes N] [--now ISO] [--format text|json]
+//        [--cache FILE] [--require-rules]
 //
 //   --repo             a checkout with a freshly fetched main (default: the current directory)
 //   --main             the ref of main in that checkout (default origin/main)
@@ -14,6 +15,9 @@
 //   --target           the commit to deploy (normally the head of main)
 //   --owner            the only login whose merges approve (default osovlanski)
 //   --min-age-minutes  cooling-off after the newest merge (default 15)
+//   --cache            remember merged pull requests here. GitHub allows 60 anonymous reads an hour, so a long
+//                      range is read over several runs. A merged pull request's merger and branch do not change
+//   --require-rules    also refuse while main has no ruleset with RULES below (11.3.1 item 2)
 //   --now              the time to judge at (default: the clock); for tests
 //   DEPLOY_GATE_API    the API base URL (default https://api.github.com); for tests
 //
@@ -24,10 +28,12 @@
 //     (the Autopilot's publication branches);
 //   - the newest merge is at least the cooling-off old;
 //   - the newest run of each required check (`check`, `readiness`) on the exact target SHA succeeded.
+//     One that has not even started an hour after the merge is refused, so that a human hears of it.
 //
 // Exit 0 approved. 3 refused (a human decides). 4 wait (try again later: cooling-off, CI still running).
 // 2 usage error, or git or the API could not answer: never read as approved.
 import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import console from "node:console";
 import { fileURLToPath } from "node:url";
@@ -35,6 +41,9 @@ import path from "node:path";
 
 export const REQUIRED_CHECKS = ["check", "readiness"];
 export const PUBLICATION_PREFIX = "os/";
+/** What the ruleset on main must hold: pull requests only, no force push, and `check` before a merge. */
+export const RULES = ["pull_request", "non_fast_forward", "required_status_checks"];
+const MISSING_AFTER_MINUTES = 60;
 
 // Codes in the order a reader meets them. `wait` codes clear by themselves; the rest need a human.
 export const WAIT_CODES = new Set(["cooling-off", "ci-pending"]);
@@ -87,7 +96,45 @@ export function requiredChecks(checkRuns, required = REQUIRED_CHECKS) {
   return out;
 }
 
-export async function evaluate({ repo, github, main, deployed, target, owner, minAgeMinutes, now, api }) {
+/** The pull requests an earlier run already read as merged, by merge commit. A line that does not read is read again. */
+function readCache(file) {
+  const known = new Map();
+  let lines = [];
+  try {
+    lines = readFileSync(file, "utf8").split("\n");
+  } catch {
+    // no cache yet
+  }
+  for (const line of lines) {
+    try {
+      const pr = JSON.parse(line);
+      known.set(pr.merge_commit_sha, pr);
+    } catch {
+      // a torn or empty line
+    }
+  }
+  return known;
+}
+
+/** The pull request that `sha` merged into main, or null. Kept in `cache` once GitHub says that it is merged. */
+async function pullRequestOf(sha, { github, api, cache, known }) {
+  if (known.has(sha)) return known.get(sha);
+  const linked = await getJson(api, `/repos/${github}/commits/${sha}/pulls`);
+  const candidate = Array.isArray(linked) ? linked.find((p) => p.merge_commit_sha === sha && p.base?.ref === "main") : null;
+  if (!candidate) return null;
+  const { number, merged, merge_commit_sha, merged_at, merged_by, head, base } = await getJson(api, `/repos/${github}/pulls/${candidate.number}`);
+  const pr = { number, merged, merge_commit_sha, merged_at, merged_by: { login: merged_by?.login ?? null }, head: { ref: head?.ref ?? null }, base: { ref: base?.ref ?? null } };
+  if (cache && merged === true && merge_commit_sha === sha && pr.merged_by.login) {
+    try {
+      appendFileSync(cache, JSON.stringify(pr) + "\n");
+    } catch {
+      // only slower next time
+    }
+  }
+  return pr;
+}
+
+export async function evaluate({ repo, github, main, deployed, target, owner, minAgeMinutes, now, api, cache, requireRules }) {
   const reasons = [];
   const reason = (code, detail) => reasons.push({ code, detail });
   const targetSha = git(repo, ["rev-parse", "--verify", `${target}^{commit}`]);
@@ -105,9 +152,19 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
     return result;
   }
 
+  if (requireRules) {
+    const listed = await getJson(api, `/repos/${github}/rules/branches/main?per_page=100`);
+    const rules = Array.isArray(listed) ? listed : [];
+    const lacks = RULES.filter((type) => !rules.some((r) => r.type === type
+      && (type !== "required_status_checks" || r.parameters?.required_status_checks?.some((c) => c.context === "check"))));
+    if (lacks.length) reason("unprotected", `the ruleset of main lacks: ${lacks.map((t) => (t === "required_status_checks" ? `${t} (check)` : t)).join(", ")}`);
+  }
+
   // Gate 3: every first-parent step from the deployed commit to the target.
+  const known = cache ? readCache(cache) : new Map();
   const steps = git(repo, ["rev-list", "--first-parent", "--reverse", `${deployedSha}..${targetSha}`]).split("\n").filter(Boolean);
   let newestMergedAt = null;
+  let age = null; // minutes since the newest merge
   for (const sha of steps) {
     const entry = { sha, pr: null, mergedBy: null, head: null };
     result.merges.push(entry);
@@ -116,13 +173,11 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
       reason("not-a-merge", `${sha.slice(0, 7)} was pushed to main without a pull request`);
       continue;
     }
-    const linked = await getJson(api, `/repos/${github}/commits/${sha}/pulls`);
-    const candidate = Array.isArray(linked) ? linked.find((p) => p.merge_commit_sha === sha && p.base?.ref === "main") : null;
-    if (!candidate) {
+    const pr = await pullRequestOf(sha, { github, api, cache, known });
+    if (!pr) {
       reason("no-pr", `GitHub links ${sha.slice(0, 7)} to no pull request merged into main`);
       continue;
     }
-    const pr = await getJson(api, `/repos/${github}/pulls/${candidate.number}`);
     entry.pr = pr.number;
     entry.mergedBy = pr.merged_by?.login ?? null;
     entry.head = pr.head?.ref ?? null;
@@ -137,7 +192,7 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
     if (sha === targetSha) newestMergedAt = pr.merged_at ?? null;
   }
   if (newestMergedAt) {
-    const age = (now - Date.parse(newestMergedAt)) / 60_000;
+    age = (now - Date.parse(newestMergedAt)) / 60_000;
     if (!(age >= minAgeMinutes)) reason("cooling-off", `the newest merge is ${Math.max(0, Math.floor(age))} min old; waiting for ${minAgeMinutes}`);
   }
 
@@ -145,8 +200,10 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
   const listed = await getJson(api, `/repos/${github}/commits/${targetSha}/check-runs?per_page=100`);
   result.ci = requiredChecks(Array.isArray(listed?.check_runs) ? listed.check_runs : []);
   const failed = Object.entries(result.ci).filter(([, v]) => v === "failure").map(([k]) => k);
-  const open = Object.entries(result.ci).filter(([, v]) => v === "pending" || v === "missing").map(([k]) => k);
+  const never = Object.entries(result.ci).filter(([, v]) => v === "missing" && age >= MISSING_AFTER_MINUTES).map(([k]) => k);
+  const open = Object.entries(result.ci).filter(([k, v]) => (v === "pending" || v === "missing") && !never.includes(k)).map(([k]) => k);
   if (failed.length) reason("ci-failed", `required checks failed on ${targetSha.slice(0, 7)}: ${failed.join(", ")}`);
+  if (never.length) reason("ci-missing", `no run of ${never.join(", ")} on ${targetSha.slice(0, 7)}, ${Math.floor(age)} min after the merge`);
   if (open.length) reason("ci-pending", `required checks not finished on ${targetSha.slice(0, 7)}: ${open.join(", ")}`);
 
   result.verdict = reasons.length === 0 ? "approved" : reasons.every((r) => WAIT_CODES.has(r.code)) ? "wait" : "refused";
@@ -155,8 +212,12 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
 
 function parseArgs(argv) {
   const o = { repo: ".", main: "origin/main", owner: "osovlanski", minAgeMinutes: 15, format: "text" };
-  const flags = { "--repo": "repo", "--github": "github", "--main": "main", "--deployed": "deployed", "--target": "target", "--owner": "owner", "--min-age-minutes": "minAgeMinutes", "--now": "now", "--format": "format" };
+  const flags = { "--repo": "repo", "--github": "github", "--main": "main", "--deployed": "deployed", "--target": "target", "--owner": "owner", "--min-age-minutes": "minAgeMinutes", "--now": "now", "--format": "format", "--cache": "cache" };
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--require-rules") {
+      o.requireRules = true;
+      continue;
+    }
     const key = flags[argv[i]];
     if (!key) throw new UsageError(`unknown argument ${argv[i]}`);
     const value = argv[++i];

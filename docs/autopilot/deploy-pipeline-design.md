@@ -501,8 +501,10 @@ together with a hostile model output reaching the plane user. That is unlikely, 
 tell such a merge from itay's. What shrinks it:
 
 1. PRs from `os/*` branches (Autopilot work, written by agents) never deploy automatically: itay deploys them by hand.
-2. A ruleset on `main` (owner action in GitHub; its state is unreadable from here): pull request
-   required, required checks `check` and `readiness`, no force push, no direct push.
+2. A ruleset on `main` (owner action in GitHub, step 1 of 12.3; there was none on 2026-12-23): pull request
+   required, required check `check`, no force push, no direct push. Not `readiness`: it runs on a pull
+   request only for a few paths, so requiring it would block most of them. The box still requires both
+   on the merge commit. The ruleset does not stop a merge made with the D-3 token; 1 and 3 cover that.
 3. A 15-minute cooling-off after the merge with a notification ("deploying `<sha>` at HH:MM; to stop,
    `touch ~/.config/aos/deploy-freeze`"), so a merge itay did not make reaches his phone first.
 4. Later: move D-3 to a separate bot account or a GitHub App, so its merges have another `merged_by`
@@ -520,11 +522,12 @@ All must hold, in this order. Every refusal leaves the running plane untouched a
 2. The target is the head of a fresh `origin/main` and newer than the deployed SHA.
 3. The approval check of 11.3 for the whole range, and the merge is at least 15 minutes old.
 4. CI for the **exact target SHA**: the check runs `check` (ci.yml) and `readiness`
-   (deploy-readiness.yml) both concluded `success`. Pending means try at the next tick. A failure means
-   refuse and notify.
+   (deploy-readiness.yml) both concluded `success`. Pending means try at the next tick. A failure, or a
+   check that has not started an hour after the merge, means refuse and notify. Both workflows therefore run
+   on every push to `main`, without a `paths` filter.
 5. `deploy-classify` from the deployed SHA to the target is `auto`. The whole range counts, so one human
    merge holds every later merge until itay upgrades by hand.
-6. The box is idle: workspace phase `open` (read only from the database; `closing`, `closed`, sealed or
+6. The box is idle: nothing that the plane itself counts as outstanding (12.2); workspace phase `open` (read only from the database; `closing`, `closed`, sealed or
    unknown means the owner is at work: refuse without a notification); no non-final attempt; no active
    task (6.1); the agent slice is empty; no window open or opening within 60 minutes; no restore pending;
    enough free disk; between 08:00 and 22:00 box time, outside D-4's night window.
@@ -605,15 +608,15 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
 3. `config:check` from the new release on the live config. It must also print `config ok:`. A check that
    prints nothing did not run.
 4. `aos-backup.service`. Its journal must say `"integrity": "ok"` and `off-host copy done`.
-5. The idle gates, the freeze file, the checkout and the config again. If anything moved, the run waits
+5. The config again, then the idle gates, the freeze file and the checkout. If anything moved, the run waits
    and nothing was touched.
 6. Write `deployments/in-progress.json`, move the link with one rename, restart the unit. From here a
-   closed SSH session or Ctrl-C does not stop it.
+   closed SSH session, Ctrl-C or a reader of the output that went away (`| tee log`) does not stop it.
 7. Judge: the installed `verify-deploy.sh` (all sections, `STAMP=require`), `GET /api/admission` answers
    401 (a build without admission answers 404), 120 s of soak with no restart and no fatal log line, the
    same number of migrations, and an unchanged admission state.
 8. `PASS`: keep the newest three builds. The live one, the previous one, the adopted checkout and any
-   release with worktrees are never removed.
+   release with worktrees, or with a process that works in it, are never removed.
 9. Anything else after step 6: write the freeze file, move the link back, restart, judge the old release
    the same way, and record `ROLLED_BACK` or `ROLLBACK_FAILED`. The database is never restored.
 
@@ -634,13 +637,35 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
   cannot be sent stops the run. The deploy waits 15 minutes from the announcement of that exact commit.
   A merge made at night is announced at 08:00 and goes live from about 08:20.
 - **GitHub is asked only when the answer matters.** Anonymous reads are limited to 60 an hour, and a range
-  costs two per merge.
+  costs two per merge. Merged pull requests are remembered in `~/.cache/aos-deploy/merged.jsonl`, so a range of
+  30 merges or more is read over two or more hours, and `--run` can then decide it too.
 - **A refusal is told and recorded once per reason**, not every ten minutes. Six undecided runs in a row
-  are told once.
+  are told once, a missing tool or helper included. So is a deploy that has waited for a day.
+- **Idle means what the plane means.** The script runs the queries of `SOURCES` in `admission-drain.ts` (open
+  runs, unsettled attempts, dispatches, handoffs, input, approvals, acceptance runs, mutations), and a test
+  keeps the two lists equal. Reopening the workspace already requires that all of them are empty, so an old
+  row cannot block from the start. A call without a row is known only inside the plane and is not seen.
+- **The timer mode refuses while `main` has no ruleset** with the rules of 11.3.1 item 2. `--run` does not ask.
 
 ### 12.3 Set-up, in order. Every step is itay's, on the box, and each is its own go
 
-The manual upgrade that brings this file to the box comes first. From the upgraded checkout:
+First, in GitHub, the ruleset of 11.3.1 (Settings, Rules, Rulesets, New branch ruleset), or from any computer
+where `gh` is signed in:
+
+```bash
+gh api -X POST repos/osovlanski/ai-control-plan/rulesets --input - <<'JSON'
+{ "name": "main", "target": "branch", "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" }, { "type": "non_fast_forward" },
+    { "type": "pull_request", "parameters": { "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false,
+      "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false } },
+    { "type": "required_status_checks", "parameters": { "strict_required_status_checks_policy": false,
+      "required_status_checks": [ { "context": "check" } ] } } ] }
+JSON
+```
+
+The manual upgrade that brings this file to the box comes next. From the upgraded checkout:
 
 ```bash
 cd ~/workspace/personal/ai-control-plan-operator
@@ -660,8 +685,13 @@ The rollback drill is a merge that cannot start, on a day without a window. Then
 ```bash
 install -m 0600 /dev/null ~/.config/aos/deploy-ntfy-topic && nano ~/.config/aos/deploy-ntfy-topic   # one long random topic name, its own
 sudo install -o root -g root -m 0644 setup/aos-deploy.service setup/aos-deploy.timer /etc/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now aos-deploy.timer
+systemctl --user daemon-reload
+systemctl --user start aos-deploy.service; journalctl --user -u aos-deploy.service -n 60 -o cat   # one run by hand
+systemctl --user enable --now aos-deploy.timer
 ```
+
+The run by hand matters: a user unit has a shorter `PATH` than a login shell, so `--run` can work where the
+timer would not. Its last lines must be `UP TO DATE`, `WAIT` or a refusal you expect, and not `BLOCKED`.
 
 - **Stop:** `touch ~/.config/aos/deploy-freeze`, or `systemctl --user disable --now aos-deploy.timer`.
 - **Read:** `journalctl --user -u aos-deploy.service`, and `~/.agent-plane/personal/deployments/`.
