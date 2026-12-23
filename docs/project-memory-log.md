@@ -1519,3 +1519,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - **Defect:** from #592 every push-to-main `deploy-readiness` run failed: the scratch plane had no admission state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now initializes and reopens the scratch workspace when the build is guarded. The phase 0 ten-green count restarts there.
 - **Design:** `deploy-pipeline-design.md` section 11 (itay asked that a merge deploy by itself). Automatic deploys never close or reopen the workspace (that needs the owner's secret) and never use `aos-hold` (only human classes do). New human class `ci` (`.github/**`, `deploy-readiness.sh`). itay chose the merge as the approval (2026-12-23); the plane's D-3 token (a token of itay's account) can also merge, so `os/*` PRs stay manual.
+
+## 2026-12-23: model split slice 2b, a shadow model per preview part (API 2.46)
+
+- `POST /api/operator/preview` now scores each part, and the whole request, with K13 in shadow (`operator-preview-models.ts`). There is no task row, so it runs the router's own `route()` over each assistant's standing facts and passes that verdict to `recommendModel`. Filters that need a task are left out: cooldowns, approval-mode and account-catalog policy, the cost budget and a repository requirement. The answer is a hint and is never persisted.
+- `modelStatus` adds `ranked` (proposal `{assistantId, model, effort}`) and `no-clear-winner` (lead under `CLEAR_WINNER_MARGIN` 0.03, proposal null). `evidenceAsOf` is the newest prior behind a ranked proposal. A withheld part is never scored. The single/split recommendation still has no scoped snapshot and stays `none / no-baseline-route`.
+- Drive (scratch plane, fake adapters, injected benchmark, HTTP): one assistant with evidence gives `ranked` on every part, two assistants serving the same model give `no-clear-winner`, and no source gives `no-evidence`. No rows were written.

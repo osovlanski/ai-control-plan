@@ -206,7 +206,11 @@
 // `{ text, verb, object?, until?, tool?, since? }`, one plane-worded sentence of what the task is doing now or
 // waits on (core `deriveStatus`, docs/contracts/task-status-v1.md). `text` carries no clock time; `until` and
 // `since` are ISO. Redacted like event summaries. Not on the public listener, not in MCP `get_task`.
-export const CONTROL_PLANE_API_VERSION = "2.45";
+// 2.46 (additive, model split slice 2b): POST /api/operator/preview scores each part (and the whole request)
+// with K13 in shadow. `modelStatus` adds `ranked` (proposal set: assistantId, model, effort) and
+// `no-clear-winner` (the leader's lead is under CLEAR_WINNER_MARGIN, proposal null). `evidenceAsOf` is the
+// newest prior observation behind a ranked proposal. Nothing is persisted and no task is read.
+export const CONTROL_PLANE_API_VERSION = "2.46";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
