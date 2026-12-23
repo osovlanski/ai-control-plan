@@ -216,6 +216,18 @@ describe('last-N agreement binds an alias only on N fresh agreeing runs', () => 
     expect(id.observation?.resolvedIds).toEqual([OLD_ID, NEW_ID]);
   });
 
+  it('two lanes on two CLI builds are not a disagreement: the newest build decides', async () => {
+    await boot();
+    const task = built.tasks.create({ goal: 'g' });
+    for (const d of [6, 4, 2]) recordRun(task.taskId, NEW_ID, d, { columnCliVersion: '2.1.322' });
+    for (const d of [5, 3, 1]) recordRun(task.taskId, OLD_ID, d, { columnCliVersion: '2.1.238' });
+    const id = identity();
+    expect(id.resolvedModelKey).toBe(`fake:${OLD_ID}`);
+    expect(id.observation?.cliVersions).toEqual(['2.1.238']);
+    recordRun(task.taskId, NEW_ID, 0, { columnCliVersion: '2.1.322' });
+    expect(identity().resolvedModelKey).toBe(`fake:${NEW_ID}`);
+  });
+
   it('older disagreeing runs outside the last N do not block: a moved alias rebinds after N new runs', async () => {
     await boot();
     const task = built.tasks.create({ goal: 'g' });
@@ -280,7 +292,7 @@ describe('a binding adds evidence, never availability', () => {
 });
 
 describe('opus never binds through the price-seed alias', () => {
-  it('a Claude assistant advertising `opus` stays unresolved with no runs, though the seed lists `opus` on claude-opus-5-5', async () => {
+  it('a Claude assistant advertising `opus` stays unresolved with no runs, though the seed lists `opus` on claude-opus-5-6', async () => {
     await boot([]);
     config.assistants = { 'personal-claude': { provider: 'anthropic' } };
     built.registry.init();
@@ -290,7 +302,7 @@ describe('opus never binds through the price-seed alias', () => {
     // Preconditions the rule is up against: discovery put `anthropic:opus` in the
     // catalog, and the price seed lists `opus` as an alias of a dated id.
     expect(catalog.some((e) => e.modelKey === 'anthropic:opus')).toBe(true);
-    expect(catalog.find((e) => e.modelKey === 'anthropic:claude-opus-5-5')?.aliases.map((a) => a.value)).toContain('opus');
+    expect(catalog.find((e) => e.modelKey === 'anthropic:claude-opus-5-6')?.aliases.map((a) => a.value)).toContain('opus');
 
     const id = identity('opus', 'anthropic', 'personal-claude');
     expect(id.basis).toBe('unresolved');

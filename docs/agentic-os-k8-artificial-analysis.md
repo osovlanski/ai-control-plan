@@ -345,6 +345,16 @@ Rules for the next `AA_MODEL_MAP` change:
    is listed` pins the rule: a slug match is never a join, and the row shows
    up in the list for review.
 
+**Amendment 2026-12-23 (owner request: new releases must not need a code
+change).** Rules 1 and 4 still govern `AA_MODEL_MAP`. A row the map does not
+list is also mapped when all of these hold: Anthropic's `model_creator.id`, a
+`claude-<family>-<5 or later>[-<minor>][-<effort>]` slug, and a display name
+stating the same family, version and effort. Such a row may create a catalog
+entry. The entry has no availability, no price and no alias, and is never
+`catalog-exact` proof. Everything else stays unmatched and listed. The scan is
+the existing daily refresh, or `POST /api/models/refresh` on demand. Prices are
+still transcribed by hand from the official page.
+
 ### 17.3 Free-tier page 1 for Intelligence Index v5
 
 An OCI observation recorded integer `intelligence_index_version: 5`. On its

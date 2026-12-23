@@ -1506,3 +1506,5 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Rehearsal (46fa308, own home and port, no providers):** rotate-workspace, initialize, guarded boot, status, reopen. The boot reconciled 0 orphans and changed no task, dispatch or approval. There were no old reservations to park. The 20 unstarted tasks stayed unstarted. The 4 stale approvals did not block the reopen. A closed workspace refused a task with 409 `admission_blocked`.
 - **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
 - **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
+
+- 2026-12-23: K13 `last-n-agreement-v2` (two CLI builds are not a disagreement); unmapped Claude 5.x AA rows map and list themselves; price revision 2026-12-23 (Fable 5.2, Opus 5.6, Sonnet 5.6); Agent SDK 0.3.357 serves `opus`/`sonnet` as 5.6. The agent lane's `/usr/local/lib/aos/claude` stays on its own build until the owner updates it.

@@ -66,7 +66,7 @@ export const OBSERVED_RESOLUTION_RUNS = 3;
 /** K13 A1 — F: the newest of those N runs must have started within this many days. */
 export const OBSERVED_RESOLUTION_FRESHNESS_DAYS = 14;
 /** Names the binding rule in the persisted identity, so a later rule change is auditable. */
-export const OBSERVED_RESOLUTION_RULE = "last-n-agreement-v1";
+export const OBSERVED_RESOLUTION_RULE = "last-n-agreement-v2";
 /**
  * P1-5: the same last-N rule, applied to the effort the provider reported. A
  * candidate's effort is bound only when its last N runs (same N and F as

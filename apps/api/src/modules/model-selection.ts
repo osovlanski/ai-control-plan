@@ -418,9 +418,9 @@ export function resolveCandidateIdentity(
     .map((e) => e.modelKey)
     .sort();
   const exact = input.catalog.find(
-    // An entry established ONLY by external benchmark evidence cannot exist
-    // (the catalog refuses it), so any hit here is provider/own evidence.
-    (e) => e.modelKey === key,
+    // A benchmark-only entry (a new release) is not proof: it needs provider
+    // or own evidence to count as `catalog-exact`.
+    (e) => e.modelKey === key && e.provenance.tier !== 'external-benchmark',
   );
   if (exact && aliasOf.length === 0) {
     return {
@@ -439,7 +439,7 @@ export function resolveCandidateIdentity(
   // Newest first. The CLI version is `runs.harness_cli_version` (migration 041,
   // written once from `run.started`). Rows from before 041 have it NULL, so only
   // then fall back to the run's own `run.started` payload.
-  const rows = db
+  const history = db
     .prepare(
       `SELECT r.model_resolved AS model_resolved, r.started_at AS started_at,
               COALESCE(r.harness_cli_version,
@@ -449,13 +449,20 @@ export function resolveCandidateIdentity(
         WHERE r.assistant_id = ? AND r.model_requested = ?
           AND r.model_resolved IS NOT NULL
         ORDER BY r.started_at DESC, r.rowid DESC
-        LIMIT ?`,
+        LIMIT 200`,
     )
-    .all(input.assistantId, input.selector, requiredRuns) as Array<{
+    .all(input.assistantId, input.selector) as Array<{
       model_resolved: string;
       started_at: string;
       cli_version: string | number | null;
     }>;
+  // v2: the CLI build decides what an alias means. When the last N disagree,
+  // compare only runs of the newest run's build, so two lanes on two builds are
+  // not a disagreement. A build bump that serves the same model changes nothing.
+  const lastN = history.slice(0, requiredRuns);
+  const rows = new Set(lastN.map((r) => r.model_resolved)).size > 1
+    ? history.filter((r) => String(r.cli_version) === String(history[0]!.cli_version)).slice(0, requiredRuns)
+    : lastN;
 
   if (rows.length === 0) {
     return {
