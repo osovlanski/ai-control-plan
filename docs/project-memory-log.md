@@ -1506,3 +1506,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Rehearsal (46fa308, own home and port, no providers):** rotate-workspace, initialize, guarded boot, status, reopen. The boot reconciled 0 orphans and changed no task, dispatch or approval. There were no old reservations to park. The 20 unstarted tasks stayed unstarted. The 4 stale approvals did not block the reopen. A closed workspace refused a task with 409 `admission_blocked`.
 - **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
 - **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
+
+## 2026-12-23: deploy-readiness red since the guarded switch; merge-as-approval design (PROPOSED)
+
+- **Defect:** from #592 every push-to-main `deploy-readiness` run failed: the scratch plane had no admission state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now initializes and reopens the scratch workspace when the build is guarded. The phase 0 ten-green count restarts there.
+- **Design:** `deploy-pipeline-design.md` section 11 (itay asked that a merge deploy by itself). Automatic deploys never close or reopen the workspace (that needs the owner's secret) and never use `aos-hold` (only human classes do). New human class `ci` (`.github/**`, `deploy-readiness.sh`). Open owner decision: the merge or a signed tag as the approval; under the merge, the plane's D-3 token (a token of itay's account) can also merge.

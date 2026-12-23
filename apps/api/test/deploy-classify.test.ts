@@ -103,6 +103,15 @@ describe("deploy-classify: classes (section 6.3)", () => {
     expect(result.classes[0]!.paths).toEqual(["scripts/deploy-classify.mjs", "scripts/verify-deploy.sh"]);
   });
 
+  it.each([
+    [".github/workflows/ci.yml"], [".github/workflows/deploy-readiness.yml"], [".github/actions/x/action.yml"],
+    ["scripts/deploy-readiness.sh"],
+  ])("%s is human (ci): a merge that edits its own judge cannot pass it", (file) => {
+    const r = repo();
+    r.commit({ [file]: "x\n" });
+    expect(names(classify(r.dir).result)).toEqual(["ci"]);
+  });
+
   it("an API minor bump is auto; a major bump is human (contract-major)", () => {
     const r = repo("2.40");
     r.commit({ "packages/core/src/contracts.ts": contracts("2.41") });
@@ -123,8 +132,8 @@ describe("deploy-classify: classes (section 6.3)", () => {
 
   it("several classes are all named, in table order", () => {
     const r = repo();
-    r.commit({ "setup/x": "x\n", "pnpm-lock.yaml": "x\n", "apps/api/src/db/migrations/002_y.sql": "x\n" });
-    expect(names(classify(r.dir).result)).toEqual(["migration", "deps", "host"]);
+    r.commit({ "setup/x": "x\n", "pnpm-lock.yaml": "x\n", "apps/api/src/db/migrations/002_y.sql": "x\n", ".github/workflows/ci.yml": "x\n" });
+    expect(names(classify(r.dir).result)).toEqual(["migration", "deps", "host", "ci"]);
   });
 });
 

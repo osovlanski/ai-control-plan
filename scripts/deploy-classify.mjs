@@ -52,6 +52,11 @@ export const HUMAN_CLASSES = [
     reason: "deploy guard: the installed copy is what runs, so a change is a reinstall by itay",
     match: (p) => p === "scripts/verify-deploy.sh" || p === "scripts/deploy-classify.mjs",
   },
+  {
+    name: "ci",
+    reason: "CI or readiness gate: a merge that edits the checks that judge it cannot approve its own deploy",
+    match: (p) => p.startsWith(".github/") || p === "scripts/deploy-readiness.sh",
+  },
 ];
 
 /** Major of a "MAJOR.MINOR" API version string, or null when it cannot be read. */

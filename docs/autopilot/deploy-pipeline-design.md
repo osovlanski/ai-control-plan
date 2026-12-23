@@ -1,6 +1,8 @@
 # Deploy pipeline design: from GitHub to the OCI box
 
-Status: **PROPOSED, design only (2026-12-15).** Nothing here is built or installed. No OCI host was
+Status: **PROPOSED, design only (2026-12-15), revised 2026-12-23 (section 11: the merge into `main`
+as the approval, under live workspace admission).** Where section 11 differs from sections 5 to 8, section 11
+wins. Nothing here is built or installed. No OCI host was
 read for this document; it was written in a cloud container from the repository and the project's
 notes. Every claim about the live box is marked **unverified** unless a repo doc states it, and the
 repo doc is named. Manual deploys continue unchanged until the owner moves a phase forward
@@ -243,6 +245,7 @@ points to the manual sequence.
 | `host` | `setup/**` | needs root (`aos-setup` with the password); the box copy of a wrapper never updates from git |
 | `contract-major` | the major of `CONTROL_PLANE_API_VERSION` changes | Cockpit consumes the API and checks versions; a major bump needs the Cockpit side too |
 | `guard` | `scripts/verify-deploy.sh` or the deploy script itself | the installed copies are what run; a change here is a reinstall by itay, not a deploy |
+| `ci` | `.github/**`, `scripts/deploy-readiness.sh` (added 2026-12-23) | the CI checks are part of the approval (section 11.4); a merge that edits the checks that judge it cannot approve its own deploy |
 | `auto` | anything else | |
 
 A config key that the new code needs and the box lacks cannot be detected from paths. The health
@@ -446,7 +449,133 @@ Actions only itay can do:
   only outside windows, so this costs latency, not correctness.
 - **Every claim in section 1 marked unverified** must be re-read on the box before phase 1.
 
+## 11. Revision 2026-12-23: the merge into `main` as the approval
+
+itay asked on 2026-12-23 that approving a change into `main` deploy it to the box by itself, with no deploy
+script typed there. This section says what that needs to be safe and what still stops for him. Nothing in
+it is built or installed on the box. Slices are in 11.7.
+
+### 11.1 What changed since 2026-12-15
+
+- **Workspace admission is live** (`guarded: true` on `main` since #592; switched on in production on
+  2026-12-23). A restart never opens or finishes a close (`runbook.md`, "Close and reopen the
+  workspace"). `workspace close` and `reopen` need the owner's workspace secret, which itay types with
+  `read -rs`. An automatic deploy must not hold that secret, so **it never closes or reopens the
+  workspace**. It deploys only while the workspace is `open` and nothing runs, and a restart leaves the
+  admission state as it was.
+- **Upgrades go through `setup/aos-hold`** (root), per `first-upgrade-procedure.md`, "Later upgrades".
+  The hold exists for exclusive control of the data: migrations, a restore, the first upgrade. The
+  `auto` class has no migration and no dependency change, so its restart is the plain user-unit restart
+  of section 6.6, with no root and no hold. Every class that needs the hold is a human class.
+- **Phase 0 was red on `main` from #592** (`9f4fa86`, `76e36f4`): the scratch plane had no admission
+  state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now gives the
+  scratch workspace the owner's one-time set-up (initialize, then reopen) when the build is guarded, as
+  the first-upgrade rehearsal does. The ten-green count of the phase 0 exit restarts from that fix.
+- **How often a merge would qualify.** Of the 283 merges into `main` from 2026-12-01 to 2026-12-23, each
+  against its first parent, 251 classify `auto` under the classes of 6.3 without `ci`, and 236 with it.
+  The rest are migrations (9), deps (11), host (11), guard (2) and CI (20); one merge can hit several.
+
+### 11.2 The trigger stays a pull from the box
+
+Option A stands. A user timer of the plane user, `aos-deploy.timer`, runs `aos-deploy --from-main` every
+10 minutes inside the allowed hours (11.4). It fetches `origin/main` anonymously over HTTPS and reads the
+public REST API anonymously. No GitHub workflow, secret, runner or inbound path is added. A merge goes
+live within about one timer interval after its CI finishes.
+
+### 11.3 What counts as the approval
+
+| | M. The merge is the approval (asked for) | T. A signed `deploy/*` tag (section 5, phase 2) |
+|---|---|---|
+| itay's step | merge the PR | merge, then sign and push a tag on his own device |
+| What the box checks | every first-parent commit from the deployed SHA to the target is a merge of a pull request into `main` whose `merged_by` is `osovlanski`, and no PR in the range has a head branch `os/*` (the Autopilot's publication branches) | `git verify-tag` against `/etc/aos/deploy-allowed-signers` |
+| Who else can approve | anyone holding itay's GitHub session, **or the plane's own D-3 token** (11.3.1) | nobody without the signing key, which is on neither GitHub nor the box |
+
+#### 11.3.1 The weakness of M, stated plainly
+
+The D-3 token is a fine-grained token of itay's own account with `contents:write` and
+`pull_requests:write`. GitHub cannot grant push without merge, and a merge made with that token shows
+`merged_by: osovlanski`. Under M the plane could therefore approve its own deploy. Today the plane has no
+merge code (no call to a merge endpoint in `apps/api/src` or `packages/` on 2026-12-23), D-10 forbids
+auto-merge, and the agent boundary keeps `aos-agent` away from the token, so it would take a plane bug
+together with a hostile model output reaching the plane user. That is unlikely, but nothing on the box can
+tell such a merge from itay's. What shrinks it:
+
+1. PRs from `os/*` branches (Autopilot work, written by agents) never deploy automatically: itay deploys them by hand.
+2. A ruleset on `main` (owner action in GitHub; its state is unreadable from here): pull request
+   required, required checks `check` and `readiness`, no force push, no direct push.
+3. A 15-minute cooling-off after the merge with a notification ("deploying `<sha>` at HH:MM; to stop,
+   `touch ~/.config/aos/deploy-freeze`"), so a merge itay did not make reaches his phone first.
+4. Later: move D-3 to a separate bot account or a GitHub App, so its merges have another `merged_by`
+   that the box refuses.
+
+**Recommendation: M with 1 to 3.** It is what itay asked for and fits about 85% of merges. T stays
+available as a stricter gate with the same box script.
+
+### 11.4 Gates of an automatic deploy
+
+All must hold, in this order. Every refusal leaves the running plane untouched and writes a record.
+
+1. No freeze file, the lock is free, and the last automatic deploy did not roll back (one
+   `ROLLED_BACK` stops automatic deploys until itay removes the freeze it sets).
+2. The target is the head of a fresh `origin/main` and newer than the deployed SHA.
+3. The approval check of 11.3 for the whole range, and the merge is at least 15 minutes old.
+4. CI for the **exact target SHA**: the check runs `check` (ci.yml) and `readiness`
+   (deploy-readiness.yml) both concluded `success`. Pending means try at the next tick. A failure means
+   refuse and notify.
+5. `deploy-classify` from the deployed SHA to the target is `auto`. The whole range counts, so one human
+   merge holds every later merge until itay upgrades by hand.
+6. The box is idle: workspace phase `open` (read only from the database; `closing`, `closed`, sealed or
+   unknown means the owner is at work: refuse without a notification); no non-final attempt; no active
+   task (6.1); the agent slice is empty; no window open or opening within 60 minutes; no restore pending;
+   enough free disk; between 08:00 and 22:00 box time, outside D-4's night window.
+7. The live checkout is clean and its `HEAD` is the last `PASS` record. While the guarded switch is still
+   a local edit in the live checkout, this refuses every deploy. The next manual upgrade removes the
+   edit.
+8. Install and build in a release directory (6.5) while the old release keeps serving, then
+   `pnpm config:check` from it against the live config.
+9. Backup (6.4), then the idle checks of 6 again, then the restart.
+10. The installed `verify-deploy.sh` with `STAMP=require`, plus two admission checks: `GET /api/admission`
+    is not 404 (the new build still enforces admission) and the phase is still `open`. Then the soak of
+    6.6.
+11. Any failure from 8 on: switch back to the previous release, restart, run the same gate, record
+    `ROLLED_BACK` or `ROLLBACK_FAILED`, set the freeze file, notify. The database is never restored
+    automatically. A rollback needs no restore because the `auto` class has no migration.
+
+### 11.5 What still stops for itay
+
+| Signal | What the box does | Path |
+|---|---|---|
+| `migration` | refuses, notifies with the paths | `first-upgrade-procedure.md`, "Later upgrades" (hold, close, reopen) |
+| `deps`, `host`, `guard`, `ci`, `contract-major` | refuses, notifies | the manual upgrade; for `host` and `guard`, a reinstall with `aos-setup` first |
+| an `os/*` PR, or a merge not made by `osovlanski` | refuses, notifies | manual |
+| the new build answers 404 on `/api/admission` | rolls back | a deliberate unguard is a manual change |
+| workspace not `open`, a window, active work | waits silently and tries again at the next tick | none |
+| a rollback happened | freezes automatic deploys | itay reads the record and removes the freeze |
+
+### 11.6 What itay decides, and what only he can do
+
+Decisions: M or T (11.3); the notification topic for deploy messages (its own 0600 file, not the
+notifier's); the hours and the cooling-off; release directories (they move the unit's working
+directory, a host change); root-owned install through `aos-setup` (recommended) or a plane-user copy.
+
+Only itay, on the box and in GitHub: install `aos-deploy` with copies of `verify-deploy.sh` and
+`deploy-classify.mjs` through `aos-setup` (the one root step), enable the user timer, switch the unit to
+release directories, and add the `main` ruleset. **No new sudo rule is needed**: git, pnpm, the backup
+unit and `systemctl --user` all run as the plane user. Each of these is its own go.
+
+### 11.7 Slices
+
+1. **This change** (CI only): deploy-readiness boots guarded builds again; the `ci` class; this section.
+2. CI only: `scripts/deploy-gate.mjs`, which reads the approval (11.3) and the CI result for an exact SHA
+   from the public API, tested against recorded answers, and the admission checks in `verify-deploy.sh`.
+3. `setup/aos-deploy --dry-run`: runs every gate of 11.4 and changes nothing. itay installs it and runs it
+   by hand for a few merges.
+4. Release directories and an owner-run real deploy. Exit as phase 1 (section 7): three `PASS` records
+   and one deliberate rollback drill.
+5. The timer. Enabling it is itay's go, and that is the moment merges start deploying by themselves.
+
 ## Verdict
 
-**SKIP.** Docs only: no runtime surface was changed or driven. No box was read; the box facts used
+Revision 2026-12-23: the readiness fix in the same change was driven (see its pull request). The design itself is
+**SKIP**. Original: **SKIP.** Docs only: no runtime surface was changed or driven. No box was read; the box facts used
 are either quoted from repo docs or marked unverified.
