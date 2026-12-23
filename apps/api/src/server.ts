@@ -57,6 +57,8 @@ import { ParentEstimates } from "./modules/parent-estimates.js";
 import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { DiffAuditService } from "./modules/diff-audit.js";
+import { reviewRules } from "./modules/review-rules.js";
+import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
@@ -210,6 +212,7 @@ export interface BuiltServer {
   app: FastifyInstance;
   registry: Registry;
   orchestrator: Orchestrator;
+  reviews: ReviewService;
   tasks: TaskStore;
   bus: TaskEventBus;
   checkpoints: CheckpointService;
@@ -253,7 +256,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -336,7 +339,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         if (admission && !admission.holds(ticket)) return; // a shadow may send the goal to its provider
         if (tasks.onCreated !== observe) return;
         const task = tasks.get(taskId);
-        if (!task) return;
+        if (!task || reviewRules(db, taskId)) return; // a review's goal is the plane's own text: nothing to classify
         for (const shadow of taskShadows) {
           const ask = () => shadow.observe(taskId, task.goal, task.task_kind);
           void (admission ? admission.track("task shadow", ask) : ask());
@@ -2124,11 +2127,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // C1 (API 2.44): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
   // commit), read from git objects through the same workspace authority the Harness uses. A flag is
   // information only: nothing here feeds verification, publication or the task state machine.
-  const diffAudit = new DiffAuditService(db, new TaskDiffReader(db, new WorkspaceAuthority({
+  const taskDiffs = new TaskDiffReader(db, new WorkspaceAuthority({
     repoAllowlist: config.repoAllowlist,
     worktreeRoot: join(config.dir, "worktrees"),
     ...(config.execution.agentUser ? { agentWorktreeRoot: config.execution.agentUser.worktreesRoot } : {}),
-  })), config.autopilot);
+  }));
+  const diffAudit = new DiffAuditService(db, taskDiffs, config.autopilot);
   app.get<{ Params: { id: string } }>("/api/tasks/:id/diff-audit", read.tasks, async (req, reply) => {
     try {
       const audit = await diffAudit.forTask(req.params.id);
@@ -2136,6 +2140,43 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return audit;
     } catch (err) {
       if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", check: err.check });
+      throw err;
+    }
+  });
+
+  // Reviews (API 2.48): another model reads a finished task's work at one commit. The POST creates and
+  // starts an ordinary read-only task (commands.write: never the narrow or the remote credential); the
+  // GET serves the reports and the plane's verdict. A verdict starts, merges and approves nothing.
+  const reviews = new ReviewService({
+    db, tasks, diffs: taskDiffs, now, log: app.log, revisionRequired: composer !== undefined && config.composer.requireRevision,
+    assistants: () => registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed })),
+    route: (taskId, assistantId) => orchestrator.routeTask(taskId, "intake", assistantId ? { override: assistantId } : {}),
+    settled: (taskId) => orchestrator.settled(taskId),
+  });
+  const wakeDependents = tasks.onTerminal;
+  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); };
+  app.addHook("onClose", () => reviews.idle());
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) =>
+    reviews.read(req.params.id) ?? reply.status(404).send({ error: "not found" }));
+  app.post<{ Params: { id: string }; Body: { assistantId?: unknown; criteria?: unknown } | null }>("/api/tasks/:id/reviews", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId" && k !== "criteria")) {
+      return refuse(reply, 400, "invalid_input", "body must be { assistantId?, criteria? }");
+    }
+    if (held(req)) return admissionRefused(reply);
+    try {
+      const ticket = tickets.get(req);
+      const created = await reviews.create(req.params.id, body, (work) => guarded(req, work), ticket);
+      const id = created.reviewTaskId;
+      const started = await launch(id, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
+      // A start refused before it took effect leaves the review task unstarted: nothing else would ever end it.
+      if (started.status >= 400 && tasks.get(id)?.state === "CREATED") tasks.transition(id, "CANCELLED");
+      if (started.status >= 400) return reply.status(started.status).send({ ...started.body, reviewTaskId: id });
+      return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: req.params.id, reviewTaskId: id });
+    } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+      if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message, err.extra);
+      if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", reason: "workspace_refused", check: err.check });
       throw err;
     }
   });
@@ -2736,7 +2777,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {

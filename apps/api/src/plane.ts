@@ -75,6 +75,8 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
     // P0-4/P0-6: an acceptance run a crash interrupted is `crashed` (replay or blocked) before anything dispatches.
     await acceptance?.reconcileOnBoot();
     await scheduler.reconcileOnBoot();
+    // API 2.48: a review that ended with the previous process still gets its verdict recorded.
+    await built.reviews.reconcile();
     built.releaseBoot();
     // P0-7b (§C.5): a restored database gets its one reconciliation now, off the boot path. It reads
     // GitHub and the disk and launches nothing; a start stays refused until its report is read back.

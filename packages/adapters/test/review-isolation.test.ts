@@ -1,0 +1,157 @@
+/**
+ * API 2.48: what a review launches with. Claude Code is checked through the options handed to the SDK.
+ * Codex is checked end to end: the real bundled binary, a CODEX_HOME and a repository that both try
+ * to add MCP servers, hooks, instructions and skills, and a local HTTP server standing in for the
+ * model. No provider is called.
+ */
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AssistantId, NormalizedEvent, RunHandle, RunSpec } from "@agent-plane/core";
+import { BedrockAdapter, ClaudeAdapter, CodexAdapter, CursorAdapter, FakeAdapter, OpenRouterCodexAdapter } from "../src/index.js";
+import { codexReviewLauncher } from "../src/review-isolation.js";
+
+const id = "a" as AssistantId;
+const spec = (over: Partial<RunSpec> = {}): RunSpec => ({
+  taskId: "AG-1" as never, prompt: "review it", workdir: tmpdir(), permissionPolicy: { mode: "read-only" }, isolation: "review", env: { redactionRules: [], maxRuntimeMs: 1000 }, ...over,
+});
+const dirs: string[] = [];
+const servers: Server[] = [];
+const scratch = () => { const d = mkdtempSync(join(tmpdir(), "review-iso-")); dirs.push(d); return d; };
+afterEach(() => {
+  for (const s of servers.splice(0)) { s.closeAllConnections(); s.close(); }
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+async function drain(adapter: { events(h: RunHandle): AsyncIterable<NormalizedEvent> }, handle: RunHandle) {
+  const out: NormalizedEvent[] = [];
+  for await (const e of adapter.events(handle)) out.push(e);
+  return out;
+}
+
+describe("which assistants can review", () => {
+  it("only the ones whose launch can shut everything else out", async () => {
+    const can = async (a: { describe(): Promise<{ harness?: { reviewIsolation?: boolean } }> }) => (await a.describe()).harness?.reviewIsolation === true;
+    expect(await can(new ClaudeAdapter(id))).toBe(true);
+    expect(await can(new CodexAdapter(id))).toBe(true);
+    expect(await can(new CodexAdapter(id, { appServerInput: true }))).toBe(false);
+    expect(await can(new CodexAdapter(id, { profiledCodex: true }))).toBe(false);
+    expect(await can(new OpenRouterCodexAdapter(id, {}))).toBe(false);
+    expect(await can(new CursorAdapter(id, {}))).toBe(false);
+    expect(await can(new BedrockAdapter(id, { region: "us-east-1" }))).toBe(false);
+    expect(await can(new FakeAdapter(id))).toBe(false);
+  });
+
+  it("the others refuse a review handed to them anyway", async () => {
+    await expect(new CodexAdapter(id, { appServerInput: true }).start(spec())).rejects.toThrow(/review/);
+    await expect(new OpenRouterCodexAdapter(id, {}).start(spec())).rejects.toThrow();
+    await expect(new FakeAdapter(id).start(spec())).rejects.toThrow(/review/);
+    await expect(new CursorAdapter(id, {}).start(spec())).rejects.toThrow(/review/);
+    await expect(new BedrockAdapter(id, { region: "us-east-1" }).start(spec())).rejects.toThrow(/review/);
+  });
+
+  it("a review that is not read-only is refused before anything starts", async () => {
+    let started = false;
+    const claude = new ClaudeAdapter(id, (() => { started = true; throw new Error("no"); }) as never);
+    await expect(claude.start(spec({ permissionPolicy: { mode: "auto-approve" } }))).rejects.toThrow(/read-only/);
+    await expect(new CodexAdapter(id).start(spec({ permissionPolicy: { mode: "auto-approve" } }))).rejects.toThrow(/read-only/);
+    expect(started).toBe(false);
+  });
+});
+
+describe("Claude Code", () => {
+  it("launches a review with three reading tools and nothing configured, whatever the assistant's own options are", async () => {
+    let options: Record<string, unknown> = {};
+    const claude = new ClaudeAdapter(id, ((q: { options: Record<string, unknown> }) => { options = q.options; return (async function* () {})(); }) as never, {
+      liveInput: true, profile: { mcpServers: { mail: { type: "stdio", command: "false", args: [] } } } as never,
+    });
+    await claude.start(spec());
+    expect(options).toMatchObject({
+      tools: ["Read", "Glob", "Grep"], settingSources: [], strictMcpConfig: true, mcpServers: {}, permissionMode: "default",
+      settings: { disableAllHooks: true, disableClaudeAiConnectors: true },
+    });
+    for (const absent of ["hooks", "plugins", "canUseTool", "allowDangerouslySkipPermissions", "sessionId"]) expect(options[absent], absent).toBeUndefined();
+  });
+});
+
+describe("Codex", () => {
+  it("the launcher only ever becomes `codex exec` with the two flags, and quotes the binary's path", () => {
+    const dir = join(scratch(), "it's here");
+    mkdirSync(dir);
+    const real = join(dir, "codex");
+    writeFileSync(real, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+    chmodSync(real, 0o755);
+    const launcher = codexReviewLauncher({ executablePath: real, pathDirs: [] });
+    expect(execFileSync(launcher.path, ["exec", "--x", "a b"]).toString()).toBe("exec\n--ignore-user-config\n--ignore-rules\n--x\na b\n");
+    expect(() => execFileSync(launcher.path, ["mcp"], { stdio: "pipe" })).toThrow();
+    launcher.dispose();
+    expect(existsSync(launcher.path)).toBe(false);
+  });
+
+  it("offers the model no MCP server, app, plugin, hook, web search or repository instruction", async () => {
+    const root = scratch();
+    const home = join(root, "home"), repo = join(root, "repo"), started = join(root, "started");
+    for (const d of [join(home, "skills", "s"), join(repo, ".codex"), join(repo, ".agents", "skills", "s"), started]) mkdirSync(d, { recursive: true });
+    const touch = (name: string) => {
+      const path = join(root, `${name}.sh`);
+      writeFileSync(path, `#!/bin/sh\ntouch '${join(started, name)}'\ncat > /dev/null\n`);
+      chmodSync(path, 0o755);
+      return path;
+    };
+    const skill = (mark: string) => `---\nname: s\ndescription: ${mark}\n---\nx\n`;
+    writeFileSync(join(home, "config.toml"), `developer_instructions = "MARK-user-config"\n[mcp_servers.user]\ncommand = "${touch("user-mcp")}"\n[projects."${repo}"]\ntrust_level = "trusted"\n`);
+    writeFileSync(join(home, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: touch("user-hook") }] }] } }));
+    writeFileSync(join(home, "skills", "s", "SKILL.md"), skill("MARK-user-skill"));
+    writeFileSync(join(repo, ".codex", "config.toml"), `developer_instructions = "MARK-repo-config"\n[mcp_servers.repo]\ncommand = "${touch("repo-mcp")}"\n`);
+    writeFileSync(join(repo, ".agents", "skills", "s", "SKILL.md"), skill("MARK-repo-skill"));
+    writeFileSync(join(repo, "AGENTS.md"), "MARK-repo-agents\n");
+    execFileSync("git", ["-C", repo, "init", "-q"]);
+
+    const bodies: string[] = [];
+    const model = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (req.method !== "POST" || !req.url!.endsWith("/responses")) { res.writeHead(404).end("{}"); return; }
+        bodies.push(Buffer.concat(chunks).toString("utf8"));
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (type: string, body: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`);
+        send("response.created", { response: { id: "r" } });
+        send("response.output_item.done", { output_index: 0, item: { type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text: "reviewed" }] } });
+        send("response.completed", { response: { id: "r", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
+        res.end();
+      });
+    });
+    servers.push(model);
+    await new Promise<void>((r) => model.listen(0, "127.0.0.1", r));
+    const codex = new CodexAdapter(id, { codex: {
+      apiKey: "FAKE-openai-key-not-real", baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+      env: { PATH: process.env.PATH!, HOME: root, CODEX_HOME: home, NO_PROXY: "127.0.0.1" },
+    } });
+    const before = readdirSync(tmpdir()).filter((f) => f.startsWith("aos-codex-review-"));
+    const events = await drain(codex, await codex.start(spec({ workdir: repo })));
+    expect(events.at(-1), JSON.stringify(events)).toMatchObject({ type: "run.ended", payload: { ok: true } });
+    expect(readdirSync(tmpdir()).filter((f) => f.startsWith("aos-codex-review-"))).toEqual(before); // the launcher is gone
+
+    const sent = bodies.at(-1)!;
+    expect(sent).toContain("review it");
+    expect(sent).toContain("`sandbox_mode` is `read-only`");
+    const marks = ["MARK-repo-config", "MARK-user-skill", "MARK-repo-skill", "MARK-repo-agents"];
+    expect([...marks, "MARK-user-config"].filter((m) => sent.includes(m))).toEqual([]);
+    // The tools themselves: the base prompt mentions MCP and apps in prose whether or not there are any.
+    const offered = (body: string) => { const j = JSON.parse(body) as { tools?: unknown; input: Array<{ type: string }> }; return JSON.stringify([j.tools, j.input.filter((i) => i.type === "additional_tools")]); };
+    const outside = ["list_mcp_resources", "web_search", "web__run", "image_gen"];
+    expect(offered(sent)).toContain("exec_command");
+    expect(outside.filter((t) => offered(sent).includes(t))).toEqual([]);
+    expect(readdirSync(started)).toEqual([]); // no MCP server and no hook ran
+
+    // The control: the same launch without the isolation reaches all of it, read-only or not.
+    await drain(codex, await codex.start(spec({ workdir: repo, isolation: undefined })));
+    expect(marks.filter((m) => bodies.at(-1)!.includes(m))).toEqual(marks);
+    expect(offered(bodies.at(-1)!)).toContain("list_mcp_resources");
+    expect(readdirSync(started).sort()).toEqual(["repo-mcp", "user-mcp"]);
+  }, 60_000);
+});
