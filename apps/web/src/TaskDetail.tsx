@@ -88,6 +88,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   // (not a button), once per request, so a stray Enter can never answer it.
   const approvalCard = useRef<HTMLDivElement>(null);
   const focusedApproval = useRef<string | null>(null);
+  const loaded = detail !== null;
   useEffect(() => {
     if (!focusApproval || !approval || focusedApproval.current === approval.requestId) return;
     const card = approvalCard.current;
@@ -95,7 +96,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
     focusedApproval.current = approval.requestId;
     card.scrollIntoView?.({ block: "center" });
     card.focus({ preventScroll: true });
-  }, [focusApproval, approval]);
+    // `loaded`: the stream can deliver the approval before the task is read, and the card renders only after it.
+  }, [focusApproval, approval, loaded]);
   const inFlight = useRef(new Set<string>());
   const answeredHere = useRef(new Set<string>());
   // Bumped by every stream approval frame, so a durable read that started earlier cannot clear it.
