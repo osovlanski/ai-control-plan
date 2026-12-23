@@ -1,0 +1,15 @@
+[Unit]
+Description=aos: deploy a merge into main, if every gate passes (deploy-pipeline-design.md section 12)
+# A user unit of the plane user. itay installs it root-owned in /etc/systemd/user and enables only the
+# timer. It runs the root-owned copy of the script, never the one in a checkout.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/aos/aos-deploy --from-main
+# 3 refused and 4 wait are ordinary answers. 1 (a failed deploy) and 2 (could not decide) mark the unit failed.
+SuccessExitStatus=3 4
+# Build, backup with its off-host copy, restart, soak, and a rollback if it comes to that.
+TimeoutStartSec=2h
+# Once it has switched, the script ignores a stop until it has a verdict. Give it that time.
+TimeoutStopSec=15min
+KillMode=mixed

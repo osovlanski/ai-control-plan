@@ -1541,3 +1541,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The cap is a ledger (`task_judge_spend`, migration 072) that reserves the worst case before sending. It uses a rolling 24 hours, because a calendar day allows two caps around midnight. A lost answer keeps its full reservation.
 - It uses the existing task-shadow hook, not the provider chain: `TypeSafeDecisionProvider` claims only tool-gate keys, and widening it would change what the activation gate sees (I-D8).
 - Drive: PASS on a real plane process with a fake Jev. No live call was made.
+
+## 2026-12-23: aos-deploy can deploy and roll back; timer written, nothing installed (PROPOSED)
+
+- **Built:** `setup/aos-deploy --adopt | --run | --from-main` and `aos-deploy.service/.timer`. Design and the owner's set-up steps: `deploy-pipeline-design.md` section 12. Merges deploy by themselves only after itay installs it, adopts the checkout and enables the timer.
+- **Layout after adoption:** the operator checkout path is a link to `aos-releases/<dir>`. Node resolves it, so `import.meta.url === argv[1]` guards fail for a script started through the link by absolute path (it exits 0 and does nothing). Start such scripts relative to the working directory.
+- **Found by the drive, not by the tests:** systemd forgets the `InvocationID` of a finished oneshot, so its journal is read by time; `git fetch` exits 0 without the ref when the source is shallow; `git worktree repair` does nothing while the old path still resolves through a link.
