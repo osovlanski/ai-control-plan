@@ -129,7 +129,7 @@ Write:
                                may not be independent. Read the result with task reviews.
   fix <id> [--assistant <id>]  start a task that fixes what the newest review of this task found,
                                from the reviewed commit (GET /api/tasks/:id/reviews,
-                               POST /api/tasks/:id/reviews/:reviewId/fix, API 2.49; tasks.read,
+                               POST /api/tasks/:id/reviews/:id/fix, API 2.49; tasks.read,
                                commands.write). By default the assistant that did the work fixes it.
                                Review the new task when it ends.
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
