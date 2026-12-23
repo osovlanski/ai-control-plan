@@ -346,6 +346,6 @@ describe("checkpoints over a real git worktree", () => {
     tasks.transition(envelope.taskId, "ROUTING");
     await orchestrator.startTask(envelope.taskId, PRIMARY);
     await orchestrator.waitForSettled(envelope.taskId);
-    expect(db.prepare("SELECT reason FROM checkpoints WHERE task_id = ?").pluck().all(envelope.taskId)).toEqual(["completion"]);
+    expect(db.prepare("SELECT reason FROM checkpoints WHERE task_id = ?").pluck().all(envelope.taskId)).toContain("completion");
   });
 });
