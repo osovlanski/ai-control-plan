@@ -45,7 +45,10 @@ export function operatorPreview(goal: string, nowMs: number, recommend?: Preview
     const effort = effortLevelFor(intent.profile, classification).level;
     const rec = recommend?.(intent);
     if (!rec) return { id, effort, modelStatus: "no-evidence", proposal: null };
-    const clarity = winnerClarity(rec);
+    // Speed and price say nothing about whether a model can do the work, so a coding or review part
+    // needs coding evidence. A docs part, or another read-only request, does not.
+    const needsCoding = id === "single" ? classification.taskKind === "coding" || classification.taskKind === "review" : id !== "docs";
+    const clarity = winnerClarity(rec, { requires: needsCoding ? ["coding"] : [] });
     const winner = clarity.status === "ranked" ? rec.candidates.find(c => c.label === clarity.winner) : undefined;
     if (!winner) return { id, effort, modelStatus: clarity.status === "ranked" ? "no-evidence" : clarity.status, proposal: null };
     const seen = winner.dimensions.map(d => d.prior?.observedAt).filter((t): t is string => !!t).sort();

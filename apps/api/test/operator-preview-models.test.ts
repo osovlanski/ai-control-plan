@@ -101,7 +101,8 @@ describe("operator preview model proposals (2.46)", () => {
 
 describe("operatorPreview with a recommender", () => {
   const rec = (totals: Array<[string, number]>): ModelRecommendation => ({
-    candidates: totals.map(([label, total]) => ({ label, assistantId: label.split("/")[0], selector: label.split("/")[1], eligible: true, total, evidenceCoverage: 1, dimensions: [], filterFailures: [], advisories: [] })),
+    classification: { weights: { coding: 1, speed: 0, cost: 0 } },
+    candidates: totals.map(([label, total]) => ({ label, assistantId: label.split("/")[0], selector: label.split("/")[1], eligible: true, total, evidenceCoverage: 1, dimensions: [{ dimension: "coding", score: total }], filterFailures: [], advisories: [] })),
   }) as unknown as ModelRecommendation;
 
   it("keeps a withheld part withheld and never asks the recommender about it", () => {
@@ -118,5 +119,12 @@ describe("operatorPreview with a recommender", () => {
     expect(close.single).toMatchObject({ modelStatus: "no-clear-winner", proposal: null });
     const none = operatorPreview("Implement the quota helper", clock.getTime(), () => undefined);
     expect(none.single).toMatchObject({ modelStatus: "no-evidence", proposal: null });
+  });
+
+  it("needs coding evidence for code, tests and review, not for docs", () => {
+    const fast = { classification: { weights: { coding: 0.5, speed: 0.25, cost: 0.25 } }, candidates: [{ label: "claude/haiku", assistantId: "claude", selector: "haiku", eligible: true, total: 0.8, evidenceCoverage: 0.5,
+      dimensions: [{ dimension: "coding" }, { dimension: "speed", score: 0.9 }, { dimension: "cost", score: 0.7 }] }] } as unknown as ModelRecommendation;
+    const out = operatorPreview("Implement the quota helper, add tests, review the implementation and write a short release note", clock.getTime(), () => fast);
+    expect(out.phases.map(p => [p.id, p.modelStatus])).toEqual([["code", "no-evidence"], ["tests", "no-evidence"], ["review", "no-evidence"], ["docs", "ranked"]]);
   });
 });

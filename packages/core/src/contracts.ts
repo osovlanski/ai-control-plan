@@ -209,7 +209,8 @@
 // 2.46 (additive, model split slice 2b): POST /api/operator/preview scores each part (and the whole request)
 // with K13 in shadow. `modelStatus` adds `ranked` (proposal set: assistantId, model, effort) and
 // `no-clear-winner` (the leader's lead is under CLEAR_WINNER_MARGIN, proposal null). `evidenceAsOf` is the
-// newest prior observation behind a ranked proposal. Nothing is persisted and no task is read.
+// newest prior observation behind a ranked proposal. A leader whose evidence covers under half of the part's
+// weight (MIN_RANKED_COVERAGE) stays `no-evidence`. Nothing is persisted and no task is read.
 export const CONTROL_PLANE_API_VERSION = "2.46";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
