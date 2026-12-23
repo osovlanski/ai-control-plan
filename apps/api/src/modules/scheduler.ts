@@ -4,6 +4,7 @@ import { canTransition, PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, isTe
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
+import { SiblingBaseError, type SiblingBase } from './sibling-base.js';
 import type { DispatchComposition, Orchestrator, RecomposeOrigin } from './orchestrator.js';
 import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
@@ -701,6 +702,10 @@ export class Scheduler {
   private record(taskId: string, type: SchedulerEvent['type'], generation?: number, dispatchId?: string, payload: Record<string, unknown> = {}): void {
     this.d.db.prepare('INSERT INTO scheduler_events(task_id,generation,dispatch_id,type,at,payload) VALUES(?,?,?,?,?,?)')
       .run(taskId, generation ?? null, dispatchId ?? null, type, this.iso(), JSON.stringify(redactValue(payload)));
+  }
+  /** Durable evidence of what a dependent subtask was built on, and of a sibling it started without. */
+  recordSiblingBase(taskId: string, base: SiblingBase): void {
+    this.record(taskId, 'dependency.base', this.condition(taskId)?.generation, undefined, { ...base });
   }
   publish(taskId: string): void {
     if (this.d.db.inTransaction) return;
@@ -1404,6 +1409,12 @@ export class Scheduler {
       // left reserved for the sweep to retry and not counted as an automatic wake.
       if (error instanceof AutopilotLaunchRefused && this.dispatch(id).phase === 'reserved') {
         this.autopilotPark(dispatch, error.reason, error.detail);
+        return;
+      }
+      // Thrown while the worktree is prepared, before `start_attempted`: no provider was called. The operator
+      // repairs the branches or gives the task another wait, which `harness_error` allows and `intervention_required` does not.
+      if (error instanceof SiblingBaseError && this.dispatch(id).phase === 'reserved') {
+        this.block(dispatch, error.message, 'harness_error');
         return;
       }
       // The commit refused the start for a changed account and dropped the attempt: nothing ran. The dispatch

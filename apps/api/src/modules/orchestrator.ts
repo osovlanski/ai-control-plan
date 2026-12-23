@@ -69,6 +69,7 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
+import { SiblingBaseResolver } from "./sibling-base.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
@@ -300,6 +301,9 @@ export class Orchestrator {
    * flight at once (one worktree per competing assistant).
    */
   private active = new Map<string, ActiveRun>();
+  /** Legacy settlements still running. A task is COMPLETED here before its completion checkpoint is committed. */
+  private readonly settling = new Map<string, Promise<void>>();
+  private readonly siblingBase: SiblingBaseResolver;
   /** Tasks with a manual handoff in flight (`handoff` is single-flight per task). */
   private readonly handoffsInFlight = new Set<string>();
   /** How long a manual handoff waits for its source's cancel acknowledgment and drain; injectable for tests. */
@@ -529,7 +533,9 @@ export class Orchestrator {
      * carries no recommendation, and with it nothing about execution changes.
      */
     private modelCatalog?: ModelCatalogService,
-  ) {}
+  ) {
+    this.siblingBase = new SiblingBaseResolver(db, async (id) => { await this.settling.get(id); });
+  }
 
   /** qcq-04b part 2b: the execution path a direct `/start` of this task takes (packet 2.2 Harness-only rule). */
   directPath(taskId: string): "harness" | "legacy" {
@@ -912,7 +918,11 @@ export class Orchestrator {
       // composer's base or the clone's HEAD, so the publication is a fast-forward of `os/<item>`.
       const autopilotBase = this.autopilot?.baseCommitOf(taskId);
       if (this.autopilot?.owns(taskId) && !autopilotBase) throw new Error(`Task ${taskId} is an autopilot task with no reservation commit`);
-      const baseCommit = autopilotBase ?? options.composition?.baseCommit;
+      // A subtask that waited on a sibling builds on that sibling's work, not on the composer's base or HEAD.
+      const sibling = autopilotBase ? undefined : await this.siblingBase.resolve(taskId, envelope.repository.path);
+      if (sibling && (sibling.baseCommit || sibling.missing.length)) this.scheduler?.recordSiblingBase(taskId, sibling);
+      if (sibling?.missing.length) this.notice(taskId, "warn", `Started without the work of ${sibling.missing.join(", ")}, which did not complete.`);
+      const baseCommit = autopilotBase ?? sibling?.baseCommit ?? options.composition?.baseCommit;
       const worktree = await this.parallelContinuationWorktree(taskId, envelope.repository.path) ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
@@ -1433,9 +1443,10 @@ export class Orchestrator {
       this.active.delete(run.runId);
       const ok = endedOk ?? false;
       if (!streamEnded && iter) this.drainUnconsumed(run, iter);
-      void this.settleRun(run, ok, streamEnded).catch(() => {
+      const settling = this.settleRun(run, ok, streamEnded).catch(() => {
         // Settling is best-effort: a shutting-down process must not raise here.
-      });
+      }).finally(() => { if (this.settling.get(run.taskId) === settling) this.settling.delete(run.taskId); });
+      this.settling.set(run.taskId, settling);
     }
   }
 

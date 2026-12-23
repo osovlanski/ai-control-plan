@@ -185,6 +185,22 @@ export async function commitCheckpoint(worktreePath: string, message: string, op
   return wtGit(worktreePath, ["rev-parse", "HEAD"], opt);
 }
 
+/** The commit a local branch points at. */
+export async function branchHead(repoPath: string, branch: string): Promise<string> {
+  return git(repoPath, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+}
+
+/** Whether `ancestor` is reachable from `commit` (a commit is its own ancestor). */
+export async function isAncestor(repoPath: string, ancestor: string, commit: string): Promise<boolean> {
+  try {
+    await git(repoPath, ["merge-base", "--is-ancestor", ancestor, commit]);
+    return true;
+  } catch (err) {
+    if ((err as { code?: unknown }).code === 1) return false; // git's "no"; anything else is a failure
+    throw err;
+  }
+}
+
 export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
   await git(repoPath, ["worktree", "remove", "--force", worktreePath]);
 }

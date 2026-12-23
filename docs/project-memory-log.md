@@ -1553,3 +1553,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - The seven models of price revision 2026-10-30 were read again on the live pricing page and are unchanged. They are now also in revision 2026-12-23, because a manual price expires 60 days after it was read, so the old rows end on 2026-12-29. **These end on 2027-02-21, and nothing renews them by itself.** The living catalog slice (scan on a schedule or on request) has to cover prices too.
 - Opus 4.1 and Sonnet 4.5 (revision 2026-09-08) stay expired: no adapter advertises them.
+
+## 2026-12-23: a dependent subtask starts from its sibling's work (SHIPPED)
+
+- Every task branch was cut at HEAD, so a subtask that waited on a sibling ran after it without seeing its changes. It now starts at the sibling's commit (`sibling-base.ts`), recorded as `dependency.base`. A plain task with a dependency wait is still only ordered.
+- Siblings whose work diverged, or cannot be read, park the subtask as `harness_error`, not `intervention_required`: only the former accepts a new wait, so the other is a dead end.
