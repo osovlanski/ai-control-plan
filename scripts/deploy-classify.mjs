@@ -50,7 +50,7 @@ export const HUMAN_CLASSES = [
   {
     name: "guard",
     reason: "deploy guard: the installed copy is what runs, so a change is a reinstall by itay",
-    match: (p) => p === "scripts/verify-deploy.sh" || p === "scripts/deploy-classify.mjs",
+    match: (p) => p === "scripts/verify-deploy.sh" || p === "scripts/deploy-classify.mjs" || p === "scripts/deploy-gate.mjs",
   },
   {
     name: "ci",
