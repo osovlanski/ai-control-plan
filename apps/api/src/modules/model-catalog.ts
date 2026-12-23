@@ -125,6 +125,8 @@ export const PRICE_SEED_VERSION = '2026-10-30';
  * evidence row can do that.
  */
 export const PRICE_SEED_OBSERVED_AT = '2026-10-30T00:00:00.000Z';
+/** The 2026-12-23 revisions: the 5.6 models and Fable 5.2, and Haiku 5.5 priced at its upper tier. */
+export const PRICE_SEED_2026_12_23 = '2026-12-23';
 
 type SeedEntry = { modelId: string; provider: string; aliases?: string[]; price: Omit<ModelPriceEvidence, 'provenance' | 'pricingVersion'> };
 interface PriceSeedRevision {
@@ -148,7 +150,7 @@ const anthropic = (modelId: string, inputPerMtok: number, outputPerMtok: number,
  * 2026-10-30 deliberately leaves unpriced:
  * - `claude-haiku-5-5`: its price depends on prompt length (up to / over 100,000
  *   tokens) and `ModelPriceEvidence` has no tier, so one row would misprice one
- *   of the two.
+ *   of the two. (2026-12-23 prices it at the upper tier as a bound; see below.)
  * - Codex (`openai:default`): the adapter advertises `default` and reports no
  *   resolved model, and the CLI picks "a recommended model" when config.toml
  *   names none (developers.openai.com/codex/models). There is no model id a
@@ -196,6 +198,17 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
       anthropic('claude-fable-5-2', 8, 40, 0.2, 10),
       anthropic('claude-opus-5-6', 4, 20, 0.2, 5, ['opus']),
       anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5, ['sonnet']),
+    ],
+  },
+  {
+    // Haiku 5.5 is priced by prompt length and a price row has no tier. The row records the
+    // over-100,000-token tier as an upper bound: it never undercounts, and it overstates a
+    // shorter run up to 5x (the lower tier is $0.10 / $0.50 / $0.01 / $0.125).
+    version: PRICE_SEED_2026_12_23,
+    observedAt: '2026-12-23T00:00:00.000Z',
+    source: 'https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5 over-100k-token tier, an upper bound that overstates shorter prompts)',
+    entries: [
+      anthropic('claude-haiku-5-5', 0.5, 2.5, 0.05, 0.625),
     ],
   },
 ];

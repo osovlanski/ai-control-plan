@@ -902,6 +902,8 @@ describe('grounded AA effort rows', () => {
     await built.modelCatalog.refresh();
     // Reviewed rows establish nothing; both entries here come from the price seed and carry its priors.
     expect(observations.some((observation) => observation.establishes)).toBe(false);
+    // Haiku 5.5 has a manual price seed since 2026-12-23, so its identity comes from that seed, never from AA.
+    expect(built.modelCatalog.resolve('anthropic:claude-haiku-5-5').entry?.provenance.source).toBe('manual');
     // Independent provider-reported identities unlock only the exact effort priors.
     db.prepare("INSERT INTO assistants(id, provider) VALUES ('served-by', 'anthropic')").run();
     db.prepare("INSERT INTO tasks(id,goal,envelope,created_at,updated_at) VALUES ('AG-9','g','{}','t','t')").run();

@@ -124,10 +124,11 @@ export class ClaudeAdapter implements AgentAdapter {
       assistantId: this.id,
       provider: "anthropic",
       core: {
-        // Aliases the CLI resolves; enriched from supportedModels() after first live run.
+        // Aliases the CLI resolves. The list is static: nothing enriches it from the CLI.
         models: [
           { id: "opus", displayName: "Claude Opus (alias)" },
           { id: "sonnet", displayName: "Claude Sonnet (alias)" },
+          { id: "haiku", displayName: "Claude Haiku (alias)" },
         ],
         canResume: true,
         canMcp: true,

@@ -15,7 +15,7 @@ describe("declared model lists", () => {
   it("says where each adapter's model list comes from, and admits when it is a placeholder", async () => {
     const claude = await new ClaudeAdapter(id("claude")).describe();
     // Selector aliases the CLI accepts — local config, not a provider catalog.
-    expect(claude.core.models.map((m) => m.id)).toEqual(["opus", "sonnet"]);
+    expect(claude.core.models.map((m) => m.id)).toEqual(["opus", "sonnet", "haiku"]);
     expect(claude.evidence.source).toBe("local-config");
 
     const codex = await new CodexAdapter(id("codex")).describe();
