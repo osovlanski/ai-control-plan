@@ -1,0 +1,11 @@
+[Unit]
+Description=aos: look for a merge into main to deploy (deploy-pipeline-design.md section 12)
+
+[Timer]
+# Every 10 minutes from 08:00 to 21:50 local time. The script checks the hours again by itself.
+# A run that is still going is never started twice. A missed run is not caught up: the next one does it.
+OnCalendar=*-*-* 08..21:00/10:00
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

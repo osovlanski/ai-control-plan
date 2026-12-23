@@ -1,128 +1,10 @@
-// Deploy pipeline slice 3: setup/aos-deploy --dry-run runs the gates of design section 11.4 that come
-// before any change, and changes nothing. Driven as a process against a throwaway "GitHub" (a bare repo
-// plus a local HTTP server that answers like the public API), a live checkout, and a plane home whose
-// database has every real migration.
-import { execFile, execFileSync } from "node:child_process";
+// setup/aos-deploy --dry-run runs the gates of design section 11.4 that come before any change, and changes nothing.
 import { createHash } from "node:crypto";
-import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { openDb } from "../src/db/index.js";
-import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const script = path.join(repoRoot, "setup/aos-deploy");
-const root = mkdtempSync(path.join(tmpdir(), "aos-deploy-"));
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid",
-  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
-};
-const NOW = "2026-12-23T12:00:00Z";
-const OLD = "2026-12-23T11:00:00Z";
-
-// ---- the fake GitHub API (the same shape deploy-gate.test.ts drives) -----------------------------
-let pulls: Map<string, object[]>;
-let prs: Map<number, object>;
-let runs: Map<string, object[]>;
-let server: Server;
-let api = "";
-beforeAll(async () => {
-  server = createServer((req, res) => {
-    const send = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
-    const p = new URL(req.url ?? "/", "http://x").pathname;
-    let m = /^\/repos\/o\/r\/commits\/([0-9a-f]{40})\/pulls$/.exec(p);
-    if (m) return send(200, pulls.get(m[1]!) ?? []);
-    m = /^\/repos\/o\/r\/pulls\/(\d+)$/.exec(p);
-    if (m) return prs.has(Number(m[1])) ? send(200, prs.get(Number(m[1]))) : send(404, {});
-    m = /^\/repos\/o\/r\/commits\/([0-9a-f]{40})\/check-runs$/.exec(p);
-    if (m) return send(200, { check_runs: runs.get(m[1]!) ?? [] });
-    send(404, {});
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
-afterAll(async () => {
-  await new Promise<void>((r) => server.close(() => r()));
-  rmSync(root, { recursive: true, force: true });
-});
-beforeEach(() => { pulls = new Map(); prs = new Map(); runs = new Map(); });
-
-// ---- one box -------------------------------------------------------------------------------------
-let n = 0;
-let prNumber = 500;
-function box() {
-  const dir = path.join(root, `b${n++}`);
-  const origin = path.join(dir, "origin");
-  const work = path.join(dir, "work");
-  const op = path.join(dir, "operator");
-  const home = path.join(dir, "home");
-  const plane = path.join(home, ".agent-plane", "personal");
-  for (const d of [origin, work, home, plane]) mkdirSync(d, { recursive: true });
-  const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "commit.gpgsign=false", ...args], { env: GIT_ENV, encoding: "utf8" }).trim();
-  g(origin, "init", "-q", "--bare", "-b", "main");
-  g(work, "init", "-q", "-b", "main");
-  writeFileSync(path.join(work, "a.txt"), "0\n");
-  mkdirSync(path.join(work, "packages/core/src"), { recursive: true });
-  writeFileSync(path.join(work, "packages/core/src/contracts.ts"), 'export const CONTROL_PLANE_API_VERSION = "2.45";\n');
-  g(work, "add", "-A"); g(work, "commit", "-q", "-m", "base");
-  g(work, "remote", "add", "origin", origin);
-  g(work, "push", "-q", "origin", "main");
-  execFileSync("git", ["clone", "-q", origin, op], { env: GIT_ENV });
-  const deployed = g(op, "rev-parse", "HEAD");
-
-  /** A PR merged into main by the owner, pushed, with green CI on it. */
-  const merge = (files: Record<string, string> = { "a.txt": `${prNumber}\n` }) => {
-    const head = `claude/x-${prNumber}`;
-    g(work, "checkout", "-q", "-b", head);
-    for (const [f, t] of Object.entries(files)) {
-      mkdirSync(path.dirname(path.join(work, f)), { recursive: true });
-      writeFileSync(path.join(work, f), t);
-    }
-    g(work, "add", "-A"); g(work, "commit", "-q", "-m", `work ${prNumber}`);
-    g(work, "checkout", "-q", "main");
-    g(work, "merge", "-q", "--no-ff", "-m", `Merge pull request #${prNumber}`, head);
-    g(work, "push", "-q", "origin", "main");
-    const sha = g(work, "rev-parse", "HEAD");
-    const pr = { number: prNumber++, merge_commit_sha: sha, merged: true, merged_by: { login: "osovlanski" }, merged_at: OLD, head: { ref: head }, base: { ref: "main" } };
-    pulls.set(sha, [pr]); prs.set(pr.number, pr);
-    runs.set(sha, [{ id: 1, name: "check", status: "completed", conclusion: "success" }, { id: 2, name: "readiness", status: "completed", conclusion: "success" }]);
-    return sha;
-  };
-
-  const dbPath = path.join(plane, "agent-plane.db");
-  const db = openDb(dbPath);
-  const admission = (phase: "open" | "closed" | "none") => {
-    if (phase === "none") return;
-    recordAdmission(db, { workspace: "personal", operation: "initialize-1", actor: "test", reason: "first-setup", action: "initialize", prior: "open", expected: null });
-    if (phase === "open") {
-      recordAdmission(db, { workspace: "personal", operation: "reopen-1", actor: "test", reason: "test", action: "reopen", expected: readAdmission(db, "personal")! });
-    }
-  };
-  const cgroup = path.join(dir, "cgroup");
-  mkdirSync(cgroup);
-
-  const run = (env: Record<string, string> = {}, args = ["--dry-run"]): Promise<{ code: number | null; out: string }> =>
-    new Promise((resolve) => {
-      execFile("bash", [script, ...args], {
-        encoding: "utf8",
-        env: {
-          PATH: process.env.PATH ?? "", HOME: home, TZ: "UTC", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
-          OP: op, PLANE_DIR: plane, REPO_URL: origin, GITHUB: "o/r", DEPLOY_GATE_API: api, NOW,
-          CGROUP_ROOT: cgroup, PROC_ROOT: path.join(dir, "proc"), AGENT_USER: userInfo().username, DISK_MIN_MB: "1",
-          ...env,
-        },
-      }, (error, out, err) => resolve({ code: error ? (typeof error.code === "number" ? error.code : null) : 0, out: out + err }));
-    });
-  return { dir, op, home, plane, dbPath, db, deployed, merge, admission, cgroup, run, g };
-}
-
-const lines = (out: string, kind: string) => out.split("\n").filter((l) => l.startsWith(kind)).map((l) => l.slice(kind.length).trim());
+import { describe, expect, it } from "vitest";
+import { NOW, box, lines, prNumber, prs } from "./helpers/aos-deploy-box.js";
 
 describe("aos-deploy --dry-run: a deploy would start", () => {
   it("an owner's merge with green CI on an idle box with the workspace open: exit 0, and nothing changed", async () => {
@@ -240,19 +122,29 @@ describe("aos-deploy --dry-run: wait, nothing is wrong (exit 4)", () => {
 });
 
 describe("aos-deploy: never a go by accident (exit 2)", () => {
-  it("without --dry-run, with a bad target, an unreachable main, or a missing helper", async () => {
+  it("without a mode, with a bad target, an unreachable main, or a missing database", async () => {
     const b = box();
     b.admission("open");
     b.merge();
-    const real = await b.run({}, []);
-    expect(real.code).toBe(2);
-    expect(real.out).toContain("only --dry-run exists");
+    const none = await b.run({}, []);
+    expect(none.code).toBe(2);
+    expect(none.out).toContain("say what to do");
+    expect((await b.run({}, ["--dry-run", "--run"])).code).toBe(2);
     expect((await b.run({}, ["--dry-run", "--target", "main"])).code).toBe(2);
+    expect((await b.run({}, ["--from-main", "--target", "0".repeat(40)])).code).toBe(2);
     const offline = await b.run({ REPO_URL: path.join(b.dir, "nowhere") });
     expect(offline.out).toContain("BLOCKED fetch:");
     expect(offline.code).toBe(2);
     const gone = await b.run({ PLANE_DIR: path.join(b.dir, "no-plane") });
     expect(gone.out).toContain("BLOCKED database:");
     expect(gone.code).toBe(2);
+  });
+
+  it("nothing new on main is not a refusal", async () => {
+    const b = box();
+    b.admission("open");
+    const { code, out } = await b.run();
+    expect(out).toContain(`UP TO DATE: ${b.deployed}`);
+    expect(code).toBe(4);
   });
 });

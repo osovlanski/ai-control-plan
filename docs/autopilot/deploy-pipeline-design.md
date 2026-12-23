@@ -2,7 +2,7 @@
 
 Status: **PROPOSED, design only (2026-12-15), revised 2026-12-23 (section 11: the merge into `main`
 as the approval, under live workspace admission).** Where section 11 differs from sections 5 to 8, section 11
-wins. Nothing here is built or installed. No OCI host was
+wins, and section 12 describes what is built. Nothing here is installed or enabled on the box. No OCI host was
 read for this document; it was written in a cloud container from the repository and the project's
 notes. Every claim about the live box is marked **unverified** unless a repo doc states it, and the
 repo doc is named. Manual deploys continue unchanged until the owner moves a phase forward
@@ -580,12 +580,99 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
    Exit codes: 0 would deploy, 3 refused, 4 wait, 2 blocked. Without `--dry-run` it does nothing. To try
    it, itay installs it root-owned with the two scripts (header of the file) and runs it by hand for a
    few merges. Gate 10's admission checks come with the real run in slice 4.
-4. Release directories and an owner-run real deploy. Exit as phase 1 (section 7): three `PASS` records
-   and one deliberate rollback drill.
-5. The timer. Enabling it is itay's go, and that is the moment merges start deploying by themselves.
+4. **Built (2026-12-23), not installed:** release directories and an owner-run real deploy, section 12.
+   Exit as phase 1 (section 7): three `PASS` records and one deliberate rollback drill.
+5. **Built (2026-12-23), not installed:** the timer and the unattended mode, section 12. Enabling it is
+   itay's go, and that is the moment merges start deploying by themselves.
+
+## 12. What is built: the real run and the timer
+
+`setup/aos-deploy` has four modes. The gates are those of 11.4, and all of them run in every mode.
+
+| Mode | Who | What |
+| --- | --- | --- |
+| `--dry-run` | anyone on the box | the gates before a change; changes nothing |
+| `--adopt` | itay, once | the live checkout moves to `aos-releases/adopted-<stamp>` and a link takes its place; no restart |
+| `--run [--target SHA]` | itay | one deploy. His typed `yes` replaces the cooling-off, the hours and the announcement |
+| `--from-main` | `aos-deploy.timer` | one deploy, unattended |
+
+### 12.1 One deploy
+
+1. All gates. The running release must also pass `verify-deploy` sections 1, 2 and 4: a rollback is judged
+   by the same check, so a plane that fails it already gives no usable answer.
+2. Build `aos-releases/<sha>/`, a clone of its own, while the old release keeps serving. A `<sha>.ready`
+   file marks a whole build, and a later run reuses it.
+3. `config:check` from the new release on the live config. It must also print `config ok:`. A check that
+   prints nothing did not run.
+4. `aos-backup.service`. Its journal must say `"integrity": "ok"` and `off-host copy done`.
+5. The idle gates, the freeze file, the checkout and the config again. If anything moved, the run waits
+   and nothing was touched.
+6. Write `deployments/in-progress.json`, move the link with one rename, restart the unit. From here a
+   closed SSH session or Ctrl-C does not stop it.
+7. Judge: the installed `verify-deploy.sh` (all sections, `STAMP=require`), `GET /api/admission` answers
+   401 (a build without admission answers 404), 120 s of soak with no restart and no fatal log line, the
+   same number of migrations, and an unchanged admission state.
+8. `PASS`: keep the newest three builds. The live one, the previous one, the adopted checkout and any
+   release with worktrees are never removed.
+9. Anything else after step 6: write the freeze file, move the link back, restart, judge the old release
+   the same way, and record `ROLLED_BACK` or `ROLLBACK_FAILED`. The database is never restored.
+
+### 12.2 Rules that differ from sections 6 and 11, and why
+
+- **`HEAD` need not be the last `PASS` record** (gate 7). Every manual upgrade would otherwise block
+  automatic deploys. The checkout must be clean and on `main`, and it must pass its own check.
+- **Error-level log lines do not fail the soak, fatal ones do.** One failed provider probe logs an error,
+  and it must not undo a good deploy. The heartbeat check of 6.6 step 6 is not built.
+- **itay closing the workspace during a deploy** is recorded and is not a failure. A phase that moves
+  without a new admission event is.
+- **A target that failed once is not tried again by the timer.** A new merge or `--run` is needed.
+- **After a rollback, removing the freeze file is the acknowledgement.** The index line records that the
+  run set the file. If it could not, the last record alone refuses.
+- **An interrupted deploy is not repaired by itself.** `in-progress.json` makes every later run refuse
+  until itay has looked at the plane and removed it.
+- **No announcement, no unattended deploy.** The timer mode refuses without a topic file, and a message that
+  cannot be sent stops the run. The deploy waits 15 minutes from the announcement of that exact commit.
+  A merge made at night is announced at 08:00 and goes live from about 08:20.
+- **GitHub is asked only when the answer matters.** Anonymous reads are limited to 60 an hour, and a range
+  costs two per merge.
+- **A refusal is told and recorded once per reason**, not every ten minutes. Six undecided runs in a row
+  are told once.
+
+### 12.3 Set-up, in order. Every step is itay's, on the box, and each is its own go
+
+The manual upgrade that brings this file to the box comes first. From the upgraded checkout:
+
+```bash
+cd ~/workspace/personal/ai-control-plan-operator
+sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
+sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
+/usr/local/lib/aos/aos-deploy --dry-run     # exit 0 or 4
+/usr/local/lib/aos/aos-deploy --adopt       # no restart
+/usr/local/lib/aos/aos-deploy --run         # after the next ordinary merge; three times, on different merges
+```
+
+`--adopt` lists the files that git does not track in the checkout. A new release will not have them, so
+read that list first. Sessions that were started inside the checkout keep working in the adopted
+directory and need a restart to see a newer release.
+
+The rollback drill is a merge that cannot start, on a day without a window. Then the timer:
+
+```bash
+install -m 0600 /dev/null ~/.config/aos/deploy-ntfy-topic && nano ~/.config/aos/deploy-ntfy-topic   # one long random topic name, its own
+sudo install -o root -g root -m 0644 setup/aos-deploy.service setup/aos-deploy.timer /etc/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now aos-deploy.timer
+```
+
+- **Stop:** `touch ~/.config/aos/deploy-freeze`, or `systemctl --user disable --now aos-deploy.timer`.
+- **Read:** `journalctl --user -u aos-deploy.service`, and `~/.agent-plane/personal/deployments/`.
+- **Undo the adoption:** put the link back on the adopted directory and restart; or stop the plane, remove
+  the link, move the directory back and run `git worktree repair` in it.
+- **Manual upgrades** work as before. `$OP` is then the live release directory, and its name no longer says
+  which commit it holds. `git -C $OP rev-parse HEAD` does.
 
 ## Verdict
 
-Revision 2026-12-23: the readiness fix in the same change was driven (see its pull request). The design itself is
+Section 12 was driven on a throwaway systemd host with the real plane (see its pull request); it has not run
+on the box. Revision 2026-12-23: the readiness fix in the same change was driven (see its pull request). The design itself is
 **SKIP**. Original: **SKIP.** Docs only: no runtime surface was changed or driven. No box was read; the box facts used
 are either quoted from repo docs or marked unverified.
