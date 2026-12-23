@@ -17,14 +17,16 @@ ordinary credential: `tasks.read` for reads, `commands.write` for `stop`. Calls 
 |---|---|---|
 | Read state, attempts, publications, externals, report | `GET /api/autopilot`, `/publications`, `/externals`, `/report`, `/restore` | `tasks.read` |
 | Stop (`now` or `drain`) | `POST /api/autopilot/stop` | `commands.write` |
-| Close, settle or reopen the workspace (guarded server only, not in production yet) | `POST /api/admission/close`, `/settle`, `/reopen` | `workspace.control` (the workspace secret only) |
+| Close, settle or reopen the workspace (guarded server only) | `POST /api/admission/close`, `/settle`, `/reopen` | `workspace.control` (the workspace secret only) |
 | Start, release, windows, attestation, dispatch, requeue, resolve a publication or external, restore reconcile/report | the other `POST` routes | `autopilot.operate` (the operator secret only) |
 
 Stopping is always allowed and starting is not, on purpose.
 
 ### Close and reopen the workspace
 
-**Not in production yet.** The production entry point still runs the unguarded server, which answers 404.
+**On in production since 23 December 2026.** A plane whose `apps/api/src/index.ts` passes `guarded: false`
+does not enforce any of this and answers 404. For an upgrade, see
+[first-upgrade-procedure.md](first-upgrade-procedure.md), "Later upgrades".
 
 ```sh
 pnpm --filter @agent-plane/api rotate-workspace      # once, in your own terminal: prints the secret once
@@ -228,8 +230,8 @@ email integration before trying again.
 |---|---|---|
 | Attempt `publish_uncertain`, publication in `GET /api/autopilot/publications` | A push or PR create had no readable answer. It is never re-sent on its own. | Look on GitHub for a PR with `aos-publication: <id>`. Then `POST /api/autopilot/publications/<id>/resolve` with `{"action":"retry"}` or `{"action":"abandon"}` (abandon ends the attempt `cancelled`). |
 | Attempt `blocked` (for example an approval expired) or `cancelled` | Final. Nothing retries it. | Fix the cause, then `POST /api/autopilot/attempts/<id>/requeue`. It stays final, becomes retryable, and still counts toward `attemptsPerItem` (2). Only `blocked` or `cancelled`, once. |
-| Attempt `reserving` with `task admission blocked` in `dispatcher` (guarded composition only, not in production yet) | The workspace was closed while the reservation was made. No tick finishes it, also after the reopen. | `POST /api/autopilot/attempts/<id>/abandon`. It reads `os/<id>` on GitHub first, records and keeps a ref of ours, and ends the attempt `cancelled` (`external` for another lane's ref). If GitHub cannot be read it decides nothing. After the reopen, requeue it to retry the item. |
-| Attempt `settled`, `accepting`, `suspended`, `accepted` or `publishing` with `task admission blocked` in `dispatcher`, or with reason `admission_blocked: …` (guarded composition only, not in production yet) | The workspace was closed after the session ended, so its acceptance or its publication did not start or stopped between two steps. A push or PR that was already out is still read back and recorded. Nothing takes it up again by itself, also after the reopen. | After the reopen, `POST /api/autopilot/attempts/<id>/continue`. Acceptance starts a new run and publication goes on from what is on GitHub, under your request. 409 means the attempt is not held, still has a run going, or waits for something else. `publish_uncertain` is still resolved as above; its `retry` is refused while the workspace is closed, `abandon` is not. |
+| Attempt `reserving` with `task admission blocked` in `dispatcher` (guarded composition only) | The workspace was closed while the reservation was made. No tick finishes it, also after the reopen. | `POST /api/autopilot/attempts/<id>/abandon`. It reads `os/<id>` on GitHub first, records and keeps a ref of ours, and ends the attempt `cancelled` (`external` for another lane's ref). If GitHub cannot be read it decides nothing. After the reopen, requeue it to retry the item. |
+| Attempt `settled`, `accepting`, `suspended`, `accepted` or `publishing` with `task admission blocked` in `dispatcher`, or with reason `admission_blocked: …` (guarded composition only) | The workspace was closed after the session ended, so its acceptance or its publication did not start or stopped between two steps. A push or PR that was already out is still read back and recorded. Nothing takes it up again by itself, also after the reopen. | After the reopen, `POST /api/autopilot/attempts/<id>/continue`. Acceptance starts a new run and publication goes on from what is on GitHub, under your request. 409 means the attempt is not held, still has a run going, or waits for something else. `publish_uncertain` is still resolved as above; its `retry` is refused while the workspace is closed, `abandon` is not. |
 | Item `blocked` because its `os/<id>` ref holds pushed work | The dispatcher will not reuse a ref that has more than the reservation commit. | Open a PR from it yourself, or delete the ref. |
 | Publication `conflict` | A PR for the head exists without our marker, with another's, on another base or at another SHA. | It is not adopted. Decide by hand on GitHub. |
 | `external_record` in the report | A restore found a reservation or marker PR it does not know. | Restore runbook, section 4. |

@@ -17,7 +17,7 @@ files, its API, Cockpit, or the network beyond HTTPS to Anthropic's published ra
 | `aos-agent-net.nft`, `aos-agent-net.service` | `/usr/local/lib/aos/`, `/etc/systemd/system/` | egress rules for uid 1002, loaded at boot: DNS to the stub, HTTPS to Anthropic's fixed ranges only, everything else refused |
 | `aos-setup` | `/usr/local/lib/aos/aos-setup` | idempotent install of everything above, plus user, group and directories |
 | `aos-status` | `/usr/local/lib/aos/aos-status` | read-only check, exit 1 on any gap |
-| `aos-hold` | **not installed by aos-setup**; `/usr/local/lib/aos/aos-hold` (root, 0755), by hand | holds a stopped plane from outside for the first upgrade: closes the plane home, blocks unit starts, proves nobody is inside; see `docs/autopilot/first-upgrade-procedure.md` |
+| `aos-hold` | **not installed by aos-setup**; `/usr/local/lib/aos/aos-hold` (root, 0755), by hand | holds a stopped plane from outside for an upgrade: closes the plane home, blocks unit starts, proves nobody is inside; see `docs/autopilot/first-upgrade-procedure.md` |
 | `rollback.sh` | `/usr/local/lib/aos/rollback.sh` | reverts sudoers + nft only |
 | `teardown.sh` | not installed | full removal, by hand only; deletes `aos-agent`'s Claude login |
 | `sudoers.d/aos-operator` | **not installed**; when applied, as `/etc/sudoers.d/90-cloud-init-users` | proposal that narrows the plane user's own sudo; see below |

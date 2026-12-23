@@ -1471,7 +1471,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **What a reopen starts:** waiting tasks, schedules and queued runs that are due start by themselves. The status counts them so that the operator can look first.
 - **Not here:** initialize, seal, unseal and restore stay offline steps. D-3 decides how the first guarded boot initializes the workspace.
 
-## 2026-12-22 — Workspace admission at boot, slice D-3 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission at boot, slice D-3 (SHIPPED, #587)
 
 - **Entry:** the boot moved from `index.ts` to `runPlane` in `plane.ts`. `index.ts` passes `guarded: false`, so production behaves as before. Changing that one value turns enforcement on, and only itay decides it.
 - **Before the server is built** (`modules/admission-boot.ts`): a missing, damaged or sealed state gives diagnostics only, the maintenance reads plus `GET /api/admission`. No recovery, probe, snapshot read or timer runs.
@@ -1482,6 +1482,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **After a crash** a resumable session is offered for a resume and still counts as running. The operator restarts or cancels it before the close can finish. A cancel settles at the next boot or lease sweep, within about a minute.
 - **At the switch:** dispatches that an older version reserved have no permit and are parked at the first guarded boot. Going back to the unguarded entry ignores the hold, and coming forward again finds it unchanged.
 - **Not here:** there is no command to repair a damaged history, or to seal and unseal.
+
+## 2026-12-23 — Upgrades of a plane that enforces admission (PROPOSED until merged)
+
+- **Finding:** `setup/aos-hold` reported the first guarded held boot after a restore as changed work, because the boot records `restore-<id>` in admission. A second boot of the same build then passed, since the tool had taken the changed data as its new baseline. The same path accepted a build that reopened the workspace by itself.
+- **Now:** the tool accepts exactly one new admission step, the recorded restore's own, and only if the workspace is not open after it. Changed work never becomes the baseline, also not after a migration or a restore. Only a new restore goes on from there.
+- **Procedure:** close the workspace before `take`, use the running release as the rollback, reopen after the start. See "Later upgrades" in `docs/autopilot/first-upgrade-procedure.md`.
+- **Rehearsal:** the new `guarded` stage covers it, and the workflow passes with either value of `guarded` in `index.ts`. The API tests no longer depend on that value either.
+- **For the box:** the installed copy of `aos-hold` has to be replaced by itay before the next upgrade.
 
 ## 2026-12-22: floor discovery pin moved from jev-1.13 to jev-1.16 (PROPOSED)
 
