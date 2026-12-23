@@ -557,6 +557,13 @@ describe("winnerClarity — a near tie is not presented as a choice", () => {
     expect(c.margin).toBeCloseTo(0.005, 6);
   });
 
+  it("says no evidence when the leader is scored on too little of the weight, such as price alone", () => {
+    const cost = (selector: string, value: number) => candidate({ selector, evidence: { cost: { priors: [prior({ value, provenance: { source: "k7:price-evidence", tier: "provider-official", observedAt: "2026-09-01T00:00:00.000Z", normalizationVersion: "aa-normalization-v1" } })] } } });
+    const under = (weights: TaskClassification["weights"]) => winnerClarity(selectModel({ classification: { ...CLASSIFICATION, weights }, candidates: [cost("haiku", 0.69), cost("opus", 0.35)], activation: OPEN_GATE }));
+    expect(under({ coding: 0.84, speed: 0.08, cost: 0.08 })).toEqual({ status: "no-evidence" });
+    expect(under({ coding: 0.25, speed: 0.15, cost: 0.6 })).toMatchObject({ status: "ranked", winner: "claude/haiku" });
+  });
+
   it("says no evidence when nothing could be scored, and ignores ineligible candidates", () => {
     expect(winnerClarity(rec(candidate({ selector: "opus" })))).toEqual({ status: "no-evidence" });
     const blocked = candidate({ selector: "haiku", filterFailures: ["quota"], evidence: { coding: { priors: [prior({ value: 0.99 })] } } });

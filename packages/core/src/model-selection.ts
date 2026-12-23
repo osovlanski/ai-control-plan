@@ -668,6 +668,12 @@ export function selectModel(input: SelectModelInput): ModelRecommendation {
 /** The smallest blended-score lead a preview treats as a real choice (D2 default, 2026-12-23). */
 export const CLEAR_WINNER_MARGIN = 0.03;
 
+/**
+ * Least share of the classification weight the leader's evidence must cover. `total` is a mean over
+ * only the dimensions that contributed, so without this a coding part could be "won" on price alone.
+ */
+export const MIN_RANKED_COVERAGE = 0.5;
+
 export interface WinnerClarity {
   status: "ranked" | "no-clear-winner" | "no-evidence";
   /** `assistantId/selector` of the top eligible scored candidate, when there is one. */
@@ -679,7 +685,8 @@ export interface WinnerClarity {
 
 /**
  * Advisory reading of a recommendation for a preview: a lead under `margin` is reported as no clear
- * winner, so a near tie is never presented as a choice. Reads only the recommendation; selection
+ * winner, so a near tie is never presented as a choice. A leader whose evidence covers less than
+ * `MIN_RANKED_COVERAGE` of the weight is reported as no evidence. Reads only the recommendation; selection
  * and its activation are unchanged.
  */
 export function winnerClarity(rec: Pick<ModelRecommendation, "candidates">, margin = CLEAR_WINNER_MARGIN): WinnerClarity {
@@ -687,7 +694,7 @@ export function winnerClarity(rec: Pick<ModelRecommendation, "candidates">, marg
     .filter((c) => c.eligible && c.total !== undefined)
     .sort((a, b) => b.total! - a.total! || b.evidenceCoverage - a.evidenceCoverage || a.label.localeCompare(b.label));
   const [first, second] = scored;
-  if (!first) return { status: "no-evidence" };
+  if (!first || first.evidenceCoverage < MIN_RANKED_COVERAGE - 1e-9) return { status: "no-evidence" };
   if (!second) return { status: "ranked", winner: first.label };
   const lead = first.total! - second.total!;
   return { status: lead >= margin ? "ranked" : "no-clear-winner", winner: first.label, runnerUp: second.label, margin: lead };

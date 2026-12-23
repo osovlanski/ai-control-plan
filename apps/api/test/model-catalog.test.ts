@@ -13,6 +13,7 @@ import type { AssistantId } from '@agent-plane/core';
 import { loadConfig, type ResolvedConfig } from '../src/config.js';
 import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
+import { resolveCandidateIdentity } from '../src/modules/model-selection.js';
 import { PRICE_SEED_2026_12_23, PRICE_SEED_OBSERVED_AT, PRICE_SEED_VERSION, type CatalogSource } from '../src/modules/model-catalog.js';
 import { randomBytes } from 'node:crypto';
 import { atomicWriteCredential, credentialPath, readCredential } from '../src/auth/credential-file.js';
@@ -427,6 +428,8 @@ describe('price seed 2026-10-30', () => {
       pricingVersion: PRICE_SEED_2026_12_23, appliesTo: { servingProvider: 'anthropic', accountKind: 'api' },
     });
     expect(prices[0]!.provenance.attribution).toContain('upper bound that overstates shorter prompts');
+    // An alias is never a model id of its own: `haiku` binds only by observed runs, like `opus` and `sonnet`.
+    expect(resolveCandidateIdentity(db, { assistantId: 'claude', provider: 'anthropic', selector: 'haiku', catalog: built.modelCatalog.list() }).basis).toBe('unresolved');
   });
 
   it('leaves unpriced what it cannot price honestly: the Codex default', async () => {
