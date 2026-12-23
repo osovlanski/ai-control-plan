@@ -750,7 +750,7 @@ describe('a price is evidence only where it applies (§4.4.5)', () => {
     const task = await bootPriced({ servingProvider: 'fake', accountKind: 'api' }, 'api');
     const prior = costPrior(routeAndRead(task.taskId).recommendation);
     expect(prior?.source).toBe('k7:price-evidence');
-    expect(prior?.normalizationVersion).toBe('price-normalization-v1');
+    expect(prior?.normalizationVersion).toBe('price-normalization-v2');
   });
 
   it('uses a provider-wide tariff that declares no account kind', async () => {

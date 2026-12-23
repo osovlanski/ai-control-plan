@@ -115,7 +115,7 @@ minimum is an **advisory** (`candidate.advisories`), never an exclusion.
 |---|---|---|
 | coding | K8 AA coding index, normalized `aa-normalization-v1` | `external:artificial-analysis` |
 | speed | K8 AA `median_output_tokens_per_second`, normalized `aa-normalization-v1` | `external:artificial-analysis` |
-| cost | K7 price evidence, normalized `price-normalization-v1` | `k7:price-evidence` |
+| cost | K7 price evidence, normalized `price-normalization-v2` (log scale, $0.10 = 1.0 to $50 = 0.0 per Mtok at the 0.9/0.1 mix) | `k7:price-evidence` |
 
 **AA pricing is not read and is not price authority** (§4.4.5, K8 §21). The cost
 prior is a fixed absolute rescale of a K7 priced row at a fixed reference mix
