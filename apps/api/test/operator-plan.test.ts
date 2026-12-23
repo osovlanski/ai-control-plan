@@ -15,13 +15,13 @@ const A = "fake-a" as AssistantId;
 let rig: Rig | undefined;
 afterEach(async () => { await rig?.built.orchestrator.shutdown(); await rig?.close(); rig = undefined; vi.restoreAllMocks(); });
 
-/** One fake model with coding evidence, so every part of GOAL ranks it. */
+/** One fake model with a general score, so every part of GOAL ranks it. */
 const evidence: CatalogSource = {
   name: "test-benchmark",
   collect: async () => {
     const provenance = { source: "external:artificial-analysis" as const, tier: "external-benchmark" as const, observedAt: new Date(Date.now() - 86_400_000).toISOString(),
-      benchmark: { release: "intelligence-index-4.3", category: "coding" }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test" };
-    return { observations: [{ modelId: "fake-1", provider: "fake", provenance, benchmarks: [{ dimension: "coding" as const, normalized: 0.8, raw: { metric: "coding_index", value: 80, unit: "index-0-100" },
+      benchmark: { release: "intelligence-index-4.3", category: "general" }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test" };
+    return { observations: [{ modelId: "fake-1", provider: "fake", provenance, benchmarks: [{ dimension: "general" as const, normalized: 0.8, raw: { metric: "artificial_analysis_intelligence_index", value: 80, unit: "index-0-100" },
       sourceModelId: "fake-1", normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" as const }] } satisfies CatalogObservation] };
   },
 };

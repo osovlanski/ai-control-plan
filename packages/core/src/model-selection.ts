@@ -1,5 +1,5 @@
 import type { AssistantId } from "./ids.js";
-import type { Freshness, Provenance } from "./model-catalog.js";
+import type { BenchmarkPrior, Freshness, Provenance } from "./model-catalog.js";
 import type { TaskIntent } from "./scheduler.js";
 import type { EffortPlan } from "./effort.js";
 import { classifyTaskV1 } from "./task-classifier.js";
@@ -24,9 +24,28 @@ import { classifyTaskV1 } from "./task-classifier.js";
  * chosen, or the operator named a model — stays SHADOW and says why.
  */
 
-/** The three dimensions revision 1 can honestly score (§4.4.3). */
+/**
+ * The three dimensions revision 1 can honestly score (§4.4.3). `coding` is the quality dimension: its prior is a
+ * coding or a `general` benchmark (`qualityBenchmark`), and `prior.raw.metric` says which.
+ */
 export type TaskDimension = "coding" | "speed" | "cost";
 export const TASK_DIMENSIONS: readonly TaskDimension[] = ["coding", "speed", "cost"] as const;
+
+/**
+ * Which benchmark supplies the quality prior for one decision, given each candidate's attachable priors. One answer
+ * for all of them, because scores on two indices are not comparable. Coding work uses a coding index when it covers
+ * at least as many candidates as the general one. Other work, and coding work without that coverage, uses the general
+ * index: a publisher that drops its coding index leaves a few old rows behind, and those must not outvote it.
+ */
+export function qualityBenchmark(
+  taskKind: string,
+  candidates: ReadonlyArray<ReadonlyArray<Pick<BenchmarkPrior, "dimension" | "freshness">>>,
+): "coding" | "general" {
+  const covered = (dimension: BenchmarkPrior["dimension"]) =>
+    candidates.filter((priors) => priors.some((p) => p.dimension === dimension && p.freshness !== "expired")).length;
+  const coding = covered("coding");
+  return taskKind === "coding" && coding > 0 && coding >= covered("general") ? "coding" : "general";
+}
 
 /**
  * `k_d` — the telemetry half-life: at `n = k` own telemetry and the prior weigh

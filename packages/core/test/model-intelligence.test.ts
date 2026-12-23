@@ -5,6 +5,7 @@ import {
   SHADOW_REVIEW_WINDOW_MS,
   classifyTask,
   evaluateActivationGate,
+  qualityBenchmark,
   scoreDimension,
   selectModel,
   selectPrior,
@@ -638,5 +639,20 @@ describe("winnerClarity — a near tie is not presented as a choice", () => {
 
   it("row 13: a hard-filtered model with perfect scores is never read", () => {
     expect(read(W.tests, [has("sonnet", SONNET), has("best", { coding: 1, speed: 1, cost: 1 }, { filterFailures: ["disabled by operator"] })])).toMatchObject({ status: "ranked", winner: "claude/sonnet" });
+  });
+});
+
+describe("qualityBenchmark", () => {
+  const row = (dimension: "coding" | "general" | "speed", freshness: Freshness = "fresh") => ({ dimension, freshness });
+  it("uses a coding index for coding work, and the general index for everything else", () => {
+    const both = [[row("coding"), row("general")], [row("coding"), row("general")]];
+    expect(qualityBenchmark("coding", both)).toBe("coding");
+    for (const kind of ["review", "research", "general"]) expect(qualityBenchmark(kind, both)).toBe("general");
+  });
+  it("moves coding work to the general index once the coding index covers fewer candidates or has expired", () => {
+    expect(qualityBenchmark("coding", [[row("general"), row("speed")], [row("general")]])).toBe("general");
+    expect(qualityBenchmark("coding", [[row("coding"), row("general")], [row("general")]])).toBe("general");
+    expect(qualityBenchmark("coding", [[row("coding", "expired"), row("general")]])).toBe("general");
+    expect(qualityBenchmark("coding", [[row("coding")], []])).toBe("coding");
   });
 });
