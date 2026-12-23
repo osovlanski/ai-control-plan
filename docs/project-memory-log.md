@@ -1499,3 +1499,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Wire check:** one synthetic request through `TypeSafeDecisionProvider` on the OpenRouter `/v1/systemone` route, owner-approved 2026-12-22: `jev-1.16` answered 200 as `typesafe/jev-1.16-20261216`.
 - **Not measured:** the discovery job itself on 1.16 and the direct TypeSafe route.
 - **Gemini Decision 2** was compared in the same run and not adopted.
+
+## 2026-12-22: workspace admission turned on in production (PROPOSED until merged)
+
+- **Decision:** itay ran the real switch on the box on 2026-12-22 after a rehearsal on a copy of the live database. `index.ts` now passes `guarded: true`.
+- **Rehearsal (46fa308, own home and port, no providers):** rotate-workspace, initialize, guarded boot, status, reopen. The boot reconciled 0 orphans and changed no task, dispatch or approval. There were no old reservations to park. The 20 unstarted tasks stayed unstarted. The 4 stale approvals did not block the reopen. A closed workspace refused a task with 409 `admission_blocked`.
+- **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
+- **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
