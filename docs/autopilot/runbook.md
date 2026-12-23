@@ -315,6 +315,9 @@ Phase 0 exit (design section 7): ten consecutive pushes to `main` with a green r
 that matches what itay would have decided by hand. Phase 1 (an owner-run `aos-deploy` on the box)
 needs its own go.
 
+The script for the box is written: `setup/aos-deploy`, with the set-up steps in section 12.3 of the
+design. It is not installed or enabled anywhere yet.
+
 ### 8b. Check the config before any restart
 
 The plane refuses a config it cannot load, and it only says so at boot, with the unit already
