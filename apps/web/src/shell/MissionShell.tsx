@@ -1,4 +1,4 @@
-import { ProjectPlan, messageText, replyText } from "./ProjectPlan.js";
+import { ProjectPlan, isReasoning, isReply, messageText, replyText } from "./ProjectPlan.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
@@ -117,7 +117,8 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
   if (expanded) {
     // Like a modern chat: the agent's last message is the reply; its earlier messages and tool steps are the
     // work that led there, folded above it (open while it runs); run plumbing folds at the end of that list.
-    const messages = events.filter(e => e.type === "message").map(e => ({ e, text: replyText(messageText(e)) })).filter(m => m.text);
+    // Thinking summaries are never the reply: they fold with the steps, labelled as thinking.
+    const messages = events.filter(isReply).map(e => ({ e, text: replyText(messageText(e)) })).filter(m => m.text);
     const finished = FINISHED.has(effective);
     const reply = finished ? messages.at(-1) : undefined;
     const steps = events.filter(e => e !== reply?.e && (e.type === "message" || STEP_EVENTS.test(e.type)));
@@ -144,7 +145,9 @@ export function MissionConversation({ task, snapshot, onChanged, onOpen, expande
           <div className="shell-messages chat-messages" aria-label="Mission transcript">
             {(steps.length > 0 || plumbing.length > 0) && <details className="chat-activity" open={!finished || undefined}>
               <summary>{finished ? "Show steps" : "Working"} · {steps.length} {steps.length === 1 ? "step" : "steps"}</summary>
-              {steps.map(e => e.type === "message"
+              {steps.map(e => isReasoning(e)
+                ? <div key={`${e.run_id}:${e.seq}`} className="chat-step chat-step-thought chat-step-reasoning"><span className="chat-step-label">Thinking</span><RichText text={messageText(e)} /></div>
+                : e.type === "message"
                 ? <div key={`${e.run_id}:${e.seq}`} className="chat-step chat-step-thought"><RichText text={replyText(messageText(e)) || e.summary} /></div>
                 : <p key={`${e.run_id}:${e.seq}`} className="chat-step"><span>{stepLabel(e.type)}</span>{e.summary}</p>)}
               {plumbing.length > 0 && <details className="chat-run-details">
