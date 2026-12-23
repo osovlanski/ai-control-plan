@@ -256,7 +256,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -2151,6 +2151,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     db, tasks, diffs: taskDiffs, now, log: app.log, revisionRequired: composer !== undefined && config.composer.requireRevision,
     assistants: () => registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed })),
     route: (taskId, assistantId) => orchestrator.routeTask(taskId, "intake", assistantId ? { override: assistantId } : {}),
+    repoAllowed,
     settled: (taskId) => orchestrator.settled(taskId),
   });
   const wakeDependents = tasks.onTerminal;
@@ -2158,6 +2159,34 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.addHook("onClose", () => reviews.idle());
   app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) =>
     reviews.read(req.params.id) ?? reply.status(404).send({ error: "not found" }));
+  /** A review or a fix whose task exists: start it, and leave nothing unstarted behind a refused start. */
+  const launchRound = async (key: "reviewTaskId" | "fixTaskId", taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, targetId: string, ticket: TaskTicket | undefined, reply: FastifyReply) => {
+    const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
+    if (started.status >= 400) {
+      // Nothing else would ever end it.
+      if (tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
+      return reply.status(started.status).send({ ...started.body, [key]: taskId });
+    }
+    return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: targetId, [key]: taskId });
+  };
+  const roundRefused = (err: unknown, reply: FastifyReply) => {
+    if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+    if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message, err.extra);
+    if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", reason: "workspace_refused", check: err.check });
+    throw err;
+  };
+  app.post<{ Params: { id: string; reviewId: string }; Body: { assistantId?: unknown } | null }>("/api/tasks/:id/reviews/:reviewId/fix", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId")) return refuse(reply, 400, "invalid_input", "body must be { assistantId? }");
+    if (held(req)) return admissionRefused(reply);
+    try {
+      const ticket = tickets.get(req);
+      const created = reviews.createFix(req.params.id, req.params.reviewId, body, (work) => guarded(req, work), ticket);
+      return await launchRound("fixTaskId", created.fixTaskId, created, req.params.id, ticket, reply);
+    } catch (err) {
+      return roundRefused(err, reply);
+    }
+  });
   app.post<{ Params: { id: string }; Body: { assistantId?: unknown; criteria?: unknown } | null }>("/api/tasks/:id/reviews", write, async (req, reply) => {
     const body = req.body ?? {};
     if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId" && k !== "criteria")) {
@@ -2167,17 +2196,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     try {
       const ticket = tickets.get(req);
       const created = await reviews.create(req.params.id, body, (work) => guarded(req, work), ticket);
-      const id = created.reviewTaskId;
-      const started = await launch(id, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
-      // A start refused before it took effect leaves the review task unstarted: nothing else would ever end it.
-      if (started.status >= 400 && tasks.get(id)?.state === "CREATED") tasks.transition(id, "CANCELLED");
-      if (started.status >= 400) return reply.status(started.status).send({ ...started.body, reviewTaskId: id });
-      return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: req.params.id, reviewTaskId: id });
+      return await launchRound("reviewTaskId", created.reviewTaskId, created, req.params.id, ticket, reply);
     } catch (err) {
-      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
-      if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message, err.extra);
-      if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", reason: "workspace_refused", check: err.check });
-      throw err;
+      return roundRefused(err, reply);
     }
   });
 

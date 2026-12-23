@@ -6,6 +6,7 @@
  * Pure: no clock, environment or I/O. Missing evidence is never a pass.
  */
 import { redactText } from "./redaction.js";
+import type { TaskState } from "./state-machine.js";
 
 export const REVIEW_REPORT_VERSION = "review-report/1";
 export const REVIEW_REPORT_FENCE = "review-report";
@@ -189,11 +190,17 @@ export interface TaskReview {
   checks: ReviewChecks;
   report: ReviewReport | null;
   verdict: ReviewVerdict;
+  /** API 2.49: the newest task asked to fix what this review found. Its work is reviewed on that task. */
+  fix: { taskId: string; state: TaskState } | null;
+  /** API 2.49: a fix can be asked for now. False when there is nothing to fix, one exists, or the review is stale. */
+  canFix: boolean;
 }
 export interface TaskReviews {
   taskId: string;
   /** Set when this task is itself a review of another. */
   reviewOf: string | null;
   /** Newest first. */
+  /** API 2.49: set when this task is itself a fix: the reviewed task and the round it answers. */
+  fixOf: { taskId: string; round: number } | null;
   reviews: TaskReview[];
 }

@@ -98,7 +98,7 @@ describe.each([true, false])("a review (Harness=%s)", (harness) => {
     expect(runs[0]!.run.isolation).toBeUndefined();
     expect(existsSync(join(run.workdir, "feature.txt"))).toBe(true);
     expect(run.prompt).toContain("+written by impl");
-    expect(await read(r.reviewTaskId)).toEqual({ taskId: r.reviewTaskId, reviewOf: target, reviews: [] });
+    expect(await read(r.reviewTaskId)).toEqual({ taskId: r.reviewTaskId, reviewOf: target, fixOf: null, reviews: [] });
     expect(git("status", "--porcelain")).toBe("");
   });
 
@@ -184,6 +184,103 @@ describe("who may review", () => {
     await vi.waitFor(() => expect(rig.built.tasks.get(reviewTaskId)!.state).toBe("WAITING_RESOURCE"), { timeout: 10_000 });
     expect(runs.filter((r) => r.run.isolation === "review").map((r) => r.assistant)).toEqual([CODEX]);
     expect((await read(target)).reviews[0]!.verdict.status).toBe("pending"); // it waits for its own reviewer
+  });
+});
+
+describe("a fix round (API 2.49)", () => {
+  const fixPost = (id: string, reviewId: string, payload: object = {}, headers = rig.auth()) => rig.built.app.inject({ method: "POST", url: `/api/tasks/${id}/reviews/${reviewId}/fix`, headers, payload });
+  // The fix task's goal quotes the first one, so the fake fixer writes to feature.txt again: that is the fix.
+  const broken = () => finished(goal(report({ findings: [blocker, { ...blocker, id: "F2", severity: "minor", claim: "a nit" }] })));
+  async function fixed(target: string, reviewId: string, payload: object = {}) {
+    const res = await fixPost(target, reviewId, payload);
+    expect(res.statusCode, res.body).toBe(201);
+    const { fixTaskId } = res.json<{ fixTaskId: string }>();
+    await terminal(fixTaskId);
+    await rig.built.orchestrator.waitForSettled(fixTaskId);
+    await rig.built.orchestrator.settled(fixTaskId);
+    return fixTaskId;
+  }
+
+  it.each([true, false])("starts at the reviewed commit with the findings, by whoever did the work (Harness=%s)", async (harness) => {
+    await boot({ harness });
+    const target = await broken();
+    const r = await reviewed(target);
+    expect(r).toMatchObject({ verdict: { status: "changes_requested" }, canFix: true, fix: null });
+    writeFileSync(join(rig.repo, "owner.txt"), "the owner's uncommitted file"); // does not matter to a commit that exists
+    const fix = await fixed(target, r.id);
+    const { assistant, run } = runs.at(-1)!;
+    expect(assistant).toBe(CLAUDE);
+    expect(run.isolation).toBeUndefined();
+    expect(run.prompt).toContain("[blocking] F1 feature.txt:1: wrong word");
+    expect(run.prompt).toContain("What was asked for in the first place:\nAdd the feature");
+    expect(run.prompt).not.toContain("- [minor]");
+    expect(git("rev-parse", `task/${fix}~1`)).toBe(r.reviewedSha);
+    expect(git("show", "--name-only", "--format=", `task/${fix}`)).toBe("feature.txt");
+    expect((await read(target)).reviews[0]).toMatchObject({ fix: { taskId: fix, state: "COMPLETED" }, canFix: false, freshness: "current" });
+    expect(await read(fix)).toEqual({ taskId: fix, reviewOf: null, fixOf: { taskId: target, round: 1 }, reviews: [] });
+    expect((await fixPost(target, r.id)).json()).toMatchObject({ reason: "fix_exists", fixTaskId: fix });
+  });
+
+  it("is reviewed as the whole change, with each blocking finding as a criterion, and only then passes", async () => {
+    await boot({ checks: "node -e 0" });
+    const target = await broken();
+    const first = await reviewed(target);
+    const fix = await fixed(target, first.id);
+    const second = await reviewed(fix);
+    // The scripted report repeats the finding and leaves the new criterion open: still no pass.
+    expect(second).toMatchObject({ round: 2, baseSha: first.baseSha, independent: true, checks: "passed", verdict: { status: "changes_requested" } });
+    expect(second.criteria.map((c) => c.id)).toEqual(["C1", "C2"]);
+    expect(second.criteria[1]!.text).toContain("Fixed since round 1: feature.txt:1: wrong word");
+    const prompt = runs.at(-1)!.run.prompt;
+    expect(prompt).toContain(`the fix is ${first.reviewedSha}..${second.reviewedSha}`);
+    expect(prompt.match(/^\+written by impl$/gm)).toHaveLength(2); // both rounds' work, not only the fix
+    expect(prompt).toContain("Add the feature");
+    const ok = report({ criteria: [{ id: "C1", status: "met", note: "" }, { id: "C2", status: "met", note: "" }] });
+    const third = await reviewed(fix, { criteria: [`it works [FAKE:REVIEW:${ok}]`] });
+    expect(third).toMatchObject({ round: 3, verdict: { status: "pass", reasons: [] }, canFix: false });
+    expect((await fixPost(fix, third.id)).json()).toMatchObject({ reason: "nothing_to_fix" });
+  });
+
+  it("a fix by the reviewer's vendor leaves nobody independent", async () => {
+    await boot();
+    const target = await broken();
+    const r = await reviewed(target);
+    const fix = await fixed(target, r.id, { assistantId: CODEX });
+    expect(runs.at(-1)!.assistant).toBe(CODEX);
+    expect((await post(fix)).json()).toMatchObject({ reason: "no_independent_reviewer" });
+    expect(await reviewed(fix, { assistantId: CODEX })).toMatchObject({ independent: false, implementers: [CLAUDE, CODEX] });
+  });
+
+  it("refuses a stale review, a review without a report, a stranger's review and a narrow credential", async () => {
+    await boot();
+    const target = await broken();
+    const r = await reviewed(target);
+    const other = await finished(goal(null));
+    const invalid = await reviewed(other);
+    const before = rig.db.prepare("SELECT COUNT(*) AS n FROM tasks").get();
+    expect((await fixPost(other, invalid.id)).json()).toMatchObject({ reason: "no_report" });
+    expect((await fixPost(other, r.id)).json()).toMatchObject({ reason: "review_not_found" });
+    expect((await fixPost(target, r.id, { model: "x" })).statusCode).toBe(400);
+    expect((await fixPost(target, r.id, { assistantId: "ghost" })).statusCode).toBe(400);
+    expect((await fixPost(target, r.id, {}, rig.usageAuth())).statusCode).toBe(403);
+    rig.db.prepare("INSERT INTO checkpoints (id, task_id, at, git_ref, envelope_snapshot, reason) VALUES ('cp_later', ?, '2099-01-01T00:00:00.000Z', ?, '{}', 'manual')").run(target, r.baseSha);
+    expect((await fixPost(target, r.id)).json()).toMatchObject({ reason: "review_stale" });
+    expect(rig.db.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual(before);
+  });
+
+  it("two requests at once make one fix, and one that failed or never started can be asked for again", async () => {
+    await boot();
+    const target = await broken();
+    const r = await reviewed(target);
+    const both = await Promise.all([fixPost(target, r.id), fixPost(target, r.id)]);
+    expect(both.map((b) => b.statusCode).sort()).toEqual([201, 409]);
+    const { fixTaskId } = both.find((b) => b.statusCode === 201)!.json<{ fixTaskId: string }>();
+    await terminal(fixTaskId);
+    await rig.built.orchestrator.waitForSettled(fixTaskId);
+    rig.db.prepare("UPDATE tasks SET state = 'CREATED' WHERE id = ?").run(fixTaskId); // a crash before the start took effect
+    await rig.built.reviews.reconcile();
+    expect((await read(target)).reviews[0]).toMatchObject({ fix: { taskId: fixTaskId, state: "CANCELLED" }, canFix: true });
+    expect(await fixed(target, r.id)).not.toBe(fixTaskId);
   });
 });
 

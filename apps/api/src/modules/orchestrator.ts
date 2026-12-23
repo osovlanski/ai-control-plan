@@ -70,7 +70,7 @@ import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
 import { SiblingBaseResolver } from "./sibling-base.js";
-import { NOT_ISOLATED, reviewRules } from "./review-rules.js";
+import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
@@ -934,13 +934,14 @@ export class Orchestrator {
       const sibling = autopilotBase ? undefined : await this.siblingBase.resolve(taskId, envelope.repository.path);
       if (sibling && (sibling.baseCommit || sibling.missing.length)) this.scheduler?.recordSiblingBase(taskId, sibling);
       if (sibling?.missing.length) this.notice(taskId, "warn", `Started without the work of ${sibling.missing.join(", ")}, which did not complete.`);
-      const baseCommit = review?.reviewedSha ?? autopilotBase ?? sibling?.baseCommit ?? options.composition?.baseCommit;
+      const fixBase = fixBaseCommit(this.db, taskId);
+      const baseCommit = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit ?? options.composition?.baseCommit;
       const worktree = await this.parallelContinuationWorktree(taskId, envelope.repository.path) ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
         worktreesRoot(this.config, row.run_as),
-        // A review reads a commit that already exists, so the owner's uncommitted files don't matter to it.
-        ...(baseCommit !== undefined ? [{ baseCommit, ...(review ? { allowDirty: true } : {}) }] : []),
+        // A review and its fix start at a commit that already exists, so the owner's uncommitted files don't matter to them.
+        ...(baseCommit !== undefined ? [{ baseCommit, ...(review || fixBase ? { allowDirty: true } : {}) }] : []),
       );
       workdir = worktree.path;
       if (runAs) shareWorktreeWithGroup(worktree.path); // the agent user edits it as a group member

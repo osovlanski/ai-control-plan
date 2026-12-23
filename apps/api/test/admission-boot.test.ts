@@ -53,9 +53,17 @@ function work(): Record<string, unknown[]> {
   } finally { d.close(); }
 }
 
+/**
+ * Below the range the system hands out for port 0 (32768 and up on Linux). A port from that range, closed
+ * here, can go to a parallel test's server before the plane listens on it.
+ */
 async function freePort(): Promise<number> {
-  const s = createServer(); s.listen(0, "127.0.0.1"); await once(s, "listening");
-  const free = (s.address() as AddressInfo).port; s.close(); await once(s, "close"); return free;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const s = createServer();
+    const free = await new Promise<boolean>((done) => { s.once("error", () => done(false)); s.listen(port, "127.0.0.1", () => done(true)); });
+    if (free) { s.close(); await once(s, "close"); return port; }
+  }
 }
 function start(entry: "guarded" | "unguarded" = "guarded", env: Record<string, string> = {}): Plane {
   const file = `test/helpers/${entry}-entry.ts`;
@@ -71,7 +79,8 @@ function start(entry: "guarded" | "unguarded" = "guarded", env: Record<string, s
 async function boot(...how: Parameters<typeof start>): Promise<Plane> {
   const plane = start(...how); const { child } = plane;
   for (let i = 0; i < 400 && child.exitCode === null; i++) {
-    if (await fetch(`http://127.0.0.1:${port}/api/health`).then(() => true, () => false)) return plane;
+    // Its own log says it listens: an answer alone could come from another process on the port.
+    if (plane.log().includes("Server listening at") && await fetch(`http://127.0.0.1:${port}/api/health`).then(() => true, () => false)) return plane;
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`the plane did not come up:\n${plane.log()}`);
