@@ -211,7 +211,15 @@
 // `no-clear-winner` (the leader's lead is under CLEAR_WINNER_MARGIN, proposal null). `evidenceAsOf` is the
 // newest prior observation behind a ranked proposal. A leader whose evidence covers under half of the part's
 // weight (MIN_RANKED_COVERAGE) stays `no-evidence`. Nothing is persisted and no task is read.
-export const CONTROL_PLANE_API_VERSION = "2.46";
+// 2.48 (additive, migration 073, review-report/1): POST /api/tasks/:id/reviews (commands.write, body
+// `{ assistantId?, criteria? }`) starts a read-only review of the task's latest checkpoint commit by an assistant
+// of another model vendor, as an ordinary task; 201, or 202 when it waits for an account. GET on the same path
+// (tasks.read) serves `TaskReviews`: each report, and the plane's verdict `pending` | `pass` | `changes_requested` |
+// `incomplete` | `invalid`. `pass` needs no blocking finding, every criterion met and the plane's checks passed at
+// the reviewed commit; the reviewer's score is never read. A refusal carries `reason` and creates nothing. Without
+// `assistantId` a review that would not be independent is refused (`no_independent_reviewer`). The capability
+// manifest adds the optional `harness.reviewIsolation`. Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.48";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

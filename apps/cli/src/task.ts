@@ -29,6 +29,7 @@ import { liveSessions, pendingApprovals, type PendingApproval } from "../../web/
 import { PlaneError, retryableRead, type PlaneClient } from "./client.js";
 import { compositionModelSelection, modelLines, routeModelSelection } from "./model-readout.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
+import { checkReviews, reviewsText } from "./reviews.js";
 import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, runtimeLimitText, runtimeMinutesToMs, startTask, startText } from "./task-actions.js";
 
 export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start" | "context.read";
@@ -91,6 +92,9 @@ Read:
                                scheduler dispatch, handoff, compare/race), the run it continues,
                                and every handoff, each join labelled with its source
                                (GET /api/tasks/:id/provenance, API 2.12; sessions.read)
+  reviews <id>                 reviews of this task by another assistant, bound to the commit each
+                               one read: the plane's verdict and its reasons, findings, criteria
+                               (GET /api/tasks/:id/reviews, API 2.48; tasks.read)
   estimate <id> [--deadline <iso>] [--approval-required] [--assistant <id>]
                                the plane's ADVISORY run estimate and scheduling recommendation:
                                runtime, model, effort, duration and token ranges, wait until
@@ -195,6 +199,7 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
     "GET /api/tasks/:id/sessions", "GET /api/sessions/:id", "POST /api/tasks/:id/input"],
   verdict: ["GET /api/tasks/:id", "GET /api/tasks", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   provenance: ["GET /api/tasks/:id/provenance"],
+  reviews: ["GET /api/tasks/:id/reviews"],
   estimate: ["GET /api/tasks/:id/estimate"],
   "estimate --recorded": ["GET /api/tasks/:id/estimates/recorded"],
   "estimate --breakdown": ["GET /api/tasks/:id/estimate/breakdown"],
@@ -583,7 +588,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "attach", "events", "verdict", "comparison", "composition", "provenance", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "attach", "events", "verdict", "comparison", "composition", "provenance", "reviews", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -934,6 +939,13 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
       case "verdict": {
         const v = await readVerdict(arg!, await taskDetail(arg!, deps, opts), deps, opts);
         print(values.json ? json(v) : verdictText(v));
+        return 0;
+      }
+      case "reviews": {
+        let body: unknown;
+        try { body = await deps.connect("tasks.read", opts).request<unknown>("GET", `/api/tasks/${id}/reviews`); } catch (e) { throw missing(e, " (or the plane predates API 2.48, which added reviews)"); }
+        const r = checkReviews(body, arg!);
+        print(values.json ? json(r) : reviewsText(r));
         return 0;
       }
       case "estimate": {

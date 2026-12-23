@@ -6,6 +6,7 @@ import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
 import { TaskProvenance } from "./TaskProvenance.js";
+import { TaskReviews } from "./TaskReviews.js";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { answerFailure, eventKey, fromStream, liveSessions, mergeEvents, pendingApproval, type PendingApproval, type StreamEvent } from "./task-reconcile.js";
 import {
@@ -22,7 +23,7 @@ import { Button, Card, StateBadge, tokens } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
 import { latestRunVerification } from "./orbital.js";
 
-type Tab = "activity" | "usage" | "routing" | "provenance" | "composition" | "progress" | "handoff" | "compare" | "sessions";
+type Tab = "activity" | "usage" | "routing" | "provenance" | "reviews" | "composition" | "progress" | "handoff" | "compare" | "sessions";
 
 interface Notice {
   level: "info" | "warn";
@@ -440,7 +441,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       )}
 
       <nav className="task-detail-tabs" aria-label="Mission detail sections">
-        {(["activity", "usage", "routing", "provenance", "composition", "progress", "handoff", "compare", "sessions"] as Tab[]).map((t) => (
+        {(["activity", "usage", "routing", "provenance", "reviews", "composition", "progress", "handoff", "compare", "sessions"] as Tab[]).map((t) => (
           <button key={t} type="button" className="task-detail-tab" aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t === "sessions" ? "Runs & results" : t[0]!.toUpperCase() + t.slice(1)}
           </button>
@@ -519,6 +520,12 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {tab === "provenance" && (
         <Card>
           <TaskProvenance taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
+        </Card>
+      )}
+
+      {tab === "reviews" && (
+        <Card>
+          <TaskReviews taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
         </Card>
       )}
 

@@ -187,6 +187,8 @@ export interface RunnerDeps {
    * as the plane user by leaving the flag out.
    */
   taskRunAs?: (taskId: string) => "agent" | undefined;
+  /** API 2.48 backstop, as `taskRunAs`: a review task's request that does not carry the review isolation is rejected. */
+  taskIsReview?: (taskId: string) => boolean;
   /**
    * P1-5 follow-up (`models.selection.applyEffort`): the effort to hand the adapter at launch, from
    * the request's routing decision. Absent, or returning undefined ⇒ `RunSpec.effort` is never set
@@ -1300,6 +1302,10 @@ class RunContext {
     if ((this.request.context.secretRefs?.length ?? 0) > 0 && !this.d.secretResolver) {
       return "request names secretRefs but no secret resolver is configured to resolve them at launch";
     }
+    const isolated = this.request.runSpec.isolation === "review";
+    if (this.d.taskIsReview?.(this.request.taskId) && !isolated) return "the task is a review but this request does not carry the review isolation";
+    if (isolated && h?.reviewIsolation !== true) return "a review requires an adapter that can run without connectors, plugins and hooks";
+    if (isolated && p.approval.mode !== "read-only") return "a review runs read-only";
     if (this.d.taskRunAs?.(this.request.taskId) === "agent" && p.runAs !== "agent") {
       return "the task runs as the agent user but this request does not carry policy.runAs agent";
     }

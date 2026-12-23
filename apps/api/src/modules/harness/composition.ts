@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
 import type { CheckpointService } from "../checkpoint.js";
+import { reviewRules } from "../review-rules.js";
 import type { Registry } from "../registry.js";
 import type { TaskEventBus } from "../sse.js";
 import type { TaskStore } from "../tasks.js";
@@ -375,6 +376,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     log: deps.onInfo,
     ...(config.execution.agentUser ? { agentUser: { profilesRoot: config.execution.agentUser.profilesRoot } } : {}),
     taskRunAs: (taskId) => (tasks.get(taskId)?.run_as === "agent" ? "agent" : undefined),
+    taskIsReview: (taskId) => reviewRules(db, taskId) !== undefined,
     // P1-5 follow-up: opt-in only. Without `models.selection.applyEffort` no effort reaches an adapter.
     ...(config.models.selection.applyEffort ? { plannedEffort: (request) => plannedEffortForRequest(db, request) } : {}),
     ...(deps.beforeProviderStart ? { beforeProviderStart: deps.beforeProviderStart } : {}),
