@@ -224,7 +224,13 @@
 // the reviewed commit; the reviewer's score is never read. A refusal carries `reason` and creates nothing. Without
 // `assistantId` a review that would not be independent is refused (`no_independent_reviewer`). The capability
 // manifest adds the optional `harness.reviewIsolation`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.48";
+// 2.49 (additive, migration 074): POST /api/tasks/:id/reviews/:reviewId/fix (commands.write, body `{ assistantId? }`)
+// starts an ordinary task at the reviewed commit, asked to fix the review's blocking and major findings, by default
+// with the assistant that did the work; 201 or 202 with `fixTaskId`. A refusal carries `reason` and creates nothing.
+// A review of that task covers the whole change since the first base, adds each earlier blocking finding as a
+// criterion, and is independent only of everyone who worked anywhere in the chain. `TaskReview` adds `fix` and
+// `canFix`; `TaskReviews` adds `fixOf`. Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.49";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

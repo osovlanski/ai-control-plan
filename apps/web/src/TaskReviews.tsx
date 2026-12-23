@@ -1,11 +1,17 @@
 /**
- * Reviews of a mission (API 2.48), in task detail. Read-only: `GET /api/tasks/:id/reviews` printed as
- * served. The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
+ * Reviews of a mission (API 2.48), in task detail: `GET /api/tasks/:id/reviews` printed as served, and the
+ * two starts a person can make from it, a review and a fix round (API 2.49). The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
  * what it is, a trend that decides nothing. A reviewer's text is untrusted and is only ever text.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReviewFinding, ReviewVerdictStatus, TaskReview, TaskReviews as Reviews } from "@agent-plane/core";
 import { api, ApiError } from "./api.js";
+import { startPolling } from "./board/poll.js";
+import { FINISHED_STATES } from "./chat-send.js";
+import { Button, StateBadge } from "./ui.jsx";
+
+/** A round takes minutes and changes nothing on this mission, so it is re-read slowly, and only while one runs. */
+const ROUND_POLL_MS = 10_000;
 
 const VERDICTS: Record<ReviewVerdictStatus, { text: string; tone: "good" | "bad" | "open" }> = {
   pass: { text: "Passed", tone: "good" },
@@ -46,7 +52,42 @@ function Lines({ title, items }: { title: string; items: readonly string[] }) {
   return items.length === 0 ? null : <><h4>{title}</h4><ul className="fine-print">{items.map((t, i) => <li key={i}>{t}</li>)}</ul></>;
 }
 
-function ReviewItem({ r }: { r: TaskReview }) {
+interface Candidate { assistantId: string; filterFailures: string[] }
+
+/** Pure: the agents a person may name after a refused start: nothing but independence stood in their way. */
+export function nameable(body: unknown): string[] {
+  const list = isObject(body) && Array.isArray(body.candidates) ? body.candidates as Candidate[] : [];
+  return list.filter((c) => typeof c?.assistantId === "string" && Array.isArray(c.filterFailures) && c.filterFailures.every((f) => f.startsWith("not independent of the reviewed work")))
+    .map((c) => c.assistantId);
+}
+
+/** One start behind one confirmation. A start spends an agent's quota, so it is never a single press. */
+export function StartRound({ label, note, secondary = false, run, onStarted }: { label: string; note: string; secondary?: boolean; run: (assistantId?: string) => Promise<unknown>; onStarted: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<{ text: string; others: string[] } | null>(null);
+  const start = (assistantId?: string) => {
+    setBusy(true);
+    setRefused(null);
+    void run(assistantId).then(() => { setAsking(false); onStarted(); }, (e: unknown) => {
+      setRefused({ text: e instanceof Error ? e.message : String(e), others: e instanceof ApiError ? nameable(e.body) : [] });
+      onStarted(); // what is on screen may be why it was refused
+    }).finally(() => setBusy(false));
+  };
+  return <div className="task-plan-actions" role="group" aria-label={label}>
+    {!asking ? <Button variant={secondary ? "secondary" : undefined} onClick={() => setAsking(true)}>{label}</Button> : <>
+      <span className="fine-print">{note}</span>
+      <Button disabled={busy} onClick={() => start()}>{busy ? "Starting…" : "Confirm start"}</Button>
+      <Button variant="secondary" disabled={busy} onClick={() => { setAsking(false); setRefused(null); }}>Not now</Button>
+    </>}
+    {refused && <p role="alert" className="error">Not started: {refused.text}</p>}
+    {asking && refused?.others.map((id) => <Button key={id} variant="secondary" disabled={busy} onClick={() => start(id)}>Use {id} anyway</Button>)}
+  </div>;
+}
+
+const Mission = ({ id }: { id: string }) => <a className="mono" href={`#/missions/${encodeURIComponent(id)}`}>{id}</a>;
+
+function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void }) {
   const v = VERDICTS[r.verdict.status];
   const answers = new Map(r.report?.criteria.map((c) => [c.id, c]));
   return (
@@ -63,7 +104,8 @@ function ReviewItem({ r }: { r: TaskReview }) {
         <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{r.observed.model ? ` · ${r.observed.model}` : " · model not reported"}</dd></div>
         <div><dt>Independent</dt><dd>{r.independent ? "Yes, another vendor's model" : "Not shown to be"}</dd></div>
         <div><dt>Plane checks</dt><dd>{CHECKS[r.checks]}</dd></div>
-        <div><dt>Review mission</dt><dd><span className="mono">{r.reviewTaskId}</span></dd></div>
+        <div><dt>Review mission</dt><dd><Mission id={r.reviewTaskId} /></dd></div>
+        {r.fix ? <div><dt>Fix mission</dt><dd><Mission id={r.fix.taskId} /> <StateBadge state={r.fix.state} /></dd></div> : null}
         {r.report && r.report.score !== null ? <div><dt>Score</dt><dd>{r.report.score} of 10 (trend only, not part of the verdict)</dd></div> : null}
       </dl>
       {r.report && (
@@ -89,41 +131,59 @@ function ReviewItem({ r }: { r: TaskReview }) {
       {r.report && <Lines title="What was read" items={r.report.coverage} />}
       {r.report && <Lines title="What was not checked" items={r.report.limitations} />}
       {r.diffTruncated && <p className="fine-print">The diff was too long to send whole; the reviewer could open the files.</p>}
+      {r.canFix && onStarted && <StartRound label="Fix the findings" onStarted={onStarted}
+        note={`Starts a new mission from commit ${r.reviewedSha.slice(0, 12)} with this review's blocking and major findings. ${r.implementers.at(-1) ?? "An agent"} fixes its own work. It changes files and uses that agent's quota.`}
+        run={(assistantId) => api.startReviewFix(r.targetTaskId, r.id, assistantId)} />}
     </li>
   );
 }
 
-export function ReviewsView({ body }: { body: Reviews }) {
+/** `onStarted` runs after a start was tried. Without it the view only shows. */
+export function ReviewsView({ body, stopped = false, onStarted }: { body: Reviews; stopped?: boolean; onStarted?: () => void }) {
+  const running = body.reviews.some((r) => r.state === "running");
   return (
     <>
-      {body.reviewOf && <p>This mission is a review of <span className="mono">{body.reviewOf}</span>. Its verdict is shown there.</p>}
+      {body.fixOf && <p>This mission fixes what round {body.fixOf.round} found in <Mission id={body.fixOf.taskId} />. A review here reads the whole change.</p>}
+      {body.reviewOf && <p>This mission is a review of <Mission id={body.reviewOf} />. Its verdict is shown there.</p>}
       <h3>Reviews ({body.reviews.length})</h3>
       {body.reviews.length === 0 ? <p className="fine-print">No review of this mission.</p>
-        : <ol className="prov-list" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} />)}</ol>}
+        : <ol className="prov-list" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} onStarted={onStarted} />)}</ol>}
+      {onStarted && stopped && !running && !body.reviewOf && <StartRound label={body.reviews.length ? "Review again" : "Ask for a review"} secondary={body.reviews.length > 0} onStarted={onStarted}
+        note="Starts a read-only run by an agent of another vendor on this mission's latest commit. It uses that agent's quota."
+        run={(assistantId) => api.startReview(body.taskId, assistantId)} />}
     </>
   );
 }
 
-export function TaskReviews({ taskId, refreshKey }: { taskId: string; refreshKey: string }) {
+export function TaskReviews({ taskId, state, refreshKey }: { taskId: string; state: string; refreshKey: string }) {
   const [body, setBody] = useState<Reviews | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.taskReviews(taskId).then((b) => {
-      if (!live) return;
+  const shown = useRef(taskId);
+  shown.current = taskId;
+  const read = useCallback(async () => {
+    try {
+      const b = await api.taskReviews(taskId);
+      if (shown.current !== taskId) return;
       const why = reviewsProblem(b, taskId);
       setBody(why ? null : b);
       setProblem(why ? `The plane's reviews are not the API 2.48 shape, so none are shown: ${why}` : null);
-    }, (e: unknown) => {
-      if (!live) return;
+    } catch (e) {
+      if (shown.current !== taskId) return;
       setBody(null);
       setProblem(`Reviews unavailable in this read (${e instanceof ApiError ? `HTTP ${e.status}` : "no answer"}). A plane older than API 2.48 does not serve them.`);
-    });
-    return () => { live = false; };
-  }, [taskId, refreshKey]);
+    }
+  }, [taskId]);
+  useEffect(() => { void read(); }, [read, refreshKey]);
+  const moving = body?.reviews.some((r) => r.state === "running" || (r.fix && !FINISHED_STATES.has(r.fix.state))) ?? false;
+  useEffect(() => {
+    if (!moving) return;
+    const poller = startPolling(read, ROUND_POLL_MS, { firstIn: ROUND_POLL_MS });
+    return () => poller.stop();
+  }, [moving, read]);
   return (
     <section className="task-provenance" aria-label="Mission reviews">
-      {problem ? <p role="status" className="error">{problem}</p> : body ? <ReviewsView body={body} /> : <p className="fine-print">Loading…</p>}
+      {problem ? <p role="status" className="error">{problem}</p>
+        : body ? <ReviewsView body={body} stopped={FINISHED_STATES.has(state)} onStarted={() => void read()} /> : <p className="fine-print">Loading…</p>}
     </section>
   );
 }

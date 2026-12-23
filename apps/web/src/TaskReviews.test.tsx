@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReviewFinding, TaskReview, TaskReviews } from "@agent-plane/core";
-import { bySeverity, reviewsProblem, ReviewsView } from "./TaskReviews.js";
+import { bySeverity, nameable, reviewsProblem, ReviewsView } from "./TaskReviews.js";
 
 const finding = (id: string, severity: ReviewFinding["severity"]): ReviewFinding =>
   ({ id, severity, file: "src/a.ts", line: 4, claim: `claim ${id}`, failureScenario: "it breaks", evidence: "reasoned" });
@@ -15,10 +15,10 @@ function review(over: Partial<TaskReview> = {}): TaskReview {
       schema: "review-report/1", summary: "Mostly right.", findings: [finding("F1", "minor"), finding("F2", "blocking")],
       criteria: [{ id: "C1", status: "met", note: "" }], coverage: ["src/a.ts"], limitations: [], score: 10,
     },
-    verdict: { status: "changes_requested", reasons: ["blocking findings: F2"] }, ...over,
+    verdict: { status: "changes_requested", reasons: ["blocking findings: F2"] }, fix: null, canFix: true, ...over,
   };
 }
-const body = (...reviews: TaskReview[]): TaskReviews => ({ taskId: "t1", reviewOf: null, reviews });
+const body = (...reviews: TaskReview[]): TaskReviews => ({ taskId: "t1", reviewOf: null, fixOf: null, reviews });
 const html = (b: TaskReviews) => renderToStaticMarkup(<ReviewsView body={b} />);
 
 describe("mission reviews (API 2.48)", () => {
@@ -38,6 +38,26 @@ describe("mission reviews (API 2.48)", () => {
     expect(out).toContain("Not shown to be");
     expect(out).toContain("codex (asked; has not run)");
     expect(out).toContain("C1 · No answer");
+  });
+
+  it("offers a start only where the plane says one is possible", () => {
+    const act = (b: TaskReviews, stopped = true) => renderToStaticMarkup(<ReviewsView body={b} stopped={stopped} onStarted={() => undefined} />);
+    expect(act(body())).toContain("Ask for a review");
+    expect(act(body(), false)).not.toContain("Ask for a review");
+    expect(act({ ...body(), reviewOf: "t0" })).not.toContain("Ask for a review");
+    expect(act(body(review()))).toMatch(/Fix the findings.*Review again/s);
+    expect(act(body(review({ canFix: false, state: "running" })))).not.toContain("<button");
+    const fixed = act(body(review({ canFix: false, fix: { taskId: "t3", state: "RUNNING" } })));
+    expect(fixed).toContain('href="#/missions/t3"');
+    expect(fixed).not.toContain("Fix the findings");
+    expect(act({ ...body(), fixOf: { taskId: "t0", round: 2 } })).toContain("This mission fixes what round 2 found in");
+    expect(html(body(review()))).not.toContain("<button"); // the read-only view
+  });
+
+  it("names only agents that independence alone kept out", () => {
+    const c = (assistantId: string, ...filterFailures: string[]) => ({ assistantId, filterFailures });
+    expect(nameable({ candidates: [c("a", "not independent of the reviewed work: anthropic models did the work"), c("b", "quota exhausted"), c("d")] })).toEqual(["a", "d"]);
+    expect(nameable({ error: "x" })).toEqual([]);
   });
 
   it("escapes the reviewer's text", () => {

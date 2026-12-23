@@ -1577,3 +1577,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Read-only is not isolation.** Codex's `read-only` sandbox still starts every configured MCP server, the user's and the repository's. `--ignore-user-config` is the only switch that keeps the login and drops the user config, and the SDK has no option for it, so a review runs through a per-run launcher. `review-isolation.test.ts` reads the request the real binary sends, with a control run. The owner's `$CODEX_HOME/AGENTS.md` has no switch and is still read.
 - A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
 - Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.
+
+## 2026-12-23: a person sends a review's findings back to be fixed (API 2.49)
+
+- Slice 3 of the review loop: `POST /api/tasks/:id/reviews/:reviewId/fix`, table `task_review_fixes` (migration 074), buttons in the Reviews tab, `aos task review` and `aos task fix`. Every round is still started by a person.
+- A finished task cannot run again, so a fix is a new ordinary task that starts at the reviewed commit. The work ends up on the last fix's branch, which holds every round. Whoever did the work fixes it unless the person names another.
+- The findings are in the fix task's goal, not in a side prompt, so a restart, a wake or a hand-off carries them.
+- A review of a fix reads the whole change since the first base, not only the fix. Each earlier blocking finding becomes a criterion, so a round that says nothing about one cannot pass. Independence counts everyone who worked in the chain.
+- The fixer may refuse a finding with evidence in its final message. That closes nothing: only a later review does. A third model that settles a dispute is slice 4.

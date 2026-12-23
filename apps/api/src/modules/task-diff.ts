@@ -294,8 +294,11 @@ export class TaskDiffReader {
     private limits: TaskDiffLimits = TASK_DIFF_LIMITS,
   ) {}
 
-  /** Undefined for an unknown task. Throws `WorkspaceError` when the authority refuses the task's paths. */
-  async forTask(taskId: string): Promise<TaskDiffRead | undefined> {
+  /**
+   * Undefined for an unknown task. Throws `WorkspaceError` when the authority refuses the task's paths.
+   * `baseSha` reads the change since an earlier commit than the task's own base (a fix round's whole change).
+   */
+  async forTask(taskId: string, baseSha?: string): Promise<TaskDiffRead | undefined> {
     const task = this.db.prepare("SELECT id, repo_path, worktree_path, base_ref FROM tasks WHERE id = ?").get(taskId) as TaskRow | undefined;
     if (!task) return undefined;
     if (!task.repo_path) return { available: false, reason: "no-repository" };
@@ -324,8 +327,8 @@ export class TaskDiffReader {
 
     const gitDir = await commonGitDir(roots.repoPath);
     try {
-      const diff = await readCommitDiff(gitDir, task.base_ref, cp.git_ref, this.limits);
-      return { available: true, gitDir, checkpoint: { id: cp.id, at: cp.at, gitRef: cp.git_ref }, base: { ref: task.base_ref, sha: diff.baseSha }, diff };
+      const diff = await readCommitDiff(gitDir, baseSha ?? task.base_ref, cp.git_ref, this.limits);
+      return { available: true, gitDir, checkpoint: { id: cp.id, at: cp.at, gitRef: cp.git_ref }, base: { ref: baseSha ?? task.base_ref, sha: diff.baseSha }, diff };
     } catch (err) {
       if (err instanceof TaskDiffError && err.reason === "ref-unresolved") return { available: false, reason: "ref-unresolved" };
       throw err;

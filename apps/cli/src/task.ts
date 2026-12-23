@@ -29,7 +29,7 @@ import { liveSessions, pendingApprovals, type PendingApproval } from "../../web/
 import { PlaneError, retryableRead, type PlaneClient } from "./client.js";
 import { compositionModelSelection, modelLines, routeModelSelection } from "./model-readout.js";
 import { breakdownText, checkBreakdown, checkEstimate, checkRecorded, estimateText, recordedText } from "./estimate.js";
-import { checkReviews, reviewsText } from "./reviews.js";
+import { checkReviews, reviewsText, startRound } from "./reviews.js";
 import { answerApproval, composedDigest, composeTask, createTask, missingTask, routeTask, runtimeLimitText, runtimeMinutesToMs, startTask, startText } from "./task-actions.js";
 
 export type TaskCapability = "tasks.read" | "sessions.read" | "events.read" | "events.stream" | "routing.read" | "commands.write" | "tasks.start" | "context.read";
@@ -122,6 +122,16 @@ Write:
   route <id> [--assistant <id>] [--model <id>]
                                preview routing for an existing task (POST /api/tasks/:id/route; commands.write).
                                Records a routing decision. --model also previews the composition and its digest.
+  review <id> [--assistant <id>]
+                               start a read-only review of the task's finished commit
+                               (POST /api/tasks/:id/reviews; commands.write). The plane picks an
+                               assistant of another model vendor. Naming one accepts a review that
+                               may not be independent. Read the result with task reviews.
+  fix <id> [--assistant <id>]  start a task that fixes what the newest review of this task found,
+                               from the reviewed commit (GET /api/tasks/:id/reviews,
+                               POST /api/tasks/:id/reviews/:reviewId/fix, API 2.49; tasks.read,
+                               commands.write). By default the assistant that did the work fixes it.
+                               Review the new task when it ends.
   run-now <id>                 wake a waiting task using its current generation (GET /api/tasks/:id/wait,
                                POST /api/tasks/:id/run-now, GET /api/tasks/:id; tasks.read,
                                commands.write). Reports the dispatch phase and observed task state.
@@ -200,6 +210,8 @@ export const COMMAND_ROUTES: Readonly<Record<string, readonly string[]>> = Objec
   verdict: ["GET /api/tasks/:id", "GET /api/tasks", "GET /api/sessions/:id", "GET /api/tasks/:id/events"],
   provenance: ["GET /api/tasks/:id/provenance"],
   reviews: ["GET /api/tasks/:id/reviews"],
+  review: ["POST /api/tasks/:id/reviews"],
+  fix: ["GET /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:id/fix"],
   estimate: ["GET /api/tasks/:id/estimate"],
   "estimate --recorded": ["GET /api/tasks/:id/estimates/recorded"],
   "estimate --breakdown": ["GET /api/tasks/:id/estimate/breakdown"],
@@ -588,7 +600,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.help || command === "help") { deps.out(USAGE); return 0; }
   if (command === undefined) { deps.err(USAGE); return 2; }
   const usage = (text: string) => { deps.err(`${text}\n\n${USAGE}`); return 2; };
-  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "attach", "events", "verdict", "comparison", "composition", "provenance", "reviews", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
+  const needsId = ["show", "status", "wait", "context", "notes", "checkpoint", "restart", "handoff", "handoffs", "approvals", "attach", "events", "verdict", "comparison", "composition", "provenance", "reviews", "review", "fix", "estimate", "routing", "route", "compose", "start", "approve", "deny", "stop", "run-now"].includes(command);
   if (command === "new" && !arg?.trim()) return usage('aos task new needs a nonblank goal. Quote goals containing spaces.');
   if (!needsId && command !== "ls" && command !== "new") return usage(`Unknown command: ${command}`);
   if (needsId && !arg) return usage(`aos task ${command} needs a task id`);
@@ -622,7 +634,7 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
   if (values.follow && command !== "events") return usage("--follow goes with: aos task events <id> --follow");
   if ((values.attention || values.state || values.stage) && command !== "ls") return usage("--attention, --state and --stage go with: aos task ls");
   if ((values.deadline || values["approval-required"] || values.recorded || values.breakdown) && command !== "estimate") return usage("--deadline, --approval-required, --recorded and --breakdown go with: aos task estimate <id>");
-  if (values.assistant !== undefined && !["estimate", "route", "compose", "start"].includes(command)) return usage("--assistant goes with task estimate, route, compose or start");
+  if (values.assistant !== undefined && !["estimate", "route", "compose", "start", "review", "fix"].includes(command)) return usage("--assistant goes with task estimate, route, compose, start, review or fix");
   if (values.assistant !== undefined && !values.assistant.trim()) return usage("--assistant needs an assistant id");
   if (values.model !== undefined && (!["route", "compose", "start"].includes(command) || !values.model.trim() || values.model !== values.model.trim())) {
     return usage("--model goes with task route, compose or start and needs a model id");
@@ -946,6 +958,12 @@ export async function runTask(argv: string[], deps: TaskDeps): Promise<number> {
         try { body = await deps.connect("tasks.read", opts).request<unknown>("GET", `/api/tasks/${id}/reviews`); } catch (e) { throw missing(e, " (or the plane predates API 2.48, which added reviews)"); }
         const r = checkReviews(body, arg!);
         print(values.json ? json(r) : reviewsText(r));
+        return 0;
+      }
+      case "review":
+      case "fix": {
+        const { receipt, text } = await startRound(command, arg!, values.assistant?.trim(), (capability) => deps.connect(capability, opts));
+        print(values.json ? json(receipt) : stripVTControlCharacters(text));
         return 0;
       }
       case "estimate": {

@@ -832,6 +832,12 @@ export const api = {
   provenance: (id: string) => req<TaskProvenance>(`/api/tasks/${encodeURIComponent(id)}/provenance`),
   taskLinks: (id: string) => req<TaskLinks>(`/api/tasks/${encodeURIComponent(id)}/links`),
   taskReviews: (id: string) => req<TaskReviews>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
+  /** Starts a read-only run on the task's finished commit. Without a named assistant the plane picks an independent one. */
+  startReview: (id: string, assistantId?: string) =>
+    req<{ reviewTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),
+  /** API 2.49: starts a task that fixes what this review found, from the commit it read. */
+  startReviewFix: (id: string, reviewId: string, assistantId?: string) =>
+    req<{ fixTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/fix`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),
 };
 
 /**

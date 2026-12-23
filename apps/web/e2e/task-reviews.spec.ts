@@ -69,3 +69,50 @@ test("shows the plane's verdict over the reviewer's score, and leads the review 
   await page.locator(".task-detail").getByRole("button", { name: "Reviews", exact: true }).click();
   await expect(page.getByRole("region", { name: "Mission reviews", exact: true })).toContainText(`This mission is a review of ${taskId}`);
 });
+
+test("a person asks for a review, sends its findings back to be fixed, and reviews the fix", async ({ context }, info) => {
+  const report = {
+    schema: "review-report/1", summary: "One word is wrong.", score: 8, coverage: ["feature.txt"], limitations: [], criteria: [{ id: "C1", status: "met", note: "" }],
+    findings: [{ id: "F1", severity: "blocking", file: "feature.txt", line: 1, claim: "Wrong name.", failureScenario: "Every reader sees the wrong name.", evidence: "reasoned" }],
+  };
+  const { taskId } = h.built.tasks.create({ goal: `Add the feature [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${JSON.stringify(report)}]`, repoPath: repo });
+  const api = await h.privileged();
+  expect((await api.post(`/api/tasks/${taskId}/start`, { data: { assistantId: A } })).ok()).toBe(true);
+  await h.waitForState(taskId, "COMPLETED");
+
+  const page = await h.openApp(context);
+  const reviewsTab = () => page.locator(".task-detail").getByRole("button", { name: "Reviews", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Mission reviews", exact: true });
+  await page.goto(`${h.origin}/#/missions/${taskId}`);
+  await reviewsTab();
+  const ask = panel.getByRole("group", { name: "Ask for a review" });
+  await ask.getByRole("button", { name: "Ask for a review" }).click();
+  await ask.getByRole("button", { name: "Not now" }).click(); // the first press starts nothing
+  expect((await (await api.get(`/api/tasks/${taskId}/reviews`)).json() as TaskReviews).reviews).toEqual([]);
+  await ask.getByRole("button", { name: "Ask for a review" }).click();
+  await ask.getByRole("button", { name: "Confirm start" }).click();
+  await expect(panel.locator("[data-verdict]")).toHaveText("Changes requested", { timeout: 20_000 }); // the panel re-reads by itself
+
+  const fix = panel.getByRole("group", { name: "Fix the findings" });
+  await fix.getByRole("button", { name: "Fix the findings" }).click();
+  await expect(fix).toContainText(`${A} fixes its own work`);
+  await page.setViewportSize({ width: 390, height: 1100 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.screenshot({ path: info.outputPath("fix-confirm.png"), fullPage: true });
+  await fix.getByRole("button", { name: "Confirm start" }).click();
+  await expect(panel.getByText("Fix mission")).toBeVisible();
+  await expect(fix).toHaveCount(0); // one fix per review
+  const { fix: made, reviewedSha } = (await (await api.get(`/api/tasks/${taskId}/reviews`)).json() as TaskReviews).reviews[0]!;
+  await h.waitForState(made!.taskId, "COMPLETED");
+  expect(execFileSync("git", ["-C", repo, "rev-parse", `task/${made!.taskId}~1`]).toString().trim()).toBe(reviewedSha);
+  await api.dispose();
+
+  await panel.getByRole("link", { name: made!.taskId }).click();
+  await reviewsTab();
+  await expect(panel).toContainText(`This mission fixes what round 1 found in ${taskId}`);
+  await panel.getByRole("button", { name: "Ask for a review" }).click();
+  await panel.getByRole("button", { name: "Confirm start" }).click();
+  await expect(panel.getByRole("listitem", { name: "Review round 2" })).toContainText("Fixed since round 1: feature.txt:1: Wrong name.");
+  await page.screenshot({ path: info.outputPath("fix-round-2.png"), fullPage: true });
+});
