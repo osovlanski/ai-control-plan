@@ -620,8 +620,20 @@ describe("winnerClarity — a near tie is not presented as a choice", () => {
   it("row 9: a model with no evidence, or a far cheaper one, leaves the order of the others alone", () => {
     const base = [has("opus", OPUS), has("sonnet", SONNET)];
     const alone = read(W.code, base);
-    expect(read(W.code, [...base, has("new", {})])).toEqual(alone);
+    expect(read(W.code, [...base, has("new", {})])).toMatchObject(alone);
     expect(read(W.code, [...base, has("cheap", { coding: 0.2, speed: 0.5, cost: 1 })])).toMatchObject({ status: alone.status, winner: alone.winner, runnerUp: alone.runnerUp });
+  });
+
+  it("the only model with coding evidence is not ranked by default over one without it", () => {
+    const weak = has("weak", { coding: 0.1, speed: 0.1, cost: 0.1 });
+    const { coding: _gone, ...unmeasured } = OPUS;
+    expect(read(W.code, [weak, has("opus", unmeasured)])).toEqual({ status: "no-clear-winner", winner: "claude/weak", omitted: ["coding"] });
+    expect(read(W.docs, [weak, has("new", {})], [])).toMatchObject({ status: "no-clear-winner", winner: "claude/weak" });
+  });
+
+  it("a truly single eligible model stays ranked", () => {
+    expect(read(W.code, [has("weak", { coding: 0.1, speed: 0.1, cost: 0.1 })])).toEqual({ status: "ranked", winner: "claude/weak" });
+    expect(read(W.code, [has("weak", { coding: 0.1, speed: 0.1, cost: 0.1 }), has("off", OPUS, { filterFailures: ["disabled by operator"] })])).toMatchObject({ status: "ranked" });
   });
 
   it("row 13: a hard-filtered model with perfect scores is never read", () => {
