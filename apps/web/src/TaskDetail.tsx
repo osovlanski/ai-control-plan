@@ -5,6 +5,7 @@ import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
+import { TaskPlan } from "./TaskPlan.js";
 import { TaskProvenance } from "./TaskProvenance.js";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { answerFailure, eventKey, fromStream, liveSessions, mergeEvents, pendingApproval, type PendingApproval, type StreamEvent } from "./task-reconcile.js";
@@ -389,6 +390,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <strong className="chat-meta">You asked</strong>
         <FoldedRequest text={detail.goal} />
       </section>
+      {state === "CREATED" && <TaskPlan taskId={taskId} />}
       {detail.sourceIdea && <p>
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
         {" · Revision "}{detail.sourceIdea.revision}
