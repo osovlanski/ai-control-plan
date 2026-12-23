@@ -101,27 +101,52 @@ fi
 # itay is at the terminal: the typed yes replaces the cooling-off and the hours.
 if [ "$mode" = run ]; then MIN_AGE_MIN=0; HOURS=00-24; fi
 
+# Defined this early so that a run that cannot even start is counted and told.
+LOG=""
+say() { echo "$*"; [ -z "$LOG" ] || echo "$*" >> "$LOG"; }
+info() { say "INFO    $*"; }
+
+notify() {  # best effort for the caller to judge; the topic goes to curl on stdin, never in its arguments
+  local topic
+  [ -f "$TOPIC_FILE" ] || return 1
+  [ "$(stat -c '%a %u' "$TOPIC_FILE")" = "600 $(id -u)" ] || { info "notification: $TOPIC_FILE must be mode 600 and yours"; return 1; }
+  topic=$(tr -d '[:space:]' < "$TOPIC_FILE")
+  [[ "$topic" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { info "notification: $TOPIC_FILE must hold one bare topic name"; return 1; }
+  printf 'url = "%s/%s"\nheader = "Title: Oracle deploy"\n' "${NTFY_SERVER%/}" "$topic" \
+    | curl -q -sf -o /dev/null --max-time 15 -K - --data-binary "$1" \
+    || { info "notification: could not send"; return 1; }
+}
+
+blocked() {  # $1 why
+  local n
+  say "BLOCKED: $1. Nothing was changed."
+  if [ "$mode" = from-main ] && mkdir -p "$CACHE"; then
+    # One failed read is normal. An hour of them would mean that deploys stopped without a word.
+    n=$(( $(cat "$CACHE/blocked" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CACHE/blocked"
+    [ "$n" -ne 6 ] || notify "Automatic deploys are stuck: 6 runs in a row could not decide ($1). Run aos-deploy --dry-run on the box."
+  fi
+  exit 2
+}
+
 tools="git node python3 df"
 [ "$mode" = dry-run ] || { export PATH="$TOOLS_PATH"; tools="$tools curl flock systemctl journalctl"; }
 [ "$mode" = dry-run ] || [ "$mode" = adopt ] || tools="$tools pnpm"
 for tool in $tools; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "BLOCKED  $tool is not installed"; exit 2; }
+  command -v "$tool" >/dev/null 2>&1 || blocked "$tool is not installed, or not on PATH ($PATH)"
 done
 gate_js=$(lib deploy-gate.mjs); classify_js=$(lib deploy-classify.mjs); verify_sh=$(lib verify-deploy.sh)
-for f in "$gate_js" "$classify_js" "$verify_sh"; do [ -f "$f" ] || { echo "BLOCKED  $f is missing: install it beside aos-deploy"; exit 2; }; done
+for f in "$gate_js" "$classify_js" "$verify_sh"; do [ -f "$f" ] || blocked "$f is missing: install it beside aos-deploy"; done
 
 deployments="$PLANE_DIR/deployments"
 index="$deployments/index.jsonl"
 progress="$deployments/in-progress.json"
-LOG=""; stamp=$(date -u +%Y%m%dT%H%M%SZ); backup=""
-case "$mode" in run|from-main) LOG=$(mktemp) || { echo "BLOCKED  mktemp failed"; exit 2; }; trap 'rm -f "$LOG"' EXIT ;; esac
-say() { echo "$*"; [ -z "$LOG" ] || echo "$*" >> "$LOG"; }
-refused=0; waits=0; broken=0; kinds=""
+stamp=$(date -u +%Y%m%dT%H%M%SZ); backup=""
+case "$mode" in run|from-main) LOG=$(mktemp) || blocked "mktemp failed"; trap 'rm -f "$LOG"' EXIT ;; esac
+refused=0; waits=0; broken=0; kinds=""; held=""; why=""
 pass()   { say "PASS    $*"; }
 refuse() { say "REFUSE  $*"; refused=1; kinds="$kinds ${1%%:*},"; }
-wait_()  { say "WAIT    $*"; waits=1; }
+wait_()  { say "WAIT    $*"; waits=1; held="$held ${1%%:*},"; }
 broke()  { say "BLOCKED $*"; broken=1; }
-info()   { say "INFO    $*"; }
 fail()   { say "FAIL    $*"; }
 
 quote()  { while IFS= read -r l; do say "        $1 | $l"; done <<< "$2"; }
@@ -175,18 +200,19 @@ confirm() {  # itay types yes; anything else, or no terminal input, is a no
   [ "$answer" = yes ] || { say "Not confirmed. Nothing was changed."; exit 3; }
 }
 
-notify() {  # best effort for the caller to judge; the topic goes to curl on stdin, never in its arguments
-  local topic
-  [ -f "$TOPIC_FILE" ] || return 1
-  [ "$(stat -c '%a %u' "$TOPIC_FILE")" = "600 $(id -u)" ] || { info "notification: $TOPIC_FILE must be mode 600 and yours"; return 1; }
-  topic=$(tr -d '[:space:]' < "$TOPIC_FILE")
-  [[ "$topic" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { info "notification: $TOPIC_FILE must hold one bare topic name"; return 1; }
-  printf 'url = "%s/%s"\nheader = "Title: Oracle deploy"\n' "${NTFY_SERVER%/}" "$topic" \
-    | curl -q -sf -o /dev/null --max-time 15 -K - --data-binary "$1" \
-    || { info "notification: could not send"; return 1; }
-}
-
 unblock() { rm -f "$CACHE/blocked"; }
+
+# Unattended only: a wait clears by itself, but one of a day (a row that nothing settles) should not stay silent.
+waiting() {
+  local since now_s
+  [ "$mode" = from-main ] || return
+  now_s=$(date -d "$(now)" +%s)
+  [ -f "$CACHE/waiting" ] || echo "$now_s" > "$CACHE/waiting"
+  since=$(head -n 1 "$CACHE/waiting")
+  [ "$((now_s - since))" -ge 86400 ] && [ ! -e "$CACHE/waiting-told" ] || return
+  notify "A deploy to Oracle has waited for a day ($(sed "s/^ //; s/,$//" <<< "$held")). Run aos-deploy --dry-run on the box." && touch "$CACHE/waiting-told"
+}
+not_waiting() { rm -f "$CACHE/waiting" "$CACHE/waiting-told"; }
 
 announced() {  # when this target was announced (epoch seconds), or nothing
   [ -f "$CACHE/announced" ] && awk -v t="$target" '$1 == t {print $2}' "$CACHE/announced"
@@ -341,13 +367,17 @@ take_backup() {  # gate 9: sets backup
   pass "backup: ${backup:-made}, copied off host"
 }
 
-prune_releases() {  # built releases only (named by a full SHA), never the live or the previous one, or one with worktrees
-  local d n=0
+prune_releases() {  # built releases only (named by a full SHA), never the live or the previous one, or one in use
+  local d n=0 cwds
+  # A session that started in the live checkout keeps its release as its working directory. Other users'
+  # processes cannot be read, and the agent's slice was empty before the restart.
+  cwds=$(find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' -printf '%l/\n' 2>/dev/null)
   while IFS= read -r d; do
     [[ "$(basename "$d")" =~ ^[0-9a-f]{40}$ ]] || continue
     n=$((n+1))
     [ "$n" -gt "$KEEP" ] && [ "$d" != "$new" ] && [ "$d" != "$live_dir" ] || continue
     [ -z "$(ls -A "$d/.git/worktrees" 2>/dev/null)" ] || { info "releases: kept $d, it has worktrees"; continue; }
+    [[ $'\n'"$cwds" != *$'\n'"$d/"* ]] || { info "releases: kept $d, a process works in it"; continue; }
     rm -f "$d.ready"; rm -rf -- "$d" && info "releases: removed $d"
   done < <(find "$(readlink -f "$RELEASES")" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
 }
@@ -401,6 +431,23 @@ try:
     active = ["ROUTING","RUNNING","HANDING_OFF","WAITING_RESOURCE","LIMIT_PAUSED"]
     t = q(f"SELECT count(*) FROM tasks WHERE state IN ({','.join('?'*len(active))})", *active)[0][0]
     out("WAIT" if t else "PASS", f"tasks: {t} active")
+    # What the plane itself would wait for: SOURCES in apps/api/src/modules/admission-drain.ts, kept equal by a
+    # test. A provider process can outlive its run, and a run its task, so the two lines above are not enough.
+    # A call that has no row is visible only inside the running plane, so this cannot see one.
+    OUTSTANDING = {
+    "task": "SELECT id, state, id AS taskId, updated_at AS since FROM tasks WHERE state IN ('ROUTING','RUNNING','HANDING_OFF')",
+    "run": "SELECT id, COALESCE(session_state, state) AS state, task_id AS taskId, started_at AS since FROM runs WHERE ended_at IS NULL",
+    "attempt": "SELECT attempt_id AS id, state, task_id AS taskId, COALESCE(entered_at, created_at) AS since FROM execution_attempts WHERE state NOT IN ('queued','settled','dropped')",
+    "dispatch": "SELECT dispatch_id AS id, phase AS state, task_id AS taskId, created_at AS since FROM dispatches WHERE phase IN ('reserved','start_attempted')",
+    "handoff": "SELECT id, state, task_id AS taskId, updated_at AS since FROM handoff_envelopes WHERE state IN ('claimed','start_ambiguous')",
+    "input": "SELECT a.attempt_id AS id, a.outcome AS state, i.task_id AS taskId, a.started_at AS since FROM session_input_attempts a JOIN session_inputs i ON i.id = a.message_id WHERE a.outcome = 'in_flight'",
+    "approval": "SELECT a.id, a.state, r.task_id AS taskId, a.updated_at AS since FROM approvals a JOIN runs r ON r.id = a.session_id WHERE a.state = 'delivering' AND r.ended_at IS NULL",
+    "acceptance": "SELECT r.id, r.state, a.task_id AS taskId, r.started_at AS since FROM acceptance_runs r JOIN autopilot_attempts a ON a.id = r.attempt_id WHERE r.state IN ('preparing','running')",
+    "reservation": "SELECT id, state, task_id AS taskId, created_at AS since FROM autopilot_attempts WHERE state = 'reserving'",
+    "mutation": "SELECT CAST(m.id AS TEXT) AS id, m.kind || ':' || COALESCE(m.outcome, 'sent') AS state, a.task_id AS taskId, m.issued_at AS since FROM autopilot_publication_mutations m JOIN autopilot_publications p ON p.id = m.publication_id JOIN autopilot_attempts a ON a.id = p.attempt_id WHERE (m.outcome IS NULL OR m.outcome = 'unknown') AND m.resolved_at IS NULL"
+    }
+    left = [f"{kind} {row[0]}" for kind, sql in OUTSTANDING.items() for row in q(sql)]
+    out("WAIT" if left else "PASS", f"outstanding: {len(left)}" + (f" ({', '.join(left[:5])})" if left else ""))
     con.close()
 except Exception as e:
     out("BLOCKED", f"database: cannot read {db_path} read-only ({type(e).__name__})")
@@ -498,7 +545,7 @@ if [ "$mode" = adopt ]; then
   confirm "Move $OP to $first and leave a link in its place (no restart)?"
   (umask 022; mkdir -p "$RELEASES") && mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "ADOPT: BLOCKED. Another aos-deploy runs, or a directory cannot be made."; exit 2; }
   [ "$(stat -c %d "$RELEASES")" = "$(stat -c %d "$OP")" ] || { say "ADOPT: REFUSED. $RELEASES is on another file system."; exit 3; }
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   undo() { rm -f "$OP"; mv -T "$first" "$OP" && move_worktrees "$OP" "$first" "$OP"; say "ADOPT: FAILED ($1). $OP is a plain checkout again."; exit 1; }
   mv -T "$OP" "$first" || { say "ADOPT: FAILED. Nothing was changed."; exit 1; }
   ln -s "$first" "$OP" || undo "could not make the link"
@@ -518,7 +565,7 @@ if [ "$broken" -eq 0 ] && git -C "$mirror" fetch -q --no-tags "$REPO_URL" "+refs
   info "main: $main_sha (fetched from $REPO_URL)"
   [ -n "$target" ] || target="$main_sha"
   if [ "$target" = "$deployed" ]; then
-    say; say "UP TO DATE: $deployed is what the box runs."; unblock; exit 4
+    say; say "UP TO DATE: $deployed is what the box runs."; unblock; not_waiting; exit 4
   fi
   if [ -n "$deployed" ] && ! git -C "$mirror" cat-file -e "$deployed^{commit}" 2>/dev/null; then
     refuse "deployed: $deployed is not on main; the box runs something main never had"
@@ -555,13 +602,14 @@ if [ "$mode" = from-main ] && [ "$ask_github" -eq 1 ]; then
   elif [ "$waits" -ne 0 ] && [ -n "$(announced)" ]; then ask_github=0; fi
 fi
 if [ "$ask_github" -eq 1 ]; then
-  gate_out=$(node --no-warnings "$gate_js" --repo "$mirror" --main refs/remotes/origin/main --github "$GITHUB" \
-    --deployed "$deployed" --target "$target" --min-age-minutes "$MIN_AGE_MIN" --now "$NOW" 2>&1); gate=$?
+  rules=(); [ "$mode" != from-main ] || rules=(--require-rules)
+  gate_out=$(node --no-warnings "$gate_js" ${rules[@]+"${rules[@]}"} --cache "$CACHE/merged.jsonl" \
+    --repo "$mirror" --main refs/remotes/origin/main --github "$GITHUB" --deployed "$deployed" --target "$target" --min-age-minutes "$MIN_AGE_MIN" --now "$NOW" 2>&1); gate=$?
   quote gate "$gate_out"
   case $gate in
     0) pass "approval and CI: approved by the merge" ;;
     4) wait_ "approval and CI: wait (see the gate lines)" ;;
-    3) refuse "approval and CI: refused (see the gate lines)" ;;
+    3) refuse "approval and CI: refused (see the gate lines)"; why=$(sed -n 's/^REFUSE  \([a-z-]*\):.*/\1/p' <<< "$gate_out" | sort -u | paste -sd' ') ;;
     *) broke "approval and CI: the gate could not decide (exit $gate)" ;;
   esac
 fi
@@ -582,19 +630,9 @@ TXT
 fi
 
 # --- a real run: --run or --from-main --------------------------------------------------------------
-blocked() {  # $1 why
-  local n
-  say "BLOCKED: $1. Nothing was changed."
-  if [ "$mode" = from-main ] && [ -d "$CACHE" ]; then
-    # One failed read is normal. An hour of them would mean that deploys stopped without a word.
-    n=$(( $(cat "$CACHE/blocked" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CACHE/blocked"
-    [ "$n" -ne 6 ] || notify "Automatic deploys are stuck: 6 runs in a row could not decide. Run aos-deploy --dry-run on the box."
-  fi
-  exit 2
-}
 [ "$broken" -eq 0 ] || blocked "a check could not answer"
 if [ "$refused" -ne 0 ]; then
-  unblock
+  unblock; not_waiting
   say "REFUSED:${kinds%,}. Nothing was changed."
   # Tell itay once per reason, not every ten minutes. A freeze needs no message: he set it, or the rollback said so.
   key="$deployed$kinds$(grep -oE '^  [a-z-]+:' <<< "${class_out:-}" | tr -d '\n')"
@@ -602,12 +640,12 @@ if [ "$refused" -ne 0 ]; then
   if [ "$mode" = from-main ] && [[ "$kinds" != *" freeze,"* ]]; then
     if [ "$key" != "$(cat "$CACHE/refused" 2>/dev/null)" ]; then record REFUSED "needs itay:${kinds%,}" && echo "$key" > "$CACHE/refused"; fi
     if [ "$key" != "$(cat "$CACHE/refused-told" 2>/dev/null)" ]; then
-      notify "Not deployed: ${target:0:7} needs you ($(sed "s/^ //; s/,$//" <<< "$kinds")). Run aos-deploy --dry-run on the box for the details." && echo "$key" > "$CACHE/refused-told"
+      notify "Not deployed: ${target:0:7} needs you ($(sed "s/^ //; s/,$//" <<< "$kinds")${why:+: $why}). Run aos-deploy --dry-run on the box for the details." && echo "$key" > "$CACHE/refused-told"
     fi
   fi
   exit 3
 fi
-if [ "$waits" -ne 0 ]; then unblock; say "WAIT. Nothing is wrong; a later run tries again."; exit 4; fi
+if [ "$waits" -ne 0 ]; then unblock; waiting; say "WAIT. Nothing is wrong; a later run tries again."; exit 4; fi
 
 [ "$mode" != run ] || confirm "Deploy $target over $deployed?"
 mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "WAIT. Another aos-deploy holds the lock."; exit 4; }
@@ -624,18 +662,19 @@ config_check || finish FAIL "the new release refuses the live config. The runnin
 take_backup || finish FAIL "no good backup, so no deploy. The running plane was not touched" 1
 
 say "== checking again just before the restart"
-idle_checks
+config_check || broke "config: it changed during the build"
+idle_checks  # after the slow checks: work that starts during one of them must be seen
 [ ! -e "$FREEZE" ] || refuse "freeze: $FREEZE appeared"
 [ "$(readlink -f "$OP")" = "$live_dir" ] && [ "$(git -C "$OP" rev-parse HEAD)" = "$deployed" ] || refuse "checkout: it changed during the build"
-config_check || broke "config: it changed during the build"
 facts_before=$(plane_facts 2>/dev/null) || broke "database: cannot be read"
 if [ "$((refused + waits + broken))" -ne 0 ]; then
   say "WAIT. The box is not idle any more. The build is kept, and the running plane was not touched."; exit 4
 fi
 
-# From here to the verdict nothing may stop halfway: a closed SSH session and Ctrl-C are ignored. A kill
-# or a power cut leaves in-progress.json, and every later run refuses until itay has looked.
-trap '' INT TERM HUP
+# From here to the verdict nothing may stop halfway: a closed SSH session, Ctrl-C and a reader of this output
+# that went away (`| tee log`) are ignored. A kill or a power cut leaves in-progress.json, and every later run
+# refuses until itay has looked.
+trap '' INT TERM HUP PIPE
 printf '{"at":"%s","previous":"%s","target":"%s","previous_dir":"%s"}\n' "$stamp" "$deployed" "$target" "$live_dir" > "$progress" \
   || finish FAIL "could not write $progress. The running plane was not touched" 1
 sync "$progress" 2>/dev/null
@@ -644,5 +683,6 @@ point_op_at "$new" || roll_back "the switch failed"
 systemctl --user restart "$UNIT" 9>&- || roll_back "the restart failed"
 judge "$target" || roll_back "the new release did not pass"
 rm -f "$progress"
+not_waiting
 prune_releases
 finish PASS "the new release is live" 0

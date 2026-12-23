@@ -1547,6 +1547,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Built:** `setup/aos-deploy --adopt | --run | --from-main` and `aos-deploy.service/.timer`. Design and the owner's set-up steps: `deploy-pipeline-design.md` section 12. Merges deploy by themselves only after itay installs it, adopts the checkout and enables the timer.
 - **Layout after adoption:** the operator checkout path is a link to `aos-releases/<dir>`. Node resolves it, so `import.meta.url === argv[1]` guards fail for a script started through the link by absolute path (it exits 0 and does nothing). Start such scripts relative to the working directory.
 - **Found by the drive, not by the tests:** systemd forgets the `InvocationID` of a finished oneshot, so its journal is read by time; `git fetch` exits 0 without the ref when the source is shallow; `git worktree repair` does nothing while the old path still resolves through a link.
+- **Independent review of #604, eight fixes.** CI had a `paths` filter on pushes to `main`, so 37% of the ordinary merges (web, docs) had no `check` run and would never have deployed; the filter is gone and a test keeps it out. A closed output pipe no longer kills a deploy after the switch. The idle check uses the plane's own `SOURCES` (`admission-drain.ts`): change both together. Pruning keeps a release that a process works in. The timer mode refuses while `main` has no ruleset; its setup is step 1 of section 12.3.
 
 ## 2026-12-23: the October list prices read again
 

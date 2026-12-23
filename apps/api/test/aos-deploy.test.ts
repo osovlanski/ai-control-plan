@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { SOURCES } from "../src/modules/admission-drain.js";
 import { NOW, box, lines, prNumber, prs } from "./helpers/aos-deploy-box.js";
 
 describe("aos-deploy --dry-run: a deploy would start", () => {
@@ -88,12 +89,29 @@ describe("aos-deploy --dry-run: wait, nothing is wrong (exit 4)", () => {
       expect.stringMatching(/^windows: 1 open or opening within 60 min/),
       "attempts: 1 not final",
       "tasks: 1 active",
+      "outstanding: 2 (task t1, reservation a1)",
     ]);
     expect(code).toBe(4);
     // A window further out than the margin, and the old task finished: those two clear.
     b.db.prepare("UPDATE autopilot_windows SET opens_at='2026-12-23T13:30:00.000Z'").run();
     b.db.prepare("UPDATE tasks SET state='DONE'").run();
     b.db.prepare("UPDATE autopilot_attempts SET state='cancelled'").run();
+    expect((await b.run()).code).toBe(0);
+  });
+
+  it("work that outlives its task: whatever the plane itself counts as outstanding, with the plane's own queries", async () => {
+    const source = readFileSync(new URL("../../../setup/aos-deploy", import.meta.url), "utf8");
+    const copy = JSON.parse(/OUTSTANDING = (\{[\s\S]*?\n {4}\})/.exec(source)![1]!) as Record<string, string>;
+    expect(copy).toEqual(Object.fromEntries(Object.entries(SOURCES).map(([kind, sql]) => [kind, sql.replace(/\s+/g, " ")])));
+
+    const b = box();
+    b.admission("open");
+    b.merge();
+    b.openRun();
+    const { code, out } = await b.run();
+    expect(lines(out, "WAIT")).toEqual(["outstanding: 1 (run r1)"]);
+    expect(code).toBe(4);
+    b.db.prepare("UPDATE runs SET ended_at = ?").run(NOW);
     expect((await b.run()).code).toBe(0);
   });
 

@@ -1,5 +1,6 @@
 // setup/aos-deploy (design section 12): what happens after the switch, and work that starts during a deploy.
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NOW, lines, liveBox } from "./helpers/aos-deploy-box.js";
@@ -39,6 +40,18 @@ describe("aos-deploy: after the switch", () => {
     expect(await b.served()).toBe(fixed);
   });
 
+  it("a reader of the output that goes away after the switch (`| tee log`) does not stop the rollback", async () => {
+    const b = await liveBox();
+    await b.deploy(["--adopt"]);
+    const target = b.merge({ BROKEN_WEB: "x" });
+    const { code } = await b.deploy(["--run"], "yes\n", { WAIT: "3" }, "== switching to");
+    expect(code).toBe(1);
+    expect(await b.served()).toBe(b.deployed);
+    expect(b.index()).toMatchObject([{ verdict: "ROLLED_BACK", target, frozen: true }]);
+    expect(existsSync(b.progress)).toBe(false);
+    expect(b.messages.at(-1)).toContain("ROLLED_BACK");
+  });
+
   it("neither release passes: ROLLBACK_FAILED, and every later run refuses until itay has looked", async () => {
     const b = await liveBox();
     await b.deploy(["--adopt"]);
@@ -74,6 +87,18 @@ describe("aos-deploy: after the switch", () => {
     expect(await b.served()).toBe(target);
   });
 
+  it("a run that starts during the last config check is seen before the restart", async () => {
+    const b = await liveBox();
+    await b.deploy(["--adopt"]);
+    b.merge();
+    b.openRun(NOW);
+    b.hook("on-config", ["UPDATE runs SET ended_at = NULL"]);
+    const { code, out } = await b.deploy(["--run"]);
+    expect(lines(out, "WAIT")).toContain("outstanding: 1 (run r1)");
+    expect(code).toBe(4);
+    expect(b.restarts()).toBe(0);
+  });
+
   it("itay closing the workspace during the deploy is not a fault of the build", async () => {
     const b = await liveBox();
     await b.deploy(["--adopt"]);
@@ -95,5 +120,19 @@ describe("aos-deploy: after the switch", () => {
     const left = readdirSync(b.releases).filter((d) => !d.endsWith(".ready"));
     expect(left.filter((d) => /^[0-9a-f]{40}$/.test(d)).sort()).toEqual(shas.slice(1).sort());
     expect(left.some((d) => d.startsWith("adopted-"))).toBe(true);
+  });
+
+  it("keeps an old release while a process works in it", async () => {
+    const b = await liveBox();
+    await b.deploy(["--adopt"]);
+    const next = async () => { const sha = b.merge(); expect((await b.deploy(["--run"], "yes\n", { KEEP: "1" })).code).toBe(0); return sha; };
+    const first = await next();
+    const session = spawn("sleep", ["300"], { cwd: path.join(realpathSync(b.op), "apps"), stdio: "ignore" });
+    try {
+      await next(); await next();
+      expect(existsSync(path.join(b.releases, first))).toBe(true);
+    } finally { session.kill(); await new Promise((r) => session.once("exit", r)); }
+    await next();
+    expect(existsSync(path.join(b.releases, first))).toBe(false);
   });
 });

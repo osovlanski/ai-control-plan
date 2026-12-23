@@ -17,7 +17,8 @@ export interface Outstanding {
   since: string;
 }
 
-const SOURCES: Record<Exclude<Outstanding["kind"], "call">, string> = {
+/** setup/aos-deploy waits for the same rows before it restarts the plane, with a copy of these queries: change both. */
+export const SOURCES: Record<Exclude<Outstanding["kind"], "call">, string> = {
   task: "SELECT id, state, id AS taskId, updated_at AS since FROM tasks WHERE state IN ('ROUTING','RUNNING','HANDING_OFF')",
   // A lease left on an ended run is only a leftover: nothing clears it, and the attempt below answers for the process.
   run: "SELECT id, COALESCE(session_state, state) AS state, task_id AS taskId, started_at AS since FROM runs WHERE ended_at IS NULL",
