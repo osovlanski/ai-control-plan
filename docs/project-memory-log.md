@@ -1563,3 +1563,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - `GET`/`POST /api/tasks/:id/plan` (`operator-plan.ts`). The approval names a digest, and the plane computes the plan again, so nobody can submit a plan of their own. It creates all parts or none, and starts none. Starting the first part runs the rest as each one finishes.
 - A `ranked` part is pinned to the model the person approved. **That is a per-task override by a person, not K13 activation**, which stays off. The suggested effort is shown but not stored: a task has no effort field.
+
+## 2026-12-23: the plan of a task on the Web (SHIPPED)
+
+- `TaskPlan.tsx` shows the plan under "Preview routing" and on a mission that has not started. Approving opens the mission, which lists its parts. Starting the first part needs a second press that names the agent, model and billing.
+- A request sent directly (Enter) starts at once, so it never shows a plan. A refused approval shows the plan the refusal carried: waiting for a re-read left the old digest behind an enabled button.
