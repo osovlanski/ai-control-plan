@@ -12,6 +12,7 @@ import {
   classifyTask,
   effortLevelFor,
   plannedClaudeEffort,
+  qualityBenchmark,
   evaluateActivationGate,
   modelKey,
   normalizeBenchmark,
@@ -20,6 +21,7 @@ import {
 } from '@agent-plane/core';
 import type {
   AssistantId,
+  BenchmarkPrior,
   CandidateEffort,
   CandidateIdentity,
   DimensionEvidence,
@@ -155,6 +157,7 @@ export function recommendModel(
       : undefined;
 
   const candidates: ModelCandidateInput[] = [];
+  const measured = new Map<ModelCandidateInput, BenchmarkPrior[]>();
   for (const assistant of deps.registry.list()) {
     const manifest = assistant.manifestParsed;
     const assistantFilter = filtersByAssistant.get(assistant.id);
@@ -222,21 +225,31 @@ export function recommendModel(
         advisories.push(`benchmark prior withheld: ${baseConfig.reason}`);
       }
 
-      candidates.push({
+      const priors = attachablePriors(entry, identity, baseConfig);
+      const candidate: ModelCandidateInput = {
         assistantId: assistant.id as AssistantId,
         provider: assistant.provider,
         selector: model.id,
         identity,
         filterFailures,
         advisories,
-        evidence: gatherEvidence(entry, assistant.id, identity, cohorts, baseConfig, {
+        evidence: gatherEvidence(entry, assistant.id, identity, cohorts, priors, {
           servingProvider: assistant.provider,
           ...(deps.config.assistants[assistant.id]?.accountKind
             ? { accountKind: deps.config.assistants[assistant.id]!.accountKind! }
             : {}),
         }),
-      });
+      };
+      candidates.push(candidate);
+      measured.set(candidate, priors);
     }
+  }
+
+  // The quality prior comes from one benchmark for every candidate, so it is picked once all of them are known.
+  const eligible = candidates.filter((c) => c.filterFailures.length === 0);
+  const quality = qualityBenchmark(classification.taskKind, eligible.map((c) => measured.get(c) ?? []));
+  for (const [candidate, priors] of measured) {
+    candidate.evidence.coding!.priors.push(...priors.filter((p) => p.dimension === quality).map(asDimensionPrior));
   }
 
   // An override that names a selector no assistant advertises must fail
@@ -598,47 +611,51 @@ export function baseConfigAttestation(attestedAt: string | undefined, at: Date):
   return { fresh: true, reason: `${key} (${attestedAt}) is ${ageDays.toFixed(1)} days old, within ${BASE_CONFIG_ATTESTATION_DAYS} days` };
 }
 
+const asDimensionPrior = (p: BenchmarkPrior): DimensionPrior => ({
+  value: p.normalized,
+  normalizationVersion: p.normalizationVersion,
+  provenance: p.provenance,
+  freshness: p.freshness,
+  raw: p.raw,
+});
+
+// A candidate running under a non-default execution configuration is not the
+// thing the benchmark measured. K8 maps only base configurations, so any
+// declared execution setting withholds the prior rather than misattributing it.
+const configuredDifferently = (identity: CandidateIdentity) => Object.keys(identity.executionSettings ?? {}).length > 0;
+
+/** The benchmark priors a bound candidate is entitled to, for every dimension. */
+function attachablePriors(entry: ModelCatalogEntry | undefined, identity: CandidateIdentity, baseConfig: BaseConfigAttestation): BenchmarkPrior[] {
+  // The plane sets no effort, but it cannot see the operator's own Claude
+  // settings. Benchmark priors attach only under a fresh attestation that they
+  // set none; the price prior is a tariff, not a measurement at a configuration.
+  if (!identity.resolvedModelKey || configuredDifferently(identity) || !baseConfig.fresh) return [];
+  // An effort-tagged AA row (K8 doc §17a) describes one reasoning effort. It
+  // attaches only when this candidate's own runs report that same effort
+  // (P1-5); otherwise it cannot be shown to match: withhold, never blend.
+  return (entry?.benchmarkPriors ?? []).filter((p) => !isEffortTagged(p) || effortMatches(p, identity.effort));
+}
+
 /**
  * Attach the priors and own telemetry a bound candidate is entitled to. An
  * unbound candidate gets neither: external evidence about some other model is
- * not evidence about this one.
+ * not evidence about this one. The quality prior is added by the caller
+ * (`qualityBenchmark`), because it depends on the other candidates.
  */
 function gatherEvidence(
   entry: ModelCatalogEntry | undefined,
   assistantId: string,
   identity: CandidateIdentity,
   cohorts: Map<string, ModelCohort>,
-  baseConfig: BaseConfigAttestation,
+  priors: BenchmarkPrior[],
   account: AccountIdentity,
 ): Partial<Record<TaskDimension, DimensionEvidence>> {
   const evidence: Partial<Record<TaskDimension, DimensionEvidence>> = {};
   for (const dimension of TASK_DIMENSIONS) evidence[dimension] = { priors: [] };
   if (!identity.resolvedModelKey) return evidence;
 
-  // A candidate running under a non-default execution configuration is not the
-  // thing the benchmark measured. K8 maps only base configurations, so any
-  // declared execution setting withholds the prior rather than misattributing it.
-  const configuredDifferently = Object.keys(identity.executionSettings ?? {}).length > 0;
-
-  if (entry && !configuredDifferently) {
-    // The plane sets no effort, but it cannot see the operator's own Claude
-    // settings. Benchmark priors attach only under a fresh attestation that they
-    // set none; the price prior is a tariff, not a measurement at a configuration.
-    for (const prior of baseConfig.fresh ? (entry.benchmarkPriors ?? []) : []) {
-      // An effort-tagged AA row (K8 doc §17a) describes one reasoning effort. It
-      // attaches only when this candidate's own runs report that same effort
-      // (P1-5); otherwise it cannot be shown to match: withhold, never blend.
-      if (isEffortTagged(prior) && !effortMatches(prior, identity.effort)) continue;
-      const target = evidence[prior.dimension];
-      if (!target) continue;
-      target.priors.push({
-        value: prior.normalized,
-        normalizationVersion: prior.normalizationVersion,
-        provenance: prior.provenance,
-        freshness: prior.freshness,
-        raw: prior.raw,
-      });
-    }
+  evidence.speed!.priors.push(...priors.filter((p) => p.dimension === 'speed').map(asDimensionPrior));
+  if (entry && !configuredDifferently(identity)) {
     const costPrior = priceEvidencePrior(entry, account);
     if (costPrior) evidence.cost!.priors.push(costPrior);
   }

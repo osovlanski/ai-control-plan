@@ -88,8 +88,8 @@ export interface Provenance {
  * `normalized`.
  */
 export interface BenchmarkPrior {
-  /** Only dimensions the source can truthfully support (§8). */
-  dimension: "coding" | "speed";
+  /** Only dimensions the source can truthfully support (§8). `general` is overall quality across kinds of work. */
+  dimension: "coding" | "general" | "speed";
   /** Deterministic 0..1, higher = better. Reconstructible from `raw` + `normalizationVersion`. */
   normalized: number;
   /** The untouched source measurement behind `normalized`. */

@@ -151,6 +151,7 @@ Only the dimensions AA can truthfully support:
 | Dimension | Raw metric (documented location) | Unit | Direction | Release identity |
 |---|---|---|---|---|
 | `coding` | `evaluations.artificial_analysis_coding_index` (flat `coding_index` / flat key tried as resilience fallback) | index 0–100 | higher-is-better | `intelligence-index-<root intelligence_index_version>` — **required**; absent ⇒ the coding prior is skipped with a diagnostic |
+| `general` | `evaluations.artificial_analysis_intelligence_index` | index 0–100 | higher-is-better | same as `coding` |
 | `speed` | `performance.median_output_tokens_per_second` (flat key also supported) | tokens/second | higher-is-better | `aa-speed-measurement`, `configuration = prompt_length=medium (AA free-tier default)` |
 | `speed` | `performance_v3.mean_output_tokens_per_second` | tokens/second | higher-is-better | `aa-speed-measurement-v3`, `configuration = statistic=mean (AA free-tier performance_v3)` |
 
@@ -159,8 +160,14 @@ takes precedence. A negative throughput value is invalid for either measurement.
 The v3 mean retains its own raw metric and measurement provenance. Both values
 use the same tokens-per-second scale. The v3 configuration records the
 statistic and response field, leaving prompt length unspecified. Coding still
-requires the coding index. Engineering and overall intelligence indices
-describe different dimensions.
+requires the coding index, and the overall intelligence index is its own
+dimension, `general`.
+
+AA no longer publishes the coding index: since v5 the field is always null
+(AA's API reference, read 2026-12-23). The coding path is kept for a source that
+has one. `general` is 25% coding, and K13 uses it as the quality prior (K13 doc).
+The Engineering index is not read: it is mostly civil, electrical and mechanical
+engineering, with 15% coding. The Coding Agent Index needs a paid AA plan.
 
 `benchmark.modelReleaseDate` carries the row's `release_date` when present, on
 both priors — diagnostic context only, never conflated with `publishedAt`.
@@ -309,13 +316,13 @@ this is a diagnostic, not the payload.
 When a row passes the exact model ID and creator ID join but produces zero
 priors, the refresh detail breaks down the existing `unmatched` total into
 `unknown-id` and `matched-without-priors`. The breakdown includes aggregate
-reason counts for coding, speed overall and the v3 speed field across the exact
+reason counts for coding, general, speed overall and the v3 speed field across the exact
 matches with zero priors.
 `missing` means every recognized field for the metric was absent or null.
 `invalid` means the available values could not supply a usable number.
-`noBenchmarkRelease` means a finite coding value was available and the response
+`noBenchmarkRelease` means a finite index value was available and the response
 lacked the benchmark methodology version needed to use it. Each row contributes
-one count to each of `coding`, `speed`, and `speedV3`. The breakdown stores
+one count to each of `coding`, `general`, `speed`, and `speedV3`. The breakdown stores
 counts only.
 
 Rules for the next `AA_MODEL_MAP` change:

@@ -112,12 +112,12 @@ describe('valid source response', () => {
     const list = await built.app.inject({ method: 'GET', url: '/api/models', headers: headers() });
     const opus = (list.json() as { models: Array<{ modelKey: string; benchmarkPriors?: unknown[] }> })
       .models.find((m) => m.modelKey === opusKey)!;
-    expect(opus.benchmarkPriors).toHaveLength(2);
+    expect(opus.benchmarkPriors).toHaveLength(3);
 
     const detail = await built.app.inject({ method: 'GET', url: `/api/models/${opusKey}`, headers: headers() });
     const evidence = (detail.json() as { evidence: Array<{ source: string; observation: { benchmarks?: unknown[] } }> }).evidence;
     const aaRow = evidence.find((e) => e.source === 'external:artificial-analysis')!;
-    expect(aaRow.observation.benchmarks).toHaveLength(2);
+    expect(aaRow.observation.benchmarks).toHaveLength(3);
   });
 });
 
@@ -510,10 +510,11 @@ describe('missing values', () => {
 
 describe('v5 free-tier performance', () => {
   const mapped = v5Fixture.data[0]!;
+  const speedOnly = { ...mapped, evaluations: null };
   const parse = (rows: unknown[]) =>
     parseAaBody({ ...v5Fixture, data: rows }, now().toISOString(), now().getTime());
 
-  it('refreshes the catalog offline and exposes the v3 mean with its own provenance', async () => {
+  it('refreshes the catalog offline and exposes the intelligence index and the v3 mean, each with its own provenance', async () => {
     const collect = createArtificialAnalysisSource({ apiKey: FAKE_KEY, now });
     const fetchFixture: typeof globalThis.fetch = async (url) => {
       expect(url).toBe(`${AA_ENDPOINT}?page=1`);
@@ -531,7 +532,13 @@ describe('v5 free-tier performance', () => {
     expect(detail.statusCode).toBe(200);
     const evidence = detail.json().evidence.find((row: { source: string }) => row.source === 'external:artificial-analysis');
     const priors = evidence.observation.benchmarks;
+    // The coding index is null in this response, so it makes no prior.
     expect(priors).toMatchObject([{
+      dimension: 'general',
+      normalized: 0.61,
+      raw: { metric: 'artificial_analysis_intelligence_index', value: 61, unit: 'index-0-100' },
+      provenance: { benchmark: { release: 'intelligence-index-5', configuration: 'effort=max', category: 'general' } },
+    }, {
       dimension: 'speed',
       normalized: 0.5,
       normalizationVersion: 'aa-normalization-v1',
@@ -549,7 +556,7 @@ describe('v5 free-tier performance', () => {
         },
       },
     }]);
-    expect(priors[0].provenance.benchmark.publishedAt).toBeUndefined();
+    expect(priors[1].provenance.benchmark.publishedAt).toBeUndefined();
     const entry = built.modelCatalog.list().find((model) => model.modelKey === modelKey);
     expect(entry?.benchmarkPriors).toEqual(priors);
     expect(entry?.availableVia).toEqual([]);
@@ -559,7 +566,7 @@ describe('v5 free-tier performance', () => {
     { performance: { median_output_tokens_per_second: 88 } },
     { median_output_tokens_per_second: 88 },
   ])('prefers a usable legacy median to a v3 mean (%j)', (legacy) => {
-    const { observations } = parse([{ ...mapped, ...legacy }]);
+    const { observations } = parse([{ ...speedOnly, ...legacy }]);
     expect(observations[0]?.benchmarks).toMatchObject([{
       raw: { metric: 'median_output_tokens_per_second', value: 88 },
       provenance: { benchmark: { release: 'aa-speed-measurement', configuration: `${AA_SPEED_CONFIGURATION}; effort=max` } },
@@ -567,23 +574,23 @@ describe('v5 free-tier performance', () => {
   });
 
   it.each(['88', -88])('uses the v3 mean when the legacy median is invalid (%j)', (median) => {
-    const { observations } = parse([{ ...mapped, performance: { median_output_tokens_per_second: median } }]);
+    const { observations } = parse([{ ...speedOnly, performance: { median_output_tokens_per_second: median } }]);
     expect(observations[0]?.benchmarks).toMatchObject([{ raw: { metric: 'mean_output_tokens_per_second', value: 100 } }]);
   });
 
   it('counts v3 absence and invalid values without persisting their contents', () => {
     const { observations, detail, unmatchedAnthropic } = parse([
-      { ...mapped, performance_v3: null },
-      { ...mapped, performance_v3: { mean_output_tokens_per_second: null } },
-      { ...mapped, performance_v3: { mean_output_tokens_per_second: Infinity } },
-      { ...mapped, performance_v3: { mean_output_tokens_per_second: -100 } },
-      { ...mapped, performance_v3: { mean_output_tokens_per_second: 'FAKE-v3-throughput-not-real' } },
-      { ...mapped, performance_v3: 123.4567 },
+      { ...speedOnly, performance_v3: null },
+      { ...speedOnly, performance_v3: { mean_output_tokens_per_second: null } },
+      { ...speedOnly, performance_v3: { mean_output_tokens_per_second: Infinity } },
+      { ...speedOnly, performance_v3: { mean_output_tokens_per_second: -100 } },
+      { ...speedOnly, performance_v3: { mean_output_tokens_per_second: 'FAKE-v3-throughput-not-real' } },
+      { ...speedOnly, performance_v3: 123.4567 },
     ]);
     expect(observations).toEqual([]);
     expect(unmatchedAnthropic.total).toBe(0);
     expect(detail).toBe('6 rows: 0 mapped, 6 unmatched; 0 unknown-id, 6 matched-without-priors (included in unmatched) ' +
-      'reasons={"coding":{"missing":6,"invalid":0,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":4},"speedV3":{"missing":2,"invalid":4}}');
+      'reasons={"coding":{"missing":6,"invalid":0,"noBenchmarkRelease":0},"general":{"missing":6,"invalid":0,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":4},"speedV3":{"missing":2,"invalid":4}}');
   });
 });
 
@@ -603,7 +610,7 @@ describe('exact matches without usable priors', () => {
     expect(observations).toEqual([]);
     expect(unmatchedAnthropic.total).toBe(0);
     expect(detail).toBe('4 rows: 0 mapped, 4 unmatched; 0 unknown-id, 4 matched-without-priors (included in unmatched) ' +
-      'reasons={"coding":{"missing":2,"invalid":2,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":2},"speedV3":{"missing":4,"invalid":0}}');
+      'reasons={"coding":{"missing":2,"invalid":2,"noBenchmarkRelease":0},"general":{"missing":4,"invalid":0,"noBenchmarkRelease":0},"speed":{"missing":2,"invalid":2},"speedV3":{"missing":4,"invalid":0}}');
   });
 
   it('keeps the existing fallbacks and emits a prior whenever one dimension is usable', () => {
@@ -635,8 +642,8 @@ describe('exact matches without usable priors', () => {
     const report = response.json().refreshes.find((r: { source: string }) => r.source === 'artificial-analysis');
     expect(report.status).toBe('ok');
     expect(report.detail).toContain(`${data.length} rows: 1 mapped, ${matchedWithoutPriors + 1} unmatched, 1 creator-mismatch, ` +
-      `${matchedWithoutPriors + 1} coding priors skipped (no benchmark release); 1 unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
-      `reasons={"coding":{"missing":0,"invalid":0,"noBenchmarkRelease":${matchedWithoutPriors}},"speed":{"missing":0,"invalid":${matchedWithoutPriors}},"speedV3":{"missing":${matchedWithoutPriors},"invalid":0}}`);
+      `${matchedWithoutPriors + 1} index priors skipped (no benchmark release); 1 unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
+      `reasons={"coding":{"missing":0,"invalid":0,"noBenchmarkRelease":${matchedWithoutPriors}},"general":{"missing":${matchedWithoutPriors},"invalid":0,"noBenchmarkRelease":0},"speed":{"missing":0,"invalid":${matchedWithoutPriors}},"speedV3":{"missing":${matchedWithoutPriors},"invalid":0}}`);
     expect(report.detail).toContain('anthropic unmatched 2 (listed 2, cap 200)');
     expect(report.detail).toContain('unknown-id-row');
     expect(report.detail).toContain('wrong-creator-row');
