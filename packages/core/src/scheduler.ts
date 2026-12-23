@@ -278,6 +278,8 @@ export interface SchedulerEvent {
   type: 'wait.attached' | 'wait.replaced' | 'dispatch.reserved' | 'dispatch.start_attempted'
     | 'dispatch.started' | 'dispatch.ambiguous' | 'dispatch.reparked' | 'dispatch.aborted' | 'wait.cancelled'
     | 'dependency.failed'
+    /** Where a subtask that waited on a sibling started: the sibling's commit, and any sibling that did not complete. */
+    | 'dependency.base'
     /** qcq-05: a deferred start's window closed before it started; the task re-planned. */
     | 'window.replanned'
     /** qcq-05b: a bounded start refused by a commit recheck (held for an operator or re-parked), and a bound written on an existing wait. */
