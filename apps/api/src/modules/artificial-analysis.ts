@@ -30,6 +30,9 @@ import type { CatalogObservation, CatalogSource } from './model-catalog.js';
  *     publication date), `evaluations.artificial_analysis_coding_index`,
  *     `performance.median_output_tokens_per_second` (legacy),
  *     `performance_v3.mean_output_tokens_per_second`
+ *   - `evaluations.artificial_analysis_intelligence_index` is the overall score.
+ *     AA stopped publishing the coding index with v5 (re-checked 2026-12-23: the
+ *     field is always null), so this is the only quality score on the free tier
  *   - the free tier is rate-limited; the effective limit is returned in the
  *     `X-RateLimit-*` response headers and its published value has changed
  *     between AA announcements, so no fixed number is asserted here. This client
@@ -80,6 +83,7 @@ const AA_SPEED_MEASUREMENTS = {
  * `AA_NORMALIZATION_VERSION` bump.
  */
 export const AA_CODING_SCALE_MAX = 100; // the AA coding index is reported 0..100
+export const AA_INTELLIGENCE_SCALE_MAX = 100; // the AA intelligence index is reported 0..100
 export const AA_SPEED_SCALE_MAX = 200; // output tokens/s that maps to a 1.0 speed prior
 
 /**
@@ -246,6 +250,7 @@ interface AaCreator {
 interface AaEvaluations {
   artificial_analysis_coding_index?: unknown;
   coding_index?: unknown;
+  artificial_analysis_intelligence_index?: unknown;
   [k: string]: unknown;
 }
 interface AaPerformance {
@@ -341,6 +346,11 @@ function readCodingIndex(row: AaRow) {
     evals?.coding_index,
     (row as Record<string, unknown>).artificial_analysis_coding_index,
   ]);
+}
+
+/** The overall intelligence index. */
+function readIntelligenceIndex(row: AaRow) {
+  return readMetric([row.evaluations?.artificial_analysis_intelligence_index]);
 }
 
 /** Legacy output speed, from `performance.median_output_tokens_per_second`. */
@@ -473,6 +483,7 @@ export function parseAaBody(
   let matchedWithoutPriors = 0;
   const noPriorReasons = {
     coding: { missing: 0, invalid: 0, noBenchmarkRelease: 0 },
+    general: { missing: 0, invalid: 0, noBenchmarkRelease: 0 },
     speed: { missing: 0, invalid: 0 },
     speedV3: { missing: 0, invalid: 0 },
   };
@@ -522,16 +533,18 @@ export function parseAaBody(
     const modelReleaseDate = str(row.release_date); // the MODEL's release, not the benchmark's
     const priors: BenchmarkPrior[] = [];
 
-    // --- coding: versioned by the intelligence-index release (§7) ----------
+    // --- coding and general: versioned by the intelligence-index release (§7)
     const codingRaw = readCodingIndex(row);
-    if (typeof codingRaw === 'number') {
-      if (!release) {
-        noRelease += 1;
-      } else {
-        const normalized = normalizeBenchmark({ value: codingRaw, direction: 'higher', scaleMax: AA_CODING_SCALE_MAX });
-        if (normalized !== undefined) {
-          priors.push(codingPrior(id, slug, codingRaw, normalized, release, modelReleaseDate, observedAt, nowMs, target.effort));
-        }
+    const generalRaw = readIntelligenceIndex(row);
+    if (!release && (typeof codingRaw === 'number' || typeof generalRaw === 'number')) noRelease += 1;
+    for (const [dimension, value, scaleMax] of [
+      ['coding', codingRaw, AA_CODING_SCALE_MAX],
+      ['general', generalRaw, AA_INTELLIGENCE_SCALE_MAX],
+    ] as const) {
+      if (typeof value !== 'number' || !release) continue;
+      const normalized = normalizeBenchmark({ value, direction: 'higher', scaleMax });
+      if (normalized !== undefined) {
+        priors.push(indexPrior(dimension, id, slug, value, normalized, release, modelReleaseDate, observedAt, nowMs, target.effort));
       }
     }
 
@@ -552,8 +565,10 @@ export function parseAaBody(
       // contributes one reason per dimension and a v3 reason, with no source
       // values recorded.
       matchedWithoutPriors += 1;
-      const codingReason = typeof codingRaw === 'number' ? (release ? 'invalid' : 'noBenchmarkRelease') : codingRaw;
-      noPriorReasons.coding[codingReason] += 1;
+      const indexReason = (value: number | 'missing' | 'invalid') =>
+        typeof value === 'number' ? (release ? 'invalid' : 'noBenchmarkRelease') : value;
+      noPriorReasons.coding[indexReason(codingRaw)] += 1;
+      noPriorReasons.general[indexReason(generalRaw)] += 1;
       noPriorReasons.speed[speedMedian === 'missing' && speedMean === 'missing' ? 'missing' : 'invalid'] += 1;
       noPriorReasons.speedV3[speedMean === 'missing' ? 'missing' : 'invalid'] += 1;
       continue;
@@ -586,7 +601,7 @@ export function parseAaBody(
   const parts = [`${mapped} mapped`, `${unknownId + matchedWithoutPriors} unmatched`];
   if (creatorMismatch) parts.push(`${creatorMismatch} creator-mismatch`);
   if (noId) parts.push(`${noId} no-id`);
-  if (noRelease) parts.push(`${noRelease} coding priors skipped (no benchmark release)`);
+  if (noRelease) parts.push(`${noRelease} index priors skipped (no benchmark release)`);
   let detail = `${rows.length} rows: ${parts.join(', ')}`;
   if (matchedWithoutPriors > 0) {
     detail += `; ${unknownId} unknown-id, ${matchedWithoutPriors} matched-without-priors (included in unmatched) ` +
@@ -605,7 +620,8 @@ export function parseAaBody(
   };
 }
 
-function codingPrior(
+function indexPrior(
+  dimension: 'coding' | 'general',
   aaId: string,
   aaSlug: string | undefined,
   value: number,
@@ -623,7 +639,7 @@ function codingPrior(
     benchmark: {
       release: `intelligence-index-${release}`,
       ...(effort ? { configuration: `effort=${effort}` } : {}),
-      category: 'coding',
+      category: dimension,
       ...(aaSlug ? { sourceSlug: aaSlug } : {}),
       ...(modelReleaseDate ? { modelReleaseDate } : {}),
     },
@@ -631,9 +647,9 @@ function codingPrior(
     attribution: AA_ATTRIBUTION,
   };
   return {
-    dimension: 'coding',
+    dimension,
     normalized,
-    raw: { metric: 'artificial_analysis_coding_index', value, unit: 'index-0-100' },
+    raw: { metric: dimension === 'coding' ? 'artificial_analysis_coding_index' : 'artificial_analysis_intelligence_index', value, unit: 'index-0-100' },
     sourceModelId: aaId,
     normalizationVersion: AA_NORMALIZATION_VERSION,
     provenance,

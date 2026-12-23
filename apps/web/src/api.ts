@@ -464,7 +464,7 @@ export interface CatalogModel {
   }>;
   /** K8 normalized external benchmark priors. Evidence about intelligence, never a selection. */
   benchmarkPriors?: Array<{
-    dimension: "coding" | "speed";
+    dimension: "coding" | "general" | "speed";
     normalized: number;
     raw: { metric: string; value: number; unit: string };
     sourceModelId: string;
