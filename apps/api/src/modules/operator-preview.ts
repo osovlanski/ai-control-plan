@@ -46,7 +46,7 @@ export function operatorPreview(goal: string, nowMs: number, recommend?: Preview
     const rec = recommend?.(intent);
     if (!rec) return { id, effort, modelStatus: "no-evidence", proposal: null };
     // Speed and price say nothing about whether a model can do the work, so a coding or review part
-    // needs coding evidence. A docs part, or another read-only request, does not.
+    // needs quality evidence (the `coding` dimension, from a coding or a general index). A docs part, or another read-only request, does not.
     const needsCoding = id === "single" ? classification.taskKind === "coding" || classification.taskKind === "review" : id !== "docs";
     const clarity = winnerClarity(rec, { requires: needsCoding ? ["coding"] : [] });
     const winner = clarity.status === "ranked" ? rec.candidates.find(c => c.label === clarity.winner) : undefined;

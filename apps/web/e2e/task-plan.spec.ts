@@ -11,9 +11,9 @@ test.beforeEach(async ({ context }) => {
   const clock = new Clock();
   const observedAt = new Date(clock.current.getTime() - 86_400_000).toISOString();
   const provenance = { source: "external:artificial-analysis" as const, tier: "external-benchmark" as const, observedAt,
-    benchmark: { release: "intelligence-index-4.3", category: "coding" }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test" };
+    benchmark: { release: "intelligence-index-4.3", category: "general" }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test" };
   const evidence: CatalogSource = { name: "test-benchmark", collect: async () => ({ observations: [{ modelId: "fake-1", provider: "fake", provenance,
-    benchmarks: [{ dimension: "coding", normalized: 0.8, raw: { metric: "coding_index", value: 80, unit: "index-0-100" }, sourceModelId: "fake-1",
+    benchmarks: [{ dimension: "general", normalized: 0.8, raw: { metric: "artificial_analysis_intelligence_index", value: 80, unit: "index-0-100" }, sourceModelId: "fake-1",
       normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" }] }] }) };
   h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { config.models.selection.baseConfigAttestedAt = observedAt; }, undefined, [evidence]);
   await h.built.modelCatalog.refresh();

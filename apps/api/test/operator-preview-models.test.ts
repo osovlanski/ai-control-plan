@@ -20,18 +20,18 @@ const clock = new Date("2030-01-01T00:00:00Z");
 const now = () => clock;
 const OBSERVED = "2029-12-31T00:00:00.000Z";
 
-function benchmarks(rows: Array<{ modelId: string; coding: number }>): CatalogSource {
+function benchmarks(rows: Array<{ modelId: string; score: number }>, dimension: "coding" | "general" = "general"): CatalogSource {
   return {
     name: "test-benchmark",
     collect: async () => ({
       observations: rows.map((row): CatalogObservation => {
         const provenance = {
           source: "external:artificial-analysis" as const, tier: "external-benchmark" as const, observedAt: OBSERVED,
-          benchmark: { release: "intelligence-index-4.3", category: "coding" }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test",
+          benchmark: { release: "intelligence-index-4.3", category: dimension }, normalizationVersion: AA_NORMALIZATION_VERSION, attribution: "test",
         };
         return {
           modelId: row.modelId, provider: "fake", provenance,
-          benchmarks: [{ dimension: "coding" as const, normalized: row.coding, raw: { metric: "coding_index", value: row.coding * 100, unit: "index-0-100" },
+          benchmarks: [{ dimension, normalized: row.score, raw: { metric: `test-${dimension}-index`, value: row.score * 100, unit: "index-0-100" },
             sourceModelId: row.modelId, normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" as const }],
         };
       }),
@@ -63,7 +63,7 @@ const GOAL = "Implement the quota helper, add regression tests, review the diff"
 
 describe("operator preview model proposals (2.46)", () => {
   it("proposes the one model that has evidence for every part, dates the evidence and writes nothing", async () => {
-    await boot({ "fake-a": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", coding: 0.8 }])]);
+    await boot({ "fake-a": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", score: 0.8 }])]);
     const before = [count("tasks"), count("runs"), count("routing_decisions")];
     const r = await preview(GOAL);
     expect(r.status).toBe(200);
@@ -77,19 +77,25 @@ describe("operator preview model proposals (2.46)", () => {
   });
 
   it("never proposes an assistant the router's hard filters exclude", async () => {
-    await boot({ "fake-a": { provider: "fake" }, "fake-b": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", coding: 0.8 }])]);
+    await boot({ "fake-a": { provider: "fake" }, "fake-b": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", score: 0.8 }])]);
     db.prepare("UPDATE assistants SET operator_state = 'disabled' WHERE id = 'fake-a'").run();
     const r = await preview(GOAL);
     expect(r.body.phases.map((p: { proposal: { assistantId: string } | null }) => p.proposal?.assistantId)).toEqual(["fake-b", "fake-b", "fake-b"]);
   });
 
   it("reports no clear winner, with no proposal, when two candidates tie", async () => {
-    await boot({ "fake-a": { provider: "fake" }, "fake-b": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", coding: 0.8 }])]);
+    await boot({ "fake-a": { provider: "fake" }, "fake-b": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", score: 0.8 }])]);
     const r = await preview(GOAL);
     expect(r.body.phases.map((p: { modelStatus: string; proposal: unknown }) => [p.modelStatus, p.proposal])).toEqual([
       ["no-clear-winner", null], ["no-clear-winner", null], ["no-clear-winner", null],
     ]);
     expect(r.body.evidenceAsOf).toBeNull();
+  });
+
+  it("uses a coding score for code and tests only; review waits for a general one", async () => {
+    await boot({ "fake-a": { provider: "fake" } }, [benchmarks([{ modelId: "fake-1", score: 0.8 }], "coding")]);
+    const r = await preview(GOAL);
+    expect(r.body.phases.map((p: { id: string; modelStatus: string }) => [p.id, p.modelStatus])).toEqual([["code", "ranked"], ["tests", "ranked"], ["review", "no-evidence"]]);
   });
 
   it("answers no evidence when nothing scores", async () => {
@@ -121,7 +127,7 @@ describe("operatorPreview with a recommender", () => {
     expect(none.single).toMatchObject({ modelStatus: "no-evidence", proposal: null });
   });
 
-  it("needs coding evidence for code, tests and review, not for docs", () => {
+  it("needs quality evidence for code, tests and review, not for docs", () => {
     const fast = { classification: { weights: { coding: 0.5, speed: 0.25, cost: 0.25 } }, candidates: [{ label: "claude/haiku", assistantId: "claude", selector: "haiku", eligible: true, total: 0.8, evidenceCoverage: 0.5,
       dimensions: [{ dimension: "coding" }, { dimension: "speed", score: 0.9 }, { dimension: "cost", score: 0.7 }] }] } as unknown as ModelRecommendation;
     const out = operatorPreview("Implement the quota helper, add tests, review the implementation and write a short release note", clock.getTime(), () => fast);
