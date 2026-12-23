@@ -97,10 +97,10 @@ describe("deploy-classify: classes (section 6.3)", () => {
     const r = repo();
     r.commit({ "setup/aos-deploy": "#!/bin/sh\n" });
     expect(names(classify(r.dir).result)).toEqual(["host"]);
-    r.commit({ "scripts/verify-deploy.sh": "x\n", "scripts/deploy-classify.mjs": "x\n" });
+    r.commit({ "scripts/verify-deploy.sh": "x\n", "scripts/deploy-classify.mjs": "x\n", "scripts/deploy-gate.mjs": "x\n" });
     const { result } = classify(r.dir);
     expect(names(result)).toEqual(["guard"]);
-    expect(result.classes[0]!.paths).toEqual(["scripts/deploy-classify.mjs", "scripts/verify-deploy.sh"]);
+    expect(result.classes[0]!.paths).toEqual(["scripts/deploy-classify.mjs", "scripts/deploy-gate.mjs", "scripts/verify-deploy.sh"]);
   });
 
   it.each([
