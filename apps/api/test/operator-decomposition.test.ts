@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decomposePrompt } from "../src/modules/operator-decomposition.js";
+import { PHASE_PROFILES, decomposePrompt } from "../src/modules/operator-decomposition.js";
 import { mobilePlannerExample } from "../src/modules/operator-planner-example.js";
 import { previewPromptPlan } from "../src/modules/operator-planner.js";
 
@@ -28,6 +28,16 @@ describe("offline prose decomposition", () => {
   it("accepts two phases without inventing a third", () => {
     expect(decomposePrompt("Fix the menu and review the result.").steps.map(s => s.id)).toEqual(["code", "review"]);
     expect(decomposePrompt("תקן את התפריט והוסף בדיקות").steps.map(s => s.id)).toEqual(["code", "tests"]);
+  });
+
+  it("recognizes a trailing docs phase in English and Hebrew, scored under the cost profile", () => {
+    expect(decomposePrompt("Implement the export, add tests, review it and write a short release note.").steps.map(s => [s.id, s.dependsOn]))
+      .toEqual([["code", []], ["tests", ["code"]], ["review", ["tests"]], ["docs", ["review"]]]);
+    expect(decomposePrompt("תקן את התפריט וכתוב הערת שחרור").steps.map(s => s.id)).toEqual(["code", "docs"]);
+    expect(decomposePrompt("Fix the menu and update the changelog").steps.at(-1)).toMatchObject({ id: "docs", readOnly: false });
+    // Docs is last: writing the note first and editing after is not a forward sequence.
+    expect(decomposePrompt("Write the release note and fix the menu").reason).toBe("ambiguous-order");
+    expect(PHASE_PROFILES).toEqual({ code: "best-quality", tests: "auto", review: "auto", docs: "lowest-tokens" });
   });
 
   it("never extracts a partial plan from unsupported, conditional, reversed or nested work", () => {

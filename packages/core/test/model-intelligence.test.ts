@@ -9,6 +9,8 @@ import {
   selectModel,
   selectPrior,
   telemetryWeight,
+  winnerClarity,
+  CLEAR_WINNER_MARGIN,
   type ActivationGateInput,
   type DimensionEvidence,
   type DimensionPrior,
@@ -532,5 +534,32 @@ describe("activation gate — fail-closed", () => {
       evaluateActivationGate({ ...allPassing(), egressVerifiedAt: new Date(NOW.getTime() + 86_400_000).toISOString() })
         .active,
     ).toBe(false);
+  });
+});
+
+describe("winnerClarity — a near tie is not presented as a choice", () => {
+  const withCoding = (selector: string, value: number) =>
+    candidate({ selector, evidence: { coding: { priors: [prior({ value })] } } });
+  const rec = (...c: ModelCandidateInput[]) => selectModel({ classification: CLASSIFICATION, candidates: c, activation: OPEN_GATE });
+
+  it("ranks a lead at or above the margin and names the runner-up", () => {
+    expect(CLEAR_WINNER_MARGIN).toBe(0.03);
+    expect(winnerClarity(rec(withCoding("opus", 0.9), withCoding("sonnet", 0.8)))).toMatchObject({
+      status: "ranked", winner: "claude/opus", runnerUp: "claude/sonnet",
+    });
+  });
+
+  it("reports no clear winner under the margin, though selectModel still orders them", () => {
+    const r = rec(withCoding("opus", 0.805), withCoding("sonnet", 0.8));
+    expect(r.recommended).toBe("claude/opus");
+    const c = winnerClarity(r);
+    expect(c.status).toBe("no-clear-winner");
+    expect(c.margin).toBeCloseTo(0.005, 6);
+  });
+
+  it("says no evidence when nothing could be scored, and ignores ineligible candidates", () => {
+    expect(winnerClarity(rec(candidate({ selector: "opus" })))).toEqual({ status: "no-evidence" });
+    const blocked = candidate({ selector: "haiku", filterFailures: ["quota"], evidence: { coding: { priors: [prior({ value: 0.99 })] } } });
+    expect(winnerClarity(rec(withCoding("opus", 0.5), blocked))).toEqual({ status: "ranked", winner: "claude/opus" });
   });
 });
