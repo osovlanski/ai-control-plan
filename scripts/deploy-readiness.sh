@@ -40,16 +40,70 @@ trap cleanup EXIT
 # A partial config keeps every other default of a non-personal workspace: no assistants.
 printf 'api:\n  host: 127.0.0.1\n  port: %s\n' "$PORT" > "$scratch/plane/deploy-readiness/config.yaml"
 
-echo "== boot scratch plane on 127.0.0.1:$PORT (home $scratch)"
 # Empty environment, as in the restore drill (daily-readiness.md section 3): nothing from the
 # caller's shell (tokens, provider keys, AGENT_PLANE_*) reaches the scratch plane.
-( cd "$repo/apps/api" && exec env -i \
-    PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" \
+# It execs, so call it only inside a subshell: the subshell's pid is then the program's own.
+plane_env() {
+  exec env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" \
     AGENT_PLANE_HOME="$scratch/plane" AGENT_PLANE_WORKSPACE=deploy-readiness \
-    AGENT_PLANE_PROVIDER_SCOPES=off \
-    "$tsx" src/index.ts ) > "$log" 2>&1 &
-pid=$!
-echo "INFO  plane pid $pid"
+    AGENT_PLANE_PROVIDER_SCOPES=off "$@"
+}
+boot() {  # $1 = log file
+  ( cd "$repo/apps/api" && plane_env "$tsx" src/index.ts ) > "$1" 2>&1 &
+  pid=$!
+  echo "INFO  plane pid $pid"
+}
+# Stops the plane with SIGTERM. Prints PASS/FAIL and returns 1 when it did not exit 0 in 30 s.
+stop_plane() {
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid"; local code=$?; pid=""
+    echo "FAIL  plane was no longer running before shutdown (exit $code)"; return 1
+  fi
+  kill -TERM "$pid"
+  for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then echo "FAIL  plane did not exit within 30 s of SIGTERM"; return 1; fi
+  wait "$pid"; local code=$?; pid=""
+  if [ "$code" -eq 0 ]; then echo "PASS  plane exited 0 on SIGTERM"; else echo "FAIL  plane exited $code on SIGTERM"; return 1; fi
+}
+listening() {  # waits up to WAIT seconds for any HTTP answer on the port
+  for _ in $(seq 1 "$WAIT"); do
+    curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 1
+  done
+  return 1
+}
+workspace_cmd() {
+  ( cd "$repo/apps/api" && plane_env AOS_WORKSPACE_SECRET="$(cat "$scratch/workspace-secret")" \
+      "$tsx" src/bin/workspace.ts "$@" )
+}
+
+echo "== boot scratch plane on 127.0.0.1:$PORT (home $scratch)"
+boot "$scratch/setup.log"
+listening || { echo "BLOCKED  the scratch plane did not come up"; tail -n 40 "$scratch/setup.log"; exit 2; }
+
+# Since #592 main boots guarded: with no admission state the plane serves diagnostics only (GET / is
+# 503). Give the scratch workspace the owner's one-time set-up, as the first-upgrade rehearsal does:
+# stop, make a workspace secret (scratch only, never printed), initialize, start, reopen. A build
+# that does not enforce admission skips this and is verified from its first boot.
+if grep -q 'admission uninitialized' "$scratch/setup.log"; then
+  echo "== guarded build: set up workspace admission on the scratch home"
+  stop_plane || { tail -n 40 "$scratch/setup.log"; echo "READINESS: FAIL (set-up boot did not stop cleanly)"; exit 1; }
+  ( cd "$repo/apps/api" && plane_env "$tsx" src/bin/rotate-operate-secret.ts --workspace ) | tail -n 1 > "$scratch/workspace-secret"
+  chmod 600 "$scratch/workspace-secret"
+  workspace_cmd initialize --reason first-setup | grep -q 'deploy-readiness: closed' \
+    || { echo "BLOCKED  workspace initialize did not end closed"; exit 2; }
+  boot "$log"
+  listening || { echo "BLOCKED  the scratch plane did not come up after initialize"; tail -n 40 "$log"; exit 2; }
+  seen=$(workspace_cmd status | sed -n 's/^deploy-readiness: closed, position \([^,]*\),.*/\1/p')
+  if [ -n "$seen" ] && workspace_cmd reopen --seen "$seen" --reason readiness | grep -q 'New work is accepted'; then
+    echo "PASS  admission set up and reopened (position $seen)"
+  else
+    echo "FAIL  could not reopen the scratch workspace"; tail -n 40 "$log"; exit 1
+  fi
+else
+  log="$scratch/setup.log"
+fi
 
 PORT="$PORT" WAIT="$WAIT" OP="$repo" SECTIONS="1 2 4" STAMP=require MARKERS="" \
   bash "$repo/scripts/verify-deploy.sh" "$EXPECTED"
@@ -57,20 +111,7 @@ verify=$?
 
 echo "== shutdown"
 shutdown=0
-if kill -0 "$pid" 2>/dev/null; then
-  kill -TERM "$pid"
-  for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "FAIL  plane did not exit within 30 s of SIGTERM"; shutdown=1
-  else
-    wait "$pid"; code=$?
-    [ "$code" -eq 0 ] && echo "PASS  plane exited 0 on SIGTERM" || { echo "FAIL  plane exited $code on SIGTERM"; shutdown=1; }
-  fi
-else
-  wait "$pid"; code=$?
-  echo "FAIL  plane was no longer running before shutdown (exit $code)"; shutdown=1
-fi
-pid=""
+stop_plane || shutdown=1
 # pino levels: 50 error, 60 fatal. Plain-text crash output (a stack trace) also counts.
 errors=$(grep -cE '"level":(50|60)|^(Error|TypeError|SyntaxError)|Unhandled|ERR_' "$log" || true)
 if [ "${errors:-0}" -eq 0 ]; then echo "PASS  no error-level lines in the plane log"; else

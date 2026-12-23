@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# aos-deploy: the automatic deploy after a merge into main (docs/autopilot/deploy-pipeline-design.md
+# section 11). This version has only --dry-run. It runs every gate of 11.4 that comes before a change
+# and prints what a deploy would do. It changes nothing in the live checkout, the plane, its home or
+# its database. Its only writes are its own cache of main (a bare repository under ~/.cache/aos-deploy).
+#
+# Run as the plane user (ubuntu), never as root. itay installs it root-owned beside copies of
+# deploy-gate.mjs and deploy-classify.mjs, so neither the plane nor a deployed commit can rewrite it:
+#
+#   sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
+#   sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs /usr/local/lib/aos/
+#   /usr/local/lib/aos/aos-deploy --dry-run
+#
+# Usage:   aos-deploy --dry-run [--target SHA]      (default target: the head of main)
+# Exit:    0 a deploy would start now   3 refused: itay decides   4 wait: try again later
+#          2 could not decide (a probe failed, a tool is missing, a wrong argument): never a go
+#
+# Needs git, node (22 or newer), python3 and df. It reads no credential. GitHub is read anonymously.
+# Settings (defaults are the box's paths, from docs/autopilot/daily-readiness.md):
+#   OP          the live checkout              (~/workspace/personal/ai-control-plan-operator)
+#   PLANE_DIR   the plane's workspace home     (~/.agent-plane/personal)
+#   WORKSPACE   the workspace name             (personal)
+#   REPO_URL    where main is fetched from     (https://github.com/osovlanski/ai-control-plan.git)
+#   GITHUB      OWNER/REPO for the API         (osovlanski/ai-control-plan)
+#   CACHE       the cache of main              (~/.cache/aos-deploy)
+#   FREEZE      itay's off switch              (~/.config/aos/deploy-freeze)
+#   AGENT_USER  whose slice must be empty      (aos-agent)
+#   HOURS       allowed box hours, START-END   (08-22)
+#   WINDOW_MARGIN_MIN  minutes clear before a window (60)    DISK_MIN_MB  free space floor (2048)
+#   MIN_AGE_MIN        the cooling-off after a merge (15)
+#   NOW, CGROUP_ROOT, PROC_ROOT, DEPLOY_GATE_API: for tests only.
+set -u
+umask 077
+
+here=$(cd "$(dirname "$0")" && pwd)
+lib() {  # the installed copy beside this script, else the repository's (when run from a checkout)
+  if [ -f "$here/$1" ]; then printf '%s\n' "$here/$1"; else printf '%s\n' "$here/../scripts/$1"; fi
+}
+OP="${OP:-$HOME/workspace/personal/ai-control-plan-operator}"
+PLANE_DIR="${PLANE_DIR:-$HOME/.agent-plane/personal}"
+WORKSPACE="${WORKSPACE:-personal}"
+REPO_URL="${REPO_URL:-https://github.com/osovlanski/ai-control-plan.git}"
+GITHUB="${GITHUB:-osovlanski/ai-control-plan}"
+CACHE="${CACHE:-$HOME/.cache/aos-deploy}"
+FREEZE="${FREEZE:-$HOME/.config/aos/deploy-freeze}"
+AGENT_USER="${AGENT_USER:-aos-agent}"
+HOURS="${HOURS:-08-22}"
+WINDOW_MARGIN_MIN="${WINDOW_MARGIN_MIN:-60}"
+DISK_MIN_MB="${DISK_MIN_MB:-2048}"
+MIN_AGE_MIN="${MIN_AGE_MIN:-15}"
+CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
+PROC_ROOT="${PROC_ROOT:-/proc}"
+NOW="${NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+
+dry=0; target=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1 ;;
+    --target) target="${2:-}"; shift ;;
+    *) echo "aos-deploy: unknown argument $1"; exit 2 ;;
+  esac
+  shift
+done
+if [ "$dry" -ne 1 ]; then
+  echo "aos-deploy: only --dry-run exists in this version (design 11.7, slice 3). Nothing was done."; exit 2
+fi
+if [ -n "$target" ] && ! [[ "$target" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "aos-deploy: --target must be a full 40-character lowercase commit SHA"; exit 2
+fi
+
+for tool in git node python3 df; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "BLOCKED  $tool is not installed"; exit 2; }
+done
+gate_js=$(lib deploy-gate.mjs); classify_js=$(lib deploy-classify.mjs)
+for f in "$gate_js" "$classify_js"; do [ -f "$f" ] || { echo "BLOCKED  $f is missing: install it beside aos-deploy"; exit 2; }; done
+
+refused=0; waits=0; broken=0
+pass()   { echo "PASS    $*"; }
+refuse() { echo "REFUSE  $*"; refused=1; }
+wait_()  { echo "WAIT    $*"; waits=1; }
+broke()  { echo "BLOCKED $*"; broken=1; }
+info()   { echo "INFO    $*"; }
+
+echo "== aos-deploy --dry-run at $NOW"
+
+# --- gate 1: itay's switches ---------------------------------------------------------------------
+if [ -e "$FREEZE" ]; then refuse "freeze: $FREEZE exists (remove it to allow automatic deploys)"; else pass "freeze: no $FREEZE"; fi
+index="$PLANE_DIR/deployments/index.jsonl"
+if [ -f "$index" ]; then
+  last=$(grep -v '^[[:space:]]*$' "$index" | tail -n 1 | python3 -I -c 'import json,sys
+try: print(json.loads(sys.stdin.read() or "{}").get("verdict",""))
+except Exception: print("unreadable")')
+  case "$last" in
+    ROLLED_BACK|ROLLBACK_FAILED) refuse "last deploy: $last; itay reads the record first" ;;
+    unreadable) broke "last deploy: $index has an unreadable last line" ;;
+    *) pass "last deploy: ${last:-none recorded}" ;;
+  esac
+else
+  pass "last deploy: no record yet"
+fi
+
+# --- gate 7 (read first, it names the deployed commit): the live checkout ---------------------------
+deployed=$(git -C "$OP" rev-parse --verify HEAD 2>/dev/null) || { broke "checkout: $OP is not a git checkout"; deployed=""; }
+if [ -n "$deployed" ]; then
+  info "deployed: $deployed ($OP)"
+  if [ -n "$(git -C "$OP" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    refuse "checkout: $OP has local changes; commit or remove them by hand first (first-upgrade-procedure.md, Later upgrades)"
+  else
+    pass "checkout: clean"
+  fi
+fi
+
+# --- gates 2 to 4: the approval and CI, on a fresh main --------------------------------------------
+mirror="$CACHE/main.git"
+if [ ! -d "$mirror" ]; then mkdir -p "$CACHE" && git init -q --bare "$mirror" || broke "cache: cannot create $mirror"; fi
+if [ "$broken" -eq 0 ] && git -C "$mirror" fetch -q --no-tags "$REPO_URL" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then
+  main_sha=$(git -C "$mirror" rev-parse refs/remotes/origin/main)
+  info "main: $main_sha (fetched from $REPO_URL)"
+  [ -n "$target" ] || target="$main_sha"
+  if [ -n "$deployed" ] && ! git -C "$mirror" cat-file -e "$deployed^{commit}" 2>/dev/null; then
+    refuse "deployed: $deployed is not on main; the box runs something main never had"
+  elif [ -n "$deployed" ]; then
+    gate_out=$(node --no-warnings "$gate_js" --repo "$mirror" --main refs/remotes/origin/main --github "$GITHUB" \
+      --deployed "$deployed" --target "$target" --min-age-minutes "$MIN_AGE_MIN" --now "$NOW" 2>&1); gate=$?
+    printf '%s\n' "$gate_out" | sed 's/^/        gate | /'
+    case $gate in
+      0) pass "approval and CI: approved by the merge" ;;
+      4) wait_ "approval and CI: wait (see the gate lines)" ;;
+      3) refuse "approval and CI: refused (see the gate lines)" ;;
+      *) broke "approval and CI: the gate could not decide (exit $gate)" ;;
+    esac
+    if [ "$gate" -ne 2 ]; then
+      class_out=$(node --no-warnings "$classify_js" --repo "$mirror" --base "$deployed" --head "$target" 2>&1); class=$?
+      printf '%s\n' "$class_out" | sed 's/^/        class | /'
+      case $class in
+        0) pass "class: auto" ;;
+        3) refuse "class: needs a human deploy (see the class lines)" ;;
+        *) broke "class: could not classify (exit $class)" ;;
+      esac
+    fi
+  fi
+else
+  [ "$broken" -ne 0 ] || broke "fetch: could not fetch main from $REPO_URL"
+fi
+
+# --- gate 6: the box is idle --------------------------------------------------------------------
+agent_uid=$(id -u "$AGENT_USER" 2>/dev/null || true)
+[ -n "$agent_uid" ] || info "agent slice: no user $AGENT_USER, so nothing to census"
+idle=$(python3 -I - "$PLANE_DIR/agent-plane.db" "$WORKSPACE" "$NOW" "$WINDOW_MARGIN_MIN" "$HOURS" \
+  "$CGROUP_ROOT" "$PROC_ROOT" "$agent_uid" "$PLANE_DIR" <<'PY' 2>&1
+import json, os, sqlite3, sys, time
+from datetime import datetime, timedelta, timezone
+db_path, workspace, now_s, margin, hours, cg_root, proc_root, uid, plane_dir = sys.argv[1:10]
+now = datetime.strptime(now_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+def out(kind, msg): print(f"{kind} {msg}")
+
+# Box hours, in the box's own time zone (the tests pin TZ).
+start, end = (int(x) for x in hours.split("-"))
+local = datetime.fromtimestamp(now.timestamp()).hour
+out("PASS" if start <= local < end else "WAIT", f"hours: {local:02d}h box time, allowed {start:02d}-{end:02d}")
+
+if os.path.exists(os.path.join(plane_dir, "restored_at.json")):
+    out("REFUSE", "restore: restored_at.json is waiting for the next boot; a restore is reconciled by hand first")
+else:
+    out("PASS", "restore: none pending")
+
+try:
+    # Read-only and immutable-free: safe while the plane runs, as in daily-readiness.md.
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+    q = lambda sql, *a: con.execute(sql, a).fetchall()
+    rows = q("SELECT snapshot FROM workspace_admission")
+    if not rows:
+        out("WAIT", "workspace: no admission state; the plane serves diagnostics only")
+    else:
+        # The snapshot is the newest audit event, {request, state, at}, as workspace-admission.ts writes it.
+        snap = (json.loads(rows[0][0]) or {}).get("state") or {}
+        phase = snap.get("phase")
+        if snap.get("workspace") != workspace:
+            out("REFUSE", f"workspace: the state names {snap.get('workspace')!r}, not {workspace!r}")
+        elif phase == "open":
+            out("PASS", "workspace: open")
+        else:
+            out("WAIT", f"workspace: {phase}; itay is at work, and only he closes or reopens it")
+    soon = iso(now + timedelta(minutes=int(margin)))
+    w = q("SELECT id, opens_at, closes_at FROM autopilot_windows WHERE opens_at <= ? AND closes_at > ? ORDER BY opens_at", soon, iso(now))
+    out("WAIT" if w else "PASS", f"windows: {len(w)} open or opening within {margin} min" + (f" (first {w[0][0]} {w[0][1]})" if w else ""))
+    states = ["reserving","admitted","running","suspended","settled","accepting","accepted","publishing","publish_uncertain"]
+    a = q(f"SELECT count(*) FROM autopilot_attempts WHERE state IN ({','.join('?'*len(states))})", *states)[0][0]
+    out("WAIT" if a else "PASS", f"attempts: {a} not final")
+    active = ["ROUTING","RUNNING","HANDING_OFF","WAITING_RESOURCE","LIMIT_PAUSED"]
+    t = q(f"SELECT count(*) FROM tasks WHERE state IN ({','.join('?'*len(active))})", *active)[0][0]
+    out("WAIT" if t else "PASS", f"tasks: {t} active")
+    con.close()
+except Exception as e:
+    out("BLOCKED", f"database: cannot read {db_path} read-only ({type(e).__name__})")
+
+# The agent's slice, as host-admission.ts reads it: everything but its own user manager counts.
+if uid:
+    root = os.path.join(cg_root, "user.slice", f"user-{uid}.slice")
+    busy = []
+    def walk(d, rel):
+        with open(os.path.join(d, "cgroup.events")) as f:
+            if "populated 1" not in f.read().split("\n"):
+                return
+        with open(os.path.join(d, "cgroup.procs")) as f:
+            pids = [p for p in f.read().split() if p]
+        if os.path.basename(d) == "init.scope" and os.path.basename(os.path.dirname(d)) == f"user@{uid}.service":
+            def comm(p):
+                try:
+                    with open(os.path.join(proc_root, p, "comm")) as f: return f.read().strip()
+                except OSError: return None
+            foreign = [p for p in pids if comm(p) not in (None, "systemd", "(sd-pam)")]
+            if foreign or len(pids) > 2: busy.append(rel)
+        elif pids:
+            busy.append(rel)
+        for e in sorted(os.listdir(d)):
+            if os.path.isdir(os.path.join(d, e)): walk(os.path.join(d, e), f"{rel}/{e}")
+    if not os.path.isdir(root):
+        out("PASS", "agent slice: not present")
+    else:
+        try:
+            walk(root, f"user-{uid}.slice")
+            out("WAIT" if busy else "PASS", "agent slice: " + (", ".join(busy) + " busy" if busy else "empty"))
+        except OSError as e:
+            out("BLOCKED", f"agent slice: cannot read {root} ({type(e).__name__})")
+PY
+)
+while IFS= read -r line; do
+  kind=${line%% *}; msg=${line#* }
+  case "$kind" in
+    PASS) pass "$msg" ;; WAIT) wait_ "$msg" ;; REFUSE) refuse "$msg" ;;
+    BLOCKED) broke "$msg" ;; *) broke "idle probe: $line" ;;
+  esac
+done <<< "$idle"
+
+free_mb=$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+if [ -z "$free_mb" ]; then broke "disk: df gave no answer"
+elif [ "$free_mb" -lt "$DISK_MIN_MB" ]; then refuse "disk: ${free_mb} MB free, below $DISK_MIN_MB"
+else pass "disk: ${free_mb} MB free"; fi
+
+echo
+if [ "$broken" -ne 0 ]; then echo "DRY-RUN: BLOCKED. A check could not answer, so no deploy would start."; exit 2; fi
+if [ "$refused" -ne 0 ]; then echo "DRY-RUN: REFUSED. A deploy of ${target:-main} needs itay."; exit 3; fi
+if [ "$waits" -ne 0 ]; then echo "DRY-RUN: WAIT. Nothing is wrong; a later run would try again."; exit 4; fi
+cat <<EOF
+DRY-RUN: WOULD DEPLOY $target over $deployed.
+  A real run (not built yet) would next: build in a release directory, pnpm config:check, back up,
+  check idle again, restart agent-plane-operator.service, verify-deploy with the build stamp and the
+  admission checks, and roll back by itself on any failure. Nothing was changed.
+EOF
+exit 0

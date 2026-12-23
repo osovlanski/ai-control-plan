@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Conversation, type TaskEvent } from "../api.js";
 import { StatusLine } from "./MissionShell.js";
-import { ProjectPlan, messageText, replyText } from "./ProjectPlan.js";
+import { ProjectPlan, isReply, messageText, replyText } from "./ProjectPlan.js";
 import { FoldedRequest, RichText, agentInitial } from "./RichText.js";
 
 type ChatMission = Conversation["missions"][number];
@@ -53,7 +53,7 @@ export function useChatThread(taskId: string, revision: number | string): ChatRe
 
 /** The agent's last full message in a mission's latest run, if any. */
 export function lastReply(events: readonly TaskEvent[]): string | null {
-  const last = [...events].reverse().find(e => e.type === "message");
+  const last = [...events].reverse().find(isReply);
   return last ? replyText(messageText(last)) || null : null;
 }
 
