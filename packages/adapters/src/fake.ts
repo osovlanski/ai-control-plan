@@ -344,6 +344,12 @@ export class FakeAdapter implements AgentAdapter {
       if (!approved) return this.finish(state, emit, false, "denied");
     }
 
+    // `[FAKE:THINKING]`: a thinking summary first, shaped as the Claude adapter forwards one
+    // (`message` with `kind: "reasoning"`), so the chat's steps fold can be driven end to end.
+    if (run.prompt.includes("[FAKE:THINKING]") && !state.cancelled) {
+      const text = "The ask is small. I'll look at src first, make the change, then run the tests.";
+      emit({ type: "message", summary: text, payload: { text, kind: "reasoning" } });
+    }
     let i = 0;
     for (const event of this.script.events) {
       if (state.cancelled) return this.finish(state, emit, false, "cancelled");

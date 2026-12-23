@@ -263,6 +263,10 @@ export class ClaudeAdapter implements AgentAdapter {
         model: run.model?.id,
         // `--effort <level>`; absent ⇒ no flag, the CLI's own default, exactly as before.
         ...(run.effort !== undefined ? { effort: run.effort as NonNullable<Options["effort"]> } : {}),
+        // Ask for the thinking SUMMARY only: `--thinking-display summarized`, never `--thinking`, so
+        // whether and how much the model thinks stays the CLI's and the model's own default. Per the
+        // API docs, display "doesn't change what Claude generates, what you're billed".
+        ...(this.options.thinkingSummaries === false ? {} : { extraArgs: { "thinking-display": "summarized" } }),
         resume: resumeRef,
         abortController: state.abort,
         ...(Object.keys(secretEnv).length > 0 ? { env: { ...process.env, ...secretEnv } } : {}),
@@ -438,6 +442,10 @@ export class ClaudeAdapter implements AgentAdapter {
         for (const block of msg.message.content) {
           if (block.type === "text" && block.text.trim()) {
             emit({ type: "message", summary: truncate(block.text), payload: { text: block.text }, raw: undefined });
+          } else if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+            // The provider's own thinking summary (`--thinking-display summarized`). Same shape Codex
+            // uses for its reasoning items. The text only: never the signature, never the raw block.
+            emit({ type: "message", summary: truncate(block.thinking), payload: { text: block.thinking, kind: "reasoning" }, raw: undefined });
           } else if (block.type === "tool_use") {
             if (block.name in FILE_MUTATING_TOOLS) {
               state.pendingTools.set(block.id, {
@@ -812,6 +820,12 @@ export interface ClaudeAdapterOptions {
    * is set; every other run launches exactly as before. Without it such a run is refused.
    */
   agentLauncher?: AgentLauncher;
+  /**
+   * Show the model's thinking summary as `message` events with `kind: "reasoning"`. Default on;
+   * `false` launches without `--thinking-display summarized`, so thinking blocks arrive empty
+   * (the API's "omitted" default on current models) and nothing of them is stored.
+   */
+  thinkingSummaries?: boolean;
   /** qcq-04b: `systemd-run` used for a plane-lane scope (`RunSpec.scope`). Default from PATH. */
   systemdRun?: string;
   /** qcq-04b: `systemctl` used to stop a plane-lane scope. Default from PATH. */
