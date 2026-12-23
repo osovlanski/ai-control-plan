@@ -180,6 +180,8 @@ export interface RunEndedPayload {
 
 export interface MessagePayload {
   text?: string;
+  /** `"reasoning"`: the provider's own thinking or reasoning summary, not a reply. Absent = a reply. */
+  kind?: "reasoning";
 }
 
 export interface PhasePayload {

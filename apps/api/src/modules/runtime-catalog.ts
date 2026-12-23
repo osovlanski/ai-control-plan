@@ -156,8 +156,10 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = Object.freeze([
         return agent instanceof ClaudeAdapter ? new ClaudeCodeSessionInputAdapter((sessionId) => agent.liveSession(sessionId)) : undefined;
       },
     },
-    create: (ctx, id) => new ClaudeAdapter(id, undefined, {
+    create: (ctx, id, options) => new ClaudeAdapter(id, undefined, {
       liveInput: ctx.sessionInputEnabled,
+      // `assistants.<id>.options.thinkingSummaries: false` turns thinking summaries off for that assistant.
+      ...(options.thinkingSummaries === false ? { thinkingSummaries: false } : {}),
       ...(ctx.providerProfile ? { profile: ctx.providerProfile } : {}),
       ...(ctx.agentLauncher ? { agentLauncher: ctx.agentLauncher } : {}),
     }),

@@ -1507,6 +1507,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
 - **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
 
+## 2026-12-23: Claude thinking summaries in the Missions chat (PROPOSED until merged)
+
+- **Shape:** a `message` event with `payload.kind: "reasoning"`, the shape both Codex adapters already used for reasoning items. The web folds it under "Show steps", labelled Thinking, and never picks it as the reply, the chat preview or the plan card.
+- **Launch:** the Claude adapter passes only `--thinking-display summarized`, never `--thinking`. Claude 5 models already think adaptively by default with display `omitted` (empty text). The API docs say display "doesn't change what Claude generates, what you're billed". Only the signature-free summary text is stored; signatures, redacted blocks and empty blocks are dropped.
+- **Decision (coordinator, for itay's review):** on by default, stored in the plane database with the mission's other events. Off per assistant with `assistants.<id>.options.thinkingSummaries: false`.
+- **Not exercised:** a real Claude run (paid). Driven with the fake adapter's `[FAKE:THINKING]` marker.
+
 ## 2026-12-23: deploy-readiness red since the guarded switch; merge-as-approval design (PROPOSED)
 
 - **Defect:** from #592 every push-to-main `deploy-readiness` run failed: the scratch plane had no admission state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now initializes and reopens the scratch workspace when the build is guarded. The phase 0 ten-green count restarts there.
