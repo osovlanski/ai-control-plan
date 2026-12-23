@@ -567,6 +567,64 @@ describe("winnerClarity — a near tie is not presented as a choice", () => {
   it("says no evidence when nothing could be scored, and ignores ineligible candidates", () => {
     expect(winnerClarity(rec(candidate({ selector: "opus" })))).toEqual({ status: "no-evidence" });
     const blocked = candidate({ selector: "haiku", filterFailures: ["quota"], evidence: { coding: { priors: [prior({ value: 0.99 })] } } });
-    expect(winnerClarity(rec(withCoding("opus", 0.5), blocked))).toEqual({ status: "ranked", winner: "claude/opus" });
+    expect(winnerClarity(rec(withCoding("opus", 0.5), blocked))).toMatchObject({ status: "ranked", winner: "claude/opus" });
+  });
+
+  // Acceptance matrix rows 1-5 and 9 of the slice 2c review. Coding and speed values are invented.
+  const W = { tests: { coding: 0.5, speed: 0.25, cost: 0.25 }, code: { coding: 0.8, speed: 0.1, cost: 0.1 }, docs: { coding: 0.25, speed: 0.15, cost: 0.6 } };
+  type Ev = { coding?: number; speed?: number; cost?: number };
+  const has = (selector: string, ev: Ev, over: Partial<ModelCandidateInput> = {}) => candidate({ selector, ...over,
+    evidence: Object.fromEntries(Object.entries(ev).map(([d, value]) => [d, { priors: [prior({ value })] }])) });
+  const read = (weights: TaskClassification["weights"], c: ModelCandidateInput[], requires: Array<"coding"> = ["coding"]) =>
+    winnerClarity(selectModel({ classification: { ...CLASSIFICATION, weights }, candidates: c, activation: OPEN_GATE }), { requires });
+  const OPUS = { coding: 0.9, speed: 0.4, cost: 0.352 }, SONNET = { coding: 0.8, speed: 0.6, cost: 0.464 }, HAIKU = { coding: 0.6, speed: 0.9, cost: 0.687 };
+
+  it("row 1: equal quality, the cheaper model leads", () => {
+    expect(read(W.docs, [has("opus", { ...SONNET, cost: 0.352 }), has("sonnet", SONNET)])).toMatchObject({ status: "ranked", winner: "claude/sonnet" });
+  });
+
+  it("row 2: a large coding advantage wins the code part at a higher price", () => {
+    expect(read(W.code, [has("opus", OPUS), has("sonnet", SONNET), has("haiku", HAIKU)])).toMatchObject({ status: "ranked", winner: "claude/opus" });
+  });
+
+  it("row 3: a model with speed and price only neither leads nor is runner-up where coding is required", () => {
+    const c = read(W.tests, [has("opus", OPUS), has("sonnet", SONNET), has("haiku", { speed: 0.9, cost: 0.687 })]);
+    expect(c.winner).toBe("claude/sonnet");
+    expect(c.runnerUp).toBe("claude/opus");
+  });
+
+  it("row 4: nobody has coding evidence, so a part that requires it has no evidence", () => {
+    const thin = [has("sonnet", { speed: 0.6, cost: 0.464 }), has("haiku", { speed: 0.9, cost: 0.687 })];
+    expect(read(W.tests, thin)).toEqual({ status: "no-evidence" });
+    expect(read(W.docs, thin, [])).toMatchObject({ status: "ranked", winner: "claude/haiku", omitted: ["coding"] });
+  });
+
+  it("row 5: losing a price never helps a model, and the gap is named", () => {
+    for (const lost of ["coding", "speed", "cost"] as const) for (const opusCoding of [0.9, 0.99]) {
+      const opus = { ...OPUS, coding: opusCoding };
+      const { [lost]: _gone, ...less } = opus;
+      const rivals = [has("sonnet", SONNET), has("haiku", HAIKU)];
+      const before = read(W.tests, [has("opus", opus), ...rivals], []);
+      const after = read(W.tests, [has("opus", less), ...rivals], []);
+      if (before.winner !== "claude/opus") expect(after.winner).not.toBe("claude/opus");
+      if (before.status !== "ranked") expect(after.status).not.toBe("ranked");
+      expect(after.omitted).toEqual([lost]);
+    }
+  });
+
+  it("a rival's missing price is not a win for the leader either", () => {
+    const { cost: _gone, ...unpriced } = HAIKU;
+    expect(read(W.docs, [has("sonnet", SONNET), has("haiku", unpriced)], [])).toMatchObject({ status: "no-clear-winner", winner: "claude/sonnet", omitted: ["cost"] });
+  });
+
+  it("row 9: a model with no evidence, or a far cheaper one, leaves the order of the others alone", () => {
+    const base = [has("opus", OPUS), has("sonnet", SONNET)];
+    const alone = read(W.code, base);
+    expect(read(W.code, [...base, has("new", {})])).toEqual(alone);
+    expect(read(W.code, [...base, has("cheap", { coding: 0.2, speed: 0.5, cost: 1 })])).toMatchObject({ status: alone.status, winner: alone.winner, runnerUp: alone.runnerUp });
+  });
+
+  it("row 13: a hard-filtered model with perfect scores is never read", () => {
+    expect(read(W.tests, [has("sonnet", SONNET), has("best", { coding: 1, speed: 1, cost: 1 }, { filterFailures: ["disabled by operator"] })])).toMatchObject({ status: "ranked", winner: "claude/sonnet" });
   });
 });

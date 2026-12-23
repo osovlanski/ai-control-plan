@@ -676,28 +676,63 @@ export const MIN_RANKED_COVERAGE = 0.5;
 
 export interface WinnerClarity {
   status: "ranked" | "no-clear-winner" | "no-evidence";
-  /** `assistantId/selector` of the top eligible scored candidate, when there is one. */
+  /** `assistantId/selector` of the top compared candidate, when there is one. */
   winner?: string;
+  /** The rival that comes closest to the winner. */
   runnerUp?: string;
-  /** Winner total minus runner-up total; absent with fewer than two scored candidates. */
+  /** The winner's worst-case lead over `runnerUp`; absent with fewer than two compared candidates. */
+  margin?: number;
+  /** Dimensions that at least one compared candidate has no evidence for. */
+  omitted?: TaskDimension[];
+}
+
+export interface WinnerClarityOptions {
+  /** Dimensions a candidate must have evidence for to be compared at all. */
+  requires?: readonly TaskDimension[];
   margin?: number;
 }
 
 /**
- * Advisory reading of a recommendation for a preview: a lead under `margin` is reported as no clear
- * winner, so a near tie is never presented as a choice. A leader whose evidence covers less than
- * `MIN_RANKED_COVERAGE` of the weight is reported as no evidence. Reads only the recommendation; selection
- * and its activation are unchanged.
+ * Advisory reading of a recommendation for a preview. It never presents a near tie, or a gap in the
+ * evidence, as a choice:
+ *
+ * - A candidate with no evidence, or without a `requires` dimension, is not compared.
+ * - Missing evidence never helps. `total` averages only what is known, so losing a bad price can raise
+ *   it. Here a missing score counts as 0 for the leader and as 1 for a rival. A dimension neither of
+ *   the two has is left out, so with full evidence this is the plain score difference.
+ * - A lead under `margin` is `no-clear-winner`. A leader whose evidence covers less than
+ *   `MIN_RANKED_COVERAGE` of the weight is `no-evidence`.
+ *
+ * Reads only the recommendation; `selectModel`, its `recommended` and its activation are unchanged.
  */
-export function winnerClarity(rec: Pick<ModelRecommendation, "candidates">, margin = CLEAR_WINNER_MARGIN): WinnerClarity {
-  const scored = rec.candidates
+export function winnerClarity(
+  rec: Pick<ModelRecommendation, "candidates" | "classification">,
+  { requires = [], margin = CLEAR_WINNER_MARGIN }: WinnerClarityOptions = {},
+): WinnerClarity {
+  const { weights } = rec.classification;
+  const compared = rec.candidates
     .filter((c) => c.eligible && c.total !== undefined)
-    .sort((a, b) => b.total! - a.total! || b.evidenceCoverage - a.evidenceCoverage || a.label.localeCompare(b.label));
-  const [first, second] = scored;
-  if (!first || first.evidenceCoverage < MIN_RANKED_COVERAGE - 1e-9) return { status: "no-evidence" };
-  if (!second) return { status: "ranked", winner: first.label };
-  const lead = first.total! - second.total!;
-  return { status: lead >= margin ? "ranked" : "no-clear-winner", winner: first.label, runnerUp: second.label, margin: lead };
+    .map((c) => {
+      const scores = new Map(c.dimensions.flatMap((d) => (d.score === undefined ? [] : [[d.dimension, d.score] as const])));
+      const floor = TASK_DIMENSIONS.reduce((sum, d) => sum + weights[d] * (scores.get(d) ?? 0), 0);
+      return { label: c.label, coverage: c.evidenceCoverage, scores, floor };
+    })
+    .filter((c) => requires.every((d) => c.scores.has(d)))
+    .sort((a, b) => b.floor - a.floor || b.coverage - a.coverage || a.label.localeCompare(b.label));
+  const [first, ...rivals] = compared;
+  if (!first || first.coverage < MIN_RANKED_COVERAGE - 1e-9) return { status: "no-evidence" };
+
+  const omitted = TASK_DIMENSIONS.filter((d) => compared.some((c) => !c.scores.has(d)));
+  const gaps = omitted.length ? { omitted } : {};
+  let closest: { label: string; lead: number } | undefined;
+  for (const rival of rivals) {
+    const known = TASK_DIMENSIONS.filter((d) => first.scores.has(d) || rival.scores.has(d));
+    const weight = known.reduce((sum, d) => sum + weights[d], 0);
+    const lead = known.reduce((sum, d) => sum + weights[d] * ((first.scores.get(d) ?? 0) - (rival.scores.get(d) ?? 1)), 0) / weight;
+    if (!closest || lead < closest.lead) closest = { label: rival.label, lead };
+  }
+  if (!closest) return { status: "ranked", winner: first.label, ...gaps };
+  return { status: closest.lead >= margin ? "ranked" : "no-clear-winner", winner: first.label, runnerUp: closest.label, margin: closest.lead, ...gaps };
 }
 
 // --- activation gate --------------------------------------------------------

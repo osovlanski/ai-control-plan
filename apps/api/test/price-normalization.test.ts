@@ -3,7 +3,8 @@
  * $50 per Mtok at the 0.9/0.1 input/output mix, so models a price tier apart are told apart.
  */
 import { describe, expect, it } from "vitest";
-import { COST_FLOOR_USD_PER_MTOK, COST_REFERENCE_MIX, COST_SCALE_USD_PER_MTOK, PRICE_NORMALIZATION_VERSION, normalizePrice } from "../src/modules/model-selection.js";
+import { scoreDimension } from "@agent-plane/core";
+import { COST_FLOOR_USD_PER_MTOK, COST_REFERENCE_MIX, COST_SCALE_USD_PER_MTOK, PRICE_NORMALIZATION_VERSION, REFERENCE_TASK_MTOK, TASK_COST_NORMALIZATION_VERSION, normalizePrice, normalizeTaskCost } from "../src/modules/model-selection.js";
 
 const blended = (input: number, output: number) => COST_REFERENCE_MIX.input * input + COST_REFERENCE_MIX.output * output;
 
@@ -33,5 +34,20 @@ describe("price-normalization-v2", () => {
     expect(haikuUpper).toBeCloseTo(0.687, 3);
     expect(haikuLower).toBeCloseTo(0.946, 3);
     expect(haikuUpper - opus).toBeGreaterThan(0.3);
+  });
+
+  it("row 6: list price and own runs that describe the same cost agree at any sample size", () => {
+    for (const perMtok of [0.7, 2.8, 5.6]) {
+      const prior = { value: normalizePrice(perMtok)!, normalizationVersion: PRICE_NORMALIZATION_VERSION, freshness: "fresh" as const,
+        provenance: { source: "k7:price-evidence" as const, tier: "provider-official" as const, observedAt: "2026-12-23T00:00:00.000Z", normalizationVersion: PRICE_NORMALIZATION_VERSION } };
+      const scores = [0, 5, 20].map((n) => scoreDimension("cost", { priors: [prior], ...(n ? { telemetry: { value: normalizeTaskCost(perMtok * REFERENCE_TASK_MTOK)!, n, metric: "x", cohort: {} as never } } : {}) }).score!);
+      expect(Math.max(...scores) - Math.min(...scores)).toBeLessThan(0.01);
+    }
+  });
+
+  it("row 7: tasks at $1.80 and $9 get different, nonzero scores", () => {
+    expect(TASK_COST_NORMALIZATION_VERSION).toBe("task-cost-normalization-v2");
+    expect(normalizeTaskCost(1.8)!).toBeGreaterThan(normalizeTaskCost(9)!);
+    expect(normalizeTaskCost(9)!).toBeGreaterThan(0);
   });
 });

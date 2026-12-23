@@ -94,7 +94,21 @@ export function normalizePrice(perMtok: number): number | undefined {
   if (perMtok >= COST_SCALE_USD_PER_MTOK) return 0;
   return Math.log(COST_SCALE_USD_PER_MTOK / perMtok) / Math.log(COST_SCALE_USD_PER_MTOK / COST_FLOOR_USD_PER_MTOK);
 }
-/** USD per completed task that normalizes to 0.0 for OWN cost telemetry. */
+
+/**
+ * The size of one reference task, in Mtok. It turns a cost per task into the same $/Mtok scale as the
+ * price prior, so own cost telemetry and list price are blended on one curve. Until 2026-12-23 the
+ * telemetry was linear to $1 per task, which pulled a model's cost score down as its runs accrued.
+ * A round-number assumption, not a measured median: about $0.033 scores 1.0 and $16.50 scores 0.0.
+ */
+export const REFERENCE_TASK_MTOK = 0.33;
+export const TASK_COST_NORMALIZATION_VERSION = 'task-cost-normalization-v2';
+/** `task-cost-normalization-v2`: a completed task's cost on the `price-normalization-v2` curve. */
+export function normalizeTaskCost(usd: number): number | undefined {
+  return normalizePrice(usd / REFERENCE_TASK_MTOK);
+}
+
+/** USD per task that normalizes to 0.0 in the offline joint replay (operator-joint-routing.ts) only. */
 export const COST_SCALE_USD_PER_TASK = 1;
 
 /** The cost prior's pinned source label — K7 price evidence, never a benchmark's pricing. */
@@ -867,12 +881,12 @@ function costTelemetry(
   const outputTokens = cohort.medianOutputTokens ?? 0;
   if (inputTokens + outputTokens === 0) return undefined;
   const usd = (inputTokens * price.inputPerMtok + outputTokens * price.outputPerMtok) / 1_000_000;
-  const value = normalizeBenchmark({ value: usd, direction: 'lower', scaleMax: COST_SCALE_USD_PER_TASK });
+  const value = normalizeTaskCost(usd);
   if (value === undefined) return undefined;
   return {
     value,
     n: cohort.completedUsageRuns,
-    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason})`,
+    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason}; ${TASK_COST_NORMALIZATION_VERSION})`,
     cohort: cohortKey(cohort),
   };
 }
