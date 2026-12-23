@@ -508,8 +508,8 @@ tell such a merge from itay's. What shrinks it:
 4. Later: move D-3 to a separate bot account or a GitHub App, so its merges have another `merged_by`
    that the box refuses.
 
-**Recommendation: M with 1 to 3.** It is what itay asked for and fits about 85% of merges. T stays
-available as a stricter gate with the same box script.
+**Decided by itay on 2026-12-23: M with 1 to 3.** It is what he asked for and fits about 85% of merges.
+T stays available as a stricter gate with the same box script.
 
 ### 11.4 Gates of an automatic deploy
 
@@ -554,7 +554,7 @@ All must hold, in this order. Every refusal leaves the running plane untouched a
 
 ### 11.6 What itay decides, and what only he can do
 
-Decisions: M or T (11.3); the notification topic for deploy messages (its own 0600 file, not the
+Decisions: M or T (11.3, decided: M); the notification topic for deploy messages (its own 0600 file, not the
 notifier's); the hours and the cooling-off; release directories (they move the unit's working
 directory, a host change); root-owned install through `aos-setup` (recommended) or a plane-user copy.
 
