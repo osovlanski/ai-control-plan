@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { openDb } from "../src/db/index.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import {
   CANONICAL_HOST, cookieOf, oidcLogin, ownerSession, sameOrigin, startRemoteRig, viaProxy,
   type Answer, type RemoteRig,
@@ -125,6 +127,12 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
   it("serves the real Plane entry point with a permissive inherited umask and removes its socket on SIGTERM", async () => {
     rig = await startRemoteRig({ publicRemote: true });
     await rig.built.app.close();
+    // An entry that enforces workspace admission serves the remote listeners only once it is set up.
+    const db = openDb(rig.config.dbPath);
+    const base = { workspace: rig.config.workspace, actor: "operator", reason: "fixture" };
+    recordAdmission(db, { ...base, operation: "initialize", action: "initialize", prior: "open", expected: null });
+    recordAdmission(db, { ...base, operation: "reopen", action: "reopen", expected: readAdmission(db, rig.config.workspace) });
+    db.close();
     const { socketPath } = rig.config.api.publicRemote!.transport;
     const require = createRequire(import.meta.url);
     const main = fileURLToPath(new URL("../src/index.ts", import.meta.url));

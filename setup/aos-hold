@@ -1,10 +1,11 @@
 #!/usr/bin/python3 -I
-"""aos-hold: exclusive control of a stopped plane, from outside the plane (first upgrade).
+"""aos-hold: exclusive control of a stopped plane, from outside the plane (upgrades).
 
 Procedure: docs/autopilot/first-upgrade-procedure.md. The requirement it answers:
 docs/autopilot/workspace-admission-review.md, "First upgrade requires exclusive control outside the
-Plane". The running release has no admission state, so the hold cannot live in the plane. It is two
-root-owned facts on disk, and both survive a crash of this tool and a host reboot:
+Plane". The first release had no admission state, so the hold cannot live in the plane. A release that
+enforces admission is closed by its operator first, and stays closed until that operator reopens it.
+The hold is two root-owned facts on disk, and both survive a crash of this tool and a host reboot:
 
   1. The plane home (~/.agent-plane) belongs to root, mode 0750, with a group that no account is in.
      No process of the plane user or the agent user can open anything below it by path, whatever
@@ -208,6 +209,17 @@ def check_checkout(user, path, sha):
 
 # ---------------------------------------------------------------- the database, read as the plane user
 
+def admission(db):
+    """Workspace admission as recorded: its phase, every operation in order, and the latest database restore."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'workspace_admission'").fetchone():
+        return None
+    head = db.execute("SELECT json_extract(snapshot, '$.state.phase') FROM workspace_admission").fetchone()
+    restore = db.execute("SELECT id FROM autopilot_restores ORDER BY rowid DESC LIMIT 1").fetchone()
+    history = db.execute("SELECT operation, json_extract(event, '$.request.action'), event FROM admission_audit ORDER BY generation")
+    return {"phase": head and (head[0] or "damaged"), "restore": restore and restore[0],
+            "history": [[op, action, hashlib.sha256(event.encode()).hexdigest()] for op, action, event in history]}
+
+
 def inventory(db_path):
     """Digest of every table and the ID of every unfinished or unstarted item, in one read transaction."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10, isolation_level=None)
@@ -237,6 +249,7 @@ def inventory(db_path):
                                              (stamp(time.time()), stamp(time.time() + 7200)))],
         "unstarted": [f"{r[0]} {r[1]}" for r in db.execute(
             "SELECT id, state FROM tasks WHERE state NOT IN ('COMPLETED','FAILED','CANCELLED') ORDER BY id")],
+        "admission": admission(db),
         "autopilot": (db.execute("SELECT status FROM autopilot_state").fetchone() or ["none"])[0],
     }
     db.execute("COMMIT")
@@ -263,6 +276,15 @@ def changes(before, after, allowed=()):
         keys = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k)) if ra is not None and rb is not None else []
         out.append(f"{name}: {a['count']} -> {b['count']} rows" + (f" ({', '.join(keys[:8])}{', ...' if len(keys) > 8 else ''})" if keys else ""))
     return out
+
+
+def held_after_restore(before, after):
+    """The one admission step a held boot may record: a guarded build that finds a restored database moves the
+    workspace to a fresh epoch, once per restore, and never leaves it open."""
+    a, b = before.get("admission"), after["admission"]
+    if not a or not b or b["history"][:-1] != a["history"] or b["phase"] not in ("closing", "closed", "sealed"):
+        return False
+    return bool(b["restore"] and b["history"]) and b["history"][-1][:2] == [f"restore-{b['restore']}", "restore"]
 
 
 def unfinished(inv, excepted):
@@ -711,16 +733,19 @@ def cmd_boot(a):
     added = [m for m in after["migrations"] if m not in before["migrations"]]
     new_tables = {t for t in after["tables"] if t not in before["tables"]}
     restored = state.get("restored") == "unread"
-    drift = changes(before, after, {"schema_migrations", *new_tables, *(("autopilot_restores", "autopilot_state") if restored else ())})
+    renewed = held_after_restore(before, after)
+    drift = changes(before, after, {"schema_migrations", *new_tables, *(("autopilot_restores", "autopilot_state") if restored else ()),
+                                    *(("admission_audit", "workspace_admission") if renewed else ())})
     filled = [t for t in new_tables if after["tables"][t]["count"]]
+    if restored or added or renewed:
+        state["changed"] = True  # whatever the verdict: abort is no longer possible
+        if not drift and not filled:  # changed work never becomes the baseline: only a restore goes on from there
+            rebase(state, after)
     if restored:
-        rebase(state, after)
         if after["autopilot"] == "running" or not after["unfinished"]["restore"]:
             problems.append("the build did not record the restore and stop the autopilot")
         else:
             state["restored"] = "recorded"
-    if added:
-        rebase(state, after)  # the schema moved, whatever the verdict: abort is no longer possible
     if added != expected and not (added == [] and set(expected) <= set(before["migrations"])):
         problems.append(f"migrations applied: {added or 'none'}, expected {expected or 'none'}")
     problems += [f"held boot changed work: {d}" for d in drift] + [f"new table {t} is not empty" for t in filled]
@@ -733,6 +758,11 @@ def cmd_boot(a):
     if problems:
         raise Refused("this build is not qualified; the hold stays")
     say("PASS", f"{a.sha} boots held on this data and changed no work")
+    phase = after["admission"] and after["admission"]["phase"]
+    if after["admission"] and not phase:
+        say("INFO", "admission was never set up in this data: a build that enforces it serves diagnostics only until `workspace initialize`")
+    elif phase and phase != "open":
+        say("INFO", f"the workspace is {phase} until you reopen it. A build that does not enforce admission ignores that")
 
 
 def open_up(state, event):
