@@ -720,21 +720,23 @@ for his click. This replaces D-10's "auto-merge off".
 | server settings | `setup/**`, `apps/api/src/config.ts`, `.env*` |
 | deploy tools | every script: `scripts/**`, `apps/*/scripts/**`, `*.sh` |
 | CI | `.github/**`, `*.config.*`, `tsconfig*`, the code of `eval/`, and any file in the root except the README and the plans, because tools find their files there by name |
-| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: the sign-in files, and lines that send an approval or handle its button |
+| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: the sign-in files, and every file that shows or sends an approval, whole. It is found by what it contains, before or after the change |
 | tests | a test that is removed or switched off, and any edit of a test of the four areas or of the deploy, except the API version it names |
 | (D-10) agent instructions | `AGENTS.md`, `CLAUDE.md`, `.claude/**` and the like, `docs/PROJECT_MEMORY.md` |
 | (11.3) the Autopilot | an `os/*` branch, and `docs/progress/backlog.yaml`, which it runs |
 | (6.3) a major API version | the `contract-major` class |
 
-**What is not known to be harmless waits.** Only the web, the docs, the plans, the tests and the four server modules of
+**What is not known to be harmless waits.** Only the web's `src/` and its pictures, the docs, the plans, the tests and the four server modules of
 `PLAIN_SERVER` in the script may be ordinary; the rows above still take their part out of those. The four read and
-advise, and no dispatch, budget, sign-in or approval depends on them. Two reviews showed why it is this way round. Words are not
+advise, and no dispatch, budget, sign-in or approval depends on them. Three reviews showed why it is this way round. Words are not
 enough: `if (repoPath && !repoAllowed(repoPath))` can become `if (false)` without any word of the four areas. A list of
 the files that hold guards is not enough either: it missed six. Now a forgotten file costs a click and opens nothing.
-The catalog with the prices waits as well, because budgets are counted with them.
+The catalog with the prices waits as well, because budgets are counted with them. The web has the same trap: in the
+function that sends the answer, `approved` can become `approved: true`.
 
-The rules err toward a click. Judged so, 13 of the 85 merges from 2026-12-10 to 2026-12-24 would have been ordinary
-(cards left out, there were none): web, docs and tests.
+The rules err toward a click. Judged so, 7 of the 85 merges from 2026-12-10 to 2026-12-24 would have been ordinary
+(cards left out, there were none): docs, tests and a web page. Six more touched `api.ts`, the mission page or another
+file that also handles approvals. Moving that part of them to small files of its own would win such changes back.
 
 A click is about the merge only. What itay merged installs by itself exactly as before when its class is `auto`: a
 change to sign-in does, a migration does not.

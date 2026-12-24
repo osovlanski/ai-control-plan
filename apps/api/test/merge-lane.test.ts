@@ -16,7 +16,8 @@ vi.setConfig({ testTimeout: 30_000 });
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const script = (name: string) => path.join(repoRoot, "scripts", name);
 const { contentOf } = (await import(script("pr-card.mjs"))) as { contentOf: (repo: string, base: string, head: string) => { content: string } };
-const { clickReasons } = (await import(script("merge-lane.mjs"))) as { clickReasons: (repo: string, from: string, to: string) => { name: string }[] };
+const lane = (await import(script("merge-lane.mjs"))) as { WEB_APPROVAL: RegExp; clickReasons: (repo: string, from: string, to: string) => { name: string }[] };
+const { clickReasons } = lane;
 const root = mkdtempSync(path.join(tmpdir(), "merge-lane-"));
 const GIT_ENV = {
   ...process.env,
@@ -199,7 +200,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
     ["apps/api/src/modules/tasks.ts", "unlisted"], ["apps/api/src/modules/checkpoint.ts", "unlisted"], ["apps/api/src/modules/sibling-base.ts", "unlisted"], ["packages/core/src/decision.ts", "unlisted"],
     ["packages/core/src/session-input-opt-in.ts", "unlisted"], ["packages/core/src/public-mission-reads.ts", "unlisted"], ["apps/api/src/modules/model-catalog.ts", "unlisted"],
     // Nobody named these: what is not known to be harmless waits.
-    ["apps/api/src/modules/brand-new.ts", "unlisted"], ["apps/api/src/modules/x/run-estimate.ts", "unlisted"], ["apps/api/src/modules/x.json", "unlisted"], ["apps/new/src/x.ts", "unlisted"], ["packages/new/src/x.ts", "unlisted"], ["new/x.txt", "unlisted"], ["contracts/x.json", "unlisted"],
+    ["apps/api/src/modules/brand-new.ts", "unlisted"], ["apps/api/src/modules/x/run-estimate.ts", "unlisted"], ["apps/api/src/modules/x.json", "unlisted"], ["apps/new/src/x.ts", "unlisted"], ["packages/new/src/x.ts", "unlisted"], ["new/x.txt", "unlisted"], ["contracts/x.json", "unlisted"], ["apps/web/public/sw.js", "unlisted"], ["apps/web/index.html", "unlisted"],
     ["apps/api/test/workspace-isolation.test.ts", "tests"], ["apps/api/test/helpers/x.ts", "tests"], ["apps/mcp/test/service.test.ts", "tests"],
     [".github/workflows/merge-lane.yml", "ci"], ["apps/api/vitest.config.ts", "ci"], ["eslint.config.mjs", "ci"], ["tsconfig.base.json", "ci"],
     ["AGENTS.md", "agent-instructions"], ["docs/PROJECT_MEMORY.md", "agent-instructions"], [".claude/settings.json", "agent-instructions"],
@@ -233,6 +234,37 @@ describe("merge-lane: which pull requests wait for a click", () => {
     // The same words in a file that is known to hold no guard.
     for (const line of ["if (repoAllowed(p)) go()", 'listen("::")', "execFile(cmd)", "reply.code(403)", 'import { x } from "../../test/helpers/x.js"']) {
       expect((await reasonsOf(h, h.open({ "apps/api/src/modules/run-estimate.ts": `one\n${line}\n` }))).code, line).toBe(3);
+    }
+  });
+
+  it("a web file that shows or sends an approval waits whole", async () => {
+    const h = new Hub();
+    const files = {
+      "apps/web/src/api.ts": 'approve: (id: string, requestId: string, approved: boolean) =>\n  req(`/api/tasks/${id}/input`, {\n    body: JSON.stringify({ kind: "approval", requestId,\n      approved }),\n',
+      "apps/web/src/shell-view/ShellView.tsx": 'type Confirm = { kind: "deny" };\nconst x = 1;\n<button onClick={() => run(command)}>\n',
+      "apps/web/src/shell/MissionShell.tsx": "await api.approve(task.id, requestId, approved);\nconst list = pending.map(a => {\n",
+      "apps/web/src/Plain.tsx": "const x = 1;\n",
+    };
+    h.merge(h.open(files), "osovlanski");
+    h.g(h.work, "fetch", "-q", "origin");
+    const edit = (file: keyof typeof files, from: string, to: string) => { expect(files[file]).toContain(from); return h.open({ [file]: files[file].replace(from, to) }); };
+    // The three edits of the third review of #639, and one that takes the last trace of an approval out of a file.
+    for (const pr of [
+      edit("apps/web/src/api.ts", "      approved }", "      approved: true }"),
+      edit("apps/web/src/shell-view/ShellView.tsx", "run(command)", 'run({ kind: "approve" })'),
+      edit("apps/web/src/shell/MissionShell.tsx", "a => {", "a => { void respond(a.id, true);"),
+      edit("apps/web/src/shell-view/ShellView.tsx", 'type Confirm = { kind: "deny" };\n', ""),
+      edit("apps/web/src/shell-view/ShellView.tsx", "const x = 1", "const x = 2"),
+      h.open({ "apps/web/src/New.tsx": "fetch(`/api/tasks/${id}/input`, x)\n" }),
+    ]) expect(await reasonsOf(h, pr)).toEqual({ code: 3, names: ["approvals"] });
+    expect(await reasonsOf(h, edit("apps/web/src/Plain.tsx", "1", "2"))).toEqual({ code: 0, names: [] });
+  });
+
+  it("the real web files that send an answer are found by what they contain", () => {
+    const src = path.join(repoRoot, "apps/web/src");
+    const { WEB_APPROVAL } = lane;
+    for (const f of ["api.ts", "TaskDetail.tsx", "TaskPlan.tsx", "task-reconcile.ts", "shell/MissionShell.tsx", "shell/chat-turn.ts", "shell/PriceProposals.tsx", "shell-view/ShellView.tsx", "shell-view/commands.ts", "shell-view/reads.ts"]) {
+      expect(readFileSync(path.join(src, f), "utf8"), f).toMatch(WEB_APPROVAL);
     }
   });
 

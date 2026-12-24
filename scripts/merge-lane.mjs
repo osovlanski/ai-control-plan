@@ -26,7 +26,7 @@ const isTest = (p) => /^(apps|packages)\/[^/]+\/(test|e2e)\//.test(p);
 // not here, because a budget is counted with them. Adding a file here is a change to this script, so itay sees it.
 const PLAIN_SERVER = new Set(["operator-preview", "parent-estimates", "run-estimate", "vals-benchmarks"].map((m) => `apps/api/src/modules/${m}.ts`));
 // All that may be ordinary. The rules below still take their part out of it.
-const isPlain = (p) => /^(docs|plans|apps\/web)\//.test(p) || !p.includes("/") || isTest(p) || PLAIN_SERVER.has(p);
+const isPlain = (p) => /^(docs|plans|apps\/web\/src)\//.test(p) || /^apps\/web\/public\/.*\.(png|svg|webmanifest)$/.test(p) || !p.includes("/") || isTest(p) || PLAIN_SERVER.has(p);
 
 // The tests that would notice a guard that went missing, and the helpers they are built on. The browser tests (e2e)
 // are not among them: `check` does not run them.
@@ -62,15 +62,18 @@ const CLICK_LINES = [
   ["test-import", /["'][^"']*\/(test|e2e)\//], // test folders are not read, so production may not use them
 ];
 
-// In the web only what sends an approval or handles its button, not every sentence with the word in it.
+// The web shows itay what waits for his approval and sends his answer. `approved` can become `true`, or a button can
+// get the other one's action, without a word on the changed line. So a file that takes part in it, before or after the
+// change, waits whole. It is found by what it contains, so a new or a renamed one is found too.
 const isWebCode = (p) => /^apps\/web\/.*\.[cm]?[jt]sx?$/.test(p) && !isTest(p);
-const WEB_LINES = [["approvals", /\/approv|approv\w*\(/i]];
+export const WEB_APPROVAL = /\bapprove\w*\s*[(:=,}?]|\bapproval\w*\s*\(|\/approv|\/input\b|["'`](approve|approval|deny)["'`]|pendingApproval|providerRequestId/i;
 
-function changedLines(repo, from, to, file) {
+const WHOLE_FILE = 1_000_000; // lines of context
+function changedLines(repo, from, to, file, context = 0) {
   // --text: a .gitattributes must not hide a file's lines as binary.
-  const out = git(repo, ["diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", from, to, "--", `:(literal)${file}`]);
+  const out = git(repo, ["diff", `-U${context}`, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", from, to, "--", `:(literal)${file}`]);
   const start = out.indexOf("\n@@");
-  return start < 0 ? [] : out.slice(start + 1).split("\n").filter((l) => l.startsWith("+") || l.startsWith("-"));
+  return start < 0 ? [] : out.slice(start + 1).split("\n").filter((l) => /^[+-]/.test(l) || (context && l.startsWith(" ")));
 }
 
 /** How a change to a test file could make it notice less, or null. */
@@ -106,10 +109,10 @@ export function clickReasons(repo, from, to, branch = "") {
       const why = removed.has(file) ? "the file is removed" : weakened(changedLines(repo, from, to, file), GUARD_TEST.test(file));
       if (why) add("tests", `${file}: ${why}`);
     }
-    const rules = PLAIN_SERVER.has(file) ? CLICK_LINES : isWebCode(file) ? WEB_LINES : [];
-    if (!rules.length) continue;
+    if (isWebCode(file) && changedLines(repo, from, to, file, WHOLE_FILE).some((l) => WEB_APPROVAL.test(l))) add("approvals", `${file} takes part in approvals`);
+    if (!PLAIN_SERVER.has(file)) continue;
     for (const line of changedLines(repo, from, to, file)) {
-      for (const [name, match] of rules) if (match.test(line)) add(name, `${file}: ${line.slice(0, 120)}`);
+      for (const [name, match] of CLICK_LINES) if (match.test(line)) add(name, `${file}: ${line.slice(0, 120)}`);
     }
   }
   return [...reasons].map(([name, detail]) => ({ name, detail }));
