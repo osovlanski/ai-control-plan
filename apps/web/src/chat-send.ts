@@ -66,6 +66,14 @@ export function initialRepo(allowlist: readonly string[], remembered: string | n
   return remembered && allowlist.includes(remembered) ? remembered : "";
 }
 
+/** The empty repository some workspaces keep for questions that are not about code. */
+export const isChatRepo = (path: string) => repoLabel(path).toLowerCase() === "chat";
+
+/** The one-press choices when a send has no repository: the one for questions first, then the plane's order. */
+export function quickRepos(allowlist: readonly string[]): string[] {
+  return [...allowlist.filter(isChatRepo), ...allowlist.filter(entry => !isChatRepo(entry))].slice(0, 6);
+}
+
 /** The picker's choices: the plane's allowlist, plus a typed path so the picker never hides what will be sent. */
 export function repoChoices(allowlist: readonly string[], current: string): string[] {
   const typed = current.trim();

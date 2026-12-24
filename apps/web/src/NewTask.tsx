@@ -2,7 +2,7 @@ import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { composerKey, initialRepo, isChatRepo, quickRepos, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
 import { agentInitial } from "./shell/RichText.js";
@@ -71,6 +71,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   /** The assistant the operator asked to compose on instead of the recommended one. */
   const [target, setTarget] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Set when a send stopped because this workspace runs every mission in a repository and none is chosen. */
+  const [askRepo, setAskRepo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Technical details stay folded unless something in them needs a look.
@@ -84,6 +86,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setTarget(undefined);
     setTechOpen(false);
     setNotice(null);
+    setAskRepo(false);
   };
   const voice = useComposerVoice(active && !busy, text => {
     setGoal(current => current + (current && !/\s$/.test(current) ? " " : "") + text);
@@ -163,17 +166,33 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
 
   /**
+   * With `composer.requireRevision` the plane refuses every mission that has no repository, so asking for one
+   * comes before any request: a preview could only end in a refusal, and would leave an unstarted mission behind.
+   */
+  const mustChooseRepo = async (repo: string) => {
+    if (repo) return false;
+    const read = workspace ?? await api.workspace().catch(() => null);
+    if (!read || read.composer?.enabled === false || read.composer?.requireRevision !== true) return false;
+    setWorkspace(read);
+    setError(null);
+    setNotice(null);
+    setAskRepo(true);
+    return true;
+  };
+
+  /**
    * Send (D1): create with a proposal, check it (D2, chat-send.ts), and start exactly that route with
    * `confirm`. Anything the guard will not start stops at the preview with the reason. Both requests carry
    * idempotency keys, so pressing Send again after a failure resumes the same request.
    */
-  const send = async () => {
+  const send = async (repo = repoPath.trim()) => {
     if (busy || !goal.trim() || taskId) return;
     voice.abort();
     setOptionsOpen(false);
     const asked = request();
     if (!asked) return;
-    if (!repoPath.trim()) {
+    if (await mustChooseRepo(repo)) return;
+    if (!repo) {
       await previewRoute();
       setNotice("No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository.");
       return;
@@ -186,7 +205,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       const created = await api.createTask({
         ...asked,
         constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
-        repoPath: repoPath.trim(),
+        repoPath: repo,
         profile,
         propose: true,
         idempotencyKey: key,
@@ -194,7 +213,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         ...(agentLane ? { runAs: "agent" as const } : {}),
         ...(sourceIdea ? { sourceIdea } : {}),
       });
-      rememberRepo(repoPath.trim());
+      rememberRepo(repo);
       const estimate = created.proposal?.eligible
         ? await api.estimate(created.taskId).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
         : undefined;
@@ -231,6 +250,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setError(null);
     const asked = taskId ? { goal } : request();
     if (!asked) return;
+    if (!taskId && await mustChooseRepo(repoPath.trim())) return;
     setBusy(true);
     try {
       const created = taskId
@@ -262,7 +282,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const unrunnable = composition.state === "ready" && !composed && workspace?.composer?.requireRevision === true
     ? composition.preview.outcome : null;
   // Open the details by themselves only when they hold the reason nothing can run.
-  const needsLook = !!explanation && (!explanation.chosen || !!unrunnable || composition.state === "error");
+  const noRepository = unrunnable?.status === "skipped" && unrunnable.reason === "no_repository";
+  const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
@@ -406,13 +427,25 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         {voice.error && <p role="alert" className="error">{voice.error}</p>}
         {error && <p role="alert" className="error">{error}</p>}
       </form>
+      {askRepo && <section className="shell-proposal shell-ask-repo" aria-label="Choose a repository">
+        <div role="status">
+          <h2 className="shell-ready-title">Not sent yet. Where should this run?</h2>
+          <p>{quickRepos(workspace?.repoAllowlist ?? []).length === 0
+            ? "Every mission here runs in a repository, and this workspace has none to choose from. Add one to its configuration first."
+            : `Every mission here runs in a repository. Choose one and your message is sent.${(workspace?.repoAllowlist ?? []).some(isChatRepo) ? " “chat” is for questions that aren't about code." : ""}`}</p>
+        </div>
+        <div className="shell-ask-repo-choices">
+          {quickRepos(workspace?.repoAllowlist ?? []).map(entry => <Button key={entry} variant={isChatRepo(entry) ? undefined : "secondary"} disabled={busy}
+            onClick={() => { setRepoPath(entry); setAskRepo(false); void send(entry); }}>{repoLabel(entry)}</Button>)}
+        </div>
+      </section>}
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">
         {/* One plain card first: who runs it, on which model, why, and the button. The route table,
             composition stages, limits and digests fold under Technical details. */}
         <div className="shell-ready" role="status">
           <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
           <div className="shell-ready-text">
-            <h2 className="shell-ready-title">{(target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
+            <h2 className="shell-ready-title">{unrunnable && explanation.chosen ? "Nothing was sent" : (target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
             <dl className="shell-ready-facts" aria-label="Route summary">
               <div><dt>Model</dt><dd>{composed?.specDraft ? composed.specDraft.model.primary.id : "decided at launch"}</dd></div>
               <div><dt>Why</dt><dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd></div>
@@ -424,11 +457,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div className="shell-ready-actions">{!explanation.chosen
           ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. Technical details says why.</p>
           : unrunnable
-            ? <p className="shell-ready-blocked">{unrunnable.status === "skipped" && unrunnable.reason === "no_repository"
-              ? "Nothing started. This workspace runs only composed missions, and a mission with no repository can't be composed. Choose a repository in the + menu and send it again."
-              : "Nothing started. This workspace runs only composed missions, and this one didn't compose. Technical details says why."}</p>
+            ? <p className="shell-ready-blocked">{noRepository
+              ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
+              : "This mission could not be prepared, so it can't run here. Technical details says why."}</p>
             : <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
-          {explanation.chosen && <span className="shell-ready-note fine-print">{composed?.specDraft
+          {explanation.chosen && !unrunnable && <span className="shell-ready-note fine-print">{composed?.specDraft
             ? "The model is bound by the plan. The model that actually served the run is shown once it reports."
             : "The model that served the run is shown once it reports."}</span>}
         </div>

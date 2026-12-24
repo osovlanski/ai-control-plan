@@ -158,6 +158,10 @@
 .shell-ready-facts dd { margin: 0; overflow-wrap: anywhere; }
 .shell-ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-left: 52px; }
 .shell-ready-actions .btn { border-radius: var(--r-pill); padding-inline: 22px; }
+.shell-ask-repo { display: grid; gap: 14px; }
+.shell-ask-repo p { margin: 6px 0 0; font-size: 14px; color: var(--text-2); max-width: 60ch; }
+.shell-ask-repo-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.shell-ask-repo-choices .btn { border-radius: var(--r-pill); min-height: 40px; }
 .shell-ready-note { max-width: 46ch; margin: 0; }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid #f3b56559; background: #f3b5650f; color: var(--text); font-size: 14px; }
 .shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }
