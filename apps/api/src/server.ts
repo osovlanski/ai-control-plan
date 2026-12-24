@@ -1985,8 +1985,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   app.post<{ Params: { id: string } }>("/api/tasks/:id/cancel", taskCancel, async (req, reply) => {
     try {
-      await scheduler.cancel(req.params.id);
-      return { ok: true };
+      return { ok: true, ...(await scheduler.cancel(req.params.id)) };
     } catch (err) {
       return reply.status(409).send({ error: message(err) });
     }
@@ -2286,6 +2285,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return statuses.of({ id: taskId, state: row.state, pauseKind: row.pause_kind, stage: stages.of(taskId), wait: scheduler.condition(taskId), ...queueAheadOf(scheduler.resourceWaitStatus(taskId)) });
     },
   });
+  scheduler.stopLoop = (taskId) => { reviewLoops.stop(taskId); };
   app.post<{ Params: { id: string }; Body: { maxRounds?: unknown; maxTokens?: unknown } | null }>("/api/tasks/:id/review-loop", write, async (req, reply) => {
     const body = req.body ?? {};
     if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "maxRounds" && k !== "maxTokens")) {

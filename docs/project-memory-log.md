@@ -1680,3 +1680,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Before each new try the step is routed again. If its commit moved or its agent cannot run it now, the task is cancelled and the step is decided afresh. A person who stops the loop also cancels a step that never started.
 - While Cockpit is down, each pass writes one routing decision and one `failed` composition attempt.
 - Starting one review or one fix by hand is unchanged: a refusal is answered at once and the task is cancelled.
+
+## 2026-12-24: cancelling a split task also ends its plan (API 2.55) (SHIPPED)
+
+- Cancelling the parent now cancels, in one transaction, every part that never ran, and stops the review loop on any part with reason `person`. Decided by itay after the audit: before, the parts and the loop went on spending quota on a plan that was called off.
+- A part, review or fix that already has a run is left to end by itself, also one that is paused. `POST /api/tasks/:id/cancel` names them in `stillRunning`. Cancel such a task by its own id.
+- Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
+- The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.

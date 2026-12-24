@@ -2643,6 +2643,12 @@ export class Orchestrator {
   private readonly legacyAnswers = new Map<string, { approved: boolean; delivery: Promise<void> }>();
 
   async cancelTask(taskId: string): Promise<void> {
+    this.recordCancel(taskId);
+    await this.finishCancel(taskId);
+  }
+
+  /** The durable half of a cancel. It may join a caller's transaction; `finishCancel` follows once that committed. */
+  recordCancel(taskId: string): void {
     this.assertNoMixedOwnership(taskId);
     this.db.transaction(() => {
       if (this.tasks.get(taskId)?.state === "CANCELLED") return;
@@ -2662,6 +2668,10 @@ export class Orchestrator {
       const condition = this.db.prepare('SELECT generation FROM wait_conditions WHERE task_id = ? ORDER BY generation DESC LIMIT 1').get(taskId) as { generation: number } | undefined;
       if (condition) this.db.prepare("INSERT INTO scheduler_events(task_id,generation,type,at,payload) VALUES(?,?,'wait.cancelled',?,'{}')").run(taskId, condition.generation, new Date().toISOString());
     })();
+  }
+
+  /** The half that reaches live providers and readers. */
+  async finishCancel(taskId: string): Promise<void> {
     if (this.harnessOwns(taskId)) {
       // Durable cancel intent FIRST, then the task transition. The runner
       // observes the intent, settles the session terminal CANCELLED (+ a

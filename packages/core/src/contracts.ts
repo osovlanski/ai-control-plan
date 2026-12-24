@@ -250,7 +250,10 @@
 // stands in for a composed one (composition attempt `skipped`, reason `review_profile`), and a fix is composed like any start.
 // Reviews, fixes, loops and the plan no longer answer `composer_revision_required`. A fix that cannot be composed is 409
 // with the composer's `reason`.
-export const CONTROL_PLANE_API_VERSION = "2.54";
+// 2.55 (additive, no migration): cancelling a task that was split also cancels its parts that never ran and stops the
+// review loop on any part (reason `person`). POST /api/tasks/:id/cancel adds `stillRunning`: the ids of the parts, reviews
+// and fixes that had already started and are left to end by themselves; empty for any other task.
+export const CONTROL_PLANE_API_VERSION = "2.55";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
