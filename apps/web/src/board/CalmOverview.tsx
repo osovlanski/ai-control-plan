@@ -62,7 +62,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
         <span className="eyebrow">{needsYou ? "Needs you" : finished ? "Latest result" : "Current mission"}</span>
         <span className={`badge has-status-dot tone-${described.tone}`}><StatusDot state={state} pauseKind={pauseKind} />{described.label}</span>
       </div>
-      <h2 title={current.goal}>{current.goal}</h2>
+      <h2 dir="auto" title={current.goal}>{current.goal}</h2>
       {answer ? <div className="calm-answer"><RichText text={answer} /></div> : <p className="calm-reason">{next}</p>}
       <div className="calm-actions">
         <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)} disabled={unread}>{action}</button>
@@ -85,7 +85,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
           <h3 id={id}>{label} <span className="calm-group-count">{count}</span></h3>
           <ul>
             {rows.map(t => <li key={t.id}><button type="button" aria-pressed={t.id === current.id} onClick={() => onSelect(t.id)}>
-              <strong>{t.goal}</strong><MissionStatus state={missionState(t)} />
+              <strong dir="auto">{t.goal}</strong><MissionStatus state={missionState(t)} />
             </button></li>)}
           </ul>
         </section>;

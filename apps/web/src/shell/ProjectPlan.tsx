@@ -56,10 +56,10 @@ export function ProjectPlan({events}: {events: readonly TaskEvent[]}) {
   if (!plan) return null;
   return <article className="shell-result-summary" aria-label="Project plan">
     <span className="eyebrow">DIY · Project plan</span>
-    <h3>{plan.title}</h3>
+    <h3 dir="auto">{plan.title}</h3>
     <strong>Estimated materials · {money(plan.totalCents)}</strong>
-    <ul>{plan.materials.map((m,i) => <li key={i}>{m.quantity} × {m.item} · {money(m.unitCents * m.quantity)}</li>)}</ul>
+    <ul>{plan.materials.map((m,i) => <li key={i} dir="auto">{m.quantity} × {m.item} · {money(m.unitCents * m.quantity)}</li>)}</ul>
     <h4>Steps</h4>
-    <ol>{plan.steps.map((step,i) => <li key={i}>{step}</li>)}</ol>
+    <ol>{plan.steps.map((step,i) => <li key={i} dir="auto">{step}</li>)}</ol>
   </article>;
 }

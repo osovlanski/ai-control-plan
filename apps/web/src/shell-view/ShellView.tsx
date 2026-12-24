@@ -346,7 +346,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
             <td className={`sv-wide ${r.ctxStale ? "sv-stale" : dim(r.ctx)}`} title={r.ctxStale ? "stale observation" : undefined}>{r.ctx}</td>
             <td className={`sv-wide ${dim(r.checks)}`} title={r.checksTitle || undefined}>{r.checks}</td>
             <td className="sv-wide">{r.age}</td>
-            {r.cause ? <td className="sv-goal sv-cause" title={r.goal}>{r.cause}</td> : <td className="sv-goal">{r.goal}</td>}
+            {r.cause ? <td className="sv-goal sv-cause" title={r.goal}>{r.cause}</td> : <td className="sv-goal" dir="auto">{r.goal}</td>}
           </tr>)}
         </tbody>
       </table>
@@ -371,12 +371,12 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           : !snapshot ? <p className="sv-muted">reading events…</p>
           : snapshot.unavailable.includes("Events") ? <p className="sv-error">event read unavailable</p>
           : !lines.length ? <p className="sv-muted">no events recorded</p>
-          : <ol className="sv-log" ref={logEnd}>{lines.map(l => <li key={l.key}><time>{l.time}</time> <b>{l.type}</b> {l.summary}</li>)}</ol>} />}
+          : <ol className="sv-log" ref={logEnd}>{lines.map(l => <li key={l.key}><time>{l.time}</time> <b>{l.type}</b> <bdi>{l.summary}</bdi></li>)}</ol>} />}
     </div>
 
     <form className="sv-cmd" aria-label="Command line" onSubmit={e => { e.preventDefault(); void enter(); }}>
       <label htmlFor="sv-cmd-input">agentic-os [{repoName ?? "no repo: route only"}]$</label>
-      <input id="sv-cmd-input" ref={input} value={line} autoComplete="off" spellCheck={false} readOnly={busy}
+      <input id="sv-cmd-input" dir="auto" ref={input} value={line} autoComplete="off" spellCheck={false} readOnly={busy}
         aria-describedby="sv-cmd-help"
         placeholder=":help · type a goal · Tab previews the route"
         onChange={e => { setLine(e.target.value); if (preview && e.target.value.trim() !== preview.goal) setPreview(null); }}

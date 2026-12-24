@@ -132,7 +132,7 @@ export function Inspector({
         <span className="eyebrow">Selected mission</span>
         <span className={`badge tone-${state.tone}`}>{state.label}</span>
       </div>
-      <h2>{task.goal}</h2>
+      <h2 dir="auto">{task.goal}</h2>
       <p className="state-reason">{state.reason}</p>
       {!snapshot ? <p className="status-line">{error ? "Mission evidence unavailable." : "Reading routing and execution evidence…"}</p> : routing?.explanation.modelRecommendation ? (
         <DecisionSummary
@@ -265,7 +265,7 @@ export function Inspector({
                   </time>
                   <div>
                     <strong>{e.type}</strong>
-                    <span>{e.summary}</span>
+                    <span dir="auto">{e.summary}</span>
                   </div>
                 </li>
               ))}

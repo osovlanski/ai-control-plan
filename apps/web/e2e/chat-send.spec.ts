@@ -20,7 +20,7 @@ let repo: string;
 let cockpit: FakeCockpit;
 let h: Harness;
 /** The live plane config, so a test can switch `composer.requireRevision` the way an operator's config does. */
-let planeConfig: { composer: { requireRevision: boolean } };
+let planeConfig: { composer: { requireRevision: boolean }; repoAllowlist: string[] };
 let consoleErrors: string[];
 
 test.beforeEach(async ({ context }) => {
@@ -159,21 +159,46 @@ test("No repository: the preview says it cannot compose, and Run recommended sta
   expect(writes.start).toBe(1);
 });
 
-test("No repository with composer.requireRevision: no Run button, and the reason says to choose a repository", async ({ context }, info) => {
+test("No repository with composer.requireRevision: asks for one before anything is created, and one press sends", async ({ context }, info) => {
   planeConfig.composer.requireRevision = true;
+  planeConfig.repoAllowlist = [repo, join(root, "chat")];
   const { page, goal } = await composer(context);
   const writes = countWrites(page);
   await goal.fill("1+2");
   await goal.press("Enter");
-  const proposal = page.getByRole("region", { name: "Routing recommendation" });
-  await expect(proposal).toContainText("a mission with no repository can't be composed. Choose a repository");
-  // The reason nothing can run sits in Technical details, so they open by themselves.
-  await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeVisible();
-  await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toHaveCount(0);
-  const [task] = tasksWith("1+2");
-  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  const ask = page.getByRole("region", { name: "Choose a repository" });
+  await expect(ask).toContainText("Not sent yet. Where should this run?");
+  // The repository for questions comes first, and says what it is for.
+  await expect(ask.getByRole("button")).toHaveText(["chat", "repo"]);
+  await expect(ask).toContainText("questions that aren't about code");
+  // Nothing on the screen says it is ready or waits for a confirmation, and no unstarted mission is left behind.
+  await expect(page.getByRole("region", { name: "Routing recommendation" })).toHaveCount(0);
+  await expect(page.getByText(/Ready to send|awaiting your confirmation/i)).toHaveCount(0);
+  expect(tasksWith("1+2")).toHaveLength(0);
   expect(writes.start).toBe(0);
-  await page.screenshot({ path: info.outputPath("repo-less-require-revision.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("ask-repo-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("ask-repo-phone.png") });
+  // Preview still shows where it would go. It says that nothing can start, and offers no Run button.
+  await goal.fill("1+2 again");
+  await expect(ask).toHaveCount(0);
+  await page.getByRole("button", { name: "Preview routing" }).click();
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("heading", { name: /^Preview only: would go to / })).toBeVisible();
+  await expect(proposal).toContainText("runs in a repository, and this one has none");
+  await expect(proposal.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeHidden();
+  await proposal.locator(".shell-technical > summary").click();
+  await expect(proposal).toContainText("nothing to confirm: this did not compose");
+  await goal.fill("1+2");
+  await goal.press("Enter");
+  await ask.getByRole("button", { name: "repo", exact: true }).click();
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  const [task] = tasksWith("1+2");
+  await h.waitForState(task!.id, "COMPLETED");
+  expect(tasksWith("1+2")).toHaveLength(1);
+  expect(writes.start).toBe(1);
 });
 
 test("Metered API billing stops at a preview and starts nothing", async ({ context }, info) => {

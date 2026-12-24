@@ -82,7 +82,7 @@ export function TaskRegisterRow({ index, title, subtitle, state, effectiveState,
 }) {
   return <>
     {index !== undefined && <span className="row-index">{String(index + 1).padStart(2, "0")}</span>}
-    <span className="row-goal"><strong>{title}</strong><small>{subtitle}</small></span>
+    <span className="row-goal"><strong dir="auto">{title}</strong><small>{subtitle}</small></span>
     <span className={`state-text tone-${description.tone}`}>
       <span className="state-text-label"><StatusDot state={effectiveState ?? state} />{description.label}</span><small>{state}</small>
     </span>

@@ -581,7 +581,7 @@ export function ScheduleQueueReadout() {
     <ul className="candidate-list">
       {schedules.map((s) => (
         <li key={s.scheduleId}>
-          <strong>{s.intent.goal}</strong>
+          <strong dir="auto">{s.intent.goal}</strong>
           <span className={s.queuedCount ? "tone-limit" : "tone-neutral"}>
             {s.queuedCount ? `${s.queuedCount} queued` : "no backlog"}
           </span>

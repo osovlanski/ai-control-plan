@@ -53,9 +53,15 @@
 .shell-workspace .shell-messages.chat-messages { margin: 0; display: grid; gap: 14px; max-height: none; overflow: visible; }
 .shell-workspace .chat-messages > .chat-waiting { margin: 0; border: 0; padding: 0; color: var(--text-2); font-size: 14px; }
 .rich-text { display: grid; gap: 10px; color: var(--text); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; min-width: 0; }
+/* As wide as its text: a short Hebrew answer stays on the agent's side, a long one fills the column and
+   aligns right. Code keeps the full column. */
+.rich-text { width: fit-content; max-width: 100%; }
+.rich-text:has(.rich-code) { width: auto; }
+/* A title takes its word order from its own language but stays in its place in the page. */
+:is(h1, h2, h3, strong, a, td, span, dd)[dir="auto"] { text-align: left; }
 .rich-text p, .rich-text ul, .rich-text ol { margin: 0; }
 .shell-workspace .shell-messages .rich-text p { border: 0; padding: 0; font-size: 15px; color: var(--text); white-space: normal; }
-.rich-text ul, .rich-text ol { padding-left: 22px; display: grid; gap: 4px; }
+.rich-text ul, .rich-text ol { padding-inline-start: 22px; display: grid; gap: 4px; }
 .rich-text .rich-heading { font-weight: 600; }
 .rich-text strong { font-weight: 600; }
 .rich-text code { font-family: var(--font-mono); font-size: .88em; background: var(--bg-2); padding: 1px 6px; border-radius: 6px; }
@@ -152,6 +158,10 @@
 .shell-ready-facts dd { margin: 0; overflow-wrap: anywhere; }
 .shell-ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-left: 52px; }
 .shell-ready-actions .btn { border-radius: var(--r-pill); padding-inline: 22px; }
+.shell-ask-repo { display: grid; gap: 14px; }
+.shell-ask-repo p { margin: 6px 0 0; font-size: 14px; color: var(--text-2); max-width: 60ch; }
+.shell-ask-repo-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.shell-ask-repo-choices .btn { border-radius: var(--r-pill); min-height: 40px; }
 .shell-ready-note { max-width: 46ch; margin: 0; }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid #f3b56559; background: #f3b5650f; color: var(--text); font-size: 14px; }
 .shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }

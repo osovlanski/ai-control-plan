@@ -80,6 +80,9 @@ describe("DecisionView", () => {
     expect(html).toContain("A start runs on routing alone");
     expect(html).not.toContain("Attaches and enforces");
     expect(html).toContain("not run");
+    const full = renderToStaticMarkup(<DecisionView decision={{ stages: stages() }} outcome={{ status: "skipped", reason: "no_repository" }} spec={null} digest={null} />);
+    expect(full).not.toContain("awaiting");
+    expect(full).toContain("nothing to confirm: this did not compose");
   });
 
   it("marks complexity and risk guessed, the token figure estimated and an unachieved provisioning unknown", () => {

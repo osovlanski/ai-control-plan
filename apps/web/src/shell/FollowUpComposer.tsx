@@ -66,7 +66,7 @@ export function FollowUpComposer({ enabled, sessionId, inputs = [], onSent }: {
 
   return <footer className="shell-dock shell-followup">
     <label htmlFor="shell-followup">Follow-up to this mission</label>
-    <textarea id="shell-followup" rows={2} value={text} disabled={sending}
+    <textarea dir="auto" id="shell-followup" rows={2} value={text} disabled={sending}
       placeholder="Send a message to this session." onChange={e => setText(e.currentTarget.value)} />
     <div className="shell-followup-actions">
       <button className="btn" type="button" onClick={() => void submit()} disabled={sending || !text.trim()}>

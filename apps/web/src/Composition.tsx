@@ -52,8 +52,10 @@ function Digest({ value }: { value: string | null | undefined }) {
 
 // ---- one decision ---------------------------------------------------------------------------
 
-function StageItem({ stage, index }: { stage: DecisionStage; index: number }) {
-  const state = stageState(stage);
+/** `stopped`: the pipeline did not compose, so nothing waits for a person at the last stage. */
+function StageItem({ stage, index, stopped }: { stage: DecisionStage; index: number; stopped: boolean }) {
+  const recorded = stageState(stage);
+  const state = stopped && recorded === "awaiting" ? "not_run" : recorded;
   const chosen = chosenRefs(stage);
   const rejected = rejectedRefs(stage);
   const stateLabel = { chosen: "decided", empty: "nothing chosen", not_run: "not run", awaiting: "awaiting your confirmation" }[state];
@@ -76,7 +78,7 @@ function StageItem({ stage, index }: { stage: DecisionStage; index: number }) {
           ))}
         </ul>
       )}
-      <p className="comp-why"><span>why</span> {stage.why}</p>
+      <p className="comp-why"><span>why</span> {state === recorded ? stage.why : "nothing to confirm: this did not compose"}</p>
       {stage.override && (
         <p className="comp-why"><span>overridden</span> from {stage.override.from.join(", ") || "nothing"} to {stage.override.to.join(", ") || "nothing"}</p>
       )}
@@ -171,7 +173,7 @@ export function DecisionView({ decision, outcome, spec, digest, resynced }: {
     <div className="composition" aria-label="Composition decision">
       {outcome && <OutcomeLine outcome={outcome} digest={digest ?? null} {...(resynced !== undefined ? { resynced } : {})} />}
       <ol className="comp-stages">
-        {decision.stages.map((s, i) => <StageItem key={s.stage} stage={s} index={i} />)}
+        {decision.stages.map((s, i) => <StageItem key={s.stage} stage={s} index={i} stopped={!!outcome && outcome.status !== "composed"} />)}
       </ol>
       {spec && <SpecSummary spec={spec} />}
     </div>

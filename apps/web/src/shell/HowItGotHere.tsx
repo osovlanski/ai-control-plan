@@ -18,7 +18,7 @@ const clock = (ts: string) => {
 
 function Step({ event }: { event: TaskEvent }) {
   const time = <time dateTime={event.ts}>{clock(event.ts)}</time>;
-  if (event.type !== "message") return <li className="how-step">{time}<div><strong>{stepLabel(event)}</strong><span className="how-step-detail">{event.summary}</span></div></li>;
+  if (event.type !== "message") return <li className="how-step">{time}<div><strong>{stepLabel(event)}</strong><span className="how-step-detail" dir="auto">{event.summary}</span></div></li>;
   // Facts first: what the agent thought stays folded, because it is a summary and not a record of what it did.
   if (isReasoning(event)) return <li className="how-step how-step-reasoning">{time}<details><summary>Thinking</summary><RichText text={messageText(event)} /></details></li>;
   return <li className="how-step how-step-note">{time}<div><RichText text={replyText(messageText(event)) || event.summary} /></div></li>;
