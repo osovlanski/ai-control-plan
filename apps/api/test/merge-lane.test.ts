@@ -30,7 +30,7 @@ const LONG_AGO = "2026-12-20T10:00:00Z";
 
 interface Pr { number: number; draft: boolean; user: { login: string }; head: { ref: string; sha: string; repo: { full_name: string } | null }; base: { ref: string }; merged: boolean; merge_commit_sha: string | null; merged_by: { login: string } | null; merged_at: string | null }
 interface Check { id: number; name: string; status: string; conclusion: string | null; app: { slug: string }; check_suite: { id: number } }
-interface Run { id: number; head_sha: string; event: string; status: string; conclusion: string | null; check_suite_id?: number; created_at?: string; pull_requests?: { number: number; base: { ref: string } }[] }
+interface Run { id: number; head_sha: string; head_branch?: string; event: string; status: string; conclusion: string | null; check_suite_id?: number; created_at?: string; pull_requests?: { number: number; base: { ref: string } }[] }
 
 /** A repository on "GitHub": a bare origin, a clone that writes to it, and what the API knows. */
 class Hub {
@@ -52,7 +52,7 @@ class Hub {
     this.g(this.origin, "init", "-q", "--bare", "-b", "main");
     this.g(this.work, "init", "-q", "-b", "main");
     this.g(this.work, "remote", "add", "origin", this.origin);
-    this.write({ "docs/a.txt": "0\n", "packages/core/src/contracts.ts": 'export const CONTROL_PLANE_API_VERSION = "2.45";\n', "apps/api/src/modules/usage.ts": "one\n", "apps/api/src/server.ts": "const repoAllowed = 1;\nif (repoPath && !repoAllowed(repoPath)) {\n", "apps/api/test/auth.test.ts": 'expect(version).toBe("2.45");\nexpect(status).toBe(401);\n', "apps/api/test/usage.test.ts": "it(1)\n" });
+    this.write({ "docs/a.txt": "0\n", "packages/core/src/contracts.ts": 'export const CONTROL_PLANE_API_VERSION = "2.45";\n', "apps/api/src/modules/run-estimate.ts": "one\n", "apps/api/src/server.ts": "const repoAllowed = 1;\nif (repoPath && !repoAllowed(repoPath)) {\n", "apps/api/test/auth.test.ts": 'expect(version).toBe("2.45");\nexpect(status).toBe(401);\n', "apps/api/test/usage.test.ts": "it(1)\n" });
     this.g(this.work, "add", "-A"); this.g(this.work, "commit", "-q", "-m", "base");
     this.g(this.work, "push", "-q", "origin", "main");
     this.base = this.main();
@@ -86,7 +86,7 @@ class Hub {
     g("push", "-q", "origin", `HEAD:refs/pull/${number}/head`);
     if (o.check !== undefined && o.check === null) this.checks.set(sha, []);
     else this.checks.set(sha, [{ id: 1, name: "check", status: "completed", conclusion: o.check ?? "success", app: { slug: o.app ?? "github-actions" }, check_suite: { id: number } }]);
-    this.prRuns.push({ id: number, head_sha: sha, event: "pull_request", status: "completed", conclusion: "success", check_suite_id: number, created_at: "2026-12-20T11:00:00Z", pull_requests: [{ number, base: { ref: o.ranInto ?? "main" } }] });
+    this.prRuns.push({ id: number, head_sha: sha, head_branch: ref, event: "pull_request", status: "completed", conclusion: "success", check_suite_id: number, created_at: "2026-12-20T11:00:00Z", pull_requests: [{ number, base: { ref: o.ranInto ?? "main" } }] });
     const pr: Pr = { number, draft: o.draft ?? false, user: { login: o.user ?? "osovlanski" }, head: { ref, sha, repo: { full_name: o.repo ?? "o/r" } }, base: { ref: "main" }, merged: false, merge_commit_sha: null, merged_by: null, merged_at: null };
     this.prs.push(pr);
     return pr;
@@ -147,7 +147,7 @@ beforeAll(async () => {
       m = /^\/commits\/([0-9a-f]{40})$/.exec(p);
       if (m) return send(200, { commit: { committer: { date: mainDate } } });
       const paged = <T,>(list: T[]) => { const n = Number(url.searchParams.get("page")); return list.slice((n - 1) * 100, n * 100); };
-      if (p === "/pulls") return send(200, paged(hub.prs.filter((x) => !x.merged)));
+      if (p === "/pulls") return send(200, paged(hub.prs.filter((x) => url.searchParams.get("state") === "all" ? url.searchParams.get("head") === `o:${x.head.ref}` : !x.merged && x.base.ref === "main")));
       m = /^\/issues\/(\d+)\/events$/.exec(p);
       if (m) return send(200, paged(hub.events.get(Number(m[1])) ?? []));
       m = /^\/pulls\/(\d+)\/merge$/.exec(p);
@@ -183,7 +183,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
   it("an ordinary change with a card that fits needs none", async () => {
     const h = new Hub();
     const pr = h.open({
-      "apps/api/src/modules/usage.ts": "one\ntwo\n", "apps/web/src/x.tsx": "// says approved\n", "docs/y.md": "approval\n",
+      "apps/api/src/modules/run-estimate.ts": "one\ntwo\n", "apps/web/src/x.tsx": "// says approved\n", "docs/y.md": "approval\n",
       "apps/api/test/auth.test.ts": 'expect(version).toBe("2.46");\nexpect(status).toBe(401);\n', "apps/api/test/usage.test.ts": "it(1)\nit(2) // approve\n", "apps/web/e2e/remote-auth.spec.ts": "x\n",
     });
     expect(await reasonsOf(h, pr)).toEqual({ code: 0, names: [] });
@@ -194,8 +194,12 @@ describe("merge-lane: which pull requests wait for a click", () => {
     ["pnpm-lock.yaml", "deps"], ["setup/aos-hold", "host"], ["apps/api/src/config.ts", "settings"], [".env.example", "settings"],
     ["scripts/merge-lane.mjs", "scripts"], ["scripts/pr-card-make.mjs", "scripts"], ["scripts/test-native-codex.mjs", "scripts"], ["apps/notifier/scripts/install.sh", "scripts"],
     [".pnpmfile.cjs", "deps"], ["docs/.gitattributes", "ci"], ["some-new-tool.rc", "ci"], ["apps/web/diy.config.ts", "ci"],
-    ["apps/api/src/server.ts", "guard-code"], ["apps/api/src/plane.ts", "guard-code"], ["apps/api/src/modules/orchestrator.ts", "guard-code"], ["apps/api/src/repo/git.ts", "guard-code"],
-    ["packages/adapters/src/claude.ts", "guard-code"], ["apps/mcp/src/service.ts", "guard-code"], ["apps/mcp/src/config.ts", "guard-code"], ["apps/gateway-poc/src/gateway.ts", "guard-code"],
+    ["apps/api/src/server.ts", "unlisted"], ["apps/api/src/plane.ts", "unlisted"], ["apps/api/src/modules/orchestrator.ts", "unlisted"], ["apps/api/src/repo/git.ts", "unlisted"],
+    ["packages/adapters/src/claude.ts", "unlisted"], ["apps/mcp/src/service.ts", "unlisted"], ["apps/mcp/src/config.ts", "unlisted"], ["apps/gateway-poc/src/gateway.ts", "unlisted"],
+    ["apps/api/src/modules/tasks.ts", "unlisted"], ["apps/api/src/modules/checkpoint.ts", "unlisted"], ["apps/api/src/modules/sibling-base.ts", "unlisted"], ["packages/core/src/decision.ts", "unlisted"],
+    ["packages/core/src/session-input-opt-in.ts", "unlisted"], ["packages/core/src/public-mission-reads.ts", "unlisted"], ["apps/api/src/modules/model-catalog.ts", "unlisted"],
+    // Nobody named these: what is not known to be harmless waits.
+    ["apps/api/src/modules/brand-new.ts", "unlisted"], ["apps/api/src/modules/x/run-estimate.ts", "unlisted"], ["apps/api/src/modules/x.json", "unlisted"], ["apps/new/src/x.ts", "unlisted"], ["packages/new/src/x.ts", "unlisted"], ["new/x.txt", "unlisted"], ["contracts/x.json", "unlisted"],
     ["apps/api/test/workspace-isolation.test.ts", "tests"], ["apps/api/test/helpers/x.ts", "tests"], ["apps/mcp/test/service.test.ts", "tests"],
     [".github/workflows/merge-lane.yml", "ci"], ["apps/api/vitest.config.ts", "ci"], ["eslint.config.mjs", "ci"], ["tsconfig.base.json", "ci"],
     ["AGENTS.md", "agent-instructions"], ["docs/PROJECT_MEMORY.md", "agent-instructions"], [".claude/settings.json", "agent-instructions"],
@@ -211,7 +215,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
 
   it("a line about one of the four areas counts in a shared file, added or removed", async () => {
     const h = new Hub();
-    const file = "apps/api/src/modules/usage.ts";
+    const file = "apps/api/src/modules/run-estimate.ts";
     const added = h.open({ [file]: "one\napp.get(x, { config: { auth: null } })\n" });
     expect(await reasonsOf(h, added)).toEqual({ code: 3, names: ["sign-in"] });
     h.merge(added, "osovlanski");
@@ -226,16 +230,16 @@ describe("merge-lane: which pull requests wait for a click", () => {
     expect((await reasonsOf(h, h.open({ "apps/api/src/server.ts": "const repoAllowed = 1;\nif (false) {\n" }))).code).toBe(3);
     expect((await reasonsOf(h, h.open({ "apps/api/src/plane.ts": 'app.listen({ host: "0.0.0.0" })\n' }))).code).toBe(3);
     expect((await reasonsOf(h, h.open({ "packages/adapters/src/claude.ts": "return undefined;\n" }))).code).toBe(3);
-    // The same words in a module that is no guard file.
+    // The same words in a file that is known to hold no guard.
     for (const line of ["if (repoAllowed(p)) go()", 'listen("::")', "execFile(cmd)", "reply.code(403)", 'import { x } from "../../test/helpers/x.js"']) {
-      expect((await reasonsOf(h, h.open({ "apps/api/src/modules/usage.ts": `one\n${line}\n` }))).code, line).toBe(3);
+      expect((await reasonsOf(h, h.open({ "apps/api/src/modules/run-estimate.ts": `one\n${line}\n` }))).code, line).toBe(3);
     }
   });
 
   it("production code with a test's name is still production code", async () => {
     const h = new Hub();
     for (const file of ["apps/api/src/test/x.ts", "apps/api/src/modules/x.test.ts"]) {
-      expect((await reasonsOf(h, h.open({ [file]: "bypass permission\n" }))).names, file).toContain("permissions");
+      expect((await reasonsOf(h, h.open({ [file]: "bypass permission\n" }))).names, file).toContain("unlisted");
     }
   });
 
@@ -253,7 +257,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
 
   it("a .gitattributes in the same change cannot hide the lines", async () => {
     const h = new Hub();
-    const pr = h.open({ ".gitattributes": "*.ts binary\n", "apps/api/src/modules/usage.ts": "one\nbypassPermissions\n" });
+    const pr = h.open({ ".gitattributes": "*.ts binary\n", "apps/api/src/modules/run-estimate.ts": "one\nbypassPermissions\n" });
     expect((await reasonsOf(h, pr)).names).toEqual(["ci", "permissions"]);
   });
 
@@ -272,7 +276,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
     const pr = h.open({ "docs/a.txt": "1\n" });
     h.open({ "docs/b.txt": "1\n" });
     const r = await h.lane();
-    expect(r).toMatchObject({ code: 0, out: expect.stringContaining("#1 does not merge by itself: it waits for a click: host.") });
+    expect(r).toMatchObject({ code: 0, out: expect.stringContaining("#1 does not merge by itself: it waits for a click: host, unlisted.") });
     expect(h.merged()).toEqual([pr.number]);
     expect(h.started).toEqual(["ci.yml on main", "deploy-readiness.yml on main"]);
     expect(await h.gate(h.main())).toMatchObject({ code: 0, out: expect.stringContaining(`by ${BOT}`) });
@@ -338,6 +342,19 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
     h.events.set(1, [{ event: "base_ref_changed", created_at: "2026-12-20T12:00:00Z" }]);
     expect((await h.lane()).out).toContain("its base changed after CI ran");
     h.events.set(1, [{ event: "base_ref_changed", created_at: "2026-12-20T10:00:00Z" }]);
+    await h.lane();
+    expect(h.merged()).toEqual([1]);
+  });
+
+  it("a commit that also had a pull request into another base does not merge", async () => {
+    const h = new Hub();
+    const pr = h.open({ "docs/a.txt": "1\n" });
+    h.prs.push({ ...pr, number: 2, base: { ref: "claude/other" } });
+    expect((await h.lane()).out).toContain("its branch also had #2 into claude/other");
+    h.prs.pop();
+    h.prRuns[0]!.head_branch = "claude/second-branch";
+    expect((await h.lane()).out).toContain("Nothing to merge.");
+    h.prRuns[0]!.head_branch = pr.head.ref;
     await h.lane();
     expect(h.merged()).toEqual([1]);
   });

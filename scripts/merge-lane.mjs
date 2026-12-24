@@ -20,20 +20,14 @@ export const PUBLICATION_PREFIX = "os/";
 
 // Only a package's own test folder. A name alone (src/x.test.ts, src/test/) proves nothing: production can import it.
 const isTest = (p) => /^(apps|packages)\/[^/]+\/(test|e2e)\//.test(p);
-// Code that runs with the plane's authority. The web is apart (WEB_LINES): the server decides what a browser may do.
-const isServerCode = (p) => /^(apps\/(?!web\/)[^/]+|packages\/[^/]+)\/.*\.[cm]?[jt]sx?$/.test(p) && !isTest(p);
 
-// Files that hold the guards, or that everything passes through on its way to one: entry points, routes, what starts
-// a provider, and all that is reachable from outside. No list of words can tell which of their lines matters, so any
-// change to them waits. A new module can do little harm until one of these files calls it.
-const GUARD_CODE = [
-  /^apps\/api\/src\/[^/]+\.ts$/, // the server, the boot, the configuration, the contracts
-  /^apps\/api\/src\/repo\//, // worktrees: one task cannot reach the files of another
-  /^apps\/api\/src\/modules\/(harness\/|orchestrator|autopilot|publications|session-input|installed-agents|acceptance-run|project-verification|verification-coordinator|bundle-request|registry|reviews|sse)/,
-  /^apps\/(mcp|gateway-poc|notifier)\//, // reachable from outside, or installed by root
-  /^packages\/(adapters|oidc)\//,
-  /^packages\/core\/src\/(adapter|tool-floors|repository-identity|runtime-kinds|state-machine)\.ts$/,
-];
+// Server code that holds no guard: it reads and advises, and no dispatch, budget, sign-in or approval depends on it.
+// Every other file of the server waits, a new one too, so a forgotten file costs a click and opens nothing. Prices are
+// not here, because a budget is counted with them. Adding a file here is a change to this script, so itay sees it.
+const PLAIN_SERVER = new Set(["operator-preview", "parent-estimates", "run-estimate", "vals-benchmarks"].map((m) => `apps/api/src/modules/${m}.ts`));
+// All that may be ordinary. The rules below still take their part out of it.
+const isPlain = (p) => /^(docs|plans|apps\/web)\//.test(p) || !p.includes("/") || isTest(p) || PLAIN_SERVER.has(p);
+
 // The tests that would notice a guard that went missing, and the helpers they are built on. The browser tests (e2e)
 // are not among them: `check` does not run them.
 const GUARD_TEST = /^apps\/mcp\/test\/|\/test\/.*(auth|approv|admission|permission|capabilit|isolat|allowlist|read-only|redact|secret|credential|oidc|cimd|client-address|agent-user|agent-launch|scope-spawn|deploy|merge-lane|pr-card|exit-evidence|mcp-|helpers\/|harness\.ts)/i;
@@ -51,14 +45,14 @@ const CLICK_PATHS = [
   ["agent-instructions", (p) => /(^|\/)(AGENTS|CLAUDE)[^/]*\.md$|(^|\/)\.(claude|codex|cursor|agents)\/|(^|\/)\.mcp\.json$/i.test(p) || p === "docs/PROJECT_MEMORY.md"],
   // The Autopilot runs what this file lists, with the commands it gives.
   ["autopilot", (p) => p === "docs/progress/backlog.yaml"],
-  ["guard-code", (p) => !isTest(p) && GUARD_CODE.some((g) => g.test(p))],
   ["sign-in", (p) => !isTest(p) && /^(apps|packages)\/.*(\/o?auth\b|oidc|credential|secret|bootstrap-token)/i.test(p)],
   ["permissions", (p) => !isTest(p) && /^(apps|packages)\/.*(permission|capabilit|isolation|authority|allowlist|read-only-pass|redaction|unix-listener)/i.test(p)],
   ["approvals", (p) => !isTest(p) && /^(apps|packages)\/.*approv/i.test(p)],
   ["admission", (p) => !isTest(p) && /^(apps|packages)\/.*admission/i.test(p)],
+  ["unlisted", (p) => !isPlain(p)],
 ];
 
-// The other modules use the guards too, so in all server code every added or removed line is read. A comment that
+// The plain server files run inside the server too, so every added or removed line of them is read. A comment that
 // only mentions a word costs a click, which is the safe side.
 const CLICK_LINES = [
   ["sign-in", /auth(?!or(?!i))|credential|secret|oidc|cookie|bearer/i],
@@ -112,7 +106,7 @@ export function clickReasons(repo, from, to, branch = "") {
       const why = removed.has(file) ? "the file is removed" : weakened(changedLines(repo, from, to, file), GUARD_TEST.test(file));
       if (why) add("tests", `${file}: ${why}`);
     }
-    const rules = isServerCode(file) ? CLICK_LINES : isWebCode(file) ? WEB_LINES : [];
+    const rules = PLAIN_SERVER.has(file) ? CLICK_LINES : isWebCode(file) ? WEB_LINES : [];
     if (!rules.length) continue;
     for (const line of changedLines(repo, from, to, file)) {
       for (const [name, match] of rules) if (match.test(line)) add(name, `${file}: ${line.slice(0, 120)}`);

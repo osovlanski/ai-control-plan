@@ -720,20 +720,21 @@ for his click. This replaces D-10's "auto-merge off".
 | server settings | `setup/**`, `apps/api/src/config.ts`, `.env*` |
 | deploy tools | every script: `scripts/**`, `apps/*/scripts/**`, `*.sh` |
 | CI | `.github/**`, `*.config.*`, `tsconfig*`, the code of `eval/`, and any file in the root except the README and the plans, because tools find their files there by name |
-| sign-in, permissions, approvals, admission | file names; the **guard files**, whole; and in all other server code every added or removed **line** that speaks of one of them. In the web: the sign-in files, and lines that send an approval or handle its button |
+| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: the sign-in files, and lines that send an approval or handle its button |
 | tests | a test that is removed or switched off, and any edit of a test of the four areas or of the deploy, except the API version it names |
 | (D-10) agent instructions | `AGENTS.md`, `CLAUDE.md`, `.claude/**` and the like, `docs/PROJECT_MEMORY.md` |
 | (11.3) the Autopilot | an `os/*` branch, and `docs/progress/backlog.yaml`, which it runs |
 | (6.3) a major API version | the `contract-major` class |
 
-The guard files are `GUARD_CODE` in the script: the entry points and routes of the plane, the orchestrator, the harness, the
-Autopilot, the worktrees, the provider adapters, and all of `apps/mcp`, `apps/gateway-poc` and `apps/notifier`. A review
-of the first version showed why words are not enough: `if (repoPath && !repoAllowed(repoPath))` can become `if (false)`,
-and a listener can move to another address, without any word of the four areas. **A new file that holds a guard has to be
-added to that list by the change that brings it.**
+**What is not known to be harmless waits.** Only the web, the docs, the plans, the tests and the four server modules of
+`PLAIN_SERVER` in the script may be ordinary; the rows above still take their part out of those. The four read and
+advise, and no dispatch, budget, sign-in or approval depends on them. Two reviews showed why it is this way round. Words are not
+enough: `if (repoPath && !repoAllowed(repoPath))` can become `if (false)` without any word of the four areas. A list of
+the files that hold guards is not enough either: it missed six. Now a forgotten file costs a click and opens nothing.
+The catalog with the prices waits as well, because budgets are counted with them.
 
-The rules err toward a click: a comment that mentions an approval costs one. Judged so, 18 of the 85 merges from
-2026-12-10 to 2026-12-24 would have been ordinary (cards left out, there were none). Most are web, docs, model data and tests.
+The rules err toward a click. Judged so, 13 of the 85 merges from 2026-12-10 to 2026-12-24 would have been ordinary
+(cards left out, there were none): web, docs and tests.
 
 A click is about the merge only. What itay merged installs by itself exactly as before when its class is `auto`: a
 change to sign-in does, a migration does not.
@@ -744,7 +745,7 @@ change to sign-in does, a migration does not.
 minutes. It merges the oldest open pull request that is not a draft, is into `main`, is opened by `osovlanski` from a
 branch of this repository, has a green `check` from GitHub Actions on its head commit, has a card that fits, and is
 ordinary. The `check` must come from a run for this pull request into `main`: a stacked one that was retargeted needs a
-new commit, so that CI runs again. Then it stops until `main` is green again.
+new commit, so that CI runs again. A branch that ever had a pull request into another base does not qualify. Then it stops until `main` is green again.
 
 - **One at a time.** `check` and `readiness` must be green on `main`'s head first. Each merge is tested on its own,
   two changes that only break together stop at the first red `main`, and a red `main` stops the lane. The

@@ -89,11 +89,20 @@ async function whyNot(pr, main) {
   // CI ran on this commit merged into its base, with the ci.yml of that result. So the run must be one for this pull
   // request into main: the same commit may have a second pull request into a branch with another ci.yml.
   const { workflow_runs: ran } = await read(`/actions/workflows/ci.yml/runs?head_sha=${pr.head.sha}&event=pull_request&per_page=100`);
-  const mine = ran.filter((r) => r.head_sha === pr.head.sha && r.pull_requests?.length && r.pull_requests.every((p) => p.number === pr.number && p.base.ref === "main"));
+  const mine = ran.filter((r) => r.head_sha === pr.head.sha && r.head_branch === pr.head.ref && r.pull_requests?.length && r.pull_requests.every((p) => p.number === pr.number && p.base.ref === "main"));
   const suites = new Set(mine.map((r) => r.check_suite_id));
   const { check_runs: runs } = await read(`/commits/${pr.head.sha}/check-runs?check_name=check&per_page=100`);
   const { check } = requiredChecks(runs.filter((r) => r.app?.slug === "github-actions" && suites.has(r.check_suite?.id)), ["check"]);
   if (check !== "success") return `check is ${check} on ${pr.head.sha.slice(0, 7)}`;
+  // Nor may this branch ever have had one into another base: what GitHub lists under a run after that one closed is not
+  // documented.
+  const [owner] = repository.split("/");
+  for (let page = 1; ; page++) {
+    const same = await read(`/pulls?state=all&head=${owner}:${encodeURIComponent(pr.head.ref)}&per_page=100&page=${page}`);
+    const other = same.find((p) => p.head.ref === pr.head.ref && p.base.ref !== "main");
+    if (other) return `its branch also had #${other.number} into ${other.base.ref}`;
+    if (same.length < 100) break;
+  }
   // GitHub shows a run with the base of now, not of then. After a change of base CI has to run again.
   const newest = mine.sort((a, b) => b.id - a.id)[0];
   for (let page = 1; ; page++) {
