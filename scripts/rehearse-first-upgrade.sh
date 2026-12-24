@@ -211,7 +211,7 @@ restore() {
   # A build that ignores the hold: it writes work and connects to an address that is not loopback.
   local ip; ip=$(hostname -I | awk '{print $1}')
   rm -rf /home/$U/bad; as $U git clone -q /home/$U/rollback /home/$U/bad
-  as $U bash -c "cd ~/bad && printf '%s\n' 'import net from \"node:net\"; db.exec(\"INSERT INTO task_decisions (task_id,text,made_by,at) SELECT id,1,1,1 FROM tasks LIMIT 1\");' \
+  as $U bash -c "cd ~/bad && printf '%s\n' 'import net from \"node:net\"; import { openDb as openIt } from \"./db/index.js\"; const own = openIt(process.env.AGENT_PLANE_HOME + \"/personal/agent-plane.db\"); own.exec(\"INSERT INTO task_decisions (task_id,text,made_by,at) SELECT id,1,1,1 FROM tasks LIMIT 1\");' \
     'net.createServer().listen(4199, \"$ip\", () => net.connect(4199, \"$ip\"));' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam bad && pnpm install --frozen-lockfile --offline --silent"
   local bad; bad=$(as $U git -C /home/$U/bad rev-parse HEAD)
   expect 1 "held boot changed work: task_decisions: 0 -> 1 rows" -- $HOLD boot --checkout /home/$U/bad --sha "$bad" --dwell 5
