@@ -1620,3 +1620,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `#/missions/<id>` had ten tabs named after our own records. It now shows the answer, then Time, Changes, Checks, Usage, Agent and Setup (`mission-tiles.ts`), one open at a time. New evidence goes in the tile whose question it answers, folded if it is technical; it does not get a tile of its own.
 - What waits for the person (an approval, a comparison to decide, a plan) stays above the tiles, never inside one.
 - The time bars come from the gaps between a run's events, so they are an estimate of what the agent was doing, not a measurement by the provider.
+
+## 2026-12-24: Terminal-Bench 4.1 scores code and test parts (shadow only)
+
+- `vals-benchmarks.ts` holds Vals AI's scores, copied by hand from a page that states CC BY 4.0. They expire like any benchmark, 60 days after they were read. Review and docs parts keep the intelligence index; the two are never averaged.
+- **The effort differs by model and the leaderboard does not show it.** Vals ran the 5.6 models and Fable 5.2 at high, the 5.5 models at max. A row counts only for a model whose own runs report that effort.
+- `qualityBenchmark` now names one benchmark, not a dimension. Two coding benchmarks would otherwise have been compared with each other.
+- Opus 5.6 and Sonnet 5.6 are 4.5 points apart at high, inside the error, and equal at max. Expect "no clear winner" between them more often.

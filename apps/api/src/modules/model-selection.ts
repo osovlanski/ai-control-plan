@@ -249,7 +249,7 @@ export function recommendModel(
   const eligible = candidates.filter((c) => c.filterFailures.length === 0);
   const quality = qualityBenchmark(classification.taskKind, eligible.map((c) => measured.get(c) ?? []));
   for (const [candidate, priors] of measured) {
-    candidate.evidence.coding!.priors.push(...priors.filter((p) => p.dimension === quality).map(asDimensionPrior));
+    candidate.evidence.coding!.priors.push(...priors.filter((p) => p.dimension !== 'speed' && p.raw.metric === quality).map(asDimensionPrior));
   }
 
   // An override that names a selector no assistant advertises must fail

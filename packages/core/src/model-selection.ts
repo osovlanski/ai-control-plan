@@ -32,19 +32,27 @@ export type TaskDimension = "coding" | "speed" | "cost";
 export const TASK_DIMENSIONS: readonly TaskDimension[] = ["coding", "speed", "cost"] as const;
 
 /**
- * Which benchmark supplies the quality prior for one decision, given each candidate's attachable priors. One answer
- * for all of them, because scores on two indices are not comparable. Coding work uses a coding index when it covers
- * at least as many candidates as the general one. Other work, and coding work without that coverage, uses the general
- * index: a publisher that drops its coding index leaves a few old rows behind, and those must not outvote it.
+ * Which benchmark (`raw.metric`) supplies the quality prior for one decision, given each candidate's attachable priors.
+ * One answer for all of them, because scores on two benchmarks are not comparable. Coding work uses a coding benchmark
+ * when it covers at least as many candidates as the general index. Other work, and coding work without that coverage,
+ * uses the general index: a coding benchmark that scored a few of the candidates must not outvote one that scored all.
  */
 export function qualityBenchmark(
   taskKind: string,
-  candidates: ReadonlyArray<ReadonlyArray<Pick<BenchmarkPrior, "dimension" | "freshness">>>,
-): "coding" | "general" {
-  const covered = (dimension: BenchmarkPrior["dimension"]) =>
-    candidates.filter((priors) => priors.some((p) => p.dimension === dimension && p.freshness !== "expired")).length;
-  const coding = covered("coding");
-  return taskKind === "coding" && coding > 0 && coding >= covered("general") ? "coding" : "general";
+  candidates: ReadonlyArray<ReadonlyArray<Pick<BenchmarkPrior, "dimension" | "freshness" | "raw">>>,
+): string | undefined {
+  const widest = (dimension: BenchmarkPrior["dimension"]) => {
+    const covered = new Map<string, number>();
+    for (const priors of candidates) {
+      const metrics = priors.filter((p) => p.dimension === dimension && p.freshness !== "expired").map((p) => p.raw.metric);
+      for (const metric of new Set(metrics)) covered.set(metric, (covered.get(metric) ?? 0) + 1);
+    }
+    // Equal coverage is settled by name, so the same evidence always gives the same answer.
+    return [...covered].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0];
+  };
+  const coding = taskKind === "coding" ? widest("coding") : undefined;
+  const general = widest("general");
+  return (coding && coding[1] >= (general?.[1] ?? 0) ? coding : general)?.[0];
 }
 
 /**
@@ -410,7 +418,8 @@ export function telemetryWeight(n: number, k: number): number {
   return n / (n + k);
 }
 
-/** Prior sources in pinned precedence order. K8 ships exactly one benchmark source. */
+/** Prior sources in pinned precedence order. A quality prior from another source is offered only when
+ * `qualityBenchmark` picked that benchmark for every candidate. */
 export const PRIMARY_PRIOR_SOURCE: Record<TaskDimension, string> = {
   coding: "external:artificial-analysis",
   speed: "external:artificial-analysis",

@@ -17,11 +17,10 @@ export type Freshness = "live" | "fresh" | "stale" | "expired";
 
 /**
  * External benchmark sources, namespaced so they never collide with the
- * capability-negotiation `EvidenceSource` enum. K8 adds exactly one
- * (`external:artificial-analysis`); the architecture requires one source to
- * prove value before a second is fetched (§5.3 K8).
+ * capability-negotiation `EvidenceSource` enum. Artificial Analysis is the one
+ * that is fetched (§5.3 K8); Vals AI scores are copied by hand.
  */
-export type ExternalEvidenceSource = "external:artificial-analysis";
+export type ExternalEvidenceSource = "external:artificial-analysis" | "external:vals-ai";
 
 /**
  * K13's own source label for the cost prior: K7 price evidence re-normalized

@@ -113,7 +113,7 @@ minimum is an **advisory** (`candidate.advisories`), never an exclusion.
 
 | Dimension | Prior | Pinned source |
 |---|---|---|
-| coding (the quality dimension) | one AA index for every candidate (`qualityBenchmark`): the coding index for coding work when it covers as many candidates, otherwise the intelligence index; normalized `aa-normalization-v1` | `external:artificial-analysis` |
+| coding (the quality dimension) | one benchmark for every candidate (`qualityBenchmark`): Terminal-Bench 4.1 as run by Vals AI for coding work when it covers as many candidates, otherwise the AA intelligence index | `external:artificial-analysis`, or `external:vals-ai` for Terminal-Bench |
 | speed | K8 AA `median_output_tokens_per_second`, normalized `aa-normalization-v1` | `external:artificial-analysis` |
 | cost | K7 price evidence, normalized `price-normalization-v2` (log scale, $0.10 = 1.0 to $50 = 0.0 per Mtok at the 0.9/0.1 mix) | `k7:price-evidence` |
 
@@ -224,7 +224,7 @@ usable usage, the speed and cost dimensions simply have no telemetry.
 4. ties break on `benchmark.publishedAt`, then `observedAt`, then source — a
    total order, so the same evidence always yields the same choice.
 
-K8 still has exactly one benchmark source. **No second source was added.**
+Update 2026-12-24: a second source, `external:vals-ai`, scores coding work. `qualityBenchmark` picks one benchmark per decision, so the two sources never meet in one choice.
 
 ## 8. Shadow mode and CR-33
 

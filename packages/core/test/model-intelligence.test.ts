@@ -643,16 +643,24 @@ describe("winnerClarity — a near tie is not presented as a choice", () => {
 });
 
 describe("qualityBenchmark", () => {
-  const row = (dimension: "coding" | "general" | "speed", freshness: Freshness = "fresh") => ({ dimension, freshness });
-  it("uses a coding index for coding work, and the general index for everything else", () => {
+  const metrics = { coding: "terminal", general: "intelligence", speed: "tokens" };
+  const row = (dimension: keyof typeof metrics, freshness: Freshness = "fresh", metric = metrics[dimension]) =>
+    ({ dimension, freshness, raw: { metric, value: 1, unit: "x" } });
+  it("uses a coding benchmark for coding work, and the general index for everything else", () => {
     const both = [[row("coding"), row("general")], [row("coding"), row("general")]];
-    expect(qualityBenchmark("coding", both)).toBe("coding");
-    for (const kind of ["review", "research", "general"]) expect(qualityBenchmark(kind, both)).toBe("general");
+    expect(qualityBenchmark("coding", both)).toBe("terminal");
+    for (const kind of ["review", "research", "general"]) expect(qualityBenchmark(kind, both)).toBe("intelligence");
   });
-  it("moves coding work to the general index once the coding index covers fewer candidates or has expired", () => {
-    expect(qualityBenchmark("coding", [[row("general"), row("speed")], [row("general")]])).toBe("general");
-    expect(qualityBenchmark("coding", [[row("coding"), row("general")], [row("general")]])).toBe("general");
-    expect(qualityBenchmark("coding", [[row("coding", "expired"), row("general")]])).toBe("general");
-    expect(qualityBenchmark("coding", [[row("coding")], []])).toBe("coding");
+  it("moves coding work to the general index once the coding benchmark covers fewer candidates or has expired", () => {
+    expect(qualityBenchmark("coding", [[row("general"), row("speed")], [row("general")]])).toBe("intelligence");
+    expect(qualityBenchmark("coding", [[row("coding"), row("general")], [row("general")]])).toBe("intelligence");
+    expect(qualityBenchmark("coding", [[row("coding", "expired"), row("general")]])).toBe("intelligence");
+    expect(qualityBenchmark("coding", [[row("coding")], []])).toBe("terminal");
+    expect(qualityBenchmark("coding", [[row("speed")], []])).toBeUndefined();
+  });
+  it("never joins two coding benchmarks to reach coverage", () => {
+    const other = row("coding", "fresh", "another");
+    expect(qualityBenchmark("coding", [[row("coding"), row("general")], [other, row("general")]])).toBe("intelligence");
+    expect(qualityBenchmark("coding", [[row("coding"), other], [row("coding")]])).toBe("terminal");
   });
 });
