@@ -232,7 +232,10 @@
 // `canFix`; `TaskReviews` adds `fixOf`. Not on the public listener.
 // 2.50 (no migration): `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`
 // (`{ goal, after, status, reviewers }`, or null) instead of in `parts`. An approval creates exactly `parts`.
-export const CONTROL_PLANE_API_VERSION = "2.50";
+// 2.51 (migration 075): `GET /api/models` adds `priceProposals`: prices read from the provider's own page that differ
+// from the catalog, are missing in it or are about to expire. `POST /api/models/prices/approve` (`commands.write`)
+// with `{ proposals: [digest] }` enters exactly those, all or none; 409 with the current list when one has changed.
+export const CONTROL_PLANE_API_VERSION = "2.51";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

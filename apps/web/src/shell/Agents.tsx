@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult,
+  api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type CatalogModel, type ConformanceResult, type ModelPriceProposal,
   type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus, type RuntimeCatalogEntry,
 } from "../api.js";
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
+import { PriceProposals } from "./PriceProposals.js";
 import { startPolling } from "../board/poll.js";
 import {
   agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
@@ -16,12 +17,13 @@ import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
  * the authority for which assistant can serve it.
  */
 function ModelCatalogCard() {
+  const [proposals, setProposals] = useState<ModelPriceProposal[]>([]);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = () => {
-    void api.models().then((r) => { setModels(r.models); setError(null); })
+    void api.models().then((r) => { setModels(r.models); setProposals(r.priceProposals ?? []); setError(null); })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   };
   useEffect(load, []);
@@ -33,66 +35,73 @@ function ModelCatalogCard() {
     finally { setBusy(false); }
   };
 
+  const approved = (next: ModelPriceProposal[]) => { setProposals(next); load(); };
+
   return (
-    <Card>
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.7rem" }}>
-        <strong>Model catalog</strong>
-        <span style={{ fontSize: "0.8rem", color: tokens.muted }}>identity + price + external benchmark evidence (K7/K8)</span>
-        <span style={{ marginLeft: "auto" }}>
-          <Button variant="secondary" onClick={() => void refresh()} disabled={busy}>
-            {busy ? "Refreshing…" : "Refresh"}
-          </Button>
-        </span>
-      </div>
-      <p className="fine-print">Catalog and benchmark evidence do not grant routing eligibility. Availability comes from configured assistant discovery.</p>
-      {error && <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>Catalog unavailable: {error}. Routing is unaffected.</p>}
-      {!error && models === null && <p role="status">Reading model catalog…</p>}
-      {!error && models?.length === 0 && (
-        <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>
-          No catalog evidence yet — refresh to collect it from provider discovery and this workspace’s own runs.
-        </p>
-      )}
-      {models?.map((m) => (
-        <div key={m.modelKey} style={{ marginTop: "0.6rem", fontSize: "0.83rem", overflowWrap: "anywhere" }}>
-          <strong>{m.modelId}</strong>{" "}
-          <span style={{ color: tokens.muted }}>
-            {m.provider} · {m.status} · {m.provenance.tier} via {m.provenance.source} · {m.freshness} · observed {m.provenance.observedAt}
-            {/* Each fact names its own source: a filled gap is not the entry's evidence. */}
-            {m.contextWindowTokens ? ` · advertised context ${m.contextWindowTokens.value} (${m.contextWindowTokens.provenance.source}; observed ${m.contextWindowTokens.provenance.observedAt})` : " · advertised context unknown"}
-            {m.availableVia.length ? ` · via ${m.availableVia.join(", ")}` : " · no assistant advertises it"}
-          </span>
-          <div style={{ color: tokens.muted }}>
-            {m.capabilities
-              ? `Capabilities: ${Object.entries(m.capabilities.value).map(([key, value]) => `${key}: ${value}`).join(", ")} · ${m.capabilities.provenance.source} · observed ${m.capabilities.provenance.observedAt}`
-              : "Capability evidence unavailable"}
+    <>
+      <PriceProposals proposals={proposals} onChange={approved} />
+      <details className="catalog-disclosure"><summary>Model catalog & evidence</summary>
+        <Card>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.7rem" }}>
+            <strong>Model catalog</strong>
+            <span style={{ fontSize: "0.8rem", color: tokens.muted }}>identity + price + external benchmark evidence (K7/K8)</span>
+            <span style={{ marginLeft: "auto" }}>
+              <Button variant="secondary" onClick={() => void refresh()} disabled={busy}>
+                {busy ? "Refreshing…" : "Refresh"}
+              </Button>
+            </span>
           </div>
-          {m.pricing.length === 0 && <div style={{ color: tokens.muted }}>Price evidence unavailable</div>}
-          {m.pricing.map((p) => (
-            <div key={p.pricingVersion} style={{ color: tokens.muted }}>
-              price {p.inputPerMtok}/{p.outputPerMtok} {p.currency} per Mtok · version {p.pricingVersion} · {p.provenance.source} · {p.provenance.tier} · observed {p.provenance.observedAt} · {p.freshness}
-              {p.appliesTo ? ` · applies to ${p.appliesTo.servingProvider}${p.appliesTo.accountKind ? `/${p.appliesTo.accountKind}` : ""}` : " · applicability not established"}
-              {" · evidence only, not an enforcement tariff"}
+          <p className="fine-print">Catalog and benchmark evidence do not grant routing eligibility. Availability comes from configured assistant discovery.</p>
+          {error && <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>Catalog unavailable: {error}. Routing is unaffected.</p>}
+          {!error && models === null && <p role="status">Reading model catalog…</p>}
+          {!error && models?.length === 0 && (
+            <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>
+              No catalog evidence yet — refresh to collect it from provider discovery and this workspace’s own runs.
+            </p>
+          )}
+          {models?.map((m) => (
+            <div key={m.modelKey} style={{ marginTop: "0.6rem", fontSize: "0.83rem", overflowWrap: "anywhere" }}>
+              <strong>{m.modelId}</strong>{" "}
+              <span style={{ color: tokens.muted }}>
+                {m.provider} · {m.status} · {m.provenance.tier} via {m.provenance.source} · {m.freshness} · observed {m.provenance.observedAt}
+                {/* Each fact names its own source: a filled gap is not the entry's evidence. */}
+                {m.contextWindowTokens ? ` · advertised context ${m.contextWindowTokens.value} (${m.contextWindowTokens.provenance.source}; observed ${m.contextWindowTokens.provenance.observedAt})` : " · advertised context unknown"}
+                {m.availableVia.length ? ` · via ${m.availableVia.join(", ")}` : " · no assistant advertises it"}
+              </span>
+              <div style={{ color: tokens.muted }}>
+                {m.capabilities
+                  ? `Capabilities: ${Object.entries(m.capabilities.value).map(([key, value]) => `${key}: ${value}`).join(", ")} · ${m.capabilities.provenance.source} · observed ${m.capabilities.provenance.observedAt}`
+                  : "Capability evidence unavailable"}
+              </div>
+              {m.pricing.length === 0 && <div style={{ color: tokens.muted }}>Price evidence unavailable</div>}
+              {m.pricing.map((p) => (
+                <div key={p.pricingVersion} style={{ color: tokens.muted }}>
+                  price {p.inputPerMtok}/{p.outputPerMtok} {p.currency} per Mtok · version {p.pricingVersion} · {p.provenance.source} · {p.provenance.tier} · observed {p.provenance.observedAt} · {p.freshness}
+                  {p.appliesTo ? ` · applies to ${p.appliesTo.servingProvider}${p.appliesTo.accountKind ? `/${p.appliesTo.accountKind}` : ""}` : " · applicability not established"}
+                  {" · evidence only, not an enforcement tariff"}
+                </div>
+              ))}
+              {/* K8: external benchmark priors. Prior evidence about intelligence — not a
+                  selection, not availability. Benchmark publication date, model release
+                  date and our fetch date are three separate facts and shown apart. */}
+              {(m.benchmarkPriors ?? []).map((b, i) => (
+                <div key={`${b.dimension}-${i}`} style={{ color: tokens.muted }}>
+                  {b.dimension} prior {b.normalized.toFixed(2)} · {b.provenance.source} · {b.provenance.tier}
+                  {b.provenance.benchmark ? ` · release ${b.provenance.benchmark.release}` : ""}
+                  {b.provenance.benchmark?.configuration ? ` (${b.provenance.benchmark.configuration})` : ""}
+                  {b.provenance.benchmark?.sourceSlug ? ` · aa-slug ${b.provenance.benchmark.sourceSlug}` : ""}
+                  {` · raw ${b.raw.value} ${b.raw.unit}`}
+                  {` · benchmark published ${b.provenance.benchmark?.publishedAt ?? "n/a"}`}
+                  {` · model released ${b.provenance.benchmark?.modelReleaseDate ?? "n/a"}`}
+                  {` · fetched ${b.provenance.observedAt.slice(0, 10)} · ${b.freshness}`}
+                  {b.provenance.attribution ? ` · ${b.provenance.attribution}` : ""}
+                </div>
+              ))}
             </div>
           ))}
-          {/* K8: external benchmark priors. Prior evidence about intelligence — not a
-              selection, not availability. Benchmark publication date, model release
-              date and our fetch date are three separate facts and shown apart. */}
-          {(m.benchmarkPriors ?? []).map((b, i) => (
-            <div key={`${b.dimension}-${i}`} style={{ color: tokens.muted }}>
-              {b.dimension} prior {b.normalized.toFixed(2)} · {b.provenance.source} · {b.provenance.tier}
-              {b.provenance.benchmark ? ` · release ${b.provenance.benchmark.release}` : ""}
-              {b.provenance.benchmark?.configuration ? ` (${b.provenance.benchmark.configuration})` : ""}
-              {b.provenance.benchmark?.sourceSlug ? ` · aa-slug ${b.provenance.benchmark.sourceSlug}` : ""}
-              {` · raw ${b.raw.value} ${b.raw.unit}`}
-              {` · benchmark published ${b.provenance.benchmark?.publishedAt ?? "n/a"}`}
-              {` · model released ${b.provenance.benchmark?.modelReleaseDate ?? "n/a"}`}
-              {` · fetched ${b.provenance.observedAt.slice(0, 10)} · ${b.freshness}`}
-              {b.provenance.attribution ? ` · ${b.provenance.attribution}` : ""}
-            </div>
-          ))}
-        </div>
-      ))}
-    </Card>
+        </Card>
+      </details>
+    </>
   );
 }
 
@@ -588,7 +597,7 @@ export function Catalog() {
       {loaded && catalog && !unavailable.includes("Assistant discovery") && (
         <AddRuntime entries={unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider))} takenIds={assistants.map((a) => a.id)} onRecheck={() => void load()} />
       )}
-      <details className="catalog-disclosure"><summary>Model catalog & evidence</summary><ModelCatalogCard /></details>
+      <ModelCatalogCard />
       </div>
       </div>
       {activeTab === "provider-lab" && <div id="agents-provider-lab-panel" role="tabpanel" aria-labelledby="agents-provider-lab-tab"><ProviderLabPanel configuredModels={configuredModels} /></div>}

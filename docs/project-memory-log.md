@@ -1603,3 +1603,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
 - A review with nothing written before it stays an ordinary read-only part.
 - **Gap until the review loop's slice 4:** a review reads one task's diff and counts only that task's runs, so a review of the last part does not cover the plan.
+
+## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
+
+- The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
+- `applicablePrices` took the cheapest revision that had not expired, so a price increase would have been hidden for up to 60 days. The newest revision now wins.
+- Only the real entry (`plane.ts`) installs the source. A server built in a test never reaches the network on a refresh.

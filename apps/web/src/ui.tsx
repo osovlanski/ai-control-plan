@@ -86,15 +86,18 @@ export function Button({
   onClick,
   variant = "primary",
   disabled,
+  "aria-label": label,
 }: {
   children: ReactNode;
   onClick?: () => void;
   variant?: "primary" | "secondary" | "danger";
   disabled?: boolean;
+  /** For a button whose text alone does not say which row it acts on. */
+  "aria-label"?: string;
 }) {
   const cls = { primary: "btn btn-primary", secondary: "btn", danger: "btn btn-danger" }[variant];
   return (
-    <button className={cls} onClick={onClick} disabled={disabled}>
+    <button className={cls} onClick={onClick} disabled={disabled} aria-label={label}>
       {children}
     </button>
   );

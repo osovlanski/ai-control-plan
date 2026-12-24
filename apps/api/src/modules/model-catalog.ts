@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   CATALOG_NORMALIZATION_VERSION,
   EVIDENCE_PRIORITY,
@@ -14,6 +15,7 @@ import type {
   Freshness,
   ModelCatalogEntry,
   ModelPriceEvidence,
+  ModelPriceProposal,
   ModelPriceView,
   Provenance,
 } from '@agent-plane/core';
@@ -89,7 +91,26 @@ export interface CatalogSource {
    * refresh log (e.g. a mapped/unmatched count — §13). `detail` must never
    * contain a transport error, response body or credential.
    */
-  collect(ctx: { fetch: typeof globalThis.fetch }): Promise<CatalogObservation[] | { observations: CatalogObservation[]; detail?: string }>;
+  collect(ctx: { fetch: typeof globalThis.fetch }): Promise<CatalogObservation[] | { observations: CatalogObservation[]; detail?: string; prices?: PriceReading }>;
+}
+
+/** One model's list price as the provider's page states it, USD per million tokens. */
+export interface OfficialPrice {
+  modelId: string;
+  inputPerMtok: number;
+  outputPerMtok: number;
+  cacheReadPerMtok: number;
+  cacheWritePerMtok: number;
+  /** Said when the page prices the model in a way one row cannot hold. */
+  note?: string;
+}
+
+/** A provider's price list as last read. Never a price by itself: a person approves each difference. */
+export interface PriceReading {
+  provider: string;
+  sourceUrl: string;
+  readAt: string;
+  prices: OfficialPrice[];
 }
 
 /** Deterministic conflict rank. External benchmark priors always rank last: they
@@ -222,6 +243,10 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
   },
 ];
 
+const PRICE_KEYS = ['inputPerMtok', 'outputPerMtok', 'cacheReadPerMtok', 'cacheWritePerMtok'] as const;
+/** The rule the benchmark list uses for a release no local source has met: Claude 5 and later. */
+const isCurrentGeneration = (modelId: string): boolean => Number(/^claude-[a-z]+-(\d+)/.exec(modelId)?.[1] ?? 0) >= 5;
+
 const nowIso = (now: () => Date): string => now().toISOString();
 
 /**
@@ -309,9 +334,12 @@ export class ModelCatalogService {
         const result = await source.collect({ fetch: this.fetchImpl });
         const observations = Array.isArray(result) ? result : result.observations;
         const okDetail = Array.isArray(result) ? undefined : result.detail;
+        const reading = Array.isArray(result) ? undefined : result.prices;
+        const entries = observations.length + (reading?.prices.length ?? 0);
         this.store(observations);
-        attempts.push({ source: source.name, status: 'ok', entries: observations.length, detail: okDetail });
-        this.recordAttempt(source.name, 'ok', observations.length, okDetail, startedAt);
+        if (reading) this.storeReading(reading);
+        attempts.push({ source: source.name, status: 'ok', entries, detail: okDetail });
+        this.recordAttempt(source.name, 'ok', entries, okDetail, startedAt);
       } catch (err) {
         // A source may hand us a fixed classification label (`CatalogSourceError`);
         // otherwise a generic one. NEVER the raw transport error — it can echo the
@@ -462,6 +490,74 @@ export class ModelCatalogService {
       .map((r) => ({ source: r.source, status: r.status, entries: r.entries, detail: r.detail, startedAt: r.started_at, finishedAt: r.finished_at }));
   }
 
+  // --- price proposals ----------------------------------------------------
+
+  /**
+   * What the last reading of a provider's price page would change here: a price that differs, a model with no price,
+   * or an unchanged price whose record is past its fresh period and would expire. Computed on read, so it is always
+   * against the prices in force. A reading over a week old, or older than the price it would replace, proposes nothing.
+   */
+  priceProposals(): ModelPriceProposal[] {
+    const nowMs = this.now().getTime();
+    const readings = this.db.prepare('SELECT provider, source_url, read_at, prices_json FROM model_price_readings ORDER BY provider')
+      .all() as Array<{ provider: string; source_url: string; read_at: string; prices_json: string }>;
+    if (!readings.length) return [];
+    const entries = this.list();
+    return readings.flatMap((reading) => {
+      const age = freshnessOf(reading.read_at, 'provider-official', nowMs);
+      if (age !== 'live' && age !== 'fresh') return [];
+      return (JSON.parse(reading.prices_json) as OfficialPrice[]).flatMap(({ modelId, note, ...price }) => {
+        const known = entries.filter((entry) => entry.provider === reading.provider
+          && (entry.modelId === modelId || entry.modelId.replace(/-\d{8}$/, '') === modelId));
+        // A release the catalog has not met yet is still worth a price; an old model nobody here uses is not.
+        const ids = known.length ? known.map((entry) => entry.modelId) : isCurrentGeneration(modelId) ? [modelId] : [];
+        return ids.flatMap((id): ModelPriceProposal[] => {
+          const current = known.find((entry) => entry.modelId === id)?.pricing
+            .find((row) => row.appliesTo?.servingProvider === reading.provider && row.appliesTo.accountKind === 'api');
+          if (current && current.provenance.observedAt > reading.read_at) return [];
+          const same = !!current && PRICE_KEYS.every((key) => current[key] === price[key]);
+          if (same && (current.freshness === 'live' || current.freshness === 'fresh')) return [];
+          const body = {
+            modelKey: modelKey(reading.provider, id), modelId: id, provider: reading.provider,
+            reason: !current ? 'new' as const : same ? 'expiring' as const : 'changed' as const,
+            price: { ...price, currency: 'USD' as const },
+            ...(current ? { current: { ...Object.fromEntries(PRICE_KEYS.map((key) => [key, current[key]])) as Partial<typeof price>,
+              pricingVersion: current.pricingVersion } } : {}),
+            ...(note ? { note } : {}),
+          };
+          return [{ ...body, sourceUrl: reading.source_url, readAt: reading.read_at,
+            digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') }];
+        });
+      });
+    }).sort((a, b) => a.modelKey.localeCompare(b.modelKey));
+  }
+
+  /**
+   * Enter the prices a person approved, all or none. Each digest covers the model, the new price and the one it
+   * replaces, so an approval never enters numbers other than those shown. Returns undefined when one no longer stands.
+   */
+  approvePrices(digests: string[]): ModelPriceProposal[] | undefined {
+    return this.db.transaction(() => {
+      const open = new Map(this.priceProposals().map((proposal) => [proposal.digest, proposal]));
+      const approved = [...new Set(digests)].map((digest) => open.get(digest));
+      if (!approved.every((proposal) => proposal !== undefined)) return undefined;
+      for (const { provider, modelId, price, note, sourceUrl, readAt } of approved) {
+        const provenance: Provenance = {
+          // `manual` keeps its 30/60-day life. The observation is when the page was read, not when it was approved.
+          source: 'manual', tier: 'manual', observedAt: readAt, normalizationVersion: CATALOG_NORMALIZATION_VERSION,
+          attribution: `read from ${sourceUrl}${note ? ` (${note})` : ''} and approved by a person on ${nowIso(this.now).slice(0, 10)}`,
+        };
+        this.insertPrice(provider, modelId, { ...price, appliesTo: { servingProvider: provider, accountKind: 'api' }, pricingVersion: readAt, provenance });
+        // Identity only where there is none: the seed's own row carries the aliases.
+        const observation: CatalogObservation = { modelId, provider, provenance };
+        this.db.prepare(`INSERT INTO model_catalog (provider, model_id, source, tier, observed_at, catalog_revision, entry_json)
+                         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model_id, source) DO NOTHING`)
+          .run(provider, modelId, provenance.source, provenance.tier, readAt, CATALOG_REVISION, JSON.stringify(observation));
+      }
+      return approved;
+    })();
+  }
+
   // --- sources ------------------------------------------------------------
 
   /**
@@ -558,18 +654,26 @@ export class ModelCatalogService {
                       catalog_revision = excluded.catalog_revision, entry_json = excluded.entry_json`)
           .run(observation.provider, observation.modelId, observation.provenance.source, observation.provenance.tier,
             observation.provenance.observedAt, CATALOG_REVISION, JSON.stringify(observation));
-        for (const price of observation.pricing ?? []) {
-          this.db
-            .prepare(`INSERT INTO model_prices (provider, model_id, pricing_version, serving_provider, account_kind, source, tier, observed_at, price_json)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                      ON CONFLICT(provider, model_id, pricing_version, serving_provider, account_kind) DO UPDATE SET
-                        source = excluded.source, tier = excluded.tier, observed_at = excluded.observed_at, price_json = excluded.price_json`)
-            .run(observation.provider, observation.modelId, price.pricingVersion, price.appliesTo?.servingProvider ?? '*',
-              price.appliesTo?.accountKind ?? '*', price.provenance.source, price.provenance.tier,
-              price.provenance.observedAt, JSON.stringify(price));
-        }
+        for (const price of observation.pricing ?? []) this.insertPrice(observation.provider, observation.modelId, price);
       }
     })();
+  }
+
+  private insertPrice(provider: string, modelId: string, price: ModelPriceEvidence): void {
+    this.db
+      .prepare(`INSERT INTO model_prices (provider, model_id, pricing_version, serving_provider, account_kind, source, tier, observed_at, price_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider, model_id, pricing_version, serving_provider, account_kind) DO UPDATE SET
+                  source = excluded.source, tier = excluded.tier, observed_at = excluded.observed_at, price_json = excluded.price_json`)
+      .run(provider, modelId, price.pricingVersion, price.appliesTo?.servingProvider ?? '*',
+        price.appliesTo?.accountKind ?? '*', price.provenance.source, price.provenance.tier,
+        price.provenance.observedAt, JSON.stringify(price));
+  }
+
+  private storeReading(reading: PriceReading): void {
+    this.db.prepare(`INSERT INTO model_price_readings (provider, source_url, read_at, prices_json) VALUES (?, ?, ?, ?)
+                     ON CONFLICT(provider) DO UPDATE SET source_url = excluded.source_url, read_at = excluded.read_at, prices_json = excluded.prices_json`)
+      .run(reading.provider, reading.sourceUrl, reading.readAt, JSON.stringify(reading.prices));
   }
 
   private recordAttempt(source: string, status: string, entries: number, detail: string | undefined, startedAt: string): void {

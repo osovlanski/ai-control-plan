@@ -185,6 +185,8 @@ export interface ServerDeps {
   modelCatalogSources?: CatalogSource[];
   /** Transport handed to those sources. Test/demo only. */
   modelCatalogFetch?: typeof globalThis.fetch;
+  /** The provider's own price page. Only the real entry installs it, so nothing else reaches the network on a refresh. */
+  priceSource?: CatalogSource;
   /**
    * Overrides the session-input delivery adapters. Test/demo only — the default
    * resolver hands the deterministic fake adapter to `provider: fake`
@@ -522,6 +524,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // decision — advisory, and a catalog failure degrades to no recommendation.
   const modelCatalogSources = deps.modelCatalogSources ?? [
     createArtificialAnalysisSource({ apiKey: process.env.AA_API_KEY, now }),
+    ...(deps.priceSource ? [deps.priceSource] : []),
   ];
   const modelCatalog = deps.modelCatalog ?? new ModelCatalogService(db, registry, now, modelCatalogSources, deps.modelCatalogFetch);
   const registryFederation = deps.registryFederation ?? new RegistryFederation(db, config.registry.cockpit, undefined, now, app.log);
@@ -706,6 +709,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     catalogRevision: CATALOG_REVISION,
     models: modelCatalog.list(),
     refreshes: modelCatalog.refreshes(10),
+    priceProposals: modelCatalog.priceProposals(),
   }));
 
   // Provider Lab is read-only here: the UI reads the scheduled experiment summary;
@@ -778,6 +782,18 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.post("/api/models/refresh", write, async (req, reply) => {
     if (held(req)) return admissionRefused(reply);
     return { attempts: await modelCatalog.refresh(() => held(req)) };
+  });
+
+  // A price enters the catalog only here, by the digests a person was shown.
+  app.post<{ Body: { proposals?: unknown } | null }>("/api/models/prices/approve", write, (req, reply) => {
+    const digests = req.body?.proposals;
+    if (!Array.isArray(digests) || !digests.length || digests.length > 200 || !digests.every((digest): digest is string => typeof digest === "string")) {
+      return reply.code(400).send({ error: "proposals must list the digests to approve" });
+    }
+    const approved = modelCatalog.approvePrices(digests);
+    const priceProposals = modelCatalog.priceProposals();
+    if (!approved) return reply.code(409).send({ error: "The price list changed since you read it. Nothing was approved.", priceProposals });
+    return { approved, priceProposals };
   });
 
   // ---- Usage ingestion (M1; Cockpit M11 posts into it) ----
