@@ -46,7 +46,7 @@ import { listDecisions, toolGatePromptRates } from "./modules/decision.js";
 import type { HarnessBridge } from "./modules/harness/control-plane-bridge.js";
 import { buildHarnessComposition } from "./modules/harness/composition.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./modules/harness/state-vocab.js";
-import { DirectStartLostError, Orchestrator } from "./modules/orchestrator.js";
+import { DirectStartLostError, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
 import type { planProjectVerification } from "./modules/project-verification.js";
 import { Registry } from "./modules/registry.js";
 import { sessionInputResolver } from "./modules/runtime-catalog.js";
@@ -1233,7 +1233,6 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const passed = new Set(standingCandidates({ db, config, registry, now }, "auto").filter((c) => c.passedFilters).map((c) => String(c.assistantId)));
     return {
       assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
-      revisionRequired: composer !== undefined && config.composer.requireRevision,
       checksRun: config.execution.harnessModes.single,
       loopOn: (taskIds: string[]) => taskIds.find((id) => (reviewLoops.read(id)?.state ?? "stopped") !== "stopped") ?? null,
     };
@@ -1693,7 +1692,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
    * then the orchestrator starts the run. A task that left CREATED meanwhile is `invalid_state`.
    */
   const launch = async (taskId: string, chosen: AssistantId, routingDecisionId: number, extra: () => Record<string, unknown>, guard: StartGuard,
-    composition?: StartBinding): Promise<StartOutcome> => {
+    composition?: StartComposition): Promise<StartOutcome> => {
     // qcq-05: `deferToWindow` acts on the recommendation for the route just confirmed. `run-now` starts below as
     // without the flag; `run-in-window` defers (nothing routed to a provider, reserved or claimed now); any other
     // recommendation is refused and nothing changes.
@@ -2183,7 +2182,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // starts an ordinary read-only task (commands.write: never the narrow or the remote credential); the
   // GET serves the reports and the plane's verdict. A verdict starts, merges and approves nothing.
   const reviews = new ReviewService({
-    db, tasks, diffs: taskDiffs, now, log: app.log, revisionRequired: composer !== undefined && config.composer.requireRevision,
+    db, tasks, diffs: taskDiffs, now, log: app.log,
     assistants: () => registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed })),
     route: (taskId, assistantId) => orchestrator.routeTask(taskId, "intake", assistantId ? { override: assistantId } : {}),
     repoAllowed,
@@ -2198,7 +2197,19 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
   /** A review or a fix whose task exists: start it, and leave nothing unstarted behind a refused start. */
   const startRound = async (taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, ticket: TaskTicket | undefined) => {
-    const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
+    let composition: StartComposition | undefined;
+    // The review isolation is a fixed profile, stricter than any composed one, so it stands in for a revision
+    // under `composer.requireRevision`. The attempt row says so. A fix is ordinary work and is composed as such.
+    if (reviews.isReview(taskId)) composer?.recordSkippedStart(taskId, "review_profile", created.routingDecisionId);
+    else {
+      const composed = await orchestrator.recompose(taskId, created.assistantId, "run-now", created.routingDecisionId);
+      if (composed?.kind === "blocked") {
+        if (tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
+        return { status: 409, body: { error: `the fix cannot start without a composed profile (${composed.reason})`, reason: composed.reason } };
+      }
+      if (composed?.kind === "compose") composition = composed.composition;
+    }
+    const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false }, composition);
     // Nothing else would ever end it.
     if (started.status >= 400 && tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
     return started;

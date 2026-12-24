@@ -173,7 +173,7 @@ describe("createParts", () => {
   const base: PlanParent = { id: "p", goal: `Implement ${"very ".repeat(120)}long helper, add tests and write a release note`, state: "CREATED", parent_task_id: null, repo_path: null, run_as: null, constraints: [] };
   const run = (p: PlanParent) => {
     const made: Array<Record<string, unknown>> = [];
-    const plan = planFor(p, operatorPreview(p.goal, 0), [], { assistants: [], revisionRequired: false, checksRun: true, loopOn: () => null });
+    const plan = planFor(p, operatorPreview(p.goal, 0), [], { assistants: [], checksRun: true, loopOn: () => null });
     plan.parts[0]!.proposal = { assistantId: "claude", model: "opus", effort: "high" };
     plan.parts[2]!.proposal = { assistantId: "claude", model: "haiku", effort: "low" };
     createParts(p, plan, { subtasks: { assertCanAdopt: () => {} } as unknown as SubtaskService, create: (i) => { made.push(i as never); return `t${made.length}`; }, attach: () => {} });
@@ -199,11 +199,11 @@ describe("the plan's review", () => {
   const claude = { id: "claude", provider: "anthropic", manifest: isolated, eligible: true };
   const codex = { id: "codex", provider: "openai", manifest: isolated, eligible: true };
   const base: PlanParent = { id: "p", goal: GOAL, state: "CREATED", parent_task_id: null, repo_path: "/r", run_as: null, constraints: [] };
-  const run = (assistants: PlanAssistant[], authors: Array<string | null>, p: Partial<PlanParent> = {}, revisionRequired = false) => {
+  const run = (assistants: PlanAssistant[], authors: Array<string | null>, p: Partial<PlanParent> = {}) => {
     const parent = { ...base, ...p };
     const preview = operatorPreview(parent.goal, 0, (() => undefined) satisfies PreviewRecommender);
     authors.forEach((a, i) => { if (a) preview.phases[i]!.proposal = { assistantId: a, model: "m", effort: null }; });
-    return planFor(parent, preview, [], { assistants, revisionRequired, checksRun: true, loopOn: () => null });
+    return planFor(parent, preview, [], { assistants, checksRun: true, loopOn: () => null });
   };
   const forecast = (...args: Parameters<typeof run>) => { const r = run(...args).review!; return [r.status, ...r.reviewers]; };
 
@@ -225,7 +225,6 @@ describe("the plan's review", () => {
   it("says when the reviews route would refuse the work itself", () => {
     expect(forecast([claude, codex], ["claude", "claude"], { repo_path: null })).toEqual(["no_repository"]);
     expect(forecast([claude, codex], ["claude", "claude"], { run_as: "agent" })).toEqual(["agent_lane_unsupported"]);
-    expect(forecast([claude, codex], ["claude", "claude"], {}, true)).toEqual(["composer_revision_required"]);
   });
   it("comes after every part, also a docs part that was asked for after it", () => {
     const p = run([claude, codex], [], { goal: "Implement the helper, review the diff, write release notes" });
@@ -249,7 +248,7 @@ describe("the plan's team", () => {
   const both = [{ id: "claude", provider: "anthropic", manifest: isolated, eligible: true }, { id: "codex", provider: "openai", manifest: isolated, eligible: true }];
   const team = (goal: string, p: Partial<PlanParent> = {}, ctx: object = {}, subtaskIds: string[] = []) => {
     const parent: PlanParent = { id: "p", goal, state: "CREATED", parent_task_id: null, repo_path: "/r", run_as: null, constraints: [], ...p };
-    return planFor(parent, operatorPreview(goal, 0), subtaskIds, { assistants: both, revisionRequired: false, checksRun: true, loopOn: () => null, ...ctx }).team;
+    return planFor(parent, operatorPreview(goal, 0), subtaskIds, { assistants: both, checksRun: true, loopOn: () => null, ...ctx }).team;
   };
 
   it("proposes a second vendor only for a change that asks for it, is hard to undo or touches a sensitive area", () => {
@@ -279,7 +278,6 @@ describe("the plan's team", () => {
     expect(blocked()).toBeNull();
     expect(blocked({}, { checksRun: false })).toBe("no_plane_checks");
     expect(blocked({ repo_path: null })).toBe("no_repository");
-    expect(blocked({}, { revisionRequired: true })).toBe("composer_revision_required");
     expect(team(goal, {}, { loopOn: (ids: string[]) => ids.at(-1) }, ["a", "b"])!.loop.taskId).toBe("b");
   });
   it("is no proposal for a part or for work that started", () => {

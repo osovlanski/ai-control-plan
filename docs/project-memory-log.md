@@ -1625,6 +1625,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A mission that is not split gets the same offer on its own, through the existing review-loop route. A mission that needs no second vendor shows nothing.
 - Not built: the third reviewer for critical work or a disputed finding, and raising the tier from the finished diff.
 
+## 2026-12-24: reviews and fixes run where every run needs a composed profile (API 2.54)
+
+- `composer.requireRevision` no longer refuses reviews, fixes and loops. **The owner chose the fixed review profile** over composing one per review. A review keeps its fixed isolation, which is stricter than any composed profile and stands in for a revision; its attempt row says `skipped` / `review_profile`. A fix is ordinary work, so it is composed like any start, and it does not start when no revision is possible.
+- The router's partial-profile filter (`permitPartial` off, so every Codex) does not apply to a review, which binds no composed profile. The test rig permits ambient profiles and hid this; the drive on a real plane and Cockpit found that no Codex could review.
+- With the composer on and the setting off, a fix is composed too, and runs route-only when composition fails, like any other start.
+
 ## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
 
 - The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
@@ -1648,3 +1654,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - The decision's `effortPlan` is a shadow: it reaches a run only for Claude Code, with the Harness on and `models.selection.applyEffort: true`. A client could not tell, so `GET /api/workspace` now says `routing.appliesEffort`.
 - When it is false, the web says the agent picks its effort, plus the level its recent runs reported if they agree. Never show the planned level as what will run.
+## 2026-12-24: the model catalog is one line per model (SHIPPED)
+
+- Agents > Model catalog showed about a dozen raw evidence lines per model. It now shows price, quality, coding and speed on one line, the scores by effort when opened, and every stored record under **Source records**. New evidence goes in the records, not on the line.
+- A range covers effort levels of one benchmark. Two benchmarks of the same dimension are never put in one range; the one read last is shown, and expired scores are not shown as current.
+- "Earlier models" are superseded Claude releases that no agent lists and no recent run used. The order is the plane's: the table is not a ranking.
+- The publishers' credits stay visible under the table. Vals AI's licence (CC BY 4.0) requires it.

@@ -1,7 +1,7 @@
 import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
+import { ApiError, api, failureText, repeatLostWrite, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, isChatRepo, quickRepos, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
@@ -61,6 +61,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const [repoPath, setRepoPath] = useState("");
   const [profile, setProfile] = useState("auto");
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
+  /** One logical Preview, kept across a retry for the same reason as `sendKey`. */
   const createKey = useRef<string | undefined>(undefined);
   /** One logical Send, kept across a retry so a lost response never makes a second task or run. */
   const sendKey = useRef<string | undefined>(undefined);
@@ -204,7 +205,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setBusy(true);
     const key = sendKey.current ??= newSendKey();
     try {
-      const created = await api.createTask({
+      const created = await repeatLostWrite(() => api.createTask({
         ...asked,
         constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
         repoPath: repo,
@@ -214,7 +215,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         ...thread,
         ...(agentLane ? { runAs: "agent" as const } : {}),
         ...(sourceIdea ? { sourceIdea } : {}),
-      });
+      }));
       rememberRepo(repo);
       const estimate = created.proposal?.eligible
         ? await api.estimate(created.taskId).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
@@ -228,7 +229,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         return;
       }
       try {
-        await api.start(created.taskId, undefined, decision.confirm.compositionDigest, { confirm: decision.confirm, idempotencyKey: startKeyFor(key) });
+        await repeatLostWrite(() => api.start(created.taskId, undefined, decision.confirm.compositionDigest, { confirm: decision.confirm, idempotencyKey: startKeyFor(key) }));
       } catch (e) {
         if (e instanceof ApiError && e.reason === "route_changed") {
           await loadPreview(created.taskId);
@@ -240,7 +241,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       onStarted(created.taskId);
       reset();
     } catch (e) {
-      setError(`${(e as Error).message}. Press Send again to retry this same request; it will not start a second mission.`);
+      setError(`${failureText(e)} Press Send again to retry this same request; it will not start a second mission.`);
     } finally {
       setBusy(false);
     }
@@ -253,10 +254,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     const asked = taskId ? { goal } : request();
     if (!asked) return;
     setBusy(true);
+    const key = createKey.current ??= newSendKey();
     try {
       const created = taskId
         ? { taskId }
-        : await api.createTask({
+        : await repeatLostWrite(() => api.createTask({
             ...asked,
             constraints: constraints
               .split("\n")
@@ -265,12 +267,13 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             repoPath: repoPath.trim() || undefined,
             profile,
             ...thread,
-            ...(sourceIdea ? { sourceIdea, idempotencyKey: createKey.current ??= crypto.randomUUID() } : {}),
-          });
+            idempotencyKey: key,
+            ...(sourceIdea ? { sourceIdea } : {}),
+          }));
       setNotice(null);
       await loadPreview(created.taskId);
     } catch (e) {
-      setError((e as Error).message);
+      setError(`${failureText(e)} Press Preview routing again to retry this same request; it will not create a second mission.`);
     } finally {
       setBusy(false);
     }

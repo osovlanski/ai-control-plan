@@ -36,7 +36,7 @@ const PARITY: readonly Row[] = [
 ];
 
 /**
- * Client calls in Agents.tsx that are not runtime-registry actions, each with why. Adding a call to
+ * Client calls in the Agents app that are not runtime-registry actions, each with why. Adding a call to
  * the Agents app means adding it to PARITY (with a CLI command) or here (with a reason).
  */
 const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
@@ -47,7 +47,8 @@ const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
 };
 
 const ID = "fake-a";
-const AGENTS = join(dirname(fileURLToPath(import.meta.url)), "../../web/src/shell/Agents.tsx");
+/** The Agents app: the screen and the model catalog it shows. */
+const AGENTS = ["Agents.tsx", "ModelCatalog.tsx"].map((file) => join(dirname(fileURLToPath(import.meta.url)), "../../web/src/shell", file));
 const routeKey = (method: string, path: string) => `${method} ${path.replace(`/api/assistants/${ID}/`, "/api/assistants/:id/")}`;
 
 let plane: Plane | undefined;
@@ -63,7 +64,7 @@ describe("UI / CLI parity (design §E)", () => {
   });
 
   it("the Agents app calls only client functions in the table", () => {
-    const called = new Set([...readFileSync(AGENTS, "utf8").matchAll(/\bapi\.(\w+)\(/g)].map((m) => m[1]!));
+    const called = new Set([...AGENTS.map((file) => readFileSync(file, "utf8")).join("\n").matchAll(/\bapi\.(\w+)\(/g)].map((m) => m[1]!));
     expect([...called].filter((fn) => !(fn in NOT_RUNTIME_ACTIONS)).sort()).toEqual(PARITY.map((r) => r.web).sort());
     for (const fn of Object.keys(NOT_RUNTIME_ACTIONS)) expect(called, `${fn} is still called; drop the stale exemption`).toContain(fn);
   });

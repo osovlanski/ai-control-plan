@@ -246,6 +246,10 @@
 // 2.54 (additive, no migration): `GET /api/workspace` adds `routing.appliesEffort`: whether a start hands the
 // routing decision's planned effort to a Claude Code agent (`models.selection.applyEffort` with the Harness on).
 // False: the agent uses its own default, so a client must not show the planned level as what will run.
+// 2.54 (additive, no migration): with `composer.requireRevision` on, a review runs under its own fixed read-only profile, which
+// stands in for a composed one (composition attempt `skipped`, reason `review_profile`), and a fix is composed like any start.
+// Reviews, fixes, loops and the plan no longer answer `composer_revision_required`. A fix that cannot be composed is 409
+// with the composer's `reason`.
 export const CONTROL_PLANE_API_VERSION = "2.54";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 

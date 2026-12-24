@@ -12,7 +12,7 @@ describe("TaskPlan wording", () => {
     const r = { goal: "review the diff", after: ["code" as const], reviewers: [] };
     expect(planReviewer({ ...r, status: "expected", reviewers: ["codex"] })).toBe("codex, from a vendor that writes none of the parts");
     expect(planReviewer({ ...r, status: "no-eligible-reviewer" })).toMatch(/^No agent can review this independently now/);
-    for (const status of ["no_repository", "agent_lane_unsupported", "composer_revision_required"] as const) expect(planReviewer({ ...r, status })).toMatch(/^Not available/);
+    for (const status of ["no_repository", "agent_lane_unsupported"] as const) expect(planReviewer({ ...r, status })).toMatch(/^Not available/);
   });
   it("a known refusal says nothing was created; an unknown failure does not claim it", () => {
     for (const r of ["plan_changed", "parent_started", "repo_not_allowed"]) expect(planRefusal(r, "x")).toContain("othing was created");

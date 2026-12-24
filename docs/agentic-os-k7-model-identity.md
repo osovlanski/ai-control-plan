@@ -222,8 +222,8 @@ No redesign — the existing Orbital design system only:
   "Unknown — provider did not report model identity" in the muted style, not the error
   style, because it is not an error. The stale "Serving-provider identity awaits K7" fine
   print is replaced with the requested-vs-served rule.
-- The Agents screen gains a **Model catalog** card listing each model with provider, tier,
-  source, freshness, availability and price evidence (version, applicability, and the
+- The Agents screen gains a **Model catalog** card with one line per model. Its **Source
+  records** give provider, tier, source, freshness, availability and price evidence (version, applicability, and the
   explicit "evidence only, not an enforcement tariff" label), plus a Refresh button. A
   catalog error renders as "Routing is unaffected".
 
