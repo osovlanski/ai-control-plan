@@ -346,3 +346,58 @@ describe("what may be reviewed, and by whom it may be asked", () => {
     expect(() => rig.db.prepare("UPDATE task_reviews SET state = 'failed'").run()).toThrow();
   });
 });
+
+describe("a part of a split task", () => {
+  async function part(parent: string, text: string, assistantId: AssistantId, dependsOn: string[] = []) {
+    const res = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${parent}/subtasks`, headers: rig.auth(),
+      payload: { goal: text, repoPath: rig.repo, overrides: { assistantId }, ...(dependsOn.length ? { wait: { kind: "dependency", dependsOn } } : {}) } });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json<{ taskId: string }>().taskId;
+  }
+  async function split(second: AssistantId, body = report()) {
+    const parent = rig.built.tasks.create({ goal: `Ship the greeting with its tests [FAKE:REVIEW:${body}]`, repoPath: rig.repo }).taskId;
+    const code = await part(parent, "Write the greeting [FAKE:WRITE:feature.txt]", CLAUDE);
+    const tests = await part(parent, "Test the greeting [FAKE:WRITE:feature.test.txt]", second, [code]);
+    const res = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${code}/start`, headers: rig.auth(), payload: { assistantId: CLAUDE } });
+    expect(res.statusCode, res.body).toBe(200);
+    for (const id of [code, tests]) { await terminal(id); await rig.built.orchestrator.waitForSettled(id); await rig.built.orchestrator.settled(id); }
+    return { code, tests };
+  }
+
+  it.each([true, false])("is reviewed with the parts it was built on, against what the person asked for (Harness=%s)", async (harness) => {
+    await boot({ harness });
+    const { code, tests } = await split(CLAUDE);
+    const whole = await reviewed(tests);
+    expect(whole).toMatchObject({ baseSha: git("rev-parse", "main"), implementers: [CLAUDE], independent: true });
+    const { prompt } = runs.at(-1)!.run;
+    expect(prompt).toContain("Ship the greeting with its tests");
+    expect(prompt).toContain("+++ b/feature.txt");
+    expect(prompt).toContain("+++ b/feature.test.txt");
+    await reviewed(code); // the first part is still read alone, against its own goal
+    expect(runs.at(-1)!.run.prompt).toContain("Write the greeting");
+    expect(runs.at(-1)!.run.prompt).not.toContain("feature.test.txt");
+  });
+
+  it("counts whoever wrote an earlier part, so the writer of the code cannot review it through the tests", async () => {
+    await boot();
+    const { tests } = await split(CODEX);
+    const res = await post(tests);
+    expect(res.json()).toMatchObject({ reason: "no_independent_reviewer" });
+    expect(res.body).toContain(`${NOT_INDEPENDENT}: anthropic models did the work`);
+    expect(await reviewed(tests, { assistantId: CLAUDE })).toMatchObject({ independent: false, implementers: [CLAUDE, CODEX] });
+  });
+
+  it("keeps the whole change and the first request through a fix", async () => {
+    await boot();
+    const { tests } = await split(CLAUDE, report({ findings: [blocker] }));
+    const first = await reviewed(tests);
+    const res = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${tests}/reviews/${first.id}/fix`, headers: rig.auth(), payload: {} });
+    expect(res.statusCode, res.body).toBe(201);
+    const { fixTaskId } = res.json<{ fixTaskId: string }>();
+    await terminal(fixTaskId);
+    await rig.built.orchestrator.waitForSettled(fixTaskId);
+    await rig.built.orchestrator.settled(fixTaskId);
+    expect(runs.at(-1)!.run.prompt).toContain("What was asked for in the first place:\nShip the greeting with its tests");
+    expect(await reviewed(fixTaskId)).toMatchObject({ round: 2, baseSha: first.baseSha });
+  });
+});

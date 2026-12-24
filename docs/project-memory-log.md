@@ -1602,6 +1602,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`, not in `parts`. As a subtask it could be pinned to the model that wrote the code. `parts` is exactly what an approval creates; nothing creates or starts the review.
 - `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
 - A review with nothing written before it stays an ordinary read-only part.
+
+## 2026-12-23: a review of a part covers the parts it was built on
+
+- A subtask that waited on siblings starts at the last one's commit. A review of it now reads from the base of the first of those parts, counts who worked on any of them, and judges the change against the parent's goal. Before this, tests by one vendor hid code by another, and the code's own vendor could review it as independent.
+- The line of parts comes from the recorded `dependency.base` events (`from`), not from what the subtask was told to wait on: a wait can be changed after the work was done. A part built on no other is still read alone.
 - **Gap until the review loop's slice 4:** a review reads one task's diff and counts only that task's runs, so a review of the last part does not cover the plan.
 
 ## 2026-12-24: Mission details is the answer and six tiles (SHIPPED)
