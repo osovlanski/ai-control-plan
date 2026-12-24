@@ -636,6 +636,10 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
 - **No announcement, no unattended deploy.** The timer mode refuses without a topic file, and a message that
   cannot be sent stops the run. The deploy waits 15 minutes from the announcement of that exact commit.
   A merge made at night is announced at 08:00 and goes live from about 08:20.
+- **The announcement starts with the cards.** Every pull request carries one PNG and three Hebrew sentences for itay
+  (`scripts/pr-card.mjs`). The message holds the sentences of each pull request in the range, newest first, and the
+  newest card's picture by its public URL. A missing or outdated card is said in a line and does not stop a deploy:
+  a card is information, not a gate. If the cards cannot be read or that message is refused, the plain one is sent.
 - **GitHub is asked only when the answer matters.** Anonymous reads are limited to 60 an hour, and a range
   costs two per merge. Merged pull requests are remembered in `~/.cache/aos-deploy/merged.jsonl`, so a range of
   30 merges or more is read over two or more hours, and `--run` can then decide it too.
@@ -670,7 +674,7 @@ The manual upgrade that brings this file to the box comes next. From the upgrade
 ```bash
 cd ~/workspace/personal/ai-control-plan-operator
 sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
-sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
+sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh scripts/pr-card.mjs /usr/local/lib/aos/
 /usr/local/lib/aos/aos-deploy --dry-run     # exit 0 or 4
 /usr/local/lib/aos/aos-deploy --adopt       # no restart
 /usr/local/lib/aos/aos-deploy --run         # after the next ordinary merge; three times, on different merges
