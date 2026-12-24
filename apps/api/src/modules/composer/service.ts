@@ -74,6 +74,8 @@ export interface ComposerServiceDeps extends RouteDeps {
    * Absent = the workspace mode for every task.
    */
   autopilotOwns?: (taskId: string) => boolean;
+  /** The commit a task's first worktree will start at when it is not HEAD (`Orchestrator.plannedBase`). */
+  plannedBase?: (taskId: string) => Promise<string | undefined>;
 }
 
 export interface PreviewResponse {
@@ -586,7 +588,8 @@ export class ComposerService implements DispatchComposer {
     return {
       task: { id: taskId, goal: intent.goal,
         ...(/^save it[.!]?$/i.test(intent.goal.trim()) && row.conversation_digest?.includes("project-plan") ? { continuingProject:true } : {}), constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
-      repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId),
+      repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId,
+        budgetShare === undefined ? this.deps.plannedBase : undefined), // compare and race candidates branch from HEAD
       registry,
       optIns: this.optIns(taskId),
       environment: this.environment(registry),

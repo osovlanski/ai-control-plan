@@ -152,14 +152,17 @@ function decode(raw: Buffer, truncated: boolean): string {
 
 /**
  * The signals for a stored task: its repository from the durable intent, its
- * base commit from `tasks.base_ref` (set when the worktree is created; before
- * that, the repository's HEAD, which is what the worktree will branch from). A
+ * base commit from `tasks.base_ref` (set when the worktree is created). Before
+ * that, `plannedBase` names the commit the worktree will branch from when it is
+ * not HEAD: a fix starts at the reviewed commit, a dependent subtask on its
+ * sibling's work. A planned base that cannot be read is no signals, never HEAD's. A
  * repository outside the workspace allowlist is reported as `no_repository`:
  * the Composer never reads a repository the router would refuse.
  */
 export async function repoSignalsForTask(
   deps: { tasks: TaskStore; config: Pick<ResolvedConfig, "repoAllowlist"> },
   taskId: string,
+  plannedBase?: (taskId: string) => Promise<string | undefined>,
 ): Promise<RepoSignals> {
   const row = deps.tasks.get(taskId);
   if (!row) throw new Error(`Unknown task ${taskId}`);
@@ -167,5 +170,13 @@ export async function repoSignalsForTask(
   if (!repository) return { status: "unavailable", reason: "no_repository" };
   const allowed = deps.config.repoAllowlist.some((p) => repository.path === p || repository.path.startsWith(`${p}/`));
   if (!allowed) return { status: "unavailable", reason: "no_repository" };
-  return readRepoSignals({ repoPath: repository.path, baseCommit: row.base_ref });
+  let baseCommit = row.base_ref;
+  if (!baseCommit && plannedBase) {
+    try {
+      baseCommit = await plannedBase(taskId) ?? null;
+    } catch {
+      return { status: "unavailable", reason: "base_unreadable" }; // the start itself reports why
+    }
+  }
+  return readRepoSignals({ repoPath: repository.path, baseCommit });
 }

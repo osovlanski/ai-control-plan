@@ -69,7 +69,7 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
-import { SiblingBaseResolver } from "./sibling-base.js";
+import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { runSessionRefStored } from "./usage.js";
@@ -935,8 +935,15 @@ export class Orchestrator {
       if (sibling && (sibling.baseCommit || sibling.missing.length)) this.scheduler?.recordSiblingBase(taskId, sibling);
       if (sibling?.missing.length) this.notice(taskId, "warn", `Started without the work of ${sibling.missing.join(", ")}, which did not complete.`);
       const fixBase = fixBaseCommit(this.db, taskId);
-      const baseCommit = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit ?? options.composition?.baseCommit;
-      const worktree = await this.parallelContinuationWorktree(taskId, envelope.repository.path) ?? await createTaskWorktree(
+      const planned = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit;
+      const composedAt = options.composition?.baseCommit;
+      const baseCommit = planned ?? composedAt;
+      const continued = await this.parallelContinuationWorktree(taskId, envelope.repository.path);
+      // The revision's evidence names the commit it was composed from, so the run must start there.
+      if (!continued && planned && composedAt && planned !== composedAt) {
+        throw new SiblingBaseError(`the profile was composed at ${composedAt}, but the work now starts at ${planned}; start the task again`);
+      }
+      const worktree = continued ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
         worktreesRoot(this.config, row.run_as),
@@ -1223,6 +1230,17 @@ export class Orchestrator {
     })();
     announceReleased(this.db, released);
     return attempt.attempt_id;
+  }
+
+  /**
+   * The commit a task's first worktree starts at when it is not the repository's HEAD, in `startTask`'s
+   * order, so the Composer reads the same tree the run will see. Undefined ⇒ HEAD.
+   */
+  async plannedBase(taskId: string): Promise<string | undefined> {
+    const fixed = reviewRules(this.db, taskId)?.reviewedSha ?? fixBaseCommit(this.db, taskId) ?? this.autopilot?.baseCommitOf(taskId);
+    if (fixed) return fixed;
+    const repository = this.tasks.envelope(taskId).repository;
+    return repository ? (await this.siblingBase.resolve(taskId, repository.path)).baseCommit : undefined;
   }
 
   /**
