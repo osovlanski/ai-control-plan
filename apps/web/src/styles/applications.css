@@ -16,6 +16,15 @@
 .task-plan h3 { font-size: 0.95rem; margin-bottom: 0.4rem; }
 .task-plan ol { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding-left: 1.4rem; }
 .task-plan li > * { display: block; }
+.task-plan-suggested ol { gap: 0.6rem; margin: 0.6rem 0; }
+.task-plan-suggested li > strong, .task-plan-suggested li > strong + span { display: inline; }
+.task-plan-suggested li > strong + span { margin-left: 0.5rem; }
+.task-plan-suggested li > .task-plan-model { width: fit-content; font-size: 0.85rem; }
+@media (min-width: 900px) {
+  .task-plan-suggested li > .task-plan-model, .task-plan-suggested li > .fine-print { display: inline; margin-right: 0.75rem; }
+  .task-plan-suggested li > strong + span::after { content: "\A"; white-space: pre; }
+}
+.shell-proposal .task-plan { margin: 0; padding: 0.8rem 0 0; border-bottom: 0; }
 .task-plan li > .badge { display: inline-block; margin-top: 0.3rem; }
 .task-plan-loop { display: flex; align-items: flex-start; gap: 0.6rem; }
 .task-plan-model { color: var(--accent); }

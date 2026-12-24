@@ -614,6 +614,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       // 2.41: whether a task may ask for `runAs: "agent"`, so the Web Send can use the agent lane
       // instead of learning it from a 400. A boolean only: the agent user's paths stay private.
       execution: { agentUser: config.execution.agentUser !== undefined },
+      // 2.54: without this a client cannot tell the planned effort (shadow) from the one a run gets.
+      routing: { appliesEffort: config.models.selection.applyEffort === true && config.execution.harnessModes.single },
     };
   });
 

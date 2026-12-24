@@ -243,6 +243,9 @@
 // 2.53 (additive, no migration): `GET /api/tasks/:id/plan` adds `team`: `tier` `solo` | `pair` with `because`, who could
 // review, and whether a review loop may be asked for or exists (`loop`). POST takes `reviewLoop: true`, which also
 // starts the loop of 2.52 on the last part it creates; a loop that is refused creates none of the parts.
+// 2.54 (additive, no migration): `GET /api/workspace` adds `routing.appliesEffort`: whether a start hands the
+// routing decision's planned effort to a Claude Code agent (`models.selection.applyEffort` with the Harness on).
+// False: the agent uses its own default, so a client must not show the planned level as what will run.
 // 2.54 (additive, no migration): with `composer.requireRevision` on, a review runs under its own fixed read-only profile, which
 // stands in for a composed one (composition attempt `skipped`, reason `review_profile`), and a fix is composed like any start.
 // Reviews, fixes, loops and the plan no longer answer `composer_revision_required`. A fix that cannot be composed is 409

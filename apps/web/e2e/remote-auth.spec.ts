@@ -232,7 +232,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     await composer.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
     await composer.getByRole("button", { name: "Preview routing" }).click();
     const recommendation = workspace.getByRole("region", { name: "Routing recommendation" });
-    await expect(recommendation.getByRole("heading", { name: "Ready to send to fake-claude" })).toBeVisible();
+    await expect(recommendation.getByRole("heading", { name: /^Ready to send to Claude/ })).toBeVisible();
     const mission = rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string };
     const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);
     expect(runs()).toEqual([]);

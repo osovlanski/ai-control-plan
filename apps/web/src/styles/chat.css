@@ -151,18 +151,16 @@
 .shell-ready { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
 .shell-ready .chat-avatar { width: 38px; height: 38px; border-radius: 12px; font-size: 14px; }
 .shell-ready-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.shell-ready > .btn { flex: none; align-self: center; border-radius: var(--r-pill); padding-inline: 22px; }
 .shell-ready-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.shell-ready-facts { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--text-2); }
-.shell-ready-facts > div { display: flex; gap: 6px; min-width: 0; }
-.shell-ready-facts dt { color: var(--text-3); }
-.shell-ready-facts dd { margin: 0; overflow-wrap: anywhere; }
-.shell-ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-left: 52px; }
-.shell-ready-actions .btn { border-radius: var(--r-pill); padding-inline: 22px; }
 .shell-ask-repo { display: grid; gap: 14px; }
 .shell-ask-repo p { margin: 6px 0 0; font-size: 14px; color: var(--text-2); max-width: 60ch; }
 .shell-ask-repo-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .shell-ask-repo-choices .btn { border-radius: var(--r-pill); min-height: 40px; }
-.shell-ready-note { max-width: 46ch; margin: 0; }
+/* A preview replaces the greeting: what would run, and in which parts, has to be on screen without scrolling. */
+.shell-welcome:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { margin-top: 0; max-height: calc(100dvh - 148px); }
+.shell-ready-open { margin: 0; font-size: 14px; color: var(--text-2); }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid #f3b56559; background: #f3b5650f; color: var(--text); font-size: 14px; }
 .shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }
 .shell-technical > summary { cursor: pointer; color: var(--text-2); font-size: 13px; width: fit-content; padding: 4px 0; }
@@ -178,8 +176,9 @@
   .chat-turn { gap: 10px; }
   .chat-pair .chat-turn-agent > .chat-avatar { display: none; }
   .shell-ready .chat-avatar { display: none; }
-  .shell-ready-actions { padding-left: 0; }
-  .shell-ready-actions .btn { min-height: 44px; }
+  .shell-ready { flex-wrap: wrap; }
+  .shell-ready-text { flex-basis: 100%; }
+  .shell-ready > .btn { min-height: 44px; }
   .shell-proposal { padding: 14px 16px; }
 }
 

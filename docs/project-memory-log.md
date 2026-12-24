@@ -1650,6 +1650,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `qualityBenchmark` now names one benchmark, not a dimension. Two coding benchmarks would otherwise have been compared with each other.
 - Opus 5.6 and Sonnet 5.6 are 4.5 points apart at high, inside the error, and equal at max. Expect "no clear winner" between them more often.
 
+## 2026-12-24 · A preview names the effort only when the start fixes it (API 2.54) · SHIPPED
+
+- The decision's `effortPlan` is a shadow: it reaches a run only for Claude Code, with the Harness on and `models.selection.applyEffort: true`. A client could not tell, so `GET /api/workspace` now says `routing.appliesEffort`.
+- When it is false, the web says the agent picks its effort, plus the level its recent runs reported if they agree. Never show the planned level as what will run.
 ## 2026-12-24: the model catalog is one line per model (SHIPPED)
 
 - Agents > Model catalog showed about a dozen raw evidence lines per model. It now shows price, quality, coding and speed on one line, the scores by effort when opened, and every stored record under **Source records**. New evidence goes in the records, not on the line.

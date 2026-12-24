@@ -115,6 +115,21 @@ describe("api server", () => {
     expect(on.body).not.toContain("FAKE-");
   });
 
+  it.each([
+    { applyEffort: false, single: true, applies: false },
+    { applyEffort: true, single: false, applies: false },
+    { applyEffort: true, single: true, applies: true },
+  ])("says whether a start hands over the planned effort: %j (2.54)", async ({ applyEffort, single, applies }) => {
+    const config = loadConfig({ AGENT_PLANE_HOME: home });
+    if (applyEffort) config.models.selection.applyEffort = true;
+    config.execution.harnessModes = { single };
+    db = openDb(config.dbPath);
+    built = buildServer({ config, db });
+    built.registry.init();
+    const res = await built.app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
+    expect(res.json().routing).toEqual({ appliesEffort: applies });
+  });
+
   it("seeds default assistants from config", async () => {
     const { app } = makeApp();
     const res = await app.inject({ method: "GET", url: "/api/assistants", headers: bearer() });

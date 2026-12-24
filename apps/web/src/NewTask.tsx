@@ -3,6 +3,8 @@ import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, failureText, repeatLostWrite, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, isChatRepo, quickRepos, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { launchChoice } from "./launch-choice.js";
+import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
 import { agentInitial } from "./shell/RichText.js";
@@ -283,8 +285,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   // that did not compose offers no Run button: pressing it could only fail.
   const unrunnable = composition.state === "ready" && !composed && workspace?.composer?.requireRevision === true
     ? composition.preview.outcome : null;
-  // Open the details by themselves only when they hold the reason nothing can run.
   const noRepository = unrunnable?.status === "skipped" && unrunnable.reason === "no_repository";
+  const runsOn = target ?? explanation?.chosen;
+  const launch = explanation && runsOn
+    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? null, workspace?.routing?.appliesEffort === true) : null;
+  // Open the details by themselves only when they hold the reason nothing can run.
   const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
@@ -442,36 +447,30 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         </div>
       </section>}
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">
-        {/* One plain card first: who runs it, on which model, why, and the button. The route table,
+        {/* One plain card first: who runs it, on which model, and the button. The reason, route table,
             composition stages, limits and digests fold under Technical details. */}
         <div className="shell-ready" role="status">
           <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
           <div className="shell-ready-text">
-            <h2 className="shell-ready-title">{unrunnable && explanation.chosen ? `Preview only: would go to ${target ?? explanation.chosen}` : (target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
-            <dl className="shell-ready-facts" aria-label="Route summary">
-              <div><dt>Model</dt><dd>{composed?.specDraft ? composed.specDraft.model.primary.id : "decided at launch"}</dd></div>
-              <div><dt>Why</dt><dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd></div>
-              <div><dt>Repository</dt><dd>{repoPath.trim() ? repoLabel(repoPath.trim()) : "none"}</dd></div>
-            </dl>
+            <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
+            {launch?.note && !unrunnable && <p className="shell-ready-open">{launch.note}</p>}
+            {/* The account ID only when it adds something, such as which of two Claude accounts. */}
+            {runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() && <p className="fine-print">Account: {runsOn}</p>}
             {target && explanation.chosen && <p className="fine-print">You chose it instead of the recommended {explanation.chosen}.</p>}
           </div>
+          {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
         </div>
-        <div className="shell-ready-actions">{!explanation.chosen
+        {!explanation.chosen
           ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. Technical details says why.</p>
-          : unrunnable
-            ? <p className="shell-ready-blocked">{noRepository
-              ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
-              : "This mission could not be prepared, so it can't run here. Technical details says why."}</p>
-            : <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
-          {explanation.chosen && !unrunnable && <span className="shell-ready-note fine-print">{composed?.specDraft
-            ? "The model is bound by the plan. The model that actually served the run is shown once it reports."
-            : "The model that served the run is shown once it reports."}</span>}
-        </div>
+          : unrunnable && <p className="shell-ready-blocked">{noRepository
+            ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
+            : "This mission could not be prepared, so it can't run here. Technical details says why."}</p>}
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
         {taskId && <TaskPlan taskId={taskId} onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
         {composition.state === "error" && <p role="alert" className="error">Composition preview unavailable: {composition.message}</p>}
         <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
           <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>
+          <p className="fine-print">Why this agent: {explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</p>
         {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}
         {composition.state === "ready" && (
           <section className="shell-composition" aria-label="Composition preview">
