@@ -1672,3 +1672,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `composer.requireRevision: true` with the Composer off was accepted, and runs then started with no revision. That pair is now a config error, so `composer.enabled` must be true before a plane that requires revisions is upgraded. `aos-deploy` finds it before the switch.
 - `startTask` had no check of its own and trusted every caller to compose first. It now refuses a start with no revision before a worktree, a run or a provider exists. So does a comparison candidate launched later. Two exceptions: a review, whose fixed isolation profile stands in, and a replay whose saved request names its revision.
 - A refused dispatch waits for an operator (`revision_required`) and is not retried.
+
+## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
+
+- `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.
+- A closed workspace, or a Cockpit that is unreachable or timed out, no longer ends the loop. The fix or review it already created stays `CREATED`, and the 60 s pass starts that same task under a new ticket: no second fix, no extra round. Any other refusal still ends the loop as `refused`.
+- Before each new try the step is routed again. If its commit moved or its agent cannot run it now, the task is cancelled and the step is decided afresh. A person who stops the loop also cancels a step that never started.
+- While Cockpit is down, each pass writes one routing decision and one `failed` composition attempt.
+- Starting one review or one fix by hand is unchanged: a refusal is answered at once and the task is cancelled.
