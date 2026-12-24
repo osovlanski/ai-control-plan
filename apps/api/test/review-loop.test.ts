@@ -18,6 +18,8 @@ let runs: Array<{ assistant: string; run: RunSpec }>;
 let reports: object[];
 /** Added once to the prompt of the worker's next runs, in order. */
 let work: string[];
+/** The reviewer's runs wait for this before they do anything. */
+let hold: Promise<void> | undefined;
 let ticket: TaskTicket;
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -49,11 +51,13 @@ async function boot(harness = true, requireRevision = false, guarded = false, ap
   runs = [];
   reports = [];
   work = [];
+  hold = undefined;
   for (const id of [WORKER, REVIEWER]) {
     const adapter = rig.built.registry.adapter(id);
     const start = adapter.start.bind(adapter);
-    vi.spyOn(adapter, "start").mockImplementation((run) => {
+    vi.spyOn(adapter, "start").mockImplementation(async (run) => {
       runs.push({ assistant: id, run });
+      if (id === REVIEWER) await hold;
       if (id === WORKER) return start({ ...run, prompt: `${run.prompt}${work.shift() ?? ""}` });
       return start(reports.length ? { ...run, prompt: `${run.prompt}\n[FAKE:REVIEW:${JSON.stringify(reports.shift())}]` } : run);
     });
@@ -187,9 +191,12 @@ describe("a review loop", () => {
     await boot();
     const id = await finished();
     reports = [report(["F1"]), report([], 2)];
+    let release = () => {};
+    hold = new Promise((resolve) => { release = resolve; }); // the review cannot end before the person stops the loop
     await loop(id);
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    await vi.waitFor(() => expect(runs).toHaveLength(2), { timeout: 20_000 });
     expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ state: "stopped", reason: "person" });
+    release();
     await vi.waitFor(async () => expect((await read(id)).reviews[0]!.state).toBe("completed"), { timeout: 20_000 });
     await rig.built.reviewLoops.idle();
     expect(runs).toHaveLength(2);
@@ -433,5 +440,119 @@ describe("a loop approved with the plan (API 2.53)", () => {
     expect(tasks()).toBe(before);
     const plain = await post(`/api/tasks/${id}/plan`, { planDigest: plan.planDigest });
     expect([plain.statusCode, plain.json<{ reviewLoop: unknown }>().reviewLoop]).toEqual([201, null]);
+  });
+
+  describe("when the task that was split is cancelled (API 2.55)", () => {
+    const approved = async () => {
+      const { id, plan } = await planned();
+      const { parts } = (await post(`/api/tasks/${id}/plan`, { planDigest: plan.planDigest, reviewLoop: true })).json<{ parts: Array<{ taskId: string }> }>();
+      expect(parts.length).toBeGreaterThan(1);
+      return { id, parts: parts.map((p) => p.taskId) };
+    };
+    const cancel = async (id: string) => {
+      const res = await post(`/api/tasks/${id}/cancel`);
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{ ok: true; stillRunning: string[] }>();
+    };
+    const states = (ids: string[]) => ids.map((id) => rig.built.tasks.get(id)!.state);
+    /** The task whose run waits for an approval, and the answer that lets it go on. */
+    const held = () => vi.waitFor(() => {
+      const row = rig.db.prepare("SELECT r.task_id AS id, a.provider_request_id AS requestId FROM approvals a JOIN runs r ON r.id = a.session_id WHERE a.state = 'pending'").get() as { id: string; requestId: string } | undefined;
+      expect(row).toBeTruthy();
+      return { id: row!.id, go: () => post(`/api/tasks/${row!.id}/input`, { kind: "approval", requestId: row!.requestId, approved: true }) };
+    }, { timeout: 20_000 });
+    const quiet = async (id: string) => {
+      await vi.waitFor(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"), { timeout: 20_000 });
+      await rig.built.orchestrator.settled(id);
+      rig.built.reviewLoops.start();
+      await rig.built.reviewLoops.idle();
+    };
+
+    it("cancels every part and the loop before anything started, and says the same when asked twice", async () => {
+      await boot();
+      const { id, parts } = await approved();
+      for (let i = 0; i < 2; i++) {
+        expect(await cancel(id)).toEqual({ ok: true, stillRunning: [] });
+        expect(new Set(states([id, ...parts]))).toEqual(new Set(["CANCELLED"]));
+        expect((await read(parts.at(-1)!)).loop).toMatchObject({ state: "stopped", reason: "person", rounds: 0 });
+      }
+      expect((await post(`/api/tasks/${parts[0]}/start`, { assistantId: WORKER })).statusCode).toBeGreaterThanOrEqual(400);
+      expect(runs).toHaveLength(0);
+    });
+
+    it("leaves the part that runs, names it, and starts nothing after it", async () => {
+      await boot(true, false, false, "prompt-on-escalation");
+      const { id, parts } = await approved();
+      work = ["[FAKE:APPROVAL]"];
+      await start(parts[0]!);
+      const run = await held();
+      expect(run.id).toBe(parts[0]);
+      for (let i = 0; i < 2; i++) expect(await cancel(id)).toEqual({ ok: true, stillRunning: [parts[0]] });
+      expect(new Set(states([id, ...parts.slice(1)]))).toEqual(new Set(["CANCELLED"]));
+      expect((await run.go()).statusCode).toBe(200);
+      await quiet(parts[0]!);
+      expect(runs).toHaveLength(1);
+      expect((await read(parts.at(-1)!)).loop).toMatchObject({ state: "stopped", reason: "person" });
+    });
+
+    it("leaves the fix that runs, names it, and does not review it", async () => {
+      await boot(true, false, false, "prompt-on-escalation");
+      const { id, parts } = await approved();
+      work = [...parts.map(() => ""), "[FAKE:APPROVAL]"];
+      reports = [report(["F1"], 2), report([], 3)];
+      await start(parts[0]!);
+      const fix = await held();
+      expect(parts).not.toContain(fix.id);
+      expect(await cancel(id)).toEqual({ ok: true, stillRunning: [fix.id] });
+      expect(new Set(states(parts))).toEqual(new Set(["COMPLETED"]));
+      const before = runs.length;
+      await fix.go();
+      await quiet(fix.id);
+      expect(runs).toHaveLength(before);
+      expect((await read(parts.at(-1)!)).loop).toMatchObject({ state: "stopped", reason: "person", rounds: 1 });
+    });
+
+    it("leaves the review that runs, names it, and asks for no fix", async () => {
+      await boot();
+      const { id, parts } = await approved();
+      reports = [report(["F1"], 2)];
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const adapter = rig.built.registry.adapter(REVIEWER);
+      const events = adapter.events.bind(adapter);
+      vi.spyOn(adapter, "events").mockImplementation(async function* (handle) { await gate; yield* events(handle); });
+      await start(parts[0]!);
+      await vi.waitFor(() => expect(runs.at(-1)!.assistant).toBe(REVIEWER), { timeout: 20_000 });
+      const review = (await read(parts.at(-1)!)).reviews[0]!.reviewTaskId;
+      expect(await cancel(id)).toEqual({ ok: true, stillRunning: [review] });
+      const before = runs.length;
+      release();
+      await quiet(review);
+      expect(runs).toHaveLength(before);
+      expect((await read(parts.at(-1)!)).loop).toMatchObject({ state: "stopped", reason: "person", rounds: 1 });
+    });
+
+    it("changes nothing for one part: the others and the parent stay", async () => {
+      await boot();
+      const { id, parts } = await approved();
+      const [first, ...rest] = parts;
+      expect(await cancel(first!)).toEqual({ ok: true, stillRunning: [] });
+      expect(states([id, first!])).toEqual(["CREATED", "CANCELLED"]);
+      for (const s of states(rest)) expect(s).not.toBe("CANCELLED");
+      expect((await read(parts.at(-1)!)).loop).not.toMatchObject({ reason: "person" });
+    });
+
+    it("cancels all of it or none", async () => {
+      await boot();
+      const { id, parts } = await approved();
+      const before = states([id, ...parts]);
+      const real = rig.built.orchestrator.recordCancel.bind(rig.built.orchestrator);
+      const spy = vi.spyOn(rig.built.orchestrator, "recordCancel").mockImplementation((t) => { if (t === parts.at(-1)) throw new Error("disk full"); real(t); });
+      expect((await post(`/api/tasks/${id}/cancel`)).statusCode).toBe(409);
+      expect(states([id, ...parts])).toEqual(before);
+      expect((await read(parts.at(-1)!)).loop).toMatchObject({ state: "running" });
+      spy.mockRestore();
+      expect(await cancel(id)).toEqual({ ok: true, stillRunning: [] });
+    });
   });
 });

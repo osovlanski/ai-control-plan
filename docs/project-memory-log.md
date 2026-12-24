@@ -1667,6 +1667,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A start whose profile and worktree would begin at different commits is refused. A planned base that cannot be read gives no repository signals, never HEAD's.
 - Compare and race candidates still branch from HEAD, also for a dependent part, so they are composed from HEAD.
 
+## 2026-12-24: requireRevision is enforced at the start itself (PROPOSED)
+
+- `composer.requireRevision: true` with the Composer off was accepted, and runs then started with no revision. That pair is now a config error, so `composer.enabled` must be true before a plane that requires revisions is upgraded. `aos-deploy` finds it before the switch.
+- `startTask` had no check of its own and trusted every caller to compose first. It now refuses a start with no revision before a worktree, a run or a provider exists. So does a comparison candidate launched later. Two exceptions: a review, whose fixed isolation profile stands in, and a replay whose saved request names its revision.
+- A refused dispatch waits for an operator (`revision_required`) and is not retried.
+
 ## 2026-12-24: with `applyEffort` on, a model is compared at the task's planned effort (API 2.56, SHIPPED)
 
 - Benchmark scores are per effort. Until now a candidate's effort came only from its last 3 runs, so one ordinary run at another level cleared the evidence for that model. A split plan does this by itself: its parts are planned at different levels.
@@ -1682,3 +1688,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Before each new try the step is routed again. If its commit moved or its agent cannot run it now, the task is cancelled and the step is decided afresh. A person who stops the loop also cancels a step that never started.
 - While Cockpit is down, each pass writes one routing decision and one `failed` composition attempt.
 - Starting one review or one fix by hand is unchanged: a refusal is answered at once and the task is cancelled.
+
+## 2026-12-24: cancelling a split task also ends its plan (API 2.55) (SHIPPED)
+
+- Cancelling the parent now cancels, in one transaction, every part that never ran, and stops the review loop on any part with reason `person`. Decided by itay after the audit: before, the parts and the loop went on spending quota on a plan that was called off.
+- A part, review or fix that already has a run is left to end by itself, also one that is paused. `POST /api/tasks/:id/cancel` names them in `stillRunning`. Cancel such a task by its own id.
+- Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
+- The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.

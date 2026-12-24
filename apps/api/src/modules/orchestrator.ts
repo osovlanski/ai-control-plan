@@ -243,6 +243,15 @@ const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['s
   'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', default: 'revision',
 };
 
+/** `composer.requireRevision` is on and a start that is not a review carries no revision. Nothing was started. */
+export class RevisionRequiredError extends Error {
+  readonly reason = 'revision_required';
+  constructor(readonly taskId: string) {
+    super(`composer.requireRevision is on and this start of ${taskId} carries no composition revision; nothing was started`);
+    this.name = 'RevisionRequiredError';
+  }
+}
+
 /** A bound revision names a model its assistant does not offer: the start fails, never falls back. */
 export class LaunchModelRefusedError extends Error {
   readonly reason = 'revision_model_refused';
@@ -866,9 +875,9 @@ export class Orchestrator {
     const savedRequest = options.dispatchId
       ? (this.db.prepare('SELECT request_json FROM execution_requests WHERE id = ? AND superseded = 0').get(options.dispatchId) as { request_json: string | null } | undefined)?.request_json
       : undefined;
-    const autopilotLaunch = this.autopilot?.launchCheck(taskId, options.dispatchId, "early", {
-      composed: savedRequest ? !!(JSON.parse(savedRequest) as ExecutionRequest).compositionRevisionId : options.composition !== undefined,
-    });
+    const composedStart = savedRequest ? !!(JSON.parse(savedRequest) as ExecutionRequest).compositionRevisionId : options.composition !== undefined;
+    const autopilotLaunch = this.autopilot?.launchCheck(taskId, options.dispatchId, "early", { composed: composedStart });
+    this.assertRevision(taskId, composedStart);
     if (this.autopilot?.owns(taskId) && options.parallel) throw new Error(`Task ${taskId} is an autopilot task and never runs in parallel`);
     // P0-A2: only the Harness path can launch as the agent user. Any other route would run the
     // provider as the plane user, so it is refused here, before a worktree or a run exists.
@@ -1241,6 +1250,15 @@ export class Orchestrator {
     if (fixed) return fixed;
     const repository = this.tasks.envelope(taskId).repository;
     return repository ? (await this.siblingBase.resolve(taskId, repository.path)).baseCommit : undefined;
+  }
+
+  /**
+   * The last gate of `composer.requireRevision`: callers compose first, and a path that forgot to is
+   * refused here, before a worktree, a run or a provider exists. A review's fixed isolation profile
+   * stands in for a revision (#628).
+   */
+  private assertRevision(taskId: string, composed: boolean): void {
+    if (this.config.composer.requireRevision && !composed && !reviewRules(this.db, taskId)) throw new RevisionRequiredError(taskId);
   }
 
   /**
@@ -2625,6 +2643,12 @@ export class Orchestrator {
   private readonly legacyAnswers = new Map<string, { approved: boolean; delivery: Promise<void> }>();
 
   async cancelTask(taskId: string): Promise<void> {
+    this.recordCancel(taskId);
+    await this.finishCancel(taskId);
+  }
+
+  /** The durable half of a cancel. It may join a caller's transaction; `finishCancel` follows once that committed. */
+  recordCancel(taskId: string): void {
     this.assertNoMixedOwnership(taskId);
     this.db.transaction(() => {
       if (this.tasks.get(taskId)?.state === "CANCELLED") return;
@@ -2644,6 +2668,10 @@ export class Orchestrator {
       const condition = this.db.prepare('SELECT generation FROM wait_conditions WHERE task_id = ? ORDER BY generation DESC LIMIT 1').get(taskId) as { generation: number } | undefined;
       if (condition) this.db.prepare("INSERT INTO scheduler_events(task_id,generation,type,at,payload) VALUES(?,?,'wait.cancelled',?,'{}')").run(taskId, condition.generation, new Date().toISOString());
     })();
+  }
+
+  /** The half that reaches live providers and readers. */
+  async finishCancel(taskId: string): Promise<void> {
     if (this.harnessOwns(taskId)) {
       // Durable cancel intent FIRST, then the task transition. The runner
       // observes the intent, settles the session terminal CANCELLED (+ a
@@ -2776,7 +2804,8 @@ export class Orchestrator {
     // With the composer on, every candidate composes its own revision before anything starts, so
     // a blocked candidate (no budget left, requireRevision) starts none and leaves the task fresh.
     const unbindable = this.parallelUnbindable(taskId);
-    if (unbindable && this.dispatchComposer && this.config.composer.requireRevision) {
+    if (!this.dispatchComposer) this.assertRevision(taskId, false);
+    if (unbindable && this.config.composer.requireRevision) {
       throw new Error(`composer.requireRevision is on and a ${mode} start cannot carry a revision (${unbindable})`);
     }
     const plans = new Map<string, { routingDecisionRef: string; composition?: StartComposition }>();
@@ -3067,6 +3096,7 @@ export class Orchestrator {
           if (composed.kind === "blocked") return void await drop(`composition_blocked: ${composed.reason}`);
           if (composed.kind === "compose") composition = composed.composition;
         }
+        this.assertRevision(taskId, composition !== undefined);
         const bound = await this.bindComposedCandidate(taskId, assistantId, { routingDecisionRef: plan.routingDecisionRef ?? "", ...(composition ? { composition } : {}) }, plan.worktree!);
         // Awaited work above: the attempt may have been dropped meanwhile (a decided race, a cancel).
         if (store.get(attemptId)?.state !== "held") return;

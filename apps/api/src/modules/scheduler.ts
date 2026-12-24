@@ -4,8 +4,9 @@ import { canTransition, PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, isTe
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
+import { cancelParts } from './plan-cancel.js';
 import { SiblingBaseError, type SiblingBase } from './sibling-base.js';
-import type { DispatchComposition, Orchestrator, RecomposeOrigin } from './orchestrator.js';
+import { RevisionRequiredError, type DispatchComposition, type Orchestrator, type RecomposeOrigin } from './orchestrator.js';
 import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
@@ -95,6 +96,8 @@ export class Scheduler {
   /** Set by the entry until boot has reconciled everything (#272 round 6): nothing is woken, granted or started by an event meanwhile. */
   private bootHeld = false;
   private readonly unlisten: () => void;
+  /** Set by the server: ends the review loop on a task, if one runs, as a person's stop does. */
+  stopLoop?: (taskId: string) => void;
   constructor(private d: SchedulerDeps) {
     this.now = d.now ?? (() => new Date());
     this.attempts = new AttemptStore(d.db, this.now);
@@ -1276,10 +1279,21 @@ export class Scheduler {
     }
     return this.wakeUnder(ticket, taskId, generation, 'operator');
   }
-  async cancel(taskId: string): Promise<void> {
+  /** Cancels the task and, when it was split, its parts that never ran and their review loop (`plan-cancel.ts`). */
+  async cancel(taskId: string): Promise<{ stillRunning: string[] }> {
+    const { orchestrator, db } = this.d;
     // Orchestrator co-commits task/condition/dispatch and durable Harness cancel intent.
-    await this.d.orchestrator.cancelTask(taskId);
-    this.publish(taskId); this.arm();
+    const parts = db.transaction(() => {
+      orchestrator.recordCancel(taskId);
+      return cancelParts(db, taskId, { cancel: id => orchestrator.recordCancel(id), stopLoop: id => this.stopLoop?.(id) });
+    })();
+    // The parts first: only the parent can have a provider to reach, and that call can fail.
+    for (const id of [...parts.cancelled, taskId]) {
+      await orchestrator.finishCancel(id);
+      this.publish(id);
+    }
+    this.arm();
+    return { stillRunning: parts.stillRunning };
   }
   private continueDispatch(id: string): Promise<void> {
     const pending = this.inFlight.get(id);
@@ -1415,6 +1429,11 @@ export class Scheduler {
       // repairs the branches or gives the task another wait, which `harness_error` allows and `intervention_required` does not.
       if (error instanceof SiblingBaseError && this.dispatch(id).phase === 'reserved') {
         this.block(dispatch, error.message, 'harness_error');
+        return;
+      }
+      // Refused before a worktree or a run existed: a retry would compose no more than this one did.
+      if (error instanceof RevisionRequiredError && this.dispatch(id).phase === 'reserved') {
+        this.block(dispatch, error.reason, 'intervention_required');
         return;
       }
       // The commit refused the start for a changed account and dropped the attempt: nothing ran. The dispatch

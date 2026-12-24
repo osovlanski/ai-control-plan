@@ -250,6 +250,9 @@
 // stands in for a composed one (composition attempt `skipped`, reason `review_profile`), and a fix is composed like any start.
 // Reviews, fixes, loops and the plan no longer answer `composer_revision_required`. A fix that cannot be composed is 409
 // with the composer's `reason`.
+// 2.55 (additive, no migration): cancelling a task that was split also cancels its parts that never ran and stops the
+// review loop on any part (reason `person`). POST /api/tasks/:id/cancel adds `stillRunning`: the ids of the parts, reviews
+// and fixes that had already started and are left to end by themselves; empty for any other task.
 // 2.56 (additive, no migration): a candidate's `identity.effort.basis` may be `planned-effort`. While a start hands Claude
 // Code its planned effort (`routing.appliesEffort`), each task or plan part is compared at its own planned level, whatever
 // levels the model's recent runs used. No `observation` comes with it.
