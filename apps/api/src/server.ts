@@ -87,6 +87,7 @@ import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-hea
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
+import { createValsSource } from "./modules/vals-benchmarks.js";
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
 import { ADMISSION_REFUSAL, configureWindowRechecks } from "./modules/attempts.js";
@@ -526,6 +527,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // decision — advisory, and a catalog failure degrades to no recommendation.
   const modelCatalogSources = deps.modelCatalogSources ?? [
     createArtificialAnalysisSource({ apiKey: process.env.AA_API_KEY, now }),
+    createValsSource(),
     ...(deps.priceSource ? [deps.priceSource] : []),
   ];
   const modelCatalog = deps.modelCatalog ?? new ModelCatalogService(db, registry, now, modelCatalogSources, deps.modelCatalogFetch);

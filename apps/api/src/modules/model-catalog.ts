@@ -118,6 +118,7 @@ export interface PriceReading {
 const CATALOG_SOURCE_PRIORITY: Record<EvidenceSource | ExternalEvidenceSource, number> = {
   ...EVIDENCE_PRIORITY,
   'external:artificial-analysis': 0,
+  'external:vals-ai': 0,
 };
 
 export interface RefreshAttempt {

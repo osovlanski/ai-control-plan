@@ -60,12 +60,15 @@ not block ingestion; it is recorded as a known gap and surfaced as `n/a`.
 
 No `docs/agentic-os-k8-blocker.md` was created.
 
-## 2. One source only
+## 2. One fetched source
 
 `apps/api/src/modules/artificial-analysis.ts` is the only external
 `CatalogSource`. LiveBench, BenchLM, Arena and every other leaderboard are **not**
 fetched — the architecture requires one source to prove value in the (future) K13
 shadow log first (§5.3 K8).
+
+Since 2026-12-24 `vals-benchmarks.ts` adds Terminal-Bench 4.1 scores that were
+copied by hand. It makes no request.
 
 ## 3. Credential
 
