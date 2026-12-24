@@ -1230,6 +1230,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return {
       assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
       revisionRequired: composer !== undefined && config.composer.requireRevision,
+      checksRun: config.execution.harnessModes.single,
+      loopOn: (taskIds: string[]) => taskIds.find((id) => (reviewLoops.read(id)?.state ?? "stopped") !== "stopped") ?? null,
     };
   };
   const readPlan = (taskId: string): { parent: PlanParent; plan: TaskPlan } | undefined => {
@@ -1243,11 +1245,14 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   };
   app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>
     readPlan(req.params.id)?.plan ?? reply.status(404).send({ error: "not found" }));
-  app.post<{ Params: { id: string }; Body: { planDigest?: unknown } }>("/api/tasks/:id/plan", write, (req, reply) => {
+  // 2.53: `reviewLoop: true` also approves the review loop, on the last part, whose work holds all the others'.
+  app.post<{ Params: { id: string }; Body: { planDigest?: unknown; reviewLoop?: unknown } }>("/api/tasks/:id/plan", write, (req, reply) => {
     const ticket = tickets.get(req);
     const digest = req.body?.planDigest;
-    if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest) || Object.keys(req.body).length !== 1) {
-      return refuse(reply, 400, "invalid_input", "planDigest (from GET on this path) is required and is the only field");
+    const looped = req.body?.reviewLoop;
+    if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest) || (looped !== undefined && typeof looped !== "boolean")
+      || Object.keys(req.body).some((k) => k !== "planDigest" && k !== "reviewLoop")) {
+      return refuse(reply, 400, "invalid_input", "body must be { planDigest, reviewLoop? } with the digest from GET on this path");
     }
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
     if (admission && !ticket) return admissionRefused(reply);
@@ -1263,15 +1268,16 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           create: (input) => tasks.create(redactValue(input), ticket).taskId,
           attach: (taskId, wait) => { scheduler.attach(taskId, wait, ticket); },
         });
-        return { parts, plan };
+        return { parts, plan, loop: looped ? reviewLoops.create(parts.at(-1)!.taskId, {}, ticket) : null };
       });
       const done = admission ? apply.immediate() : apply();
       if ("refused" in done) return refuse(reply, 409, done.refused!, "nothing was created", { plan: done.plan });
       for (const p of done.parts) if (p.dependsOn.length) scheduler.publish(p.taskId);
-      return reply.status(201).send({ taskId: req.params.id, planDigest: digest, parts: done.parts });
+      return reply.status(201).send({ taskId: req.params.id, planDigest: digest, parts: done.parts, reviewLoop: done.loop });
     } catch (err) {
       if (err instanceof AdmissionBlocked) return admissionRefused(reply);
       if (err instanceof SubtaskError) return refuse(reply, err.status, err.reason, err.message);
+      if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message);
       throw err;
     }
   });

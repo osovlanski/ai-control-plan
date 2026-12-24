@@ -240,7 +240,10 @@
 // limit is met; 201 with a `ReviewLoop`. At most 3 reviews. It may be asked for before the task has ended. Refusals
 // carry `reason`, among them `loop_running`, `already_passed` and `no_plane_checks`. POST /api/tasks/:id/review-loop/stop starts nothing
 // more and leaves the current run alone; 409 `no_loop`. `TaskReviews` adds `loop`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.52";
+// 2.53 (additive, no migration): `GET /api/tasks/:id/plan` adds `team`: `tier` `solo` | `pair` with `because`, who could
+// review, and whether a review loop may be asked for or exists (`loop`). POST takes `reviewLoop: true`, which also
+// starts the loop of 2.52 on the last part it creates; a loop that is refused creates none of the parts.
+export const CONTROL_PLANE_API_VERSION = "2.53";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

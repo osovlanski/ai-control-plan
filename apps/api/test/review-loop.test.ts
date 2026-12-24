@@ -219,3 +219,46 @@ describe("a review loop", () => {
     expect((await post(`/api/tasks/${id}/review-loop`, {}, {} as never)).statusCode).toBe(401);
   });
 });
+
+describe("a loop approved with the plan (API 2.53)", () => {
+  const planned = async () => {
+    const id = rig.built.tasks.create({ goal: "Implement the helper, add tests, review the diff", constraints: ["Write [FAKE:WRITE:feature.txt]"], repoPath: rig.repo }).taskId;
+    const plan = (await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/plan`, headers: rig.auth() })).json();
+    return { id, plan };
+  };
+  const tasks = () => (rig.db.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number }).n;
+
+  it("waits for every part, then reviews and fixes the last one, which holds them all", async () => {
+    await boot();
+    const { id, plan } = await planned();
+    expect(plan.team).toMatchObject({ tier: "pair", because: ["review_requested"], loop: { maxRounds: 3, blockedBy: null, taskId: null } });
+    const res = await post(`/api/tasks/${id}/plan`, { planDigest: plan.planDigest, reviewLoop: true });
+    expect(res.statusCode, res.body).toBe(201);
+    const { parts, reviewLoop } = res.json<{ parts: Array<{ taskId: string }>; reviewLoop: ReviewLoop }>();
+    const last = parts.at(-1)!.taskId;
+    expect(reviewLoop).toMatchObject({ taskId: last, state: "running", rounds: 0 });
+    await rig.built.reviewLoops.idle();
+    expect(runs).toHaveLength(0); // approving starts nothing
+    expect((await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/plan`, headers: rig.auth() })).json().team.loop.taskId).toBe(last);
+    expect((await post(`/api/tasks/${last}/review-loop/stop`)).statusCode).toBe(200); // a stopped loop is offered again
+    expect((await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/plan`, headers: rig.auth() })).json().team.loop.taskId).toBeNull();
+    await loop(last);
+    reports = [report(["F1"], 2), report([], 3)];
+    await start(parts[0]!.taskId);
+    const done = await ended(last);
+    expect(done, JSON.stringify(done)).toMatchObject({ state: "passed", rounds: 2 });
+    expect((await read(last)).reviews[0]!.independent).toBe(true);
+  });
+
+  it("creates no loop unless asked, and none of the parts when the loop is refused", async () => {
+    await boot(false);
+    const { id, plan } = await planned();
+    expect(plan.team.loop.blockedBy).toBe("no_plane_checks");
+    const before = tasks();
+    const refused = await post(`/api/tasks/${id}/plan`, { planDigest: plan.planDigest, reviewLoop: true });
+    expect([refused.statusCode, refused.json<{ reason: string }>().reason]).toEqual([409, "no_plane_checks"]);
+    expect(tasks()).toBe(before);
+    const plain = await post(`/api/tasks/${id}/plan`, { planDigest: plan.planDigest });
+    expect([plain.statusCode, plain.json<{ reviewLoop: unknown }>().reviewLoop]).toEqual([201, null]);
+  });
+});

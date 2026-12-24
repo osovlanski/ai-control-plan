@@ -64,7 +64,7 @@ export function nameable(body: unknown): string[] {
 }
 
 /** One start behind one confirmation. A start spends an agent's quota, so it is never a single press. */
-export function StartRound({ label, note, secondary = false, run, onStarted }: { label: string; note: string; secondary?: boolean; run: (assistantId?: string) => Promise<unknown>; onStarted: () => void }) {
+export function StartRound({ label, note, confirm = "Confirm start", secondary = false, run, onStarted }: { label: string; note: string; confirm?: string; secondary?: boolean; run: (assistantId?: string) => Promise<unknown>; onStarted: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ text: string; others: string[] } | null>(null);
@@ -79,7 +79,7 @@ export function StartRound({ label, note, secondary = false, run, onStarted }: {
   return <div className="task-plan-actions" role="group" aria-label={label}>
     {!asking ? <Button variant={secondary ? "secondary" : undefined} onClick={() => setAsking(true)}>{label}</Button> : <>
       <span className="fine-print">{note}</span>
-      <Button disabled={busy} onClick={() => start()}>{busy ? "Starting…" : "Confirm start"}</Button>
+      <Button disabled={busy} onClick={() => start()}>{busy ? "Starting…" : confirm}</Button>
       <Button variant="secondary" disabled={busy} onClick={() => { setAsking(false); setRefused(null); }}>Not now</Button>
     </>}
     {refused && <p role="alert" className="error">Not started: {refused.text}</p>}

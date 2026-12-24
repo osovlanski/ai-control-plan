@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partModel, planRefusal, planReviewer } from "./TaskPlan.js";
+import { partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
 
 describe("TaskPlan wording", () => {
   it("names a model only when the plane proposed one", () => {
@@ -17,5 +17,17 @@ describe("TaskPlan wording", () => {
   it("a known refusal says nothing was created; an unknown failure does not claim it", () => {
     for (const r of ["plan_changed", "parent_started", "repo_not_allowed"]) expect(planRefusal(r, "x")).toContain("othing was created");
     expect(planRefusal(undefined, "network down")).toMatch(/not confirmed.*network down/);
+  });
+});
+
+describe("the proposed team", () => {
+  const team = { tier: "pair" as const, because: ["sensitive_area" as const], review: { status: "undecided" as const, reviewers: [] }, loop: { maxRounds: 3, blockedBy: null, taskId: null } };
+  it("offers the loop only when the plane would take it and somebody could review", () => {
+    expect(proposesLoop(team)).toBe(true);
+    expect(proposesLoop(undefined)).toBe(false); // a plane older than 2.53
+    expect(proposesLoop({ ...team, tier: "solo" })).toBe(false);
+    expect(proposesLoop({ ...team, review: { status: "no-eligible-reviewer", reviewers: [] } })).toBe(false);
+    expect(proposesLoop({ ...team, loop: { ...team.loop, blockedBy: "no_plane_checks" } })).toBe(false);
+    expect(proposesLoop({ ...team, loop: { ...team.loop, taskId: "t" } })).toBe(false);
   });
 });

@@ -532,6 +532,13 @@ export interface OperatorPlan {
     status: "expected" | "undecided" | "no-eligible-reviewer" | "no_repository" | "agent_lane_unsupported" | "composer_revision_required";
     reviewers: string[];
   } | null;
+  /** API 2.53: who does what, and whether a second vendor is worth its quota. Null once the task is not a proposal any more. */
+  team?: {
+    tier: "solo" | "pair";
+    because: Array<"review_requested" | "high_stakes" | "sensitive_area">;
+    review: Pick<NonNullable<OperatorPlan["review"]>, "status" | "reviewers">;
+    loop: { maxRounds: number; blockedBy: string | null; taskId: string | null };
+  } | null;
   evidenceAsOf: string | null;
 }
 
@@ -768,9 +775,9 @@ export const api = {
     }),
   composition: (id: string) => req<CompositionHistory>(`/api/tasks/${id}/composition`),
   taskPlan: (id: string) => req<OperatorPlan>(`/api/tasks/${id}/plan`),
-  /** Creates exactly the plan with this digest, or nothing. It starts none of the parts. */
-  approveTaskPlan: (id: string, planDigest: string) =>
-    req<{ taskId: string; planDigest: string; parts: Array<{ taskId: string }> }>(`/api/tasks/${id}/plan`, { method: "POST", body: JSON.stringify({ planDigest }) }),
+  /** Creates exactly the plan with this digest, or nothing. It starts none of the parts. `reviewLoop` also approves the loop on the last one. */
+  approveTaskPlan: (id: string, planDigest: string, reviewLoop = false) =>
+    req<{ taskId: string; planDigest: string; parts: Array<{ taskId: string }> }>(`/api/tasks/${id}/plan`, { method: "POST", body: JSON.stringify({ planDigest, ...(reviewLoop ? { reviewLoop } : {}) }) }),
   estimate: (id: string) => req<TaskEstimate>(`/api/tasks/${id}/estimate`),
   recordedEstimates: (id: string) => req<RecordedEstimates>(`/api/tasks/${id}/estimates/recorded`),
   estimateBreakdown: (id: string) => req<EstimateBreakdown>(`/api/tasks/${id}/estimate/breakdown`),
