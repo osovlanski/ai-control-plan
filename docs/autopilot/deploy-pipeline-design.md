@@ -713,21 +713,27 @@ for his click. This replaces D-10's "auto-merge off".
 
 `scripts/merge-lane.mjs` answers from git alone. Any one of these makes it **click**:
 
-| itay's word | What the script looks at |
+| Reason | What the script looks at |
 | --- | --- |
 | database | `apps/api/src/db/**` |
 | dependencies | the `deps` class of 6.3 |
 | server settings | `setup/**`, `apps/api/src/config.ts`, `.env*` |
-| deploy tools | the scripts of the deploy, the cards and the lanes |
-| CI | `.github/**`, and the configuration of the tests, the linter and TypeScript |
-| sign-in, permissions, approvals, admission | file names, and **every added or removed line of server code** that speaks of one of them, because they also live inside `server.ts` and `orchestrator.ts`. In the web: the sign-in files, and lines that send an approval or handle its button |
+| deploy tools | every script: `scripts/**`, `apps/*/scripts/**`, `*.sh` |
+| CI | `.github/**`, `*.config.*`, `tsconfig*`, the code of `eval/`, and any file in the root except the README and the plans, because tools find their files there by name |
+| sign-in, permissions, approvals, admission | file names; the **guard files**, whole; and in all other server code every added or removed **line** that speaks of one of them. In the web: the sign-in files, and lines that send an approval or handle its button |
+| tests | a test that is removed or switched off, and any edit of a test of the four areas or of the deploy, except the API version it names |
 | (D-10) agent instructions | `AGENTS.md`, `CLAUDE.md`, `.claude/**` and the like, `docs/PROJECT_MEMORY.md` |
 | (11.3) the Autopilot | an `os/*` branch, and `docs/progress/backlog.yaml`, which it runs |
 | (6.3) a major API version | the `contract-major` class |
 
-Tests are not in the four areas: a changed test cannot open anything while the code it guards still needs a click.
-The line rule errs toward a click: a comment that mentions an approval costs one. Judged so, 33 of the 85 merges from
-2026-12-10 to 2026-12-24 would have been ordinary (cards left out, there were none).
+The guard files are `GUARD_CODE` in the script: the entry points and routes of the plane, the orchestrator, the harness, the
+Autopilot, the worktrees, the provider adapters, and all of `apps/mcp`, `apps/gateway-poc` and `apps/notifier`. A review
+of the first version showed why words are not enough: `if (repoPath && !repoAllowed(repoPath))` can become `if (false)`,
+and a listener can move to another address, without any word of the four areas. **A new file that holds a guard has to be
+added to that list by the change that brings it.**
+
+The rules err toward a click: a comment that mentions an approval costs one. Judged so, 18 of the 85 merges from
+2026-12-10 to 2026-12-24 would have been ordinary (cards left out, there were none). Most are web, docs, model data and tests.
 
 A click is about the merge only. What itay merged installs by itself exactly as before when its class is `auto`: a
 change to sign-in does, a migration does not.
@@ -737,7 +743,8 @@ change to sign-in does, a migration does not.
 `.github/workflows/merge-lane.yml` runs `scripts/merge-lane-run.mjs` when CI or deploy-readiness ends, and every 15
 minutes. It merges the oldest open pull request that is not a draft, is into `main`, is opened by `osovlanski` from a
 branch of this repository, has a green `check` from GitHub Actions on its head commit, has a card that fits, and is
-ordinary. Then it stops until `main` is green again.
+ordinary. The `check` must come from a run for this pull request into `main`: a stacked one that was retargeted needs a
+new commit, so that CI runs again. Then it stops until `main` is green again.
 
 - **One at a time.** `check` and `readiness` must be green on `main`'s head first. Each merge is tested on its own,
   two changes that only break together stop at the first red `main`, and a red `main` stops the lane. The
@@ -763,7 +770,7 @@ install command of 12.3 again. Until then the installed copy refuses every merge
 
 ### 13.4 What remains
 
-- **A risky change in plain words.** The script knows places and words, not meaning. The tests, the cooling-off with the
+- **A risky change in plain words.** The script knows places and words, not meaning. An ordinary module that uses a guard wrongly in new words passes it. The tests, the cooling-off with the
   card, the health check and the rollback are what is left for that. The author must keep such a change in draft.
 - **Anyone who can push a branch here can open an ordinary pull request.** That is itay, his agents and the D-3 token.
   11.3.1 accepts that for merges already; the lane adds no new holder of that power.

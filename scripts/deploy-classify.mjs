@@ -38,6 +38,7 @@ export const HUMAN_CLASSES = [
         p === "pnpm-workspace.yaml" ||
         base === "package.json" ||
         base === ".npmrc" ||
+        base.startsWith(".pnpmfile.") ||
         p.startsWith("patches/")
       );
     },
@@ -141,7 +142,7 @@ export function classifyRange(repo, { base, head = "HEAD" } = {}) {
   const baseSha = git(repo, ["rev-parse", "--verify", `${baseRef}^{commit}`]);
   const paths = baseSha === headSha
     ? []
-    : git(repo, ["diff", "--name-only", "--no-renames", baseSha, headSha]).split("\n").filter(Boolean);
+    : git(repo, ["diff", "--name-only", "--no-renames", "-z", baseSha, headSha]).split("\0").filter(Boolean);
   const apiBefore = readApiVersion(tryGit(repo, ["show", `${baseSha}:${CONTRACTS_FILE}`]));
   const apiAfter = readApiVersion(tryGit(repo, ["show", `${headSha}:${CONTRACTS_FILE}`]));
   const result = classify(paths, { apiBefore, apiAfter });

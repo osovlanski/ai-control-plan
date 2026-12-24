@@ -109,7 +109,7 @@ describe("aos-deploy: the announcement carries the cards", () => {
     onTestFinished(() => { ntfy.close(); });
     /** Merges a change with its card. */
     const merge = (name: string, more: Record<string, unknown> = {}) => {
-      const files = { [`${name}.txt`]: `${name}\n` };
+      const files = { [`docs/${name}.txt`]: `${name}\n` };
       b.g(work(b), "checkout", "-q", "-b", `try-${name}`);
       for (const [f, t] of Object.entries(files)) put(b, f, t);
       commit(b, name);
@@ -141,7 +141,7 @@ describe("aos-deploy: the announcement carries the cards", () => {
     const later = { NOW: "2026-12-23T12:30:00Z" };
     expect(await b.deploy(["--from-main"], "", later)).toMatchObject({ code: 0, out: expect.stringContaining("PASS: the new release is live") });
     expect(await b.served()).toBe(target);
-    byTheLane(b.merge());
+    byTheLane(b.merge({ "docs/more.txt": "1\n" }));
     const refused = await b.deploy(["--from-main"], "", later);
     expect(refused).toMatchObject({ code: 3, out: expect.stringMatching(/REFUSE {2}lane: #\d+ was merged without a click, but needed one: card/) });
     expect(await b.served()).toBe(target);

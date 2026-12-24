@@ -18,34 +18,54 @@ import { git, GitError, readCard } from "./pr-card.mjs";
 /** The Autopilot's publication branches: agents wrote them unattended, so itay always looks. */
 export const PUBLICATION_PREFIX = "os/";
 
-const isTest = (p) => /(^|\/)(test|tests|e2e)\/|\.(test|spec)\.[a-z]+$/.test(p);
+// Only a package's own test folder. A name alone (src/x.test.ts, src/test/) proves nothing: production can import it.
+const isTest = (p) => /^(apps|packages)\/[^/]+\/(test|e2e)\//.test(p);
 // Code that runs with the plane's authority. The web is apart (WEB_LINES): the server decides what a browser may do.
 const isServerCode = (p) => /^(apps\/(?!web\/)[^/]+|packages\/[^/]+)\/.*\.[cm]?[jt]sx?$/.test(p) && !isTest(p);
+
+// Files that hold the guards, or that everything passes through on its way to one: entry points, routes, what starts
+// a provider, and all that is reachable from outside. No list of words can tell which of their lines matters, so any
+// change to them waits. A new module can do little harm until one of these files calls it.
+const GUARD_CODE = [
+  /^apps\/api\/src\/[^/]+\.ts$/, // the server, the boot, the configuration, the contracts
+  /^apps\/api\/src\/repo\//, // worktrees: one task cannot reach the files of another
+  /^apps\/api\/src\/modules\/(harness\/|orchestrator|autopilot|publications|session-input|installed-agents|acceptance-run|project-verification|verification-coordinator|bundle-request|registry|reviews|sse)/,
+  /^apps\/(mcp|gateway-poc|notifier)\//, // reachable from outside, or installed by root
+  /^packages\/(adapters|oidc)\//,
+  /^packages\/core\/src\/(adapter|tool-floors|repository-identity|runtime-kinds|state-machine)\.ts$/,
+];
+// The tests that would notice a guard that went missing, and the helpers they are built on. The browser tests (e2e)
+// are not among them: `check` does not run them.
+const GUARD_TEST = /^apps\/mcp\/test\/|\/test\/.*(auth|approv|admission|permission|capabilit|isolat|allowlist|read-only|redact|secret|credential|oidc|cimd|client-address|agent-user|agent-launch|scope-spawn|deploy|merge-lane|pr-card|exit-evidence|mcp-|helpers\/|harness\.ts)/i;
 
 // What waits for a click besides the classes that need a human deploy. A path is enough here.
 const CLICK_PATHS = [
   ["database", (p) => p.startsWith("apps/api/src/db/")],
   ["settings", (p) => p === "apps/api/src/config.ts" || /(^|\/)\.env/.test(p)],
-  ["deploy-tool", (p) => /^scripts\/(deploy-|verify-deploy|rehearse-|pr-card|merge-lane)/.test(p)],
-  // The configuration of the checks: a change here can turn a check off and stay green.
-  ["ci", (p) => /(^|\/)(vitest|vite|playwright|eslint)\.config\.[a-z]+$|(^|\/)tsconfig[^/]*\.json$/.test(p)],
+  // Every script: CI, the box or root runs them.
+  ["scripts", (p) => /^(apps\/[^/]+\/|packages\/[^/]+\/)?scripts\/|\.sh$|^apps\/web\/build-stamp\.ts$/.test(p)],
+  // The configuration of the checks can turn a check off and stay green. So can a file that a tool finds in the
+  // root by its name, so everything there waits except the texts.
+  ["ci", (p) => /(^|\/)[^/]+\.config\.[a-z]+$|(^|\/)tsconfig[^/]*\.json$|^eval\/.*\.[cm]?[jt]s$/.test(p) || (!p.includes("/") && !/^(README|PLAN[A-Z-]*)\.md$/.test(p)) || /(^|\/)\.gitattributes$/.test(p)],
   // Markdown that tells agents what to do is code.
   ["agent-instructions", (p) => /(^|\/)(AGENTS|CLAUDE)[^/]*\.md$|(^|\/)\.(claude|codex|cursor|agents)\/|(^|\/)\.mcp\.json$/i.test(p) || p === "docs/PROJECT_MEMORY.md"],
   // The Autopilot runs what this file lists, with the commands it gives.
   ["autopilot", (p) => p === "docs/progress/backlog.yaml"],
+  ["guard-code", (p) => !isTest(p) && GUARD_CODE.some((g) => g.test(p))],
   ["sign-in", (p) => !isTest(p) && /^(apps|packages)\/.*(\/o?auth\b|oidc|credential|secret|bootstrap-token)/i.test(p)],
   ["permissions", (p) => !isTest(p) && /^(apps|packages)\/.*(permission|capabilit|isolation|authority|allowlist|read-only-pass|redaction|unix-listener)/i.test(p)],
   ["approvals", (p) => !isTest(p) && /^(apps|packages)\/.*approv/i.test(p)],
   ["admission", (p) => !isTest(p) && /^(apps|packages)\/.*admission/i.test(p)],
 ];
 
-// The same four areas also live inside large shared files (server.ts, orchestrator.ts), so in server code every
-// added or removed line is read too. A comment that only mentions a word costs a click, which is the safe side.
+// The other modules use the guards too, so in all server code every added or removed line is read. A comment that
+// only mentions a word costs a click, which is the safe side.
 const CLICK_LINES = [
   ["sign-in", /auth(?!or(?!i))|credential|secret|oidc|cookie|bearer/i],
-  ["permissions", /permission|capabilit|allowlist|sandbox|bypass|\boperate\b/i],
+  ["permissions", /permission|capabilit|allowlist|sandbox|bypass|\boperate\b|allowed\b|forbidden|\b40[13]\b|loopback|0\.0\.0\.0|127\.0\.0\.1|localhost|listen\(|agent-?user|agentLaunch|sudo|child_process|spawn\(|execFile/i],
   ["approvals", /approv/i],
   ["admission", /admission|admit/i],
+  ["test-import", /["'][^"']*\/(test|e2e)\//], // test folders are not read, so production may not use them
 ];
 
 // In the web only what sends an approval or handles its button, not every sentence with the word in it.
@@ -57,6 +77,16 @@ function changedLines(repo, from, to, file) {
   const out = git(repo, ["diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--text", from, to, "--", `:(literal)${file}`]);
   const start = out.indexOf("\n@@");
   return start < 0 ? [] : out.slice(start + 1).split("\n").filter((l) => l.startsWith("+") || l.startsWith("-"));
+}
+
+/** How a change to a test file could make it notice less, or null. */
+function weakened(lines, guards) {
+  const off = lines.find((l) => l.startsWith("+") && /\.(skip|only|todo|fails|skipIf|runIf)\b|\bx(it|describe|test)\(/.test(l));
+  if (off) return off.slice(0, 120);
+  if (!guards) return null;
+  // Most API changes only move the version number that these tests name.
+  const plain = (sign) => lines.filter((l) => l[0] === sign).map((l) => l.slice(1).replace(/(["'])2\.\d+\1/g, "VERSION")).join("\n");
+  return plain("-") === plain("+") ? null : "it guards sign-in, permissions, approvals, admission or a deploy";
 }
 
 function apiVersion(repo, commit) {
@@ -71,12 +101,17 @@ function apiVersion(repo, commit) {
 /** Why the change from..to waits for a click: [{ name, detail }], empty when it is ordinary. */
 export function clickReasons(repo, from, to, branch = "") {
   const reasons = new Map();
+  const removed = new Set(git(repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", from, to]).split("\0"));
   const add = (name, detail) => { if (!reasons.has(name)) reasons.set(name, detail); };
   if (branch.startsWith(PUBLICATION_PREFIX)) add("autopilot", `the branch ${branch} was written by the Autopilot`);
   const files = git(repo, ["diff", "--name-only", "--no-renames", "-z", from, to]).split("\0").filter(Boolean);
   for (const c of classify(files, { apiBefore: apiVersion(repo, from), apiAfter: apiVersion(repo, to) }).classes) add(c.name, c.paths[0]);
   for (const file of files) {
     for (const [name, match] of CLICK_PATHS) if (match(file)) add(name, file);
+    if (isTest(file) || /\.(test|spec)\.[a-z]+$/.test(file)) {
+      const why = removed.has(file) ? "the file is removed" : weakened(changedLines(repo, from, to, file), GUARD_TEST.test(file));
+      if (why) add("tests", `${file}: ${why}`);
+    }
     const rules = isServerCode(file) ? CLICK_LINES : isWebCode(file) ? WEB_LINES : [];
     if (!rules.length) continue;
     for (const line of changedLines(repo, from, to, file)) {

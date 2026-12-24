@@ -29,8 +29,8 @@ const BOT = "github-actions[bot]";
 const LONG_AGO = "2026-12-20T10:00:00Z";
 
 interface Pr { number: number; draft: boolean; user: { login: string }; head: { ref: string; sha: string; repo: { full_name: string } | null }; base: { ref: string }; merged: boolean; merge_commit_sha: string | null; merged_by: { login: string } | null; merged_at: string | null }
-interface Check { id: number; name: string; status: string; conclusion: string | null; app: { slug: string } }
-interface Run { id: number; head_sha: string; event: string; status: string; conclusion: string | null }
+interface Check { id: number; name: string; status: string; conclusion: string | null; app: { slug: string }; check_suite: { id: number } }
+interface Run { id: number; head_sha: string; event: string; status: string; conclusion: string | null; check_suite_id?: number; created_at?: string; pull_requests?: { number: number; base: { ref: string } }[] }
 
 /** A repository on "GitHub": a bare origin, a clone that writes to it, and what the API knows. */
 class Hub {
@@ -41,6 +41,9 @@ class Hub {
   readonly prs: Pr[] = [];
   readonly checks = new Map<string, Check[]>();
   readonly runs: Record<string, Run[]> = { "ci.yml": [], "deploy-readiness.yml": [] };
+  /** The CI runs of pull requests, and what happened to each of them (GitHub's issue events). */
+  readonly prRuns: Run[] = [];
+  readonly events = new Map<number, { event: string; created_at: string }[]>();
   readonly started: string[] = [];
   readonly refuse = new Set<number>();
   base: string;
@@ -49,7 +52,7 @@ class Hub {
     this.g(this.origin, "init", "-q", "--bare", "-b", "main");
     this.g(this.work, "init", "-q", "-b", "main");
     this.g(this.work, "remote", "add", "origin", this.origin);
-    this.write({ "a.txt": "0\n", "packages/core/src/contracts.ts": 'export const CONTROL_PLANE_API_VERSION = "2.45";\n', "apps/api/src/server.ts": "one\n" });
+    this.write({ "docs/a.txt": "0\n", "packages/core/src/contracts.ts": 'export const CONTROL_PLANE_API_VERSION = "2.45";\n', "apps/api/src/modules/usage.ts": "one\n", "apps/api/src/server.ts": "const repoAllowed = 1;\nif (repoPath && !repoAllowed(repoPath)) {\n", "apps/api/test/auth.test.ts": 'expect(version).toBe("2.45");\nexpect(status).toBe(401);\n', "apps/api/test/usage.test.ts": "it(1)\n" });
     this.g(this.work, "add", "-A"); this.g(this.work, "commit", "-q", "-m", "base");
     this.g(this.work, "push", "-q", "origin", "main");
     this.base = this.main();
@@ -66,7 +69,7 @@ class Hub {
     for (const list of Object.values(this.runs)) list.splice(0, list.length, ...(state === "never" ? [] : [{ id: 1, head_sha: sha, event, status: state ? "completed" : "in_progress", conclusion: state }]));
   }
   /** A pull request that is ready to merge by itself, unless `o` says otherwise. */
-  open(files: Record<string, string>, o: { branch?: string; card?: "none" | "stale"; draft?: boolean; user?: string; repo?: string; check?: string | null; app?: string } = {}) {
+  open(files: Record<string, string>, o: { branch?: string; card?: "none" | "stale"; draft?: boolean; user?: string; repo?: string; check?: string | null; app?: string; ranInto?: string } = {}) {
     const number = this.prs.length + 1;
     const ref = o.branch ?? `claude/x-${number}`;
     const { g, work } = { g: (...a: string[]) => this.g(this.work, ...a), work: this.work };
@@ -82,7 +85,8 @@ class Hub {
     const sha = g("rev-parse", "HEAD");
     g("push", "-q", "origin", `HEAD:refs/pull/${number}/head`);
     if (o.check !== undefined && o.check === null) this.checks.set(sha, []);
-    else this.checks.set(sha, [{ id: 1, name: "check", status: "completed", conclusion: o.check ?? "success", app: { slug: o.app ?? "github-actions" } }]);
+    else this.checks.set(sha, [{ id: 1, name: "check", status: "completed", conclusion: o.check ?? "success", app: { slug: o.app ?? "github-actions" }, check_suite: { id: number } }]);
+    this.prRuns.push({ id: number, head_sha: sha, event: "pull_request", status: "completed", conclusion: "success", check_suite_id: number, created_at: "2026-12-20T11:00:00Z", pull_requests: [{ number, base: { ref: o.ranInto ?? "main" } }] });
     const pr: Pr = { number, draft: o.draft ?? false, user: { login: o.user ?? "osovlanski" }, head: { ref, sha, repo: { full_name: o.repo ?? "o/r" } }, base: { ref: "main" }, merged: false, merge_commit_sha: null, merged_by: null, merged_at: null };
     this.prs.push(pr);
     return pr;
@@ -93,7 +97,7 @@ class Hub {
     g("merge", "-q", "--no-ff", "-m", `Merge pull request #${pr.number} from o/${pr.head.ref}`, pr.head.sha);
     g("push", "-q", "origin", "HEAD:main");
     Object.assign(pr, { merged: true, merge_commit_sha: g("rev-parse", "HEAD"), merged_by: { login: by }, merged_at: LONG_AGO });
-    this.checks.set(pr.merge_commit_sha!, ["check", "readiness"].map((name, id) => ({ id, name, status: "completed", conclusion: "success", app: { slug: "github-actions" } })));
+    this.checks.set(pr.merge_commit_sha!, ["check", "readiness"].map((name, id) => ({ id, name, status: "completed", conclusion: "success", app: { slug: "github-actions" }, check_suite: { id: 0 } })));
     return pr.merge_commit_sha!;
   }
   /** Makes this the repository that the local GitHub answers for. */
@@ -133,7 +137,7 @@ beforeAll(async () => {
       const p = url.pathname.replace("/repos/o/r", "");
       if (req.method !== "GET" && req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, {});
       let m = /^\/actions\/workflows\/([a-z.-]+)\/runs$/.exec(p);
-      if (m) return send(200, { workflow_runs: hub.runs[m[1]!]!.filter((r) => r.head_sha === url.searchParams.get("head_sha")) });
+      if (m) return send(200, { workflow_runs: (url.searchParams.get("event") === "pull_request" ? hub.prRuns : hub.runs[m[1]!]!).filter((r) => r.head_sha === url.searchParams.get("head_sha")) });
       m = /^\/actions\/workflows\/([a-z.-]+)\/dispatches$/.exec(p);
       if (m) { hub.started.push(`${m[1]} on ${(JSON.parse(body) as { ref: string }).ref}`); return send(204); }
       m = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(p);
@@ -142,7 +146,10 @@ beforeAll(async () => {
       if (m) return send(200, hub.prs.filter((x) => x.merge_commit_sha === m![1]));
       m = /^\/commits\/([0-9a-f]{40})$/.exec(p);
       if (m) return send(200, { commit: { committer: { date: mainDate } } });
-      if (p === "/pulls") return send(200, hub.prs.filter((x) => !x.merged));
+      const paged = <T,>(list: T[]) => { const n = Number(url.searchParams.get("page")); return list.slice((n - 1) * 100, n * 100); };
+      if (p === "/pulls") return send(200, paged(hub.prs.filter((x) => !x.merged)));
+      m = /^\/issues\/(\d+)\/events$/.exec(p);
+      if (m) return send(200, paged(hub.events.get(Number(m[1])) ?? []));
       m = /^\/pulls\/(\d+)\/merge$/.exec(p);
       if (m && req.method === "PUT") {
         const pr = hub.prs[Number(m[1]) - 1]!;
@@ -175,14 +182,21 @@ describe("merge-lane: which pull requests wait for a click", () => {
 
   it("an ordinary change with a card that fits needs none", async () => {
     const h = new Hub();
-    const pr = h.open({ "apps/api/src/server.ts": "one\ntwo\n", "apps/web/src/x.tsx": "// says approved\n", "docs/y.md": "approval\n", "apps/api/test/auth.test.ts": "approve(admission)\n" });
+    const pr = h.open({
+      "apps/api/src/modules/usage.ts": "one\ntwo\n", "apps/web/src/x.tsx": "// says approved\n", "docs/y.md": "approval\n",
+      "apps/api/test/auth.test.ts": 'expect(version).toBe("2.46");\nexpect(status).toBe(401);\n', "apps/api/test/usage.test.ts": "it(1)\nit(2) // approve\n", "apps/web/e2e/remote-auth.spec.ts": "x\n",
+    });
     expect(await reasonsOf(h, pr)).toEqual({ code: 0, names: [] });
   });
 
   it.each([
     ["apps/api/src/db/migrations/090_x.sql", "migration"], ["apps/api/src/db/index.ts", "database"],
     ["pnpm-lock.yaml", "deps"], ["setup/aos-hold", "host"], ["apps/api/src/config.ts", "settings"], [".env.example", "settings"],
-    ["scripts/merge-lane.mjs", "deploy-tool"], ["scripts/merge-lane-run.mjs", "deploy-tool"], ["scripts/pr-card-make.mjs", "deploy-tool"],
+    ["scripts/merge-lane.mjs", "scripts"], ["scripts/pr-card-make.mjs", "scripts"], ["scripts/test-native-codex.mjs", "scripts"], ["apps/notifier/scripts/install.sh", "scripts"],
+    [".pnpmfile.cjs", "deps"], ["docs/.gitattributes", "ci"], ["some-new-tool.rc", "ci"], ["apps/web/diy.config.ts", "ci"],
+    ["apps/api/src/server.ts", "guard-code"], ["apps/api/src/plane.ts", "guard-code"], ["apps/api/src/modules/orchestrator.ts", "guard-code"], ["apps/api/src/repo/git.ts", "guard-code"],
+    ["packages/adapters/src/claude.ts", "guard-code"], ["apps/mcp/src/service.ts", "guard-code"], ["apps/mcp/src/config.ts", "guard-code"], ["apps/gateway-poc/src/gateway.ts", "guard-code"],
+    ["apps/api/test/workspace-isolation.test.ts", "tests"], ["apps/api/test/helpers/x.ts", "tests"], ["apps/mcp/test/service.test.ts", "tests"],
     [".github/workflows/merge-lane.yml", "ci"], ["apps/api/vitest.config.ts", "ci"], ["eslint.config.mjs", "ci"], ["tsconfig.base.json", "ci"],
     ["AGENTS.md", "agent-instructions"], ["docs/PROJECT_MEMORY.md", "agent-instructions"], [".claude/settings.json", "agent-instructions"],
     ["docs/progress/backlog.yaml", "autopilot"],
@@ -197,7 +211,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
 
   it("a line about one of the four areas counts in a shared file, added or removed", async () => {
     const h = new Hub();
-    const file = "apps/api/src/server.ts";
+    const file = "apps/api/src/modules/usage.ts";
     const added = h.open({ [file]: "one\napp.get(x, { config: { auth: null } })\n" });
     expect(await reasonsOf(h, added)).toEqual({ code: 3, names: ["sign-in"] });
     h.merge(added, "osovlanski");
@@ -207,17 +221,47 @@ describe("merge-lane: which pull requests wait for a click", () => {
     expect((await reasonsOf(h, h.open({ "apps/web/src/x.tsx": "await api.approveTaskPlan(id)\n" }))).names).toEqual(["approvals"]);
   });
 
+  it("one-line edits that turn a guard off wait (the cases of the review of #639)", async () => {
+    const h = new Hub();
+    expect((await reasonsOf(h, h.open({ "apps/api/src/server.ts": "const repoAllowed = 1;\nif (false) {\n" }))).code).toBe(3);
+    expect((await reasonsOf(h, h.open({ "apps/api/src/plane.ts": 'app.listen({ host: "0.0.0.0" })\n' }))).code).toBe(3);
+    expect((await reasonsOf(h, h.open({ "packages/adapters/src/claude.ts": "return undefined;\n" }))).code).toBe(3);
+    // The same words in a module that is no guard file.
+    for (const line of ["if (repoAllowed(p)) go()", 'listen("::")', "execFile(cmd)", "reply.code(403)", 'import { x } from "../../test/helpers/x.js"']) {
+      expect((await reasonsOf(h, h.open({ "apps/api/src/modules/usage.ts": `one\n${line}\n` }))).code, line).toBe(3);
+    }
+  });
+
+  it("production code with a test's name is still production code", async () => {
+    const h = new Hub();
+    for (const file of ["apps/api/src/test/x.ts", "apps/api/src/modules/x.test.ts"]) {
+      expect((await reasonsOf(h, h.open({ [file]: "bypass permission\n" }))).names, file).toContain("permissions");
+    }
+  });
+
+  it("a test that is removed or switched off waits, and so does any other edit of a guard's test", async () => {
+    const h = new Hub();
+    const without = (file: string) => {
+      const pr = h.open({ "docs/a.txt": `${file}\n` });
+      h.g(h.work, "rm", "-q", file); h.g(h.work, "commit", "-q", "-m", "remove");
+      return { ...pr, head: { ...pr.head, sha: h.g(h.work, "rev-parse", "HEAD") } };
+    };
+    for (const file of ["apps/api/test/auth.test.ts", "apps/api/test/usage.test.ts"]) expect((await reasonsOf(h, without(file))).names, file).toContain("tests");
+    expect((await reasonsOf(h, h.open({ "apps/api/test/usage.test.ts": "it.skip(1)\n" }))).names).toEqual(["tests"]);
+    expect((await reasonsOf(h, h.open({ "apps/api/test/auth.test.ts": 'expect(version).toBe("2.46");\nexpect(status).toBe(200);\n' }))).names).toEqual(["tests"]);
+  });
+
   it("a .gitattributes in the same change cannot hide the lines", async () => {
     const h = new Hub();
-    const pr = h.open({ ".gitattributes": "*.ts binary\n", "apps/api/src/server.ts": "one\nbypassPermissions\n" });
-    expect((await reasonsOf(h, pr)).names).toEqual(["permissions"]);
+    const pr = h.open({ ".gitattributes": "*.ts binary\n", "apps/api/src/modules/usage.ts": "one\nbypassPermissions\n" });
+    expect((await reasonsOf(h, pr)).names).toEqual(["ci", "permissions"]);
   });
 
   it("an Autopilot branch, and a missing or outdated card, wait", async () => {
     const h = new Hub();
-    expect((await reasonsOf(h, h.open({ "a.txt": "1\n" }, { branch: "os/item-1" }))).names).toEqual(["autopilot"]);
-    expect((await reasonsOf(h, h.open({ "a.txt": "2\n" }, { card: "none" }))).names).toEqual(["card"]);
-    expect((await reasonsOf(h, h.open({ "a.txt": "3\n" }, { card: "stale" }))).names).toEqual(["card"]);
+    expect((await reasonsOf(h, h.open({ "docs/a.txt": "1\n" }, { branch: "os/item-1" }))).names).toEqual(["autopilot"]);
+    expect((await reasonsOf(h, h.open({ "docs/a.txt": "2\n" }, { card: "none" }))).names).toEqual(["card"]);
+    expect((await reasonsOf(h, h.open({ "docs/a.txt": "3\n" }, { card: "stale" }))).names).toEqual(["card"]);
   });
 });
 
@@ -225,8 +269,8 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
   it("merges the oldest one that qualifies, starts the checks on main, and the box accepts it", async () => {
     const h = new Hub();
     h.open({ "setup/x": "1\n" });
-    const pr = h.open({ "a.txt": "1\n" });
-    h.open({ "b.txt": "1\n" });
+    const pr = h.open({ "docs/a.txt": "1\n" });
+    h.open({ "docs/b.txt": "1\n" });
     const r = await h.lane();
     expect(r).toMatchObject({ code: 0, out: expect.stringContaining("#1 does not merge by itself: it waits for a click: host.") });
     expect(h.merged()).toEqual([pr.number]);
@@ -236,7 +280,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
 
   it("waits while main is being checked, and goes on when it is green", async () => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" }); h.open({ "b.txt": "1\n" });
+    h.open({ "docs/a.txt": "1\n" }); h.open({ "docs/b.txt": "1\n" });
     await h.lane();
     h.mainIs(null, "workflow_dispatch");
     expect((await h.lane()).out).toContain("main is still being checked");
@@ -248,7 +292,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
 
   it("a red main stops it", async () => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" });
+    h.open({ "docs/a.txt": "1\n" });
     h.mainIs("failure");
     expect(await h.lane()).toMatchObject({ code: 0, out: expect.stringContaining("main is red: ci.yml ended failure") });
     expect(h.merged()).toEqual([]);
@@ -256,7 +300,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
 
   it("starts checks on main that never ran, but gives a fresh push time first", async () => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" });
+    h.open({ "docs/a.txt": "1\n" });
     h.mainIs("never");
     mainDate = new Date().toISOString();
     try {
@@ -271,25 +315,46 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
   it.each([
     ["a draft", { draft: true }], ["a fork", { repo: "stranger/r" }], ["another author", { user: "stranger" }],
     ["a red check", { check: "failure" }], ["no check", { check: null }], ["a check from another app", { app: "stranger" }],
+    ["a check that ran for another base", { ranInto: "claude/other" }],
     ["no card", { card: "none" as const }], ["an Autopilot branch", { branch: "os/item-1" }],
   ])("%s does not merge", async (_name, o) => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" }, o);
+    h.open({ "docs/a.txt": "1\n" }, o);
     expect(await h.lane()).toMatchObject({ code: 0, out: expect.stringContaining("Nothing to merge.") });
     expect(h.merged()).toEqual([]);
   });
 
   it("one that GitHub cannot merge does not hold the next", async () => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" }); h.open({ "b.txt": "1\n" });
+    h.open({ "docs/a.txt": "1\n" }); h.open({ "docs/b.txt": "1\n" });
     h.refuse.add(1);
     expect((await h.lane()).out).toContain("#1 could not merge: HTTP 405 Pull Request is not mergeable");
     expect(h.merged()).toEqual([2]);
   });
 
+  it("after a change of base CI has to run again", async () => {
+    const h = new Hub();
+    h.open({ "docs/a.txt": "1\n" });
+    h.events.set(1, [{ event: "base_ref_changed", created_at: "2026-12-20T12:00:00Z" }]);
+    expect((await h.lane()).out).toContain("its base changed after CI ran");
+    h.events.set(1, [{ event: "base_ref_changed", created_at: "2026-12-20T10:00:00Z" }]);
+    await h.lane();
+    expect(h.merged()).toEqual([1]);
+  });
+
+  it("a hundred pull requests of strangers do not hide ours", async () => {
+    const h = new Hub();
+    const pr = h.open({ "docs/a.txt": "1\n" });
+    for (let i = 0; i < 100; i++) h.prs.unshift({ ...pr, user: { login: "stranger" } });
+    pr.number = h.prs.length; h.prRuns[0]!.pull_requests![0]!.number = pr.number;
+    h.g(h.work, "push", "-q", "origin", `${pr.head.sha}:refs/pull/${pr.number}/head`);
+    await h.lane();
+    expect(h.merged()).toEqual([pr.number]);
+  });
+
   it("a branch that moved after it was listed is left for the next run", async () => {
     const h = new Hub();
-    const pr = h.open({ "a.txt": "1\n" });
+    const pr = h.open({ "docs/a.txt": "1\n" });
     h.g(h.work, "commit", "-q", "--allow-empty", "-m", "later"); h.g(h.work, "push", "-q", "origin", `HEAD:refs/pull/${pr.number}/head`);
     expect((await h.lane()).out).toContain("it changed just now");
     expect(h.merged()).toEqual([]);
@@ -297,7 +362,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
 
   it("--dry-run changes nothing", async () => {
     const h = new Hub();
-    h.open({ "a.txt": "1\n" });
+    h.open({ "docs/a.txt": "1\n" });
     expect((await h.lane(["--dry-run"])).out).toContain("Would merge #1");
     expect([h.merged(), h.started]).toEqual([[], []]);
   });
@@ -306,7 +371,7 @@ describe("merge-lane-run: merges one ordinary pull request", () => {
 describe("deploy-gate: a merge without a click is judged again on the box", () => {
   it.each([
     ["one that needed a click", { "apps/api/src/auth/index.ts": "x\n" }, {}, "sign-in"],
-    ["one without a card", { "a.txt": "1\n" }, { card: "none" as const }, "card"],
+    ["one without a card", { "docs/a.txt": "1\n" }, { card: "none" as const }, "card"],
   ])("%s is refused", async (_name, files, o, why) => {
     const h = new Hub();
     const sha = h.merge(h.open(files as Record<string, string>, o), BOT);
@@ -320,7 +385,7 @@ describe("deploy-gate: a merge without a click is judged again on the box", () =
 
   it("what a merge commit slips in beside its branch counts too", async () => {
     const h = new Hub();
-    const pr = h.open({ "a.txt": "1\n" });
+    const pr = h.open({ "docs/a.txt": "1\n" });
     h.merge(pr, BOT);
     h.write({ "apps/api/src/auth/index.ts": "x\n" });
     h.g(h.work, "add", "-A"); h.g(h.work, "commit", "-q", "--amend", "--no-edit"); h.g(h.work, "push", "-q", "-f", "origin", "HEAD:main");
