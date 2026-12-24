@@ -223,8 +223,8 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     const workspace = page.getByRole("region", { name: "Mission workspace" });
     await openDetails(workspace);
     const detail = page.locator(".task-detail");
-    await expect(detail.getByRole("heading", { name: existingId, exact: true })).toBeVisible();
-    await expect(detail.getByText(existingGoal, { exact: true })).toBeVisible();
+    await expect(detail.locator(".task-detail-id")).toHaveText(existingId);
+    await expect(detail.getByRole("heading", { name: existingGoal, exact: true })).toBeVisible();
 
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
     const goal = "Check private Web progress [FAKE:APPROVAL]";

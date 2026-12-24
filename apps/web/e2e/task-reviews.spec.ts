@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { TaskReviews } from "@agent-plane/core";
-import { A, B, boot, type Harness } from "./harness.js";
+import { A, B, boot, type Harness, openTile } from "./harness.js";
 
 // API 2.48: a real target task and a real review of its commit, by fake assistants, shown in mission detail.
 let h: Harness;
@@ -50,7 +50,7 @@ test("shows the plane's verdict over the reviewer's score, and leads the review 
 
   const page = await h.openApp(context);
   await page.goto(`${h.origin}/#/missions/${taskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Reviews", exact: true }).click();
+  await openTile(page, "Checks");
   const panel = page.getByRole("region", { name: "Mission reviews", exact: true });
   const item = panel.getByRole("listitem", { name: "Review round 1" });
   await expect(item.locator("[data-verdict]")).toHaveText("Changes requested");
@@ -66,7 +66,7 @@ test("shows the plane's verdict over the reviewer's score, and leads the review 
   }
 
   await page.goto(`${h.origin}/#/missions/${served.reviewTaskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Reviews", exact: true }).click();
+  await openTile(page, "Checks");
   await expect(page.getByRole("region", { name: "Mission reviews", exact: true })).toContainText(`This mission is a review of ${taskId}`);
 });
 
@@ -81,7 +81,7 @@ test("a person asks for a review, sends its findings back to be fixed, and revie
   await h.waitForState(taskId, "COMPLETED");
 
   const page = await h.openApp(context);
-  const reviewsTab = () => page.locator(".task-detail").getByRole("button", { name: "Reviews", exact: true }).click();
+  const reviewsTab = () => openTile(page, "Checks");
   const panel = page.getByRole("region", { name: "Mission reviews", exact: true });
   await page.goto(`${h.origin}/#/missions/${taskId}`);
   await reviewsTab();
@@ -109,6 +109,7 @@ test("a person asks for a review, sends its findings back to be fixed, and revie
   await api.dispose();
 
   await panel.getByRole("link", { name: made!.taskId }).click();
+  await expect(page.locator(".task-detail-id")).toHaveText(made!.taskId);
   await reviewsTab();
   await expect(panel).toContainText(`This mission fixes what round 1 found in ${taskId}`);
   await panel.getByRole("button", { name: "Ask for a review" }).click();

@@ -1603,3 +1603,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
 - A review with nothing written before it stays an ordinary read-only part.
 - **Gap until the review loop's slice 4:** a review reads one task's diff and counts only that task's runs, so a review of the last part does not cover the plan.
+
+## 2026-12-24: Mission details is the answer and six tiles (SHIPPED)
+
+- `#/missions/<id>` had ten tabs named after our own records. It now shows the answer, then Time, Changes, Checks, Usage, Agent and Setup (`mission-tiles.ts`), one open at a time. New evidence goes in the tile whose question it answers, folded if it is technical; it does not get a tile of its own.
+- What waits for the person (an approval, a comparison to decide, a plan) stays above the tiles, never inside one.
+- The time bars come from the gaps between a run's events, so they are an estimate of what the agent was doing, not a measurement by the provider.
