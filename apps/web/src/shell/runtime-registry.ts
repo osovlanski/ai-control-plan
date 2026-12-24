@@ -104,11 +104,16 @@ export function lifecycleDigest(lifecycle: AssistantLifecycle): string {
   ].join(" · ");
 }
 
-/** The header count, e.g. "3 agents · 2 ready · 1 not ready". Counts the standings the rows show. */
+/** An active cooldown wins over Ready: routing skips that runtime, so a green "Ready" would mislead. */
+export function shownStanding(standing: ReturnType<typeof agentStanding>, coolingDown: boolean): ReturnType<typeof agentStanding> {
+  return coolingDown && standing.label === "Ready" ? { label: "Cooling down", tone: "warn" } : standing;
+}
+
+/** The header count, e.g. "3 agents · 2 ready · 1 cooling down". Counts the standings the rows show. */
 export function agentTally(standings: readonly string[]): string {
   const count = (label: string) => standings.filter((s) => s === label).length;
   const parts = [`${standings.length} ${standings.length === 1 ? "agent" : "agents"}`];
-  for (const [label, text] of [["Ready", "ready"], ["Not ready", "not ready"], ["Disabled", "disabled"], ["Enabled", "enabled"]] as const) {
+  for (const [label, text] of [["Ready", "ready"], ["Cooling down", "cooling down"], ["Not ready", "not ready"], ["Disabled", "disabled"], ["Enabled", "enabled"]] as const) {
     if (count(label)) parts.push(`${count(label)} ${text}`);
   }
   return parts.join(" · ");

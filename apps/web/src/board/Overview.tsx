@@ -14,8 +14,8 @@ export function SystemOverview({ pulse, loading, error, hasSnapshot, attentionSe
     <div className="workspace-status">
       <span className="stat tone-active"><b>{count(pulse.running)}</b><span><i /> running</span></span>
       <button className="stat stat-action tone-human" onClick={onAttention} aria-pressed={attentionSelected}><b>{count(pulse.attention)}</b><span><i /> need you</span></button>
-      <span className="stat tone-resource"><b>{count(pulse.waiting)}</b><span><i /> waiting for the scheduler</span></span>
-    <div className="overview-rest"><span><b>{count(pulse.ready)}</b> ready to start</span><span><b>{count(pulse.settled)}</b> settled</span>{pulse.unknown > 0 && <span><b>{count(pulse.unknown)}</b> runtime unknown</span>}</div>
+      <span className="stat tone-resource"><b>{count(pulse.waiting)}</b><span><i /> waiting</span></span>
+    <div className="overview-rest"><span><b>{count(pulse.ready)}</b> not started</span><span><b>{count(pulse.settled)}</b> finished</span>{pulse.unknown > 0 && <span><b>{count(pulse.unknown)}</b> status unknown</span>}</div>
     </div>
     {error && hasSnapshot && <p className="fine-print">Last successful task snapshot.</p>}
   </section>;

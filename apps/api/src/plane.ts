@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { admissionBootMode } from "./modules/admission-boot.js";
 import { admitted } from "./modules/task-admission.js";
+import { createAnthropicPriceSource } from "./modules/anthropic-prices.js";
 import { buildGuardedServer, buildServer } from "./server.js";
 import { EventRetention } from "./modules/retention.js";
 import { scheduleDailyJobs } from "./modules/jobs.js";
@@ -37,7 +38,7 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
   // Read before the server exists. Without a readable, unsealed state a guarded plane serves diagnostics and does nothing else.
   const diagnostics = guarded && admissionBootMode(db, config, () => new Date(), message => console.error(message)) === "diagnostics";
   const maintenance = maintenanceMode || diagnostics;
-  const built = (guarded ? buildGuardedServer : buildServer)({ config, db, maintenance });
+  const built = (guarded ? buildGuardedServer : buildServer)({ config, db, maintenance, priceSource: createAnthropicPriceSource() });
   const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore, admission } = built;
   // Boot recovery decides every unfinished session on the premise that nothing is running: until it is
   // done, no sweep and no event starts anything (#272 round 6).
@@ -78,7 +79,7 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
     // API 2.48: a review that ended with the previous process still gets its verdict recorded.
     await built.reviews.reconcile((taskId) => built.reviewLoops.forget(taskId));
     built.releaseBoot();
-    // API 2.51: a loop takes its next step from wherever the last process left the work.
+    // API 2.52: a loop takes its next step from wherever the last process left the work.
     built.reviewLoops.start();
     // P0-7b (§C.5): a restored database gets its one reconciliation now, off the boot path. It reads
     // GitHub and the disk and launches nothing; a start stays refused until its report is read back.

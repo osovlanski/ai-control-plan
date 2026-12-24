@@ -162,7 +162,7 @@ export function reviewVerdict(input: {
   return missing.length ? { status: "incomplete", reasons: missing } : { status: "pass", reasons: [] };
 }
 
-/** API 2.51: reviews one approval may start. Our own reviews that did not pass by the third rarely passed later. */
+/** API 2.52: reviews one approval may start. Our own reviews that did not pass by the third rarely passed later. */
 export const REVIEW_LOOP_MAX_ROUNDS = 3;
 /**
  * `max_rounds`: every review it may start ran and none passed. `no_progress`: a fix left as many blocking
@@ -172,7 +172,7 @@ export const REVIEW_LOOP_MAX_ROUNDS = 3;
  */
 export type ReviewLoopStop = "max_rounds" | "no_progress" | "budget" | "incomplete" | "review_unusable" | "work_failed" | "refused" | "person";
 
-/** API 2.51: review, fix and review again, on one approval, until the plane's verdict is a pass or a limit is met. */
+/** API 2.52: review, fix and review again, on one approval, until the plane's verdict is a pass or a limit is met. */
 export interface ReviewLoop {
   id: string;
   /** Where the chain of reviews and fixes began. */
@@ -244,7 +244,7 @@ export interface TaskReviews {
   /** Newest first. */
   /** API 2.49: set when this task is itself a fix: the reviewed task and the round it answers. */
   fixOf: { taskId: string; round: number } | null;
-  /** API 2.51: the newest review loop over this work. */
+  /** API 2.52: the newest review loop over this work. */
   loop: ReviewLoop | null;
   reviews: TaskReview[];
 }

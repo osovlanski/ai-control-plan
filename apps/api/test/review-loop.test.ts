@@ -1,5 +1,5 @@
 /**
- * The review loop (API 2.51) over HTTP, with fake assistants. The reviewer's report for each round is queued by
+ * The review loop (API 2.52) over HTTP, with fake assistants. The reviewer's report for each round is queued by
  * the test and handed over in its prompt, so one approval can meet a different verdict every round.
  */
 import { execFileSync } from "node:child_process";

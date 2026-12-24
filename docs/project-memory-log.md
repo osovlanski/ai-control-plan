@@ -1608,14 +1608,20 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A subtask that waited on siblings starts at the last one's commit. A review of it now reads from the base of the first of those parts, counts who worked on any of them, and judges the change against the parent's goal. Before this, tests by one vendor hid code by another, and the code's own vendor could review it as independent.
 - The line of parts comes from the recorded `dependency.base` events (`from`), not from what the subtask was told to wait on: a wait can be changed after the work was done. A part built on no other is still read alone.
 
-## 2026-12-24: one approval reviews, fixes and reviews again until it passes (API 2.51)
+## 2026-12-24: one approval reviews, fixes and reviews again until it passes (API 2.52)
 
-- Slice 4 of the review loop: `POST /api/tasks/:id/review-loop` and `/stop`, tables `review_loops` and `review_loop_tasks` (migration 075), `modules/review-loop.ts`, one button under Checks on the mission page, `aos task review-loop`.
+- Slice 4 of the review loop: `POST /api/tasks/:id/review-loop` and `/stop`, tables `review_loops` and `review_loop_tasks` (migration 076), `modules/review-loop.ts`, one button under Checks on the mission page, `aos task review-loop`.
 - The loop decides order and stops only. The router still picks who runs, `ReviewService` still refuses, and the plane's verdict is the only thing that ends a loop as passed. It merges nothing.
 - No step is stored. Each pass reads the chain of reviews and fixes and starts at most one task, so a restart or a missed event repeats nothing. A step whose start a crash prevented is forgotten and taken again.
 - Stops: 3 reviews, a fix that left as many blocking findings, or 1.5 times the work's own tokens (at least 150,000, cache reads left out). **The token limit is checked before each start, so one run can pass it.** Usage that an assistant did not report is unknown, never zero, and then only the review count limits the loop.
 - An account at its limit makes the loop wait, not pick a reviewer of the same vendor. A refusal nothing will change ends it with the reason.
 - With `execution.harnessModes.single` off the plane runs no checks, so no review can pass and a loop is refused (`no_plane_checks`). Single reviews still work.
+
+## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
+
+- The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
+- `applicablePrices` took the cheapest revision that had not expired, so a price increase would have been hidden for up to 60 days. The newest revision now wins.
+- Only the real entry (`plane.ts`) installs the source. A server built in a test never reaches the network on a refresh.
 
 ## 2026-12-24: Mission details is the answer and six tiles (SHIPPED)
 

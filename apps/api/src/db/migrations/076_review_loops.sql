@@ -1,4 +1,4 @@
--- A review loop (API 2.51): a person's one approval to review a task, have its findings fixed and review the
+-- A review loop (API 2.52): a person's one approval to review a task, have its findings fixed and review the
 -- fix, up to a limit. What it does next is read from the reviews and fixes themselves, never from here.
 CREATE TABLE review_loops (
   id           TEXT PRIMARY KEY,

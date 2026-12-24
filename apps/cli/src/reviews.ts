@@ -1,6 +1,6 @@
 /**
  * `aos task reviews`, `review`, `fix` and `review-loop`: the CLI side of `/api/tasks/:id/reviews` (API 2.48),
- * its fix route (API 2.49) and the loop of both (API 2.51). The plane computes the verdict; this file prints it and never derives one.
+ * its fix route (API 2.49) and the loop of both (API 2.52). The plane computes the verdict; this file prints it and never derives one.
  */
 import { REVIEW_LOOP_STOP_TEXT, type ReviewLoop, type TaskReview, type TaskReviews } from "@agent-plane/core";
 import { PlaneError, type PlaneClient } from "./client.js";

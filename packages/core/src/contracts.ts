@@ -232,12 +232,15 @@
 // `canFix`; `TaskReviews` adds `fixOf`. Not on the public listener.
 // 2.50 (no migration): `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`
 // (`{ goal, after, status, reviewers }`, or null) instead of in `parts`. An approval creates exactly `parts`.
-// 2.51 (additive, migration 075): POST /api/tasks/:id/review-loop (commands.write, body `{ maxRounds?, maxTokens? }`)
+// 2.51 (migration 075): `GET /api/models` adds `priceProposals`: prices read from the provider's own page that differ
+// from the catalog, are missing in it or are about to expire. `POST /api/models/prices/approve` (`commands.write`)
+// with `{ proposals: [digest] }` enters exactly those, all or none; 409 with the current list when one has changed.
+// 2.52 (additive, migration 076): POST /api/tasks/:id/review-loop (commands.write, body `{ maxRounds?, maxTokens? }`)
 // is one approval to review a task, fix what the review found and review the fix, until the verdict is `pass` or a
 // limit is met; 201 with a `ReviewLoop`. At most 3 reviews. It may be asked for before the task has ended. Refusals
 // carry `reason`, among them `loop_running`, `already_passed` and `no_plane_checks`. POST /api/tasks/:id/review-loop/stop starts nothing
 // more and leaves the current run alone; 409 `no_loop`. `TaskReviews` adds `loop`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.51";
+export const CONTROL_PLANE_API_VERSION = "2.52";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -1,6 +1,8 @@
 import { describeState, nextStep, type FieldPulse } from "../orbital.js";
 import { executionRead, missionState, overviewGroup, type Mission, type OverviewGroup } from "./execution.js";
 import type { Snapshot } from "./useMissionSnapshot.js";
+import { chatTurn } from "../shell/chat-turn.js";
+import { RichText } from "../shell/RichText.js";
 import { MissionStatus, StatusDot } from "../ui.js";
 
 const ATTENTION = ["WAITING_INPUT", "AWAITING_APPROVAL", "LIMIT_PAUSED"];
@@ -40,26 +42,28 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
     assistant: executionRead(live.detail, live.sessions).assistants.join(", ") || undefined,
     pauseKind, resourceWait: live.detail.resourceWait ?? null,
   }) : described.reason;
+  const finished = state === "COMPLETED" || state === "FAILED";
+  const answer = live && state === "COMPLETED" ? chatTurn(live.events, true).reply?.text ?? null : null;
   const action = needsYou ? "Review and decide" : state === "RUNNING" || state === "ROUTING" ? "Watch this mission" : "Open mission";
   const counts: Array<[number, string]> = [
-    [pulse.attention, "need you"], [pulse.running, "running"], [pulse.waiting, "waiting for the scheduler"],
-    [pulse.ready, "ready to start"], [pulse.unknown, "runtime unknown"], [pulse.settled, "settled"],
+    [pulse.attention, "need you"], [pulse.running, "running"], [pulse.waiting, "waiting"],
+    [pulse.ready, "not started"], [pulse.unknown, "status unknown"], [pulse.settled, "finished"],
   ];
   const list = tasks.slice(0, MISSIONS_SHOWN);
   // The board already orders needs-you, running, rest; the group sizes are the pulse counts.
   const groups: Array<[OverviewGroup, string, number]> = [
     ["needs-you", "Needs you", pulse.attention], ["running", "Running", pulse.running],
-    ["other", "Other", pulse.total - pulse.attention - pulse.running],
+    ["other", "Everything else", pulse.total - pulse.attention - pulse.running],
   ];
 
   return <>
     <section className={`calm-overview calm-${described.tone}`} aria-label="Current mission">
       <div className="calm-top">
-        <span className="eyebrow">{needsYou ? "Needs you" : "Current mission"}</span>
+        <span className="eyebrow">{needsYou ? "Needs you" : finished ? "Latest result" : "Current mission"}</span>
         <span className={`badge has-status-dot tone-${described.tone}`}><StatusDot state={state} pauseKind={pauseKind} />{described.label}</span>
       </div>
       <h2 title={current.goal}>{current.goal}</h2>
-      <p className="calm-reason">{next}</p>
+      {answer ? <div className="calm-answer"><RichText text={answer} /></div> : <p className="calm-reason">{next}</p>}
       <div className="calm-actions">
         <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)} disabled={unread}>{action}</button>
         {others.length > 0 && <button type="button" className="btn" onClick={() => onSelect(others[0]!.id)}>
@@ -86,7 +90,7 @@ export function CalmOverview({ tasks, current, snapshot, pulse, loading, error, 
           </ul>
         </section>;
       })}
-      {tasks.length > MISSIONS_SHOWN && <button type="button" className="calm-link" onClick={onShowAll}>All {tasks.length} on the Map</button>}
+      {tasks.length > MISSIONS_SHOWN && <button type="button" className="calm-link" onClick={onShowAll}>Show all {tasks.length}</button>}
     </section>}
   </>;
 }

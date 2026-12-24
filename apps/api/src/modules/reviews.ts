@@ -277,7 +277,7 @@ export class ReviewService {
     if (this.d.revisionRequired) throw new ReviewError(409, "composer_revision_required", "composer.requireRevision is on, and a review runs without a composed profile");
   }
 
-  /** API 2.51: a loop may be asked for before the work has ended, but not on work that no review or fix may touch. */
+  /** API 2.52: a loop may be asked for before the work has ended, but not on work that no review or fix may touch. */
   refuseLoop(taskId: string): void {
     const target = this.d.tasks.get(taskId);
     if (!target) throw new ReviewError(404, "not_found", "not found");

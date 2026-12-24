@@ -46,7 +46,7 @@
   margin-bottom: 14px;
 }
 .decision-strip > div {
-  background: rgba(8, 13, 19, 0.85);
+  background: var(--surface-solid);
   padding: 11px 13px;
   min-width: 0;
 }

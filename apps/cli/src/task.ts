@@ -133,7 +133,7 @@ Write:
                                commands.write). By default the assistant that did the work fixes it.
                                Review the new task when it ends.
   review-loop <id>             review, fix and review again until a review passes, at most 3 reviews
-                               (POST /api/tasks/:id/review-loop, API 2.51; commands.write). It stops
+                               (POST /api/tasks/:id/review-loop, API 2.52; commands.write). It stops
                                early when a fix does not help or its token limit is used up. It may be
                                asked for before the task ends, and it merges nothing.
   review-loop <id> --stop      start nothing more; the step that runs now ends by itself

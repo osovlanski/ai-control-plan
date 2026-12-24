@@ -1,6 +1,6 @@
 /**
  * Reviews of a mission (API 2.48), in task detail: `GET /api/tasks/:id/reviews` printed as served, and the
- * starts a person can make from it: a review, a fix round (API 2.49), and a loop of both (API 2.51). The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
+ * starts a person can make from it: a review, a fix round (API 2.49), and a loop of both (API 2.52). The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
  * what it is, a trend that decides nothing. A reviewer's text is untrusted and is only ever text.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,7 +29,7 @@ export function reviewsProblem(body: unknown, taskId: string): string | null {
   if (!isObject(body)) return "not an object";
   if (body.taskId !== taskId) return `taskId is ${JSON.stringify(body.taskId)}`;
   if (!Array.isArray(body.reviews)) return "reviews is not a list";
-  // Absent on a plane older than API 2.51.
+  // Absent on a plane older than API 2.52.
   if (body.loop != null && (!isObject(body.loop) || !["running", "passed", "stopped"].includes(String(body.loop.state)) || typeof body.loop.tipTaskId !== "string")) return "the review loop has no known state";
   for (const v of body.reviews as unknown[]) {
     const r = isObject(v) ? v : {};

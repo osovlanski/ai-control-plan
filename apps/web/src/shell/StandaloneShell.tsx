@@ -51,8 +51,8 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
       onClose={historyOpen ? () => setHistoryOpen(false) : undefined} />
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
-        <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>
-          <p>Set a goal. Inspect the route. Follow the work here.</p></div>
+        <div className="shell-welcome"><h1>What are we working on?</h1>
+          <p>Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p></div>
         {/* The needs-you line rides in the dock, so it stays on screen with the composer at every width. */}
         <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>

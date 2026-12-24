@@ -1,5 +1,5 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, chatTurn, checksLabel, liveStep, runDuration, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, approvalAsk, chatTurn, checksLabel, liveStep, runDuration, takeover } from "./chat-turn.js";
 import { HOW_PANEL_ID } from "./HowItGotHere.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
@@ -85,7 +85,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const effective = missionState(task);
   const state = describeState(effective);
   const asked = askedAt(task.createdAt);
-  const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId })));
+  const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId, assistantId: s.assistantId })));
   const respond = async (requestId: string, approved: boolean) => {
     setBusy(true); setNotice("");
     try {
@@ -103,8 +103,10 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const approvals = pending.map(a => {
       const event = snapshot?.events.find(e => e.type === "approval.requested" &&
         (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
+      const ask = approvalAsk(event, a.assistantId);
       return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
-        <div><strong>{event?.summary ?? "Approval requested"}</strong><p className="fine-print">Session {a.sessionId} · request {a.providerRequestId}</p></div>
+        <div><strong>{ask.title}</strong>{ask.subject && <pre className="shell-approval-subject"><code>{ask.subject}</code></pre>}
+          {ask.note && <p className="fine-print">{ask.note}</p>}</div>
         <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
         <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
       </div>;

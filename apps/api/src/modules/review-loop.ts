@@ -1,5 +1,5 @@
 /**
- * The review loop (API 2.51): review, fix, review again, on one approval of a person. It decides order and
+ * The review loop (API 2.52): review, fix, review again, on one approval of a person. It decides order and
  * when to stop, nothing else: the router still picks who runs, `ReviewService` still refuses what cannot be
  * reviewed or fixed, and the plane's verdict is the only thing that ends it as passed.
  *
