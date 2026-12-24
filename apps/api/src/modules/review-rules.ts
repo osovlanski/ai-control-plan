@@ -35,6 +35,11 @@ export function reviewRules(db: Db, taskId: string): ReviewRules | undefined {
   return row && { requireIndependent: row.require_independent === 1, implementers: JSON.parse(row.implementers_json) as ReviewImplementer[], reviewedSha: row.reviewed_sha, prompt: row.prompt };
 }
 
+/** API 2.49: the commit a fix round starts from: the one its review read. Undefined for every other task. */
+export function fixBaseCommit(db: Db, taskId: string): string | undefined {
+  return (db.prepare("SELECT r.reviewed_sha AS sha FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?").get(taskId) as { sha: string } | undefined)?.sha;
+}
+
 export const NOT_ISOLATED = "cannot run a review without connectors, plugins and hooks";
 export const NOT_INDEPENDENT = "not independent of the reviewed work";
 

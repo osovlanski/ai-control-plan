@@ -16,7 +16,7 @@ import type {
   RunInput,
   RunSpec,
 } from "@agent-plane/core";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
 import { requireReviewable } from "./review-isolation.js";
@@ -130,10 +130,11 @@ export function parseMemoryMarker(prompt: string): string | undefined {
  * API 2.48, only for a run launched with the review isolation: `[FAKE:REVIEW:<json>]` ends the run
  * with a `review-report` block holding `<json>` verbatim (bracket rules as in `[FAKE:MEMORY:…]`), and
  * `[FAKE:REVIEW_WRITE:<path>]` makes the reviewer break its rule and write a file in its worktree.
- * `[FAKE:WRITE:<path>]` is the implementer's half: a run that is not a review writes that file.
+ * `[FAKE:WRITE:<path>]` is the implementer's half: a run that is not a review adds a line to that file.
  */
 export function parseReviewMarker(prompt: string): string | undefined {
-  return parseBlockMarker(prompt, "[FAKE:REVIEW:");
+  // The last marker wins, so a later round's criteria can script another report than the quoted goal does.
+  return parseBlockMarker(prompt.slice(Math.max(0, prompt.lastIndexOf("[FAKE:REVIEW:"))), "[FAKE:REVIEW:");
 }
 
 function parseBlockMarker(prompt: string, tag: string): string | undefined {
@@ -423,7 +424,7 @@ export class FakeAdapter implements AgentAdapter {
     }
     const review = run.isolation === "review";
     for (const m of run.prompt.matchAll(review ? /\[FAKE:REVIEW_WRITE:([\w./-]+)\]/g : /\[FAKE:WRITE:([\w./-]+)\]/g)) {
-      writeFileSync(join(run.workdir, m[1]!), `written by ${this.id}\n`);
+      appendFileSync(join(run.workdir, m[1]!), `written by ${this.id}\n`);
     }
     const report = review ? parseReviewMarker(run.prompt) : undefined;
     if (report !== undefined && !state.cancelled) {

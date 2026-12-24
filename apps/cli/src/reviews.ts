@@ -1,9 +1,9 @@
 /**
- * `aos task reviews`: the CLI side of `GET /api/tasks/:id/reviews` (API 2.48). Read-only. The plane
- * computes the verdict; this file prints it with its reasons and never derives one.
+ * `aos task reviews`, `review` and `fix`: the CLI side of `/api/tasks/:id/reviews` (API 2.48) and its
+ * fix route (API 2.49). The plane computes the verdict; this file prints it and never derives one.
  */
 import type { TaskReview, TaskReviews } from "@agent-plane/core";
-import { PlaneError } from "./client.js";
+import { PlaneError, type PlaneClient } from "./client.js";
 
 const VERDICTS = new Set(["pending", "pass", "changes_requested", "incomplete", "invalid"]);
 
@@ -16,6 +16,34 @@ export function checkReviews(body: unknown, taskId: string): TaskReviews {
   if (!Array.isArray(b.reviews)) return fail("reviews is not a list");
   for (const r of b.reviews) if (!r?.verdict || !VERDICTS.has(r.verdict.status)) fail(`review ${JSON.stringify(r?.id)} has no known verdict`);
   return body as TaskReviews;
+}
+
+interface RoundReceipt { reviewTaskId?: unknown; fixTaskId?: unknown; assistantId?: unknown; deferred?: unknown }
+
+/** Starts a review of `taskId`, or a fix of what its newest review found. A refusal says why and what could run. */
+export async function startRound(kind: "review" | "fix", taskId: string, assistant: string | undefined,
+  connect: (capability: "tasks.read" | "commands.write") => PlaneClient): Promise<{ receipt: RoundReceipt; text: string }> {
+  const path = `/api/tasks/${encodeURIComponent(taskId)}/reviews`;
+  let url = path;
+  if (kind === "fix") {
+    const newest = checkReviews(await connect("tasks.read").request<unknown>("GET", path), taskId).reviews[0];
+    if (!newest) throw new PlaneError(`Task ${taskId} has no review. Start one: aos task review ${taskId}`);
+    url = `${path}/${encodeURIComponent(newest.id)}/fix`;
+  }
+  const inspect = `Check aos task reviews ${taskId} before retrying.`;
+  let receipt: RoundReceipt;
+  try {
+    receipt = await connect("commands.write").request<RoundReceipt>("POST", url, { body: assistant === undefined ? {} : { assistantId: assistant }, redirect: "error" });
+  } catch (e) {
+    const status = e instanceof PlaneError ? e.status : undefined;
+    const detail = e instanceof Error ? e.message : String(e);
+    if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) throw new PlaneError(`The ${kind} may or may not have started: ${detail}. ${inspect}`, status);
+    throw e;
+  }
+  const started = kind === "review" ? receipt?.reviewTaskId : receipt?.fixTaskId;
+  if (typeof started !== "string" || !started) throw new PlaneError(`The plane did not name the ${kind} task. ${inspect}`);
+  const next = kind === "review" ? `Result: aos task reviews ${taskId}` : `When it ends: aos task review ${started}`;
+  return { receipt, text: `${kind === "review" ? "Review" : "Fix"} task ${started} · ${typeof receipt.assistantId === "string" ? receipt.assistantId : "assistant not reported"}${receipt.deferred ? " · waiting for an account" : ""}\n${next}` };
 }
 
 function reviewLines(r: TaskReview): string[] {
@@ -32,6 +60,7 @@ function reviewLines(r: TaskReview): string[] {
       ...r.report.limitations.map((l) => `  not checked: ${l}`),
       ...(r.report.score === null ? [] : [`  score ${r.report.score}/10 (trend only)`]),
     ] : []),
+    ...(r.fix ? [`  fix: task ${r.fix.taskId} (${r.fix.state}); its reviews: aos task reviews ${r.fix.taskId}`] : r.canFix ? [`  to fix this: aos task fix ${r.targetTaskId}`] : []),
   ];
 }
 
@@ -39,6 +68,7 @@ function reviewLines(r: TaskReview): string[] {
 export function reviewsText(b: TaskReviews): string {
   return [
     ...(b.reviewOf ? [`Task ${b.taskId} is a review of ${b.reviewOf}. Its verdict: aos task reviews ${b.reviewOf}`] : []),
+    ...(b.fixOf ? [`Task ${b.taskId} fixes what round ${b.fixOf.round} found in ${b.fixOf.taskId}.`] : []),
     b.reviews.length ? `Reviews of ${b.taskId} (${b.reviews.length}), newest first:` : `No review of ${b.taskId}.`,
     ...b.reviews.flatMap(reviewLines),
   ].join("\n");

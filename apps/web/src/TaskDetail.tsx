@@ -529,7 +529,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
 
       {tab === "reviews" && (
         <Card>
-          <TaskReviews taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
+          <TaskReviews taskId={taskId} state={state} refreshKey={`${state}:${detail.runs.length}`} />
         </Card>
       )}
 
