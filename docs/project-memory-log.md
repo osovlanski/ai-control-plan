@@ -1667,7 +1667,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A start whose profile and worktree would begin at different commits is refused. A planned base that cannot be read gives no repository signals, never HEAD's.
 - Compare and race candidates still branch from HEAD, also for a dependent part, so they are composed from HEAD.
 
-## 2026-12-24: with `applyEffort` on, a model is compared at the task's planned effort (API 2.55, SHIPPED)
+## 2026-12-24: with `applyEffort` on, a model is compared at the task's planned effort (API 2.56, SHIPPED)
 
 - Benchmark scores are per effort. Until now a candidate's effort came only from its last 3 runs, so one ordinary run at another level cleared the evidence for that model. A split plan does this by itself: its parts are planned at different levels.
 - When the plane hands Claude Code the planned level at start (`models.selection.applyEffort`, Harness on), that level is what the run uses, so it decides which scores attach (`identity.effort.basis: planned-effort`). The model itself still has to be proven by its last 3 runs.

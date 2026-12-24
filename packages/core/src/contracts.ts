@@ -250,11 +250,11 @@
 // stands in for a composed one (composition attempt `skipped`, reason `review_profile`), and a fix is composed like any start.
 // Reviews, fixes, loops and the plan no longer answer `composer_revision_required`. A fix that cannot be composed is 409
 // with the composer's `reason`.
-// 2.55 (additive, no migration): a candidate's `identity.effort.basis` may be `planned-effort`. While a start hands Claude
+// 2.56 (additive, no migration): a candidate's `identity.effort.basis` may be `planned-effort`. While a start hands Claude
 // Code its planned effort (`routing.appliesEffort`), each task or plan part is compared at its own planned level, whatever
 // levels the model's recent runs used. No `observation` comes with it.
 // On a declared subscription the cost prior is the provider's API list price; its `raw.metric` says it is an estimate, not a charge.
-export const CONTROL_PLANE_API_VERSION = "2.55";
+export const CONTROL_PLANE_API_VERSION = "2.56";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

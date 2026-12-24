@@ -107,7 +107,7 @@ export const OBSERVED_EFFORT_RULE = "last-n-effort-agreement-v1";
  * the `unknown`-effort cohort and no effort-tagged prior attaches to it.
  */
 export interface CandidateEffort {
-  /** `planned-effort` (API 2.55): the plane hands this run its planned level at launch, so past runs need not agree. */
+  /** `planned-effort` (API 2.56): the plane hands this run its planned level at launch, so past runs need not agree. */
   basis: "observed-effort" | "planned-effort" | "unknown";
   /** The bound level, or `unknown` (`EFFORT_UNKNOWN`). */
   value: string;
