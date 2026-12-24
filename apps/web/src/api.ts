@@ -570,6 +570,36 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return sharedRead(url, () => send<T>(url, init));
 }
 
+/**
+ * A failed request as a sentence. A fetch that got no answer at all is a TypeError whose text differs per
+ * browser ("Failed to fetch", "Load failed") and says nothing about what happened.
+ */
+export function failureText(e: unknown): string {
+  if (e instanceof TypeError) return "The connection dropped before the plane's answer arrived.";
+  const message = e instanceof Error ? e.message : String(e);
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
+/** Waits before each repeat of a write whose answer was lost. */
+const LOST_ANSWER_WAITS_MS = [500, 1_500];
+
+/**
+ * Repeats a write whose answer never arrived. Only for a request that carries an idempotency key: the plane then
+ * returns the first answer instead of doing the work twice, or says the first one is still being handled.
+ * An answer from the plane, including a refusal, is never repeated.
+ */
+export async function repeatLostWrite<T>(write: () => Promise<T>, waits: readonly number[] = LOST_ANSWER_WAITS_MS): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await write(); }
+    catch (e) {
+      const lost = e instanceof TypeError || (e instanceof ApiError && e.reason === "idempotency_in_progress");
+      const wait = waits[attempt];
+      if (!lost || wait === undefined) throw e;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(url), {
     ...init,
