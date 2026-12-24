@@ -5,7 +5,7 @@ import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
 import type { TaskStore } from './tasks.js';
 import { SiblingBaseError, type SiblingBase } from './sibling-base.js';
-import type { DispatchComposition, Orchestrator, RecomposeOrigin } from './orchestrator.js';
+import { RevisionRequiredError, type DispatchComposition, type Orchestrator, type RecomposeOrigin } from './orchestrator.js';
 import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
@@ -1415,6 +1415,11 @@ export class Scheduler {
       // repairs the branches or gives the task another wait, which `harness_error` allows and `intervention_required` does not.
       if (error instanceof SiblingBaseError && this.dispatch(id).phase === 'reserved') {
         this.block(dispatch, error.message, 'harness_error');
+        return;
+      }
+      // Refused before a worktree or a run existed: a retry would compose no more than this one did.
+      if (error instanceof RevisionRequiredError && this.dispatch(id).phase === 'reserved') {
+        this.block(dispatch, error.reason, 'intervention_required');
         return;
       }
       // The commit refused the start for a changed account and dropped the attempt: nothing ran. The dispatch

@@ -1371,6 +1371,8 @@ function resolveComposer(file: unknown, configPath: string): ResolvedComposerCon
   const c = section(file, "composer", ["enabled", "requireRevision", "assets", "context", "policy"]);
   const enabled = bool(c.enabled, "composer.enabled") ?? false;
   const requireRevision = bool(c.requireRevision, "composer.requireRevision") ?? false;
+  // Without the Composer no start could carry a revision, so the pair promises what nothing enforces.
+  if (requireRevision && !enabled) problems.push("composer.requireRevision needs composer.enabled: true");
 
   const a = section(c.assets, "composer.assets", ["maxSkills", "maxMcpServers", "allowlist"]);
   if (a.maxSkills !== undefined && !isPositiveInteger(a.maxSkills)) problems.push("composer.assets.maxSkills must be a positive integer");
