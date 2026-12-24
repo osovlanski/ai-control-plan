@@ -1687,3 +1687,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part, review or fix that already has a run is left to end by itself, also one that is paused. `POST /api/tasks/:id/cancel` names them in `stillRunning`. Cancel such a task by its own id.
 - Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
 - The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.
+
+## 2026-12-24: every pull request carries a card in plain Hebrew (PROPOSED)
+
+- Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.
+- A file cannot name the commit that holds it, so a card names a hash of the files that the pull request leaves changed. A change to one of them makes the card out of date. Merging `main` does not, unless it changed one of the same files.
+- A card is never a gate for `aos-deploy`. Nothing requires one in CI yet: the two merge lanes will.
+- The PNG stays in git history for good, hence the limit of 400 KB. A card without a screenshot is about 70 KB.
