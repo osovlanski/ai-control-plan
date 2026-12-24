@@ -1674,3 +1674,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Otherwise nothing changes: Codex and an unset flag still read past runs. K13 stays shadow.
 - The live box has the flag on since 2026-12-24, approved by itay.
 - Same PR, itay's decision on 2026-12-24: with `accountKind: subscription` declared, the cost prior is the provider's API list price, as an estimate of quota use. Ranking only: tariffs, budgets and own-run cost still find no price there.
+
+## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
+
+- `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.
+- A closed workspace, or a Cockpit that is unreachable or timed out, no longer ends the loop. The fix or review it already created stays `CREATED`, and the 60 s pass starts that same task under a new ticket: no second fix, no extra round. Any other refusal still ends the loop as `refused`.
+- Before each new try the step is routed again. If its commit moved or its agent cannot run it now, the task is cancelled and the step is decided afresh. A person who stops the loop also cancels a step that never started.
+- While Cockpit is down, each pass writes one routing decision and one `failed` composition attempt.
+- Starting one review or one fix by hand is unchanged: a refusal is answered at once and the task is cancelled.

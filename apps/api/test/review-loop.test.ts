@@ -8,20 +8,27 @@ import type { AssistantId, ReviewLoop, RunSpec, TaskReviews } from "@agent-plane
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReviewLoopDeps } from "../src/modules/review-loop.js";
+import type { TaskTicket } from "../src/modules/task-admission.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 
 const WORKER = "impl" as AssistantId, REVIEWER = "reviewer" as AssistantId;
 let rig: Rig;
 let runs: Array<{ assistant: string; run: RunSpec }>;
 let reports: object[];
+/** Added once to the prompt of the worker's next runs, in order. */
+let work: string[];
+let ticket: TaskTicket;
 vi.setConfig({ testTimeout: 60_000 });
 
-async function boot(harness = true, requireRevision = false) {
+async function boot(harness = true, requireRevision = false, guarded = false, approvalMode?: Rig["config"]["policy"]["approvalMode"]) {
   rig = await bootRig({
+    guarded,
     enabled: requireRevision, requireRevision,
     assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [REVIEWER]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } } },
     configure: (c) => {
       c.execution.harnessModes.single = harness;
+      if (approvalMode) c.policy.approvalMode = approvalMode;
       // As in production: the rig's own default would let the reviewer's partial profile (Codex) through.
       if (requireRevision) c.composer.policy.permitAmbient = false;
     },
@@ -32,14 +39,23 @@ async function boot(harness = true, requireRevision = false) {
   writeFileSync(join(rig.repo, ".gitignore"), ".npm/\n");
   git("add", ".");
   git("commit", "-qm", "scripts");
+  ticket = null;
+  if (guarded) {
+    admit("initialize");
+    admit("reopen");
+    const { epoch, generation } = readAdmission(rig.db, rig.config.workspace);
+    ticket = { epoch, generation };
+  }
   runs = [];
   reports = [];
+  work = [];
   for (const id of [WORKER, REVIEWER]) {
     const adapter = rig.built.registry.adapter(id);
     const start = adapter.start.bind(adapter);
     vi.spyOn(adapter, "start").mockImplementation((run) => {
       runs.push({ assistant: id, run });
-      return start(id === REVIEWER && reports.length ? { ...run, prompt: `${run.prompt}\n[FAKE:REVIEW:${JSON.stringify(reports.shift())}]` } : run);
+      if (id === WORKER) return start({ ...run, prompt: `${run.prompt}${work.shift() ?? ""}` });
+      return start(reports.length ? { ...run, prompt: `${run.prompt}\n[FAKE:REVIEW:${JSON.stringify(reports.shift())}]` } : run);
     });
   }
 }
@@ -50,6 +66,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+let moves = 0;
+function admit(action: "initialize" | "close" | "settle" | "reopen") {
+  const base = { workspace: rig.config.workspace, operation: `op-${++moves}`, actor: "operator", reason: "test" };
+  recordAdmission(rig.db, (action === "initialize" ? { ...base, action, prior: "open", expected: null } : { ...base, action, expected: readAdmission(rig.db, rig.config.workspace) }) as Parameters<typeof recordAdmission>[1]);
+}
 const git = (...args: string[]) => execFileSync("git", ["-C", rig.repo, ...args], { stdio: "pipe" }).toString().trim();
 const finding = (id: string) => ({ id, severity: "blocking", file: "feature.txt", line: 1, claim: `${id} is wrong`, failureScenario: "it reads wrong", evidence: "reasoned" });
 /** Answers `criteria` criteria as met, with these blocking findings. */
@@ -59,7 +80,7 @@ const report = (blocking: string[], criteria = 1) => ({
 });
 const post = (url: string, payload?: object, headers = rig.auth()) => rig.built.app.inject({ method: "POST", url, headers, ...(payload ? { payload } : {}) });
 const read = async (id: string) => (await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/reviews`, headers: rig.auth() })).json<TaskReviews>();
-const create = (extra = "") => rig.built.tasks.create({ goal: `Add the feature [FAKE:WRITE:feature.txt] ${extra}`, repoPath: rig.repo }).taskId;
+const create = (extra = "") => rig.db.transaction(() => rig.built.tasks.create({ goal: `Add the feature [FAKE:WRITE:feature.txt] ${extra}`, repoPath: rig.repo }, ticket).taskId)();
 const start = async (id: string) => expect((await post(`/api/tasks/${id}/start`, { assistantId: WORKER })).statusCode).toBe(200);
 async function finished() {
   const id = create();
@@ -213,6 +234,144 @@ describe("a review loop", () => {
     expect(done).toMatchObject({ state: "passed", rounds: 2 });
     expect(done.tipTaskId).not.toBe(lost);
     expect(rig.built.tasks.get(lost)!.state).toBe("CANCELLED");
+  });
+
+  /** The fixes that exist, whatever became of them. */
+  const fixes = () => rig.db.prepare("SELECT t.id, t.state FROM task_review_fixes f JOIN tasks t ON t.id = f.fix_task_id ORDER BY f.rowid").all() as Array<{ id: string; state: string }>;
+  const retry = async () => { rig.built.reviewLoops.start(); await rig.built.reviewLoops.idle(); }; // what the timer does
+  const waits = (detail: string) => vi.waitFor(async () => {
+    const { loop: l } = await read((rig.db.prepare("SELECT task_id FROM review_loops").get() as { task_id: string }).task_id);
+    expect(l).toMatchObject({ state: "running", reason: null, detail: expect.stringContaining(detail) as unknown });
+    return l!;
+  }, { timeout: 20_000, interval: 50 });
+
+  it("says that a fix waits for an approval, and goes on when it is answered", async () => {
+    await boot(true, false, false, "prompt-on-escalation");
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    work = ["[FAKE:APPROVAL]"];
+    await loop(id);
+    const { detail, tipTaskId } = await waits("Waiting for your approval");
+    expect(detail).toContain(tipTaskId);
+    const { requestId } = rig.db.prepare("SELECT provider_request_id AS requestId FROM approvals WHERE state = 'pending'").get() as { requestId: string };
+    expect((await post(`/api/tasks/${tipTaskId}/input`, { kind: "approval", requestId, approved: true })).statusCode).toBe(200);
+    expect(await ended(id)).toMatchObject({ state: "passed", detail: null, rounds: 2 });
+  });
+
+  it("says that a fix waits for its quota, or for a person", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"])];
+    work = ["[FAKE:LIMIT]"];
+    await loop(id);
+    const { tipTaskId } = await waits("at its limit");
+    // What a crash in the middle of a run leaves after the next boot.
+    rig.db.prepare("UPDATE tasks SET state = 'WAITING_INPUT', pause_kind = 'harness_error' WHERE id = ?").run(tipTaskId);
+    expect((await waits("Stopped on an error, waiting for you")).detail).toContain(`open ${tipTaskId} to continue or cancel it`);
+    rig.db.prepare("UPDATE tasks SET state = 'RUNNING', pause_kind = NULL WHERE id = ?").run(tipTaskId);
+    expect((await read(id)).loop!.detail).toBeNull();
+    rig.db.prepare("UPDATE tasks SET state = 'CANCELLED' WHERE id = ?").run(tipTaskId);
+  });
+
+  it("waits for a Cockpit that does not answer, and then starts the same fix", async () => {
+    await boot(true, true);
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    const down = vi.spyOn(rig.built.orchestrator, "recompose").mockResolvedValue({ kind: "blocked", reason: "unreachable", pauseKind: "intervention_required" });
+    await loop(id);
+    await waits("Cockpit");
+    await retry();
+    await retry();
+    expect(down).toHaveBeenCalledTimes(3);
+    expect(fixes()).toEqual([{ id: expect.any(String) as unknown, state: "CREATED" }]);
+    expect((await read(id)).loop).toMatchObject({ state: "running", rounds: 1 });
+    down.mockRestore();
+    await retry();
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", detail: null, rounds: 2 });
+    expect(fixes()).toEqual([{ id: done.tipTaskId, state: "COMPLETED" }]);
+  });
+
+  it("still stops on a refusal that waiting does not change, and leaves nothing unstarted", async () => {
+    await boot(true, true);
+    const id = await finished();
+    reports = [report(["F1"])];
+    vi.spyOn(rig.built.orchestrator, "recompose").mockResolvedValue({ kind: "blocked", reason: "budget_exhausted", pauseKind: "budget_exhausted" });
+    await loop(id);
+    expect(await ended(id)).toMatchObject({ state: "stopped", reason: "refused", detail: expect.stringContaining("budget_exhausted") as unknown });
+    expect(fixes().map((f) => f.state)).toEqual(["CANCELLED"]);
+  });
+
+  it("starts nothing in a workspace that closed while the fix was composed, and starts it once it reopens", async () => {
+    await boot(true, true, true);
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    const real = rig.built.orchestrator.recompose.bind(rig.built.orchestrator);
+    const composing = vi.spyOn(rig.built.orchestrator, "recompose").mockImplementationOnce(async (...a) => {
+      const composed = await real(...a);
+      admit("close");
+      return composed;
+    });
+    await loop(id);
+    await waits("the workspace is closed");
+    await retry();
+    expect([composing.mock.calls.length, runs.length, fixes().map((f) => f.state)]).toEqual([1, 2, ["CREATED"]]);
+    admit("settle");
+    admit("reopen");
+    await retry();
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", rounds: 2 });
+    expect(fixes()).toEqual([{ id: done.tipTaskId, state: "COMPLETED" }]);
+  });
+
+  it("starts the same review once a workspace that closed under it reopens", async () => {
+    await boot(true, true, true);
+    const id = await finished();
+    reports = [report([])];
+    const deps = (rig.built.reviewLoops as unknown as { d: ReviewLoopDeps }).d;
+    const { launch } = deps;
+    deps.launch = async (...a) => { deps.launch = launch; admit("close"); return launch(...a); };
+    await loop(id);
+    await waits("the workspace is closed");
+    const reviews = () => rig.db.prepare("SELECT t.state FROM task_reviews r JOIN tasks t ON t.id = r.review_task_id").pluck().all();
+    expect([runs.length, reviews()]).toEqual([1, ["CREATED"]]);
+    admit("settle");
+    admit("reopen");
+    await retry();
+    expect(await ended(id)).toMatchObject({ state: "passed", rounds: 1 });
+    expect(reviews()).toEqual(["COMPLETED"]);
+  });
+
+  it("cancels the waiting fix when a person stops the loop", async () => {
+    await boot(true, true);
+    const id = await finished();
+    reports = [report(["F1"])];
+    vi.spyOn(rig.built.orchestrator, "recompose").mockResolvedValue({ kind: "blocked", reason: "timeout", pauseKind: "intervention_required" });
+    await loop(id);
+    await waits("Cockpit");
+    expect((await post(`/api/tasks/${id}/review-loop/stop`)).statusCode).toBe(200);
+    await retry();
+    expect((await read(id)).loop).toMatchObject({ state: "stopped", reason: "person" });
+    expect(fixes().map((f) => f.state)).toEqual(["CANCELLED"]);
+  });
+
+  it("drops a waiting fix whose agent can no longer run it, and waits for the agent instead", async () => {
+    await boot(true, true);
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    const down = vi.spyOn(rig.built.orchestrator, "recompose").mockResolvedValue({ kind: "blocked", reason: "unreachable", pauseKind: "intervention_required" });
+    await loop(id);
+    await waits("Cockpit");
+    rig.built.cooldowns.penalize(WORKER, "limit", "limit", new Date(Date.now() + 3_600_000).toISOString());
+    await retry();
+    await waits("cannot run the fix now");
+    expect(fixes().map((f) => f.state)).toEqual(["CANCELLED"]);
+    rig.built.cooldowns.clear(WORKER);
+    down.mockRestore();
+    await retry();
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", rounds: 2 });
+    expect(fixes().map((f) => f.state)).toEqual(["CANCELLED", "COMPLETED"]);
   });
 
   it("is refused where the plane runs no checks, because no review could pass", async () => {

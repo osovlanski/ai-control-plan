@@ -2200,7 +2200,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const body = reviews.read(req.params.id);
     return body ? { ...body, loop: reviewLoops.read(req.params.id) } : reply.status(404).send({ error: "not found" });
   });
-  /** A review or a fix whose task exists: start it, and leave nothing unstarted behind a refused start. */
+  /** A review or a fix whose task exists: start it. `reason` is typed; after a refusal the caller keeps or cancels the task. */
   const startRound = async (taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, ticket: TaskTicket | undefined) => {
     let composition: StartComposition | undefined;
     // The review isolation is a fixed profile, stricter than any composed one, so it stands in for a revision
@@ -2209,19 +2209,20 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     else {
       const composed = await orchestrator.recompose(taskId, created.assistantId, "run-now", created.routingDecisionId);
       if (composed?.kind === "blocked") {
-        if (tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
         return { status: 409, body: { error: `the fix cannot start without a composed profile (${composed.reason})`, reason: composed.reason } };
       }
       if (composed?.kind === "compose") composition = composed.composition;
     }
-    const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false }, composition);
-    // Nothing else would ever end it.
-    if (started.status >= 400 && tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
-    return started;
+    return launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false }, composition);
   };
+  /** Nothing else would ever end it. */
+  const dropUnstarted = (taskId: string) => { if (tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED"); };
   const launchRound = async (key: "reviewTaskId" | "fixTaskId", taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, targetId: string, ticket: TaskTicket | undefined, reply: FastifyReply) => {
     const started = await startRound(taskId, created, ticket);
-    if (started.status >= 400) return reply.status(started.status).send({ ...started.body, [key]: taskId });
+    if (started.status >= 400) {
+      dropUnstarted(taskId);
+      return reply.status(started.status).send({ ...started.body, [key]: taskId });
+    }
     return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: targetId, [key]: taskId });
   };
   const roundRefused = (err: unknown, reply: FastifyReply) => {
@@ -2258,12 +2259,31 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
 
   // The loop (API 2.52): one approval for several of the starts above. A loop never merges or approves anything.
+  // The refusals that pass by themselves. Every other one stops the loop.
+  const LOOP_WAITS_FOR: Readonly<Record<string, string>> = {
+    admission_blocked: "the workspace is closed",
+    unreachable: "Cockpit cannot be reached, so the fix has no composed profile yet",
+    timeout: "Cockpit did not answer in time, so the fix has no composed profile yet",
+  };
   const reviewLoops = new ReviewLoops({
     db, tasks, reviews, admission, now, log: app.log, checksRun: config.execution.harnessModes.single,
     assistants: () => registry.list().map((a) => ({ id: a.id, manifest: a.manifestParsed })),
     launch: async (taskId, created, ticket) => {
       const started = await startRound(taskId, created, ticket);
-      return started.status < 400 ? { ok: true } : { ok: false, error: String((started.body as { error?: unknown }).error ?? `HTTP ${started.status}`) };
+      if (started.status < 400) return { ok: true };
+      const { error = `HTTP ${started.status}`, reason } = started.body as { error?: unknown; reason?: unknown };
+      const waitFor = tasks.get(taskId)?.state === "CREATED" ? LOOP_WAITS_FOR[String(reason)] : undefined;
+      if (waitFor !== undefined) return { ok: false, error: String(error), waitFor };
+      dropUnstarted(taskId);
+      return { ok: false, error: String(error) };
+    },
+    reroute: (taskId, assistantId) => {
+      const { explanation, routingDecisionId } = orchestrator.routeTask(taskId, "intake", { override: assistantId });
+      return explanation.chosen ? { assistantId: explanation.chosen, routingDecisionId } : null;
+    },
+    status: (taskId) => {
+      const row = tasks.get(taskId)!;
+      return statuses.of({ id: taskId, state: row.state, pauseKind: row.pause_kind, stage: stages.of(taskId), wait: scheduler.condition(taskId), ...queueAheadOf(scheduler.resourceWaitStatus(taskId)) });
     },
   });
   app.post<{ Params: { id: string }; Body: { maxRounds?: unknown; maxTokens?: unknown } | null }>("/api/tasks/:id/review-loop", write, async (req, reply) => {
