@@ -374,7 +374,8 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
         deps.config.assistants[a.id]?.options?.profiledCodex === true && hasCodexRelay(a.manifestParsed))) {
       policyFailures.push(`runtime cannot enforce ${approval} approval mode`);
     }
-    if (deps.config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&
+    // A review binds no composed profile: its own filter above asks for the review isolation instead.
+    if (!review && deps.config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&
       !deps.config.composer.policy.permitPartial && !deps.config.composer.policy.permitAmbient) {
       policyFailures.push("profile is partial and partial is not permitted");
     }

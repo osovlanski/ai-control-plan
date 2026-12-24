@@ -35,7 +35,7 @@ export interface PlanParent { id: string; goal: string; state: string; parent_ta
 export interface PlanAssistant { id: string; provider: string; manifest: CapabilityManifest | null; eligible: boolean }
 
 /** Why the reviews route would refuse this task whoever reviews it. */
-export type ReviewBlock = "no_repository" | "agent_lane_unsupported" | "composer_revision_required";
+export type ReviewBlock = "no_repository" | "agent_lane_unsupported";
 
 export interface PlanReview {
   goal: string;
@@ -88,7 +88,6 @@ export interface CreatedPart { phase: Phase["id"]; taskId: string; dependsOn: st
 
 export interface ReviewContext {
   assistants: PlanAssistant[];
-  revisionRequired: boolean;
   /** The plane checks finished work. Without that no review can pass, so no loop may start. */
   checksRun: boolean;
   /** The first of these tasks whose review loop runs or has passed. A stopped one may be asked for again. */
@@ -99,7 +98,6 @@ function forecastReview(parent: PlanParent, writers: ReadonlyArray<Pick<Phase, "
   const none = (status: PlanReview["status"]) => ({ status, reviewers: [] });
   if (!parent.repo_path) return none("no_repository");
   if (parent.run_as === "agent") return none("agent_lane_unsupported");
-  if (ctx.revisionRequired) return none("composer_revision_required");
   const undecided = writers.some((p) => !p.proposal);
   const implementers = writers.flatMap((p) => {
     const author = p.proposal && ctx.assistants.find((a) => a.id === p.proposal!.assistantId);

@@ -41,7 +41,6 @@ export function planReviewer(r: Forecast): string {
     case "no-eligible-reviewer": return "No agent can review this independently now. Another vendor's agent has to be available first.";
     case "no_repository": return "Not available: this mission has no repository, so there is no commit to review.";
     case "agent_lane_unsupported": return "Not available yet for missions that run as the agent user.";
-    case "composer_revision_required": return "Not available while every run needs a composed profile.";
   }
 }
 const BECAUSE: Record<NonNullable<OperatorPlan["team"]>["because"][number], string> = {

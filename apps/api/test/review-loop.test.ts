@@ -16,11 +16,15 @@ let runs: Array<{ assistant: string; run: RunSpec }>;
 let reports: object[];
 vi.setConfig({ testTimeout: 60_000 });
 
-async function boot(harness = true) {
+async function boot(harness = true, requireRevision = false) {
   rig = await bootRig({
-    enabled: false,
+    enabled: requireRevision, requireRevision,
     assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [REVIEWER]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } } },
-    configure: (c) => { c.execution.harnessModes.single = harness; },
+    configure: (c) => {
+      c.execution.harnessModes.single = harness;
+      // As in production: the rig's own default would let the reviewer's partial profile (Codex) through.
+      if (requireRevision) c.composer.policy.permitAmbient = false;
+    },
   });
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
@@ -88,6 +92,16 @@ describe("a review loop", () => {
     expect((await read(done.tipTaskId)).loop).toEqual(done); // the same loop from either end of the chain
     expect(done.tokens).toEqual({ used: 5 * 1650, limit: 150_000 });
     expect(await post(`/api/tasks/${id}/review-loop`, {}).then((r) => r.json<{ reason: string }>().reason)).toBe("already_passed");
+  });
+
+  it("runs to a pass where every run needs a composed profile", async () => {
+    await boot(true, true);
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    await loop(id);
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", rounds: 2 });
+    expect(rig.db.prepare("SELECT outcome, reason FROM composition_attempts WHERE task_id = ?").all(done.tipTaskId)).toEqual([{ outcome: "persisted", reason: null }]);
   });
 
   it("may be asked for before the work has ended", async () => {
