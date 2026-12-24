@@ -18,6 +18,8 @@ let runs: Array<{ assistant: string; run: RunSpec }>;
 let reports: object[];
 /** Added once to the prompt of the worker's next runs, in order. */
 let work: string[];
+/** The reviewer's runs wait for this before they do anything. */
+let hold: Promise<void> | undefined;
 let ticket: TaskTicket;
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -49,11 +51,13 @@ async function boot(harness = true, requireRevision = false, guarded = false, ap
   runs = [];
   reports = [];
   work = [];
+  hold = undefined;
   for (const id of [WORKER, REVIEWER]) {
     const adapter = rig.built.registry.adapter(id);
     const start = adapter.start.bind(adapter);
-    vi.spyOn(adapter, "start").mockImplementation((run) => {
+    vi.spyOn(adapter, "start").mockImplementation(async (run) => {
       runs.push({ assistant: id, run });
+      if (id === REVIEWER) await hold;
       if (id === WORKER) return start({ ...run, prompt: `${run.prompt}${work.shift() ?? ""}` });
       return start(reports.length ? { ...run, prompt: `${run.prompt}\n[FAKE:REVIEW:${JSON.stringify(reports.shift())}]` } : run);
     });
@@ -187,9 +191,12 @@ describe("a review loop", () => {
     await boot();
     const id = await finished();
     reports = [report(["F1"]), report([], 2)];
+    let release = () => {};
+    hold = new Promise((resolve) => { release = resolve; }); // the review cannot end before the person stops the loop
     await loop(id);
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    await vi.waitFor(() => expect(runs).toHaveLength(2), { timeout: 20_000 });
     expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ state: "stopped", reason: "person" });
+    release();
     await vi.waitFor(async () => expect((await read(id)).reviews[0]!.state).toBe("completed"), { timeout: 20_000 });
     await rig.built.reviewLoops.idle();
     expect(runs).toHaveLength(2);

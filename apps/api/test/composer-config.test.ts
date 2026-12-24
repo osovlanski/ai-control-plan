@@ -129,6 +129,13 @@ describe("composer config validation", () => {
     ]);
   });
 
+  it("refuses requireRevision without the Composer, which would leave nothing to enforce it", () => {
+    const pair = "composer.requireRevision needs composer.enabled: true";
+    expect(problems("composer: { enabled: false, requireRevision: true }\n")).toEqual([pair]);
+    expect(problems("composer: { requireRevision: true }\n")).toEqual([pair]);
+    expect(load("composer: { enabled: true, requireRevision: true }\n").composer).toMatchObject({ enabled: true, requireRevision: true });
+  });
+
   it("requires positive integers for counts and budgets", () => {
     for (const bad of ["0", "-1", "2.5", "'3'", "null"]) {
       expect(problems(`composer:\n  assets:\n    maxSkills: ${bad}\n    maxMcpServers: ${bad}\n  context:\n    tokenBudget: ${bad}\n  policy:\n    budget: { maxTokens: ${bad}, maxRuntimeMs: ${bad} }\n`)).toEqual([

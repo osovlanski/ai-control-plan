@@ -1667,6 +1667,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A start whose profile and worktree would begin at different commits is refused. A planned base that cannot be read gives no repository signals, never HEAD's.
 - Compare and race candidates still branch from HEAD, also for a dependent part, so they are composed from HEAD.
 
+## 2026-12-24: requireRevision is enforced at the start itself (PROPOSED)
+
+- `composer.requireRevision: true` with the Composer off was accepted, and runs then started with no revision. That pair is now a config error, so `composer.enabled` must be true before a plane that requires revisions is upgraded. `aos-deploy` finds it before the switch.
+- `startTask` had no check of its own and trusted every caller to compose first. It now refuses a start with no revision before a worktree, a run or a provider exists. So does a comparison candidate launched later. Two exceptions: a review, whose fixed isolation profile stands in, and a replay whose saved request names its revision.
+- A refused dispatch waits for an operator (`revision_required`) and is not retried.
+
 ## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
 
 - `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.

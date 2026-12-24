@@ -4,7 +4,9 @@
  * route the dispatch already made, with the task's remaining budget. A K11 continuation on the
  * same assistant reuses its revision. A recomposition with no budget left starts nothing.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSpec, ComposerOverrides, CompositionDecision, ExecutionPolicy } from "@agent-plane/core";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
 
@@ -349,5 +351,90 @@ describe("budget_exhausted at a scheduler wake", () => {
     expect(dispatch).toEqual({ phase: "aborted", reason: "budget_exhausted" });
     const event = rig.db.prepare("SELECT type, payload FROM scheduler_events WHERE task_id = ? AND type = 'dispatch.aborted'").get(id) as { payload: string };
     expect(JSON.parse(event.payload)).toEqual({ reason: "budget_exhausted" });
+  });
+});
+
+describe("requireRevision at the start itself", () => {
+  const two = { "fake-a": { provider: "fake" as const }, "fake-b": { provider: "fake" as const } };
+  const REFUSED = /requireRevision is on .* carries no composition revision/;
+  const nothingStarted = (id: string) => {
+    expect(runs(id)).toEqual([]);
+    expect(rig!.db.prepare("SELECT 1 FROM execution_requests WHERE task_id = ?").all(id)).toEqual([]);
+    expect(rig!.built.tasks.get(id)!.worktree_path).toBeNull();
+    const trees = join(rig!.config.dir, "worktrees");
+    expect(existsSync(trees) ? readdirSync(trees) : []).toEqual([]);
+  };
+
+  it.each([["the Harness path", true], ["the legacy path", false]])("refuses a start no caller composed, on %s", async (_name, single) => {
+    rig = await bootRig({ now, requireRevision: true, configure: (c) => { c.execution.harnessModes.single = single; } });
+    const id = repoTask("Add a typed helper to the parser module");
+    await expect(rig.built.orchestrator.startTask(id, "fake-claude" as never, {})).rejects.toThrow(REFUSED);
+    nothingStarted(id);
+  });
+
+  it("with the Composer missing, refuses an operator start and a comparison", async () => {
+    rig = await bootRig({ now, enabled: false, requireRevision: true, assistants: two });
+    const id = repoTask("Add a typed helper to the parser module");
+    const started = await operatorStart(id);
+    expect(started.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(started.body)).toMatch(REFUSED);
+    nothingStarted(id);
+    const other = repoTask("Add another helper");
+    await expect(rig.built.orchestrator.startParallel(other, ["fake-a", "fake-b"] as never, "compare")).rejects.toThrow(REFUSED);
+    nothingStarted(other);
+  });
+
+  it("a dispatch nobody composed waits for an operator instead of retrying", async () => {
+    rig = await bootRig({ now, requireRevision: true });
+    const id = repoTask("Add a typed helper to the parser module");
+    vi.spyOn(rig.built.orchestrator, "recompose").mockResolvedValue(undefined);
+    park(id);
+    instant += 1000;
+    const parked = settled(id);
+    await rig.built.scheduler.tick();
+    expect(await parked).toBe("WAITING_INPUT");
+    expect(rig.built.tasks.get(id)!.pause_kind).toBe("intervention_required");
+    expect(rig.db.prepare("SELECT phase, reason FROM dispatches WHERE task_id = ?").get(id)).toEqual({ phase: "aborted", reason: "revision_required" });
+    nothingStarted(id);
+  });
+
+  it("a wake and a failover compose and still start", async () => {
+    rig = await bootRig({ now, requireRevision: true, assistants: two });
+    const id = repoTask("Ship the feature [FAKE:LIMIT]");
+    park(id);
+    instant += 1000;
+    const done = settled(id);
+    await rig.built.scheduler.tick();
+    expect(await done).toBe("COMPLETED");
+    expect(runs(id).map((r) => r.composition_revision_id)).toEqual([`CR-${id}-1`, `CR-${id}-2`]);
+  });
+
+  it("a replay starts on the revision its saved request names, and is refused when it names none", async () => {
+    rig = await bootRig({ now, requireRevision: true });
+    const deps = (rig.built.scheduler as unknown as { d: { boundary?: (at: string) => Promise<void> } }).d;
+    const interrupted = async (goal: string) => {
+      const id = repoTask(goal);
+      park(id);
+      instant += 1000;
+      let hit = false;
+      deps.boundary = async (at) => { if (at === "materialized") { hit = true; throw new Error("crash before the provider"); } };
+      await rig!.built.scheduler.tick().catch(() => undefined);
+      await vi.waitFor(() => expect(hit).toBe(true), { timeout: 10_000 });
+      delete deps.boundary;
+      expect(rig!.db.prepare("SELECT phase FROM dispatches WHERE task_id = ?").get(id)).toEqual({ phase: "reserved" });
+      return id;
+    };
+    const kept = await interrupted("Add a typed helper to the parser module");
+    const done = settled(kept);
+    await rig.built.scheduler.tick();
+    expect(await done).toBe("COMPLETED");
+    expect(runs(kept).map((r) => r.composition_revision_id)).toEqual([`CR-${kept}-1`]);
+
+    const bare = await interrupted("Add another helper");
+    expect(rig.db.prepare("UPDATE execution_requests SET request_json = json_remove(request_json, '$.compositionRevisionId') WHERE task_id = ?").run(bare).changes).toBe(1);
+    const parked = settled(bare);
+    await rig.built.scheduler.tick();
+    expect(await parked).toBe("WAITING_INPUT");
+    expect(runs(bare)).toEqual([]);
   });
 });
