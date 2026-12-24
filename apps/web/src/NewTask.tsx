@@ -166,8 +166,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
 
   /**
-   * With `composer.requireRevision` the plane refuses every mission that has no repository, so asking for one
-   * comes before any request: a preview could only end in a refusal, and would leave an unstarted mission behind.
+   * With `composer.requireRevision` the plane refuses every mission that has no repository, so a send
+   * asks for one before any request. Preview still works without one: it shows the route and starts nothing.
    */
   const mustChooseRepo = async (repo: string) => {
     if (repo) return false;
@@ -250,7 +250,6 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setError(null);
     const asked = taskId ? { goal } : request();
     if (!asked) return;
-    if (!taskId && await mustChooseRepo(repoPath.trim())) return;
     setBusy(true);
     try {
       const created = taskId
@@ -445,7 +444,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div className="shell-ready" role="status">
           <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
           <div className="shell-ready-text">
-            <h2 className="shell-ready-title">{unrunnable && explanation.chosen ? "Nothing was sent" : (target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
+            <h2 className="shell-ready-title">{unrunnable && explanation.chosen ? `Preview only: would go to ${target ?? explanation.chosen}` : (target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
             <dl className="shell-ready-facts" aria-label="Route summary">
               <div><dt>Model</dt><dd>{composed?.specDraft ? composed.specDraft.model.primary.id : "decided at launch"}</dd></div>
               <div><dt>Why</dt><dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd></div>

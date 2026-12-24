@@ -180,11 +180,17 @@ test("No repository with composer.requireRevision: asks for one before anything 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("ask-repo-phone.png") });
-  // Preview asks the same question: it could only end in the same refusal.
+  // Preview still shows where it would go. It says that nothing can start, and offers no Run button.
   await goal.fill("1+2 again");
   await expect(ask).toHaveCount(0);
   await page.getByRole("button", { name: "Preview routing" }).click();
-  await expect(ask).toBeVisible();
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("heading", { name: /^Preview only: would go to / })).toBeVisible();
+  await expect(proposal).toContainText("runs in a repository, and this one has none");
+  await expect(proposal.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeHidden();
+  await proposal.locator(".shell-technical > summary").click();
+  await expect(proposal).toContainText("nothing to confirm: this did not compose");
   await goal.fill("1+2");
   await goal.press("Enter");
   await ask.getByRole("button", { name: "repo", exact: true }).click();
