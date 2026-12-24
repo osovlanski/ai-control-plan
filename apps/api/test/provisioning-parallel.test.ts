@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentSpec, CompositionDecision, ProvisioningVerifiedPayload } from "@agent-plane/core";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { poll } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -49,17 +50,14 @@ async function startParallel(mode: "compare" | "race", goal = GOAL, assistants =
 
 /** Polls until every session of the task is waiting on an approval; returns each one's request id. */
 async function pendingApprovals(runIds: string[]): Promise<Map<string, string>> {
-  const deadline = Date.now() + 5000;
-  for (;;) {
+  return poll(() => {
     const found = new Map<string, string>();
     for (const id of runIds) {
       const e = eventsOf(id).find((x) => x.type === "approval.requested");
       if (e && sessionState(id) === "AWAITING_APPROVAL") found.set(id, (JSON.parse(e.payload!) as { requestId: string }).requestId);
     }
-    if (found.size === runIds.length) return found;
-    if (Date.now() > deadline) throw new Error(`approvals pending on ${found.size} of ${runIds.length} sessions`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+    return found;
+  }, (found) => found.size === runIds.length, `approvals on ${runIds.length} sessions`);
 }
 
 /** Each run is its own composed Harness session with its own harness's verified, disposed profile. */

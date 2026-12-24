@@ -19,6 +19,7 @@ import { openDb, type Db } from "../../api/src/db/index.js";
 import { buildServer, type BuiltServer } from "../../api/src/server.js";
 import { parseConfig, type McpConfig } from "../src/config.js";
 import { startService, type RunningService, type ServiceDeps } from "../src/service.js";
+import { freePort, freePorts } from "../../../vitest.ports.js";
 
 export const WEB_ORIGIN = "https://aos.example-tailnet.ts.net";
 export const OWNER_SUB = "FAKE-owner-sub-not-real";
@@ -26,22 +27,6 @@ export const OIDC_CLIENT_ID = "FAKE-oidc-client-not-real";
 export const OIDC_CLIENT_SECRET = "FAKE-oidc-secret-not-real";
 export const DEV_BEARER = "FAKE-dev-bearer-not-real";
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-
-export function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => resolve(p)); });
-  });
-}
-
-/** `n` distinct free ports: every probe stays bound until all are, so two can't come back equal. */
-export async function freePorts(n: number): Promise<number[]> {
-  const servers = Array.from({ length: n }, () => createServer());
-  await Promise.all(servers.map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()))));
-  const ports = servers.map((s) => (s.address() as AddressInfo).port);
-  await Promise.all(servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
-  return ports;
-}
 
 export function gitRepo(path: string) {
   mkdirSync(path, { recursive: true });

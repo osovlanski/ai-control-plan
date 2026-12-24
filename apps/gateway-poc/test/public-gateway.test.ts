@@ -199,7 +199,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       plane.db.prepare("UPDATE remote_sessions SET workspace_id = 'different-workspace' WHERE audience LIKE 'public:%'").run();
       expect((await drive("GET", "/api/tasks", signedIn)).status).toBe(401);
     } finally { await other.close(); }
-  }, 30_000);
+  });
 
   it.each([
     { grants: ["tasks.read"], expected: [200, 200, 403, 403] },
@@ -217,7 +217,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       expect(direct.status, path).toBe(expected[i]);
       if (i === 1 && expected[i] === 200) expect(JSON.parse(proxied.body).verificationSessionId).toBeNull();
     }
-  }, 15_000);
+  });
 
   it("enforces the Plane session budget across direct and proxied reads without touching idle expiry", async () => {
     const plane = await startReads(["tasks.read"], { readsPerMinutePerSession: 2 });
@@ -235,7 +235,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     expect(sessionRow()).toEqual(before);
     plane.clock.now = new Date(plane.clock.now.getTime() + 60_000);
     expect((await read()).status).toBe(200);
-  }, 15_000);
+  });
 
   it("bounds unauthenticated direct Plane reads by IP and instance before session lookup", async () => {
     const plane = await startReads(["tasks.read"]);
@@ -248,7 +248,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     expect((await direct("2001:db8::1")).status).toBe(429);
     plane.clock.now = new Date(plane.clock.now.getTime() + 60_000);
     expect((await direct(IP)).status).toBe(401);
-  }, 20_000);
+  });
 
   it("bounds Gateway admission by cookie digest, canonical client IP and instance under churn", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(missionFixtureTime));
@@ -274,7 +274,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       expect((await send(IP, fake)).status).toBe(401);
       expect(forwarded).toBe(479);
     } finally { clock.mockRestore(); }
-  }, 20_000);
+  });
 
   it("rejects unexpected successful and error payloads from the pinned Plane socket", async () => {
     const task = "/api/tasks/AG-one";
@@ -376,7 +376,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     gateway = await startPublicGateway({ ...opts, planeSocketPath: join(dirname(planeSocketPath), "missing.sock") });
     expect((await drive("GET", SESSION, ORIGIN)).status).toBe(502);
     expect((await fetch(local, { headers: rig.bearer() })).status).toBe(200);
-  }, 30_000);
+  });
 
   it("builds canonical headers and denies malformed requests before forwarding", async () => {
     const seen: string[][] = [];
@@ -582,7 +582,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     expect(await stalled).toBe("ECONNRESET");
     await socketClosed[2];
     expect(existsSync(opts.socketPath)).toBe(false);
-  }, 15_000);
+  });
 
   it("starts the standalone process, emits no auth inputs and removes the socket on SIGTERM", async () => {
     const requireApi = createRequire(new URL("../../api/package.json", import.meta.url));
@@ -599,7 +599,7 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     try {
-      await expect.poll(() => output, { timeout: 10_000 }).toMatch(/Public Gateway listening/);
+      await expect.poll(() => output).toMatch(/Public Gateway listening/);
       const answer = await drive("GET", `${CALLBACK}?code=${fake}&state=${fake}`, ["Authorization", fake, "Cookie", `__Host-acp_login=${fake}.${fake}`]);
       expect(answer.status).toBe(502);
       child.kill("SIGTERM");
@@ -610,5 +610,5 @@ describe.skipIf(process.platform !== "linux")("Public Gateway over real Unix soc
       child.kill("SIGKILL");
       await exited;
     }
-  }, 20_000);
+  });
 });

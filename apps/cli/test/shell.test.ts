@@ -7,6 +7,7 @@ import { runShell } from "../src/shell.js";
 import { droppingProxy } from "./dropping-proxy.js";
 import { bootComposedPlane } from "./composed-plane.js";
 import { bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 const MISSION = "Mission [number, i inbox, r refresh, q quit]";
 const CONFIRM = "Start this composition? [y start, n keep it created, a <assistant> re-route]";
@@ -44,7 +45,7 @@ function openShell(plane: Plane, args: string[] = [], fetchImpl: typeof fetch = 
     input, promise, errors, requests, text,
     write: (line: string) => input.write(`${line}\r`),
     clear: () => { output = ""; },
-    see: (value: string) => vi.waitFor(() => expect(text()).toContain(value), { timeout: 5_000 }),
+    see: (value: string) => vi.waitFor(() => expect(text()).toContain(value), { timeout: WAIT_LIMIT_MS }),
     async close() { input.end(); await promise; },
   };
 }
@@ -156,7 +157,7 @@ it("handles operator commands and refuses escapes without creating a task", asyn
     await shell.close();
     await plane.close();
   }
-}, 25_000);
+});
 
 it("leaves the task created when the operator declines after an unavailable estimate", async () => {
   const { plane, repo, close } = await bootComposedPlane();
@@ -188,7 +189,7 @@ it("leaves the task created when the operator declines after an unavailable esti
     await shell.close();
     await close();
   }
-}, 25_000);
+});
 
 it("confirms a re-route for immediate start and reconnects after the live approval stream drops", async () => {
   const { plane, repo, close } = await bootComposedPlane(["fake", "fake-alt"]);
@@ -268,7 +269,7 @@ it("confirms a re-route for immediate start and reconnects after the live approv
     await proxy.close();
     await close();
   }
-}, 25_000);
+});
 
 it("detaches with Ctrl+C at an approval and returns to a working prompt", async () => {
   const { plane, close } = await bootComposedPlane();
@@ -296,7 +297,7 @@ it("detaches with Ctrl+C at an approval and returns to a working prompt", async 
     await shell.close();
     await close();
   }
-}, 25_000);
+});
 
 it("keeps /plan local for Hebrew and English and never submits its argument", async () => {
   const plane = await bootPlane();

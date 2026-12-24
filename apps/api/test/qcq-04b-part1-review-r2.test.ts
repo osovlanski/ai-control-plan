@@ -31,6 +31,7 @@ import { EventRecorder } from "../src/modules/harness/event-recorder.js";
 import { SessionRunner, type RunnerDeps } from "../src/modules/harness/session-runner.js";
 import { SessionStore } from "../src/modules/harness/session-store.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let dir: string; let db: Db; let store: SessionStore; let ev: FakeExitEvidence;
 const dbs: Db[] = [];
@@ -79,13 +80,6 @@ type Attempt = { attempt_id: string; state: string; exit_proof: string | null; p
 const attempt = (d: Db = db): Attempt => d.prepare("SELECT * FROM execution_attempts WHERE task_id = 'AG-1' ORDER BY created_at DESC LIMIT 1").get() as Attempt;
 const row = (d: Db, id: string) => d.prepare("SELECT * FROM execution_attempts WHERE attempt_id = ?").get(id) as Attempt;
 const liveClaims = (d: Db, id: string) => (d.prepare("SELECT COUNT(*) n FROM resource_claims WHERE attempt_id = ? AND released_at IS NULL").get(id) as { n: number }).n;
-async function until(what: () => boolean, label: string, ms = 3000) {
-  const start = Date.now();
-  while (!what()) {
-    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sweep = (d: Db, mode: "runtime" | "boot") => d.transaction(() => new AttemptStore(d).settleIdle("AG-1", mode, mode))();
 const ts = () => new Date().toISOString();
@@ -196,7 +190,7 @@ describe("finding 5 (Harness): the stream is closed only when it is", () => {
     const result = await new SessionRunner(deps(adapter, { endedGraceMs: 30 })).run(request());
     expect(result.outcome).toBe("completed");
     // Before the fix: the close waited on the pending next() first, which only return() ends.
-    await until(() => attempt().state === "settled", "the close by return()", 1000);
+    await until(() => attempt().state === "settled", "the close by return()");
     expect(attempt().exit_proof).toBe("stream_closed_unverified");
   });
 
@@ -221,7 +215,7 @@ describe("finding 5 (Harness): the stream is closed only when it is", () => {
     const id = attempt().attempt_id;
     expect(attempt().exit_proof).toBeNull();
     // No sweep runs: before the fix the attempt stayed live and confirm-stopped answered attempt_live.
-    await until(() => attempt().state === "ambiguous", "ambiguous past stopEvidenceMs", 2000);
+    await until(() => attempt().state === "ambiguous", "ambiguous past stopEvidenceMs");
     const confirmed = db.transaction(() => new AttemptStore(db).confirmStopped(id, "operator"))();
     expect(confirmed).toMatchObject({ ok: true, attempt: { state: "settled", exit_proof: "operator_confirmed" } });
   });

@@ -17,6 +17,7 @@ import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { Scheduler } from "../src/modules/scheduler.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 let errors: unknown[] = [];
@@ -68,10 +69,6 @@ const live = (resource: string) => db.prepare("SELECT task_id, attempt_id, dispa
 type Attempt = { attempt_id: string; state: string; routing_decision_id: number | null; dispatch_id: string | null; account_key: string | null; account_source: string; queue_key: string; exit_proof: string | null; reason: string | null };
 const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY created_at, rowid").all(taskId) as Attempt[];
 async function drain() { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 400; i++) { if (what()) return; await new Promise((r) => setImmediate(r)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 
 afterEach(async () => {
   const unexpected = errors; errors = [];

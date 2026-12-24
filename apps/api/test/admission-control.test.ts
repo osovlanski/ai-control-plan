@@ -17,6 +17,7 @@ import type { AdmissionStatus } from "../src/modules/admission-drain.js";
 import { configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildGuardedServer, buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId;
 let home = ""; let config: ResolvedConfig; let db: Db; let peer: Db; let built: BuiltServer; let instant = 0; let secret = ""; let operations = 0;
@@ -45,7 +46,6 @@ const main = () => readCredential(credentialPath(config.dir)).secrets.at(-1)!.se
 const post = (action: string, body: object, token = secret) => built.app.inject({ method: "POST", url: `/api/admission/${action}`, headers: { authorization: `Bearer ${token}` }, payload: body });
 const ask = (extra: object = {}) => ({ operation: `req-${++operations}`, reason: "upgrade", expected: seen(), ...extra });
 const status = async () => (await built.app.inject({ method: "GET", url: "/api/admission", headers: { authorization: `Bearer ${main()}` } })).json() as AdmissionStatus;
-async function until(what: () => boolean, label: string) { for (let i = 0; i < 1500; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 2)); } throw new Error(`timed out waiting for ${label}`); }
 /** A session that waits for an approval, so it runs until someone cancels it. */
 async function session(): Promise<string> {
   const h = { authorization: `Bearer ${main()}` };

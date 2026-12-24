@@ -26,7 +26,7 @@ import type { FreezePoint } from "./helpers/crash-drill-plane.js";
 
 const API_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CHILD = join(API_DIR, "test", "helpers", "crash-drill-plane.ts");
-const LIFE_TIMEOUT_MS = 120_000;
+const LIFE_TIMEOUT_MS = 25_000;
 
 interface Entry { life: 1 | 2; kind: string; [k: string]: unknown }
 interface AttemptRow { id: string; item_id: string; state: string; reason: string | null; task_id: string | null; created_at: string; updated_at: string }
@@ -194,7 +194,7 @@ const run = (point: FreezePoint, env: Record<string, string> = {}, key: string =
   return results.get(key)!;
 };
 
-describe("G3: kill -9 with the attempt in each state, then restart", { timeout: 2 * LIFE_TIMEOUT_MS + 30_000 }, () => {
+describe("G3: kill -9 with the attempt in each state, then restart", () => {
   it("reserving, create-ref landed but its 201 lost: the restart finds its own reservation (422 → owned) and admits once", async () => {
     const r = await run("reserving-landed");
     expect(itemA(r.atCrash)[0]).toMatchObject({ state: "reserving", task_id: null });

@@ -22,9 +22,10 @@ import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js
 import type { AdmissionStatus } from "../src/modules/admission-drain.js";
 import { restoreBackup, takeBackup } from "../src/modules/backup.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER, type RegistryAsset } from "../src/registry-contract.js";
+import { until } from "./helpers/wait.js";
+import { freePort } from "../../../vitest.ports.js";
 
 const COCKPIT_TOKEN = "FAKE-cockpit-registry-token-not-real-d3";
-const SLOW = 60_000;
 /** Read from the tool that watches the first upgrade, so that both agree on what a held boot may refresh. */
 const VOLATILE = new Set([...readFileSync(new URL("../../../setup/aos-hold", import.meta.url), "utf8").match(/^VOLATILE = \{([\s\S]*?)^\}/m)![1]!.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!));
 
@@ -53,18 +54,6 @@ function work(): Record<string, unknown[]> {
   } finally { d.close(); }
 }
 
-/**
- * Below the range the system hands out for port 0 (32768 and up on Linux). A port from that range, closed
- * here, can go to a parallel test's server before the plane listens on it.
- */
-async function freePort(): Promise<number> {
-  for (;;) {
-    const port = 20_000 + Math.floor(Math.random() * 12_000);
-    const s = createServer();
-    const free = await new Promise<boolean>((done) => { s.once("error", () => done(false)); s.listen(port, "127.0.0.1", () => done(true)); });
-    if (free) { s.close(); await once(s, "close"); return port; }
-  }
-}
 function start(entry: "guarded" | "unguarded" = "guarded", env: Record<string, string> = {}): Plane {
   const file = `test/helpers/${entry}-entry.ts`;
   const child = spawn(process.execPath, ["--import", "tsx", file], {
@@ -96,7 +85,6 @@ async function command(line: string, key = secret): Promise<number> {
   printed = [];
   return runWorkspaceCommand(line.split(" "), { origin: `http://127.0.0.1:${port}`, reader: reader(), secret: key, config, print: (l) => printed.push(l) });
 }
-async function until(what: () => boolean | Promise<boolean>, label: string) { for (let i = 0; i < 400; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`timed out waiting for ${label}`); }
 /** A session that waits for an approval, so it runs until something ends it. */
 async function session(): Promise<string> {
   expect((await http("POST", "/api/tasks", { goal: "work [FAKE:APPROVAL]" })).code).toBe(201);
@@ -169,7 +157,7 @@ describe("a workspace whose state is missing, damaged or sealed", () => {
     expect(await plane.stop()).toBe(0);
     expect(work()).toEqual(before);
     expect([synced(), cockpitReads]).toEqual([0, 0]);
-  }, SLOW);
+  });
 });
 
 describe("a closed workspace", () => {
@@ -190,7 +178,7 @@ describe("a closed workspace", () => {
     move("reopen"); await boot();
     await until(() => rows("SELECT 1 FROM schedule_occurrences").length > 0, "the due schedule");
     expect(synced()).toBe(1);
-  }, SLOW);
+  });
 
   it("reads the Cockpit snapshot without adding a schedule, which the next open boot adds", async () => {
     configure(await startCockpit()); set("closed");
@@ -200,7 +188,7 @@ describe("a closed workspace", () => {
     expect(rows("SELECT 1 FROM schedules")).toEqual([]);
     move("reopen"); await (await boot()).stop();
     expect(rows("SELECT enabled FROM schedules")).toEqual([{ enabled: 0 }]);
-  }, SLOW);
+  });
 });
 
 it("a crash during a close: the next plane records what happened, and the operator finishes the close", async () => {
@@ -220,7 +208,7 @@ it("a crash during a close: the next plane records what happened, and the operat
   expect(await command(`reopen --reason done --seen ${seen().generation}@${seen().epoch}`)).toBe(0);
   expect(rows("SELECT 1 FROM runs WHERE task_id = ?", id)).toHaveLength(1);
   await third.stop();
-}, SLOW);
+});
 
 describe("a restored database", () => {
   it.each([["open", "closing"], ["closing", "closing"], ["closed", "closed"], ["sealed", "sealed"]] as const)("taken while %s comes back %s, in a fresh epoch, once", async (phase, after) => {
@@ -237,14 +225,14 @@ describe("a restored database", () => {
       await plane.stop();
     }
     expect(actions().filter((a) => a === "restore")).toHaveLength(1);
-  }, SLOW);
+  });
 
   it("is held even if the plane dies between recording the restore and moving the workspace", async () => {
     set("open"); const old = seen();
     const d = openDb(config.dbPath); d.prepare("INSERT INTO autopilot_restores(id, marker_digest, restored_at, detected_at) VALUES('aprs_x','x',?,?)").run(past, past); d.close();
     await boot();
     expect(await status()).toMatchObject({ phase: "closing" }); expect(seen().epoch).not.toBe(old.epoch);
-  }, SLOW);
+  });
 
   it("from before the first set-up serves diagnostics until an operator initializes it", async () => {
     const b = await takeBackup({ dbPath: config.dbPath, localDir: join(home, "backups"), keepDays: 7 }); set("open");
@@ -252,7 +240,7 @@ describe("a restored database", () => {
     const held = await boot(); expect((await status()).phase).toBe("unknown"); await held.stop();
     expect(await command("initialize --reason restored")).toBe(0);
     await boot(); expect((await status()).phase).toBe("closed");
-  }, SLOW);
+  });
 });
 
 describe("the first set-up", () => {
@@ -264,7 +252,7 @@ describe("the first set-up", () => {
     expect((await http("POST", "/api/tasks", { goal: "x" })).code).toBe(409);
     expect(await command(`reopen --reason go --seen 1@${seen().epoch}`)).toBe(0);
     expect((await http("POST", "/api/tasks", { goal: "x" })).code).toBe(201);
-  }, SLOW);
+  });
   it("does not reopen while the outcome of older work is unknown", async () => {
     const d = openDb(config.dbPath); d.prepare("INSERT INTO tasks (id, goal, envelope, state, created_at, updated_at) VALUES ('AG-old','g','{}','HANDING_OFF','t','t')").run(); d.close();
     expect(await command("initialize --reason first-setup")).toBe(0);
@@ -278,7 +266,7 @@ describe("the first set-up", () => {
       expect([code, seen().phase]).toEqual([3, "closed"]);
       expect(lines.at(-1)).toMatch(/^Not reopened/);
     } finally { await built.app.close(); }
-  }, SLOW);
+  });
   it("happens once", async () => {
     expect(await command("initialize --reason first-setup")).toBe(0); const first = seen();
     expect(await command("initialize --reason again")).toBe(1); expect(seen()).toEqual(first);
@@ -299,7 +287,7 @@ describe("the first set-up", () => {
     expect(await command("initialize --reason first-setup")).toBe(1); expect(printed[0]).toContain("Another plane is running");
     const second = start(); expect([await second.exited, second.log()]).toEqual([1, expect.stringContaining("Another plane is running")]);
     expect(await plane.stop()).toBe(0); expect(actions()).toEqual([]);
-  }, SLOW);
+  });
 });
 
 it("an entry that does not enforce admission ignores the hold, and coming forward again finds it unchanged", async () => {
@@ -309,10 +297,10 @@ it("an entry that does not enforce admission ignores the hold, and coming forwar
   await old.stop();
   await boot(); expect(await status()).toMatchObject({ phase: "closed", generation: 1 });
   expect((await http("POST", "/api/tasks", { goal: "x" })).code).toBe(409);
-}, SLOW);
+});
 
 it("AOS_MAINTENANCE=1 holds an open workspace too", async () => {
   set("open"); demand(); await boot("guarded", { AOS_MAINTENANCE: "1" }); await new Promise((r) => setTimeout(r, 1_500));
   expect((await http("POST", "/api/tasks", { goal: "x" })).code).toBe(503);
   expect(rows("SELECT 1 FROM schedule_occurrences")).toEqual([]);
-}, SLOW);
+});

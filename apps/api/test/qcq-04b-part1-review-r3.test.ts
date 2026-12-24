@@ -25,6 +25,7 @@ import { EventRecorder } from "../src/modules/harness/event-recorder.js";
 import { SessionRunner, type RunnerDeps } from "../src/modules/harness/session-runner.js";
 import { SessionStore } from "../src/modules/harness/session-store.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let dir: string; let db: Db; let store: SessionStore; let ev: FakeExitEvidence;
 const dbs: Db[] = [];
@@ -72,13 +73,6 @@ type Attempt = { attempt_id: string; state: string; exit_proof: string | null; p
   provider_unit_owner: string | null; entered_incarnation: string | null; session_id: string | null; reason: string | null; kind: string };
 const attempt = (d: Db = db): Attempt => d.prepare("SELECT * FROM execution_attempts WHERE task_id = 'AG-1' ORDER BY created_at DESC LIMIT 1").get() as Attempt;
 const row = (d: Db, id: string) => d.prepare("SELECT * FROM execution_attempts WHERE attempt_id = ?").get(id) as Attempt;
-async function until(what: () => boolean, label: string, ms = 3000) {
-  const start = Date.now();
-  while (!what()) {
-    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sweep = (d: Db, mode: "runtime" | "boot") => d.transaction(() => new AttemptStore(d).settleIdle("AG-1", mode, mode))();
 const ts = () => new Date().toISOString();
@@ -135,6 +129,7 @@ describe("finding 3: a return() result that omits done is not a close", () => {
     expect(store.requestCancel(attempt().session_id!)).toBe(true);
     openStart();
     await run;
+    await until(() => reads > 0, "the tail to be read");
     await sleep(30);
     // Before the fix: stream_closed_unverified with the tail never read.
     expect(attempt().exit_proof).toBeNull();

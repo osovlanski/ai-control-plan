@@ -8,9 +8,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, chownSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
+import { request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
 import { createServer as createHttpsServer, request as httpsRequest } from "node:https";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
@@ -19,29 +18,10 @@ import { loadConfig, type ResolvedConfig } from "../../src/config.js";
 import { openDb, type Db } from "../../src/db/index.js";
 import { buildServer, type BuiltServer } from "../../src/server.js";
 import { credentialPath, readCredential } from "../../src/auth/credential-file.js";
+import { freePorts } from "../../../../vitest.ports.js";
 
 export const CANONICAL_HOST = "plane.fake-tailnet.ts.net";
 export const TAILSCALE_LOGIN = "FAKE-owner@tailnet-not-real";
-
-export async function freePort(): Promise<number> {
-  const s = createHttpServer();
-  await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
-  const port = (s.address() as AddressInfo).port;
-  await new Promise<void>((r) => s.close(() => r()));
-  return port;
-}
-
-/**
- * `n` distinct free ports. Calling `freePort()` in a row can hand back the same port twice, because
- * each probe closes before the next one binds; holding every probe open until all are bound cannot.
- */
-export async function freePorts(n: number): Promise<number[]> {
-  const servers = Array.from({ length: n }, () => createHttpServer());
-  await Promise.all(servers.map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()))));
-  const ports = servers.map((s) => (s.address() as AddressInfo).port);
-  await Promise.all(servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
-  return ports;
-}
 
 export interface ProxyOptions {
   /** What the proxy sends as Tailscale-User-Login. Default: the owner's login. null = omitted (Funnel / tagged node). */

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId } from "@agent-plane/core";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId;
 let rig: Rig;
@@ -52,7 +53,7 @@ const start = async (id: string) => {
   expect(res.statusCode, res.body).toBe(200);
 };
 const state = (id: string) => rig.built.tasks.get(id)!.state;
-const until = (id: string, want: string) => vi.waitFor(() => expect(state(id)).toBe(want), { timeout: 10_000, interval: 20 });
+const until = (id: string, want: string) => eventually(() => expect(state(id)).toBe(want), { interval: 20 });
 const events = (id: string, type: string) => rig.built.scheduler.events(id).filter((e) => e.type === type).map((e) => e.payload);
 
 describe.each([false, true])("a dependent subtask's starting point (Harness=%s)", (harness) => {
@@ -85,7 +86,7 @@ describe.each([false, true])("a dependent subtask's starting point (Harness=%s)"
     const code = await part(p, "code");
     await start(code);
     await until(code, "COMPLETED");
-    await vi.waitFor(() => expect(git("ls-tree", "--name-only", `task/${code}`)).toContain("code.txt"));
+    await eventually(() => expect(git("ls-tree", "--name-only", `task/${code}`)).toContain("code.txt"));
     const row = rig.built.tasks.get(code)!;
     git("worktree", "remove", "--force", row.worktree_path!);
     const tests = await part(p, "tests", [code]);

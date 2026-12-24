@@ -12,6 +12,7 @@ import { listDecisions } from "../src/modules/decision.js";
 import { createJevTaskShadow } from "../src/modules/jev-task-shadow.js";
 import { TaskStore } from "../src/modules/tasks.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const KEY = "FAKE-jev-not-real";
 const LEVELS = ["trivial", "small", "moderate", "large", "architectural"];
@@ -105,7 +106,7 @@ describe("the cap", () => {
     const sent = vi.fn<typeof fetch>(() => new Promise((r) => release.push(() => r(reply()))));
     const s = shadow(sent, ONE);
     const all = [task(), task(), task()].map((id) => s.observe(id, HEBREW, null));
-    await vi.waitFor(() => expect(release).toHaveLength(1));
+    await eventually(() => expect(release).toHaveLength(1));
     release[0]!(); await Promise.all(all);
     expect(sent).toHaveBeenCalledTimes(1);
   });
@@ -166,10 +167,10 @@ describe("in the server", () => {
     expect(res.statusCode, res.body).toBe(201);
     const { taskId } = res.json<{ taskId: string }>();
     const before = r.built.tasks.get(taskId);
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(String(sent.mock.calls[0]![1]!.body)).not.toContain("keep this local");
     release();
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const rows = (await r.built.app.inject({ method: "GET", url: "/api/decisions?site=task-classifier", headers: r.auth() })).json<{ decisions: Array<{ provider: string }> }>().decisions;
       expect(rows.map((d) => d.provider).sort()).toEqual(["rules", "typesafe"]);
     });

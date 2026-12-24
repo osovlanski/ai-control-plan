@@ -65,7 +65,7 @@ describe("aos autopilot retro against a real plane", () => {
     expect(asJson).toEqual({ ...served.json(), until: asJson.until });
 
     await expect(cli(running, "autopilot", "retro", "--since", "last week")).rejects.toMatchObject({ code: 2 });
-  }, 30_000);
+  });
 });
 
 describe("retroText and lintRetro", () => {

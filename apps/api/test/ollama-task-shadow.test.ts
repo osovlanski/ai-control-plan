@@ -9,6 +9,7 @@ import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
 import { OLLAMA_SHADOW_MODEL_DIGEST, OLLAMA_SHADOW_PROMPT } from "../src/modules/ollama-task-shadow.js";
 import { buildServer } from "../src/server.js";
+import { eventually } from "./helpers/wait.js";
 
 const promptHash = "c8e265a1429681996d340fa3c1c743fff2843b41da2fc6d6544e4728fdd42d79";
 const origin = "http://127.0.0.1:11434";
@@ -71,7 +72,7 @@ function reply(content: string) {
 }
 
 function observe(rig: Awaited<ReturnType<typeof boot>>, taskId: string, fields: object) {
-  return vi.waitFor(() => expect(rig.log).toHaveBeenCalledWith(expect.objectContaining({
+  return eventually(() => expect(rig.log).toHaveBeenCalledWith(expect.objectContaining({
     event: "ollama_task_shadow", taskId, baselineKind: "general", model: "qwen3:8b",
     modelDigest: OLLAMA_SHADOW_MODEL_DIGEST, promptHash, elapsedMs: expect.any(Number), ...fields,
   })));
@@ -93,7 +94,7 @@ it("preserves task creation and routing with the default and with a delayed, dis
   const after = await create(enabled, goal);
   expect(after.proposal).toEqual(before.proposal);
   expect(after.proposal.assistantId).toBe("fake-a");
-  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+  await eventually(() => expect(transport).toHaveBeenCalledTimes(2));
   expect(enabled.log).not.toHaveBeenCalledWith(expect.objectContaining({ event: "ollama_task_shadow", taskId: after.taskId }));
   expect(await route(enabled, after.taskId)).toEqual(beforeRoute);
 
@@ -172,7 +173,7 @@ it("applies one six-second deadline to the whole observation", async () => {
   });
   vi.stubGlobal("fetch", transport);
   const { taskId } = await create(rig, eligible);
-  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+  await eventually(() => expect(transport).toHaveBeenCalledTimes(2));
   expect(timeout).toHaveBeenCalledExactlyOnceWith(6000);
   expect(transport.mock.calls[0]?.[1]?.signal).toBe(transport.mock.calls[1]?.[1]?.signal);
   timer.abort(new DOMException("deadline", "TimeoutError"));
@@ -194,10 +195,10 @@ it.runIf(live)("smokes pinned Ollama through the real HTTP create endpoint", asy
     expect(response.status).toBe(201);
     const { taskId, proposal } = await response.json() as { taskId: string; proposal: { assistantId: string } };
     expect(proposal.assistantId).toBe("fake-a");
-    await vi.waitFor(() => expect(rig.log).toHaveBeenCalledWith(expect.objectContaining({
+    await eventually(() => expect(rig.log).toHaveBeenCalledWith(expect.objectContaining({
       event: "ollama_task_shadow", taskId, baselineKind: "general", suggestedKind, outcome: "suggestion",
       agreement: suggestedKind === "general", modelDigest: OLLAMA_SHADOW_MODEL_DIGEST, promptHash,
-    })), { timeout: 7000 });
+    })));
     expect(rig.tasks.get(taskId)?.task_kind).toBe("general");
   }
-}, 18000);
+});

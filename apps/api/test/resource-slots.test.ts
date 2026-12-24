@@ -8,6 +8,7 @@ import { loadConfig, type ResolvedConfig } from '../src/config.js';
 import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
 import { Scheduler, type SchedulerDeps } from '../src/modules/scheduler.js';
+import { until } from "./helpers/wait.js";
 
 /**
  * K4b — durable resource-slot waits.
@@ -74,10 +75,6 @@ function claimRows(taskId: string) {
 /** Drains the microtask-scheduled release/notify wakes the scheduler queues. */
 async function drain() { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); }
 /** Waits for a condition the scheduler reaches asynchronously, on the event loop only. */
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 200; i++) { if (what()) return; await new Promise(r => setImmediate(r)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -250,7 +247,7 @@ describe('K4b resource slots', () => {
     expect(claims()).toHaveLength(1);
     // The stream ends (the provider is stopped): the attempt settles stream_closed_unverified and the slot frees.
     await built.orchestrator.cancelTask(id);
-    for (let i = 0; i < 400 && claims().length; i++) await new Promise((r) => setImmediate(r));
+    await until(() => !claims().length, "the claim to be released");
     expect(claims()).toHaveLength(0);
     expect(claimRows(id).at(-1)).toMatchObject({ release_reason: 'event stream closed' });
     expect(db.prepare('SELECT state, exit_proof FROM execution_attempts WHERE task_id = ?').get(id)).toEqual({ state: 'settled', exit_proof: 'stream_closed_unverified' });

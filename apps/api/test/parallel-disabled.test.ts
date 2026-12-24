@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedConfig } from "../src/config.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { poll } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -187,14 +188,10 @@ describe("refusal text", () => {
 
 /** Polls until `n` sessions of the task each wait on an approval; returns their request ids. */
 async function pendingApprovals(taskId: string, n: number): Promise<string[]> {
-  const deadline = Date.now() + 5000;
-  for (;;) {
+  return poll(() => {
     const rows = rig!.db.prepare(
       "SELECT e.payload FROM events e JOIN runs r ON r.id = e.run_id WHERE r.task_id = ? AND e.type = 'approval.requested'",
     ).all(taskId) as Array<{ payload: string }>;
-    const ids = [...new Set(rows.map((r) => (JSON.parse(r.payload) as { requestId: string }).requestId))];
-    if (ids.length >= n) return ids;
-    if (Date.now() > deadline) throw new Error(`approvals pending on ${ids.length} of ${n} sessions`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+    return [...new Set(rows.map((r) => (JSON.parse(r.payload) as { requestId: string }).requestId))];
+  }, (ids) => ids.length >= n, `approvals on ${n} sessions`);
 }

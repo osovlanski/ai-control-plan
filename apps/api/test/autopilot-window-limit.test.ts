@@ -23,6 +23,7 @@ import type { AcceptanceExecutor } from "../src/modules/acceptance-run.js";
 import { dispatchGitCli, type DispatchGit } from "../src/modules/autopilot-dispatcher.js";
 import { gitCli, type GitCommit, type PullRequest, type ReservationCommitInput, type ReservationGitHub, type PublicationGitHub } from "../src/modules/publications.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 const GIT_ENV = {
   ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "commit.gpgsign", GIT_CONFIG_VALUE_0: "false",
@@ -321,7 +322,7 @@ describe("G1: three items in one window, the fourth refused by the window count"
 
     await rig!.built.scheduler.tick();
     // The dispatch claims the pool and routes; the refusal comes at the provider-entry check. Wait for the park.
-    for (let i = 0; i < 200 && parked(taskId).length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    await until(() => parked(taskId).length > 0, "the park");
     await dispatcher().idle();
     const park = parked(taskId);
     expect(park).toHaveLength(1);

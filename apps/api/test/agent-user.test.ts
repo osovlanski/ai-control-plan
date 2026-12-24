@@ -23,6 +23,7 @@ import { AGENT_UNITS_DIR, reapStrayAgentUnits } from "../src/modules/harness/pro
 import { CommandVerifier, DEFAULT_VERIFICATION_PROVIDERS } from "../src/modules/harness/verification-providers.js";
 import { createTaskWorktree } from "../src/repo/git.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { poll } from "./helpers/wait.js";
 
 let root: string, plane: string, repo: string, agentTree: string;
 let db: Db | undefined, built: BuiltServer | undefined, config: ResolvedConfig;
@@ -74,15 +75,6 @@ const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
 const ordinary = () => bearer(readCredential(credentialPath(config.dir)).secrets[0]!.secret);
 const post = (url: string, headers: Record<string, string>, payload: object = {}) => built!.app.inject({ method: "POST", url, headers, payload });
 
-async function until<T>(read: () => T, ok: (v: T) => boolean, ms = 10_000): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const v = read();
-    if (ok(v)) return v;
-    if (Date.now() - start > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 /**
  * Give the task its worktree before the run, with an uncommitted change in it. The fake provider
@@ -100,7 +92,7 @@ interface Settled { policy: ExecutionPolicy; result: ExecutionResult; worktree: 
 async function runToEnd(taskId: string): Promise<Settled> {
   const started = await post(`/api/tasks/${taskId}/start`, ordinary(), { assistantId: "fake" });
   expect(started.statusCode, started.body).toBe(200);
-  const row = await until(
+  const row = await poll(
     () => db!.prepare("SELECT r.result AS result FROM execution_results r JOIN runs s ON s.id = r.session_id WHERE s.task_id = ?").get(taskId) as { result: string } | undefined,
     (v) => v !== undefined,
   );

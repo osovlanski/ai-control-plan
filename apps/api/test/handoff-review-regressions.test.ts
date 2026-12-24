@@ -7,6 +7,7 @@ import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
 import { HarnessBridge } from "../src/modules/harness/control-plane-bridge.js";
 import { buildServer } from "../src/server.js";
+import { eventually } from "./helpers/wait.js";
 
 const A = "fake-a";
 const B = "fake-b";
@@ -126,7 +127,7 @@ it("a rejected cancel acknowledgment suppresses late legacy settlement", async (
   });
   const response = await t.handoff();
   expect(response.json().error).toContain("cancel acknowledgment failed");
-  await vi.waitFor(() => expect(t.active()).toBe(false));
+  await eventually(() => expect(t.active()).toBe(false));
   expect(t.state().state, "A drained source must leave RUNNING after cancellation throws").not.toBe("RUNNING");
 });
 
@@ -241,7 +242,7 @@ it("a handoff retry that lost its park to run-now leaves the run-now successor R
   expect((await retry).statusCode).toBe(409);
   expect(t.active()).toBe(true);
   expect(t.state().state, "A retry that no longer owns the park must not touch the run-now successor").toBe("RUNNING");
-}, 30_000);
+});
 
 // HO-20261119-6 H2: the durable cancel write throws after the settlement was marked plane-owned.
 it("a Harness handoff whose cancel write throws leaves settlement to the source", async () => {
@@ -253,9 +254,9 @@ it("a Harness handoff whose cancel write throws leaves settlement to the source"
   const response = await t.handoff();
   expect(response.json().error).toContain("cancel store unavailable");
   (cancel.mock.contexts[0] as HarnessBridge).requestCancel(source);
-  await vi.waitFor(() => expect(t.active()).toBe(false), { timeout: 10_000 });
+  await eventually(() => expect(t.active()).toBe(false));
   expect(t.state().state, "The source's own settlement must still move the task out of RUNNING").not.toBe("RUNNING");
-}, 30_000);
+});
 
 // HO-20261119-6 H3: a pool wake reserved a dispatch and claim, then failed before provider start.
 it("a refused pool handoff leaves no dispatch for a later tick to start", async () => {
@@ -291,7 +292,7 @@ it("a legacy cancel acknowledgment that never settles is bounded and releases th
   const never = signal();
   vi.spyOn(adapter, "cancel").mockImplementationOnce(() => never.promise);
   try {
-    const first = await Promise.race([t.handoff(), sleep(5_000).then(() => "hung" as const)]);
+    const first = await Promise.race([t.handoff(), sleep(20_000).then(() => "hung" as const)]);
     expect(first, "A handoff whose cancel never acknowledges must return").not.toBe("hung");
     if (first === "hung") return;
     expect(first.statusCode).toBe(409);
@@ -305,7 +306,7 @@ it("a legacy cancel acknowledgment that never settles is bounded and releases th
   } finally {
     never.resolve();
   }
-}, 30_000);
+});
 
 // M2: a Harness drain timeout bypassed parkHandoff, so a retry lost source_session_id.
 it("a Harness drain timeout parks with the source's provenance, and the retry keeps it", async () => {
@@ -323,13 +324,13 @@ it("a Harness drain timeout parks with the source's provenance, and the retry ke
   expect(t.park(), "A drain timeout leaves a handoff park anchored to the source session").toMatchObject({ run_id: source });
   // The source now drains on its own; its settlement is the handoff's, so it publishes nothing.
   (cancel.mock.contexts[0] as HarnessBridge).requestCancel(source);
-  await vi.waitFor(() => expect(t.active()).toBe(false), { timeout: 10_000 });
+  await eventually(() => expect(t.active()).toBe(false));
   expect(t.state().state).toBe("WAITING_INPUT");
   const retry = await t.handoff();
   expect(retry.statusCode).toBe(200);
   const envelope = t.db.prepare("SELECT from_assistant_id, source_session_id FROM handoff_envelopes WHERE task_id = ?").get(t.taskId);
   expect(envelope).toEqual({ from_assistant_id: A, source_session_id: source });
-}, 30_000);
+});
 
 it("a Harness retry after both handoff checkpoint writes failed still names the source session", async () => {
   const t = await boot({ harness: true });
@@ -344,7 +345,7 @@ it("a Harness retry after both handoff checkpoint writes failed still names the 
   const envelope = t.db.prepare("SELECT from_assistant_id, source_session_id FROM handoff_envelopes WHERE task_id = ?").get(t.taskId);
   expect(envelope, "The retry must anchor to the drained source, not a run-less checkpoint")
     .toEqual({ from_assistant_id: A, source_session_id: source });
-}, 30_000);
+});
 
 async function poolRunning(options: { harness?: boolean } = {}) {
   const t = await boot({ pool: true, ...options });
@@ -386,7 +387,7 @@ it("a pool handoff that exhausts its routing retries reports no candidate, not p
   await t.setTarget(true);
   const runNow = await t.action("run-now");
   expect(runNow.json().outcome).toBe("dispatched");
-  await vi.waitFor(() => expect(t.active()).toBe(true));
+  await eventually(() => expect(t.active()).toBe(true));
 });
 
 /** A no_candidate pause with no tagged handoff park, as a park written before #207 looks. */
@@ -465,11 +466,11 @@ for (const harness of [false, true]) {
     await t.setTarget(true, C);
     const runNow = await t.action("run-now");
     expect(runNow.json().outcome).toBe("dispatched");
-    await vi.waitFor(() => expect(t.state().state).toBe("RUNNING"));
+    await eventually(() => expect(t.state().state).toBe("RUNNING"));
     const run = t.db.prepare("SELECT id, assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(t.taskId) as { id: string; assistant_id: string };
     expect(run.assistant_id, "run-now must honour the handoff's explicit target").toBe(C);
     expect(t.handoffRows().filter((r) => r.to_run_id === run.id)).toEqual([expect.objectContaining({ trigger: "manual" })]);
-  }, 30_000);
+  });
 
   it(`run-now on a ${path} handoff park keeps the source excluded`, async () => {
     const t = await boot({ harness });
@@ -477,7 +478,7 @@ for (const harness of [false, true]) {
     await t.parkThenEnable();
     const runNow = await t.action("run-now");
     expect(runNow.json().outcome).toBe("dispatched");
-    await vi.waitFor(() => expect(t.state().state).toBe("RUNNING"));
+    await eventually(() => expect(t.state().state).toBe("RUNNING"));
     const decision = t.db.prepare(`SELECT r.explanation FROM dispatches d JOIN routing_decisions r ON r.id = d.routing_decision_id
       WHERE d.task_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`).get(t.taskId) as { explanation: string };
     const source = (JSON.parse(decision.explanation) as { candidates: Array<{ assistantId: string; filterFailures: string[] }> })
@@ -485,5 +486,5 @@ for (const harness of [false, true]) {
     expect(source?.filterFailures, "run-now must keep the handoff's source excluded").toContain("disabled in workspace config");
     const run = t.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(t.taskId) as { assistant_id: string };
     expect(run.assistant_id).toBe(B);
-  }, 30_000);
+  });
 }

@@ -47,7 +47,7 @@ it("runs only the approved sample, keeps the claim across CLI restarts and rejec
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15000);
+});
 
 it("keeps stable daily identity across duplicate ads, diff membership and refreshed evidence", () => {
   const original = trialFor(runDiscoveryLab(db, fixture, policy, now));

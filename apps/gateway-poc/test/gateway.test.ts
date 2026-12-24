@@ -2,8 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { startFakeIssuer } from "@agent-plane/oidc/testing";
 import { createGateway, type GatewayOptions } from "../src/gateway.js";
@@ -13,6 +11,7 @@ import { openDb } from "../../api/src/db/index.js";
 import { buildServer } from "../../api/src/server.js";
 import { httpClient } from "../../cli/src/client.js";
 import { runTask } from "../../cli/src/task.js";
+import { freePort } from "../../../vitest.ports.js";
 
 const APP = "http://127.0.0.1:5176";
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid" };
@@ -53,8 +52,7 @@ describe("local public-web gateway proof", () => {
 
     issuer = await startFakeIssuer({ clientId: "FAKE-gateway-client-not-real", clientSecret: "FAKE-gateway-secret-not-real" });
     const auditEntries: Array<{ at: string; actor: string; operation: string; outcome: string }> = [];
-    const reserve = createServer(); await new Promise<void>((resolve) => reserve.listen(0, "127.0.0.1", resolve));
-    const gatewayPort = (reserve.address() as AddressInfo).port; await new Promise<void>((resolve, reject) => reserve.close((err) => err ? reject(err) : resolve()));
+    const gatewayPort = await freePort();
     const gatewayOrigin = `http://127.0.0.1:${gatewayPort}`;
     const appOrigin = APP;
     const gatewayOptions: GatewayOptions = {
@@ -171,5 +169,5 @@ describe("local public-web gateway proof", () => {
     const taskAfterRollback = await fetch(`${planeOrigin}/api/tasks/${taskId}`, { headers: { authorization: `Bearer ${credential.secret}` } });
     expect(taskAfterRollback.status).toBe(200);
     expect((await taskAfterRollback.json() as { runs: unknown[] }).runs).toHaveLength(1);
-  }, 15_000);
+  });
 });

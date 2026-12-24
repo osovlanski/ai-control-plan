@@ -16,6 +16,7 @@ import { AttemptStore, HELD_LAUNCH_MS, configureExitProofs, stopExitWatches } fr
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { expectCancelledSession } from "./helpers/cancelled-session.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
@@ -50,10 +51,6 @@ const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attem
 const claims = (taskId: string) => db.prepare("SELECT resource, dispatch_id, released_at FROM resource_claims WHERE task_id = ? ORDER BY claim_id").all(taskId) as { resource: string; dispatch_id: string | null; released_at: string | null }[];
 const live = () => db.prepare("SELECT task_id FROM resource_claims WHERE resource = 'account:acct' AND released_at IS NULL").all() as { task_id: string }[];
 const pendingApproval = (taskId: string) => db.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ? AND a.state = 'pending'").get(taskId) as { id: string } | undefined;
-async function until(what: () => boolean, label: string, ms = 3000) {
-  const t0 = Date.now();
-  while (!what()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${label}`); await new Promise((r) => setTimeout(r, 5)); }
-}
 
 describe("a direct start through the launch reservation", () => {
   it("claims the account at R, and its attempt carries the session to a strong proof", async () => {

@@ -53,7 +53,7 @@ describe("the workspace lock", () => {
     } finally {
       holder.kill("SIGKILL");
     }
-  }, 30_000);
+  });
 
   it("a lock nobody keeps a reference to is still held after a garbage collection", () => {
     acquirePlaneLock(dir); // the handle is dropped on purpose
@@ -71,7 +71,7 @@ describe("the workspace lock", () => {
       expect(res.status).toBe(1);
       expect(res.stderr).toContain("Another plane is running on this workspace");
     } finally { held.release(); }
-  }, 40_000);
+  });
 });
 
 describe("a plane from before migration 060", () => {

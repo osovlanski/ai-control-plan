@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSpec, ComposerOverrides, CompositionDecision, ExecutionPolicy } from "@agent-plane/core";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 let instant = Date.parse("2030-01-01T00:00:00.000Z");
@@ -272,8 +273,7 @@ describe("recomposition at failover", () => {
     expect((await operatorStart(id)).status).toBe(200);
     expect(await settled(id)).toBe("WAITING_INPUT");
     // Wait out the async failover chain: the pause kind lands with the last transition.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(rig.built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "budget_exhausted" });
+    await eventually(() => expect(rig!.built.tasks.get(id)).toMatchObject({ state: "WAITING_INPUT", pause_kind: "budget_exhausted" }));
     expect(runs(id)).toHaveLength(1);
     expect(attempts(id).map((a) => [a.origin, a.outcome, a.reason])).toEqual([["start", "persisted", null], ["failover", "failed", "budget_exhausted"]]);
     // The first run went 650 tokens past its revision's cap: recorded, never acted on.
@@ -419,7 +419,7 @@ describe("requireRevision at the start itself", () => {
       let hit = false;
       deps.boundary = async (at) => { if (at === "materialized") { hit = true; throw new Error("crash before the provider"); } };
       await rig!.built.scheduler.tick().catch(() => undefined);
-      await vi.waitFor(() => expect(hit).toBe(true), { timeout: 10_000 });
+      await eventually(() => expect(hit).toBe(true));
       delete deps.boundary;
       expect(rig!.db.prepare("SELECT phase FROM dispatches WHERE task_id = ?").get(id)).toEqual({ phase: "reserved" });
       return id;

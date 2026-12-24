@@ -7,6 +7,7 @@ import type { CompositionPreview } from "../../web/src/api.js";
 import { droppingProxy } from "./dropping-proxy.js";
 import { bootComposedPlane, type ComposedPlane } from "./composed-plane.js";
 import { aos, type Plane } from "./helpers.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 // Control K13's result while the real router, composer and CLI carry its provenance.
 const k13 = vi.hoisted(() => ({ mode: undefined as "shadow" | "applied" | undefined }));
@@ -48,7 +49,7 @@ async function boot() {
 function cli(...args: string[]) {
   const child = spawn(process.execPath, [BIN, ...args], {
     env: { ...process.env, AGENT_PLANE_HOME: plane!.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: plane!.origin, AOS_CREDENTIAL_FILE: undefined },
-    timeout: 45_000,
+    timeout: WAIT_LIMIT_MS,
   });
   let stdout = "", stderr = "";
   child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
@@ -62,7 +63,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
   const proxy = await droppingProxy(plane!.origin);
   const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--run-as", "agent", "--api", proxy.origin);
   try {
-    await vi.waitFor(() => expect(run.stdout()).toContain("Start this composition? [y/N]"), { timeout: 25_000 });
+    await vi.waitFor(() => expect(run.stdout()).toContain("Start this composition? [y/N]"), { timeout: WAIT_LIMIT_MS });
     const { id: taskId } = plane!.built.tasks.list()[0]!;
     expect(plane!.built.tasks.get(taskId)).toMatchObject({ state: "CREATED", repo_path: repo, run_as: "agent" });
     expect(run.stdout()).toContain("Assistant: fake\nModel: opus (default, no selection applied)");
@@ -72,7 +73,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     expect(digest).toBeDefined();
 
     run.child.stdin.write("y\n");
-    await vi.waitFor(() => expect(run.stdout()).toContain("Approve [y], deny [n], or detach [d, default]?"), { timeout: 25_000 });
+    await vi.waitFor(() => expect(run.stdout()).toContain("Approve [y], deny [n], or detach [d, default]?"), { timeout: WAIT_LIMIT_MS });
     const requestId = run.stdout().match(/Approval required · (apr_\w+)/)?.[1];
     expect(requestId).toBeDefined();
     expect(run.stdout()).toContain("Tool input:\nrm -rf ./dist");
@@ -102,7 +103,7 @@ it("runs on the agent lane from a reviewed default through a live approval to th
     await run.closed;
     await proxy.close();
   }
-}, 75_000);
+});
 
 it.each([
   { choice: "n", state: "FAILED", code: 1, decision: "denied" },
@@ -119,7 +120,7 @@ it.each([
   expect(result.stdout).not.toContain("Start this composition?");
   expect(result.stdout).toContain(`· ${state}\nVerdict:`);
   expect(plane!.db.prepare("SELECT decision FROM approvals").get()).toEqual({ decision });
-}, 75_000);
+});
 
 it("reattaches to a detached task and resumes after the approval stream is cut", async () => {
   await boot();
@@ -136,7 +137,7 @@ it("reattaches to a detached task and resumes after the approval stream is cut",
   const attach = cli("task", "attach", id, "--api", proxy.origin);
   try {
     const prompt = "Approve [y], deny [n], or detach [d, default]?";
-    await vi.waitFor(() => expect(attach.stdout()).toContain(prompt), { timeout: 25_000 });
+    await vi.waitFor(() => expect(attach.stdout()).toContain(prompt), { timeout: WAIT_LIMIT_MS });
     expect(attach.stdout()).toContain("Tool input:\nrm -rf ./dist");
     proxy.drop();
     attach.child.stdin.end("y\n");
@@ -155,7 +156,7 @@ it("reattaches to a detached task and resumes after the approval stream is cut",
     await attach.closed;
     await proxy.close();
   }
-}, 75_000);
+});
 
 it("leaves the task created on a blank confirmation", async () => {
   await boot();
@@ -165,13 +166,13 @@ it("leaves the task created on a blank confirmation", async () => {
   expect(result).toMatchObject({ code: 0, stderr: "" });
   expect(result.stdout).toContain("CREATED. Start declined.");
   expect(plane!.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
-}, 75_000);
+});
 
 it("shows a shorter runtime, and an approval wait longer than it does not end the run (A4)", async () => {
   await boot();
   const run = cli("run", "Review the fixture [FAKE:APPROVAL]", "--repo", "fixture", "--max-runtime", "0.1", "--yes");
   try {
-    await vi.waitFor(() => expect(run.stdout()).toContain("Approve [y], deny [n], or detach [d, default]?"), { timeout: 25_000 });
+    await vi.waitFor(() => expect(run.stdout()).toContain("Approve [y], deny [n], or detach [d, default]?"), { timeout: WAIT_LIMIT_MS });
     expect(run.stdout()).toContain("Runtime cap: 6 s per run (time awaiting approval not counted)");
     const { id } = plane!.built.tasks.list()[0]!;
     expect(plane!.db.prepare("SELECT json_extract(policy, '$.timeout.hardMs') AS ms, json_extract(policy, '$.timeout.approvalWaitMs') AS wait FROM execution_requests WHERE task_id = ?").get(id))
@@ -188,7 +189,7 @@ it("shows a shorter runtime, and an approval wait longer than it does not end th
     run.child.kill();
     await run.closed;
   }
-}, 75_000);
+});
 
 it("confirms the runtime override on task start and rejects attempts to raise the plane limit", async () => {
   const repo = await boot();
@@ -205,7 +206,7 @@ it("confirms the runtime override on task start and rejects attempts to raise th
   expect(plane!.db.prepare(`SELECT json_extract(e.policy, '$.timeout.hardMs') AS ms, r.model_requested AS model
     FROM execution_requests e JOIN runs r ON r.execution_request_id = e.id WHERE e.task_id = ?`).get(taskId))
     .toEqual({ ms: 300_000, model: "sonnet" });
-}, 75_000);
+});
 
 it("sends model overrides through all three staged commands and starts only the matching digest", async () => {
   const repo = await boot();
@@ -251,7 +252,7 @@ it("sends model overrides through all three staged commands and starts only the 
   const status = await task("status");
   expect(status.out).toMatch(/COMPLETED · stage done \(terminal\)\nPending approvals: 0\nLast event: .*\nVerdict: passed/);
   expect(plane!.db.prepare("SELECT model_requested FROM runs WHERE task_id = ?").get(taskId)).toEqual({ model_requested: "sonnet" });
-}, 75_000);
+});
 
 it.each([
   { source: "manifest default", selector: "opus", label: "default, no selection applied", shadow: false, pin: false },
@@ -291,7 +292,7 @@ it.each([
   const rerouted = await aos(plane!, ["route", runTaskId!], { group: "task" });
   expect(rerouted.code, rerouted.err).toBe(0);
   await checkOutput(["task", "status", runTaskId!]);
-}, 75_000);
+});
 
 it("records an explicit pin even when it names the manifest default", async () => {
   await boot();
@@ -304,7 +305,7 @@ it("records an explicit pin even when it names the manifest default", async () =
   const status = await aos(plane!, ["status", id], { group: "task" });
   expect(status.code, status.err).toBe(0);
   expect(status.out).toContain("Model: opus (pinned by you)");
-}, 75_000);
+});
 
 it("labels an applied K13 choice as applied", async () => {
   await boot();
@@ -318,4 +319,4 @@ it("labels an applied K13 choice as applied", async () => {
   expect(plane!.db.prepare("SELECT model_requested, model_requested_source FROM runs").get()).toEqual({
     model_requested: "haiku", model_requested_source: "k13-applied",
   });
-}, 75_000);
+});
