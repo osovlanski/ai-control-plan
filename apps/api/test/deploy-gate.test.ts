@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const script = path.join(repoRoot, "scripts/deploy-gate.mjs");
@@ -257,6 +258,22 @@ describe("deploy-gate: CI on the exact SHA (11.4 gate 4)", () => {
     const on = ci.slice(ci.indexOf("\non:"), ci.indexOf("\njobs:"));
     expect(on).toMatch(/push:\n\s+branches: \[main\b/);
     expect(on).not.toMatch(/^\s+paths(-ignore)?:/m);
+  });
+
+  it("`check` is green only when every CI job passed, and the test parts add up to the whole suite", () => {
+    type Job = { needs?: string[]; if?: string; "continue-on-error"?: unknown; strategy?: { "fail-fast"?: boolean; matrix: { part: number[] } }; steps: { run?: string; if?: string; "continue-on-error"?: unknown }[] };
+    const { jobs } = parse(readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8")) as { jobs: Record<string, Job> };
+    const { check, ...parts } = jobs;
+    expect(check!.if).toBe("always()");
+    expect([...check!.needs!].sort()).toEqual(Object.keys(parts).sort());
+    expect(check!.steps.map((s) => s.run!.trim().split("\n").map((l) => l.trim()))).toEqual([check!.needs!.map((n) => `test "\${{ needs.${n}.result }}" = success`)]);
+    for (const job of Object.values(parts)) for (const x of [job, ...job.steps]) expect([x.if, x["continue-on-error"]]).toEqual([undefined, undefined]);
+
+    const api = parts["api-tests"]!;
+    expect(api.strategy!.matrix).toEqual({ part: api.strategy!.matrix.part.map((_, i) => i + 1) });
+    expect(api.steps.at(-1)!.run).toBe("pnpm --filter @agent-plane/api test --shard=${{ matrix.part }}/${{ strategy.job-total }}");
+    const { scripts } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(parts["other-tests"]!.steps.at(-1)!.run!.replace(" --filter '!@agent-plane/api'", "")).toBe(scripts["test:deterministic"]);
   });
 
   it("a failed required check refuses; an unrelated red check does not matter", async () => {

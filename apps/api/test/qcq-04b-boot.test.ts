@@ -20,6 +20,7 @@ import { AttemptStore, configureExitProofs, enterProvider, stopExitWatches } fro
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { Scheduler } from "../src/modules/scheduler.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 let errors: unknown[] = [];
@@ -58,10 +59,6 @@ const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attem
 const waits = (taskId: string) => db.prepare("SELECT generation, kind, reason, auto_wakes, resource, resource_units, resource_queued_at FROM wait_conditions WHERE task_id = ? ORDER BY generation").all(taskId) as { generation: number; kind: string; reason: string | null; auto_wakes: number; resource: string | null; resource_units: number | null; resource_queued_at: string | null }[];
 const reparks = (taskId: string) => db.prepare("SELECT payload FROM scheduler_events WHERE task_id = ? AND type = 'dispatch.reparked'").all(taskId).map((r) => JSON.parse((r as { payload: string }).payload) as Record<string, unknown>);
 async function drain() { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 400; i++) { if (what()) return; await new Promise((r) => setImmediate(r)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 
 afterEach(async () => {
   // The crashed process's runner never resumes in real life; here the stub is let go, and the old

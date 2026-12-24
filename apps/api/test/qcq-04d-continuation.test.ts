@@ -14,6 +14,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
@@ -43,10 +44,6 @@ afterEach(async () => {
 type Attempt = { attempt_id: string; state: string; account_key: string | null; queue_key: string; inherited_hops: number; reason: string | null; assistant_id: string | null; candidate_slot: number; dispatch_id: string | null };
 const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY created_at, rowid").all(taskId) as Attempt[];
 const runsOf = (taskId: string) => db.prepare("SELECT id, assistant_id, state FROM runs WHERE task_id = ? ORDER BY started_at").all(taskId) as { id: string; assistant_id: string; state: string }[];
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 600; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 10)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 const pendingApproval = (taskId: string) => db.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ? AND a.state = 'pending'").get(taskId) as { id: string } | undefined;
 const auth = () => ({ authorization: `Bearer ${readCredential(credentialPath(config.dir)).secrets[0]!.secret}` });
 /** A direct start through R, as the route runs it: with enforcement on an unreserved start is refused at provider entry (part 3). */

@@ -22,6 +22,7 @@ import type { QuotaProbeService } from "../src/modules/quota-probe.js";
 import { Scheduler, type SchedulerDeps } from "../src/modules/scheduler.js";
 import { TaskAdmission, type TaskTicket } from "../src/modules/task-admission.js";
 import { buildGuardedServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
 const T0 = Date.parse("2030-01-01T00:00:00Z");
@@ -81,10 +82,6 @@ const count = (table: string) => (peer.prepare(`SELECT COUNT(*) AS n FROM ${tabl
 const live = () => peer.prepare("SELECT task_id FROM resource_claims WHERE released_at IS NULL").all();
 const starts = () => vi.spyOn(built.registry.adapter(A), "start");
 async function drain() { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 1000; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 2)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 
 afterEach(async () => {
   vi.useRealTimers();

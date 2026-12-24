@@ -9,6 +9,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { RepositoryIdentityRegistry } from "../src/repo/identity-registry.js";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
+import { poll } from "./helpers/wait.js";
 
 let home: string;
 let repo: string;
@@ -55,14 +56,7 @@ afterEach(async () => {
   rmSync(repo, { recursive: true, force: true });
 });
 
-async function pollFor<T>(read: () => T | undefined): Promise<T> {
-  for (let i = 0; i < 400; i++) {
-    const value = read();
-    if (value !== undefined) return value;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("timed out");
-}
+const pollFor = async <T>(read: () => T | undefined): Promise<T> => (await poll(read, (v) => v !== undefined))!;
 
 /** The fake never writes, so a "writing" run pauses on an approval while the test writes for it. */
 async function runWriting(write: (worktreePath: string) => void, watch?: (taskId: string) => void): Promise<{ taskId: string; runId: string }> {

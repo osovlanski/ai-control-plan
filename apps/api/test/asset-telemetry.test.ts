@@ -7,11 +7,12 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { assetUsageEventId, type AgentAdapter } from "@agent-plane/core";
 import { PROFILE_MARKER } from "@agent-plane/adapters";
 import { AssetTelemetry } from "../src/modules/asset-telemetry.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -139,14 +140,14 @@ describe("asset_usage projection at settle", () => {
     const taskId = rig.built.tasks.create({ goal: "Implement a typed helper [FAKE:APPROVAL]", repoPath: rig.repo }).taskId;
     expect((await rig.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: rig.auth(), payload: {} })).statusCode).toBe(200);
     const runOf = () => rig!.db.prepare("SELECT * FROM runs WHERE task_id = ? ORDER BY started_at, rowid LIMIT 1").get(taskId) as Record<string, unknown> & { id: string; session_state: string; composition_revision_id: string };
-    await vi.waitFor(() => expect(runOf().session_state).toBe("AWAITING_APPROVAL"));
+    await eventually(() => expect(runOf().session_state).toBe("AWAITING_APPROVAL"));
     const runRow = runOf();
     const sessionId = runRow.id;
     const taskRow = rig.db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
     const verified = JSON.parse((rig.db.prepare("SELECT payload FROM events WHERE run_id = ? AND type = 'provisioning.verified'").get(sessionId) as { payload: string }).payload) as { profileDigest: string };
     // The restart-after-crash model: drain the runner, restore the pre-crash rows and profile, reboot.
     await orchestrator.shutdown();
-    await vi.waitFor(() => expect((rig!.db.prepare("SELECT type FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId) as { type: string }).type).toBe("provisioning.disposed"));
+    await eventually(() => expect((rig!.db.prepare("SELECT type FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId) as { type: string }).type).toBe("provisioning.disposed"));
     rig.db.prepare("DELETE FROM execution_results WHERE session_id = ?").run(sessionId);
     rig.db.prepare("DELETE FROM checkpoints WHERE task_id = ?").run(taskId);
     for (const [table, row, id] of [["runs", runRow, sessionId], ["tasks", taskRow, taskId]] as const) {

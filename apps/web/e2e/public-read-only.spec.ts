@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 import { build, preview } from "vite";
-import { freePorts, startRemoteRig } from "../../api/test/helpers/remote-rig.js";
+import { startRemoteRig } from "../../api/test/helpers/remote-rig.js";
+import { freePorts } from "../../../vitest.ports.js";
 import { startPublicGateway } from "../../gateway-poc/src/public-gateway.js";
 import { seedMissions, sessionId } from "../../gateway-poc/test/public-mission-fixture.js";
 

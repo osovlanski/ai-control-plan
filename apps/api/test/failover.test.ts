@@ -13,6 +13,7 @@ import type { HandoffResult, Orchestrator } from "../src/modules/orchestrator.js
 import { Registry } from "../src/modules/registry.js";
 import { TaskEventBus, type TaskStreamPayload } from "../src/modules/sse.js";
 import { TaskStore } from "../src/modules/tasks.js";
+import { poll } from "./helpers/wait.js";
 
 /** No pool is configured in these tests, so a handoff always starts a successor. */
 async function started(result: Promise<HandoffResult>): Promise<{ runId: string; assistantId: string }> {
@@ -70,15 +71,7 @@ afterEach(async () => {
  * to exercise, so wait for the observable milestone first (matches the
  * working idiom in apps/api/test/harness/cutover.test.ts).
  */
-async function pollFor<T>(fn: () => T | undefined, timeoutMs = 5000): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const v = fn();
-    if (v !== undefined) return v;
-    if (Date.now() - start > timeoutMs) throw new Error("pollFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
+const pollFor = async <T>(fn: () => T | undefined): Promise<T> => (await poll(fn, (v) => v !== undefined))!;
 
 function runsOf(taskId: string) {
   return db
@@ -273,7 +266,7 @@ describe("manual handoff", () => {
     expect(runs[0]).toMatchObject({ assistant_id: PRIMARY });
     // The interrupted run did not drag the task into FAILED behind the handoff.
     expect(tasks.get(envelope.taskId)!.state).toBe("RUNNING");
-  }, 15_000); // harnessHandoff synchronously drains the interrupted session (<=10s ceiling)
+  }); // harnessHandoff synchronously drains the interrupted session (<=10s ceiling)
 
   it("refuses when the requested target fails a hard filter", async () => {
     cooldowns.penalize(BACKUP, "limit", "quota exhausted");
@@ -287,7 +280,7 @@ describe("manual handoff", () => {
     await pollFor(() => (requested ? true : undefined));
 
     await expect(orchestrator.handoff(envelope.taskId, BACKUP)).rejects.toThrow(/No eligible assistant/);
-  }, 15_000); // harnessHandoff drains the source session before checking target eligibility
+  }); // harnessHandoff drains the source session before checking target eligibility
 });
 
 describe("checkpoints over a real git worktree", () => {
@@ -307,7 +300,10 @@ describe("checkpoints over a real git worktree", () => {
     config.repoAllowlist.push(repo);
   });
 
-  afterEach(() => rmSync(repoRoot, { recursive: true, force: true }));
+  afterEach(async () => {
+    await orchestrator.shutdown(); // this runs before the outer teardown, and a run may still use git in the repository
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
 
   it("commits the agent's work and records a diffstat the handoff can carry", async () => {
     const envelope = tasks.create({ goal: "Edit the repo", repoPath: repo });

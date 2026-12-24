@@ -22,6 +22,7 @@ import { SessionStore } from "../src/modules/harness/session-store.js";
 import { TaskAdmission } from "../src/modules/task-admission.js";
 import { buildGuardedServer, type BuiltServer } from "../src/server.js";
 import { seedSession } from "./helpers/session-input.js";
+import { until } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
 let home = ""; let db: Db; let peer: Db; let config: ResolvedConfig; let built: BuiltServer; let admission: TaskAdmission;
@@ -70,10 +71,6 @@ const state = (id: string) => { const row = built.tasks.get(id)!; return { state
 const all = (sql: string, ...args: unknown[]) => peer.prepare(sql).all(...args) as Record<string, unknown>[];
 const calls = (who: AssistantId) => vi.spyOn(built.registry.adapter(who), "start");
 async function drain() { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 1500; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 2)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 const reaches = (id: string, ...states: string[]) => until(() => states.includes(built.tasks.get(id)!.state), `${id} to reach ${states.join(" or ")}, it is ${JSON.stringify(state(id))}`);
 /** Runs `change` once, right after the continuation was routed and before the task moves. */
 function afterRouting(change: () => void) {

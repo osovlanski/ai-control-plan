@@ -1688,6 +1688,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
 - The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.
 
+## 2026-12-24: one 30 s test limit, and CI runs the api tests in parts (SHIPPED)
+
+- Decided by itay: every test and hook in the repository has the same 30 s limit (`vitest.shared.ts`), and no test sets its own. The slowest test took 15 s on the slowest runner seen. A failure at the limit means the test waits for the wrong thing, so fix the wait. No skips and no automatic retries.
+- A test waits for a state with `until`, `poll` or `eventually` (`apps/api/test/helpers/wait.ts`, 25 s, on the real clock). A fixed sleep is only for showing that nothing happens.
+- A test that needs a port before it listens takes it from `vitest.ports.ts`. A closed port from the system's own range can go to a parallel test first.
+- `ci.yml` runs the api suite in four parts and the other packages in a fifth job. `check` is still the one result that branch protection and `aos-deploy` read; `deploy-gate.test.ts` fails when a job is missing from it or the parts do not add up.
+- To look for load failures, run the api suite with `--maxWorkers=10` on 4 cores: 48 tests failed before this change (5 of them because the container had no `setfacl`) and none after. `apt-get install acl` first.
 ## 2026-12-24: every pull request carries a card in plain Hebrew (PROPOSED)
 
 - Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.

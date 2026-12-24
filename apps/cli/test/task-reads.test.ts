@@ -9,10 +9,11 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { buildContextObservation } from "@agent-plane/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskEvent } from "../../web/src/api.js";
 import { COMMAND_ROUTES, evidenceText, verdictText, type TaskVerdict } from "../src/task.js";
 import { aos, bearer, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 let plane: Plane | undefined;
 afterEach(async () => { await plane?.close(); plane = undefined; });
@@ -78,8 +79,7 @@ it.each([{ harness: false, action: "approve" }, { harness: true, action: "deny" 
     await expect(cli("approvals", "missing", "--json")).rejects.toMatchObject({
       code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
     });
-  }, 30_000,
-);
+  });
 
 it("shows an exact file path and truncates tool input only past 500 characters", async () => {
   plane = await bootPlane();
@@ -184,7 +184,7 @@ it("checkpoints a live task and follows its handoff to the receiving run verdict
     run: { id: receipt.runId, assistantId: "fake-b", state: "COMPLETED" },
     verdict: { label: "passed" },
   });
-}, 30_000);
+});
 
 it.each([
   [{ deferred: "resource", resource: "pool-a", units: 1 }, "Handoff waiting for capacity on pool-a (1 units)."],
@@ -230,7 +230,7 @@ it("wakes a waiting task through the real aos binary and reports the observed di
   expect(blocked).toContain("Reason: no_candidate");
   expect(blocked).toContain("Task state: WAITING_");
   expect(running.db.prepare("SELECT COUNT(*) AS count FROM runs WHERE task_id = ?").get(blockedId)).toEqual({ count: 0 });
-}, 30_000);
+});
 
 it("sends the observed generation once and reports a conflict when it changed", async () => {
   const running = plane = await bootPlane();
@@ -276,7 +276,7 @@ it("stops a running task through the real aos binary and checks its task state s
   await expect(cli("stop", "missing", "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringMatching(/HTTP 409.*Check aos task show/),
   });
-}, 30_000);
+});
 
 it("reports a lost stop response after exactly one cancellation request", async () => {
   plane = await bootPlane();
@@ -337,7 +337,7 @@ it("creates an unstarted task from a goal with the real aos binary", async () =>
   expect(running.built.tasks.get(recovered.taskId)?.state).toBe("CREATED");
   expect(running.built.tasks.list()).toHaveLength(2);
   expect(running.db.prepare("SELECT COUNT(*) AS count FROM runs").get()).toEqual({ count: 0 });
-}, 30_000);
+});
 
 it("reports the plane's wait and resource status with the real aos binary", async () => {
   const running = plane = await bootPlane(TWO_FAKES + "scheduler:\n  enabled: false\n  resources:\n    gpu: 1\n");
@@ -381,7 +381,7 @@ it("reports the plane's wait and resource status with the real aos binary", asyn
   await expect(wait("missing", "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
   });
-}, 30_000);
+});
 
 it("reports recorded and unavailable context with the real aos binary", async () => {
   const running = plane = await bootPlane();
@@ -435,7 +435,7 @@ it("reports recorded and unavailable context with the real aos binary", async ()
   await expect(context("missing", "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
   });
-}, 30_000);
+});
 
 it("creates and lists checkpoints and reads handoff notes with the real aos binary", async () => {
   const running = plane = await bootPlane();
@@ -478,7 +478,7 @@ it("creates and lists checkpoints and reads handoff notes with the real aos bina
   await expect(cli("notes", "missing", "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("no task missing"),
   });
-}, 30_000);
+});
 
 it("previews routing through the plane, records the decision, and leaves the task unstarted", async () => {
   plane = await bootPlane();
@@ -701,7 +701,7 @@ describe("aos task reads against a real plane", () => {
     const { seen, fetchImpl } = recorder([id]);
     const following = task(["events", id, "--follow", "--json"], { fetchImpl });
     // Answer once the follower has subscribed, the way the web's Approve button does.
-    for (let i = 0; i < 100 && !seen.has("GET /api/tasks/:id/events"); i++) await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => expect(seen).toContain("GET /api/tasks/:id/events"), { timeout: WAIT_LIMIT_MS });
     const rows = (await plane.built.app.inject({ method: "GET", url: `/api/tasks/${id}/events`, headers: auth() })).json() as TaskEvent[];
     const ask = rows.find((e) => e.type === "approval.requested")!;
     const requestId = (ask.payload as { requestId: string }).requestId;

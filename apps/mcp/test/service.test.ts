@@ -13,6 +13,7 @@ import { readPlaneSecret } from "../src/secrets.js";
 import {
   DEV_BEARER, LOOPBACK_REDIRECT, OWNER_SUB, WEB_ORIGIN, bootRig, mcpClient, ownerBrowser, ownerTokens, pkce, registerClient, tokenRequest, type Rig,
 } from "./harness.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 const schema = (f: string) => { const s = JSON.parse(readFileSync(join(CONTRACT_DIR, f), "utf8")) as Record<string, unknown>; return ajv.compile(s); };
@@ -29,12 +30,12 @@ const sc = (r: unknown) => {
 };
 const isErr = (r: unknown) => (r as { isError?: boolean }).isError === true;
 const planeTasks = (rig: Rig) => (rig.planeDb.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number }).n;
-async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, ms = 5_000): Promise<T> {
+async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
   const start = Date.now();
   for (;;) {
     const v = await read();
     if (ok(v)) return v;
-    if (Date.now() - start > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
+    if (Date.now() - start > WAIT_LIMIT_MS) throw new Error(`timed out; last ${JSON.stringify(v)}`);
     await new Promise((r) => setTimeout(r, 25));
   }
 }

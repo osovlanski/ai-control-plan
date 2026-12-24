@@ -6,10 +6,11 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ProvisioningVerifiedPayload } from "@agent-plane/core";
 import { PROFILE_MARKER } from "@agent-plane/adapters";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -33,7 +34,7 @@ async function crashMidRun(): Promise<{ taskId: string; sessionId: string; assis
   const taskId = rig.built.tasks.create({ goal: "Implement a typed helper [FAKE:APPROVAL]", repoPath: rig.repo }).taskId;
   expect((await post(`/api/tasks/${taskId}/start`)).statusCode).toBe(200);
   const [run] = runsOf(taskId);
-  await vi.waitFor(() => expect(runsOf(taskId)[0]!.session_state).toBe("AWAITING_APPROVAL"));
+  await eventually(() => expect(runsOf(taskId)[0]!.session_state).toBe("AWAITING_APPROVAL"));
   const verified = eventsOf(run!.id).find((e) => e.type === "provisioning.verified")!;
   const digest = (JSON.parse(verified.payload!) as ProvisioningVerifiedPayload).profileDigest;
   const runRow = rig.db.prepare("SELECT * FROM runs WHERE id = ?").get(run!.id) as Record<string, unknown>;
@@ -41,7 +42,7 @@ async function crashMidRun(): Promise<{ taskId: string; sessionId: string; assis
   // A kill -9 leaves the pending approval pending; the graceful drain below would expire it.
   const approvalRows = approvalsOf(run!.id) as Array<Record<string, unknown>>;
   await rig.built.orchestrator.shutdown();
-  await vi.waitFor(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
+  await eventually(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
   rig.db.prepare("DELETE FROM execution_results WHERE session_id = ?").run(run!.id);
   rig.db.prepare("DELETE FROM checkpoints WHERE task_id = ?").run(taskId);
   for (const [table, row, id] of [["runs", runRow, run!.id], ["tasks", taskRow, taskId], ...approvalRows.map((a) => ["approvals", a, a.id as string] as const)] as const) {

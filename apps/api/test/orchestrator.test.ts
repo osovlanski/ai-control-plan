@@ -14,6 +14,7 @@ import { agentVerification } from "../src/modules/orchestrator.js";
 import { Registry } from "../src/modules/registry.js";
 import { TaskEventBus, type TaskStreamPayload } from "../src/modules/sse.js";
 import { TaskStore } from "../src/modules/tasks.js";
+import { until } from "./helpers/wait.js";
 
 let home: string;
 let db: Db;
@@ -209,13 +210,7 @@ describe("orchestrator end-to-end (fake adapter)", () => {
   });
 });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("Condition not met in time");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
+const waitFor = (predicate: () => boolean) => until(predicate, "the condition");
   it("persists secrets in neither normalized payload nor raw provider data", async () => {
     const secret = "sk-proj_abcdefghijklmnopqrstuvwxyz012345";
     const adapter = registry.adapter(FAKE_ID) as unknown as {

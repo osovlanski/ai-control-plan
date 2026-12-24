@@ -8,7 +8,7 @@ import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpsRequest } from "node:https";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { mintBootstrapToken } from "../src/auth/bootstrap-token.js";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { canonicalIp, checkProxyContract } from "../src/auth/remote/proxy.js";
@@ -17,9 +17,9 @@ import {
   ALL_REMOTE_GRANTS, CANONICAL_HOST, TAILSCALE_LOGIN, command, cookieOf, oidcLogin, ownerSession, rawRequest, sameOrigin,
   startRemoteRig, viaProxy, type RemoteRig,
 } from "./helpers/remote-rig.js";
+import { until } from "./helpers/wait.js";
 
 // Each test builds a server; the 5 s default timed out twice on a slow reviewer machine (#272 review).
-vi.setConfig({ testTimeout: 30_000 });
 
 let rig: RemoteRig | undefined;
 afterEach(async () => { await rig?.close(); rig = undefined; });
@@ -42,7 +42,6 @@ function openStream(r: RemoteRig, path: string, headers: Record<string, string>)
   });
   return { opened, chunks, get closed() { return closed; }, get status() { return status; }, get headers() { return responseHeaders; } };
 }
-const until = async (cond: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 
 describe("OIDC owner login and transaction", () => {
   it("only the exact (iss, sub) owner gets a fresh Strict host cookie; the callback lands on the fixed origin", async () => {
@@ -221,7 +220,7 @@ describe("hostile origin and CSRF", () => {
     expect(await bad.opened).toBe(403);
     const good = openStream(rig, `/api/tasks/${id}/events/stream`, sameOrigin(s.cookie));
     expect(await good.opened).toBe(200);
-    await until(() => good.chunks.join("").includes("data:"));
+    await until(() => good.chunks.join("").includes("data:"), "the condition");
   });
 });
 
@@ -256,20 +255,20 @@ describe("expiry, revocation and logout", () => {
     const id = json((await viaProxy(rig, "POST", "/api/tasks", command(rig, s), JSON.stringify({ goal: "deadline" }))).body).taskId as string;
     const st = openStream(rig, `/api/tasks/${id}/events/stream`, sameOrigin(s.cookie));
     expect(await st.opened).toBe(200);
-    await until(() => st.chunks.length > 0);
+    await until(() => st.chunks.length > 0, "the condition");
     rig.clock.now = new Date(rig.clock.now.getTime() + 61_000);
-    await until(() => st.closed, 4000);
+    await until(() => st.closed, "the stream to close");
     const s2 = await ownerSession(rig);
     const st2 = openStream(rig, `/api/tasks/${id}/events/stream`, sameOrigin(s2.cookie));
     expect(await st2.opened).toBe(200);
-    await until(() => st2.chunks.length > 0);
+    await until(() => st2.chunks.length > 0, "the condition");
     // Logout with a bad CSRF is 403 and changes nothing.
     expect((await viaProxy(rig, "POST", "/api/auth/logout", { ...command(rig, s2), "x-csrf-token": "FAKE-csrf-not-real" }, "{}")).status).toBe(403);
     expect(st2.closed).toBe(false);
     const out = await viaProxy(rig, "POST", "/api/auth/logout", command(rig, s2), "{}");
     expect(out.status).toBe(204);
     expect(String(out.headers["set-cookie"])).toMatch(/^__Host-acp_remote_session=; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=0/);
-    await until(() => st2.closed, 2000);
+    await until(() => st2.closed, "the stream to close");
     const seen = st2.chunks.join("").length;
     // A frame published after logout never reaches the closed stream.
     rig.built.bus.publish(id, { type: "notice", message: "after logout" } as never);
@@ -290,7 +289,7 @@ describe("expiry, revocation and logout", () => {
     const res = await fetch(`http://127.0.0.1:${rig.localPort}/api/auth/remote/revoke-all`, { method: "POST", headers: rig.bearer() });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ revoked: 1 });
-    await until(() => st.closed, 2000);
+    await until(() => st.closed, "the stream to close");
     expect((await viaProxy(rig, "GET", "/api/tasks", sameOrigin(s.cookie))).status).toBe(401);
   });
 

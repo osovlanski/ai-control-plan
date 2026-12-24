@@ -8,6 +8,7 @@ import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
 import { Scheduler, type SchedulerDeps } from '../src/modules/scheduler.js';
 import { QuotaProjection, controllingRetry } from '../src/modules/quota.js';
+import { eventually } from "./helpers/wait.js";
 
 const A = 'fake-a' as AssistantId, B = 'fake-b' as AssistantId;
 let built: BuiltServer;
@@ -33,7 +34,7 @@ function scheduler(boundary?: SchedulerDeps['boundary']) {
   return new Scheduler({ db: db, config: config, tasks: built.tasks, orchestrator: built.orchestrator, bus: built.bus, boundary });
 }
 const until = (ms: number) => new Date(Date.now() + ms).toISOString();
-async function state(id: string, expected: string) { await vi.waitFor(() => expect(built.tasks.get(id)?.state).toBe(expected), { timeout: 5000 }); }
+async function state(id: string, expected: string) { await eventually(() => expect(built.tasks.get(id)?.state).toBe(expected)); }
 
 describe.each([false,true])('K2 Harness=%s', harness => {
   it.each(['routed','materialized'] as const)('recovers %s without contradictory decisions or duplicate requests', async phase => {

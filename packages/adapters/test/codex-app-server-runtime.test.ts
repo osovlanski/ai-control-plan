@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
 import { profileSettingsFor } from "../src/codex-profile-runtime.js";
@@ -34,7 +35,7 @@ async function started(owner: CodexAdapter, resume = false) {
   const handle = resume ? await owner.resume("thread" as never, run) : await owner.start(run);
   const events: NormalizedEvent[] = [];
   const pump = (async () => { for await (const event of owner.events(handle)) events.push(event); })();
-  await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true));
+  await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
   return { handle, events, pump };
 }
 
@@ -177,11 +178,11 @@ describe("opt-in Codex execution owner", () => {
       const owner = agent(), handle = await owner.start(run);
       const events: NormalizedEvent[] = [];
       const pump = (async () => { for await (const event of owner.events(handle)) events.push(event); })();
-      await vi.waitFor(() => expect(requests.some(r => r.method === "thread/start")).toBe(true));
+      await vi.waitFor(() => expect(requests.some(r => r.method === "thread/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
       rateLimits({ primary: w(99) }); // the thread is not started yet
       const threadStart = requests.find(r => r.method === "thread/start")!;
       child.stdout.write(JSON.stringify({ id: threadStart.id, result: { thread: { id: "thread" } } }) + "\n");
-      await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true));
+      await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
       rateLimits({ primary: w(10), rateLimitReachedType: "FAKE-reached-not-real" });
       await owner.cancel(handle); await pump;
       expect(events.map(e => e.type)).toEqual(["run.started", "usage.updated", "error", "run.ended"]);
@@ -229,7 +230,7 @@ describe("profiled Codex", () => {
     const handle = await adapter.start(spec);
     const events: NormalizedEvent[] = [];
     const pump = (async () => { for await (const e of adapter.events(handle)) events.push(e); })();
-    await vi.waitFor(()=>expect(requests.some(r=>r.method==="turn/start")).toBe(true));
+    await vi.waitFor(()=>expect(requests.some(r=>r.method==="turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
     expect(requests.find(r=>r.method==="thread/start")?.params).toMatchObject({sandbox:"workspace-write",approvalPolicy:"on-request",approvalsReviewer:"user"});
     expect(events[0]?.payload).toMatchObject({profileEvidence:{ok:true,profileDigest:"digest"}});
     child.stdout.write(JSON.stringify({method:"item/commandExecution/requestApproval",id:74,
@@ -237,7 +238,7 @@ describe("profiled Codex", () => {
     expect(requests.at(-1)).toMatchObject({id:74,error:{code:-32601}});
     child.stdout.write(JSON.stringify({method:"item/commandExecution/requestApproval",id:75,
       params:{threadId:"thread",turnId:"turn",itemId:"cmd",command:"echo demo"}})+"\n");
-    await vi.waitFor(()=>expect(events.at(-1)?.type).toBe("approval.requested"));
+    await vi.waitFor(()=>expect(events.at(-1)?.type).toBe("approval.requested"), { timeout: WAIT_LIMIT_MS });
     expect(requests.some(r=>r.id===75)).toBe(false);
     const requestId = (events.at(-1)?.payload as {requestId:string}).requestId;
     const input = {kind:"approval" as const,requestId,approved:answer};

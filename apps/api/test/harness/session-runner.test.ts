@@ -37,6 +37,7 @@ import {
 } from "../../src/modules/harness/verification-providers.js";
 import { VerificationStore } from "../../src/modules/harness/verification-store.js";
 import { VerificationCoordinator } from "../../src/modules/verification-coordinator.js";
+import { until } from "../helpers/wait.js";
 
 let dir: string;
 let db: Db;
@@ -142,13 +143,7 @@ const events = (sid: string) =>
     type: string;
     payload: string | null;
   }>;
-const waitFor = async (pred: () => boolean, ms = 3000): Promise<void> => {
-  const start = Date.now();
-  while (!pred()) {
-    if (Date.now() - start > ms) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-};
+const waitFor = (pred: () => boolean) => until(pred, "the condition");
 
 /** qcq-04a: the execution attempt bound to a session. */
 const attemptOf = (sessionId: string) =>
@@ -274,7 +269,7 @@ describe("heartbeat outliving its store (eval-harness-style early close)", () =>
     try {
       const runner = new SessionRunner(deps(hanging, { approvalPollMs: 5 }));
       runner.run(request({ policy: { ...request().policy, timeout: { hardMs: 10_000 } } })).catch(() => {});
-      await new Promise((r) => setTimeout(r, 15)); // let the session actually start
+      await waitFor(() => store.forRequest("erq_1")?.state === "RUNNING");
       db.close(); // simulate a caller (eval harness) tearing down while still RUNNING
       await new Promise((r) => setTimeout(r, 60)); // several heartbeat intervals (5ms * 5) past close
     } finally {

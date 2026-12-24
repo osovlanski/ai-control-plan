@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { COMMAND_ROUTES } from "../src/task.js";
 import { aos, bearer, bootPlane, type Plane } from "./helpers.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 let plane: Plane | undefined;
 let repo: string;
 afterEach(async () => { await plane?.close(); plane = undefined; rmSync(repo, { recursive: true, force: true }); });
 
-it("asks for a review, then for a fix of its findings, over the routes it declares", { timeout: 30_000 }, async () => {
+it("asks for a review, then for a fix of its findings, over the routes it declares", async () => {
   repo = mkdtempSync(join(tmpdir(), "aos-reviews-"));
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
   git("init", "-q", "-b", "main");
@@ -46,7 +47,7 @@ execution: { harnessModes: { single: true } }
   const review = await task("review", id);
   expect(review, review.err).toMatchObject({ code: 0, out: expect.stringMatching(/^Review task AG-\S+ · read\n/) as unknown });
   expect(seen).toEqual([...COMMAND_ROUTES.review!]);
-  await vi.waitFor(async () => expect((await task("reviews", id)).out).toContain(`to fix this: aos task fix ${id}`), { timeout: 10_000 });
+  await vi.waitFor(async () => expect((await task("reviews", id)).out).toContain(`to fix this: aos task fix ${id}`), { timeout: WAIT_LIMIT_MS });
 
   seen.length = 0;
   const fix = await task("fix", id, "--json");
@@ -64,7 +65,7 @@ execution: { harnessModes: { single: true } }
   expect(loop, loop.err).toMatchObject({ code: 0, out: expect.stringContaining(`the work is in task ${fixTaskId}`) as unknown });
   expect(seen).toEqual([...COMMAND_ROUTES["review-loop"]!]);
   expect(await task("review-loop", id)).toMatchObject({ code: 1, err: expect.stringContaining("already running") as unknown });
-  await vi.waitFor(async () => expect((await task("reviews", id)).out).toContain("Review loop STOPPED: a fix left as many blocking findings as before · 1 of 3 reviews started"), { timeout: 15_000 });
+  await vi.waitFor(async () => expect((await task("reviews", id)).out).toContain("Review loop STOPPED: a fix left as many blocking findings as before · 1 of 3 reviews started"), { timeout: WAIT_LIMIT_MS });
   seen.length = 0;
   expect(await task("review-loop", id, "--stop")).toMatchObject({ code: 1, err: expect.stringContaining("no review loop is running") as unknown });
   expect(seen).toEqual([...COMMAND_ROUTES["review-loop --stop"]!]);

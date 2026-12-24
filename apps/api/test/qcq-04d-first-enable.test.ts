@@ -10,6 +10,7 @@ import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modul
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { enforcementEvidenceProblems, hostEnforcementProblems } from "../src/modules/accounts.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 let evidence: FakeExitEvidence;
@@ -233,7 +234,7 @@ describe("first enable by unit (packet 2.8.2 step 3)", () => {
     enable(declare(2));
     await rig!.built.scheduler.reconcileOnBoot();
     expect(attempt(l.attemptId)).toMatchObject({ state: "settled", exit_proof: "boot_unverified" });
-    for (let i = 0; i < 200 && attempt(u.attemptId).state !== "settled"; i++) await new Promise((r) => setTimeout(r, 10));
+    await until(() => attempt(u.attemptId).state === "settled", "the unit owner to settle");
     expect(attempt(u.attemptId)).toMatchObject({ state: "settled", exit_proof: "unscoped_exit" }); // a strong proof, not the weak one
     expect(liveAccountClaims()).toEqual([]);
   });

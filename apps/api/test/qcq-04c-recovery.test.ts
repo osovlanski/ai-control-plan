@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -39,10 +40,6 @@ type Attempt = { attempt_id: string; kind: string; state: string; candidate_slot
 const attemptsOf = (taskId: string) => rig!.db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY candidate_slot, created_at, rowid").all(taskId) as Attempt[];
 const liveClaims = () => rig!.db.prepare("SELECT task_id, attempt_id FROM resource_claims WHERE resource = 'account:acct' AND released_at IS NULL").all() as { task_id: string; attempt_id: string }[];
 const state = (taskId: string) => rig!.built.tasks.get(taskId)!;
-async function until(what: () => boolean, label: string, ms = 5000) {
-  const t0 = Date.now();
-  while (!what()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${label}`); await new Promise((r) => setTimeout(r, 5)); }
-}
 
 function openBare(mode: "compare" | "race", assistants: string[]) {
   const taskId = rig!.built.tasks.create({ goal: GOAL }).taskId;

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 let secretDir: string | undefined;
@@ -50,7 +51,7 @@ it.each([200, 503])("keeps classification independent of Gemini HTTP %i", async 
     : new Response(null, { status }));
   vi.stubGlobal("fetch", fetchMock);
   const taskId = await create(current, eligible);
-  await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.objectContaining({
+  await eventually(() => expect(log).toHaveBeenCalledWith(expect.objectContaining({
     taskId,
     status,
     ...(status === 200
@@ -80,7 +81,7 @@ it.runIf(live)("classifies a synthetic shared push through the live Gemini API",
   const log = vi.spyOn(current.built.app.log, "info");
   const taskId = await create(current, eligible);
   expect(current.built.tasks.get(taskId)?.task_kind).toBe("general");
-  await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.objectContaining({
+  await eventually(() => expect(log).toHaveBeenCalledWith(expect.objectContaining({
     event: "gemini_task_shadow", taskId, outcome: "suggestion", kind: "coding", approvalSuggested: true,
-  })), { timeout: 4000 });
-}, 10000);
+  })));
+});

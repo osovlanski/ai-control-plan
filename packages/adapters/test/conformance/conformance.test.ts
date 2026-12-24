@@ -180,7 +180,7 @@ describe("adapter conformance matrix (scripted providers, unit-level evidence on
       "approval-refusal:prompt-on-escalation": "pass", claims: "pass", "host-claims": "pass", "claim:usageAccounting:cumulative": "pass",
       completion: "pass", "completion:no-terminal": "pass", "malformed-output": "pass", cancel: "pass", redaction: "pass",
     });
-  }, 30_000);
+  });
 
   it("cursor (stub agent binary; cancel survives a CLI that ignores SIGTERM)", async () => {
     const results = await runConformance(cursorSubject(), { cancelBoundMs: 4_000 });
@@ -188,7 +188,7 @@ describe("adapter conformance matrix (scripted providers, unit-level evidence on
       "approval-refusal:prompt-on-escalation": "pass", "approval-refusal:read-only": "pass", claims: "pass", "host-claims": "pass",
       completion: "pass", "completion:no-terminal": "unsupported", "malformed-output": "pass", cancel: "pass", redaction: "pass",
     });
-  }, 30_000);
+  });
 
   it("fake (in-process double)", async () => {
     const results = await runConformance(fakeSubject());

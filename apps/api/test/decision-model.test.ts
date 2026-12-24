@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { TOOL_GATE_BATTERY, buildToolGateState, resolveToolGate, type DecisionRequest } from "@agent-plane/core";
 import { ModelDecisionProvider } from "../src/modules/decision-model.js";
 import { DecisionService } from "../src/modules/decision.js";
+import { until } from "./helpers/wait.js";
 
 const req = (over: Partial<DecisionRequest> = {}): DecisionRequest => ({
   site: "tool-gate",
@@ -148,8 +149,7 @@ describe("ModelDecisionProvider (K19d)", () => {
     const out = await service.decide(req({ budgetMs: 50 }));
     expect(out.degraded?.from).toBe("model");
     expect(resolveToolGate({ rulesDenied: false, approvalMode: "auto-approve", outcome: out }).outcome).toBe("prompt");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(aborted).toBe(true);
+    await until(() => aborted, "the abort");
   });
 
   it("a rules deny stays final whatever the judge says (I-D1)", async () => {

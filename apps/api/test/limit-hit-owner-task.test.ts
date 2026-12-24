@@ -22,6 +22,7 @@ import type { AssistantId } from "@agent-plane/core";
 import { AGENT_USER_DEFAULTS, loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { eventually } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId, B = "fake-b" as AssistantId;
 const CLAUDE = "fake-claude" as AssistantId, CODEX = "fake-codex" as AssistantId;
@@ -65,10 +66,8 @@ async function boot(lane: "plane" | "agent") {
 const row = (id: string) => db.prepare("SELECT state, pause_kind FROM tasks WHERE id = ?").get(id) as { state: string; pause_kind: string | null };
 const SETTLED = ["WAITING_RESOURCE", "WAITING_INPUT", "COMPLETED", "FAILED", "CANCELLED"];
 async function settle(id: string) {
-  await vi.waitFor(() => expect(SETTLED).toContain(row(id).state), { timeout: 10_000 });
-  // One more beat: a handoff passes through HANDING_OFF/RUNNING before it is settled.
-  await new Promise((r) => setTimeout(r, 100));
-  await vi.waitFor(() => expect(SETTLED).toContain(row(id).state), { timeout: 10_000 });
+  // A handoff passes through HANDING_OFF/RUNNING, so a resting state counts once no run is left.
+  await eventually(() => { expect(SETTLED).toContain(row(id).state); expect(built.orchestrator.isActive(id)).toBe(false); });
   return { ...row(id), wait: built.scheduler.condition(id), runs: db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at, rowid").all(id).map((r) => (r as { assistant_id: string }).assistant_id) };
 }
 
@@ -114,7 +113,7 @@ describe("plane lane, two assistants (A hits its limit)", () => {
     expect(db.prepare("SELECT to_run_id FROM handoffs WHERE task_id = ? AND to_run_id IS NOT NULL").all(id)).toEqual([]);
     const startB = vi.spyOn(built.registry.adapter(B), "start");
     const startA = await resetAndWake(id, A);
-    await vi.waitFor(() => expect(row(id).state).toBe("COMPLETED"), { timeout: 10_000 });
+    await eventually(() => expect(row(id).state).toBe("COMPLETED"));
     expect(startA).toHaveBeenCalledTimes(1);
     expect(startB).not.toHaveBeenCalled();
   });
@@ -133,7 +132,7 @@ describe("agent lane, only the Claude stand-in can launch as the agent user", ()
       expect(db.prepare("SELECT to_run_id FROM handoffs WHERE task_id = ? AND to_run_id IS NOT NULL").all(id)).toEqual([]);
       const startCodex = vi.spyOn(built.registry.adapter(CODEX), "start");
       const startClaude = await resetAndWake(id, CLAUDE);
-      await vi.waitFor(() => expect(row(id).state).toBe("COMPLETED"), { timeout: 10_000 });
+      await eventually(() => expect(row(id).state).toBe("COMPLETED"));
       expect(startClaude).toHaveBeenCalledTimes(1);
       expect(startCodex).not.toHaveBeenCalled();
     });

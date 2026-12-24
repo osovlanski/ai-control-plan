@@ -348,7 +348,9 @@ if (LIFE === 1) {
       resolved = true;
       continue;
     }
-    stable = a.state === last ? stable + 1 : 0;
+    // A slow machine needs many passes for one session: only passes in which no session runs say the attempt is held.
+    const busy = !!a.taskId && ["ROUTING", "RUNNING"].includes(built.tasks.get(a.taskId)!.state);
+    stable = a.state === last && !busy ? stable + 1 : 0;
     last = a.state;
     if (stable >= 8 && !((RESOLVE === "retry" || RESTART) && !resolved)) break; // held: nothing moves it without itay
   }

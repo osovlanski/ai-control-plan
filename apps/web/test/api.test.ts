@@ -3,6 +3,7 @@ import { ApiError, api } from "../src/api.js";
 import { AuthExpiredError, onAuthExpired } from "../src/auth.js";
 import { openTaskEventStream } from "../src/TaskDetail.jsx";
 import { composeFor } from "../src/NewTask.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -69,7 +70,7 @@ describe("web API client", () => {
     const source = openTaskEventStream("AG-1", () => undefined) as unknown as FakeEventSource;
     source.onerror?.();
     source.onerror?.();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1), { timeout: WAIT_LIMIT_MS });
     expect(fetchMock).toHaveBeenCalledWith("/api/workspace", expect.objectContaining({ credentials: "include" }));
     expect(expired).toBe(1);
     off();
