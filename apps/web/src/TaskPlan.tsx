@@ -27,6 +27,19 @@ export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal">)
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
+/** Pure: who would review the parts' work. A forecast: the plane picks from who really did the work. */
+export function planReviewer(r: NonNullable<OperatorPlan["review"]>): string {
+  switch (r.status) {
+    case "expected": return `${r.reviewers.join(" or ")}, from a vendor that writes none of the parts`;
+    case "undecided": return "An agent from a vendor that did none of the work. Known once every part has its model.";
+    case "no-eligible-reviewer": return "No agent can review this independently now. Another vendor's agent has to be available first.";
+    case "no_repository": return "Not available: this mission has no repository, so there is no commit to review.";
+    case "agent_lane_unsupported": return "Not available yet for missions that run as the agent user.";
+    case "composer_revision_required": return "Not available while every run needs a composed profile.";
+  }
+}
+const canReview = (r: NonNullable<OperatorPlan["review"]>) => r.status === "expected" || r.status === "undecided" || r.status === "no-eligible-reviewer";
+
 /** Pure: what a refused approval means for the person. Nothing was created in any of these cases. */
 export function planRefusal(reason: string | undefined, message: string): string {
   switch (reason) {
@@ -39,6 +52,7 @@ export function planRefusal(reason: string | undefined, message: string): string
 }
 
 const partsOf = async (plan: OperatorPlan) => (await api.tasks()).filter(t => plan.subtaskIds.includes(t.id));
+const count = (n: number) => `${n} ${n === 1 ? "part" : "parts"}`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => void }) {
@@ -126,7 +140,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
   if (plan.subtaskIds.length > 0) {
     const first = children.find(c => c.id === plan.subtaskIds[0]);
     return <section className="task-plan" aria-label="Mission parts">
-      <h3>This mission is split into {plan.subtaskIds.length} parts</h3>
+      <h3>This mission is split into {count(plan.subtaskIds.length)}</h3>
       {notice && <p role="status" className="fine-print">{notice}</p>}
       <ol>{plan.subtaskIds.map(id => {
         const child = children.find(c => c.id === id);
@@ -135,12 +149,15 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
           {child && <StateBadge state={child.state} />}
         </li>;
       })}</ol>
+      {plan.review && <p className="fine-print">{canReview(plan.review)
+        ? "The review is not one of the parts and does not start by itself. Ask for it on the last part's page once that part has finished. It covers every part that one was built on."
+        : `Review: ${planReviewer(plan.review)}`}</p>}
       {first?.state === "CREATED" && <StartFirst task={first} onStarted={reread} />}
     </section>;
   }
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
   return <section className="task-plan" aria-label="Suggested split">
-    <h3>This can be split into {plan.parts.length} parts</h3>
+    <h3>This can be split into {count(plan.parts.length)}{plan.review ? " and an independent review" : ""}</h3>
     <p className="fine-print">Each part can run on a different model. Creating the parts starts nothing.</p>
     {notice && <p role="alert" className="shell-drift">{notice}</p>}
     <ol>{plan.parts.map(p => <li key={p.id}>
@@ -152,9 +169,16 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
         {p.readOnly ? " · read only" : ""}
         {p.effort ? ` · suggested effort ${p.effort} (not applied)` : ""}
       </span>
-    </li>)}</ol>
+    </li>)}
+      {plan.review && <li>
+        <strong>Independent review</strong>
+        <span dir="auto">{plan.review.goal}</span>
+        <span className="task-plan-model">{planReviewer(plan.review)}</span>
+        <span className="fine-print">After {plan.review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · you ask for it when the work is done</span>
+      </li>}
+    </ol>
     <div className="task-plan-actions">
-      <Button disabled={busy} onClick={() => void approve()}>{busy ? "Creating…" : `Create these ${plan.parts.length} parts`}</Button>
+      <Button disabled={busy} onClick={() => void approve()}>{busy ? "Creating…" : plan.parts.length === 1 ? "Create this part" : `Create these ${plan.parts.length} parts`}</Button>
       {plan.evidenceAsOf && <span className="fine-print">Model evidence from <time dateTime={plan.evidenceAsOf}>{new Date(plan.evidenceAsOf).toLocaleDateString()}</time></span>}
     </div>
   </section>;

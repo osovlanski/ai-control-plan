@@ -74,6 +74,14 @@ describe("deriveEnvelopeUpdate — message", () => {
     expect(e.nextAction).toBeUndefined();
   });
 
+  it("never records a thinking summary as completed work", () => {
+    const e = baseEnvelope();
+    e.nextAction = "keep going";
+    expect(deriveEnvelopeUpdate(e, ev({ type: "message", summary: "I'll look at src first", payload: { text: "I'll look at src first", kind: "reasoning" } }))).toBe(false);
+    expect(e.completed).toEqual([]);
+    expect(e.nextAction).toBe("keep going");
+  });
+
   it("ignores a message with no text payload", () => {
     const e = baseEnvelope();
     expect(deriveEnvelopeUpdate(e, ev({ type: "message", payload: {} }))).toBe(false);

@@ -55,8 +55,9 @@ export function deriveEnvelopeUpdate(envelope: TaskEnvelope, event: NormalizedEv
       break;
     }
     case "message": {
-      const text = (event.payload as { text?: string } | undefined)?.text;
-      if (text) {
+      const { text, kind } = (event.payload as { text?: string; kind?: string } | undefined) ?? {};
+      // A thinking summary (`kind: "reasoning"`) says what the agent considered, not what it completed.
+      if (text && kind !== "reasoning") {
         envelope.nextAction = undefined;
         envelope.completed = mergeTail(envelope.completed, event.summary);
         changed = true;

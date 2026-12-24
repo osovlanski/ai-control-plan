@@ -51,6 +51,6 @@ test("capture current Overview and pending-approval journeys on desktop and phon
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await approval.getByRole("button", { name: "Approve", exact: true }).click();
   await h.waitForState(taskId, "COMPLETED");
-  await expect(page.getByLabel("Mission transcript")).toContainText("run · ended");
+  await expect(page.getByLabel("Mission transcript")).toContainText("Done");
   await api.dispose();
 });

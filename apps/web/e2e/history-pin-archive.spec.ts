@@ -27,6 +27,8 @@ async function seed() {
 }
 
 const history = (page: Page) => page.getByRole("complementary", { name: "Mission history" });
+/** Rows that neither need you nor run: listed by day, with the never-started ones apart. */
+const settled = (page: Page) => history(page).locator(".shell-history-today, .shell-history-never-started").getByRole("link");
 const group = (page: Page, name: string) => history(page).getByRole("group", { name, exact: true });
 const row = (page: Page, goal: string) => history(page).getByRole("link", { name: new RegExp(`^${goal.replace(/[[\]]/g, "\\$&")}`) });
 
@@ -54,9 +56,9 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   await page.keyboard.press("Enter");
   await expect(group(page, "Pinned").getByRole("link")).toHaveCount(1);
   await expect(group(page, "Pinned").getByRole("link")).toBeFocused();
-  // Pinned is the first group, and the mission left Other.
+  // Pinned is the first group, and the mission left Today.
   await expect(history(page).getByRole("group").first()).toHaveAttribute("aria-label", "Pinned");
-  await expect(group(page, "Other").getByRole("link", { name: /Re-check/ })).toHaveCount(0);
+  await expect(group(page, "Today").getByRole("link", { name: /Re-check/ })).toHaveCount(0);
   await expect(history(page).getByRole("status").filter({ hasText: "Pinned: Re-check" })).toBeVisible();
 
   // A pinned mission that needs you stays in Needs you; Archive is not offered for it.
@@ -88,18 +90,18 @@ test("Archive hides finished rows, cleanup archives never-started and cancelled 
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
-  await expect(group(page, "Other").getByRole("link")).toHaveCount(4);
+  await expect(settled(page)).toHaveCount(4);
 
   const cleanup = history(page).getByRole("button", { name: "Archive 3 never started or cancelled" });
   await cleanup.click();
-  await expect(group(page, "Other").getByRole("link")).toHaveCount(1);
-  await expect(group(page, "Other")).toContainText("Re-check the nightly backup retention");
+  await expect(settled(page)).toHaveCount(1);
+  await expect(group(page, "Today")).toContainText("Re-check the nightly backup retention");
   await expect(group(page, "Needs you").getByRole("link")).toHaveCount(1);
   await expect(cleanup).toHaveCount(0);
   const notice = history(page).getByRole("status").filter({ hasText: "Archived 3 missions" });
   await expect(notice).toBeVisible();
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(group(page, "Other").getByRole("link")).toHaveCount(4);
+  await expect(settled(page)).toHaveCount(4);
 
   await cleanup.click();
   const toggle = history(page).getByRole("button", { name: "Show archived (3)" });
@@ -123,7 +125,7 @@ test("Archive hides finished rows, cleanup archives never-started and cancelled 
   await page.reload();
   await expect(history(page).getByRole("button", { name: "Show archived (3)" })).toHaveAttribute("aria-pressed", "false");
   await expect(group(page, "Archived")).toHaveCount(0);
-  await expect(group(page, "Other").getByRole("link")).toHaveCount(1);
+  await expect(settled(page)).toHaveCount(1);
 });
 
 test("On a phone the row menu is always visible and opens inside the viewport", async ({ context }) => {

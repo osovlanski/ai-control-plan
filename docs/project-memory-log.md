@@ -1583,6 +1583,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
 - Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.
 
+## 2026-12-23: a finished mission reads as a chat, answer first (SHIPPED)
+
+- The owner's rule for every screen: remove detail rather than add it, and a first-time user understands it without a guide. A new fact about a run goes under "How it got here" (`HowItGotHere.tsx`), not in the conversation, unless the person must act on it.
+- The "Completed / Remaining / Decisions" report on every answer came from our own prompt (`render/prompt.ts`). It is now asked only where work was done; a question gets just its answer.
+- Thinking summaries were counted as completed work in the envelope (`envelope-derivation.ts`), so a handoff listed thoughts as results. They no longer are.
+
 ## 2026-12-23: a person sends a review's findings back to be fixed (API 2.49)
 
 - Slice 3 of the review loop: `POST /api/tasks/:id/reviews/:reviewId/fix`, table `task_review_fixes` (migration 074), buttons in the Reviews tab, `aos task review` and `aos task fix`. Every round is still started by a person.
@@ -1590,6 +1596,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The findings are in the fix task's goal, not in a side prompt, so a restart, a wake or a hand-off carries them.
 - A review of a fix reads the whole change since the first base, not only the fix. Each earlier blocking finding becomes a criterion, so a round that says nothing about one cannot pass. Independence counts everyone who worked in the chain.
 - The fixer may refuse a finding with evidence in its final message. That closes nothing: only a later review does. A third model that settles a dispute is slice 4.
+
+## 2026-12-23: a plan's review is not a part (API 2.50)
+
+- `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`, not in `parts`. As a subtask it could be pinned to the model that wrote the code. `parts` is exactly what an approval creates; nothing creates or starts the review.
+- `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
+- A review with nothing written before it stays an ordinary read-only part.
 
 ## 2026-12-23: a review of a part covers the parts it was built on
 

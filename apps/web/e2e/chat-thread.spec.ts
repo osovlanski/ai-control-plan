@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
@@ -120,6 +120,7 @@ test("a message to a finished mission continues its chat as a new mission on the
   await expect(thread.locator(".chat-turn-user")).toHaveText("Add a health endpoint");
   await expect(thread.getByRole("link", { name: "Open mission: Add a health endpoint" })).toHaveAttribute("href", `#/shell/${first!.id}`);
   await expect(shell.getByRole("heading", { name: "Now add a test for it" })).toBeVisible();
+  await openPanel(page, "Agent");
   await expect(page.getByRole("group", { name: "Route" })).toContainText(`prefer-same: continuing on ${B}`);
   await expect.poll(() => h.built.tasks.get(follow!.id)!.state, { timeout: 20_000 }).toBe("COMPLETED");
   // Once it finishes, the follow-up can itself be continued, and its own status line says so.

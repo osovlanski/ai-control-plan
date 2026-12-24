@@ -210,3 +210,9 @@ export async function boot(
       expect.poll(() => built.tasks.get(id)?.state, { timeout: 30_000, intervals: [100] }).toBe(expected),
   };
 }
+
+/** Everything behind the answer lives in one panel; open it on a tab. */
+export async function openPanel(page: Page, tab: "Steps" | "Checks" | "Agent" | "Usage") {
+  await page.getByRole("button", { name: /How it got here/ }).click();
+  await page.getByRole("group", { name: "Details to show" }).getByRole("button", { name: tab }).click();
+}

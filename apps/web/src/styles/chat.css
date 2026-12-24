@@ -4,14 +4,30 @@
 
 .shell-workspace { max-width: 860px; }
 
-/* ---- the mission bar and title: a slim header, not a page headline ---- */
-.shell-mission-bar { align-items: center; padding-bottom: 12px; }
-.shell-mission-bar .eyebrow { display: none; }
-.shell-execution-summary { font-size: 12px; }
-.mission-conversation.is-chat { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 22px; }
-.mission-conversation.is-chat .shell-conversation-head { align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.shell-workspace .mission-conversation.is-chat .shell-conversation-head h1 {
-  font-size: 17px; font-weight: 600; line-height: 1.4; -webkit-line-clamp: 1; line-clamp: 1; letter-spacing: 0; }
+/* ---- a mission as a chat: the turns sit on the composer, everything else recedes ---- */
+.has-mission .shell-workspace { max-width: none; padding-block: 0; }
+.shell-mission { display: flex; align-items: flex-start; gap: 24px; }
+.shell-chat { flex: 1; min-width: 0; max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; min-height: calc(100dvh - 122px); }
+.shell-chat-turns { margin-top: auto; padding: 40px 0 16px; }
+.shell-current-turn { scroll-margin: 76px 0 220px; }
+.shell-workspace .shell-mission-bar { flex-flow: row nowrap; align-items: center; justify-content: flex-start; text-align: left; min-height: 56px; padding: 0; border: 0; }
+.shell-workspace .shell-mission-bar h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 500; line-height: 1.4; letter-spacing: 0;
+  color: var(--text-2); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-mission-bar .badge { flex: none; }
+.shell-mission-bar nav { flex: none; }
+.shell-mission-bar nav a { color: var(--text-2); text-decoration: none; padding: 12px 0; }
+.shell-mission-bar nav a:hover { color: var(--text); text-decoration: underline; }
+.shell-history-open, .how-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--text-2); cursor: pointer; }
+.shell-history-open svg, .how-close svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.shell-history-open { display: none; margin-left: -12px; }
+.shell-history-open:hover, .how-close:hover { background: var(--surface-2); color: var(--text); }
+.shell-chat :is(.chat-how, .shell-history-open):focus-visible, .how-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shell-workspace .shell-chat .shell-dock { margin-top: 12px; }
+/* The live region stays in the tree for announcements but takes no room while it is empty. */
+.mission-conversation.is-chat .shell-notice:empty { margin: -26px 0 0; }
+.shell-chat-note { margin: 0 0 12px; font-size: 14px; color: var(--tone, var(--text-2)); }
+.shell-workspace .mission-conversation.is-chat { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 26px; }
 
 /* ---- turns ---- */
 .chat-turn { display: flex; gap: 14px; min-width: 0; }
@@ -49,15 +65,6 @@
 .chat-reply-earlier { max-height: 18em; overflow: hidden;
   mask-image: linear-gradient(#000 80%, transparent); -webkit-mask-image: linear-gradient(#000 80%, transparent); }
 
-/* Tool calls and run events: folded under one line. */
-.chat-activity { font-size: 13px; color: var(--text-2); }
-.chat-activity > summary { cursor: pointer; color: var(--text-2); width: fit-content; padding: 2px 0; }
-.chat-activity > summary:hover { color: var(--text); }
-.chat-activity[open] { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); }
-.shell-workspace .chat-activity p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); border: 0; padding: 0; white-space: pre-wrap; }
-.chat-activity p span { display: inline; margin: 0 8px 0 0; font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
-.shell-workspace .chat-activity small { display: block; margin-top: 2px; font-size: 11px; color: var(--text-3); }
-
 /* ---- the quiet line under a reply ---- */
 .chat-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0; font-size: 12px; color: var(--text-3); }
 .chat-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--status-idle); flex: none; }
@@ -65,11 +72,52 @@
 .chat-status-dot.tone-human, .chat-status-dot.tone-resource, .chat-status-dot.tone-limit { background: var(--status-waiting); }
 .chat-status-dot.tone-failed { background: var(--status-failed); }
 .chat-status a { font-size: 12px; }
-.shell-result-summary.chat-result { margin: 0; padding: 0; border: 0; background: none; gap: 6px; }
-.chat-result-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.chat-result-line a { font-size: 12px; }
-.chat-verification { font-size: 13px; color: var(--text-2); }
-.chat-verification > summary { cursor: pointer; width: fit-content; }
+/* The one line under an answer: who, how long, and the way to everything else. */
+.chat-how { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-height: 44px; margin-left: -4px; padding: 4px 8px 4px 4px;
+  border: 0; border-radius: var(--r-pill); background: none; color: var(--text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.chat-how .chat-avatar { width: 22px; height: 22px; font-size: 11px; }
+.chat-how-label { color: var(--accent); }
+.chat-how:hover .chat-how-label { text-decoration: underline; }
+.shell-workspace .shell-messages .chat-reply.is-short p { font-size: 24px; line-height: 1.35; font-weight: 500; }
+.chat-takeover { margin: 0; font-size: 14px; color: var(--tone-handoff); }
+/* While it works, one line says what it is doing; the dot is the only thing on the page that moves. */
+.shell-workspace .chat-messages > .chat-waiting.is-live { display: flex; align-items: center; gap: 10px; font-size: 16px; color: var(--text); }
+.chat-waiting.is-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: chat-live 1.6s var(--ease) infinite; }
+@keyframes chat-live { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .chat-waiting.is-live::before { animation: none; } }
+
+/* ---- how it got here: a column beside the chat, a sheet on a narrow screen ---- */
+.how-panel { position: sticky; top: 0; flex: 0 0 360px; box-sizing: border-box; height: calc(100dvh - 24px); display: flex; flex-direction: column; gap: 14px;
+  padding: 14px 20px; border-radius: var(--r-3); background: var(--bg-1); }
+.how-panel > header { display: flex; align-items: center; justify-content: space-between; }
+.how-panel h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.how-panel .how-close { margin-right: -10px; }
+.how-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; border-radius: var(--r-2); background: var(--bg-0); }
+.how-tabs button { min-height: 40px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
+.how-tabs button:hover { color: var(--text); }
+.how-tabs button[aria-pressed="true"] { background: var(--surface-solid); color: var(--text); font-weight: 500; }
+.how-body { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; color: var(--text-2); }
+.how-body > p { margin: 0 0 12px; }
+.how-verdict { font-size: 16px; color: var(--text); }
+.how-steps { list-style: none; margin: 0; padding: 0; }
+.how-step { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.how-step time { font-size: 12px; line-height: 22px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.how-step strong { display: block; font-weight: 500; color: var(--text); }
+.how-step-detail { display: block; max-height: 4.6em; overflow: hidden; font-size: 13px; }
+.how-step .rich-text { font-size: 14px; gap: 6px; }
+.how-step summary, .how-plumbing > summary { cursor: pointer; color: var(--text-2); width: fit-content; }
+.how-plumbing { margin-top: 14px; }
+.how-facts { display: grid; gap: 14px; }
+.how-facts p, .how-facts dl { margin: 0; }
+.how-facts dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.how-facts dt { color: var(--text-3); }
+.how-facts dd { margin: 0; color: var(--text); }
+.how-facts .shell-route-chip > summary { max-width: 100%; white-space: normal; border-radius: var(--r-2); padding: 6px 10px; }
+.how-panel > footer { font-size: 14px; }
+@media (max-width: 1180px) {
+  .how-panel { position: fixed; inset: auto 0 0; z-index: 20; height: min(72dvh, 640px); padding: 12px 20px 16px; border-radius: 24px 24px 0 0;
+    border-top: 1px solid var(--line-strong); box-shadow: 0 -20px 60px rgba(0, 0, 0, .6); }
+}
 
 /* ---- the plan card ---- */
 .chat-turn-body .shell-result-summary[aria-label="Project plan"], .shell-workspace article.shell-result-summary {
@@ -112,27 +160,19 @@
 .shell-technical[open] > summary { margin-bottom: 10px; }
 
 @media (max-width: 760px) {
+  /* The phone has two rows above the chat; a short answer must fit with no scroll at all. */
+  .standalone-shell.has-mission { min-height: calc(100dvh - 178px); }
+  .shell-chat { min-height: calc(100dvh - 202px); }
+  .shell-chat-turns { padding-top: 12px; }
   .chat-turn-user .chat-request { max-width: 88%; }
   .chat-turn { gap: 10px; }
-  .chat-turn-agent .chat-avatar { display: none; }
+  .chat-pair .chat-turn-agent > .chat-avatar { display: none; }
   .shell-ready .chat-avatar { display: none; }
   .shell-ready-actions { padding-left: 0; }
   .shell-ready-actions .btn { min-height: 44px; }
   .shell-proposal { padding: 14px 16px; }
 }
 
-/* Steps: the agent's earlier messages read as its thinking out loud, tool steps as one quiet line each. */
-.chat-activity[open] { gap: 10px; }
-.chat-step { position: relative; padding-left: 14px !important; }
-.chat-step::before { content: ""; position: absolute; left: 0; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); }
-.chat-step-thought .rich-text { font-size: 14px; color: var(--text-2); }
-.chat-step-thought .rich-text p { color: var(--text-2) !important; font-size: 14px !important; }
-.chat-step-thought { position: relative; padding-left: 14px; }
-/* The provider's own thinking summary: labelled, italic and quieter than the agent's own notes. */
-.chat-step-reasoning .chat-step-label { display: block; font-size: 12px; font-weight: 600; color: var(--text-3); margin-bottom: 2px; }
-.chat-step-reasoning .rich-text, .chat-step-reasoning .rich-text p { font-style: italic; color: var(--text-3) !important; }
-.chat-run-details { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.chat-run-details > summary { cursor: pointer; font-size: 12px; color: var(--text-3); width: fit-content; }
 .rich-text ul { list-style: disc; }
 .rich-text ol { list-style: decimal; }
 .shell-workspace .shell-messages .rich-text li { font-size: 15px; color: var(--text); }
