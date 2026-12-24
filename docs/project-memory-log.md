@@ -1590,3 +1590,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The findings are in the fix task's goal, not in a side prompt, so a restart, a wake or a hand-off carries them.
 - A review of a fix reads the whole change since the first base, not only the fix. Each earlier blocking finding becomes a criterion, so a round that says nothing about one cannot pass. Independence counts everyone who worked in the chain.
 - The fixer may refuse a finding with evidence in its final message. That closes nothing: only a later review does. A third model that settles a dispute is slice 4.
+
+## 2026-12-23: a plan's review is not a part (API 2.50)
+
+- `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`, not in `parts`. As a subtask it could be pinned to the model that wrote the code. `parts` is exactly what an approval creates; nothing creates or starts the review.
+- `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
+- A review with nothing written before it stays an ordinary read-only part.
+- **Gap until the review loop's slice 4:** a review reads one task's diff and counts only that task's runs, so a review of the last part does not cover the plan.

@@ -520,7 +520,15 @@ export interface OperatorPlan {
   planDigest: string;
   blockedBy: "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
   subtaskIds: string[];
+  /** Exactly the subtasks an approval creates. */
   parts: OperatorPlanPart[];
+  /** API 2.50: the independent review of the parts' work. Not a part: a person asks for it once the work is done. */
+  review?: {
+    goal: string;
+    after: OperatorPlanPart["id"][];
+    status: "expected" | "undecided" | "no-eligible-reviewer" | "no_repository" | "agent_lane_unsupported" | "composer_revision_required";
+    reviewers: string[];
+  } | null;
   evidenceAsOf: string | null;
 }
 

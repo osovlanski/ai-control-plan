@@ -230,7 +230,9 @@
 // A review of that task covers the whole change since the first base, adds each earlier blocking finding as a
 // criterion, and is independent only of everyone who worked anywhere in the chain. `TaskReview` adds `fix` and
 // `canFix`; `TaskReviews` adds `fixOf`. Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.49";
+// 2.50 (no migration): `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`
+// (`{ goal, after, status, reviewers }`, or null) instead of in `parts`. An approval creates exactly `parts`.
+export const CONTROL_PLANE_API_VERSION = "2.50";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

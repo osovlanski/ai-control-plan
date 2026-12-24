@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
 import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
-import { previewRecommender } from "./modules/operator-preview-models.js";
+import { previewRecommender, standingCandidates } from "./modules/operator-preview-models.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
@@ -1207,6 +1207,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
 
   // 2.47: the same plan for one existing task, and its approval. The approval creates the parts and starts none.
+  const planReviewers = () => {
+    const passed = new Set(standingCandidates({ db, config, registry, now }, "auto").filter((c) => c.passedFilters).map((c) => String(c.assistantId)));
+    return {
+      assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
+      revisionRequired: composer !== undefined && config.composer.requireRevision,
+    };
+  };
   const readPlan = (taskId: string): { parent: PlanParent; plan: TaskPlan } | undefined => {
     const row = tasks.get(taskId);
     if (!row) return undefined;
@@ -1214,7 +1221,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     // A goal longer than the preview reads is one task, like any other goal it cannot split.
     const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
     const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview);
-    return { parent, plan: planFor(parent, preview, subtasks.childIds(taskId)) };
+    return { parent, plan: planFor(parent, preview, subtasks.childIds(taskId), planReviewers()) };
   };
   app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>
     readPlan(req.params.id)?.plan ?? reply.status(404).send({ error: "not found" }));
