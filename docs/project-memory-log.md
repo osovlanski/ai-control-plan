@@ -1617,6 +1617,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - An account at its limit makes the loop wait, not pick a reviewer of the same vendor. A refusal nothing will change ends it with the reason.
 - With `execution.harnessModes.single` off the plane runs no checks, so no review can pass and a loop is refused (`no_plane_checks`). Single reviews still work.
 
+## 2026-12-24: the Operator's plan proposes a team, and one approval can attach the review loop (API 2.53)
+
+- Slice 5 of the review loop. `GET /api/tasks/:id/plan` adds `team`: `solo` or `pair`, why, who could review, and whether a loop may be asked for or exists. `POST` takes `reviewLoop: true` and starts the loop of 2.52 on the last part, in the same transaction, so a refused loop creates no part.
+- The owner decided that the Operator picks a team and divides the duties, not one model. The parts' authors write, another vendor reviews, the last part's author fixes. What a duty may do is fixed where it runs, and the router still picks who fills it, so the plan names a reviewer only as a forecast.
+- `pair` comes from rules over the goal: a review was asked for, an action that is hard to undo (`classifyTaskV2`), or a sensitive area (stored data, access, contracts, scheduling, CI, agent rules; English and Hebrew words). Work that changes nothing is always `solo`. Jev's tags are not read: the owner approved them for comparison only.
+- A mission that is not split gets the same offer on its own, through the existing review-loop route. A mission that needs no second vendor shows nothing.
+- Not built: the third reviewer for critical work or a disputed finding, and raising the tier from the finished diff.
+
 ## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
 
 - The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.

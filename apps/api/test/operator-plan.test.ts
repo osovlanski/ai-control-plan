@@ -139,7 +139,7 @@ describe("POST /api/tasks/:id/plan", () => {
     await boot();
     const id = parent();
     const { planDigest } = await plan(id);
-    for (const body of [{}, { planDigest: "x" }, { planDigest, parts: [] }]) expect((await call("POST", `/api/tasks/${id}/plan`, body)).status).toBe(400);
+    for (const body of [{}, { planDigest: "x" }, { planDigest, parts: [] }, { planDigest, reviewLoop: "yes" }]) expect((await call("POST", `/api/tasks/${id}/plan`, body)).status).toBe(400);
     expect((await call("POST", `/api/tasks/${id}/plan`, { planDigest }, rig!.usageAuth())).status).toBe(403);
     expect((await approve("nope", planDigest)).status).toBe(404);
     expect(count("tasks")).toBe(1);
@@ -173,7 +173,7 @@ describe("createParts", () => {
   const base: PlanParent = { id: "p", goal: `Implement ${"very ".repeat(120)}long helper, add tests and write a release note`, state: "CREATED", parent_task_id: null, repo_path: null, run_as: null, constraints: [] };
   const run = (p: PlanParent) => {
     const made: Array<Record<string, unknown>> = [];
-    const plan = planFor(p, operatorPreview(p.goal, 0), [], { assistants: [], revisionRequired: false });
+    const plan = planFor(p, operatorPreview(p.goal, 0), [], { assistants: [], revisionRequired: false, checksRun: true, loopOn: () => null });
     plan.parts[0]!.proposal = { assistantId: "claude", model: "opus", effort: "high" };
     plan.parts[2]!.proposal = { assistantId: "claude", model: "haiku", effort: "low" };
     createParts(p, plan, { subtasks: { assertCanAdopt: () => {} } as unknown as SubtaskService, create: (i) => { made.push(i as never); return `t${made.length}`; }, attach: () => {} });
@@ -203,7 +203,7 @@ describe("the plan's review", () => {
     const parent = { ...base, ...p };
     const preview = operatorPreview(parent.goal, 0, (() => undefined) satisfies PreviewRecommender);
     authors.forEach((a, i) => { if (a) preview.phases[i]!.proposal = { assistantId: a, model: "m", effort: null }; });
-    return planFor(parent, preview, [], { assistants, revisionRequired });
+    return planFor(parent, preview, [], { assistants, revisionRequired, checksRun: true, loopOn: () => null });
   };
   const forecast = (...args: Parameters<typeof run>) => { const r = run(...args).review!; return [r.status, ...r.reviewers]; };
 
@@ -241,5 +241,49 @@ describe("the plan's review", () => {
   it("a changed forecast does not change the digest, because an approval creates the same parts", () => {
     expect(run([claude], ["claude", "claude"]).planDigest).toBe(run([claude, codex], ["claude", "claude"]).planDigest);
     expect(run([codex], ["codex", "claude"]).planDigest).not.toBe(run([codex], ["claude", "claude"]).planDigest);
+  });
+});
+
+describe("the plan's team", () => {
+  const isolated = { harness: { reviewIsolation: true } } as unknown as CapabilityManifest;
+  const both = [{ id: "claude", provider: "anthropic", manifest: isolated, eligible: true }, { id: "codex", provider: "openai", manifest: isolated, eligible: true }];
+  const team = (goal: string, p: Partial<PlanParent> = {}, ctx: object = {}, subtaskIds: string[] = []) => {
+    const parent: PlanParent = { id: "p", goal, state: "CREATED", parent_task_id: null, repo_path: "/r", run_as: null, constraints: [], ...p };
+    return planFor(parent, operatorPreview(goal, 0), subtaskIds, { assistants: both, revisionRequired: false, checksRun: true, loopOn: () => null, ...ctx }).team;
+  };
+
+  it("proposes a second vendor only for a change that asks for it, is hard to undo or touches a sensitive area", () => {
+    const why = (goal: string) => team(goal)!.because;
+    expect(why("Implement the helper, add tests, review the diff")).toEqual(["review_requested"]);
+    expect(why("Implement the helper, add tests")).toEqual([]);
+    expect(why("Fix the typo in the readme")).toEqual([]);
+    expect(why("Add a migration for the sessions table")).toEqual(["sensitive_area"]);
+    expect(why("Add a permissions check to the review page")).toEqual(["sensitive_area"]);
+    expect(why("Change the auth middleware")).toEqual(["sensitive_area"]);
+    expect(why("Fix the script and drop the old users table")).toEqual(["high_stakes"]);
+    expect(why("תקן את ההרשאות של המשתמש")).toEqual(["sensitive_area"]);
+    expect(team("Implement the helper, add tests")!.tier).toBe("solo");
+    expect(team("Add a migration for the sessions table")!.tier).toBe("pair");
+  });
+  it("proposes nobody for work that changes nothing", () => {
+    for (const goal of ["Explain why the migration failed", "Review the auth module", "הסבר איך עובדות ההרשאות", "Fix nothing, do not change the auth code", "Research the scheduler, write release notes"]) {
+      expect(team(goal)!.because, goal).toEqual([]);
+    }
+  });
+  it("names no author for a task that is not split, because its route is decided at start", () => {
+    expect(team("Add a migration for the sessions table")!.review).toEqual({ status: "undecided", reviewers: [] });
+  });
+  it("says why a loop would be refused, and where one already is", () => {
+    const goal = "Add a migration for the sessions table";
+    const blocked = (...a: [Partial<PlanParent>?, object?]) => team(goal, ...a)!.loop.blockedBy;
+    expect(blocked()).toBeNull();
+    expect(blocked({}, { checksRun: false })).toBe("no_plane_checks");
+    expect(blocked({ repo_path: null })).toBe("no_repository");
+    expect(blocked({}, { revisionRequired: true })).toBe("composer_revision_required");
+    expect(team(goal, {}, { loopOn: (ids: string[]) => ids.at(-1) }, ["a", "b"])!.loop.taskId).toBe("b");
+  });
+  it("is no proposal for a part or for work that started", () => {
+    expect(team("Add a migration", { parent_task_id: "x" })).toBeNull();
+    expect(team("Add a migration", { state: "RUNNING" })).toBeNull();
   });
 });

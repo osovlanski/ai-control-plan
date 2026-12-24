@@ -4,8 +4,12 @@
  * The plan is printed as `GET /api/tasks/:id/plan` serves it, and approving sends back only its digest, so the
  * plane creates exactly the parts shown here or none. Creating starts nothing. Once the parts exist the same
  * place lists them, with the start of the first one behind a confirmation that names the route and its billing.
+ *
+ * API 2.53: the plan also says who does what. When a second vendor is worth it, the same approval can attach the
+ * review loop, and a mission that is not split gets that one choice on its own. A mission that needs neither shows nothing.
  */
 import { useCallback, useEffect, useState } from "react";
+import { StartRound } from "./TaskReviews.js";
 import { api, ApiError, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
@@ -27,18 +31,30 @@ export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal">)
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
+type Forecast = Pick<NonNullable<OperatorPlan["review"]>, "status" | "reviewers">;
+
 /** Pure: who would review the parts' work. A forecast: the plane picks from who really did the work. */
-export function planReviewer(r: NonNullable<OperatorPlan["review"]>): string {
+export function planReviewer(r: Forecast): string {
   switch (r.status) {
     case "expected": return `${r.reviewers.join(" or ")}, from a vendor that writes none of the parts`;
-    case "undecided": return "An agent from a vendor that did none of the work. Known once every part has its model.";
+    case "undecided": return "An agent from a vendor that did none of the work, chosen when the work is done.";
     case "no-eligible-reviewer": return "No agent can review this independently now. Another vendor's agent has to be available first.";
     case "no_repository": return "Not available: this mission has no repository, so there is no commit to review.";
     case "agent_lane_unsupported": return "Not available yet for missions that run as the agent user.";
     case "composer_revision_required": return "Not available while every run needs a composed profile.";
   }
 }
-const canReview = (r: NonNullable<OperatorPlan["review"]>) => r.status === "expected" || r.status === "undecided" || r.status === "no-eligible-reviewer";
+const BECAUSE: Record<NonNullable<OperatorPlan["team"]>["because"][number], string> = {
+  review_requested: "you asked for a review",
+  high_stakes: "it names an action that is hard to undo",
+  sensitive_area: "it touches an area where checks alone miss problems",
+};
+
+/** Pure: whether the loop is proposed. Only when the plane would accept it and somebody could review. */
+export function proposesLoop(team: OperatorPlan["team"]): boolean {
+  return !!team && team.tier === "pair" && team.loop.blockedBy === null && team.loop.taskId === null && team.review.status !== "no-eligible-reviewer";
+}
+const canReview = (r: Forecast) => r.status === "expected" || r.status === "undecided" || r.status === "no-eligible-reviewer";
 
 /** Pure: what a refused approval means for the person. Nothing was created in any of these cases. */
 export function planRefusal(reason: string | undefined, message: string): string {
@@ -89,6 +105,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [declined, setDeclined] = useState(false);
   const [revision, setRevision] = useState(0);
   const reread = useCallback(() => setRevision(r => r + 1), []);
 
@@ -122,7 +139,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
     setBusy(true);
     setNotice(null);
     try {
-      await api.approveTaskPlan(taskId, plan.planDigest);
+      await api.approveTaskPlan(taskId, plan.planDigest, proposesLoop(plan.team) && !declined);
       if (onSplit) onSplit(); else reread();
     } catch (e) {
       setNotice(planRefusal(e instanceof ApiError ? e.reason : undefined, message(e)));
@@ -137,6 +154,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
 
   if (error) return <p role="status" className="fine-print">Plan unavailable: {error}</p>;
   if (!plan) return null;
+  const { team } = plan;
   if (plan.subtaskIds.length > 0) {
     const first = children.find(c => c.id === plan.subtaskIds[0]);
     return <section className="task-plan" aria-label="Mission parts">
@@ -149,15 +167,26 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
           {child && <StateBadge state={child.state} />}
         </li>;
       })}</ol>
-      {plan.review && <p className="fine-print">{canReview(plan.review)
+      {team?.loop.taskId && <p className="fine-print">When the parts are done, another vendor's agent reviews them and the last part's agent fixes what it finds, up to {team.loop.maxRounds} reviews. <a href={`#/missions/${encodeURIComponent(team.loop.taskId)}`}>Follow or stop it on the last part</a>.</p>}
+      {plan.review && !team?.loop.taskId && <p className="fine-print">{canReview(plan.review)
         ? "The review is not one of the parts and does not start by itself. Ask for it on the last part's page once that part has finished. It covers every part that one was built on."
         : `Review: ${planReviewer(plan.review)}`}</p>}
       {first?.state === "CREATED" && <StartFirst task={first} onStarted={reread} />}
     </section>;
   }
+  if (plan.blockedBy === "not_splittable" && team && (team.loop.taskId || proposesLoop(team))) return <section className="task-plan" aria-label="Suggested team">
+    <h3>{team.loop.taskId ? "A second agent will review this" : "A second agent should review this"}</h3>
+    <p className="fine-print">{team.loop.taskId
+      ? `It starts when the work is done, and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews.`
+      : `Suggested because ${team.because.map(b => BECAUSE[b]).join(" and ")}. ${planReviewer(team.review)}`}</p>
+    {!team.loop.taskId && <StartRound label="Add the review" confirm="Confirm" onStarted={reread} run={() => api.startReviewLoop(taskId)}
+      note={`Nothing starts now. When the work is done, another vendor's agent reviews it and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews. It uses both agents' quota and merges nothing.`} />}
+  </section>;
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
+  const review = plan.review ?? (proposesLoop(team) ? { goal: `Suggested because ${team!.because.map(b => BECAUSE[b]).join(" and ")}`, after: plan.parts.map(p => p.id), ...team!.review } : null);
+  const looped = proposesLoop(team) && !declined;
   return <section className="task-plan" aria-label="Suggested split">
-    <h3>This can be split into {count(plan.parts.length)}{plan.review ? " and an independent review" : ""}</h3>
+    <h3>This can be split into {count(plan.parts.length)}{review ? " and an independent review" : ""}</h3>
     <p className="fine-print">Each part can run on a different model. Creating the parts starts nothing.</p>
     {notice && <p role="alert" className="shell-drift">{notice}</p>}
     <ol>{plan.parts.map(p => <li key={p.id}>
@@ -170,13 +199,17 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
         {p.effort ? ` · suggested effort ${p.effort} (not applied)` : ""}
       </span>
     </li>)}
-      {plan.review && <li>
+      {review && <li>
         <strong>Independent review</strong>
-        <span dir="auto">{plan.review.goal}</span>
-        <span className="task-plan-model">{planReviewer(plan.review)}</span>
-        <span className="fine-print">After {plan.review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · you ask for it when the work is done</span>
+        <span dir="auto">{review.goal}</span>
+        <span className="task-plan-model">{planReviewer(review)}</span>
+        <span className="fine-print">After {review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · {looped ? "starts by itself when the work is done" : "you ask for it when the work is done"}</span>
       </li>}
     </ol>
+    {proposesLoop(team) && <label className="task-plan-loop">
+      <input type="checkbox" checked={!declined} disabled={busy} onChange={e => setDeclined(!e.target.checked)} />
+      <span>Review and fix until it passes, up to {team!.loop.maxRounds} reviews. The last part's agent fixes. It uses both agents' quota and merges nothing.</span>
+    </label>}
     <div className="task-plan-actions">
       <Button disabled={busy} onClick={() => void approve()}>{busy ? "Creating…" : plan.parts.length === 1 ? "Create this part" : `Create these ${plan.parts.length} parts`}</Button>
       {plan.evidenceAsOf && <span className="fine-print">Model evidence from <time dateTime={plan.evidenceAsOf}>{new Date(plan.evidenceAsOf).toLocaleDateString()}</time></span>}

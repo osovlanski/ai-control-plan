@@ -12,9 +12,13 @@
  * code, and whoever wrote it can't be its independent reviewer. The plan lists it as `review`: it comes
  * last, and it is asked for through the reviews route (2.48) once the work is done. This module only
  * forecasts who could do it, with that route's own rule; nothing here creates or starts a review.
+ *
+ * `team` (API 2.53) is the same work seen by duty: the parts' authors write, another vendor reviews, and the
+ * author of the last part fixes. The Operator proposes whether a second vendor is worth its quota and who it could
+ * be. What each duty may do is fixed where it runs, so nothing here can widen it, and the router still picks.
  */
 import { createHash } from "node:crypto";
-import type { CapabilityManifest, TaskIntent, WaitInput } from "@agent-plane/core";
+import { classifyTaskV2, REVIEW_LOOP_MAX_ROUNDS, type CapabilityManifest, type TaskIntent, type WaitInput } from "@agent-plane/core";
 import { canonicalJson } from "../registry-contract.js";
 import { PHASE_PROFILES, decomposePrompt } from "./operator-decomposition.js";
 import type { operatorPreview } from "./operator-preview.js";
@@ -45,6 +49,24 @@ export interface PlanReview {
   reviewers: string[];
 }
 
+/** Why a second vendor is proposed. All of it is read from the goal by rules; a model's tag has no say here. */
+export type TeamReason = "review_requested" | "high_stakes" | "sensitive_area";
+
+export interface PlanTeam {
+  /** `solo`: the plane's checks are enough. `pair`: another vendor's model reviews and the author fixes. */
+  tier: "solo" | "pair";
+  because: TeamReason[];
+  /** Who could review, by the same forecast as `review`. */
+  review: Pick<PlanReview, "status" | "reviewers">;
+  loop: {
+    maxRounds: number;
+    /** Why a review loop would be refused on this work whoever reviews it; null when one may be asked for. */
+    blockedBy: ReviewBlock | "no_plane_checks" | null;
+    /** The task, this one or a part, whose loop runs or has passed. */
+    taskId: string | null;
+  };
+}
+
 export interface TaskPlan {
   taskId: string;
   planDigest: string;
@@ -56,15 +78,24 @@ export interface TaskPlan {
   parts: Array<Phase & { profile: string }>;
   /** The independent review of the parts' work, when the goal asks for one. An approval does not create it. */
   review: PlanReview | null;
+  /** Null for a task that is a part itself or has started: its team is no longer a proposal. */
+  team: PlanTeam | null;
   decomposition: Preview["decomposition"];
   evidenceAsOf: string | null;
 }
 
 export interface CreatedPart { phase: Phase["id"]; taskId: string; dependsOn: string[]; profile: string; modelStatus: Phase["modelStatus"]; assistantId: string | null; model: string | null }
 
-export interface ReviewContext { assistants: PlanAssistant[]; revisionRequired: boolean }
+export interface ReviewContext {
+  assistants: PlanAssistant[];
+  revisionRequired: boolean;
+  /** The plane checks finished work. Without that no review can pass, so no loop may start. */
+  checksRun: boolean;
+  /** The first of these tasks whose review loop runs or has passed. A stopped one may be asked for again. */
+  loopOn(taskIds: string[]): string | null;
+}
 
-function forecastReview(parent: PlanParent, writers: Phase[], ctx: ReviewContext): Pick<PlanReview, "status" | "reviewers"> {
+function forecastReview(parent: PlanParent, writers: ReadonlyArray<Pick<Phase, "proposal">>, ctx: ReviewContext): Pick<PlanReview, "status" | "reviewers"> {
   const none = (status: PlanReview["status"]) => ({ status, reviewers: [] });
   if (!parent.repo_path) return none("no_repository");
   if (parent.run_as === "agent") return none("agent_lane_unsupported");
@@ -79,6 +110,30 @@ function forecastReview(parent: PlanParent, writers: Phase[], ctx: ReviewContext
   const able = ctx.assistants.filter((a) => a.eligible && reviewFilterFailures(rules, a.provider, a.manifest).length === 0);
   if (able.length === 0) return none("no-eligible-reviewer");
   return undecided ? none("undecided") : { status: "expected", reviewers: able.map((a) => a.id) };
+}
+
+/** Areas where our own reviews found what the checks missed: stored data, access, contracts, scheduling, CI, agent rules. */
+const SENSITIVE = /\b(?:migrations?|schemas?|permissions?|auth(?:entication|orization)?|credentials?|secrets?|api contracts?|scheduler|ci (?:workflows?|pipelines?)|agents\.md|claude\.md)\b|מיגרצי|הרשא|אימות|סודות|סכמ[הת]|חוזה|תזמון/i;
+/** The classifier calls any goal that mentions a review a review, also one that opens by asking for a change. */
+const OPENS_WITH_EDIT = /^\s*(?:please\s+)?(?:add|build|change|create|fix|implement|migrate|move|refactor|remove|rename|replace|rewrite|update)\s/i;
+/** The classifier reads only Latin script, so a Hebrew goal needs its own evidence that it asks for a change. */
+const HEBREW_EDIT = /(?:^|[ ,.])ו?(?:תקן|ממש|בנה|הוסף|שנה|שפר|עדכן|מחק|החלף|העבר|כתוב|צור)(?= )/;
+
+/** Only work that changes something is worth a second vendor. Unsure means solo: a person can still ask for a review. */
+function teamReasons(goal: string, parts: ReadonlyArray<Pick<Phase, "readOnly">>, reviewRequested: boolean): TeamReason[] {
+  const read = classifyTaskV2({ goal });
+  const edits = parts.length ? parts.some((p) => !p.readOnly) : !read.readOnly && (read.unread === "not-latin" ? HEBREW_EDIT.test(goal) : read.kind === "coding" || OPENS_WITH_EDIT.test(goal));
+  if (!edits) return [];
+  return [...(reviewRequested ? ["review_requested" as const] : []), ...(read.highStakes ? ["high_stakes" as const] : []), ...(SENSITIVE.test(goal) ? ["sensitive_area" as const] : [])];
+}
+
+function teamFor(parent: PlanParent, parts: Phase[], reviewRequested: boolean, subtaskIds: string[], ctx: ReviewContext): PlanTeam {
+  // One task keeps its ordinary route, so nobody is named as its author before it starts.
+  const review = forecastReview(parent, parts.length ? parts : [{ proposal: null }], ctx);
+  const because = teamReasons(parent.goal, parts, reviewRequested);
+  const refused = review.status === "expected" || review.status === "undecided" || review.status === "no-eligible-reviewer" ? null : review.status;
+  return { tier: because.length ? "pair" : "solo", because, review,
+    loop: { maxRounds: REVIEW_LOOP_MAX_ROUNDS, blockedBy: refused ?? (ctx.checksRun ? null : "no_plane_checks"), taskId: ctx.loopOn([parent.id, ...subtaskIds]) } };
 }
 
 export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string[], ctx: ReviewContext): TaskPlan {
@@ -98,7 +153,8 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
     : parent.state !== "CREATED" ? "parent_started"
     : subtaskIds.length > 0 ? "already_split"
     : phases.length < 2 ? "not_splittable" : null;
-  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts, review, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
+  const team = blockedBy === "parent_is_subtask" || blockedBy === "parent_started" ? null : teamFor(parent, parts, asked !== undefined, subtaskIds, ctx);
+  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts, review, team, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
 }
 
 export interface PlanWriter {

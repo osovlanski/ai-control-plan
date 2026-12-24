@@ -103,7 +103,7 @@ test("the plan names an independent reviewer from another vendor, and creates no
     h = await boot(4399, "task-plan-review", {
       [A]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } },
       [B]: { provider: "fake", options: { harness: "codex", reviewIsolation: true, models: [{ id: "fake-2" }] } },
-    }, clock, c => { c.repoAllowlist = [repo]; c.models.selection.baseConfigAttestedAt = dayBefore(clock); }, undefined, [scores(clock, "fake-1", 0.8), scores(clock, "fake-2", 0.2)]);
+    }, clock, c => { c.execution.harnessModes.single = true; c.repoAllowlist = [repo]; c.models.selection.baseConfigAttestedAt = dayBefore(clock); }, undefined, [scores(clock, "fake-1", 0.8), scores(clock, "fake-2", 0.2)]);
     await h.built.modelCatalog.refresh();
     const id = h.built.tasks.create({ goal: GOAL, repoPath: repo }).taskId;
     const page = await h.openApp(context);
@@ -116,6 +116,8 @@ test("the plan names an independent reviewer from another vendor, and creates no
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
     }
+    // Declined here; the next test keeps it.
+    await plan.getByRole("checkbox", { name: /Review and fix until it passes/ }).uncheck();
     await plan.getByRole("button", { name: "Create these 2 parts" }).click();
     const parts = page.getByRole("region", { name: "Mission parts" });
     await expect(parts.getByRole("listitem")).toHaveCount(2);
@@ -123,5 +125,52 @@ test("the plan names an independent reviewer from another vendor, and creates no
     expect(h.built.tasks.list()).toHaveLength(3);
     expect((h.db.prepare("SELECT COUNT(*) AS n FROM task_reviews").get() as { n: number }).n).toBe(0);
     await page.screenshot({ path: info.outputPath("review-parts.png"), fullPage: true });
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("one approval attaches the review loop, and a mission with one job is offered the same", async ({ context }, info) => {
+  await h.close();
+  const repo = mkdtempSync(join(tmpdir(), "task-plan-team-"));
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    h = await boot(4399, "task-plan-team", {
+      [A]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } },
+      [B]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } },
+    }, new Clock(), c => { c.execution.harnessModes.single = true; c.repoAllowlist = [repo]; });
+    const loops = () => h.db.prepare("SELECT task_id FROM review_loops ORDER BY rowid").pluck().all() as string[];
+    const runs = () => (h.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n;
+    const page = await h.openApp(context);
+    const shots = async (name: string) => {
+      for (const [suffix, width] of [["", 1440], ["-phone", 390]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: info.outputPath(`${name}${suffix}.png`) });
+      }
+    };
+    const split = h.built.tasks.create({ goal: GOAL, repoPath: repo }).taskId;
+    await page.goto(`${h.origin}/#/missions/${split}`);
+    const plan = page.getByRole("region", { name: "Suggested split" });
+    await expect(plan.getByRole("checkbox")).toBeChecked();
+    await expect(plan.getByRole("listitem").nth(2)).toContainText("starts by itself when the work is done");
+    await shots("team-split");
+    await plan.getByRole("button", { name: "Create these 2 parts" }).click();
+    const parts = page.getByRole("region", { name: "Mission parts" });
+    await expect(parts).toContainText("up to 3 reviews");
+    await shots("team-parts");
+    expect(loops()).toHaveLength(1);
+    expect(h.built.tasks.get(loops()[0]!)!.goal).toBe("add regression tests");
+
+    const single = h.built.tasks.create({ goal: "Add a migration for the sessions table", repoPath: repo }).taskId;
+    await page.goto(`${h.origin}/#/missions/${single}`);
+    const team = page.getByRole("region", { name: "Suggested team" });
+    await expect(team).toContainText("it touches an area where checks alone miss problems");
+    await shots("team-single");
+    await team.getByRole("button", { name: "Add the review" }).click();
+    expect(loops()).toHaveLength(1);
+    await team.getByRole("button", { name: "Confirm" }).click();
+    await expect(team.getByRole("heading")).toHaveText("A second agent will review this");
+    await shots("team-single-added");
+    expect(loops()).toEqual([loops()[0], single]);
+    expect(runs()).toBe(0);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
