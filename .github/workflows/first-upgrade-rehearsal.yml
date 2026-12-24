@@ -14,6 +14,10 @@ on:
         description: "Full SHA of the rollback build (empty = the head of PR #565 on 2026-12-22)"
         required: false
         default: ""
+      running:
+        description: "Full SHA of the release on the box now, which enforces admission (empty = a copy of next)"
+        required: false
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/first-upgrade-rehearsal.yml"
@@ -37,6 +41,7 @@ jobs:
       PREV: e96dd98821c3a516ecafc76cc6ea001319c7dbca
       NEXT: ${{ inputs.next || github.sha }}
       ROLLBACK: ${{ inputs.rollback || '35eac25562cfe9f15617df8f7b10b864efde6cbb' }}
+      RUNNING: ${{ inputs.running }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,12 +52,12 @@ jobs:
           node-version: 22
       - name: Fetch the exact builds
         run: |
-          for sha in "$PREV" "$NEXT" "$ROLLBACK"; do
+          for sha in "$PREV" "$NEXT" "$ROLLBACK" $RUNNING; do
             printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::not a full commit SHA"; exit 1; }
             git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"
           done
       - name: Install the previous release as a user service
-        run: sudo NODE_DIR="$(dirname "$(command -v node)")" bash scripts/rehearse-first-upgrade.sh prepare "$PWD" "$PREV" "$NEXT" "$ROLLBACK"
+        run: sudo NODE_DIR="$(dirname "$(command -v node)")" bash scripts/rehearse-first-upgrade.sh prepare "$PWD" "$PREV" "$NEXT" "$ROLLBACK" $RUNNING
       - name: Refusals, a racing writer, kill -9 and the hold
         run: sudo bash scripts/rehearse-first-upgrade.sh before-restart
       - name: Restart the user's service manager (a hosted runner cannot reboot)

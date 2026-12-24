@@ -5,11 +5,14 @@
 # refuses to run where a plane is installed. .github/workflows/first-upgrade-rehearsal.yml runs it on
 # a throwaway VM; any throwaway systemd host works. No provider, no credential of anybody, no GitHub.
 #
-#   sudo NODE_DIR=/path/to/node/bin rehearse-first-upgrade.sh prepare REPO PREV NEXT ROLLBACK
+#   sudo NODE_DIR=/path/to/node/bin rehearse-first-upgrade.sh prepare REPO PREV NEXT ROLLBACK [RUNNING]
 #   sudo rehearse-first-upgrade.sh before-restart
 #   (reboot the host, or restart the plane user's manager)
 #   sudo rehearse-first-upgrade.sh after-restart && sudo rehearse-first-upgrade.sh restore
 #   sudo rehearse-first-upgrade.sh guarded     (a later upgrade: the running plane enforces admission)
+#
+# ROLLBACK is a build without admission. RUNNING is the release on the box now, and its own rollback: the
+# guarded stage upgrades from exactly that build to exactly NEXT. Without it, both are copies of NEXT.
 set -euo pipefail
 B=/opt/aos-rehearsal
 U=aosplane
@@ -57,23 +60,23 @@ creates() { case $(api POST /api/tasks "{\"goal\":\"$1\"}") in 201*) ;; *) die "
 use() { as $U git -C "$OPDIR" checkout -q --detach "$1"; as $U bash -c "cd '$OPDIR' && pnpm install --frozen-lockfile --offline --silent"; }
 
 prepare() {
-  local repo=$1; PREV=$2 NEXT=$3 ROLLBACK=$4
+  local repo=$1; PREV=$2 NEXT=$3 ROLLBACK=$4 RUNNING=${5:-}
   mkdir -p $B; chmod 755 $B
   export GIT_CONFIG_GLOBAL=$B/gitconfig
   git config --global safe.directory '*'  # root reads a checkout that somebody else owns
   EXPECT=$(git -C "$repo" diff --name-only --diff-filter=A "$PREV" "$NEXT" -- apps/api/src/db/migrations | xargs -rn1 basename | paste -sd,)
   RUNPATH=$B/pnpm/node_modules/.bin:$NODE_DIR:/usr/local/bin:/usr/bin:/bin
   OPDIR=/home/$U/operator
-  printf 'PREV=%s\nNEXT=%s\nROLLBACK=%s\nRUNPATH=%s\nOPDIR=%s\nEXPECT=%s\n' "$PREV" "$NEXT" "$ROLLBACK" "$RUNPATH" "$OPDIR" "$EXPECT" > $B/env
+  printf 'PREV=%s\nNEXT=%s\nROLLBACK=%s\nRUNPATH=%s\nOPDIR=%s\nEXPECT=%s\nRUNNING=%s\n' "$PREV" "$NEXT" "$ROLLBACK" "$RUNPATH" "$OPDIR" "$EXPECT" "$RUNNING" > $B/env
   for u in $U $A; do id $u >/dev/null 2>&1 || useradd -m -U -s /bin/bash $u; done
   loginctl enable-linger $U
   # The pinned pnpm, so that no build switches versions by itself.
   PATH=$NODE_DIR:$PATH npm install --silent --no-audit --no-fund --prefix $B/pnpm \
     "$(sed -n 's/.*"packageManager": "\(pnpm@[0-9.]*\).*/\1/p' "$repo/package.json")"
   git clone -q --bare "$repo" $B/repo.git
-  for s in "$PREV" "$NEXT" "$ROLLBACK"; do git -C "$repo" push -q $B/repo.git "$s:refs/heads/r-${s:0:12}" 2>/dev/null || git -C $B/repo.git cat-file -e "$s^{commit}"; done
+  for s in "$PREV" "$NEXT" "$ROLLBACK" $RUNNING; do git -C "$repo" push -q $B/repo.git "$s:refs/heads/r-${s:0:12}" 2>/dev/null || git -C $B/repo.git cat-file -e "$s^{commit}"; done
   chown -R $U:$U $B/repo.git
-  for pair in "$OPDIR $PREV" "/home/$U/next $NEXT" "/home/$U/rollback $ROLLBACK"; do
+  for pair in "$OPDIR $PREV" "/home/$U/next $NEXT" "/home/$U/rollback $ROLLBACK" ${RUNNING:+"/home/$U/running $RUNNING"}; do
     set -- $pair
     as $U git clone -q $B/repo.git "$1"; as $U git -C "$1" checkout -q --detach "$2"
     as $U env HTTPS_PROXY="${HTTPS_PROXY:-}" NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-}" bash -c "cd '$1' && pnpm install --frozen-lockfile --silent"
@@ -211,7 +214,7 @@ restore() {
   # A build that ignores the hold: it writes work and connects to an address that is not loopback.
   local ip; ip=$(hostname -I | awk '{print $1}')
   rm -rf /home/$U/bad; as $U git clone -q /home/$U/rollback /home/$U/bad
-  as $U bash -c "cd ~/bad && printf '%s\n' 'import net from \"node:net\"; db.exec(\"INSERT INTO task_decisions (task_id,text,made_by,at) SELECT id,1,1,1 FROM tasks LIMIT 1\");' \
+  as $U bash -c "cd ~/bad && printf '%s\n' 'import net from \"node:net\"; import { openDb as openIt } from \"./db/index.js\"; const own = openIt(process.env.AGENT_PLANE_HOME + \"/personal/agent-plane.db\"); own.exec(\"INSERT INTO task_decisions (task_id,text,made_by,at) SELECT id,1,1,1 FROM tasks LIMIT 1\");' \
     'net.createServer().listen(4199, \"$ip\", () => net.connect(4199, \"$ip\"));' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam bad && pnpm install --frozen-lockfile --offline --silent"
   local bad; bad=$(as $U git -C /home/$U/bad rev-parse HEAD)
   expect 1 "held boot changed work: task_decisions: 0 -> 1 rows" -- $HOLD boot --checkout /home/$U/bad --sha "$bad" --dwell 5
@@ -239,12 +242,22 @@ restore() {
 guarded() {
   local bad kept position restore="node --import tsx src/bin/autopilot-backup.ts restore --from latest"
   echo "== a running release that enforces admission"
-  as $U git clone -q /home/$U/next /home/$U/running
-  as $U bash -c 'cd ~/running && export GIT_AUTHOR_NAME=r GIT_COMMITTER_NAME=r GIT_AUTHOR_EMAIL=r@example.invalid GIT_COMMITTER_EMAIL=r@example.invalid
-    sed -i "s/guarded: false/guarded: true/" apps/api/src/index.ts && grep -q "guarded: true" apps/api/src/index.ts && git commit -q --allow-empty -am running && pnpm install --frozen-lockfile --offline --silent
-    git clone -q ~/running ~/candidate && cd ~/candidate && git commit -q --allow-empty -m candidate && pnpm install --frozen-lockfile --offline --silent'
+  if [ -n "$RUNNING" ]; then
+    grep -q "guarded: true" /home/$U/running/apps/api/src/index.ts || die "the running release does not enforce admission"
+    as $U git clone -q /home/$U/next /home/$U/candidate; as $U git -C /home/$U/candidate checkout -q --detach "$NEXT"
+    as $U bash -c 'cd ~/candidate && pnpm install --frozen-lockfile --offline --silent'
+  else
+    as $U git clone -q /home/$U/next /home/$U/running
+    as $U bash -c 'cd ~/running && export GIT_AUTHOR_NAME=r GIT_COMMITTER_NAME=r GIT_AUTHOR_EMAIL=r@example.invalid GIT_COMMITTER_EMAIL=r@example.invalid
+      sed -i "s/guarded: false/guarded: true/" apps/api/src/index.ts && grep -q "guarded: true" apps/api/src/index.ts && git commit -q --allow-empty -am running && pnpm install --frozen-lockfile --offline --silent
+      git clone -q ~/running ~/candidate && cd ~/candidate && git commit -q --allow-empty -m candidate && pnpm install --frozen-lockfile --offline --silent'
+  fi
   local run cand; run=$(as $U git -C /home/$U/running rev-parse HEAD); cand=$(as $U git -C /home/$U/candidate rev-parse HEAD)
   as $U git -C "$OPDIR" fetch -q /home/$U/candidate HEAD
+  # What this upgrade adds to the data. A held boot of the candidate must apply exactly these, or none again.
+  local new; new=$(as $U git -C /home/$U/candidate ls-tree --name-only HEAD apps/api/src/db/migrations/ | xargs -n1 basename | sort > $B/m-next
+    ls /home/$U/running/apps/api/src/db/migrations | sort | comm -13 - $B/m-next | paste -sd,)
+  echo "    | $run -> $cand, new migrations: ${new:-none}"
   use "$run"; sc start $UNIT; wait_up; set_up_admission; creates "created under admission"
   kept="--except restore:$(sql "SELECT id FROM autopilot_restores WHERE cleared_at IS NULL")"
   pass "an earlier restore does not stop the set-up, and the workspace is open"
@@ -255,7 +268,7 @@ guarded() {
   case $(api POST /api/tasks '{"goal":"too late"}') in 409*) ;; *) die "a closed workspace took a task";; esac
   expect 0 "held. Baseline" -- $HOLD take $(opts) $kept --authorize-stop
   expect 0 "control is unbroken" -- $HOLD run -- node --import tsx src/bin/autopilot-backup.ts
-  expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5 --expect-migrations "$new"
   expect 0 "boots held on this data" -- $HOLD boot --checkout "$OPDIR" --sha "$run" --dwell 5
   use "$cand"
   expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$run" --authorize-release
@@ -273,11 +286,11 @@ guarded() {
   as $U bash -c "cd ~/reopens && printf '%s\n' 'import { openDb } from \"./db/index.js\"; import { readAdmission, recordAdmission } from \"./db/workspace-admission.js\";' \
     'const own = openDb(process.env.AGENT_PLANE_HOME + \"/personal/agent-plane.db\"); recordAdmission(own, { workspace: \"personal\", operation: \"op-by-itself\", actor: \"plane\", reason: \"by-itself\", action: \"reopen\", expected: readAdmission(own, \"personal\") });' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam reopens && pnpm install --frozen-lockfile --offline --silent"
   bad=$(as $U git -C /home/$U/reopens rev-parse HEAD)
-  expect 1 "held boot changed work: admission_audit" -- $HOLD boot --checkout /home/$U/reopens --sha "$bad" --dwell 5
-  expect 1 "not what was last verified" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 1 "held boot changed work: admission_audit" -- $HOLD boot --checkout /home/$U/reopens --sha "$bad" --dwell 5 --expect-migrations "$new"
+  expect 1 "not what was last verified" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5 --expect-migrations "$new"
   pass "a build that moves admission by itself is refused, and trying again does not make its change the new baseline"
   expect 0 "control is unbroken" -- $HOLD run --replaces-db -- $restore
-  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5 --expect-migrations "$new"
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/running --sha "$run" --dwell 5
   expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$run" --authorize-release
   sc start $UNIT; wait_up
@@ -291,7 +304,7 @@ guarded() {
   expect 0 "held. Baseline" -- $HOLD take $(opts) $kept --authorize-stop
   expect 0 "control is unbroken" -- $HOLD run --replaces-db -- $restore
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/rollback --sha "$ROLLBACK" --dwell 5
-  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5 --expect-migrations "$new"
   expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$ROLLBACK" --authorize-release
   sc start $UNIT; wait_up; reopen; creates "created after the second restore"
   pass "the order of the two held boots does not matter after a restore"
@@ -300,8 +313,8 @@ guarded() {
 
 stage=${1:-}
 case $stage in
-  prepare) shift; [ $# = 4 ] || { echo "prepare REPO PREV NEXT ROLLBACK"; exit 2; }; prepare "$@" ;;
+  prepare) shift; [ $# = 4 ] || [ $# = 5 ] || { echo "prepare REPO PREV NEXT ROLLBACK [RUNNING]"; exit 2; }; prepare "$@" ;;
   before-restart|after-restart|restore|guarded) . $B/env; "${stage//-/_}" ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac
 echo "REHEARSAL $stage: PASS ($n checks)"
