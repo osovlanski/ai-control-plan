@@ -36,13 +36,19 @@ test("catalog exposes each price's provenance and benchmark dates without granti
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog & evidence", { exact: true }).click();
-  const card = page.locator(".card").filter({ hasText: "Model catalog" });
+  await page.getByText("Model catalog", { exact: true }).click();
+  const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
+  // One line per model first; the evidence opens from it.
+  await expect(card.getByRole("row", { name: /recorded-model/ })).toContainText("$3 / $15");
+  await expect(card).not.toContainText("manual-price-snapshot");
+  await expect(card).toContainText("Artificial Analysis fixture attribution");
+  await card.getByRole("button", { name: "recorded-model" }).click();
+  await card.getByText("Source records", { exact: true }).click();
   for (const text of ["manual-price-snapshot", "2026-08-01T00:00:00Z", "price-v2", "expired",
-    "applies to test/api", "not an enforcement tariff", "no assistant advertises it", "unknown",
+    "applies to test/api", "not an enforcement tariff", "no agent lists it", "unknown",
     "capability-evidence", "tools: true", "Artificial Analysis fixture attribution", "index-4.1",
     "benchmark published 2026-08-20", "model released 2026-08-10", "fetched 2026-09-02",
-    "do not grant routing eligibility"]) await expect(card).toContainText(text);
+    "not always one your agents can use"]) await expect(card).toContainText(text);
   for (const width of [1100, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(card).toBeVisible();
@@ -58,8 +64,11 @@ test("catalog retains a model with unknown context, capabilities and price", asy
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog & evidence", { exact: true }).click();
-  const card = page.locator(".card").filter({ hasText: "Model catalog" });
+  await page.getByText("Model catalog", { exact: true }).click();
+  const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
+  await expect(card.getByRole("row", { name: /recorded-model/ })).toContainText("no price");
+  await card.getByRole("button", { name: "recorded-model" }).click();
+  await card.getByText("Source records", { exact: true }).click();
   for (const text of ["recorded-model", "advertised context unknown", "Capability evidence unavailable", "Price evidence unavailable"])
     await expect(card).toContainText(text);
 });
@@ -75,19 +84,19 @@ test("catalog distinguishes pending, empty and failed reads", async ({ context }
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog & evidence", { exact: true }).click();
-  const card = page.locator(".card").filter({ hasText: "Model catalog" });
+  await page.getByText("Model catalog", { exact: true }).click();
+  const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
   await expect(card).toContainText("Reading model catalog");
-  await expect(card).not.toContainText("No catalog evidence yet");
+  await expect(card).not.toContainText("No models yet");
   release();
-  await expect(card).toContainText("No catalog evidence yet");
+  await expect(card).toContainText("No models yet");
   failed = true;
   await page.reload();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog & evidence", { exact: true }).click();
+  await page.getByText("Model catalog", { exact: true }).click();
   await expect(card).toContainText("Catalog unavailable");
   await expect(card).toContainText("Routing is unaffected");
-  await expect(card).not.toContainText("No catalog evidence yet");
+  await expect(card).not.toContainText("No models yet");
 });
 
 test("Context tab identifies its session and distinguishes K11 from provider compaction", async ({ context }, info) => {

@@ -1643,3 +1643,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **The effort differs by model and the leaderboard does not show it.** Vals ran the 5.6 models and Fable 5.2 at high, the 5.5 models at max. A row counts only for a model whose own runs report that effort.
 - `qualityBenchmark` now names one benchmark, not a dimension. Two coding benchmarks would otherwise have been compared with each other.
 - Opus 5.6 and Sonnet 5.6 are 4.5 points apart at high, inside the error, and equal at max. Expect "no clear winner" between them more often.
+
+## 2026-12-24: the model catalog is one line per model (SHIPPED)
+
+- Agents > Model catalog showed about a dozen raw evidence lines per model. It now shows price, quality, coding and speed on one line, the scores by effort when opened, and every stored record under **Source records**. New evidence goes in the records, not on the line.
+- A range covers effort levels of one benchmark. Two benchmarks of the same dimension are never put in one range; the one read last is shown, and expired scores are not shown as current.
+- "Earlier models" are superseded Claude releases that no agent lists and no recent run used. The order is the plane's: the table is not a ranking.
+- The publishers' credits stay visible under the table. Vals AI's licence (CC BY 4.0) requires it.
