@@ -137,6 +137,63 @@ test("No repository stops at a preview and starts nothing", async ({ context }, 
   await page.screenshot({ path: info.outputPath("chat-send-no-repo.png"), fullPage: true });
 });
 
+/** Lets the plane handle the first `count` creates and loses only their answers. */
+async function loseCreateAnswers(page: Page, count: number) {
+  const lost = { answers: 0 };
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() !== "POST" || lost.answers >= count) return route.fallback();
+    lost.answers += 1;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  return lost;
+}
+/** The browser logs each lost request itself; any other error still fails the test. */
+const forgiveLostAnswers = () => { consoleErrors = consoleErrors.filter((text) => !/ERR_CONNECTION_RESET/.test(text)); };
+
+// The 2026-12-24 report: the first Preview showed "Failed to fetch" although the plane had created the mission,
+// and the second press created another one.
+test("A lost answer is repeated as the same request: one mission from Preview, one mission and one run from Send", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  const lost = await loseCreateAnswers(page, 1);
+  await goal.fill("Move the database");
+  await shell.getByRole("button", { name: "Preview routing" }).click();
+  const recommendation = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(recommendation).toBeVisible();
+  await expect(shell.getByRole("alert")).toHaveCount(0);
+  expect(lost.answers).toBe(1);
+  expect(tasksWith("Move the database")).toHaveLength(1);
+
+  // A changed message is a new request, not a replay of the old one.
+  await page.unroute("**/api/tasks");
+  await loseCreateAnswers(page, 1);
+  await goal.fill("Move the other database");
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  expect(tasksWith("Move the other database")).toHaveLength(1);
+  await h.waitForState(tasksWith("Move the other database")[0]!.id, "COMPLETED");
+  forgiveLostAnswers();
+});
+
+test("When every repeat is lost too, the message says what happened and another press resumes the same request", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  const lost = await loseCreateAnswers(page, 3);
+  await goal.fill("Move the database");
+  const preview = shell.getByRole("button", { name: "Preview routing" });
+  await preview.click();
+  await expect(shell.getByRole("alert")).toHaveText("The connection dropped before the plane's answer arrived. Press Preview routing again to retry this same request; it will not create a second mission.");
+  expect(lost.answers).toBe(3);
+  await page.screenshot({ path: info.outputPath("preview-lost-answer.png"), fullPage: true });
+  await preview.click();
+  await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
+  expect(tasksWith("Move the database")).toHaveLength(1);
+  forgiveLostAnswers();
+});
+
 // The Missions "1+2" report (2026-12-22): the repo-less preview said "Composed" with a digest, and "Run composed"
 // answered a red "no composition revision for this start". The preview now says it cannot compose, and Run starts it.
 test("No repository: the preview says it cannot compose, and Run recommended starts it route-only", async ({ context }, info) => {
