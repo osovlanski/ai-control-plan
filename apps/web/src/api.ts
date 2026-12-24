@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -437,6 +437,9 @@ type Prov = {
 /** A merged fact and the evidence that supplied it — not the entry's provenance. */
 type Attributed<T> = { value: T; provenance: Prov };
 
+/** API 2.51: a price read from the provider's page that waits for a person's approval. */
+export type { ModelPriceProposal };
+
 /** K7 catalog entry as served by `GET /api/models`. Evidence, never a score. */
 export interface CatalogModel {
   /** `provider:modelId` — model ids alone are not unique across providers. */
@@ -811,9 +814,11 @@ export const api = {
       }>
     >(`/api/tasks/${id}/handoffs`),
   models: () =>
-    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }> }>(
+    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[] }>(
       "/api/models",
     ),
+  approvePrices: (proposals: string[]) =>
+    req<{ approved: ModelPriceProposal[]; priceProposals: ModelPriceProposal[] }>("/api/models/prices/approve", { method: "POST", body: JSON.stringify({ proposals }) }),
   refreshModels: () => req<{ attempts: Array<{ source: string; status: string; entries: number; detail?: string }> }>("/api/models/refresh", { method: "POST" }),
   cooldowns: () =>
     req<Array<{ assistantId: string; reason: string; until: string }>>("/api/cooldowns"),

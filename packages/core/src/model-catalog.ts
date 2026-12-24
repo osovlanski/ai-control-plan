@@ -140,6 +140,24 @@ export interface ModelPriceEvidence {
 }
 
 /**
+ * A price read from the provider's own page that a person has not approved yet. `digest` names exactly these
+ * numbers and the price they replace. Nothing scores or budgets with a proposal.
+ */
+export interface ModelPriceProposal {
+  digest: string;
+  modelKey: string;
+  modelId: string;
+  provider: string;
+  /** `expiring`: the page still says the same, and approving keeps the price from running out. */
+  reason: "new" | "changed" | "expiring";
+  price: Pick<ModelPriceEvidence, "inputPerMtok" | "outputPerMtok" | "cacheReadPerMtok" | "cacheWritePerMtok" | "currency">;
+  current?: Partial<Pick<ModelPriceEvidence, "inputPerMtok" | "outputPerMtok" | "cacheReadPerMtok" | "cacheWritePerMtok">> & { pricingVersion: string };
+  note?: string;
+  sourceUrl: string;
+  readAt: string;
+}
+
+/**
  * A merged catalog fact together with the evidence that actually supplied it
  * (I-M1). Merging fills gaps across sources, so an entry established by a
  * provider-official manifest can still carry a context window that only a

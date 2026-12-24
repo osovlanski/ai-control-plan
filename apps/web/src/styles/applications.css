@@ -20,6 +20,13 @@
 .task-plan-model { color: var(--accent); }
 .task-plan-actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 
+.price-proposals { overflow-wrap: anywhere; }
+.price-proposals h3 { font-size: 1rem; margin-bottom: 0.4rem; }
+.price-proposals ul { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding: 0; list-style: none; font-size: 0.875rem; }
+.price-proposals li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.price-proposals li > div { flex: 1 1 16rem; min-width: 0; }
+.price-proposals li > div > div { color: var(--text-2); }
+
 [hidden] { display: none !important; }
 .os-nav { text-decoration: none; min-height: 48px; }
 .os-nav:last-child { margin-top: 18px; }

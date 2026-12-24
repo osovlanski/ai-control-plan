@@ -140,6 +140,25 @@ describe("F1: the bin prints only the command's output", () => {
     expect(await read("/api/models")).toEqual(list);
   }, 30_000);
 
+  it("lists waiting prices and approves only the ones named", async () => {
+    plane = await bootPlane();
+    const readAt = new Date().toISOString();
+    const price = { inputPerMtok: 7, outputPerMtok: 9, cacheReadPerMtok: 1, cacheWritePerMtok: 8 };
+    plane.db.prepare("INSERT INTO model_price_readings (provider, source_url, read_at, prices_json) VALUES ('anthropic', 'https://example.test/prices', ?, ?)")
+      .run(readAt, JSON.stringify([{ modelId: "claude-test-8", ...price }, { modelId: "claude-test-9", ...price }]));
+    const env = { ...process.env, AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin };
+    const bin = (...args: string[]) => promisify(execFile)(process.execPath, [BIN, "models", ...args], { env });
+    const listed = (await bin("prices")).stdout;
+    expect(listed).toContain("input 7 · output 9 · cache read 1 · cache write 8 (USD per million tokens)");
+    const digest = /^([0-9a-f]{12}) {2}anthropic:claude-test-8 {2}new$/m.exec(listed)![1]!;
+    await expect(bin("approve")).rejects.toMatchObject({ code: 2 });
+    await expect(bin("approve", digest, "00000000")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Nothing was approved.") });
+    expect((await bin("prices")).stdout).toBe(listed);
+    expect((await bin("approve", digest)).stdout).toContain("Approved: anthropic:claude-test-8");
+    expect(JSON.parse((await bin("prices", "--json")).stdout).priceProposals).toMatchObject([{ modelId: "claude-test-9" }]);
+    expect((await bin("refresh")).stdout).toContain("price-seed · ok");
+  }, 30_000);
+
   it("the bin returns the command's exit code", async () => {
     const home = mkdtempSync(join(tmpdir(), "aos-bin-"));
     try {

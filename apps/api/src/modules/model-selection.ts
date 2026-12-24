@@ -778,9 +778,18 @@ export function operatorTariff(
   return model ? modelTariff(deps, assistantId, provider, model, true) : undefined;
 }
 
-/** Non-expired price rows proven to apply to this candidate's account, cheapest first. */
+/**
+ * Non-expired price rows proven to apply to this candidate's account, cheapest first. Of several revisions for one
+ * account only the newest counts: older ones are history, and the cheapest of them would hide a price increase.
+ */
 function applicablePrices(entry: ModelCatalogEntry, account: AccountIdentity) {
-  return entry.pricing
+  const newest = new Map<string, ModelPriceView>();
+  for (const p of entry.pricing) {
+    const scope = JSON.stringify([p.appliesTo?.servingProvider, p.appliesTo?.accountKind]);
+    const held = newest.get(scope);
+    if (!held || p.pricingVersion > held.pricingVersion) newest.set(scope, p);
+  }
+  return [...newest.values()]
     .filter((p) => p.freshness !== 'expired' && priceApplicability(p, account).applicable)
     .sort((a, b) => blendedPrice(a) - blendedPrice(b) || b.pricingVersion.localeCompare(a.pricingVersion));
 }

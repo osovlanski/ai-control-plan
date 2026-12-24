@@ -229,6 +229,7 @@ type Label = "GUARDED" | "SESSION" | "READ" | "LOCAL" | "OFFLINE" | "PORT";
 type Site = readonly [count: number, label: Label, why: string];
 
 const NETWORK: Record<string, Site> = {
+  "modules/anthropic-prices.ts": [1, "PORT", "a catalog source; `modelCatalog.refresh` asks before each one"],
   "modules/artificial-analysis.ts": [1, "PORT", "a catalog source; `modelCatalog.refresh` asks before each one"],
   "modules/autopilot-dispatcher.ts": [2, "PORT", "the Git port's own `fetch`"],
   "modules/autopilot-heartbeat.ts": [2, "READ", "says the plane is alive and nothing else; silence under a hold would raise a false alarm"],

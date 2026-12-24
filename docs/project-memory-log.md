@@ -1609,6 +1609,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The line of parts comes from the recorded `dependency.base` events (`from`), not from what the subtask was told to wait on: a wait can be changed after the work was done. A part built on no other is still read alone.
 - **Gap until the review loop's slice 4:** a review reads one task's diff and counts only that task's runs, so a review of the last part does not cover the plan.
 
+## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
+
+- The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
+- `applicablePrices` took the cheapest revision that had not expired, so a price increase would have been hidden for up to 60 days. The newest revision now wins.
+- Only the real entry (`plane.ts`) installs the source. A server built in a test never reaches the network on a refresh.
+
 ## 2026-12-24: Mission details is the answer and six tiles (SHIPPED)
 
 - `#/missions/<id>` had ten tabs named after our own records. It now shows the answer, then Time, Changes, Checks, Usage, Agent and Setup (`mission-tiles.ts`), one open at a time. New evidence goes in the tile whose question it answers, folded if it is technical; it does not get a tile of its own.

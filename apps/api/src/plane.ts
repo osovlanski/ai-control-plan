@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { admissionBootMode } from "./modules/admission-boot.js";
 import { admitted } from "./modules/task-admission.js";
+import { createAnthropicPriceSource } from "./modules/anthropic-prices.js";
 import { buildGuardedServer, buildServer } from "./server.js";
 import { EventRetention } from "./modules/retention.js";
 import { scheduleDailyJobs } from "./modules/jobs.js";
@@ -37,7 +38,7 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
   // Read before the server exists. Without a readable, unsealed state a guarded plane serves diagnostics and does nothing else.
   const diagnostics = guarded && admissionBootMode(db, config, () => new Date(), message => console.error(message)) === "diagnostics";
   const maintenance = maintenanceMode || diagnostics;
-  const built = (guarded ? buildGuardedServer : buildServer)({ config, db, maintenance });
+  const built = (guarded ? buildGuardedServer : buildServer)({ config, db, maintenance, priceSource: createAnthropicPriceSource() });
   const { app, registry, orchestrator, scheduler, modelCatalog, registryFederation, memoryFederation, acceptance, dispatcher, restore, admission } = built;
   // Boot recovery decides every unfinished session on the premise that nothing is running: until it is
   // done, no sweep and no event starts anything (#272 round 6).
