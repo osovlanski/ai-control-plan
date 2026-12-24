@@ -269,12 +269,13 @@ including the AA row. K7 clients that ignore the new field are unaffected.
 
 ## 16. UI (§19)
 
-`apps/web` Model catalog card renders, per prior:
+`apps/web` Model catalog shows one line per model (price, quality, coding, speed) and, under it,
+the scores by effort. **Source records** there renders, per prior:
 `"<dimension> prior <0.NN> · external:artificial-analysis · external-benchmark ·
 release <…> (<config>) · aa-slug <…> · raw <value> <unit> ·
 benchmark published n/a · model released <date|n/a> · fetched <date> ·
 <freshness> · Artificial Analysis — https://artificialanalysis.ai/"`.
-No redesign. K14 Cockpit, which renders `GET /api/models` generically, needs no
+K14 Cockpit, which renders `GET /api/models` generically, needs no
 change for these rows; no ai-control-plan change here depends on Cockpit.
 
 ## 17. Live smoke (§24)

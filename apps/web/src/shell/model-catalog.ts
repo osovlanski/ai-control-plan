@@ -1,0 +1,80 @@
+import type { CatalogModel } from "../api.js";
+
+/** What the model table shows of `GET /api/models`. It groups and formats served facts; it never ranks a model. */
+type Prior = NonNullable<CatalogModel["benchmarkPriors"]>[number];
+type Price = CatalogModel["pricing"][number];
+export type Score = Prior["dimension"];
+
+const CLAUDE_ID = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-(\d{4})(\d{2})(\d{2}))?$/;
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+export function modelName(model: Pick<CatalogModel, "modelId" | "provider" | "displayName">): string {
+  const match = CLAUDE_ID.exec(model.modelId);
+  if (!match) return model.displayName?.value ?? (model.modelId === "default" ? `${model.provider} default` : model.modelId);
+  const [, family, major, minor, year, month, day] = match;
+  return `Claude ${family![0]!.toUpperCase()}${family!.slice(1)} ${major}${minor ? `.${minor}` : ""}${year ? ` (${year}-${month}-${day})` : ""}`;
+}
+
+function release(model: CatalogModel): { family: string; version: number } | null {
+  const match = CLAUDE_ID.exec(model.modelId);
+  return match && { family: `${model.provider}:${match[1]}`, version: Number(match[2]) * 100 + Number(match[3] ?? 0) };
+}
+
+/**
+ * The newest release of each Claude family, plus anything an agent lists or this workspace ran lately. The rest is
+ * `earlier`. A model whose name carries no known version is never called earlier. Order is the plane's own.
+ */
+export function splitCatalog(models: CatalogModel[]): { current: CatalogModel[]; earlier: CatalogModel[] } {
+  const newest = new Map<string, number>();
+  for (const model of models) {
+    const r = release(model);
+    if (r) newest.set(r.family, Math.max(newest.get(r.family) ?? 0, r.version));
+  }
+  const isCurrent = (model: CatalogModel) => {
+    const r = release(model);
+    return !r || r.version === newest.get(r.family) || model.availableVia.length > 0
+      || (model.status === "available" && model.freshness !== "expired");
+  };
+  return { current: models.filter(isCurrent), earlier: models.filter((model) => !isCurrent(model)) };
+}
+
+export function latestPrice(model: CatalogModel): Price | undefined {
+  return [...model.pricing].sort((a, b) => b.provenance.observedAt.localeCompare(a.provenance.observedAt) || b.pricingVersion.localeCompare(a.pricingVersion))[0];
+}
+
+export function priceText(price: Price): string {
+  const digits = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(Math.max(2, String(value).split(".")[1]?.length ?? 0));
+  const amount = (value: number) => price.currency === "USD" ? `$${digits(value)}` : `${digits(value)} ${price.currency}`;
+  return `${amount(price.inputPerMtok)} / ${amount(price.outputPerMtok)}`;
+}
+
+/** Scores of one kind that have not expired, all from the benchmark read last: two benchmarks never share a range. */
+export function currentScores(model: CatalogModel, score: Score): Prior[] {
+  const usable = (model.benchmarkPriors ?? []).filter((p) => p.dimension === score && p.freshness !== "expired");
+  const last = usable.reduce<Prior | undefined>((a, b) => (a && a.provenance.observedAt >= b.provenance.observedAt ? a : b), undefined);
+  return usable.filter((p) => p.raw.metric === last?.raw.metric && p.provenance.source === last.provenance.source);
+}
+
+export function scoreText(priors: Prior[]): string | null {
+  if (!priors.length) return null;
+  const values = priors.map((p) => Math.round(p.raw.value));
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  return `${low === high ? low : `${low}–${high}`}${priors[0]!.raw.unit === "percent-of-tasks" ? "%" : ""}`;
+}
+
+const effortOf = (prior: Prior) => /(?:^|[;\s])effort=(\w+)/.exec(prior.provenance.benchmark?.configuration ?? "")?.[1] ?? "not stated";
+
+/** The same scores by the effort each was measured at, lowest effort first. */
+export function scoresByEffort(model: CatalogModel): Array<{ effort: string } & Record<Score, string | null>> {
+  const scores = { general: currentScores(model, "general"), coding: currentScores(model, "coding"), speed: currentScores(model, "speed") };
+  const rank = (effort: string) => EFFORTS.includes(effort) ? EFFORTS.indexOf(effort) : EFFORTS.length;
+  const efforts = [...new Set(Object.values(scores).flat().map(effortOf))].sort((a, b) => rank(a) - rank(b));
+  const at = (effort: string, score: Score) => scoreText(scores[score].filter((p) => effortOf(p) === effort));
+  return efforts.map((effort) => ({ effort, general: at(effort, "general"), coding: at(effort, "coding"), speed: at(effort, "speed") }));
+}
+
+/** Every publisher credited by a score in the catalog, once each. */
+export function scoreCredits(models: CatalogModel[]): string[] {
+  return [...new Set(models.flatMap((m) => m.benchmarkPriors ?? []).flatMap((p) => p.provenance.attribution ?? []))];
+}

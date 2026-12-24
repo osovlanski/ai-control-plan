@@ -145,8 +145,8 @@ Columns:
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |
 | *(no web caller)* | `POST /api/schedules`, `DELETE /api/schedules/:id` | — | `aos schedule new\|rm` | C |
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
-| Model catalog (`Agents.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |
-| Refresh model catalog (`Agents.tsx`) | `POST /api/models/refresh` | **`aos models refresh [--json]`** (`commands.write`). Looks for new models, scores and prices. | — | P1 |
+| Model catalog (`ModelCatalog.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |
+| Refresh model catalog (`ModelCatalog.tsx`) | `POST /api/models/refresh` | **`aos models refresh [--json]`** (`commands.write`). Looks for new models, scores and prices. | — | P1 |
 | Approve a model price (`PriceProposals.tsx`) | `POST /api/models/prices/approve` | **`aos models prices`** lists what waits; **`aos models approve <digest>...`** enters it (`commands.write`). | — | P1 |
 | *(no web caller)* | `GET /api/scores`, `/api/decisions*`, `/api/composition/{shadow,asset-*}`, `/api/memory/proposals`, `/api/registry/*` | DB-reading bins | `aos telemetry …` read-only, over routes | C |
 | *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | **`aos autopilot status`**, **`aos autopilot acceptance <attemptId>`**, and **`aos autopilot report [--window <id>] [--scope [--day YYYY-MM-DD]] [--json]`**. With `--scope`, JSON is `{report, scope}`; a scope error preserves the report and exits 1. | `aos autopilot publications` | C |

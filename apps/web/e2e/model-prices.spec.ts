@@ -30,7 +30,7 @@ test("Refresh proposes the page's prices, and one is saved only when a person ap
   await showDiagnostics(tab);
   await tab.getByRole("link", { name: "Agents", exact: true }).click();
   const list = tab.getByRole("region", { name: /model prices? to approve/ });
-  const catalog = tab.getByText("Model catalog & evidence", { exact: true });
+  const catalog = tab.getByText("Model catalog", { exact: true });
   await expect(catalog).toBeVisible();
   await expect(list).toHaveCount(0);
 
@@ -40,6 +40,7 @@ test("Refresh proposes the page's prices, and one is saved only when a person ap
   await expect(list.getByRole("listitem").filter({ hasText: "claude-sonnet-5-6" }))
     .toContainText("Changed: input $2 → $3 · output $10 → $15 · cache read $0.1 · cache write $2.5");
   await expect(list.getByRole("listitem").filter({ hasText: "claude-fable-5" })).toContainText("New price: input $10 · output $50");
+  await expect(tab.getByRole("table", { name: "Models", exact: true }).getByRole("row", { name: /Claude Sonnet 5\.6/ })).toContainText("$2 / $10");
   await catalog.click();
   await tab.screenshot({ path: info.outputPath("proposals.png"), fullPage: true });
   await tab.setViewportSize({ width: 390, height: 844 });
