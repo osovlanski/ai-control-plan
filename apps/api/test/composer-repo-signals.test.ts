@@ -222,6 +222,21 @@ describe("repoSignalsForTask", () => {
     expect(after.files[0]!.content).toBe('{"v":1}\n');
   });
 
+  it("reads the planned base before a worktree exists, and never HEAD in its place", async () => {
+    write("package.json", '{"v":1}\n');
+    const first = commit("one");
+    write("package.json", '{"v":2}\n');
+    const second = commit("two");
+    const { taskId } = tasks.create({ goal: "g", repoPath: repo });
+    const deps = { tasks, config: { repoAllowlist: [repo] } };
+
+    expect(ok(await repoSignalsForTask(deps, taskId, async () => first)).files[0]!.content).toBe('{"v":1}\n');
+    expect(ok(await repoSignalsForTask(deps, taskId, async () => undefined)).baseCommit).toBe(second);
+    expect(await repoSignalsForTask(deps, taskId, async () => { throw new Error("diverged"); })).toEqual({ status: "unavailable", reason: "base_unreadable" });
+    tasks.setWorktree(taskId, join(root, "wt"), `task/${taskId}`, second);
+    expect(ok(await repoSignalsForTask(deps, taskId, async () => first)).baseCommit).toBe(second); // the recorded base wins
+  });
+
   it("reports no_repository for a task without a repository and for one outside the allowlist", async () => {
     write("package.json", "{}\n");
     commit("one");
