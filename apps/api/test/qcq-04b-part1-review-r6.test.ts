@@ -22,6 +22,7 @@ import { HarnessRecovery } from "../src/modules/harness/recovery.js";
 import { AGENT_UNITS_DIR } from "../src/modules/harness/provider-processes.js";
 import { Scheduler } from "../src/modules/scheduler.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer | undefined;
 const A = "fake-a" as AssistantId;
@@ -43,13 +44,6 @@ async function boot(resources: Record<string, number> = {}, single = true) {
   return built;
 }
 const drain = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
-async function until(what: () => boolean, label: string, ms = 5000) {
-  const start = Date.now();
-  while (!what()) {
-    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 
 describe("finding 1: boot starts nothing between its own recovery phases", () => {
   it("a claim released while boot is held wakes no waiter; the waiter starts after the scheduler's boot step", async () => {

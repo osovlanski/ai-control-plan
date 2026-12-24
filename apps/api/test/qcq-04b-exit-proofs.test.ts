@@ -23,6 +23,7 @@ import { EventRecorder } from "../src/modules/harness/event-recorder.js";
 import { SessionRunner, type RunnerDeps } from "../src/modules/harness/session-runner.js";
 import { SessionStore } from "../src/modules/harness/session-store.js";
 import { buildServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let dir: string; let db: Db; let store: SessionStore; let ev: FakeExitEvidence;
 const dbs: Db[] = [];
@@ -69,13 +70,6 @@ const request = (): ExecutionRequest => ({
 type Attempt = { attempt_id: string; state: string; exit_proof: string | null; provider_unit: string | null; provider_unit_seen_at: string | null; stop_requested_at: string | null };
 const attempt = (): Attempt => db.prepare("SELECT * FROM execution_attempts WHERE task_id = 'AG-1' ORDER BY created_at DESC LIMIT 1").get() as Attempt;
 const eventsOf = (type: string) => db.prepare("SELECT payload FROM scheduler_events WHERE task_id = 'AG-1' AND type = ?").all(type) as { payload: string }[];
-async function until(what: () => boolean, label: string, ms = 3000) {
-  const start = Date.now();
-  while (!what()) {
-    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A scoped fake whose `start` sees the plane's scope, and optionally waits (an unsettled provider call). */
@@ -101,7 +95,7 @@ describe("registration and the strong proofs (packet 2.6.1, test 5 r3/r5)", () =
     const result = await new SessionRunner(deps(fake)).run(request());
     expect(result.terminalState).toBe("COMPLETED");
     // The result row is in; the provider's cgroup still has a process: registered, no proof.
-    await sleep(30);
+    await until(() => attempt().provider_unit_seen_at !== null, "the unit to be registered");
     let a = attempt();
     expect(a).toMatchObject({ exit_proof: null, provider_unit_seen_at: expect.any(String) });
     expect(["live", "starting", "stopping"]).toContain(a.state);

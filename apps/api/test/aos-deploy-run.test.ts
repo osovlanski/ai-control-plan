@@ -1,11 +1,10 @@
 // setup/aos-deploy --adopt, --run and --from-main (design section 12), up to and including a good deploy.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { lines, liveBox, rules, runs } from "./helpers/aos-deploy-box.js";
 
 // Each run is a whole deploy: a dozen processes, and a plane that has to be waited for.
-vi.setConfig({ testTimeout: 60_000 });
 
 describe("aos-deploy --adopt", () => {
   it("moves the checkout behind a link without a restart, and keeps its worktrees working", async () => {

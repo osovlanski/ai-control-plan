@@ -49,7 +49,7 @@ it("reads real routing history and Harness sessions through the bin", async () =
   const detail = (await running.built.app.inject({ method: "GET", url: `/api/sessions/${id}`, headers })).json();
   expect(JSON.parse((await cli(running, "session", "show", id, "--json")).stdout)).toEqual(detail);
   await expect(cli(running, "session", "show", "missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Unknown Harness session") });
-}, 30_000);
+});
 
 it("reads Autopilot state, acceptance and schedules without changing them", async () => {
   const running = plane = await bootPlane();
@@ -75,7 +75,7 @@ it("reads Autopilot state, acceptance and schedules without changing them", asyn
   expect(JSON.parse((await cli(running, "schedule", "show", schedule.scheduleId, "--json")).stdout)).toEqual(await read(`/api/schedules/${schedule.scheduleId}`));
   expect((await cli(running, "schedule", "show", schedule.scheduleId)).stdout).toContain("Read the daily report");
   expect(running.built.tasks.list()).toHaveLength(0);
-}, 30_000);
+});
 
 it("reads the latest or selected morning report through the real bin", async () => {
   const running = plane = await bootPlane();
@@ -105,7 +105,7 @@ it("reads the latest or selected morning report through the real bin", async () 
   expect(running.db.prepare("SELECT id FROM autopilot_windows ORDER BY opens_at").all()).toEqual([
     { id: older }, { id: "latest-window" },
   ]);
-}, 30_000);
+});
 
 it("adds scope estimates and preserves the report when scope is unavailable", async () => {
   const running = plane = await bootPlane();
@@ -130,4 +130,4 @@ it("adds scope estimates and preserves the report when scope is unavailable", as
     scope: { error: expect.stringContaining("HTTP 503") },
   });
   await expect(cli(running, "autopilot", "report", "--day", day)).rejects.toMatchObject({ code: 2 });
-}, 30_000);
+});

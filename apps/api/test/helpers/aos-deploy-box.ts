@@ -4,7 +4,6 @@
 // "plane" is a small HTTP server that serves the release the unit's link points to, as the real one does.
 import { execFile, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { createServer as createSocket } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -13,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { openDb } from "../../src/db/index.js";
 import { readAdmission, recordAdmission } from "../../src/db/workspace-admission.js";
+import { freePort } from "../../../../vitest.ports.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const script = path.join(repoRoot, "setup/aos-deploy");
@@ -142,10 +142,6 @@ export function box() {
 export const lines = (out: string, kind: string) => out.split("\n").filter((l) => l.startsWith(`${kind} `)).map((l) => l.slice(kind.length).trim());
 
 // ---- real runs -----------------------------------------------------------------------------------
-const freePort = (): Promise<number> => new Promise((resolve) => {
-  const s = createSocket();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => resolve(port)); });
-});
 
 const PLANE = `
 import { createServer } from "node:http";

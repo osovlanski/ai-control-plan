@@ -17,6 +17,7 @@ import { openDb, type Db } from "../../src/db/index.js";
 import { buildServer, type BuiltServer } from "../../src/server.js";
 import type { TaskStreamPayload } from "../../src/modules/sse.js";
 import { credentialPath, readCredential } from "../../src/auth/credential-file.js";
+import { poll } from "../helpers/wait.js";
 
 let home: string;
 let db: Db;
@@ -384,12 +385,4 @@ function seedHarnessSession(
   }
 }
 
-async function pollFor<T>(fn: () => T | undefined, timeoutMs = 5000): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const v = fn();
-    if (v !== undefined) return v;
-    if (Date.now() - start > timeoutMs) throw new Error("pollFor timed out");
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
+const pollFor = async <T>(fn: () => T | undefined): Promise<T> => (await poll(fn, (v) => v !== undefined))!;

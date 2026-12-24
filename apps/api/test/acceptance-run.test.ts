@@ -10,6 +10,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,6 +22,7 @@ import {
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import { TaskAdmission } from "../src/modules/task-admission.js";
 import { criteriaAtSha, criteriaShas } from "../src/modules/acceptance-criteria.js";
+import { until } from "./helpers/wait.js";
 
 const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -208,19 +210,21 @@ describe("G10 acceptance outcomes", () => {
   });
 
   it("PASS binds the checkpoint SHA; the snapshot is fresh, read-only and removed; the writer's worktree is not consulted", async () => {
+    const rewritten = join(tmpdir(), `acc-rewritten-${randomUUID()}`);
     const w = setup(cmds(
       ["./check.sh", true],
       ["stat -c '%a' README.md check.sh . dist && mkdir -p dist && echo built > dist/out.txt", true],
       // The agent keeps writing into its task worktree while acceptance runs: no effect on the snapshot.
-      ["sleep 0.4 && grep -q feature src.txt", true],
+      [`while [ ! -e ${rewritten} ]; do sleep 0.02; done; rm ${rewritten}; grep -q feature src.txt`, true],
       // A file that does not exist yet, in a read-only directory: absent until the command writes it.
       ["test ! -e status.json && echo '{}' > status.json && cat status.json && echo '{}' > docs/progress/state.json", true],
     ));
     const exec = localExecutor();
     const r = runner(w, exec);
     const pending = r.accept(w.attemptId);
-    await new Promise((res) => setTimeout(res, 150));
+    await waitFor(() => exec.seen.length === 3);
     writeFileSync(join(w.worktree, "src.txt"), "rewritten during acceptance\n");
+    writeFileSync(rewritten, "");
     const out = await pending;
     if (!out.started) throw new Error(out.reason);
     expect(out.run.state).toBe("passed");
@@ -333,7 +337,7 @@ describe("G10 acceptance outcomes", () => {
     expect(out.run.runNo).toBe(2);
     expect(out.run.snapshotPath).not.toBe(crashed!.snapshotPath);
     expect(out.run.sha).toBe(crashed!.sha);
-  }, 15_000);
+  });
 });
 
 describe("G28 acceptance replay and tree hash", () => {
@@ -365,14 +369,14 @@ describe("G28 acceptance replay and tree hash", () => {
 
 describe("G25 stop and the window during acceptance", () => {
   it("stop now during acceptance: the run is blocked, the attempt cancelled", async () => {
-    const w = setup(cmds(["sleep 5", true]));
-    const pending = runner(w).accept(w.attemptId);
-    await waitFor(() => (w.db.prepare("SELECT state FROM acceptance_runs").get() as { state: string } | undefined)?.state === "running");
-    await new Promise((res) => setTimeout(res, 100));
+    const w = setup(cmds(["sleep 20", true]));
+    const exec = localExecutor();
+    const pending = runner(w, exec).accept(w.attemptId);
+    await waitFor(() => exec.seen.length === 1);
     w.db.prepare("UPDATE autopilot_state SET status = 'stopped', stop_reason = 'operator' WHERE id = 1").run();
     const t = Date.now();
     const out = await pending;
-    expect(Date.now() - t).toBeLessThan(2_000);
+    expect(Date.now() - t).toBeLessThan(10_000);
     expect(out.started && out.run.state).toBe("blocked");
     expect(out.started && out.run.commands[0]!.status).toBe("stopped");
     expect(attemptState(w).state).toBe("cancelled");
@@ -402,14 +406,14 @@ describe("G25 stop and the window during acceptance", () => {
     const out2 = await runner(w2).accept(w2.attemptId);
     expect(out2.started && out2.run.state).toBe("cut");
     expect(attemptState(w2)).toEqual({ state: "blocked", reason: "acceptance cut during a command that is not replay-safe" });
-  }, 15_000);
+  });
 
   it("cut at the budget deadline fails the attempt", async () => {
     const w = setup(cmds(["sleep 10", true]), { budgetMs: 1_500 });
     const out = await runner(w).accept(w.attemptId);
     expect(out.started && out.run.deadlineBound).toBe("budget");
     expect(attemptState(w)).toEqual({ state: "failed", reason: "budget_exhausted: acceptance cut at the deadline" });
-  }, 15_000);
+  });
 });
 
 /** Agentic OS C2c-1: `peer` is the custodian, a second connection that moves the workspace at an exact point of a run. */
@@ -528,7 +532,7 @@ describe("the workspace admission hold", () => {
     expect((await booted.reconcileOnBoot())[0]!.state).toBe("crashed");
     expect(await booted.accept(w.attemptId)).toMatchObject({ started: false, reason: "task admission blocked", attemptState: "accepting" });
     expect(x.seen).toEqual([]);
-  }, 15_000);
+  });
 });
 
 describe("agent executor", () => {
@@ -570,13 +574,7 @@ describe("agent executor", () => {
   });
 });
 
-async function waitFor(cond: () => boolean, ms = 5_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > until) throw new Error("timed out waiting");
-    await new Promise((res) => setTimeout(res, 20));
-  }
-}
+const waitFor = (cond: () => boolean) => until(cond, "the condition");
 
 describe("host setup for the acceptance toolchain", () => {
   const root = join(__dirname, "..", "..", "..");
@@ -736,5 +734,5 @@ describe("workspace bin targets (G15 ninth run)", () => {
     expect(out.run.commands[0]!.outputTail).not.toMatch(/EPERM/);
     expect(out.run.state).toBe("passed");
     expect(out.run.treeBefore).toBe(out.run.treeAfter);
-  }, 60_000);
+  });
 });

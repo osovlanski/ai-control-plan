@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ProvisioningVerifiedPayload } from "@agent-plane/core";
 import { PROFILE_MARKER } from "@agent-plane/adapters";
 import { credentialPath } from "../src/auth/credential-file.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -37,14 +38,14 @@ async function crashMidRun(): Promise<{ taskId: string; sessionId: string; diges
   const taskId = rig.built.tasks.create({ goal: "Implement a typed helper [FAKE:APPROVAL]", repoPath: rig.repo }).taskId;
   expect((await rig.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: rig.auth(), payload: {} })).statusCode).toBe(200);
   const [run] = runsOf(taskId);
-  await vi.waitFor(() => expect(runsOf(taskId)[0]!.session_state).toBe("AWAITING_APPROVAL"));
+  await eventually(() => expect(runsOf(taskId)[0]!.session_state).toBe("AWAITING_APPROVAL"));
   const digest = verifiedOf(run!.id)!.profileDigest;
   const runRow = rig.db.prepare("SELECT * FROM runs WHERE id = ?").get(run!.id) as Record<string, unknown>;
   const taskRow = rig.db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Record<string, unknown>;
   // Drain the in-process runner, then restore the pre-crash durable rows and the profile, so no
   // live runner races recovery (the provisioning-lifecycle crash model).
   await rig.built.orchestrator.shutdown();
-  await vi.waitFor(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
+  await eventually(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
   rig.db.prepare("DELETE FROM execution_results WHERE session_id = ?").run(run!.id);
   rig.db.prepare("DELETE FROM checkpoints WHERE task_id = ?").run(taskId);
   for (const [table, row, id] of [["runs", runRow, run!.id], ["tasks", taskRow, taskId]] as const) {
@@ -76,9 +77,9 @@ describe("restart after a crash", () => {
     expect(eventsOf(sessionId).map((e) => e.type)).toContain("provisioning.swept");
 
     // The continuation asks for the approval again; answering it lets the task finish.
-    await vi.waitFor(() => expect(runsOf(taskId)).toHaveLength(2));
+    await eventually(() => expect(runsOf(taskId)).toHaveLength(2));
     const next = runsOf(taskId)[1]!;
-    await vi.waitFor(() => expect(runsOf(taskId)[1]!.session_state).toBe("AWAITING_APPROVAL"));
+    await eventually(() => expect(runsOf(taskId)[1]!.session_state).toBe("AWAITING_APPROVAL"));
     const { provider_request_id } = rig!.db.prepare("SELECT provider_request_id FROM approvals WHERE session_id = ? AND state = 'pending'").get(next.id) as { provider_request_id: string };
     const done = reaches(rig!.built, taskId, ["COMPLETED", "FAILED", "CANCELLED", "WAITING_INPUT"]);
     await rig!.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/input`, headers: rig!.auth(), payload: { kind: "approval", requestId: provider_request_id, approved: true } });
@@ -98,7 +99,7 @@ describe("restart after a crash", () => {
     expect(readdirSync(profilesDir())).toEqual([]);
     const handoff = rig!.db.prepare("SELECT from_run_id, to_run_id, checkpoint_id FROM handoffs WHERE task_id = ?").get(taskId);
     expect(handoff).toEqual({ from_run_id: sessionId, to_run_id: next.id, checkpoint_id: body.checkpointId });
-  }, 30_000);
+  });
 
   it("refuses a task that is not parked by crash recovery, and a second restart", async () => {
     const { taskId } = await crashMidRun();

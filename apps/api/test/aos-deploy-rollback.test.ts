@@ -2,11 +2,10 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { NOW, lines, liveBox } from "./helpers/aos-deploy-box.js";
 
 // Each run is a whole deploy: a dozen processes, and a plane that has to be waited for.
-vi.setConfig({ testTimeout: 60_000 });
 
 describe("aos-deploy: after the switch", () => {
   it.each([

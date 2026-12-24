@@ -11,6 +11,7 @@ import type { ReviewLoopDeps } from "../src/modules/review-loop.js";
 import type { TaskTicket } from "../src/modules/task-admission.js";
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const WORKER = "impl" as AssistantId, REVIEWER = "reviewer" as AssistantId;
 let rig: Rig;
@@ -21,7 +22,6 @@ let work: string[];
 /** The reviewer's runs wait for this before they do anything. */
 let hold: Promise<void> | undefined;
 let ticket: TaskTicket;
-vi.setConfig({ testTimeout: 60_000 });
 
 async function boot(harness = true, requireRevision = false, guarded = false, approvalMode?: Rig["config"]["policy"]["approvalMode"]) {
   rig = await bootRig({
@@ -89,7 +89,7 @@ const start = async (id: string) => expect((await post(`/api/tasks/${id}/start`,
 async function finished() {
   const id = create();
   await start(id);
-  await vi.waitFor(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"), { timeout: 20_000 });
+  await eventually(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"));
   await rig.built.orchestrator.settled(id);
   return id;
 }
@@ -98,11 +98,11 @@ async function loop(id: string, payload: object = {}) {
   expect(res.statusCode, res.body).toBe(201);
   return res.json<ReviewLoop>();
 }
-const ended = (id: string) => vi.waitFor(async () => {
+const ended = (id: string) => eventually(async () => {
   const { loop: l } = await read(id);
   expect(l?.state).not.toBe("running");
   return l!;
-}, { timeout: 40_000, interval: 50 });
+}, { interval: 50 });
 
 describe("a review loop", () => {
   it("reviews, fixes and reviews again on one approval, until the plane's verdict is a pass", async () => {
@@ -194,10 +194,10 @@ describe("a review loop", () => {
     let release = () => {};
     hold = new Promise((resolve) => { release = resolve; }); // the review cannot end before the person stops the loop
     await loop(id);
-    await vi.waitFor(() => expect(runs).toHaveLength(2), { timeout: 20_000 });
+    await eventually(() => expect(runs).toHaveLength(2));
     expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ state: "stopped", reason: "person" });
     release();
-    await vi.waitFor(async () => expect((await read(id)).reviews[0]!.state).toBe("completed"), { timeout: 20_000 });
+    await eventually(async () => expect((await read(id)).reviews[0]!.state).toBe("completed"));
     await rig.built.reviewLoops.idle();
     expect(runs).toHaveLength(2);
     expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ reason: "no_loop" });
@@ -232,7 +232,7 @@ describe("a review loop", () => {
       return { ok: true };
     };
     await loop(id);
-    await vi.waitFor(() => expect(lost).not.toBe(""), { timeout: 20_000 });
+    await eventually(() => expect(lost).not.toBe(""));
     await rig.built.reviewLoops.idle();
     deps.launch = launch;
     await rig.built.reviews.reconcile((taskId) => rig.built.reviewLoops.forget(taskId));
@@ -246,11 +246,11 @@ describe("a review loop", () => {
   /** The fixes that exist, whatever became of them. */
   const fixes = () => rig.db.prepare("SELECT t.id, t.state FROM task_review_fixes f JOIN tasks t ON t.id = f.fix_task_id ORDER BY f.rowid").all() as Array<{ id: string; state: string }>;
   const retry = async () => { rig.built.reviewLoops.start(); await rig.built.reviewLoops.idle(); }; // what the timer does
-  const waits = (detail: string) => vi.waitFor(async () => {
+  const waits = (detail: string) => eventually(async () => {
     const { loop: l } = await read((rig.db.prepare("SELECT task_id FROM review_loops").get() as { task_id: string }).task_id);
     expect(l).toMatchObject({ state: "running", reason: null, detail: expect.stringContaining(detail) as unknown });
     return l!;
-  }, { timeout: 20_000, interval: 50 });
+  }, { interval: 50 });
 
   it("says that a fix waits for an approval, and goes on when it is answered", async () => {
     await boot(true, false, false, "prompt-on-escalation");
@@ -456,13 +456,13 @@ describe("a loop approved with the plan (API 2.53)", () => {
     };
     const states = (ids: string[]) => ids.map((id) => rig.built.tasks.get(id)!.state);
     /** The task whose run waits for an approval, and the answer that lets it go on. */
-    const held = () => vi.waitFor(() => {
+    const held = () => eventually(() => {
       const row = rig.db.prepare("SELECT r.task_id AS id, a.provider_request_id AS requestId FROM approvals a JOIN runs r ON r.id = a.session_id WHERE a.state = 'pending'").get() as { id: string; requestId: string } | undefined;
       expect(row).toBeTruthy();
       return { id: row!.id, go: () => post(`/api/tasks/${row!.id}/input`, { kind: "approval", requestId: row!.requestId, approved: true }) };
-    }, { timeout: 20_000 });
+    });
     const quiet = async (id: string) => {
-      await vi.waitFor(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"), { timeout: 20_000 });
+      await eventually(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"));
       await rig.built.orchestrator.settled(id);
       rig.built.reviewLoops.start();
       await rig.built.reviewLoops.idle();
@@ -522,7 +522,7 @@ describe("a loop approved with the plan (API 2.53)", () => {
       const events = adapter.events.bind(adapter);
       vi.spyOn(adapter, "events").mockImplementation(async function* (handle) { await gate; yield* events(handle); });
       await start(parts[0]!);
-      await vi.waitFor(() => expect(runs.at(-1)!.assistant).toBe(REVIEWER), { timeout: 20_000 });
+      await eventually(() => expect(runs.at(-1)!.assistant).toBe(REVIEWER));
       const review = (await read(parts.at(-1)!)).reviews[0]!.reviewTaskId;
       expect(await cancel(id)).toEqual({ ok: true, stillRunning: [review] });
       const before = runs.length;

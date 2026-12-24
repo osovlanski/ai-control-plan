@@ -36,9 +36,9 @@ import {
 import { HarnessRecovery } from "../../src/modules/harness/recovery.js";
 import { SessionFencedError, SessionRunner } from "../../src/modules/harness/session-runner.js";
 import { SessionStore } from "../../src/modules/harness/session-store.js";
+import { until } from "../helpers/wait.js";
 
 const onLinux = process.platform === "linux";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let dir: string;
 let db: Db;
@@ -170,18 +170,12 @@ function harness(adapter: AgentAdapter, graceMs = 5_000) {
   return { runner, recovery, processes, logs };
 }
 
-/** Advance the shared clock, then let the real-time heartbeat tick. */
-async function advance(ms: number): Promise<void> {
+/** Moves the shared clock, then waits for a heartbeat at the new time. */
+async function advance(sessionId: string, ms: number): Promise<void> {
+  const beats = () => db.prepare("SELECT heartbeat_seq FROM runs WHERE id = ?").pluck().get(sessionId) as number;
+  const seen = beats();
   nowMs += ms;
-  await sleep(80);
-}
-
-async function until(cond: () => boolean, ms = 3_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await sleep(10);
-  }
+  await until(() => beats() > seen, "a heartbeat");
 }
 
 describe.skipIf(!onLinux)("F1: the lease rides provider-process liveness", () => {
@@ -190,10 +184,10 @@ describe.skipIf(!onLinux)("F1: the lease rides provider-process liveness", () =>
     const { runner, recovery, logs } = harness(adapter);
     const { sessionId, done } = runner.start(request());
     done.catch(() => {});
-    await until(() => store.get(sessionId)?.state === "STARTING" && child()?.pid !== undefined);
+    await until(() => store.get(sessionId)?.state === "STARTING" && child()?.pid !== undefined, "the provider to start");
 
     for (let t = 0; t < 90_000; t += 10_000) {
-      await advance(10_000);
+      await advance(sessionId, 10_000);
       const swept = await recovery.sweepExpiredLeases();
       expect(swept.filter((o) => o.sessionId === sessionId)).toEqual([]);
     }
@@ -201,16 +195,16 @@ describe.skipIf(!onLinux)("F1: the lease rides provider-process liveness", () =>
     expect(logs.some((l) => l.message === "provider silent: no first event yet")).toBe(true);
 
     child().kill("SIGKILL");
-    await until(() => child().signalCode !== null);
-    await advance(61_000);
+    await until(() => child().signalCode !== null, "the provider to die");
+    await until(() => logs.some((l) => l.message === "provider process exited; lease renewal stopped"), "the runner to see it exit");
+    nowMs += 61_000;
     const swept = await recovery.sweepExpiredLeases();
     expect(swept).toEqual([expect.objectContaining({ sessionId, action: "orphaned" })]);
     expect(store.get(sessionId)!.state).toBe("FAILED");
-    expect(logs.some((l) => l.message === "provider process exited; lease renewal stopped")).toBe(true);
 
     // The runner notices it lost the session and unwinds instead of hanging on the silent stream.
     await expect(done).rejects.toBeInstanceOf(SessionFencedError);
-  }, 20_000);
+  });
 });
 
 /** `sh` ignoring SIGTERM, with a grandchild that inherits the ignore: only SIGKILL ends the tree. */
@@ -222,7 +216,7 @@ function termProof(pidFile: string): ChildProcess {
 
 async function grandchildPid(pidFile: string): Promise<number> {
   const { readFileSync, existsSync } = await import("node:fs");
-  await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "");
+  await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "", "the grandchild's pid");
   return Number(readFileSync(pidFile, "utf8").trim());
 }
 
@@ -248,7 +242,7 @@ describe.skipIf(!onLinux)("F2: no provider process outlives its session", () => 
     expect(logs).toContainEqual(
       expect.objectContaining({ message: "provider process terminated", fields: expect.objectContaining({ outcome: "killed" }) }),
     );
-  }, 10_000);
+  });
 
   it("a runner whose lease is taken fences and kills its provider tree", async () => {
     const pidFile = join(dir, "gc.pid");
@@ -257,7 +251,7 @@ describe.skipIf(!onLinux)("F2: no provider process outlives its session", () => 
     const { sessionId, done } = runner.start(request());
     done.catch(() => {});
     const gc = await grandchildPid(pidFile);
-    await until(() => logs.some((l) => l.message === "provider spawned"));
+    await until(() => logs.some((l) => l.message === "provider spawned"), "the provider to be recorded");
 
     // Another owner takes the session (e.g. a sweeper on another incarnation).
     db.prepare("UPDATE runs SET lease_token = 'lease_other' WHERE id = ?").run(sessionId);
@@ -266,7 +260,7 @@ describe.skipIf(!onLinux)("F2: no provider process outlives its session", () => 
     expect(processAlive(child().pid!)).toBe(false);
     expect(processAlive(gc)).toBe(false);
     expect(logs).toContainEqual(expect.objectContaining({ message: "session fenced" }));
-  }, 10_000);
+  });
 });
 
 describe.skipIf(!onLinux)("F2: boot reap", () => {
@@ -287,6 +281,9 @@ describe.skipIf(!onLinux)("F2: boot reap", () => {
   const deadPid = () => spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
   const pgidOf = (pid: number) => Number(readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]!.split(" ")[2]);
 
+  /** The incarnation tag in the environment a process was executed with. */
+  const tagOf = (pid: number) => readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").find((e) => e.startsWith(`${INCARNATION_ENV}=`))?.slice(INCARNATION_ENV.length + 1);
+
   it("kills this workspace's recorded strays from a dead incarnation, and nothing else", async () => {
     const workspace = join(dir, "ws");
     const other = join(dir, "other-ws");
@@ -298,20 +295,20 @@ describe.skipIf(!onLinux)("F2: boot reap", () => {
     const stray = tagged(`${workspaceKey(workspace)}:${deadOwner}`);
     const otherWorkspace = tagged(`${workspaceKey(other)}:${deadOwner}`);
     const live = tagged(current);
-    await until(() => [stray, otherWorkspace, live].every((c) => c.pid !== undefined));
-    await sleep(50); // let exec land so /proc/<pid>/environ is the child's
+    await until(() => [stray, otherWorkspace, live].every((c) => c.pid !== undefined), "the processes to start");
+    await until(() => [stray, otherWorkspace, live].every((c) => tagOf(c.pid!) !== undefined), "every exec");
     recordGroups(workspace, deadOwner, [stray.pid!]);
     recordGroups(other, deadOwner, [otherWorkspace.pid!]);
     recordGroups(workspace, String(process.pid), [live.pid!]);
 
     const reaped = await reapStrayProviders(workspace, { graceMs: 200 });
     expect(reaped).toEqual([stray.pid]);
-    await until(() => stray.signalCode !== null || stray.exitCode !== null);
+    await until(() => stray.signalCode !== null || stray.exitCode !== null, "the stray to die");
     expect(processAlive(otherWorkspace.pid!)).toBe(true);
     expect(processAlive(live.pid!)).toBe(true);
     expect(existsSync(join(workspace, PROVIDER_GROUPS_DIR, deadOwner))).toBe(false);
     expect(existsSync(join(workspace, PROVIDER_GROUPS_DIR, String(process.pid)))).toBe(true);
-  }, 10_000);
+  });
 
   it("a tagged daemon that detached from its provider survives a restart; the provider's group is still reaped", async () => {
     const workspace = join(dir, "ws");
@@ -328,12 +325,12 @@ describe.skipIf(!onLinux)("F2: boot reap", () => {
     // A tagged process in no recorded group: the tag alone must not condemn it.
     const unrecorded = track(spawn("sleep", ["1000"], { stdio: "ignore", detached: true, env: { ...process.env, [INCARNATION_ENV]: tag } }));
     const read = (f: string) => (existsSync(f) ? Number(readFileSync(f, "utf8").trim()) || undefined : undefined);
-    await until(() => [".daemon", ".tool", ".orphan"].every((f) => read(pids + f) !== undefined) && exited.exitCode !== null);
+    await until(() => [".daemon", ".tool", ".orphan"].every((f) => read(pids + f) !== undefined) && exited.exitCode !== null, "the process tree");
     const daemon = read(pids + ".daemon")!;
-    await until(() => pgidOf(daemon) === daemon); // its pid is written before setsid runs, so on a slow machine it leaves later
-    await sleep(50); // let exec land so /proc/<pid>/environ is the child's
+    await until(() => pgidOf(daemon) === daemon, "the daemon to leave its group"); // its pid is written before setsid runs, so on a slow machine it leaves later
     const tool = read(pids + ".tool")!;
     const orphan = read(pids + ".orphan")!;
+    await until(() => [daemon, tool, orphan, unrecorded.pid!].every((p) => tagOf(p) === tag), "every exec");
     expect(pgidOf(daemon)).toBe(daemon); // it really left the provider's group
     expect(pgidOf(tool)).toBe(provider.pid);
     expect(pgidOf(orphan)).toBe(exited.pid);
@@ -342,11 +339,11 @@ describe.skipIf(!onLinux)("F2: boot reap", () => {
     try {
       const reaped = await reapStrayProviders(workspace, { graceMs: 200 });
       expect(reaped.sort((a, b) => a - b)).toEqual([provider.pid!, tool, orphan].sort((a, b) => a - b));
-      await until(() => ![provider.pid!, tool, orphan].some(processAlive));
+      await until(() => ![provider.pid!, tool, orphan].some(processAlive), "the reaped processes to die");
       expect(processAlive(daemon)).toBe(true);
       expect(processAlive(unrecorded.pid!)).toBe(true);
     } finally {
       for (const pid of [daemon, tool, orphan]) if (processAlive(pid)) process.kill(pid, "SIGKILL");
     }
-  }, 10_000);
+  });
 });

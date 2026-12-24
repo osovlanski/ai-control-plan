@@ -12,12 +12,12 @@ import type { AssistantId, RunSpec, TaskReviews } from "@agent-plane/core";
 import { NOT_INDEPENDENT, NOT_ISOLATED } from "../src/modules/review-rules.js";
 import type { ResolvedConfig } from "../src/config.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const CLAUDE = "impl" as AssistantId, CODEX = "reviewer" as AssistantId, CLAUDE2 = "impl2" as AssistantId;
 const claude = { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } };
 const codex = { provider: "fake", options: { harness: "codex", reviewIsolation: true } };
 let rig: Rig;
-vi.setConfig({ testTimeout: 30_000 }); // each case boots a plane and runs real git
 let runs: Array<{ assistant: string; run: RunSpec }>;
 
 async function boot(opts: { harness?: boolean; assistants?: ResolvedConfig["assistants"]; checks?: string; configure?: (c: ResolvedConfig) => void; requireRevision?: boolean } = {}) {
@@ -54,7 +54,7 @@ const report = (over: object = {}) => JSON.stringify({
 });
 const blocker = { id: "F1", severity: "blocking", file: "feature.txt", line: 1, claim: "wrong word", failureScenario: "a reader sees the wrong word", evidence: "reasoned" };
 const goal = (body: string | null = report(), extra = "") => `Add the feature [FAKE:WRITE:feature.txt] ${extra} ${body === null ? "" : `[FAKE:REVIEW:${body}]`}`;
-const terminal = (id: string) => vi.waitFor(() => expect(["COMPLETED", "FAILED", "CANCELLED"]).toContain(rig.built.tasks.get(id)!.state), { timeout: 20_000, interval: 20 });
+const terminal = (id: string) => eventually(() => expect(["COMPLETED", "FAILED", "CANCELLED"]).toContain(rig.built.tasks.get(id)!.state), { interval: 20 });
 const post = (id: string, payload: object = {}, headers = rig.auth()) => rig.built.app.inject({ method: "POST", url: `/api/tasks/${id}/reviews`, headers, payload });
 const read = async (id: string) => (await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/reviews`, headers: rig.auth() })).json<TaskReviews>();
 /** A finished target whose work is one commit. */
@@ -73,11 +73,11 @@ async function reviewed(target: string, payload: object = {}) {
   expect(res.statusCode, res.body).toBe(201);
   const { reviewTaskId } = res.json<{ reviewTaskId: string }>();
   await terminal(reviewTaskId);
-  return vi.waitFor(async () => {
+  return eventually(async () => {
     const r = (await read(target)).reviews.find((v) => v.reviewTaskId === reviewTaskId)!;
     expect(r.state).not.toBe("running");
     return r;
-  }, { timeout: 10_000 });
+  });
 }
 
 describe.each([true, false])("a review (Harness=%s)", (harness) => {
@@ -181,7 +181,7 @@ describe("who may review", () => {
     const start = vi.mocked(adapter.start).getMockImplementation()!;
     vi.mocked(adapter.start).mockImplementation((run) => start({ ...run, prompt: `${run.prompt}\n[FAKE:LIMIT]` }));
     const { reviewTaskId } = (await post(target)).json<{ reviewTaskId: string }>();
-    await vi.waitFor(() => expect(rig.built.tasks.get(reviewTaskId)!.state).toBe("WAITING_RESOURCE"), { timeout: 10_000 });
+    await eventually(() => expect(rig.built.tasks.get(reviewTaskId)!.state).toBe("WAITING_RESOURCE"));
     expect(runs.filter((r) => r.run.isolation === "review").map((r) => r.assistant)).toEqual([CODEX]);
     expect((await read(target)).reviews[0]!.verdict.status).toBe("pending"); // it waits for its own reviewer
   });
@@ -307,7 +307,7 @@ describe("what may be reviewed, and by whom it may be asked", () => {
     const [a, b] = await Promise.all([post(sub), post(sub)]);
     expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
     expect((a.statusCode === 409 ? a : b).json()).toMatchObject({ reason: "review_running" });
-    await vi.waitFor(async () => expect((await read(sub)).reviews).toMatchObject([{ state: "completed" }]), { timeout: 10_000 });
+    await eventually(async () => expect((await read(sub)).reviews).toMatchObject([{ state: "completed" }]));
   });
 
   it("stands in for the composed profile where every run needs one, and a fix is composed", async () => {

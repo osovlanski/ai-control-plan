@@ -91,7 +91,7 @@ describe("failed attempt reason", () => {
     const attempt = ap.admit(reserved.id, { goal: "Ship it [FAKE:FAIL]", repoPath: rig!.repo });
     await rig!.built.scheduler.tick();
     // The plane may retry a failed session; whatever it decides, the stored result is the real one.
-    await expect.poll(() => rig!.db.prepare("SELECT 1 FROM execution_results e JOIN runs r ON r.id = e.session_id WHERE r.task_id = ?").get(attempt.taskId), { timeout: 4000 }).toBeTruthy();
+    await expect.poll(() => rig!.db.prepare("SELECT 1 FROM execution_results e JOIN runs r ON r.id = e.session_id WHERE r.task_id = ?").get(attempt.taskId)).toBeTruthy();
     // The task then fails (as it does once the plane stops retrying): the attempt names the real cause.
     rig!.db.prepare("UPDATE autopilot_attempts SET state = 'running' WHERE id = ?").run(attempt.id);
     rig!.db.prepare("UPDATE runs SET session_state = 'FAILED' WHERE task_id = ?").run(attempt.taskId);

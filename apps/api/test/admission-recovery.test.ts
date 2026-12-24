@@ -17,6 +17,7 @@ import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.
 import { Scheduler, type SchedulerDeps } from "../src/modules/scheduler.js";
 import { TaskAdmission } from "../src/modules/task-admission.js";
 import { buildGuardedServer, buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId; const C = "fake-c" as AssistantId;
 const T0 = Date.parse("2030-01-01T00:00:00Z");
@@ -94,10 +95,6 @@ const dispatches = (id: string) => peer.prepare("SELECT phase, reason FROM dispa
 const attempts = (id: string) => peer.prepare("SELECT state, exit_proof, reason FROM execution_attempts WHERE task_id = ? ORDER BY created_at, rowid").all(id) as { state: string; exit_proof: string | null; reason: string | null }[];
 const task = (id: string) => built.tasks.get(id)!;
 async function drain() { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 1500; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 2)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 
 const stages = ["reserved", "routed", "materialized", "start_attempted"] as const;
 /** Runs a new task up to `stage`, where the process stops for good. */

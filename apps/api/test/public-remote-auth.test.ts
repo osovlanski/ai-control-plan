@@ -82,7 +82,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     expect((await fetch(`${local}/api/workspace`, { headers: rig.bearer() })).status).toBe(200);
     await rig.built.app.close();
     expect(existsSync(socketPath)).toBe(false);
-  }, 30_000);
+  });
 
   it("starts at 0600 with an inherited umask of 000, fails closed on chown and retries", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -111,7 +111,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
       await rig.built.app.close();
       expect(readdirSync(dirname(socketPath))).toEqual([]);
     } finally { process.umask(savedMask); }
-  }, 30_000);
+  });
 
   it("does not leave a public listener behind when shutdown races startup", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -122,7 +122,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     expect(readdirSync(dirname(socketPath))).toEqual([]);
     await expect(rig.built.app.listenPublicRemote!()).rejects.toThrow("closing");
     await expect(viaUnix(socketPath, "GET", "/api/auth/login")).rejects.toMatchObject({ code: "ENOENT" });
-  }, 30_000);
+  });
 
   it("serves the real Plane entry point with a permissive inherited umask and removes its socket on SIGTERM", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -144,7 +144,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     try {
-      await expect.poll(() => output, { timeout: 15_000 }).toContain("public remote listener ready");
+      await expect.poll(() => output).toContain("public remote listener ready");
       expect(lstatSync(socketPath).mode & 0o7777).toBe(0o660);
       expect((await viaUnix(socketPath, "GET", "/api/auth/login")).status).toBe(303);
       expect((await viaProxy(rig, "GET", "/api/auth/login")).status).toBe(303);
@@ -157,7 +157,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
       child.kill("SIGKILL");
       await exited;
     }
-  }, 30_000);
+  });
 
   it("isolates callback transactions, sessions, CSRF and revocation between audiences", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -220,7 +220,7 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
     expect((await viaUnix(socketPath, "GET", "/api/auth/session", publicSession)).status).toBe(401);
     expect((await viaProxy(rig, "GET", "/api/auth/session", sameOrigin(privateSession.cookie))).status).toBe(200);
     expect((await oidcLogin(rig)).callback?.status).toBe(303);
-  }, 30_000);
+  });
 
   it("refuses unsafe directories, occupied paths and incompatible configuration", async () => {
     rig = await startRemoteRig({ publicRemote: true });
@@ -246,5 +246,5 @@ describe.skipIf(process.platform !== "linux")("public remote auth over a real Un
       writeFileSync(path, content);
       expect(() => loadConfig({ AGENT_PLANE_HOME: rig!.home })).toThrow(message);
     }
-  }, 30_000);
+  });
 });

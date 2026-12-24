@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
 import { aos, bootPlane, TWO_FAKES, type Plane } from "./helpers.js";
+import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 
 let plane: Plane | undefined;
 let root: string | undefined;
@@ -39,7 +40,7 @@ execution:
     [bin, "task", "new", goal, "--repo", "test-repo", "--run-as", "agent", "--json"], {
       cwd: root,
       env: { ...process.env, AGENT_PLANE_HOME: running.home, AGENT_PLANE_WORKSPACE: "personal", AOS_API_URL: running.origin, AOS_CREDENTIAL_FILE: undefined },
-      timeout: 90_000,
+      timeout: WAIT_LIMIT_MS,
     });
   expect(running.built.tasks.get(JSON.parse(stdout).taskId)).toMatchObject({
     repo_path: repoPath, run_as: "agent", state: "CREATED",
@@ -74,4 +75,4 @@ execution:
     { method: "POST", path: "/api/tasks", body: { goal, idempotencyKey: expect.any(String), repoPath: refusedPath, runAs: "agent" } },
   ]);
   expect(running.built.tasks.list()).toHaveLength(3);
-}, 120_000);
+});

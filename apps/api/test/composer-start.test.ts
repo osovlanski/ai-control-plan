@@ -325,7 +325,7 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     });
     expect(await orchestrator.waitForSettled(id)).toBe("COMPLETED");
     expect(count("runs")).toBe(1);
-  }, 30_000);
+  });
 
   it("confirms the previewed digest: persists the revision with the worktree identity, an attempt, and binds the run", async () => {
     await boot();

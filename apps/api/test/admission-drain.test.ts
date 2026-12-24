@@ -20,6 +20,7 @@ import type { EventRetention } from "../src/modules/retention.js";
 import { TaskAdmission } from "../src/modules/task-admission.js";
 import { TaskStore } from "../src/modules/tasks.js";
 import { buildGuardedServer, buildServer, type BuiltServer, type ServerDeps } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId;
 const AT = "2030-01-01T00:00:00.000Z";
@@ -66,10 +67,6 @@ const headers = () => ({ authorization: `Bearer ${readCredential(credentialPath(
 const post = (url: string, payload: object = {}) => built!.app.inject({ method: "POST", url, payload, headers: headers() });
 const status = async () => { const r = await built!.app.inject({ method: "GET", url: "/api/admission", headers: headers() }); expect(r.statusCode).toBe(200); return r.json() as AdmissionStatus; };
 const waitsFor = async () => (await status()).outstanding.map((o) => `${o.kind} ${o.state}`);
-async function until(what: () => boolean | Promise<boolean>, label: string) {
-  for (let i = 0; i < 1500; i++) { if (await what()) return; await new Promise((r) => setTimeout(r, 2)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 /** A call that stays out until `finish`. */
 function gated() { let finish!: () => void; const wait = new Promise<void>((r) => { finish = r; }); return { wait, finish }; }
 

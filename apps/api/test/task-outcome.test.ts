@@ -12,6 +12,7 @@ import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { reaches } from "./helpers/composer-cockpit.js";
+import { poll } from "./helpers/wait.js";
 
 const ORIGIN = "https://aos.example-tailnet.ts.net";
 
@@ -53,15 +54,6 @@ async function detail(taskId: string, headers: Record<string, string>): Promise<
   return res.json() as Record<string, unknown>;
 }
 
-async function until<T>(read: () => Promise<T> | T, ok: (v: T) => boolean, ms = 5_000): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const v = await read();
-    if (ok(v)) return v;
-    if (Date.now() - start > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 const start = async (taskId: string) =>
   expect((await built!.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: main(), payload: { assistantId: "fake-a" } })).statusCode).toBe(200);
@@ -91,13 +83,13 @@ describe("task read, API 2.17", () => {
     await boot({ harness: true });
     const taskId = built!.tasks.create({ goal: "needs sign-off [FAKE:APPROVAL]" }).taskId;
     await start(taskId);
-    const waiting = await until(() => detail(taskId, narrow()), (t) => t.pendingApprovals === 1);
+    const waiting = await poll(() => detail(taskId, narrow()), (t) => t.pendingApprovals === 1);
     expect(waiting.stage).toEqual({ value: "needs-you", rule: "awaiting-approval" });
     const requestId = (db!.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ?").get(taskId) as { id: string }).id;
     const done = reaches(built!, taskId, ["COMPLETED", "FAILED"]);
     await built!.orchestrator.respondApproval(taskId, requestId, true);
     expect(await done).toBe("COMPLETED");
-    const t = await until(() => detail(taskId, narrow()), (x) => (x.stage as { value: string }).value === "done");
+    const t = await poll(() => detail(taskId, narrow()), (x) => (x.stage as { value: string }).value === "done");
     expect(t.pendingApprovals).toBe(0);
     const session = db!.prepare("SELECT id FROM runs WHERE task_id = ? AND execution_request_id IS NOT NULL").get(taskId) as { id: string };
     const stored = db!.prepare("SELECT id, state, evaluation FROM verification_runs WHERE session_id = ?").get(session.id) as { id: string; state: string; evaluation: string };
@@ -114,7 +106,7 @@ describe("task read, API 2.17", () => {
     await boot({ harness: false });
     const taskId = built!.tasks.create({ goal: "legacy sign-off [FAKE:APPROVAL]" }).taskId;
     await start(taskId);
-    const t = await until(() => detail(taskId, narrow()), (x) => x.pendingApprovals === 1);
+    const t = await poll(() => detail(taskId, narrow()), (x) => x.pendingApprovals === 1);
     expect(t.stage).toEqual({ value: "needs-you", rule: "awaiting-approval" });
     expect(t.verification).toBeNull();
     const run = db!.prepare("SELECT id FROM runs WHERE task_id = ?").get(taskId) as { id: string };
@@ -131,7 +123,7 @@ describe("task read, API 2.17", () => {
     const done = reaches(built!, taskId, ["COMPLETED", "FAILED"]);
     await start(taskId);
     await done;
-    await until(() => detail(taskId, main()), (x) => (x.verification as { runState?: string } | null)?.runState === "completed");
+    await poll(() => detail(taskId, main()), (x) => (x.verification as { runState?: string } | null)?.runState === "completed");
     const evaluation = {
       passed: false,
       checks: [
@@ -176,7 +168,7 @@ describe("verification evidence, API 2.22", () => {
     const done = reaches(built!, taskId, ["COMPLETED", "FAILED"]);
     await start(taskId);
     await done;
-    await until(() => detail(taskId, main()), (x) => (x.verification as { runState?: string } | null)?.runState === "completed");
+    await poll(() => detail(taskId, main()), (x) => (x.verification as { runState?: string } | null)?.runState === "completed");
     const sessionId = (db!.prepare("SELECT id FROM runs WHERE task_id = ? AND execution_request_id IS NOT NULL").get(taskId) as { id: string }).id;
     return { taskId, sessionId };
   }

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, attemptUnit, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 let evidence: FakeExitEvidence;
@@ -41,10 +42,6 @@ const attemptsOf = (taskId: string) => rig!.db.prepare("SELECT * FROM execution_
 const liveClaims = () => rig!.db.prepare("SELECT task_id, attempt_id FROM resource_claims WHERE released_at IS NULL").all() as { task_id: string; attempt_id: string }[];
 const runOf = (assistantId: string, taskId: string) => rig!.db.prepare("SELECT id, outcome, state, ended_at FROM runs WHERE task_id = ? AND assistant_id = ?").get(taskId, assistantId) as { id: string; outcome: string | null; state: string; ended_at: string | null } | undefined;
 const state = (taskId: string) => rig!.built.tasks.get(taskId)!;
-async function until(what: () => boolean, label: string, ms = 5000) {
-  const t0 = Date.now();
-  while (!what()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${label}`); await new Promise((r) => setTimeout(r, 5)); }
-}
 const parallel = (taskId: string, assistants: string[], mode: "compare" | "race") =>
   rig!.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/parallel`, headers: rig!.auth(), payload: { assistants, mode } });
 

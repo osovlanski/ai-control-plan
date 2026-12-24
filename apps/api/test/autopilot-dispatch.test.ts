@@ -28,6 +28,7 @@ import { generateOperateSecret, operateSecretPath, writeOperateSecretHash } from
 import { TaskAdmission } from "../src/modules/task-admission.js";
 import { GitHubError, gitCli, markerOf, type GitCommit, type PullRequest, type ReservationCommitInput, type ReservationGitHub, type PublicationGitHub } from "../src/modules/publications.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { until as holds } from "./helpers/wait.js";
 
 const GIT_ENV = {
   ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "commit.gpgsign", GIT_CONFIG_VALUE_0: "false",
@@ -234,6 +235,9 @@ async function boot(items: Item[], guarded = false): Promise<Rig> {
 const ap = () => rig!.built.autopilot;
 const dispatcher = () => rig!.built.dispatcher;
 /** A window open now, a current attestation and a running autopilot. */
+/** The provider's limit is recorded and the task it stopped is parked. */
+const limitParked = (taskId: string) => holds(() => !!rig!.db.prepare("SELECT 1 FROM cooldowns WHERE assistant_id = 'fake-claude'").get()
+  && !["RUNNING", "LIMIT_PAUSED"].includes(rig!.built.tasks.get(taskId)!.state), "the limit to park the task");
 function open(maxItems = 3) {
   ap().addWindow({ opensAt: at(instant - MIN), closesAt: at(instant + 8 * 60 * MIN), maxItems }, "op_test");
   ap().attest({ extraUsageOff: true, autoReloadOff: true }, "op_test");
@@ -581,9 +585,7 @@ describe("retries", () => {
     await dispatcher().tick();
     const a = ap().currentAttempt()!;
     await rig!.built.scheduler.tick(); // the pool grants the slot and the fake hits its limit
-    const deadline = Date.now() + 10_000;
-    while (!rig!.db.prepare("SELECT 1 FROM cooldowns WHERE assistant_id = 'fake-claude'").get() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-    while (rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId) && ["RUNNING", "LIMIT_PAUSED"].includes((rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId) as { state: string }).state) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    await limitParked(a.taskId!);
     expect(rig!.db.prepare("SELECT state, pause_kind FROM tasks WHERE id = ?").get(a.taskId)).toMatchObject({ state: "WAITING_RESOURCE" });
     const until = (rig!.db.prepare("SELECT until FROM cooldowns WHERE assistant_id = 'fake-claude'").get() as { until: string }).until;
     expect(rig!.built.scheduler.condition(a.taskId!)).toMatchObject({ kind: "time", notBefore: until });
@@ -604,9 +606,7 @@ describe("retries", () => {
     await dispatcher().tick();
     const a = ap().currentAttempt()!;
     await rig!.built.scheduler.tick();
-    const deadline = Date.now() + 10_000;
-    while (!rig!.db.prepare("SELECT 1 FROM cooldowns WHERE assistant_id = 'fake-claude'").get() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-    while (["RUNNING", "LIMIT_PAUSED"].includes((rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId) as { state: string }).state) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    await limitParked(a.taskId!);
     expect(rig!.db.prepare("SELECT state FROM tasks WHERE id = ?").get(a.taskId)).toMatchObject({ state: "WAITING_RESOURCE" });
     let wake = Date.parse(rig!.built.scheduler.condition(a.taskId!)!.notBefore!);
     for (let i = 0; i < 4; i++) {

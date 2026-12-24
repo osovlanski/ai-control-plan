@@ -50,7 +50,7 @@ it("the real aos bin creates and edits Web drafts without overwriting a newer re
   });
   expect(await api.missionIdeas()).toEqual([edited]);
   expect(running.built.tasks.list()).toHaveLength(0);
-}, 30_000);
+});
 
 it("rejects invalid options before connecting and shows help without a credential", async () => {
   const deps = { connect: vi.fn(), out: vi.fn(), err: vi.fn() };
@@ -126,7 +126,7 @@ it("the real aos bin lists only the exact idea's task links with their saved rev
   await expect(call(ideaId, "--json")).rejects.toMatchObject({
     code: 1, stdout: "", stderr: expect.stringContaining("HTTP 403: tasks.read required"),
   });
-}, 30_000);
+});
 
 it("prints the generated key when the task committed but its response was lost", async () => {
   const repoPath = "/demo/idea-repo";
