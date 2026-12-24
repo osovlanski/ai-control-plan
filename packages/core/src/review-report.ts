@@ -162,6 +162,48 @@ export function reviewVerdict(input: {
   return missing.length ? { status: "incomplete", reasons: missing } : { status: "pass", reasons: [] };
 }
 
+/** API 2.52: reviews one approval may start. Our own reviews that did not pass by the third rarely passed later. */
+export const REVIEW_LOOP_MAX_ROUNDS = 3;
+/**
+ * `max_rounds`: every review it may start ran and none passed. `no_progress`: a fix left as many blocking
+ * findings as before. `budget`: its token limit. `incomplete` and `review_unusable`: a review that says neither
+ * pass nor what to fix. `work_failed`: the task or a fix did not complete. `refused`: the plane would not start
+ * the next step. `person`: someone stopped it.
+ */
+export type ReviewLoopStop = "max_rounds" | "no_progress" | "budget" | "incomplete" | "review_unusable" | "work_failed" | "refused" | "person";
+
+/** API 2.52: review, fix and review again, on one approval, until the plane's verdict is a pass or a limit is met. */
+export interface ReviewLoop {
+  id: string;
+  /** Where the chain of reviews and fixes began. */
+  taskId: string;
+  /** Where the work stands now: the last fix, or `taskId`. */
+  tipTaskId: string;
+  state: "running" | "passed" | "stopped";
+  reason: ReviewLoopStop | null;
+  /** More about why it stopped, or what a running loop is waiting for. */
+  detail: string | null;
+  /** Reviews this loop started. */
+  rounds: number;
+  maxRounds: number;
+  /** What its reviews and fixes used, without cache reads, checked before each start. Null when a run did not report it. */
+  tokens: { used: number | null; limit: number | null };
+  createdAt: string;
+  completedAt: string | null;
+}
+
+/** One wording of `ReviewLoopStop` for every client. */
+export const REVIEW_LOOP_STOP_TEXT: Readonly<Record<ReviewLoopStop, string>> = {
+  max_rounds: "every review it was allowed has run and none passed",
+  no_progress: "a fix left as many blocking findings as before",
+  budget: "its token limit is used up",
+  incomplete: "a review could not confirm everything",
+  review_unusable: "a review gave no usable report",
+  work_failed: "the work did not complete",
+  refused: "the next step could not start",
+  person: "a person stopped it",
+};
+
 /** `GET /api/tasks/:id/reviews`. */
 export interface TaskReview {
   id: string;
@@ -202,5 +244,7 @@ export interface TaskReviews {
   /** Newest first. */
   /** API 2.49: set when this task is itself a fix: the reviewed task and the round it answers. */
   fixOf: { taskId: string; round: number } | null;
+  /** API 2.52: the newest review loop over this work. */
+  loop: ReviewLoop | null;
   reviews: TaskReview[];
 }

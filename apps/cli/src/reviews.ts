@@ -1,8 +1,8 @@
 /**
- * `aos task reviews`, `review` and `fix`: the CLI side of `/api/tasks/:id/reviews` (API 2.48) and its
- * fix route (API 2.49). The plane computes the verdict; this file prints it and never derives one.
+ * `aos task reviews`, `review`, `fix` and `review-loop`: the CLI side of `/api/tasks/:id/reviews` (API 2.48),
+ * its fix route (API 2.49) and the loop of both (API 2.52). The plane computes the verdict; this file prints it and never derives one.
  */
-import type { TaskReview, TaskReviews } from "@agent-plane/core";
+import { REVIEW_LOOP_STOP_TEXT, type ReviewLoop, type TaskReview, type TaskReviews } from "@agent-plane/core";
 import { PlaneError, type PlaneClient } from "./client.js";
 
 const VERDICTS = new Set(["pending", "pass", "changes_requested", "incomplete", "invalid"]);
@@ -20,6 +20,36 @@ export function checkReviews(body: unknown, taskId: string): TaskReviews {
 
 interface RoundReceipt { reviewTaskId?: unknown; fixTaskId?: unknown; assistantId?: unknown; deferred?: unknown }
 
+/** A POST whose lost answer is told apart from a refusal. */
+async function send<T>(client: PlaneClient, url: string, body: object, unknown: string, inspect: string): Promise<T> {
+  try {
+    return await client.request<T>("POST", url, { body, redirect: "error" });
+  } catch (e) {
+    const status = e instanceof PlaneError ? e.status : undefined;
+    const detail = e instanceof Error ? e.message : String(e);
+    if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) throw new PlaneError(`${unknown}: ${detail}. ${inspect}`, status);
+    throw e;
+  }
+}
+
+/** One line for a loop: what it is doing or why it ended, and where the work is. Pure. */
+export function loopText(l: ReviewLoop): string {
+  const n = `${l.rounds} of ${l.maxRounds} reviews started`;
+  const what = l.state === "running" ? `running · ${n}${l.detail ? ` · waiting: ${l.detail}` : ""}`
+    : l.state === "passed" ? `PASSED · ${n}`
+    : `STOPPED: ${l.reason ? REVIEW_LOOP_STOP_TEXT[l.reason] ?? l.reason : "no reason recorded"} · ${n}${l.detail ? ` · ${l.detail}` : ""}`;
+  const { used, limit } = l.tokens;
+  return `Review loop ${what}\n  tokens: ${used ?? "not reported"} of ${limit ?? "no limit yet"} · the work is in task ${l.tipTaskId}`;
+}
+
+/** Asks for a loop over `taskId`, or stops the one that runs. */
+export async function reviewLoop(taskId: string, stop: boolean, client: PlaneClient): Promise<{ loop: ReviewLoop; text: string }> {
+  const inspect = `Check aos task reviews ${taskId} before retrying.`;
+  const loop = await send<ReviewLoop>(client, `/api/tasks/${encodeURIComponent(taskId)}/review-loop${stop ? "/stop" : ""}`, {}, `The review loop may or may not have ${stop ? "stopped" : "started"}`, inspect);
+  if (typeof loop?.id !== "string" || typeof loop.tokens !== "object" || typeof loop.tipTaskId !== "string") throw new PlaneError(`The plane did not describe the review loop. ${inspect}`);
+  return { loop, text: `${loopText(loop)}\nProgress: aos task reviews ${taskId}` };
+}
+
 /** Starts a review of `taskId`, or a fix of what its newest review found. A refusal says why and what could run. */
 export async function startRound(kind: "review" | "fix", taskId: string, assistant: string | undefined,
   connect: (capability: "tasks.read" | "commands.write") => PlaneClient): Promise<{ receipt: RoundReceipt; text: string }> {
@@ -31,15 +61,7 @@ export async function startRound(kind: "review" | "fix", taskId: string, assista
     url = `${path}/${encodeURIComponent(newest.id)}/fix`;
   }
   const inspect = `Check aos task reviews ${taskId} before retrying.`;
-  let receipt: RoundReceipt;
-  try {
-    receipt = await connect("commands.write").request<RoundReceipt>("POST", url, { body: assistant === undefined ? {} : { assistantId: assistant }, redirect: "error" });
-  } catch (e) {
-    const status = e instanceof PlaneError ? e.status : undefined;
-    const detail = e instanceof Error ? e.message : String(e);
-    if (status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300)) throw new PlaneError(`The ${kind} may or may not have started: ${detail}. ${inspect}`, status);
-    throw e;
-  }
+  const receipt = await send<RoundReceipt>(connect("commands.write"), url, assistant === undefined ? {} : { assistantId: assistant }, `The ${kind} may or may not have started`, inspect);
   const started = kind === "review" ? receipt?.reviewTaskId : receipt?.fixTaskId;
   if (typeof started !== "string" || !started) throw new PlaneError(`The plane did not name the ${kind} task. ${inspect}`);
   const next = kind === "review" ? `Result: aos task reviews ${taskId}` : `When it ends: aos task review ${started}`;
@@ -69,6 +91,7 @@ export function reviewsText(b: TaskReviews): string {
   return [
     ...(b.reviewOf ? [`Task ${b.taskId} is a review of ${b.reviewOf}. Its verdict: aos task reviews ${b.reviewOf}`] : []),
     ...(b.fixOf ? [`Task ${b.taskId} fixes what round ${b.fixOf.round} found in ${b.fixOf.taskId}.`] : []),
+    ...(b.loop ? [loopText(b.loop)] : []),
     b.reviews.length ? `Reviews of ${b.taskId} (${b.reviews.length}), newest first:` : `No review of ${b.taskId}.`,
     ...b.reviews.flatMap(reviewLines),
   ].join("\n");

@@ -23,6 +23,7 @@ it("asks for a review, then for a fix of its findings, over the routes it declar
   work: { provider: fake, options: { harness: claude-code, reviewIsolation: true } }
   read: { provider: fake, options: { harness: codex, reviewIsolation: true } }
 repoAllowlist: [ ${repo} ]
+execution: { harnessModes: { single: true } }
 `);
   const { built } = plane;
   const report = { schema: "review-report/1", summary: "One word is wrong.", coverage: ["f.txt"], limitations: [], score: null, criteria: [{ id: "C1", status: "met", note: "" }],
@@ -56,4 +57,16 @@ repoAllowlist: [ ${repo} ]
   expect(await task("fix", id)).toMatchObject({ code: 1, err: expect.stringContaining("already asked for") as unknown });
   await built.orchestrator.waitForSettled(fixTaskId);
   expect((await task("reviews", fixTaskId)).out).toContain(`fixes what round 1 found in ${id}`);
+
+  // The loop goes on from the fix, whose review repeats the finding: no progress, so it stops by itself.
+  seen.length = 0;
+  const loop = await task("review-loop", id);
+  expect(loop, loop.err).toMatchObject({ code: 0, out: expect.stringContaining(`the work is in task ${fixTaskId}`) as unknown });
+  expect(seen).toEqual([...COMMAND_ROUTES["review-loop"]!]);
+  expect(await task("review-loop", id)).toMatchObject({ code: 1, err: expect.stringContaining("already running") as unknown });
+  await vi.waitFor(async () => expect((await task("reviews", id)).out).toContain("Review loop STOPPED: a fix left as many blocking findings as before · 1 of 3 reviews started"), { timeout: 15_000 });
+  seen.length = 0;
+  expect(await task("review-loop", id, "--stop")).toMatchObject({ code: 1, err: expect.stringContaining("no review loop is running") as unknown });
+  expect(seen).toEqual([...COMMAND_ROUTES["review-loop --stop"]!]);
+  expect(await task("review", id, "--stop")).toMatchObject({ code: 2 });
 });

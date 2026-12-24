@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -848,6 +848,9 @@ export const api = {
   /** Starts a read-only run on the task's finished commit. Without a named assistant the plane picks an independent one. */
   startReview: (id: string, assistantId?: string) =>
     req<{ reviewTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),
+  /** API 2.52: reviews and fixes in turn until a review passes or a limit is met. */
+  startReviewLoop: (id: string) => req<ReviewLoop>(`/api/tasks/${encodeURIComponent(id)}/review-loop`, { method: "POST", body: "{}" }),
+  stopReviewLoop: (id: string) => req<ReviewLoop>(`/api/tasks/${encodeURIComponent(id)}/review-loop/stop`, { method: "POST" }),
   /** API 2.49: starts a task that fixes what this review found, from the commit it read. */
   startReviewFix: (id: string, reviewId: string, assistantId?: string) =>
     req<{ fixTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/fix`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),

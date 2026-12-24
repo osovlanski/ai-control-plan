@@ -1,0 +1,221 @@
+/**
+ * The review loop (API 2.52) over HTTP, with fake assistants. The reviewer's report for each round is queued by
+ * the test and handed over in its prompt, so one approval can meet a different verdict every round.
+ */
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AssistantId, ReviewLoop, RunSpec, TaskReviews } from "@agent-plane/core";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ReviewLoopDeps } from "../src/modules/review-loop.js";
+import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+
+const WORKER = "impl" as AssistantId, REVIEWER = "reviewer" as AssistantId;
+let rig: Rig;
+let runs: Array<{ assistant: string; run: RunSpec }>;
+let reports: object[];
+vi.setConfig({ testTimeout: 60_000 });
+
+async function boot(harness = true) {
+  rig = await bootRig({
+    enabled: false,
+    assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [REVIEWER]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } } },
+    configure: (c) => { c.execution.harnessModes.single = harness; },
+  });
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ name: "x", packageManager: "npm@10.0.0", scripts: { test: "node -e 0" } }));
+  writeFileSync(join(rig.repo, ".gitignore"), ".npm/\n");
+  git("add", ".");
+  git("commit", "-qm", "scripts");
+  runs = [];
+  reports = [];
+  for (const id of [WORKER, REVIEWER]) {
+    const adapter = rig.built.registry.adapter(id);
+    const start = adapter.start.bind(adapter);
+    vi.spyOn(adapter, "start").mockImplementation((run) => {
+      runs.push({ assistant: id, run });
+      return start(id === REVIEWER && reports.length ? { ...run, prompt: `${run.prompt}\n[FAKE:REVIEW:${JSON.stringify(reports.shift())}]` } : run);
+    });
+  }
+}
+afterEach(async () => {
+  await rig.built.reviewLoops.close();
+  await rig.built.orchestrator.shutdown();
+  await rig.close();
+  vi.restoreAllMocks();
+});
+
+const git = (...args: string[]) => execFileSync("git", ["-C", rig.repo, ...args], { stdio: "pipe" }).toString().trim();
+const finding = (id: string) => ({ id, severity: "blocking", file: "feature.txt", line: 1, claim: `${id} is wrong`, failureScenario: "it reads wrong", evidence: "reasoned" });
+/** Answers `criteria` criteria as met, with these blocking findings. */
+const report = (blocking: string[], criteria = 1) => ({
+  schema: "review-report/1", summary: "Read it.", findings: blocking.map(finding), coverage: ["feature.txt"], limitations: [], score: 9,
+  criteria: Array.from({ length: criteria }, (_, i) => ({ id: `C${i + 1}`, status: "met", note: "" })),
+});
+const post = (url: string, payload?: object, headers = rig.auth()) => rig.built.app.inject({ method: "POST", url, headers, ...(payload ? { payload } : {}) });
+const read = async (id: string) => (await rig.built.app.inject({ method: "GET", url: `/api/tasks/${id}/reviews`, headers: rig.auth() })).json<TaskReviews>();
+const create = (extra = "") => rig.built.tasks.create({ goal: `Add the feature [FAKE:WRITE:feature.txt] ${extra}`, repoPath: rig.repo }).taskId;
+const start = async (id: string) => expect((await post(`/api/tasks/${id}/start`, { assistantId: WORKER })).statusCode).toBe(200);
+async function finished() {
+  const id = create();
+  await start(id);
+  await vi.waitFor(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"), { timeout: 20_000 });
+  await rig.built.orchestrator.settled(id);
+  return id;
+}
+async function loop(id: string, payload: object = {}) {
+  const res = await post(`/api/tasks/${id}/review-loop`, payload);
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json<ReviewLoop>();
+}
+const ended = (id: string) => vi.waitFor(async () => {
+  const { loop: l } = await read(id);
+  expect(l?.state).not.toBe("running");
+  return l!;
+}, { timeout: 40_000, interval: 50 });
+
+describe("a review loop", () => {
+  it("reviews, fixes and reviews again on one approval, until the plane's verdict is a pass", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1", "F2"]), report(["F1"], 3), report([], 4)];
+    expect(await loop(id)).toMatchObject({ taskId: id, tipTaskId: id, state: "running", rounds: 0, maxRounds: 3 });
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", reason: null, rounds: 3 });
+    expect(runs.map((r) => r.assistant)).toEqual([WORKER, REVIEWER, WORKER, REVIEWER, WORKER, REVIEWER]);
+    expect((await read(done.tipTaskId)).reviews[0]).toMatchObject({ round: 3, verdict: { status: "pass" }, independent: true });
+    expect((await read(done.tipTaskId)).loop).toEqual(done); // the same loop from either end of the chain
+    expect(done.tokens).toEqual({ used: 5 * 1650, limit: 150_000 });
+    expect(await post(`/api/tasks/${id}/review-loop`, {}).then((r) => r.json<{ reason: string }>().reason)).toBe("already_passed");
+  });
+
+  it("may be asked for before the work has ended", async () => {
+    await boot();
+    const id = create();
+    reports = [report([])];
+    await loop(id);
+    await rig.built.reviewLoops.idle();
+    expect((await read(id)).reviews).toEqual([]);
+    await start(id);
+    expect(await ended(id)).toMatchObject({ state: "passed", rounds: 1 });
+  });
+
+  it("stops at its round limit, and starts no fix that nobody would review", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1", "F2", "F3"]), report(["F1"], 4)];
+    await loop(id, { maxRounds: 2 });
+    expect(await ended(id)).toMatchObject({ state: "stopped", reason: "max_rounds", rounds: 2 });
+    expect(runs).toHaveLength(4);
+  });
+
+  it("stops early when a fix left as many blocking findings", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"]), report(["F9"], 2)];
+    await loop(id);
+    expect(await ended(id)).toMatchObject({ state: "stopped", reason: "no_progress", rounds: 2 });
+  });
+
+  it("starts nothing past its token limit", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"])];
+    await loop(id, { maxTokens: 1_000 });
+    expect(await ended(id)).toMatchObject({ state: "stopped", reason: "budget", rounds: 1, tokens: { used: 1_650, limit: 1_000 } });
+  });
+
+  it("stops when a review is not usable, and when the work itself was cancelled", async () => {
+    await boot();
+    const id = await finished();
+    await loop(id); // no report queued: the reviewer answers with prose
+    expect(await ended(id)).toMatchObject({ state: "stopped", reason: "review_unusable", rounds: 1 });
+    const cancelled = create("[FAKE:APPROVAL]");
+    await loop(cancelled);
+    await start(cancelled);
+    expect((await post(`/api/tasks/${cancelled}/cancel`)).statusCode).toBeLessThan(300);
+    expect(await ended(cancelled)).toMatchObject({ state: "stopped", reason: "work_failed", rounds: 0 });
+  });
+
+  it("goes on from a review a person already asked for", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    await post(`/api/tasks/${id}/reviews`, {});
+    await loop(id);
+    expect(await ended(id)).toMatchObject({ state: "passed" });
+    expect(runs).toHaveLength(4);
+  });
+
+  it("starts nothing after a person stops it, and can be asked for again", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    await loop(id);
+    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ state: "stopped", reason: "person" });
+    await vi.waitFor(async () => expect((await read(id)).reviews[0]!.state).toBe("completed"), { timeout: 20_000 });
+    await rig.built.reviewLoops.idle();
+    expect(runs).toHaveLength(2);
+    expect((await post(`/api/tasks/${id}/review-loop/stop`)).json()).toMatchObject({ reason: "no_loop" });
+    await loop(id);
+    expect(await ended(id)).toMatchObject({ state: "passed", rounds: 1 });
+  });
+
+  it("waits while only a cooldown stands in the reviewer's way", async () => {
+    await boot();
+    const id = await finished();
+    rig.built.cooldowns.penalize(REVIEWER, "limit", "limit", new Date(Date.now() + 3_600_000).toISOString());
+    await loop(id);
+    await rig.built.reviewLoops.idle();
+    expect((await read(id)).loop).toMatchObject({ state: "running", rounds: 0, detail: expect.stringContaining("no assistant of another model vendor") as unknown });
+    rig.built.cooldowns.clear(REVIEWER);
+    reports = [report([])];
+    rig.built.reviewLoops.start(); // the retry a timer makes
+    expect(await ended(id)).toMatchObject({ state: "passed", detail: null });
+  });
+
+  it("takes a step again whose start a crash prevented", async () => {
+    await boot();
+    const id = await finished();
+    reports = [report(["F1"]), report([], 2)];
+    // The process dies between writing the fix and starting it: the first fix is written, and nothing starts it.
+    const deps = (rig.built.reviewLoops as unknown as { d: ReviewLoopDeps }).d;
+    const { launch } = deps;
+    let lost = "";
+    deps.launch = async (taskId, ...rest) => {
+      if (runs.length < 2) return launch(taskId, ...rest);
+      lost = taskId;
+      return { ok: true };
+    };
+    await loop(id);
+    await vi.waitFor(() => expect(lost).not.toBe(""), { timeout: 20_000 });
+    await rig.built.reviewLoops.idle();
+    deps.launch = launch;
+    await rig.built.reviews.reconcile((taskId) => rig.built.reviewLoops.forget(taskId));
+    rig.built.reviewLoops.start();
+    const done = await ended(id);
+    expect(done).toMatchObject({ state: "passed", rounds: 2 });
+    expect(done.tipTaskId).not.toBe(lost);
+    expect(rig.built.tasks.get(lost)!.state).toBe("CANCELLED");
+  });
+
+  it("is refused where the plane runs no checks, because no review could pass", async () => {
+    await boot(false);
+    const res = await post(`/api/tasks/${create()}/review-loop`, {});
+    expect([res.statusCode, res.json<{ reason: string }>().reason]).toEqual([409, "no_plane_checks"]);
+  });
+
+  it("refuses a second loop, a review, bad limits and a narrow credential", async () => {
+    await boot();
+    const id = create();
+    await loop(id);
+    const reason = async (url: string, body: object, headers = rig.auth()) => { const r = await post(url, body, headers); return [r.statusCode, r.json<{ reason?: string }>().reason]; };
+    expect(await reason(`/api/tasks/${id}/review-loop`, {})).toEqual([409, "loop_running"]);
+    expect(await reason("/api/tasks/nope/review-loop", {})).toEqual([404, "not_found"]);
+    for (const bad of [{ maxRounds: 0 }, { maxRounds: 4 }, { maxTokens: -1 }, { rounds: 2 }]) expect(await reason(`/api/tasks/${id}/review-loop`, bad)).toEqual([400, "invalid_input"]);
+    expect(await reason(`/api/tasks/${rig.built.tasks.create({ goal: "no repo" }).taskId}/review-loop`, {})).toEqual([409, "no_repository"]);
+    expect((await post(`/api/tasks/${id}/review-loop`, {}, {} as never)).statusCode).toBe(401);
+  });
+});

@@ -98,7 +98,7 @@ describe.each([true, false])("a review (Harness=%s)", (harness) => {
     expect(runs[0]!.run.isolation).toBeUndefined();
     expect(existsSync(join(run.workdir, "feature.txt"))).toBe(true);
     expect(run.prompt).toContain("+written by impl");
-    expect(await read(r.reviewTaskId)).toEqual({ taskId: r.reviewTaskId, reviewOf: target, fixOf: null, reviews: [] });
+    expect(await read(r.reviewTaskId)).toEqual({ taskId: r.reviewTaskId, reviewOf: target, fixOf: null, loop: null, reviews: [] });
     expect(git("status", "--porcelain")).toBe("");
   });
 
@@ -217,7 +217,7 @@ describe("a fix round (API 2.49)", () => {
     expect(git("rev-parse", `task/${fix}~1`)).toBe(r.reviewedSha);
     expect(git("show", "--name-only", "--format=", `task/${fix}`)).toBe("feature.txt");
     expect((await read(target)).reviews[0]).toMatchObject({ fix: { taskId: fix, state: "COMPLETED" }, canFix: false, freshness: "current" });
-    expect(await read(fix)).toEqual({ taskId: fix, reviewOf: null, fixOf: { taskId: target, round: 1 }, reviews: [] });
+    expect(await read(fix)).toEqual({ taskId: fix, reviewOf: null, fixOf: { taskId: target, round: 1 }, loop: null, reviews: [] });
     expect((await fixPost(target, r.id)).json()).toMatchObject({ reason: "fix_exists", fixTaskId: fix });
   });
 

@@ -28,7 +28,7 @@ const AUDIT_BLOB_MAX = 1024 * 1024;
 export type ReviewRefusal =
   | "not_found" | "invalid_input" | "target_is_review" | "target_running" | "no_repository" | "no_commit" | "no_changes" | "agent_lane_unsupported"
   | "review_not_found" | "no_report" | "review_stale" | "nothing_to_fix" | "fix_exists" | "repo_not_allowed" | "fixer_not_eligible"
-  | "review_running" | "unknown_assistant" | "no_independent_reviewer" | "reviewer_not_isolated" | "reviewer_not_eligible" | "composer_revision_required";
+  | "review_running" | "loop_running" | "already_passed" | "no_plane_checks" | "unknown_assistant" | "no_independent_reviewer" | "reviewer_not_isolated" | "reviewer_not_eligible" | "composer_revision_required";
 
 export class ReviewError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 422, readonly reason: ReviewRefusal, message: string, readonly extra: Record<string, unknown> = {}) {
@@ -210,7 +210,7 @@ export class ReviewService {
    * other parts of a split task, the task that was split.
    */
   private origin(taskId: string): string {
-    for (let r = this.fixedReview(taskId); r; r = this.fixedReview(taskId)) taskId = r.target_task_id;
+    taskId = this.chainOf(taskId).at(-1)!;
     const parent = this.d.tasks.get(taskId)!.parent_task_id;
     return parent && this.builtOn(taskId).length ? parent : taskId;
   }
@@ -226,6 +226,16 @@ export class ReviewService {
     for (let id: string | undefined = taskId; (id = (from.get(id) as { id: string | null } | undefined)?.id ?? undefined) && !parts.includes(id);) parts.push(id);
     return parts;
   }
+
+  /** The task, then what it fixes, back to the work the first review read. */
+  chainOf(taskId: string): string[] {
+    const chain = [taskId];
+    for (let r = this.fixedReview(taskId); r; r = this.fixedReview(r.target_task_id)) chain.push(r.target_task_id);
+    return chain;
+  }
+
+  /** The tasks whose work a review of this one reads. */
+  workOf(taskId: string): string[] { return [taskId, ...this.builtOn(taskId)]; }
 
   /** Where the first of those parts began. Undefined for a task that was built on no other. */
   private firstBase(taskId: string): string | undefined {
@@ -257,16 +267,30 @@ export class ReviewService {
     return texts.map((text, i) => ({ id: `C${i + 1}`, text: redactText(text.trim()).slice(0, max.criterionChars) }));
   }
 
-  private refuseTarget(targetId: string): void {
-    const { db, tasks } = this.d;
-    const target = tasks.get(targetId)!;
-    if (db.prepare("SELECT 1 FROM task_reviews WHERE review_task_id = ?").get(targetId)) throw new ReviewError(409, "target_is_review", "a review is not reviewed");
-    const live = db.prepare("SELECT review_task_id FROM task_reviews WHERE target_task_id = ? AND state = 'running'").get(targetId) as { review_task_id: string } | undefined;
-    if (live) throw new ReviewError(409, "review_running", "this task already has a review in progress", { reviewTaskId: live.review_task_id });
+  /** What refuses every review of a task, now or later. */
+  private refuseAlways(targetId: string): void {
+    const target = this.d.tasks.get(targetId)!;
+    if (this.d.db.prepare("SELECT 1 FROM task_reviews WHERE review_task_id = ?").get(targetId)) throw new ReviewError(409, "target_is_review", "a review is not reviewed");
     if (!target.repo_path) throw new ReviewError(409, "no_repository", "the task has no repository, so there is no commit to review");
     // P0-A2: code an agent-user task wrote is not handed to a process of the plane user.
     if (target.run_as === "agent") throw new ReviewError(409, "agent_lane_unsupported", "a task that runs as the agent user cannot be reviewed on this lane yet");
     if (this.d.revisionRequired) throw new ReviewError(409, "composer_revision_required", "composer.requireRevision is on, and a review runs without a composed profile");
+  }
+
+  /** API 2.52: a loop may be asked for before the work has ended, but not on work that no review or fix may touch. */
+  refuseLoop(taskId: string): void {
+    const target = this.d.tasks.get(taskId);
+    if (!target) throw new ReviewError(404, "not_found", "not found");
+    this.refuseAlways(taskId);
+    if (!this.d.repoAllowed(target.repo_path!)) throw new ReviewError(409, "repo_not_allowed", "the task's repository is not in the workspace allowlist");
+  }
+
+  private refuseTarget(targetId: string): void {
+    const { db, tasks } = this.d;
+    const target = tasks.get(targetId)!;
+    this.refuseAlways(targetId);
+    const live = db.prepare("SELECT review_task_id FROM task_reviews WHERE target_task_id = ? AND state = 'running'").get(targetId) as { review_task_id: string } | undefined;
+    if (live) throw new ReviewError(409, "review_running", "this task already has a review in progress", { reviewTaskId: live.review_task_id });
     if (MOVING.has(target.state) || db.prepare("SELECT 1 FROM runs WHERE task_id = ? AND ended_at IS NULL").get(targetId)) {
       throw new ReviewError(409, "target_running", "the task is still running; review it when its work has stopped");
     }
@@ -327,16 +351,19 @@ export class ReviewService {
   /** Resolves when no settlement is in flight (shutdown and tests). */
   async idle(): Promise<void> { await Promise.all(this.pending.values()); }
 
-  /** Boot: a review that finished, or never started, while no process was there to record it. */
-  async reconcile(): Promise<void> {
+  /**
+   * Boot: a review that finished, or never started, while no process was there to record it. `unstarted` hears
+   * of each review and fix whose start never took effect, before it is cancelled.
+   */
+  async reconcile(unstarted: (taskId: string) => void = () => {}): Promise<void> {
     const rows = this.d.db.prepare("SELECT review_task_id FROM task_reviews WHERE state = 'running'").all() as Array<{ review_task_id: string }>;
     for (const { review_task_id: id } of rows) {
-      if (this.d.tasks.get(id)?.state === "CREATED") this.d.tasks.transition(id, "CANCELLED");
+      if (this.d.tasks.get(id)?.state === "CREATED") { unstarted(id); this.d.tasks.transition(id, "CANCELLED"); }
       this.onTerminal(id);
     }
     // A fix whose start never took effect: the person asks again, and gets one that starts at the right commit.
-    const unstarted = this.d.db.prepare("SELECT f.fix_task_id AS id FROM task_review_fixes f JOIN tasks t ON t.id = f.fix_task_id WHERE t.state = 'CREATED'").all() as Array<{ id: string }>;
-    for (const { id } of unstarted) this.d.tasks.transition(id, "CANCELLED");
+    const fixes = this.d.db.prepare("SELECT f.fix_task_id AS id FROM task_review_fixes f JOIN tasks t ON t.id = f.fix_task_id WHERE t.state = 'CREATED'").all() as Array<{ id: string }>;
+    for (const { id } of fixes) { unstarted(id); this.d.tasks.transition(id, "CANCELLED"); }
     await this.idle();
   }
 
@@ -368,7 +395,7 @@ export class ReviewService {
   }
 
   /** `GET /api/tasks/:id/reviews`. Writes nothing. Undefined for an unknown task. */
-  read(taskId: string): TaskReviews | undefined {
+  read(taskId: string): Omit<TaskReviews, "loop"> | undefined {
     const { db } = this.d;
     if (!this.d.tasks.get(taskId)) return undefined;
     const rows = db.prepare(`SELECT ${COLUMNS} FROM task_reviews WHERE target_task_id = ? ORDER BY round DESC`).all(taskId) as ReviewRow[];

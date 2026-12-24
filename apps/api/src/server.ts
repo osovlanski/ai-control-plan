@@ -58,6 +58,7 @@ import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { DiffAuditService } from "./modules/diff-audit.js";
 import { reviewRules } from "./modules/review-rules.js";
+import { ReviewLoops } from "./modules/review-loop.js";
 import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
@@ -215,6 +216,7 @@ export interface BuiltServer {
   registry: Registry;
   orchestrator: Orchestrator;
   reviews: ReviewService;
+  reviewLoops: ReviewLoops;
   tasks: TaskStore;
   bus: TaskEventBus;
   checkpoints: CheckpointService;
@@ -258,7 +260,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/review-loop", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -2178,18 +2180,22 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     settled: (taskId) => orchestrator.settled(taskId),
   });
   const wakeDependents = tasks.onTerminal;
-  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); };
-  app.addHook("onClose", () => reviews.idle());
-  app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) =>
-    reviews.read(req.params.id) ?? reply.status(404).send({ error: "not found" }));
+  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); if (!bootHeld) reviewLoops.onTerminal(); };
+  app.addHook("onClose", async () => { await reviewLoops.close(); await reviews.idle(); });
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) => {
+    const body = reviews.read(req.params.id);
+    return body ? { ...body, loop: reviewLoops.read(req.params.id) } : reply.status(404).send({ error: "not found" });
+  });
   /** A review or a fix whose task exists: start it, and leave nothing unstarted behind a refused start. */
-  const launchRound = async (key: "reviewTaskId" | "fixTaskId", taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, targetId: string, ticket: TaskTicket | undefined, reply: FastifyReply) => {
+  const startRound = async (taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, ticket: TaskTicket | undefined) => {
     const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
-    if (started.status >= 400) {
-      // Nothing else would ever end it.
-      if (tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
-      return reply.status(started.status).send({ ...started.body, [key]: taskId });
-    }
+    // Nothing else would ever end it.
+    if (started.status >= 400 && tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
+    return started;
+  };
+  const launchRound = async (key: "reviewTaskId" | "fixTaskId", taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, targetId: string, ticket: TaskTicket | undefined, reply: FastifyReply) => {
+    const started = await startRound(taskId, created, ticket);
+    if (started.status >= 400) return reply.status(started.status).send({ ...started.body, [key]: taskId });
     return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: targetId, [key]: taskId });
   };
   const roundRefused = (err: unknown, reply: FastifyReply) => {
@@ -2223,6 +2229,32 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     } catch (err) {
       return roundRefused(err, reply);
     }
+  });
+
+  // The loop (API 2.52): one approval for several of the starts above. A loop never merges or approves anything.
+  const reviewLoops = new ReviewLoops({
+    db, tasks, reviews, admission, now, log: app.log, checksRun: config.execution.harnessModes.single,
+    assistants: () => registry.list().map((a) => ({ id: a.id, manifest: a.manifestParsed })),
+    launch: async (taskId, created, ticket) => {
+      const started = await startRound(taskId, created, ticket);
+      return started.status < 400 ? { ok: true } : { ok: false, error: String((started.body as { error?: unknown }).error ?? `HTTP ${started.status}`) };
+    },
+  });
+  app.post<{ Params: { id: string }; Body: { maxRounds?: unknown; maxTokens?: unknown } | null }>("/api/tasks/:id/review-loop", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "maxRounds" && k !== "maxTokens")) {
+      return refuse(reply, 400, "invalid_input", "body must be { maxRounds?, maxTokens? }");
+    }
+    if (held(req)) return admissionRefused(reply);
+    try {
+      return reply.status(201).send(reviewLoops.create(req.params.id, body, tickets.get(req)));
+    } catch (err) {
+      return roundRefused(err, reply);
+    }
+  });
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/review-loop/stop", write, (req, reply) => {
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    return reviewLoops.stop(req.params.id) ?? refuse(reply, 409, "no_loop", "no review loop is running on this work");
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {
@@ -2821,7 +2853,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {
