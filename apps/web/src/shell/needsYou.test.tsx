@@ -76,7 +76,7 @@ describe("Missions needs-you row", () => {
     expect(html).toContain('aria-label="Needs you"');
     expect(html).toContain("Waiting for your approval");
     expect(html).toContain("status-dot status-waiting");
-    expect(html).toContain("<strong title=\"Goal AG 1\">Goal AG 1</strong>");
+    expect(html).toContain("<strong dir=\"auto\" title=\"Goal AG 1\">Goal AG 1</strong>");
     expect(html).toContain('href="#/shell/AG%201"');
     expect(html).toContain(">Review</a>");
     expect(html).not.toContain("more</a>");

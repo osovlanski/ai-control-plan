@@ -53,9 +53,15 @@
 .shell-workspace .shell-messages.chat-messages { margin: 0; display: grid; gap: 14px; max-height: none; overflow: visible; }
 .shell-workspace .chat-messages > .chat-waiting { margin: 0; border: 0; padding: 0; color: var(--text-2); font-size: 14px; }
 .rich-text { display: grid; gap: 10px; color: var(--text); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; min-width: 0; }
+/* As wide as its text: a short Hebrew answer stays on the agent's side, a long one fills the column and
+   aligns right. Code keeps the full column. */
+.rich-text { width: fit-content; max-width: 100%; }
+.rich-text:has(.rich-code) { width: auto; }
+/* A title takes its word order from its own language but stays in its place in the page. */
+:is(h1, h2, h3, strong, a, td, span, dd)[dir="auto"] { text-align: left; }
 .rich-text p, .rich-text ul, .rich-text ol { margin: 0; }
 .shell-workspace .shell-messages .rich-text p { border: 0; padding: 0; font-size: 15px; color: var(--text); white-space: normal; }
-.rich-text ul, .rich-text ol { padding-left: 22px; display: grid; gap: 4px; }
+.rich-text ul, .rich-text ol { padding-inline-start: 22px; display: grid; gap: 4px; }
 .rich-text .rich-heading { font-weight: 600; }
 .rich-text strong { font-weight: 600; }
 .rich-text code { font-family: var(--font-mono); font-size: .88em; background: var(--bg-2); padding: 1px 6px; border-radius: 6px; }

@@ -45,7 +45,7 @@ export function DeliveryRecovery() {
     {!!stuck && <p className="delivery-recovery-count tone-human" role="status">
       {stuck} {stuck === 1 ? "message needs" : "messages need"} manual recovery.</p>}
     {inputs?.map(input => <article key={input.id} className="delivery-recovery-row">
-      <p className="delivery-recovery-text">{input.text}</p>
+      <p className="delivery-recovery-text" dir="auto">{input.text}</p>
       <p className="fine-print">Mission {input.taskId} · session {input.sessionId} ·
         sent <time dateTime={input.createdAt}>{new Date(input.createdAt).toLocaleString()}</time></p>
       <DeliveryStatus input={input} />

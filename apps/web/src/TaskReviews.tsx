@@ -51,7 +51,7 @@ export function bySeverity(findings: readonly ReviewFinding[]): ReviewFinding[] 
 }
 
 function Lines({ title, items }: { title: string; items: readonly string[] }) {
-  return items.length === 0 ? null : <><h4>{title}</h4><ul className="fine-print">{items.map((t, i) => <li key={i}>{t}</li>)}</ul></>;
+  return items.length === 0 ? null : <><h4>{title}</h4><ul className="fine-print">{items.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul></>;
 }
 
 interface Candidate { assistantId: string; filterFailures: string[] }
@@ -100,7 +100,7 @@ function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void })
         {r.freshness === "stale" ? <strong className="prov-open"> · STALE: the mission has a later commit</strong> : null}
         {r.freshness === "unknown" ? " · freshness unknown" : null}
       </div>
-      {r.verdict.reasons.length > 0 && <ul className="fine-print" aria-label="Verdict reasons">{r.verdict.reasons.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      {r.verdict.reasons.length > 0 && <ul className="fine-print" aria-label="Verdict reasons">{r.verdict.reasons.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul>}
       <dl className="identity-grid">
         <div><dt>Work by</dt><dd>{r.implementers.join(", ") || "not recorded"}</dd></div>
         <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{r.observed.model ? ` · ${r.observed.model}` : " · model not reported"}</dd></div>
@@ -112,13 +112,13 @@ function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void })
       </dl>
       {r.report && (
         <>
-          <p>{r.report.summary}</p>
+          <p dir="auto">{r.report.summary}</p>
           <h4>Findings ({r.report.findings.length})</h4>
           {r.report.findings.length === 0 ? <p className="fine-print">None reported.</p> : (
             <ul className="prov-list">{bySeverity(r.report.findings).map((f) => (
               <li key={f.id} className="prov-link" data-severity={f.severity}>
                 <div><strong>{f.severity}</strong> {f.id}{f.file ? <> · <span className="mono">{f.file}{f.line ? `:${f.line}` : ""}</span></> : null} · {f.evidence}</div>
-                <div>{f.claim}</div>
+                <div dir="auto">{f.claim}</div>
                 <div className="fine-print">{f.failureScenario}</div>
               </li>
             ))}</ul>

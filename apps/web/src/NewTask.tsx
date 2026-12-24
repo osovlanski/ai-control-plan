@@ -335,7 +335,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
           </button>
-          <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
+          <textarea dir="auto" ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
             onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
             placeholder={conversation ? "Ask a follow-up…" : "Ask Agentic OS…"}
             onKeyDown={e => {
@@ -385,7 +385,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
                 <input disabled={busy} value={repoPath} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }} placeholder="/path/to/your/repository" />
               </Field>
               <Field label="Constraints (one per line)">
-                <textarea disabled={busy} value={constraints} onChange={e => { setConstraints(e.target.value); invalidatePreview(); }} rows={2} placeholder="Keep the public API compatible" />
+                <textarea dir="auto" disabled={busy} value={constraints} onChange={e => { setConstraints(e.target.value); invalidatePreview(); }} rows={2} placeholder="Keep the public API compatible" />
               </Field>
             </div>
           </details>

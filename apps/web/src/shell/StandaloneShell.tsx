@@ -128,7 +128,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
       <header className="shell-mission-bar shell-conversation-head">
         <button type="button" className="shell-history-open" aria-label="Past missions" aria-expanded={historyOpen} onClick={onHistory}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg></button>
-        <h1 title={detail.goal}>{detail.goal}</h1>
+        <h1 dir="auto" title={detail.goal}>{detail.goal}</h1>
         {/* A finished answer speaks for itself; any other state is said here too, in view while you scroll. */}
         {detail.state !== "COMPLETED" && <span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span>}
         <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
@@ -203,7 +203,7 @@ function SessionInputTranscript({ inputs, error, onChanged }: {
     {inputs.map(input => <article key={input.id} className="shell-input">
       <strong>You · <time dateTime={input.createdAt}>{new Date(input.createdAt).toLocaleTimeString()}</time>
         {(input.generation ?? 1) > 1 && ` · retry ${input.generation}`}</strong>
-      <p>{input.text}</p>
+      <p dir="auto">{input.text}</p>
       <DeliveryStatus input={input} />
       <div className="shell-input-actions"><DeliveryCommands input={input} busy={busy} run={run} /></div>
     </article>)}

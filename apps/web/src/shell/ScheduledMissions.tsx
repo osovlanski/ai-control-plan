@@ -77,7 +77,7 @@ function ScheduleCard({ group, tasks, now }: { group: ScheduleGroup; tasks: Miss
   const copies = group.members.length;
   return <li className="schedule-card">
     <div className="schedule-main">
-      <h3 title={group.goal}>{group.goal}</h3>
+      <h3 dir="auto" title={group.goal}>{group.goal}</h3>
       <Cadence cron={group.cron} timezone={group.timezone} />
       <div className="schedule-chips">
         {group.activeTaskIds.length > 0 && <span className="schedule-chip chip-running">Running now</span>}
@@ -186,7 +186,7 @@ export function ScheduledMissions({ active }: { active: boolean }) {
           {!runs.length ? <p className="schedule-empty">No schedule has run yet.</p>
             : <ol className="schedule-runs">{runs.map(r => <li key={r.schedule.scheduleId}>
               <time dateTime={r.at}>{localTime(r.at)}</time>
-              <span className="schedule-run-goal" title={r.schedule.intent.goal}>{r.schedule.intent.goal}</span>
+              <span className="schedule-run-goal" dir="auto" title={r.schedule.intent.goal}>{r.schedule.intent.goal}</span>
               {r.taskId ? <MissionLink taskId={r.taskId} tasks={tasks} /> : <span className="schedule-fine">No mission started</span>}
             </li>)}</ol>}
         </section>
@@ -194,7 +194,7 @@ export function ScheduledMissions({ active }: { active: boolean }) {
           <summary><h2>Paused <span className="schedule-count">{pausedCount}</span></h2></summary>
           <p className="schedule-fine">Paused schedules start nothing. Identical copies are shown as one row.</p>
           <ul className="schedule-paused-list">{paused.map(g => <li key={g.key}>
-            <strong title={g.goal}>{g.goal}</strong>
+            <strong dir="auto" title={g.goal}>{g.goal}</strong>
             {g.members.length > 1 && <span className="schedule-chip">{g.members.length} copies</span>}
             <Cadence cron={g.cron} timezone={g.timezone} />
             {g.last?.lastFiredAt && <span className="schedule-fine">Last ran {localTime(g.last.lastFiredAt)}</span>}

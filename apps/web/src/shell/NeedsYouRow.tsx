@@ -22,7 +22,7 @@ export function NeedsYouRow({ tasks, loading, error }: { tasks: readonly Mission
     <span className="status-dot status-waiting" aria-hidden="true" />
     <span className="shell-needs-you-state">{waitingFor}</span>
     <span className="shell-needs-you-sep" aria-hidden="true">·</span>
-    <strong title={first.goal}>{first.goal}</strong>
+    <strong dir="auto" title={first.goal}>{first.goal}</strong>
     <a className="btn shell-needs-you-open" href={`#/shell/${encodeURIComponent(first.id)}`}
       aria-label={`Review: ${first.goal}`}>Review</a>
     {rest.length > 0 && <a className="shell-needs-you-more" href="#/overview"

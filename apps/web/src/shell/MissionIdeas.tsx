@@ -57,10 +57,10 @@ function IdeaEditor({ idea, onSaved, onClose, onReload }: {
     <form className="mission-idea-editor" aria-label={idea ? "Edit idea" : "New idea"} onSubmit={save}>
       <fieldset disabled={saving}>
         <legend>{idea ? "Edit idea" : "New idea"}</legend>
-        <label>Title<input ref={titleInput} required maxLength={160} value={draft.title} onChange={e => change("title", e.target.value)} /></label>
-        <label>Goal<textarea required maxLength={4000} value={draft.goal} onChange={e => change("goal", e.target.value)} /></label>
-        <label>What success looks like<textarea maxLength={4000} value={draft.success} onChange={e => change("success", e.target.value)} /></label>
-        <label>Open question<textarea maxLength={4000} value={draft.question} onChange={e => change("question", e.target.value)} /></label>
+        <label>Title<input dir="auto" ref={titleInput} required maxLength={160} value={draft.title} onChange={e => change("title", e.target.value)} /></label>
+        <label>Goal<textarea dir="auto" required maxLength={4000} value={draft.goal} onChange={e => change("goal", e.target.value)} /></label>
+        <label>What success looks like<textarea dir="auto" maxLength={4000} value={draft.success} onChange={e => change("success", e.target.value)} /></label>
+        <label>Open question<textarea dir="auto" maxLength={4000} value={draft.question} onChange={e => change("question", e.target.value)} /></label>
         <label>Reference link<input type="url" maxLength={2048} value={draft.referenceUrl} onChange={e => change("referenceUrl", e.target.value)} /></label>
         <label>Status<select value={draft.stage} onChange={e => change("stage", e.target.value as MissionIdeaStage)}>
           {MISSION_IDEA_STAGES.map(stage => <option key={stage} value={stage}>{labels[stage]}</option>)}
@@ -95,10 +95,10 @@ function IdeaPreview({ idea, onOpenInShell }: {
     <details className="mission-idea-preview">
       <summary>Preview mission</summary>
       <section aria-label="Mission preview">
-        <h3>{preview.title}</h3>
+        <h3 dir="auto">{preview.title}</h3>
         <p>Idea {preview.ideaId} · Revision {preview.revision} · {labels[preview.stage]}</p>
         <dl>
-          <dt>Goal</dt><dd>{preview.goal}</dd>
+          <dt>Goal</dt><dd dir="auto">{preview.goal}</dd>
           <dt>What success looks like</dt><dd>{preview.success ?? "Missing"}</dd>
           {preview.question && <><dt>Open question</dt><dd>{preview.question}</dd></>}
           {preview.referenceUrl && <><dt>Reference</dt><dd><a href={preview.referenceUrl}>{preview.referenceUrl}</a></dd></>}
@@ -181,7 +181,7 @@ export function MissionIdeas({ ideaId, onOpenInShell }: {
           setNotice("Idea saved.");
         }} onClose={() => setEditor(null)} onReload={reloadIdeas} />}
       {ideas && <div className="mission-ideas-filters">
-        <label>Search ideas<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label>Search ideas<input dir="auto" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <label>Filter by status<select value={stageFilter} onChange={event => {
           const selected = event.target.value;
           setStageFilter(MISSION_IDEA_STAGES.find(stage => stage === selected) ?? "");
@@ -196,13 +196,13 @@ export function MissionIdeas({ ideaId, onOpenInShell }: {
         {visibleStages.map(stage => (
           <section className="mission-ideas-column" key={stage} aria-label={labels[stage]}>
             <h2>{labels[stage]}</h2>
-            {!filtered && !visibleIdeas.some(idea => idea.stage === stage) && <p className="mission-idea-goal">No ideas in this stage.</p>}
+            {!filtered && !visibleIdeas.some(idea => idea.stage === stage) && <p className="mission-idea-goal" dir="auto">No ideas in this stage.</p>}
             {visibleIdeas.filter(idea => idea.stage === stage).map(idea => (
               <details className="mission-idea" key={idea.id} open={idea.id === ideaId || undefined}
                 ref={idea.id === ideaId ? linkedCard : undefined}>
                 <summary>
-                  <span className="mission-idea-title">{idea.title}</span>
-                  <span className="mission-idea-goal">{idea.goal}</span>
+                  <span className="mission-idea-title" dir="auto">{idea.title}</span>
+                  <span className="mission-idea-goal" dir="auto">{idea.goal}</span>
                 </summary>
                 {(idea.success || idea.question) && <dl>
                   {idea.success && <><dt>What success looks like</dt><dd>{idea.success}</dd></>}
@@ -213,7 +213,7 @@ export function MissionIdeas({ ideaId, onOpenInShell }: {
                   <h3>Linked missions</h3>
                   <ul>{linksByIdea.get(idea.id)?.map(link => (
                     <li key={link.taskId}>
-                      <a href={`#/missions/${encodeURIComponent(link.taskId)}`}>{link.goal}</a>
+                      <a dir="auto" href={`#/missions/${encodeURIComponent(link.taskId)}`}>{link.goal}</a>
                       {" · Idea revision "}{link.revision}
                     </li>
                   ))}</ul>

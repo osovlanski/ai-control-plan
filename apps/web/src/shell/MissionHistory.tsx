@@ -120,7 +120,7 @@ function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchiv
   return <div className={`shell-history-row${row.pinned ? " is-pinned" : ""}`} data-mission-id={task.id}>
     <a href={destination(task.id)} title={task.goal} aria-current={current ? "page" : undefined}
       aria-keyshortcuts={editable ? (canArchive ? "P A" : "P") : undefined} onKeyDown={onKeyDown}>
-      <strong>{task.goal}{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
+      <strong dir="auto">{task.goal}{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
       {/* Done and never started are the quiet cases: the day or the group heading already says it. */}
       {(error || !(task.state === "COMPLETED" || neverStarted(task))) && <MissionStatus state={missionState(task)} label={error ? "State unavailable" : undefined}>
         {row.pinned && row.group === "needs-you" && <span className="shell-history-id">· Pinned</span>}
