@@ -121,7 +121,7 @@ describe("api server", () => {
     { applyEffort: true, single: true, applies: true },
   ])("says whether a start hands over the planned effort: %j (2.54)", async ({ applyEffort, single, applies }) => {
     const config = loadConfig({ AGENT_PLANE_HOME: home });
-    config.models.selection.applyEffort = applyEffort;
+    if (applyEffort) config.models.selection.applyEffort = true;
     config.execution.harnessModes = { single };
     db = openDb(config.dbPath);
     built = buildServer({ config, db });
