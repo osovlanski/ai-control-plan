@@ -35,13 +35,13 @@ export function MissionActivity({ tasks, selectedId, snapshot, loading, error, o
       {!snapshot ? <p className="feed-empty">{selectedId ? "Reading mission events…" : "Select a mission to see its events."}</p>
         : snapshot.unavailable.includes("Events") ? <p className="feed-empty">Event read unavailable.</p>
         : events.length === 0 ? <p className="feed-empty">No provider events recorded.</p>
-        : <ol>{events.map(e => <li key={`${e.run_id}:${e.seq}`}><strong>{e.type}</strong><span>{e.summary}</span><time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>)}</ol>}
+        : <ol>{events.map(e => <li key={`${e.run_id}:${e.seq}`}><strong>{e.type}</strong><span dir="auto">{e.summary}</span><time dateTime={e.ts}>{new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></li>)}</ol>}
     </section>
     <section className="overview-feed" aria-label="Missions needing attention">
       <h2>Needs attention</h2><p className="feed-scope">Approval, input or limit</p>
       {loading ? <p className="feed-empty">Reading task state…</p> : error ? <p className="feed-empty">Task read unavailable. Check the register snapshot below.</p>
         : attention.length === 0 ? <p className="feed-empty">{uncertain ? "No confirmed attention states. Some runtime and approval reads are unavailable." : "No missions in an attention state."}</p>
-        : <ul>{attention.slice(0, 3).map(t => <li key={t.id}><button onClick={() => onSelect(t.id)} aria-pressed={selectedId === t.id}><strong>{t.goal}</strong><MissionStatus state={missionState(t)} /></button></li>)}</ul>}
+        : <ul>{attention.slice(0, 3).map(t => <li key={t.id}><button onClick={() => onSelect(t.id)} aria-pressed={selectedId === t.id}><strong dir="auto">{t.goal}</strong><MissionStatus state={missionState(t)} /></button></li>)}</ul>}
       {attention.length > 3 && <a href="#mission-register">All {attention.length} in the register ↓</a>}
     </section>
   </div>;

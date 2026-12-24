@@ -420,7 +420,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {!!unavailable.length && <p role="status" className="error">Unavailable evidence: {unavailable.join(", ")}</p>}
       <div className="task-detail-toolbar">
         <Button variant="secondary" onClick={onBack}>Back to chat</Button>
-        <h2 className="task-detail-title">{title}</h2>
+        <h2 className="task-detail-title" dir="auto">{title}</h2>
         <StateBadge state={state} />
         {restartControl}
         {state === "WAITING_RESOURCE" && detail.wait && (
@@ -470,7 +470,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <Card style={{ borderColor: tokens.warn, background: `${tokens.warn}0d`, marginBottom: "1rem" }}>
           <div ref={approvalCard} tabIndex={-1} role="group" aria-label="Approval requested">
             <strong style={{ fontSize: "0.9rem" }}>Approval requested</strong>
-            <p style={{ margin: "0.4rem 0 0.7rem", fontSize: "0.9rem" }}>{approval.summary}</p>
+            <p style={{ margin: "0.4rem 0 0.7rem", fontSize: "0.9rem" }} dir="auto">{approval.summary}</p>
             <div style={{ display: "flex", gap: "0.5rem" }}>
               <Button disabled={answering === approval.requestId} onClick={() => void respond(approval.requestId, true)}>Approve</Button>
               <Button variant="danger" disabled={answering === approval.requestId} onClick={() => void respond(approval.requestId, false)}>
@@ -649,7 +649,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
                       <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem", fontSize: "0.82rem" }}>
                         {session.audit.map((e) => (
                           <li key={e.seq}>
-                            <span style={{ fontFamily: tokens.mono, color: tokens.muted }}>{e.type}</span> {e.summary}
+                            <span style={{ fontFamily: tokens.mono, color: tokens.muted }}>{e.type}</span> <bdi>{e.summary}</bdi>
                           </li>
                         ))}
                       </ul>

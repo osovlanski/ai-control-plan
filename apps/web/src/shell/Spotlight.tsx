@@ -157,7 +157,7 @@ export function Spotlight({ onClose, onNavigate, items }: {
     <div className="os-spotlight-panel">
       <label className="os-spotlight-search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
-        <input ref={input} type="search" value={query} onChange={event => setQuery(event.target.value)}
+        <input dir="auto" ref={input} type="search" value={query} onChange={event => setQuery(event.target.value)}
           placeholder={live ? "Search missions, actions, agents and destinations…" : "Search destinations…"}
           aria-label="Search destinations" aria-controls="os-spotlight-results"
           aria-activedescendant={results.length ? `os-spotlight-option-${activeIndex}` : undefined}
@@ -187,7 +187,7 @@ export function Spotlight({ onClose, onNavigate, items }: {
                 className={`${index === activeIndex ? "is-active" : ""}${armed === item.id ? " is-armed" : ""}`}
                 onMouseMove={() => setActiveIndex(index)} onClick={() => choose(item)}>
                 <span className="os-spotlight-label">
-                  <span>{item.label}</span>
+                  <span dir="auto">{item.label}</span>
                   {item.detail && <small className="os-spotlight-detail">{item.detail}</small>}
                 </span>
                 {item.state ? <MissionStatus state={item.state} />

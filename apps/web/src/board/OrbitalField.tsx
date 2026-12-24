@@ -361,7 +361,7 @@ export function OrbitalField({
             >
               <span className="body-dot" />
               <span className="body-label">
-                <strong>{task.goal}</strong>
+                <strong dir="auto">{task.goal}</strong>
                 <small>{s.label}</small>
               </span>
             </button>

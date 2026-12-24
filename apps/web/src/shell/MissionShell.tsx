@@ -105,8 +105,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
       const ask = approvalAsk(event, a.assistantId);
       return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
-        <div><strong>{ask.title}</strong>{ask.subject && <pre className="shell-approval-subject"><code>{ask.subject}</code></pre>}
-          {ask.note && <p className="fine-print">{ask.note}</p>}</div>
+        <div><strong>{ask.title}</strong>{ask.subject && <pre className="shell-approval-subject" dir="ltr"><code>{ask.subject}</code></pre>}
+          {ask.note && <p className="fine-print" dir="auto">{ask.note}</p>}</div>
         <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
         <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
       </div>;

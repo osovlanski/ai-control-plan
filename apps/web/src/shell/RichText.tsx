@@ -8,6 +8,8 @@ const HEADING = /^#{1,4}\s+/;
  * Chat text, drawn as a modern chat does: paragraphs, lists, headings, fenced code, inline `code` and
  * **bold**. Built as React elements only (never innerHTML), so agent text can never inject markup.
  * Anything it does not recognise stays plain text.
+ * Each paragraph and list takes its direction from its own first letter, so a Hebrew answer reads right to
+ * left next to an English one. Code always reads left to right.
  */
 export function RichText({ text, className }: { text: string; className?: string }) {
   return <div className={className ? `rich-text ${className}` : "rich-text"}>{blocks(text)}</div>;
@@ -32,7 +34,7 @@ export function splitFences(text: string): Block[] {
 function blocks(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   splitFences(text).forEach((b, i) => {
-    if (b.kind === "code") { nodes.push(<pre key={`c${i}`} className="rich-code"><code>{b.body}</code></pre>); return; }
+    if (b.kind === "code") { nodes.push(<pre key={`c${i}`} className="rich-code" dir="ltr"><code>{b.body}</code></pre>); return; }
     b.body.split(/\n{2,}/).forEach((para, j) => {
       // Consecutive list lines become one list, so "Next steps:" followed by "- a" / "- b" reads as a lead and a list.
       const lines = para.split("\n").filter(l => l.trim().length);
@@ -45,10 +47,10 @@ function blocks(text: string): ReactNode[] {
       }
       groups.forEach((g, k) => {
         const key = `t${i}-${j}-${k}`;
-        if (g.kind === "ul") nodes.push(<ul key={key}>{g.lines.map((l, n) => <li key={n}>{inline(l.replace(BULLET, ""))}</li>)}</ul>);
-        else if (g.kind === "ol") nodes.push(<ol key={key}>{g.lines.map((l, n) => <li key={n}>{inline(l.replace(NUMBERED, ""))}</li>)}</ol>);
-        else if (g.lines.length === 1 && HEADING.test(g.lines[0]!)) nodes.push(<p key={key} className="rich-heading">{inline(g.lines[0]!.replace(HEADING, ""))}</p>);
-        else nodes.push(<p key={key}>{g.lines.map((l, n) => <Fragment key={n}>{n > 0 && <br />}{inline(l)}</Fragment>)}</p>);
+        if (g.kind === "ul") nodes.push(<ul key={key} dir="auto">{g.lines.map((l, n) => <li key={n}>{inline(l.replace(BULLET, ""))}</li>)}</ul>);
+        else if (g.kind === "ol") nodes.push(<ol key={key} dir="auto">{g.lines.map((l, n) => <li key={n}>{inline(l.replace(NUMBERED, ""))}</li>)}</ol>);
+        else if (g.lines.length === 1 && HEADING.test(g.lines[0]!)) nodes.push(<p key={key} dir="auto" className="rich-heading">{inline(g.lines[0]!.replace(HEADING, ""))}</p>);
+        else nodes.push(<p key={key} dir="auto">{g.lines.map((l, n) => <Fragment key={n}>{n > 0 && <br />}{inline(l)}</Fragment>)}</p>);
       });
     });
   });
@@ -62,7 +64,7 @@ export function inline(text: string): ReactNode[] {
   let at = 0;
   for (let m = token.exec(text); m; m = token.exec(text)) {
     if (m.index > at) out.push(text.slice(at, m.index));
-    out.push(m[1] !== undefined ? <code key={m.index}>{m[1]}</code> : <strong key={m.index}>{m[2]}</strong>);
+    out.push(m[1] !== undefined ? <code key={m.index} dir="ltr">{m[1]}</code> : <strong key={m.index}>{m[2]}</strong>);
     at = token.lastIndex;
   }
   if (at < text.length) out.push(text.slice(at));
@@ -93,14 +95,14 @@ export function FoldedRequest({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const { lead, data } = splitRequest(text);
   if (data) return <div className="chat-request">
-    {lead && <p>{lead}</p>}
-    <pre className={open ? "chat-request-data is-open" : "chat-request-data"}><code>{data}</code></pre>
+    {lead && <p dir="auto">{lead}</p>}
+    <pre className={open ? "chat-request-data is-open" : "chat-request-data"} dir="ltr"><code>{data}</code></pre>
     <button type="button" className="chat-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? "Show less" : `Show full request · JSON, ${size(data)}`}</button>
   </div>;
   const long = text.length > FOLD_AT;
   return <div className="chat-request">
-    <p className={long && !open ? "chat-request-clamp" : undefined}>{text}</p>
+    <p dir="auto" className={long && !open ? "chat-request-clamp" : undefined}>{text}</p>
     {long && <button type="button" className="chat-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show more"}</button>}
   </div>;
 }
