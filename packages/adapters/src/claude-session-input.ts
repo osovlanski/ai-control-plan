@@ -24,6 +24,12 @@ export interface ClaudeLiveSession {
   cwd: string;
   alive(): boolean;
   push(uuid: string, text: string): void;
+  /** The CLI's stream is over. Later than `alive()` turning false: a closing CLI can still take a queued message. */
+  ended(): boolean;
+  /** When the CLI replayed this message on its stdout, i.e. took it. */
+  receivedAt(uuid: string): string | undefined;
+  /** Resolves at the next replay, or at the end of the stream. */
+  changed(): Promise<void>;
 }
 
 /** Resolves the live run for an Agentic OS session id (which IS the run id). */
@@ -43,6 +49,11 @@ export interface ClaudeSessionInputOptions {
   projectsDir?: string;
   /** Override for tests: is a CLI process for this session still running? */
   processAlive?: (providerSessionRef: string) => boolean;
+  /**
+   * The CLI may run as another OS user, so its transcript may exist where this process cannot see it.
+   * A missing transcript is then "cannot tell", never "nothing arrived".
+   */
+  transcriptMayBeHidden?: boolean;
 }
 
 /** Fixed namespace so one server message always derives ONE transcript uuid. */
@@ -55,7 +66,14 @@ const UUID_NAMESPACE = "agentic-os/session-input";
  * ## What counts as proof of delivery
  *
  * Pushing bytes into the CLI's stdin proves nothing: the write returning means
- * the pipe accepted it, not that the agent did. The CLI's own answer is its
+ * the pipe accepted it, not that the agent did. The CLI answers in two places,
+ * both at the moment it FOLDS the message into a turn, and both with our uuid.
+ *
+ * The first is its stdout: with `--replay-user-messages` it repeats the message
+ * there. That reaches us whichever OS user the CLI runs as, so it is checked
+ * first, and `awaitReceipt` keeps listening after `deliver` has given up.
+ *
+ * The second is its
  * session transcript — `~/.claude/projects/<slug>/<session-id>.jsonl` — into
  * which it writes, at the moment it FOLDS the message into a turn, one line
  * stamped with the uuid the caller supplied: a `type: "user"` line when the
@@ -68,7 +86,8 @@ const UUID_NAMESPACE = "agentic-os/session-input";
  * | --- | --- |
  * | `push()` returned | transport only — never `delivered` |
  * | CLI enqueued it (`queue-operation`) | not used: written before the fold |
- * | transcript carries our uuid | `provider-accepted` — the receipt |
+ * | stdout replay carries our uuid | `provider-accepted` — the receipt |
+ * | transcript carries our uuid | `provider-accepted` — the same receipt, and it outlives both processes |
  * | assistant text afterwards | NOT claimed (see below) |
  *
  * `provider-consumed` is deliberately not claimable: the CLI's assistant
@@ -92,6 +111,7 @@ export class ClaudeCodeSessionInputAdapter implements SessionInputAdapter {
   private pollIntervalMs: number;
   private projectsDir: string;
   private processAlive: (ref: string) => boolean;
+  private transcriptMayBeHidden: boolean;
 
   constructor(
     private lookup: ClaudeLiveSessionLookup,
@@ -102,6 +122,7 @@ export class ClaudeCodeSessionInputAdapter implements SessionInputAdapter {
     this.pollIntervalMs = options.pollIntervalMs ?? 250;
     this.projectsDir = options.projectsDir ?? defaultProjectsDir();
     this.processAlive = options.processAlive ?? claudeProcessAlive;
+    this.transcriptMayBeHidden = options.transcriptMayBeHidden ?? false;
   }
 
   capabilities(): SessionInputCapabilities {
@@ -139,14 +160,33 @@ export class ClaudeCodeSessionInputAdapter implements SessionInputAdapter {
     // Bounded wait for the CLI's own record. A timeout is an UNKNOWN outcome,
     // not a failure: the message may still be sitting in the CLI's queue behind
     // a long turn, and calling that "not delivered" would be a false audit.
-    const receipt = await this.awaitTranscript(live.providerSessionRef, live.cwd, message.messageId, uuid, () => live.alive(), this.ackTimeoutMs);
+    const receipt = await this.poll(live.providerSessionRef, live, message.messageId, uuid, () => !live.ended(), this.ackTimeoutMs);
     if (receipt) return receipt;
-    if (!live.alive()) {
+    if (live.ended()) {
       // The session ended without ever folding it, and a dead CLI cannot fold
       // anything later: this one is definitively undelivered.
       throw new SessionInputRejectedError("provider_session_ended_undelivered");
     }
-    throw new Error(`no transcript acknowledgement within ${this.ackTimeoutMs}ms`);
+    throw new Error(`no acknowledgement from Claude Code within ${this.ackTimeoutMs}ms`);
+  }
+
+  /**
+   * The rest of the wait `deliver` cut short: a message sent behind a long tool call is taken when the
+   * tool returns, minutes later. Listens to the stream instead of polling, and ends with it.
+   */
+  async awaitReceipt(target: SessionInputTarget, messageId: string): Promise<SessionInputReceipt | null> {
+    const live = this.lookup(target.sessionId);
+    if (!live || (target.providerSessionRef && target.providerSessionRef !== live.providerSessionRef)) return null;
+    const uuid = transcriptUuid(messageId);
+    for (;;) {
+      const at = live.receivedAt(uuid);
+      if (at) return replayReceipt(live.providerSessionRef, messageId, uuid, at);
+      if (live.ended()) break;
+      await live.changed();
+    }
+    const at = this.scanTranscript(live.providerSessionRef, live.cwd, uuid);
+    if (at) return transcriptReceipt(live.providerSessionRef, messageId, uuid, at);
+    throw new SessionInputRejectedError("provider_session_ended_undelivered");
   }
 
   /**
@@ -165,36 +205,40 @@ export class ClaudeCodeSessionInputAdapter implements SessionInputAdapter {
     if (live && target.providerSessionRef && live.providerSessionRef !== target.providerSessionRef) {
       throw new SessionInputRejectedError("provider_session_mismatch");
     }
-    const cwd = live?.cwd;
     const uuid = transcriptUuid(messageId);
-    const alive = () => (live ? live.alive() : this.processAlive(ref));
-    const found = await this.awaitTranscript(ref, cwd, messageId, uuid, alive, alive() ? this.reconcileGraceMs : 0);
+    const alive = () => (live ? !live.ended() : this.processAlive(ref));
+    const found = await this.poll(ref, live, messageId, uuid, alive, alive() ? this.reconcileGraceMs : 0);
     if (found) return found;
     if (alive()) throw new SessionInputUnresolvedError("provider_session_still_live");
+    // No stream left to have told us, and the file that would is another user's: not proof of absence.
+    if (!live && this.transcriptMayBeHidden && !this.transcriptPath(ref)) {
+      throw new SessionInputUnresolvedError("provider_transcript_unreadable");
+    }
     return null;
   }
 
-  /** Polls the CLI's transcript until the uuid lands, the process dies, or time runs out. */
-  private async awaitTranscript(
+  /** Checks both receipts until one lands, the process ends, or time runs out. */
+  private async poll(
     ref: string,
-    cwd: string | undefined,
+    live: ClaudeLiveSession | undefined,
     messageId: string,
     uuid: string,
     alive: () => boolean,
     budgetMs: number,
   ): Promise<SessionInputReceipt | null> {
+    const look = (): SessionInputReceipt | null => {
+      const replayed = live?.receivedAt(uuid);
+      if (replayed) return replayReceipt(ref, messageId, uuid, replayed);
+      const at = this.scanTranscript(ref, live?.cwd, uuid);
+      return at ? transcriptReceipt(ref, messageId, uuid, at) : null;
+    };
     const deadline = Date.now() + budgetMs;
     for (;;) {
-      const at = this.scanTranscript(ref, cwd, uuid);
-      if (at) {
-        return { messageId, reference: `transcript:${ref}#${uuid}`, ackLevel: "provider-accepted", at };
-      }
-      // One last read AFTER the process is gone: a CLI can fold a queued
-      // message on its way out, and the file is the arbiter, not our timing.
-      if (!alive()) {
-        const final = this.scanTranscript(ref, cwd, uuid);
-        return final ? { messageId, reference: `transcript:${ref}#${uuid}`, ackLevel: "provider-accepted", at: final } : null;
-      }
+      const found = look();
+      if (found) return found;
+      // One last look AFTER the process is gone: a CLI can fold a queued
+      // message on its way out, and its record is the arbiter, not our timing.
+      if (!alive()) return look();
       if (Date.now() >= deadline) return null;
       await delay(Math.min(this.pollIntervalMs, Math.max(0, deadline - Date.now())));
     }
@@ -278,6 +322,12 @@ export class ClaudeCodeSessionInputAdapter implements SessionInputAdapter {
     return live;
   }
 }
+
+const transcriptReceipt = (ref: string, messageId: string, uuid: string, at: string): SessionInputReceipt =>
+  ({ messageId, reference: `transcript:${ref}#${uuid}`, ackLevel: "provider-accepted", at });
+
+const replayReceipt = (ref: string, messageId: string, uuid: string, at: string): SessionInputReceipt =>
+  ({ messageId, reference: `replay:${ref}#${uuid}`, ackLevel: "provider-accepted", at });
 
 /** Stable uuid for a server message id: the same message always has one identity. */
 export function transcriptUuid(messageId: string): string {

@@ -39,6 +39,10 @@ class FakeCli {
   alive = true;
   /** Fold each message into the transcript as it arrives (the fast-turn case). */
   autoFold = true;
+  /** Extra CLI flags the launch asked for. */
+  extraArgs: Record<string, string | null> = {};
+  private stdout: unknown[] = [];
+  private wake: () => void = () => {};
   private cwd = "";
   private finish: () => void = () => {};
 
@@ -47,13 +51,13 @@ class FakeCli {
   }
 
   query = ((args: Record<string, unknown>) => {
-    const options = args.options as { sessionId?: string; cwd?: string };
+    const options = args.options as { sessionId?: string; cwd?: string; extraArgs?: Record<string, string | null> };
+    this.extraArgs = options.extraArgs ?? {};
     this.sessionId = options.sessionId ?? "";
     this.cwd = options.cwd ?? "";
     const prompt = args.prompt as string | AsyncIterable<{ uuid: string; message: { content: string } }>;
-    const done = new Promise<void>((resolve) => {
-      this.finish = resolve;
-    });
+    let over = false;
+    this.finish = () => { over = true; this.wake(); };
     const drain = async () => {
       // A default run passes a plain string prompt and has no input channel.
       if (typeof prompt === "string") return;
@@ -65,6 +69,8 @@ class FakeCli {
       }
     };
     const sessionId = this.sessionId;
+    const { stdout } = this;
+    const next = () => new Promise<void>((resolve) => { this.wake = resolve; });
     async function* gen() {
       yield {
         type: "system",
@@ -77,7 +83,11 @@ class FakeCli {
       // stdin is drained concurrently with the output stream, exactly as the
       // real CLI does: a push can land in the middle of a running turn.
       void drain();
-      await done;
+      for (;;) {
+        while (stdout.length > 0) yield stdout.shift() as never;
+        if (over) break;
+        await next();
+      }
       yield {
         type: "result",
         subtype: "success",
@@ -114,6 +124,15 @@ class FakeCli {
     );
   }
 
+  /** `--replay-user-messages`: the CLI repeats the message on stdout when it takes it, and writes nothing we can read. */
+  replay(uuid: string): void {
+    this.stdout.push({
+      type: "user", isReplay: true, uuid, session_id: this.sessionId, parent_tool_use_id: null,
+      message: { role: "user", content: this.received.find((r) => r.uuid === uuid)?.text ?? "" },
+    });
+    this.wake();
+  }
+
   /** End the turn: the query completes and the input channel closes with it. */
   end(): void {
     this.alive = false;
@@ -137,7 +156,7 @@ describe("live Claude Code session input", () => {
   });
 
   /** A started live-input run plus the session-input adapter over it. */
-  async function start(opts: { autoFold?: boolean } = {}) {
+  async function start(opts: { autoFold?: boolean; transcriptMayBeHidden?: boolean } = {}) {
     const cli = new FakeCli();
     cli.autoFold = opts.autoFold !== false;
     clis.push(cli);
@@ -149,6 +168,7 @@ describe("live Claude Code session input", () => {
       reconcileGraceMs: 60,
       pollIntervalMs: 5,
       processAlive: () => cli.alive,
+      transcriptMayBeHidden: opts.transcriptMayBeHidden,
     });
     const live = agent.liveSession(handle.runId)!;
     const target: SessionInputTarget = {
@@ -313,5 +333,63 @@ describe("live Claude Code session input", () => {
     const plain = new ClaudeAdapter("claude" as AssistantId, new FakeCli().query);
     const plainHandle = await plain.start(SPEC);
     expect(plain.liveSession(plainHandle.runId)).toBeUndefined();
+  });
+
+  describe("the CLI's replay on stdout, which needs no access to its files", () => {
+    it("asks for replays only in live-input mode, and keeps the other flags", async () => {
+      const { cli } = await start();
+      expect(cli.extraArgs).toEqual({ "thinking-display": "summarized", "replay-user-messages": null });
+      const plain = new FakeCli();
+      clis.push(plain);
+      await new ClaudeAdapter("claude" as AssistantId, plain.query).start(SPEC);
+      expect(plain.extraArgs).toEqual({ "thinking-display": "summarized" });
+    });
+
+    it("is a receipt with no transcript at all, and is not shown as something the agent did", async () => {
+      const { cli, agent, handle, inputs, target } = await start({ autoFold: false });
+      const delivery = inputs.deliver(target, { messageId: "msg_r1", kind: "text", text: "use port 8080" });
+      await settle();
+      cli.replay(transcriptUuid("msg_r1"));
+
+      await expect(delivery).resolves.toMatchObject({
+        messageId: "msg_r1", ackLevel: "provider-accepted", reference: `replay:${cli.sessionId}#${transcriptUuid("msg_r1")}`,
+      });
+      expect(cli.transcriptLines()).toHaveLength(0);
+      cli.end();
+      const seen: string[] = [];
+      for await (const event of agent.events(handle)) seen.push(event.type);
+      expect(seen).toEqual(["run.started", "usage.updated", "run.ended"]);
+    });
+
+    it("still arrives after deliver stopped waiting", async () => {
+      const { cli, inputs, target } = await start({ autoFold: false });
+      await inputs.deliver(target, { messageId: "msg_r2", kind: "text", text: "behind a long tool" }).catch(() => {});
+      const late = inputs.awaitReceipt(target, "msg_r2");
+      cli.replay(transcriptUuid("someone else's message"));
+      await settle();
+      cli.replay(transcriptUuid("msg_r2"));
+
+      await expect(late).resolves.toMatchObject({ messageId: "msg_r2", ackLevel: "provider-accepted" });
+      expect(cli.received).toHaveLength(1);
+    });
+
+    it("says not delivered once the session ended without taking it", async () => {
+      const { cli, inputs, target } = await start({ autoFold: false });
+      await inputs.deliver(target, { messageId: "msg_r3", kind: "text", text: "too late" }).catch(() => {});
+      const late = inputs.awaitReceipt(target, "msg_r3").catch((e: unknown) => e);
+      cli.end();
+
+      expect(await late).toMatchObject({ reason: "provider_session_ended_undelivered" });
+      expect(await late).toBeInstanceOf(SessionInputRejectedError);
+    });
+
+    it("does not read a transcript it cannot see as proof that nothing arrived", async () => {
+      const { cli, inputs, target } = await start({ autoFold: false, transcriptMayBeHidden: true });
+      await inputs.deliver(target, { messageId: "msg_r4", kind: "text", text: "asked after a restart" }).catch(() => {});
+      cli.end();
+      await settle();
+
+      await expect(inputs.lookupReceipt(target, "msg_r4")).rejects.toBeInstanceOf(SessionInputUnresolvedError);
+    });
   });
 });

@@ -2,9 +2,10 @@
  * Chat Send (docs/agentic-os-chat-send-plan.md, phase 0b). A real in-process Control Plane with the
  * Composer on, a loopback fake Cockpit and fake assistants: no credentials and no quota spend.
  *
- * Enter creates the mission with a proposal and starts exactly that route with `confirm`, once. A
- * missing repository, metered API billing and a route that changed before the start all stop at the
- * preview with the reason, and nothing starts. The billing and route-change answers are the plane's
+ * Enter previews the mission, creates it and starts exactly that route with `confirm`, once. A question
+ * needs no repository where the workspace has a place for one. Metered API billing and a route nobody can
+ * confirm stop at the preview with the reason, and no mission exists; a route that changed after the create
+ * leaves the one mission, not started. The billing and route-change answers are the plane's
  * real response shapes, rewritten in the browser: the fake provider is never billed and never drifts.
  */
 import { execFileSync } from "node:child_process";
@@ -131,8 +132,7 @@ test("No repository stops at a preview and starts nothing", async ({ context }, 
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("No repository is selected");
-  const [task] = tasksWith("Explain the retry policy");
-  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  expect(tasksWith("Explain the retry policy")).toHaveLength(0);
   await expect(shell.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("chat-send-no-repo.png"), fullPage: true });
 });
@@ -151,29 +151,59 @@ async function loseCreateAnswers(page: Page, count: number) {
 /** The browser logs each lost request itself; any other error still fails the test. */
 const forgiveLostAnswers = () => { consoleErrors = consoleErrors.filter((text) => !/ERR_CONNECTION_RESET/.test(text)); };
 
-// The 2026-12-24 report: the first Preview showed "Failed to fetch" although the plane had created the mission,
+test("A preview leaves no mission behind, however often it is read; Run creates the one it shows", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  const before = h.built.tasks.list().length;
+  await goal.fill("Move the database");
+  await shell.getByRole("button", { name: "Preview routing" }).click();
+  const recommendation = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(recommendation.getByRole("button", { name: "Run composed" })).toBeVisible();
+  await shell.getByRole("button", { name: "Re-route" }).click();
+  await recommendation.locator(".shell-technical > summary").click();
+  await recommendation.getByText("Routing evidence & advanced overrides", { exact: true }).click();
+  await recommendation.getByRole("button", { name: `Compose on ${B} instead` }).click();
+  await expect(recommendation.getByRole("heading", { name: new RegExp(`^Ready to send to ${B}`) })).toBeVisible();
+  expect(h.built.tasks.list()).toHaveLength(before);
+  expect(writes).toEqual({ create: 0, start: 0 });
+  await page.screenshot({ path: info.outputPath("preview-creates-nothing.png"), fullPage: true });
+
+  await recommendation.getByRole("button", { name: "Run composed" }).click();
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  const [task, ...others] = tasksWith("Move the database");
+  expect(others).toEqual([]);
+  await h.waitForState(task!.id, "COMPLETED");
+  const api = await h.privileged();
+  expect((await (await api.get(`/api/tasks/${task!.id}`)).json()).runs.map((x: { assistant_id: string }) => x.assistant_id)).toEqual([B]);
+  await api.dispose();
+});
+
+// The 2026-12-24 report: a press showed "Failed to fetch" although the plane had created the mission,
 // and the second press created another one.
-test("A lost answer is repeated as the same request: one mission from Preview, one mission and one run from Send", async ({ context }) => {
+test("A lost answer is repeated as the same request: one mission from Run, one mission and one run from Send", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   const lost = await loseCreateAnswers(page, 1);
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
-  const recommendation = page.getByRole("region", { name: "Routing recommendation" });
-  await expect(recommendation).toBeVisible();
-  await expect(shell.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed" }).click();
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   expect(lost.answers).toBe(1);
   expect(tasksWith("Move the database")).toHaveLength(1);
+  await h.waitForState(tasksWith("Move the database")[0]!.id, "COMPLETED");
 
   // A changed message is a new request, not a replay of the old one.
   await page.unroute("**/api/tasks");
   await loseCreateAnswers(page, 1);
+  await openMissions(page);
   await goal.fill("Move the other database");
   await goal.press("Enter");
-  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
-  expect(tasksWith("Move the other database")).toHaveLength(1);
+  await expect.poll(() => tasksWith("Move the other database").length).toBe(1);
   await h.waitForState(tasksWith("Move the other database")[0]!.id, "COMPLETED");
+  expect(tasksWith("Move the other database")).toHaveLength(1);
   forgiveLostAnswers();
 });
 
@@ -183,13 +213,12 @@ test("When every repeat is lost too, the message says what happened and another 
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
   const lost = await loseCreateAnswers(page, 3);
   await goal.fill("Move the database");
-  const preview = shell.getByRole("button", { name: "Preview routing" });
-  await preview.click();
-  await expect(shell.getByRole("alert")).toHaveText("The connection dropped before the plane's answer arrived. Press Preview routing again to retry this same request; it will not create a second mission.");
+  await goal.press("Enter");
+  await expect(shell.getByRole("alert")).toHaveText("The connection dropped before the plane's answer arrived. Press Send again to retry this same request; it will not start a second mission.");
   expect(lost.answers).toBe(3);
-  await page.screenshot({ path: info.outputPath("preview-lost-answer.png"), fullPage: true });
-  await preview.click();
-  await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("send-lost-answer.png"), fullPage: true });
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   expect(tasksWith("Move the database")).toHaveLength(1);
   forgiveLostAnswers();
 });
@@ -210,24 +239,59 @@ test("No repository: the preview says it cannot compose, and Run recommended sta
   await expect(proposal.getByRole("button", { name: "Run composed" })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("repo-less-preview.png"), fullPage: true });
   await proposal.getByRole("button", { name: "Run recommended" }).click();
-  const [task] = tasksWith("1+2");
-  await h.waitForState(task!.id, "COMPLETED");
+  await expect.poll(() => tasksWith("1+2").length).toBe(1);
+  await h.waitForState(tasksWith("1+2")[0]!.id, "COMPLETED");
   await expect(shell.getByText("no composition revision for this start")).toHaveCount(0);
   expect(writes.start).toBe(1);
 });
 
-test("No repository with composer.requireRevision: asks for one before anything is created, and one press sends", async ({ context }, info) => {
+/** The empty repository a workspace keeps for questions, as the box has it. */
+function addQuestionRepo() {
+  const chat = join(root, "chat");
+  mkdirSync(chat);
+  const git = (...args: string[]) => execFileSync("git", ["-C", chat, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args]);
+  git("init", "-q"); git("commit", "-q", "--allow-empty", "-m", "init");
+  planeConfig.repoAllowlist.push(chat);
+  return chat;
+}
+
+test("A question needs no repository: Enter sends it, and nothing asks where it should run", async ({ context }, info) => {
   planeConfig.composer.requireRevision = true;
-  planeConfig.repoAllowlist = [repo, join(root, "chat")];
+  const chat = addQuestionRepo();
+  const { page, shell, goal } = await composer(context);
+  await expect(shell.getByText("Question, no repository", { exact: true })).toBeVisible();
+  // The place it runs in is not one more thing to choose.
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await expect(shell.getByRole("combobox", { name: "Repository" }).locator("option")).toHaveText(["No repository, just a question", "repo"]);
+  await page.screenshot({ path: info.outputPath("question-options.png") });
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await goal.fill("1+2");
+  await page.screenshot({ path: info.outputPath("question-ready.png") });
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  const [task] = tasksWith("1+2");
+  expect(task!.repo_path).toBe(chat);
+  await h.waitForState(task!.id, "COMPLETED");
+  // The chat goes on without a repository too.
+  const more = page.getByRole("textbox", { name: "Continue this chat" });
+  await expect(more).toBeVisible();
+  await expect(page.getByRole("form", { name: "Continue this chat" })).toContainText("Question, no repository");
+  await page.screenshot({ path: info.outputPath("question-answered.png") });
+  await more.fill("and 2+2");
+  await more.press("Enter");
+  await expect.poll(() => tasksWith("and 2+2").map(t => [t.repo_path, t.conversation_id])).toEqual([[chat, task!.id]]);
+  await h.waitForState(tasksWith("and 2+2")[0]!.id, "COMPLETED");
+});
+
+test("No repository, no place for questions and composer.requireRevision: asks for one before anything is created, and one press sends", async ({ context }, info) => {
+  planeConfig.composer.requireRevision = true;
   const { page, goal } = await composer(context);
   const writes = countWrites(page);
   await goal.fill("1+2");
   await goal.press("Enter");
   const ask = page.getByRole("region", { name: "Choose a repository" });
   await expect(ask).toContainText("Not sent yet. Where should this run?");
-  // The repository for questions comes first, and says what it is for.
-  await expect(ask.getByRole("button")).toHaveText(["chat", "repo"]);
-  await expect(ask).toContainText("questions that aren't about code");
+  await expect(ask.getByRole("button")).toHaveText(["repo"]);
   // Nothing on the screen says it is ready or waits for a confirmation, and no unstarted mission is left behind.
   await expect(page.getByRole("region", { name: "Routing recommendation" })).toHaveCount(0);
   await expect(page.getByText(/Ready to send|awaiting your confirmation/i)).toHaveCount(0);
@@ -291,12 +355,12 @@ test("The preview names the model beside the agent, and an effort only when the 
 test("Metered API billing stops at a preview and starts nothing", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  // The plane's own estimate answer, with billing rewritten to what an OpenRouter or Bedrock route says.
+  // The plane's own preview answer, with billing rewritten to what an OpenRouter or Bedrock route says.
   // Read with the privileged credential: a browser request replayed from Node fails the plane's origin check.
   const api = await h.privileged();
-  await page.route("**/api/tasks/*/estimate", async (route) => {
-    const body = await (await api.get(new URL(route.request().url()).pathname)).json();
-    body.estimate.spend.billing = "api";
+  await page.route("**/api/tasks/preview", async (route) => {
+    const body = await (await api.post("/api/tasks/preview", { data: route.request().postDataJSON() })).json();
+    body.estimate.estimate.spend.billing = "api";
     await route.fulfill({ status: 200, json: body });
   });
   await shell.getByRole("button", { name: "Composer options" }).click();
@@ -306,9 +370,8 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("billed per use");
   await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toBeVisible();
-  const [task] = tasksWith("Refactor the scheduler");
-  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
-  expect(writes.start).toBe(0);
+  expect(tasksWith("Refactor the scheduler")).toHaveLength(0);
+  expect(writes).toEqual({ create: 0, start: 0 });
   await page.screenshot({ path: info.outputPath("chat-send-paid.png"), fullPage: true });
   await api.dispose();
 });
@@ -327,4 +390,9 @@ test("A route that changed before the start stops at a preview and starts nothin
   await expect(proposal.getByRole("alert")).toContainText("The route changed between the proposal and the start");
   const [task] = tasksWith("Tidy the CLI help text");
   expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  // Running the new route starts that same mission.
+  await page.unroute("**/api/tasks/*/start");
+  await proposal.getByRole("button", { name: "Run composed" }).click();
+  await h.waitForState(task!.id, "COMPLETED");
+  expect(tasksWith("Tidy the CLI help text")).toHaveLength(1);
 });

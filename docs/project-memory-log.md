@@ -1687,3 +1687,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part, review or fix that already has a run is left to end by itself, also one that is paused. `POST /api/tasks/:id/cancel` names them in `stillRunning`. Cancel such a task by its own id.
 - Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
 - The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.
+
+## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
+
+- `POST /api/tasks/preview` answers what a mission would get (route, composition, estimate, plan) and writes nothing. It returns a `draftId`; creating with that id keeps the composition digest the person saw. A used id answers 409 `draft_used`. The terminal-style view and `aos` still create the mission first.
+- A preview used to be the only way to store a mission no agent can take. The web can't do that any more; an idea is the place for it.
+- A repository named `chat` in the allowlist is where questions run. The composer picks it alone, hides it from the list and says "Question, no repository". A chat that lost its code repository asks again and never falls back to `chat`.
+- Replying mid-run: Claude Code confirms each message on stdout (`--replay-user-messages`), so it works when the CLI runs as the agent user, with no host change. A receipt that comes minutes later is still recorded (`awaitReceipt`). Off until `sessionInput.enabled: true`; Codex cannot take messages mid-run without its app-server option.
+- The CLI's replay of our own message must never become an agent event.

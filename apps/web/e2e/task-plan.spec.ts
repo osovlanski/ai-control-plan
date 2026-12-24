@@ -42,7 +42,8 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await expect(plan.getByRole("listitem").nth(1)).toContainText("fake-1 on fake-a");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("Independent review");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("no repository");
-  expect(h.built.tasks.list()).toHaveLength(1);
+  // Reading the plan creates nothing; approving it creates the mission and its parts.
+  expect(h.built.tasks.list()).toHaveLength(0);
   // The whole plan and its button are on screen as they arrive, with no scrolling (Playwright's default 1280x720).
   await expect(plan.getByRole("listitem").nth(2)).toBeInViewport({ ratio: 1 });
   await expect(plan.getByRole("button", { name: "Create these 2 parts" })).toBeInViewport({ ratio: 1 });

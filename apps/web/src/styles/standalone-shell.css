@@ -66,24 +66,15 @@
 /* The field heading is absolute inside the Overview column; in this panel it stays in flow. */
 .shell-orbit .map-heading { position: static; margin-top: 24px; }
 .shell-orbit .sphere-scene { margin-top: 0; }
-.shell-followup { padding: 18px; }
-.shell-followup label { display: block; font-size: 13px; color: var(--text-2); }
-.shell-followup textarea { display: block; width: 100%; resize: none; background: transparent; border: 0; margin: 8px 0; }
-.shell-followup textarea::placeholder { color: var(--text-2); opacity: 1; }
-.shell-followup .btn { display: inline-block; margin-top: 12px; }
-/* Flag-gated follow-up controls; absent from the DOM while the capability is off. */
 .shell-followup-off { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text-3); }
-.shell-followup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.shell-followup-actions .fine-print { margin: 0; overflow-wrap: anywhere; }
-/* The follow-ups you sent, read back from the ledger. Absent while the
+/* The replies you sent while the agent worked, read back from the ledger. Absent while the
    capability is off, and absent until this session has one. */
-.shell-inputs { display: grid; gap: 18px; padding: 20px 0; border-top: 1px solid var(--line); }
-.shell-input strong { display: block; color: var(--accent); font-size: 12px; font-weight: 500; }
-.shell-input p { margin: 8px 0 0; white-space: pre-wrap; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.shell-inputs { display: grid; gap: 18px; padding: 20px 0; }
 .delivery-state { margin: 8px 0 0; font-size: 13px; color: var(--tone, var(--text-2)); overflow-wrap: anywhere; }
 /* Guidance, not decoration: it names what the plane will and will not do next. */
 .delivery-guidance { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.7; max-width: 70ch; }
-.shell-input-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.shell-input .delivery-state { margin: 0; }
+.shell-input-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .shell-input-actions:empty { display: none; }
 .shell-workspace :is(a, button, summary, textarea) { scroll-margin-block: 24px; }
 .shell-mission-unavailable { display: grid; gap: 20px; padding-block: 40px; }
@@ -107,8 +98,6 @@
   .shell-welcome { padding: 12px 0; justify-content: flex-start; }
   .shell-new-mission { min-height: calc(100dvh - 320px); }
   .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }
-  /* A sticky follow-up box covers the mission title on a phone: let it scroll with the page. */
-  .shell-followup.shell-dock { position: static; max-height: none; }
   /* An open mission owns the phone: its history slides over it from a button in the header. */
   .shell-mission-bar .shell-history-open { display: grid; }
   /* No room beside the title and the state; "Open all details" under How it got here is the same link. */

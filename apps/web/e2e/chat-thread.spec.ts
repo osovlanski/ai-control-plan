@@ -143,6 +143,6 @@ test("a running mission keeps the session follow-up line, not the chat composer"
   await goal.fill("Rename the config loader [FAKE:APPROVAL]");
   await goal.press("Enter");
   await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
-  await expect(shell.getByText("Replying to the agent isn't available yet.")).toBeVisible({ timeout: 15_000 });
+  await expect(shell.getByText("You can write again when the agent finishes.")).toBeVisible({ timeout: 15_000 });
   await expect(shell.getByRole("form", { name: "Continue this chat" })).toHaveCount(0);
 });

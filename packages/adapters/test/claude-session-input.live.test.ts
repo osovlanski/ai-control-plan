@@ -20,7 +20,7 @@ import { ClaudeAdapter, ClaudeCodeSessionInputAdapter, transcriptUuid } from "..
 const LIVE = process.env.LIVE_CLAUDE_SESSION_INPUT === "1";
 
 describe.skipIf(!LIVE)("live Claude Code CLI — real delivery acknowledgement", () => {
-  it("delivers a session-addressed message into a running turn and proves it from the CLI's transcript", async () => {
+  it("delivers a session-addressed message into a running turn and proves it from the CLI's own record", async () => {
     const workdir = mkdtempSync(join(tmpdir(), "live-session-input-"));
     const agent = new ClaudeAdapter("claude-live" as AssistantId, undefined, { liveInput: true });
     const spec: RunSpec = {
@@ -60,7 +60,7 @@ describe.skipIf(!LIVE)("live Claude Code CLI — real delivery acknowledgement",
     expect(receipt).toMatchObject({
       messageId,
       ackLevel: "provider-accepted",
-      reference: `transcript:${live.providerSessionRef}#${uuid}`,
+      reference: `replay:${live.providerSessionRef}#${uuid}`,
     });
     // The same evidence answers a cold reconciliation, which is what makes
     // restart correctness work against a real process.

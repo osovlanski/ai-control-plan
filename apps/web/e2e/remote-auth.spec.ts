@@ -78,17 +78,17 @@ test("the private link shows sign-in first, then the owner lands on the mission 
   expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/", domain: CANONICAL_HOST });
 });
 
-test("a command from the UI carries the CSRF token and runs once", async ({ page }) => {
+test("a command from the UI carries the CSRF token, and a preview leaves no mission", async ({ page }) => {
   await page.goto(`${rig.canonicalOrigin}/#/shell`);
   await signIn(page);
   const posts: Array<{ url: string; csrf: string | undefined }> = [];
-  page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/tasks") posts.push({ url: r.url(), csrf: r.headers()["x-csrf-token"] }); });
+  page.on("request", (r) => { if (r.method() === "POST" && /^\/api\/tasks(\/preview)?$/.test(new URL(r.url()).pathname)) posts.push({ url: r.url(), csrf: r.headers()["x-csrf-token"] }); });
   await page.getByRole("form", { name: "Command" }).getByRole("textbox").fill("Created from the phone over the private link");
   await page.getByRole("form", { name: "Command" }).getByRole("button", { name: "Preview routing", exact: true }).click();
   await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
-  expect(posts).toHaveLength(1);
+  expect(posts.map(p => new URL(p.url).pathname)).toEqual(["/api/tasks/preview"]);
   expect(posts[0]!.csrf).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-  expect(tasks().filter((t) => t.goal === "Created from the phone over the private link")).toHaveLength(1);
+  expect(tasks().filter((t) => t.goal === "Created from the phone over the private link")).toEqual([]);
   await shot(page, "3-command-from-phone");
 });
 
@@ -233,10 +233,12 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     await composer.getByRole("button", { name: "Preview routing" }).click();
     const recommendation = workspace.getByRole("region", { name: "Routing recommendation" });
     await expect(recommendation.getByRole("heading", { name: /^Ready to send to Claude/ })).toBeVisible();
-    const mission = rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string };
-    const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);
-    expect(runs()).toEqual([]);
+    const stored = () => rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string } | undefined;
+    expect(stored()).toBeUndefined();
     await recommendation.getByRole("button", { name: "Run recommended", exact: true }).click();
+    await expect.poll(stored).toBeDefined();
+    const mission = stored()!;
+    const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);
 
     const isStream = (response: { url(): string; status(): number }) =>
       new URL(response.url()).pathname === `/api/tasks/${mission.id}/events/stream` && response.status() === 200;

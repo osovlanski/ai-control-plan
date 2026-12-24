@@ -1,8 +1,8 @@
 import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ApiError, api, failureText, repeatLostWrite, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, isChatRepo, quickRepos, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { ApiError, api, failureText, repeatLostWrite, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
+import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
@@ -17,10 +17,11 @@ import { Button, Field, QuotaBar, tokens } from "./ui.jsx";
 type Composition =
   | { state: "none" }
   | { state: "off" }
-  | { state: "ready"; preview: CompositionPreview }
+  | { state: "ready"; preview: DraftComposition }
   | { state: "error"; message: string };
 
-export const composeFor = async (taskId: string, assistantId?: string): Promise<Composition> => {
+/** The composition of a stored mission. A preview brings its own. */
+export const composeFor = async (taskId: string, assistantId?: string): Promise<Extract<Composition, { state: "off" | "error" }> | { state: "ready"; preview: CompositionPreview }> => {
   const workspace = await api.workspace().catch(() => undefined);
   if (workspace?.composer?.enabled === false) return { state: "off" };
   try {
@@ -38,6 +39,12 @@ export interface NewTaskDraftHandle {
 
 /** conversation-v1 (API 2.42): the chat a message continues, and the repository its last mission used. */
 export interface ChatThread { id: string; repoPath: string | null }
+
+/**
+ * The mission on screen. Until the person runs or splits it, it exists only here: `id` is the id the plane
+ * reserved for it in the preview, and `created` says whether a create has already used it.
+ */
+interface Draft { id: string; request: MissionRequest; key: string; plan?: OperatorPlan; created: boolean }
 
 export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, active = true }: {
   onStarted: (taskId: string) => void;
@@ -61,14 +68,13 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const [repoPath, setRepoPath] = useState("");
   const [profile, setProfile] = useState("auto");
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
-  /** One logical Preview, kept across a retry for the same reason as `sendKey`. */
-  const createKey = useRef<string | undefined>(undefined);
-  /** One logical Send, kept across a retry so a lost response never makes a second task or run. */
-  const sendKey = useRef<string | undefined>(undefined);
+  /** One logical Send that passed the guard, kept across a retry so a lost response never makes a second task or run. */
+  const cleared = useRef<{ draft: Draft; confirm: { assistantId: string; compositionDigest: string } } | undefined>(undefined);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   /** The assistants a leading @mention may name, read once per composer. */
   const [agents, setAgents] = useState<MentionTarget[]>([]);
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const taskId = draft?.id ?? null;
   const [explanation, setExplanation] = useState<RoutingExplanation | null>(null);
   const [composition, setComposition] = useState<Composition>({ state: "none" });
   /** The assistant the operator asked to compose on instead of the recommended one. */
@@ -81,9 +87,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   // Technical details stay folded unless something in them needs a look.
   const [techOpen, setTechOpen] = useState(false);
   const invalidatePreview = () => {
-    createKey.current = undefined;
-    sendKey.current = undefined;
-    setTaskId(null);
+    cleared.current = undefined;
+    setDraft(null);
     setExplanation(null);
     setComposition({ state: "none" });
     setTarget(undefined);
@@ -150,95 +155,109 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     if (mention.kind === "error") { setError(mention.message); return undefined; }
     return { goal: mention.goal, ...(mention.kind === "agent" ? { overrides: { assistantId: mention.assistantId } } : {}) };
   };
+  const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
-  /** Shows the route and composition for a task that already exists: the same reads Preview makes. */
-  const loadPreview = async (id: string) => {
-    setTaskId(id);
+  const requestFor = (asked: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
+    ...asked,
+    constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
+    repoPath: repo || undefined,
+    profile,
+    ...thread,
+  });
+
+  /** Shows a mission nobody has created. */
+  const show = (previewed: MissionPreview, mission: MissionRequest) => {
+    setDraft({ id: previewed.draftId, request: mission, key: newSendKey(), plan: previewed.plan, created: false });
     setTarget(undefined);
-    // The composition preview routes the task itself and records that decision, so it is read back
+    setComposition(previewed.composition ? { state: "ready", preview: previewed.composition } : { state: "off" });
+    setExplanation(previewed.explanation);
+  };
+
+  /** Shows the current route of a mission that was already created but did not start. */
+  const showCreated = async (mission: Draft) => {
+    setDraft({ ...mission, plan: undefined, created: true });
+    setTarget(undefined);
+    // The composition routes the task itself and records that decision, so it is read back
     // rather than routed a second time. With the composer off, routing is all there is.
-    const composed = await composeFor(id);
+    const composed = await composeFor(mission.id);
     setComposition(composed);
     const recorded = composed.state === "ready" && composed.preview.routingDecisionId !== null
-      ? (await api.routing(id)).at(-1)?.explanation
+      ? (await api.routing(mission.id)).at(-1)?.explanation
       : undefined;
-    setExplanation(recorded ?? await api.route(id));
+    setExplanation(recorded ?? await api.route(mission.id));
+    onPreviewed();
+  };
+
+  /** Turns the mission on screen into a stored one. Repeating it is safe: the key makes it the same mission. */
+  const create = async (mission: Draft) => {
+    if (mission.created) return;
+    await repeatLostWrite(() => api.createTask({ ...mission.request, draftId: mission.id, idempotencyKey: mission.key, ...(sourceIdea ? { sourceIdea } : {}) }));
+    mission.created = true;
     onPreviewed();
   };
 
   /**
-   * With `composer.requireRevision` the plane refuses every mission that has no repository, so a send
-   * asks for one before any request. Preview still works without one: it shows the route and starts nothing.
+   * Where the message runs. With no repository chosen it goes to the workspace's place for questions, without
+   * asking, unless this chat was about a repository that can't be named any more. A workspace that has none and refuses missions without a repository (`composer.requireRevision`)
+   * is the only one where a send still has to ask; `null` then.
    */
-  const mustChooseRepo = async (repo: string) => {
-    if (repo) return false;
+  const placeFor = async (repo: string): Promise<string | null> => {
+    if (repo) return repo;
     const read = workspace ?? await api.workspace().catch(() => null);
-    if (!read || read.composer?.enabled === false || read.composer?.requireRevision !== true) return false;
-    setWorkspace(read);
-    setError(null);
-    setNotice(null);
-    setAskRepo(true);
-    return true;
+    if (read) setWorkspace(read);
+    const allowlist = read?.repoAllowlist ?? [];
+    const question = questionRepo(allowlist);
+    if (question && !lostRepo(allowlist, conversation?.repoPath ?? null)) return question;
+    return read?.composer?.enabled !== false && read?.composer?.requireRevision === true ? null : "";
   };
 
   /**
-   * Send (D1): create with a proposal, check it (D2, chat-send.ts), and start exactly that route with
-   * `confirm`. Anything the guard will not start stops at the preview with the reason. Both requests carry
-   * idempotency keys, so pressing Send again after a failure resumes the same request.
+   * Send (D1): preview, check it (D2, chat-send.ts), then create and start exactly that route with `confirm`.
+   * Anything the guard will not start stops at the preview with the reason, and no mission exists. The create
+   * and the start carry idempotency keys, so pressing Send again after a failure resumes the same request.
    */
-  const send = async (repo = repoPath.trim()) => {
+  const send = async (chosen = repoPath.trim()) => {
     if (busy || !goal.trim() || taskId) return;
     voice.abort();
     setOptionsOpen(false);
     const asked = request();
     if (!asked) return;
-    if (await mustChooseRepo(repo)) return;
-    if (!repo) {
-      await previewRoute();
-      setNotice("No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository.");
-      return;
-    }
     setError(null);
     setNotice(null);
     setBusy(true);
-    const key = sendKey.current ??= newSendKey();
     try {
-      const created = await repeatLostWrite(() => api.createTask({
-        ...asked,
-        constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
-        repoPath: repo,
-        profile,
-        propose: true,
-        idempotencyKey: key,
-        ...thread,
-        ...(agentLane ? { runAs: "agent" as const } : {}),
-        ...(sourceIdea ? { sourceIdea } : {}),
-      }));
-      rememberRepo(repo);
-      const estimate = created.proposal?.eligible
-        ? await api.estimate(created.taskId).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
-        : undefined;
-      // A named agent the plane did not choose stops first; then the same guard as automatic routing (paid, digest, estimate).
-      const decision = (mention.kind === "agent" ? mentionDecision(mention.assistantId, created.proposal) : undefined)
-        ?? sendDecision(created.proposal, estimate);
-      if (decision.kind === "preview") {
-        await loadPreview(created.taskId);
-        setNotice(decision.reason);
-        return;
+      const repo = await placeFor(chosen);
+      if (repo === null) { setAskRepo(true); return; }
+      if (!cleared.current) {
+        const mission: MissionRequest = { ...requestFor(asked, repo), ...(repo && agentLane ? { runAs: "agent" as const } : {}) };
+        const previewed = await api.previewTask(mission);
+        // A named agent the plane did not choose stops first; then the same guard as automatic routing (paid, digest, estimate).
+        const decision = !repo
+          ? { kind: "preview" as const, reason: "No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository." }
+          : (mention.kind === "agent" ? mentionDecision(mention.assistantId, previewed.explanation) : undefined) ?? sendDecision(previewed);
+        if (decision.kind === "preview") {
+          show(previewed, mission);
+          setNotice(decision.reason);
+          return;
+        }
+        cleared.current = { draft: { id: previewed.draftId, request: mission, key: newSendKey(), created: false }, confirm: decision.confirm };
       }
+      const { draft: mission, confirm } = cleared.current;
+      await create(mission);
+      rememberRepo(chosen);
       try {
-        await repeatLostWrite(() => api.start(created.taskId, undefined, decision.confirm.compositionDigest, { confirm: decision.confirm, idempotencyKey: startKeyFor(key) }));
+        await repeatLostWrite(() => api.start(mission.id, undefined, confirm.compositionDigest, { confirm, idempotencyKey: startKeyFor(mission.key) }));
       } catch (e) {
         if (e instanceof ApiError && e.reason === "route_changed") {
-          await loadPreview(created.taskId);
+          await showCreated(mission);
           setNotice("The route changed between the proposal and the start, so nothing started. Review the new route, then run it.");
           return;
         }
         throw e;
       }
-      onStarted(created.taskId);
+      onStarted(mission.id);
       reset();
     } catch (e) {
       setError(`${failureText(e)} Press Send again to retry this same request; it will not start a second mission.`);
@@ -251,34 +270,23 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     voice.abort();
     setOptionsOpen(false);
     setError(null);
-    const asked = taskId ? { goal } : request();
+    const asked = request();
     if (!asked) return;
     setBusy(true);
-    const key = createKey.current ??= newSendKey();
     try {
-      const created = taskId
-        ? { taskId }
-        : await repeatLostWrite(() => api.createTask({
-            ...asked,
-            constraints: constraints
-              .split("\n")
-              .map((c) => c.trim())
-              .filter(Boolean),
-            repoPath: repoPath.trim() || undefined,
-            profile,
-            ...thread,
-            idempotencyKey: key,
-            ...(sourceIdea ? { sourceIdea } : {}),
-          }));
+      if (draft?.created) { await showCreated(draft); setNotice(null); return; }
+      const mission = requestFor(asked, await placeFor(repoPath.trim()) ?? "");
+      const previewed = await api.previewTask(mission);
       setNotice(null);
-      await loadPreview(created.taskId);
+      show(previewed, mission);
     } catch (e) {
-      setError(`${failureText(e)} Press Preview routing again to retry this same request; it will not create a second mission.`);
+      setError(`${failureText(e)} Nothing was created. Press Preview routing to try again.`);
     } finally {
       setBusy(false);
     }
   };
 
+  const choices = (workspace?.repoAllowlist ?? []).slice(0, 6);
   const eligible = explanation?.candidates.filter((c) => c.passedFilters) ?? [];
   const composed = composition.state === "ready" && composition.preview.outcome.status === "composed" ? composition.preview : null;
   // With composer.requireRevision the plane refuses a start that carries no revision (422), so a preview
@@ -294,12 +302,13 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
-    if (!taskId) return;
+    if (!draft) return;
     setError(null);
     setBusy(true);
     try {
-      await api.startParallel(taskId, eligible.map((c) => c.assistantId), mode);
-      onStarted(taskId);
+      await create(draft);
+      await api.startParallel(draft.id, eligible.map((c) => c.assistantId), mode);
+      onStarted(draft.id);
       reset();
     } catch (e) {
       setError((e as Error).message);
@@ -310,13 +319,14 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   /** Runs what was previewed. With a composition, the digest the operator saw is what the plane must reproduce. */
   const start = async (assistantId?: string) => {
-    if (!taskId) return;
+    if (!draft) return;
     setError(null);
     setNotice(null);
     setBusy(true);
     try {
-      await api.start(taskId, assistantId ?? target, composed?.compositionDigest ?? undefined);
-      onStarted(taskId);
+      await create(draft);
+      await api.start(draft.id, assistantId ?? target, composed?.compositionDigest ?? undefined);
+      onStarted(draft.id);
       reset();
     } catch (e) {
       if (e instanceof ApiError && e.reason === "composition_drift") {
@@ -334,14 +344,23 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   /** Composes on another assistant and shows it, so the operator confirms what will really run. */
   const composeOn = async (assistantId: string, recommended = false) => {
-    if (!taskId) return;
+    if (!draft) return;
     setError(null);
     setNotice(null);
     setBusy(true);
     try {
       // The recommended route is composed without an override, so it is the plane's own choice again.
-      setComposition(await composeFor(taskId, recommended ? undefined : assistantId));
-      setTarget(recommended ? undefined : assistantId);
+      const on = recommended ? undefined : assistantId;
+      if (draft.created) setComposition(await composeFor(draft.id, on));
+      else {
+        const previewed = await api.previewTask({ ...draft.request, ...(on ? { on } : {}) });
+        show(previewed, draft.request);
+        // The recommendation stays on screen beside what was chosen instead of it.
+        if (on) setExplanation(explanation);
+      }
+      setTarget(on);
+    } catch (e) {
+      setError(failureText(e));
     } finally {
       setBusy(false);
     }
@@ -384,7 +403,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           </button>}
         </div>
         <div className="shell-composer-secondary">
-          <span className="shell-repo-label" title={repoPath || undefined}>{repoPath.trim() ? repoLabel(repoPath.trim()) : "No repository"}</span>
+          <span className="shell-repo-label" title={repoPath || undefined}>{repoPath.trim() ? repoLabel(repoPath.trim()) : asksFreely ? "Question, no repository" : "No repository"}</span>
           <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : profile === "auto" ? "Automatic routing" : profile.replaceAll("-", " ")}</span>
           <button className="shell-composer-link" type="submit" disabled={busy || !goal.trim()}>
             {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
@@ -396,7 +415,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div id={optionsId} className="shell-composer-options" hidden={!optionsOpen}>
           <Field label="Repository">
             <select disabled={busy} value={repoPath.trim()} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }}>
-              <option value="">No repository</option>
+              <option value="">{asksFreely ? "No repository, just a question" : "No repository"}</option>
               {repoChoices(workspace?.repoAllowlist ?? [], repoPath).map(entry => <option key={entry} value={entry}>{repoLabel(entry)}</option>)}
             </select>
           </Field>
@@ -427,7 +446,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div id={helpId} className="shell-composer-help fine-print" hidden={!helpOpen}>
           {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
           <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
-          <p>Paid routes, unconfirmable routes and missions without a repository stop for review.</p>
+          <p>{asksFreely ? "A question needs no repository. Paid and unconfirmable routes stop for review." : "Paid routes, unconfirmable routes and missions without a repository stop for review."} A preview creates nothing.</p>
           {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
         </div>
         {voice.listening && <p className="shell-composer-voice-status fine-print" role="status">Listening… Dictation never sends automatically.</p>}
@@ -437,12 +456,12 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       {askRepo && <section className="shell-proposal shell-ask-repo" aria-label="Choose a repository">
         <div role="status">
           <h2 className="shell-ready-title">Not sent yet. Where should this run?</h2>
-          <p>{quickRepos(workspace?.repoAllowlist ?? []).length === 0
+          <p>{choices.length === 0
             ? "Every mission here runs in a repository, and this workspace has none to choose from. Add one to its configuration first."
-            : `Every mission here runs in a repository. Choose one and your message is sent.${(workspace?.repoAllowlist ?? []).some(isChatRepo) ? " “chat” is for questions that aren't about code." : ""}`}</p>
+            : "Every mission here runs in a repository. Choose one and your message is sent."}</p>
         </div>
         <div className="shell-ask-repo-choices">
-          {quickRepos(workspace?.repoAllowlist ?? []).map(entry => <Button key={entry} variant={isChatRepo(entry) ? undefined : "secondary"} disabled={busy}
+          {choices.map(entry => <Button key={entry} variant="secondary" disabled={busy}
             onClick={() => { setRepoPath(entry); setAskRepo(false); void send(entry); }}>{repoLabel(entry)}</Button>)}
         </div>
       </section>}
@@ -466,7 +485,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
             : "This mission could not be prepared, so it can't run here. Technical details says why."}</p>}
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
-        {taskId && <TaskPlan taskId={taskId} onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
+        {draft && <TaskPlan key={draft.id} taskId={draft.id} draft={draft.plan && { plan: draft.plan, create: () => create(draft) }}
+          onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(draft.id)}`; }} />}
         {composition.state === "error" && <p role="alert" className="error">Composition preview unavailable: {composition.message}</p>}
         <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
           <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>
@@ -534,7 +554,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             ))}
             {eligible.length > 1 && <div className="shell-parallel">
               <p className="fine-print">Parallel execution runs multiple candidates. Choose it deliberately.</p>
-              <p className="fine-print">{composition.state === "off" || !repoPath.trim()
+              <p className="fine-print">{composition.state === "off" || !draft?.request.repoPath
                 ? "Compare and Race start on routing only because the Composer is off or this task has no repository."
                 : composition.state === "ready"
                   ? "Compare and Race compose a separate revision and profile for each candidate, each with an equal share of the remaining task token and cost budget. Runtime limits apply per run."

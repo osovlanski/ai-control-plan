@@ -669,7 +669,33 @@ export class SessionInputService {
         this.endAttempt(attemptId, "unknown", null, diagnostic(err));
         this.markUnknown(this.get(row.id)!, attemptId, diagnostic(err), session);
       })();
+      void this.settleLate(row.id, attemptId, session, adapter, capabilities);
       return this.get(row.id);
+    }
+  }
+
+  /**
+   * The provider's answer when it comes after `deliver` stopped waiting. It only ever records what the
+   * provider said about THIS attempt: nothing is sent, and a row someone settled meanwhile is left alone.
+   */
+  private async settleLate(
+    messageId: string,
+    attemptId: string,
+    session: SessionRecord,
+    adapter: SessionInputAdapter,
+    capabilities: SessionInputCapabilities,
+  ): Promise<void> {
+    const open = () => {
+      const row = this.get(messageId);
+      return row?.state === "accepted" && row.deliveryUnknown && this.attempts(messageId).at(-1)?.attemptId === attemptId ? row : undefined;
+    };
+    try {
+      const receipt = await adapter.awaitReceipt?.(this.target(session), messageId);
+      if (receipt && open()) this.recordReceipt(messageId, attemptId, receipt, capabilities, session);
+    } catch (err) {
+      if (!(err instanceof SessionInputRejectedError) || !this.db.open) return;
+      const row = open();
+      if (row) this.db.transaction(() => this.settleWithin(row, "rejected", err.reason, session, attemptId))();
     }
   }
 
