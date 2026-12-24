@@ -29,6 +29,7 @@ const FAILURE_HINT: Record<string, string> = {
   no_repository: "a revision needs a repository, and this task has none",
   legacy_execution_path: "only the Harness execution path carries a revision",
   no_worktree_identity: "the plane cannot identify the task's worktree",
+  review_profile: "a review runs under its own fixed read-only profile",
   no_snapshot: "no registry snapshot exists yet",
 };
 const hint = (reason: string | null | undefined) => (reason && FAILURE_HINT[reason] ? ` (${FAILURE_HINT[reason]})` : "");

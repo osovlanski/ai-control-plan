@@ -310,10 +310,20 @@ describe("what may be reviewed, and by whom it may be asked", () => {
     await vi.waitFor(async () => expect((await read(sub)).reviews).toMatchObject([{ state: "completed" }]), { timeout: 10_000 });
   });
 
-  it("refuses in a workspace where every run needs a composed profile", async () => {
+  it("stands in for the composed profile where every run needs one, and a fix is composed", async () => {
     await boot({ requireRevision: true });
-    const { taskId } = rig.built.tasks.create({ goal: "x", repoPath: rig.repo });
-    expect((await post(taskId)).json()).toMatchObject({ reason: "composer_revision_required" });
+    const target = await finished(goal(report({ findings: [blocker] })));
+    const r = await reviewed(target);
+    const run = runs.at(-1)!.run;
+    expect({ mode: run.permissionPolicy.mode, isolation: run.isolation, profile: run.profile }).toEqual({ mode: "read-only", isolation: "review", profile: undefined });
+    const attempts = rig.db.prepare("SELECT outcome, reason FROM composition_attempts WHERE task_id = ?");
+    expect(attempts.all(r.reviewTaskId)).toEqual([{ outcome: "skipped", reason: "review_profile" }]);
+    const fix = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${target}/reviews/${r.id}/fix`, headers: rig.auth(), payload: {} });
+    expect(fix.statusCode, fix.body).toBe(201);
+    const { fixTaskId } = fix.json<{ fixTaskId: string }>();
+    await terminal(fixTaskId);
+    expect(attempts.all(fixTaskId)).toEqual([{ outcome: "persisted", reason: null }]);
+    expect(rig.db.prepare("SELECT composition_revision_id IS NOT NULL AS bound FROM runs WHERE task_id = ?").all(fixTaskId)).toEqual([{ bound: 1 }]);
   });
 
   it("refuses bad input and a narrow credential", async () => {

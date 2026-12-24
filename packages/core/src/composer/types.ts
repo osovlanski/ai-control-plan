@@ -285,7 +285,7 @@ export type ComposerOutcome =
   | { status: "skipped"; reason: UnbindableReason };
 
 /** Why a start can never carry a revision (`Orchestrator.compositionUnbindable`). */
-export type UnbindableReason = "legacy_execution_path" | "no_repository" | "no_worktree_identity";
+export type UnbindableReason = "legacy_execution_path" | "no_repository" | "no_worktree_identity" | "review_profile";
 
 export interface ComposeResult {
   outcome: ComposerOutcome;

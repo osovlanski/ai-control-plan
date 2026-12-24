@@ -28,7 +28,7 @@ const AUDIT_BLOB_MAX = 1024 * 1024;
 export type ReviewRefusal =
   | "not_found" | "invalid_input" | "target_is_review" | "target_running" | "no_repository" | "no_commit" | "no_changes" | "agent_lane_unsupported"
   | "review_not_found" | "no_report" | "review_stale" | "nothing_to_fix" | "fix_exists" | "repo_not_allowed" | "fixer_not_eligible"
-  | "review_running" | "loop_running" | "already_passed" | "no_plane_checks" | "unknown_assistant" | "no_independent_reviewer" | "reviewer_not_isolated" | "reviewer_not_eligible" | "composer_revision_required";
+  | "review_running" | "loop_running" | "already_passed" | "no_plane_checks" | "unknown_assistant" | "no_independent_reviewer" | "reviewer_not_isolated" | "reviewer_not_eligible";
 
 export class ReviewError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 422, readonly reason: ReviewRefusal, message: string, readonly extra: Record<string, unknown> = {}) {
@@ -60,8 +60,6 @@ export interface ReviewDeps {
   repoAllowed(repoPath: string): boolean;
   /** Resolves once the task's completion checkpoint, if one is being written, is committed. */
   settled(taskId: string): Promise<void>;
-  /** `composer.requireRevision`: no run without a composed profile, and a review runs without one on purpose. */
-  revisionRequired: boolean;
   now(): Date;
   log?: { warn(obj: object, msg: string): void };
 }
@@ -190,7 +188,6 @@ export class ReviewService {
       return new ReviewError(409, "nothing_to_fix", "the review has no blocking or major finding, no unmet criterion and no failed check");
     }
     if (!this.d.repoAllowed(tasks.get(r.target_task_id)!.repo_path!)) return new ReviewError(409, "repo_not_allowed", "the task's repository is not in the workspace allowlist");
-    if (this.d.revisionRequired) return new ReviewError(409, "composer_revision_required", "composer.requireRevision is on, and a fix runs without a composed profile");
     return undefined;
   }
 
@@ -267,14 +264,15 @@ export class ReviewService {
     return texts.map((text, i) => ({ id: `C${i + 1}`, text: redactText(text.trim()).slice(0, max.criterionChars) }));
   }
 
+  isReview(taskId: string): boolean { return !!this.d.db.prepare("SELECT 1 FROM task_reviews WHERE review_task_id = ?").get(taskId); }
+
   /** What refuses every review of a task, now or later. */
   private refuseAlways(targetId: string): void {
     const target = this.d.tasks.get(targetId)!;
-    if (this.d.db.prepare("SELECT 1 FROM task_reviews WHERE review_task_id = ?").get(targetId)) throw new ReviewError(409, "target_is_review", "a review is not reviewed");
+    if (this.isReview(targetId)) throw new ReviewError(409, "target_is_review", "a review is not reviewed");
     if (!target.repo_path) throw new ReviewError(409, "no_repository", "the task has no repository, so there is no commit to review");
     // P0-A2: code an agent-user task wrote is not handed to a process of the plane user.
     if (target.run_as === "agent") throw new ReviewError(409, "agent_lane_unsupported", "a task that runs as the agent user cannot be reviewed on this lane yet");
-    if (this.d.revisionRequired) throw new ReviewError(409, "composer_revision_required", "composer.requireRevision is on, and a review runs without a composed profile");
   }
 
   /** API 2.52: a loop may be asked for before the work has ended, but not on work that no review or fix may touch. */

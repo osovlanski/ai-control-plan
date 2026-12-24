@@ -529,7 +529,7 @@ export interface OperatorPlan {
   review?: {
     goal: string;
     after: OperatorPlanPart["id"][];
-    status: "expected" | "undecided" | "no-eligible-reviewer" | "no_repository" | "agent_lane_unsupported" | "composer_revision_required";
+    status: "expected" | "undecided" | "no-eligible-reviewer" | "no_repository" | "agent_lane_unsupported";
     reviewers: string[];
   } | null;
   /** API 2.53: who does what, and whether a second vendor is worth its quota. Null once the task is not a proposal any more. */

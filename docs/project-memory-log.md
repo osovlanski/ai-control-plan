@@ -1625,6 +1625,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A mission that is not split gets the same offer on its own, through the existing review-loop route. A mission that needs no second vendor shows nothing.
 - Not built: the third reviewer for critical work or a disputed finding, and raising the tier from the finished diff.
 
+## 2026-12-24: reviews and fixes run where every run needs a composed profile (API 2.54)
+
+- `composer.requireRevision` no longer refuses reviews, fixes and loops. **The owner chose the fixed review profile** over composing one per review. A review keeps its fixed isolation, which is stricter than any composed profile and stands in for a revision; its attempt row says `skipped` / `review_profile`. A fix is ordinary work, so it is composed like any start, and it does not start when no revision is possible.
+- The router's partial-profile filter (`permitPartial` off, so every Codex) does not apply to a review, which binds no composed profile. The test rig permits ambient profiles and hid this; the drive on a real plane and Cockpit found that no Codex could review.
+- With the composer on and the setting off, a fix is composed too, and runs route-only when composition fails, like any other start.
+
 ## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
 
 - The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
