@@ -39,7 +39,7 @@ describe("api server", () => {
     const res = await app.inject({ method: "GET", url: "/api/meta", headers: bearer() });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      apiVersion: "2.53",
+      apiVersion: "2.54",
       eventVersion: "1.0",
       authRequired: true,
       capabilities: [
@@ -113,6 +113,21 @@ describe("api server", () => {
     const on = await built.app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
     expect(on.json().execution).toEqual({ agentUser: true });
     expect(on.body).not.toContain("FAKE-");
+  });
+
+  it.each([
+    { applyEffort: false, single: true, applies: false },
+    { applyEffort: true, single: false, applies: false },
+    { applyEffort: true, single: true, applies: true },
+  ])("says whether a start hands over the planned effort: %j (2.54)", async ({ applyEffort, single, applies }) => {
+    const config = loadConfig({ AGENT_PLANE_HOME: home });
+    config.models.selection.applyEffort = applyEffort;
+    config.execution.harnessModes = { single };
+    db = openDb(config.dbPath);
+    built = buildServer({ config, db });
+    built.registry.init();
+    const res = await built.app.inject({ method: "GET", url: "/api/workspace", headers: bearer() });
+    expect(res.json().routing).toEqual({ appliesEffort: applies });
   });
 
   it("seeds default assistants from config", async () => {

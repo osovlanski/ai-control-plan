@@ -43,7 +43,14 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await expect(plan.getByRole("listitem").nth(2)).toContainText("Independent review");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("no repository");
   expect(h.built.tasks.list()).toHaveLength(1);
-  await page.screenshot({ path: info.outputPath("plan.png"), fullPage: true });
+  // The whole plan and its button are on screen as they arrive, with no scrolling (Playwright's default 1280x720).
+  await expect(plan.getByRole("listitem").nth(2)).toBeInViewport({ ratio: 1 });
+  await expect(plan.getByRole("button", { name: "Create these 2 parts" })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath("plan.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("plan-phone.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await plan.getByRole("button", { name: "Create these 2 parts" }).click();
   const parts = page.getByRole("region", { name: "Mission parts" });

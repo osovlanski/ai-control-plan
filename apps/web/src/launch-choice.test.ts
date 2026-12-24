@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import type { RoutingExplanation } from "./api.js";
+import { launchChoice } from "./launch-choice.js";
+
+const explain = (choice: object, observed?: string) => ({
+  candidates: [], ruleFired: "auto", chosen: "personal-claude",
+  modelRecommendation: {
+    effortPlan: { choices: [{ assistantId: "personal-claude", ...choice }] },
+    candidates: [{ assistantId: "personal-claude", selector: "opus", identity: { effort: observed ? { basis: "observed-effort", value: observed } : { basis: "unknown", value: "unknown" } } }],
+  },
+}) as unknown as RoutingExplanation;
+const planned = { ladder: "claude-code", basis: "profile-rule", effort: "high", reason: "" };
+
+describe("who would run it, before it starts", () => {
+  it("names the model and the effort when the start fixes both, and adds no note", () => {
+    expect(launchChoice(explain(planned), "personal-claude", "opus", true)).toEqual({ headline: "Claude · Opus · high effort", note: null });
+  });
+  it("never shows a planned effort the plane does not hand over", () => {
+    expect(launchChoice(explain(planned), "personal-claude", "opus", false)).toEqual({ headline: "Claude · Opus", note: "Claude picks the effort when it starts." });
+    const codex = explain({ ...planned, ladder: "codex" });
+    expect(launchChoice(codex, "personal-claude", "opus", true).headline).toBe("Claude · Opus");
+  });
+  it("offers what recent runs used as an expectation, for that model only", () => {
+    expect(launchChoice(explain(planned, "medium"), "personal-claude", "opus", false).note)
+      .toBe("Claude picks the effort when it starts. Its recent runs used medium effort.");
+    expect(launchChoice(explain(planned, "medium"), "personal-claude", null, false))
+      .toEqual({ headline: "Claude", note: "Claude picks the model and effort when it starts." });
+  });
+  it("shows a level the workspace pins, and copes with a decision that has no recommendation", () => {
+    expect(launchChoice(explain({ basis: "workspace-config", effort: "low" }), "personal-claude", "opus", false).headline).toBe("Claude · Opus · low effort");
+    expect(launchChoice({ candidates: [], ruleFired: "auto" }, "team-codex", "gpt-5.6", true)).toEqual({ headline: "Codex · gpt-5.6", note: "Codex picks the effort when it starts." });
+  });
+});

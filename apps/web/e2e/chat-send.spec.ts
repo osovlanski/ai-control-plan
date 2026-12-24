@@ -20,7 +20,7 @@ let repo: string;
 let cockpit: FakeCockpit;
 let h: Harness;
 /** The live plane config, so a test can switch `composer.requireRevision` the way an operator's config does. */
-let planeConfig: { composer: { requireRevision: boolean }; repoAllowlist: string[] };
+let planeConfig: { composer: { requireRevision: boolean }; repoAllowlist: string[]; models: { selection: { applyEffort?: true } } };
 let consoleErrors: string[];
 
 test.beforeEach(async ({ context }) => {
@@ -199,6 +199,36 @@ test("No repository with composer.requireRevision: asks for one before anything 
   await h.waitForState(task!.id, "COMPLETED");
   expect(tasksWith("1+2")).toHaveLength(1);
   expect(writes.start).toBe(1);
+});
+
+test("The preview names the model beside the agent, and an effort only when the start fixes it", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  const title = proposal.getByRole("heading", { name: /^Ready to send to / });
+  await goal.fill("Refactor the parser across modules");
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await page.getByRole("button", { name: "Preview routing" }).click();
+  await expect(proposal.getByRole("button", { name: "Run composed" })).toBeVisible();
+  // The decision planned an effort, but this plane does not hand it over: it must not look decided.
+  await expect(title).toHaveText(/^Ready to send to fake-a · \S+$/);
+  await expect(proposal).toContainText("fake-a picks the effort when it starts.");
+  await page.screenshot({ path: info.outputPath("model-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await title.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("model-phone.png") });
+
+  planeConfig.models.selection.applyEffort = true;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.reload();
+  await goal.fill("Refactor the parser across modules again");
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await page.getByRole("button", { name: "Preview routing" }).click();
+  await expect(title).toHaveText(/^Ready to send to fake-a · \S+ · (low|medium|high|xhigh|max) effort$/);
+  await expect(proposal).not.toContainText("when it starts");
+  await page.screenshot({ path: info.outputPath("effort-desktop.png") });
 });
 
 test("Metered API billing stops at a preview and starts nothing", async ({ context }, info) => {

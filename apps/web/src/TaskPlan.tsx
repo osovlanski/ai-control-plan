@@ -185,9 +185,8 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
   const review = plan.review ?? (proposesLoop(team) ? { goal: `Suggested because ${team!.because.map(b => BECAUSE[b]).join(" and ")}`, after: plan.parts.map(p => p.id), ...team!.review } : null);
   const looped = proposesLoop(team) && !declined;
-  return <section className="task-plan" aria-label="Suggested split">
+  return <section className="task-plan task-plan-suggested" aria-label="Suggested split">
     <h3>This can be split into {count(plan.parts.length)}{review ? " and an independent review" : ""}</h3>
-    <p className="fine-print">Each part can run on a different model. Creating the parts starts nothing.</p>
     {notice && <p role="alert" className="shell-drift">{notice}</p>}
     <ol>{plan.parts.map(p => <li key={p.id}>
       <strong>{PART_NAMES[p.id]}</strong>
@@ -203,7 +202,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
         <strong>Independent review</strong>
         <span dir="auto">{review.goal}</span>
         <span className="task-plan-model">{planReviewer(review)}</span>
-        <span className="fine-print">After {review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · {looped ? "starts by itself when the work is done" : "you ask for it when the work is done"}</span>
+        {canReview(review) && <span className="fine-print">After {review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · {looped ? "starts by itself when the work is done" : "you ask for it when the work is done"}</span>}
       </li>}
     </ol>
     {proposesLoop(team) && <label className="task-plan-loop">
@@ -212,6 +211,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
     </label>}
     <div className="task-plan-actions">
       <Button disabled={busy} onClick={() => void approve()}>{busy ? "Creating…" : plan.parts.length === 1 ? "Create this part" : `Create these ${plan.parts.length} parts`}</Button>
+      <span className="fine-print">This starts nothing yet.</span>
       {plan.evidenceAsOf && <span className="fine-print">Model evidence from <time dateTime={plan.evidenceAsOf}>{new Date(plan.evidenceAsOf).toLocaleDateString()}</time></span>}
     </div>
   </section>;

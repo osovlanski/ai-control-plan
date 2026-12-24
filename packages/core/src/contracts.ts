@@ -243,7 +243,10 @@
 // 2.53 (additive, no migration): `GET /api/tasks/:id/plan` adds `team`: `tier` `solo` | `pair` with `because`, who could
 // review, and whether a review loop may be asked for or exists (`loop`). POST takes `reviewLoop: true`, which also
 // starts the loop of 2.52 on the last part it creates; a loop that is refused creates none of the parts.
-export const CONTROL_PLANE_API_VERSION = "2.53";
+// 2.54 (additive, no migration): `GET /api/workspace` adds `routing.appliesEffort`: whether a start hands the
+// routing decision's planned effort to a Claude Code agent (`models.selection.applyEffort` with the Harness on).
+// False: the agent uses its own default, so a client must not show the planned level as what will run.
+export const CONTROL_PLANE_API_VERSION = "2.54";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

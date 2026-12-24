@@ -12,6 +12,8 @@ export interface Workspace {
   composer?: { enabled: boolean; requireRevision: boolean };
   /** 2.41: whether a create may ask for `runAs: "agent"`. Absent on older planes and the public projection: treat as false. */
   execution?: { agentUser: boolean };
+  /** 2.54: whether a start hands the planned effort to a Claude Code agent. Absent on older planes: treat as false. */
+  routing?: { appliesEffort: boolean };
 }
 
 /**
