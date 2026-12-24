@@ -138,6 +138,7 @@ these differences. The hold tool must be the version that knows admission: reins
 | Before the day | `inspect` refuses a checkout with local changes. If the switch is still a local edit in `$OP`, commit it there: `git -C $OP commit -am "guarded entry"`. Do not stash or revert it, because a restart would then come up unguarded. |
 | `$PREV` and `$ROLLBACK` | `PREV=$(git -C $OP rev-parse HEAD)`, and `ROLLBACK=$PREV`: the running release has a held boot and enforces admission. #565 is no longer the rollback. It ignores a closed workspace and takes new work. |
 | Before step 2, **OWNER** | `workspace close --minutes 30 --reason upgrade` must end `closed`. New work is refused while sessions finish, so nothing can start between `inspect` and the stop. |
+| Rehearsal | Give the workflow `next=$NEXT` and `running=$PREV`. Without `running` it upgrades between two copies of `$NEXT`, so it applies no migration and never boots your real rollback. |
 | Steps 4 and 5 | They also end with `the workspace is closed until you reopen it`. |
 | After step 9, **OWNER** | `workspace status`, then `workspace reopen --seen <position> --reason upgrade-done`. Until then the new release refuses new work, on purpose. |
 
@@ -210,3 +211,5 @@ box is the first real check of the host, and it is safe while the Plane runs. Th
 held boot samples once a second, so a very short connection can escape it.
 
 **Qualify a newer commit:** Actions, `first-upgrade-rehearsal`, "Run workflow", with the full SHAs.
+For an upgrade from a plane that enforces admission, put the SHA of the release on the box in `running` and
+leave `rollback` empty. The last stage then upgrades from exactly that release to exactly `next`, and back.
