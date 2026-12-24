@@ -27,7 +27,7 @@ test("Missions is home: a bare URL, #/ and #/missions open it; saved mission lin
   }
   // The MCP and the notifier send #/missions/<id>: it is still the mission's detail page.
   await page.goto(`${h.origin}/#/missions/${mission}`);
-  await expect(page.locator(".task-detail").getByRole("heading", { name: mission, exact: true })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(mission);
   await expect(page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true })).toHaveAttribute("aria-current", "page");
   // And #/shell/<id> is still the conversation.
   await page.goto(`${h.origin}/#/shell/${mission}`);

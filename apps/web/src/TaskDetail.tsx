@@ -1,6 +1,8 @@
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { messageText } from "./shell/ProjectPlan.js";
-import { FoldedRequest } from "./shell/RichText.js";
+import { FoldedRequest, RichText } from "./shell/RichText.js";
+import { FINISHED, chatTurn } from "./shell/chat-turn.js";
+import { missionTiles, timeSpent, duration, usageTotals, type TileName } from "./mission-tiles.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
@@ -8,7 +10,7 @@ import { TaskEstimate } from "./TaskEstimate.js";
 import { TaskPlan } from "./TaskPlan.js";
 import { TaskProvenance } from "./TaskProvenance.js";
 import { TaskReviews } from "./TaskReviews.js";
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { answerFailure, eventKey, fromStream, liveSessions, mergeEvents, pendingApproval, type PendingApproval, type StreamEvent } from "./task-reconcile.js";
 import {
   api,
@@ -19,12 +21,10 @@ import {
   type TaskEvent,
 } from "./api.js";
 import { CompositionPanel } from "./Composition.js";
-import { VerificationChecks, VerificationChip, VerificationVerdict } from "./VerificationChecks.js";
+import { VerificationChecks, VerificationVerdict } from "./VerificationChecks.js";
 import { Button, Card, StateBadge, tokens } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
 import { latestRunVerification } from "./orbital.js";
-
-type Tab = "activity" | "usage" | "routing" | "provenance" | "reviews" | "composition" | "progress" | "handoff" | "compare" | "sessions";
 
 interface Notice {
   level: "info" | "warn";
@@ -121,7 +121,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const selectedSessionId = useRef<string | null>(null);
   const [sessionActionError, setSessionActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Tab>("activity");
+  /** The open tile; null once the person closes it. A mission with no time yet shows its tiles closed. */
+  const [tab, setTab] = useState<TileName | null>("Time");
   const restartOffered = useRestartOffered(readError ? null : taskId, state, sessions);
   const restartControl = restartOffered && <Restart key={restartOffered.key} taskId={taskId} busy={busy || answering !== null || refreshing || restartOffered.checking} onRestart={() => {
     setBusy(true);
@@ -192,7 +193,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   // destination. The API returns runs in start order; keep an explicit selection
   // (including an older run) when the user has already chosen one.
   useEffect(() => {
-    if (tab !== "sessions" || sessionsTaskId.current !== taskId || selectedSessionId.current || sessions.length === 0) return;
+    if (tab !== "Checks" || sessionsTaskId.current !== taskId || selectedSessionId.current || sessions.length === 0) return;
     openSession(sessions[sessions.length - 1]!.sessionId);
   }, [openSession, tab, sessions, taskId]);
 
@@ -327,10 +328,90 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
     <p role={readError ? "alert" : "status"} className={readError ? "error" : "muted"}>
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
 
-  const usage = detail.runs.at(-1)?.usage as
-    | { inputTokens?: number; outputTokens?: number; costUsd?: number }
-    | null
-    | undefined;
+  const finished = FINISHED.has(state);
+  const reply = chatTurn(events, finished).reply?.text;
+  const verification = latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id);
+  const tiles = missionTiles({ detail, events, verification, chosen: routing.at(-1)?.chosen });
+  const checks = tiles.find(t => t.name === "Checks");
+  const open = tiles.find(t => t.name === tab);
+  const spent = timeSpent(events, detail.runs);
+  const usage = usageTotals(detail.runs);
+  const progress = detail.envelope;
+  const lastRun = detail.runs.at(-1);
+  const decision = routing.at(-1);
+  const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
+  const title = detail.goal.trim().split("\n", 1)[0]!;
+  // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
+  const compared = comparison && comparison.competitors.length >= 2 ? comparison : null;
+  const comparisonView = compared && (
+    <section aria-label="Compared results">
+      <p style={{ marginTop: 0, fontSize: "0.85rem", color: tokens.muted }}>
+        {compared.decided
+          ? `Decided by ${compared.decided.decidedBy}${compared.decided.mergedRef ? ` · merged ${compared.decided.mergedRef.slice(0, 8)}` : ""}`
+          : "Both finished — pick the result to keep. The rejected branch stays inspectable."}
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${compared.competitors.length}, minmax(0, 1fr))`, gap: "0.8rem" }}>
+        {compared.competitors.map((c) => (
+          <div
+            key={c.runId}
+            style={{
+              border: `1px solid ${c.outcome === "winner" ? tokens.ok : tokens.border}`,
+              background: c.outcome === "winner" ? `${tokens.ok}0d` : "transparent",
+              borderRadius: 8,
+              padding: "0.75rem",
+              opacity: c.outcome === "rejected" ? 0.6 : 1,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+              <strong style={{ fontSize: "0.9rem" }}>{c.assistantId}</strong>
+              {c.outcome && (
+                <span style={{ fontSize: "0.72rem", fontWeight: 600, color: c.outcome === "winner" ? tokens.ok : tokens.muted }}>
+                  {c.outcome.toUpperCase()}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: "0.8rem", color: tokens.muted, marginTop: "0.35rem" }}>
+              {c.durationMs !== null && <>⏱ {(c.durationMs / 1000).toFixed(1)}s</>}
+              {c.tests && <> · ✓{c.tests.passed ?? 0}/✗{c.tests.failed ?? 0}</>}
+              {c.usage?.outputTokens !== undefined && <> · {(c.usage.inputTokens ?? 0) + c.usage.outputTokens} tok</>}
+            </div>
+            {c.diff && (
+              <div style={{ fontSize: "0.8rem", marginTop: "0.35rem" }}>
+                <span style={{ color: tokens.ok }}>+{c.diff.insertions}</span>{" "}
+                <span style={{ color: tokens.danger }}>−{c.diff.deletions}</span>{" "}
+                <span style={{ color: tokens.muted }}>across {c.diff.changedFiles.length} file(s)</span>
+              </div>
+            )}
+            {c.branch && (
+              <code style={{ fontFamily: tokens.mono, fontSize: "0.72rem", color: tokens.muted }}>{c.branch}</code>
+            )}
+            {!compared.decided && state === "WAITING_INPUT" && (
+              <div style={{ marginTop: "0.6rem" }}>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void api
+                      .resolveComparison(taskId, c.runId)
+                      .then(refresh)
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Keep this
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+  const act = (work: Promise<unknown>) => {
+    setBusy(true);
+    void work.then(refresh)
+      .catch((e: Error) => setNotices(prev => [...prev, { level: "warn", text: e.message, at: new Date().toISOString() }]))
+      .finally(() => setBusy(false));
+  };
 
   return (
     <div className="task-detail">
@@ -338,61 +419,26 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {eventError && <p role="status" className="error">{eventError}</p>}
       {!!unavailable.length && <p role="status" className="error">Unavailable evidence: {unavailable.join(", ")}</p>}
       <div className="task-detail-toolbar">
-        <Button variant="secondary" onClick={onBack}>
-          ← Missions
-        </Button>
-        <h2 className="task-detail-id">{detail.id}</h2>
+        <Button variant="secondary" onClick={onBack}>Back to chat</Button>
+        <h2 className="task-detail-title">{title}</h2>
         <StateBadge state={state} />
-        <VerificationChip
-          verification={latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id)}
-          summary={detail.verification}
-          onOpen={() => setTab("sessions")}
-        />
         {restartControl}
-        {state === "WAITING_RESOURCE" && detail?.wait && (
-          <Button disabled={busy} onClick={() => { setBusy(true); void api.runNow(taskId, detail.wait!.generation).then(refresh).catch((e: Error) => setNotices(prev => [...prev, { level: "warn", text: e.message, at: new Date().toISOString() }])).finally(() => setBusy(false)); }}>Run now</Button>
+        {state === "WAITING_RESOURCE" && detail.wait && (
+          <Button disabled={busy} onClick={() => act(api.runNow(taskId, detail.wait!.generation))}>Run now</Button>
         )}
-        <span className="task-detail-actions">
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void api
-                .checkpoint(taskId)
-                .then(refresh)
-                .finally(() => setBusy(false));
-            }}
-          >
-            Checkpoint
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy || ["COMPLETED", "FAILED", "CANCELLED", "WAITING_RESOURCE", "ROUTING"].includes(state)}
-            onClick={() => {
-              setBusy(true);
-              void api
-                .handoff(taskId)
-                .then(refresh)
-                .catch((e: Error) =>
-                  setNotices((p) => [...p, { level: "warn", text: e.message, at: new Date().toISOString() }]),
-                )
-                .finally(() => setBusy(false));
-            }}
-          >
-            Hand off
-          </Button>
-          {(detail.active || state === "WAITING_RESOURCE" || state === "ROUTING") && (
-            <Button variant="danger" onClick={() => void api.cancel(taskId).then(refresh)}>
-              Cancel
-            </Button>
-          )}
-        </span>
+        {(detail.active || state === "WAITING_RESOURCE" || state === "ROUTING") && (
+          <Button variant="danger" onClick={() => void api.cancel(taskId).then(refresh)}>Cancel</Button>
+        )}
+        <MoreActions>
+          <button type="button" disabled={busy} onClick={() => act(api.checkpoint(taskId))}>Save a checkpoint</button>
+          <button type="button" disabled={busy || finished || ["WAITING_RESOURCE", "ROUTING"].includes(state)}
+            onClick={() => act(api.handoff(taskId))}>Hand off to another agent</button>
+          <p className="fine-print">Mission ID <span className="task-detail-id">{detail.id}</span></p>
+        </MoreActions>
       </div>
-      <section className="task-detail-ask" aria-label="Mission request">
-        <strong className="chat-meta">You asked</strong>
-        <FoldedRequest text={detail.goal} />
-      </section>
+      {detail.goal.trim() !== title || title.length > 140 ? (
+        <Fold title="Full request"><FoldedRequest text={detail.goal} /></Fold>
+      ) : null}
       {state === "CREATED" && <TaskPlan taskId={taskId} />}
       {detail.sourceIdea && <p>
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
@@ -402,15 +448,6 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <WaitingSummary wait={detail.wait} enabled={detail.schedulerEnabled !== false} />
       )}
 
-      {detail.schedulerEvents && detail.schedulerEvents.length > 0 && (
-        <details style={{ marginBottom: '1rem', color: tokens.muted }}>
-          <summary>Scheduling history</summary>
-          <ul>{detail.schedulerEvents.map(event => <li key={event.id}>
-            <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time> · {event.type}
-            {typeof event.payload.reason === 'string' ? ` · ${event.payload.reason}` : ''}
-          </li>)}</ul>
-        </details>
-      )}
       {sessionActionError && <p role="alert">{sessionActionError}{namesRestartRoute(sessionActionError) && <> {restartControl}</>}</p>}
       {notices.map((n, i) => (
         <Card
@@ -444,347 +481,325 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         </Card>
       )}
 
-      <nav className="task-detail-tabs" aria-label="Mission detail sections">
-        {(["activity", "usage", "routing", "provenance", "reviews", "composition", "progress", "handoff", "compare", "sessions"] as Tab[]).map((t) => (
-          <button key={t} type="button" className="task-detail-tab" aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === "sessions" ? "Runs & results" : t[0]!.toUpperCase() + t.slice(1)}
+      {compared && !compared.decided && <div className="task-tile-panel">{comparisonView}</div>}
+      {reply && (
+        <section className="task-answer" aria-label="Answer">
+          <Answer key={reply} text={reply} />
+          {checks?.tone && <p className={`task-answer-checks is-${checks.tone}`}>{checks.tone === "good" ? "Checks passed" : checks.tone === "bad" ? "Checks failed" : `Checks: ${checks.big.toLowerCase()}`}</p>}
+        </section>
+      )}
+
+      <div className="task-tiles" role="group" aria-label="Mission details">
+        {tiles.map(t => (
+          <button key={t.name} type="button" className="task-tile" aria-expanded={tab === t.name}
+            aria-controls={tab === t.name ? "task-tile-panel" : undefined} onClick={() => setTab(tab === t.name ? null : t.name)}>
+            <span className="task-tile-name">{t.name}</span>
+            <span className={`task-tile-big${t.tone ? ` is-${t.tone}` : ""}`}>{t.big}</span>
+            <span className="task-tile-sub">{t.sub}</span>
           </button>
         ))}
-      </nav>
+      </div>
 
-      {tab === "activity" && (
-        <Card>
-          <div ref={timelineRef} style={{ maxHeight: 460, overflowY: "auto" }}>
-            {events.length === 0 && <p style={{ color: tokens.muted, fontSize: "0.9rem" }}>No events yet.</p>}
-            {events.map((e) => (
-              <div
-                key={eventKey(e)}
-                data-event-key={eventKey(e)}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "62px 130px 1fr",
-                  gap: "0.75rem",
-                  padding: "0.3rem 0",
-                  borderBottom: `1px solid ${tokens.border}`,
-                  fontSize: "0.85rem",
-                }}
-              >
-                <span style={{ color: tokens.muted, fontFamily: tokens.mono }}>
-                  {new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                </span>
-                <span style={{ fontFamily: tokens.mono, color: eventColor(e.type) }}>{e.type}</span>
-                <span>
-                  {e.type === "message" ? <span style={{ whiteSpace: "pre-wrap" }}>{messageText(e)}</span> : e.summary}
-                  {e.phase && <em style={{ color: tokens.muted }}> · {e.phase}</em>}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {tab === "usage" && (
-        <Card>
-          <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Runs</h3>
-          {/* r.state is the legacy `runs.state` vocab (ACTIVE/ENDED_OK/…), still
-              dual-written for harness rows; the unified vocab comes from
-              comparison()/telemetry read-time derivation (execution-harness §5). */}
-          {detail.runs.map((r) => (
-            <div key={r.id} style={{ fontSize: "0.88rem", marginBottom: "0.6rem" }}>
-              <strong>{r.assistant_id}</strong> · {r.state} · started{" "}
-              {new Date(r.started_at).toLocaleTimeString()}
-              {r.usage && (
-                <div style={{ color: tokens.muted }}>
-                  tokens in/out: {String((r.usage as Record<string, unknown>).inputTokens ?? "?")}/
-                  {String((r.usage as Record<string, unknown>).outputTokens ?? "?")}
-                </div>
-              )}
-            </div>
-          ))}
-          {usage?.costUsd !== undefined && (
-            <p style={{ fontSize: "0.85rem", color: tokens.muted }}>
-              Estimated cost: ${usage.costUsd.toFixed(4)}
-            </p>
-          )}
-        </Card>
-      )}
-
-      {tab === "usage" && (
-        <Card>
-          <TaskEstimate taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
-        </Card>
-      )}
-
-      {tab === "routing" && (
-        <Card>
-          <TaskRouting routing={routing} unavailable={unavailable.includes("Routing")} runs={readError ? null : detail.runs} />
-        </Card>
-      )}
-
-      {tab === "provenance" && (
-        <Card>
-          <TaskProvenance taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
-        </Card>
-      )}
-
-      {tab === "reviews" && (
-        <Card>
-          <TaskReviews taskId={taskId} state={state} refreshKey={`${state}:${detail.runs.length}`} />
-        </Card>
-      )}
-
-      {tab === "composition" && (
-        <Card>
-          <WorkspaceCompositionPanel taskId={taskId} runs={detail.runs} refreshKey={`${state}:${detail.runs.length}`} />
-        </Card>
-      )}
-
-      {tab === "progress" && (
-        <Card>
-          <Section title="Constraints (user-imposed)" items={detail.envelope.constraints} />
-          <Section title="Completed" items={detail.envelope.completed} />
-          <Section title="Remaining" items={detail.envelope.remaining} />
-          <Section title="Changed files" items={detail.envelope.artifacts.changedFiles} />
-          <h4 style={{ fontSize: "0.85rem", marginBottom: "0.3rem" }}>Decisions</h4>
-          {detail.envelope.decisions.length === 0 && (
-            <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>None recorded.</p>
-          )}
-          {detail.envelope.decisions.map((d, i) => (
-            <div key={i} style={{ fontSize: "0.85rem" }}>
-              {d.text} <span style={{ color: tokens.muted }}>({d.madeBy})</span>
-            </div>
-          ))}
-          <p style={{ marginTop: "1rem", fontSize: "0.82rem", color: tokens.muted }}>
-            <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/progress.md`)} target="_blank" rel="noopener">
-              View rendered progress.md →
-            </a>
-          </p>
-        </Card>
-      )}
-
-      {tab === "compare" && (
-        <Card>
-          {!comparison || comparison.competitors.length < 2 ? (
-            <p style={{ color: tokens.muted, fontSize: "0.9rem", margin: 0 }}>
-              This task ran on a single assistant. Start a task in Compare mode to see competitors side by side.
-            </p>
-          ) : (
+      {open && (
+        <section key={open.name} id="task-tile-panel" className="task-tile-panel" aria-label={open.name}>
+          <h2>{open.name}</h2>
+          {open.name === "Time" && (
             <>
-              <p style={{ marginTop: 0, fontSize: "0.85rem", color: tokens.muted }}>
-                {comparison.decided
-                  ? `Decided by ${comparison.decided.decidedBy}${comparison.decided.mergedRef ? ` · merged ${comparison.decided.mergedRef.slice(0, 8)}` : ""}`
-                  : "Both finished — pick the result to keep. The rejected branch stays inspectable."}
-              </p>
-              <div style={{ display: "grid", gridTemplateColumns: `repeat(${comparison.competitors.length}, minmax(0, 1fr))`, gap: "0.8rem" }}>
-                {comparison.competitors.map((c) => (
-                  <div
-                    key={c.runId}
-                    style={{
-                      border: `1px solid ${c.outcome === "winner" ? tokens.ok : tokens.border}`,
-                      background: c.outcome === "winner" ? `${tokens.ok}0d` : "transparent",
-                      borderRadius: 8,
-                      padding: "0.75rem",
-                      opacity: c.outcome === "rejected" ? 0.6 : 1,
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                      <strong style={{ fontSize: "0.9rem" }}>{c.assistantId}</strong>
-                      {c.outcome && (
-                        <span style={{ fontSize: "0.72rem", fontWeight: 600, color: c.outcome === "winner" ? tokens.ok : tokens.muted }}>
-                          {c.outcome.toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: "0.8rem", color: tokens.muted, marginTop: "0.35rem" }}>
-                      {c.durationMs !== null && <>⏱ {(c.durationMs / 1000).toFixed(1)}s</>}
-                      {c.tests && <> · ✓{c.tests.passed ?? 0}/✗{c.tests.failed ?? 0}</>}
-                      {c.usage?.outputTokens !== undefined && <> · {(c.usage.inputTokens ?? 0) + c.usage.outputTokens} tok</>}
-                    </div>
-                    {c.diff && (
-                      <div style={{ fontSize: "0.8rem", marginTop: "0.35rem" }}>
-                        <span style={{ color: tokens.ok }}>+{c.diff.insertions}</span>{" "}
-                        <span style={{ color: tokens.danger }}>−{c.diff.deletions}</span>{" "}
-                        <span style={{ color: tokens.muted }}>across {c.diff.changedFiles.length} file(s)</span>
-                      </div>
-                    )}
-                    {c.branch && (
-                      <code style={{ fontFamily: tokens.mono, fontSize: "0.72rem", color: tokens.muted }}>{c.branch}</code>
-                    )}
-                    {!comparison.decided && state === "WAITING_INPUT" && (
-                      <div style={{ marginTop: "0.6rem" }}>
-                        <Button
-                          disabled={busy}
-                          onClick={() => {
-                            setBusy(true);
-                            void api
-                              .resolveComparison(taskId, c.runId)
-                              .then(refresh)
-                              .finally(() => setBusy(false));
-                          }}
-                        >
-                          Keep this
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </Card>
-      )}
-
-      {tab === "handoff" && (
-        <Card>
-          <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Handoffs</h3>
-          {handoffs.length === 0 && (
-            <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>
-              This task has stayed with one assistant.
-            </p>
-          )}
-          {handoffs.map((h) => (
-            <div key={h.id} style={{ fontSize: "0.88rem", marginBottom: "0.5rem" }}>
-              <span
-                style={{
-                  fontFamily: tokens.mono,
-                  fontSize: "0.78rem",
-                  color: h.trigger === "manual" ? tokens.accent : tokens.warn,
-                }}
-              >
-                {h.trigger}
-              </span>{" "}
-              {h.from_assistant ?? "—"} → <strong>{h.to_assistant ?? "(pending)"}</strong>
-              <span style={{ color: tokens.muted }}> · {new Date(h.at).toLocaleString()}</span>
-            </div>
-          ))}
-
-          <h3 style={{ fontSize: "0.95rem", marginTop: "1.2rem" }}>Checkpoints</h3>
-          {checkpoints.length === 0 && (
-            <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>No checkpoints yet.</p>
-          )}
-          {checkpoints.map((c) => (
-            <div key={c.id} style={{ fontSize: "0.85rem" }}>
-              <span style={{ fontFamily: tokens.mono, fontSize: "0.78rem", color: tokens.muted }}>
-                {c.reason}
-              </span>{" "}
-              {new Date(c.at).toLocaleString()}
-              {c.gitRef && (
-                <code style={{ fontFamily: tokens.mono, color: tokens.muted }}> · {c.gitRef.slice(0, 8)}</code>
-              )}
-            </div>
-          ))}
-
-          {checkpoints.length > 0 && (
-            <p style={{ marginTop: "1rem", fontSize: "0.82rem", color: tokens.muted }}>
-              <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/handoff.md`)} target="_blank" rel="noopener">
-                View the handoff package the next assistant would receive →
-              </a>
-            </p>
-          )}
-        </Card>
-      )}
-
-      {tab === "sessions" && (
-        <Card>
-          <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Mission runs and results</h3>
-          {sessions.length === 0 && (
-            <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>
-              No Harness sessions recorded for this task yet.
-            </p>
-          )}
-          {sessions.map((s) => (
-            <div key={s.sessionId} style={{ fontSize: "0.86rem", marginBottom: "0.4rem" }}>
-              <button
-                onClick={() => openSession(s.sessionId)}
-                style={{
-                  fontFamily: tokens.mono,
-                  fontSize: "0.78rem",
-                  background: "none",
-                  border: "none",
-                  color: tokens.accent,
-                  cursor: "pointer",
-                  padding: 0,
-                }}
-              >
-                {s.sessionId}
-              </button>{" "}
-              <strong>{s.sessionState}</strong>
-              <span style={{ color: tokens.muted }}> ({s.state}) · attempt {s.attempt}</span>
-              {s.cancelRequested && <span style={{ color: tokens.warn }}> · cancel requested</span>}
-            </div>
-          ))}
-
-          {session && (
-            <div style={{ marginTop: "1rem", borderTop: `1px solid ${tokens.muted}33`, paddingTop: "0.8rem" }}>
-              <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.4rem" }}>
-                {session.sessionId} — {session.sessionState}
-                <span style={{ color: tokens.muted, fontWeight: 400 }}> / legacy {session.state}</span>
-              </h4>
-              {session.approvals.filter(a => a.state === "pending").map(a => (
-                <div key={a.id} role="group" aria-label="Pending session approval" style={{ margin: "12px 0" }}>
-                  <p>Approval requested: <code>{a.providerRequestId}</code>. Review the recorded request below.</p>
-                  <div className="controls">
-                    {[true, false].map(approved => (
-                      <Button key={String(approved)} disabled={busy || answering === a.providerRequestId} variant={approved ? "primary" : "danger"}
-                        onClick={() => void respond(a.providerRequestId, approved)}>{approved ? "Approve" : "Deny"}</Button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              {session.correlation?.parentTaskId && (
-                <p style={{ fontSize: "0.82rem", margin: "0 0 0.4rem", color: tokens.muted }}>
-                  parent {session.correlation.parentTaskId}
-                  {session.correlation.groupId && ` · group ${session.correlation.groupId}`}
-                </p>
-              )}
-              {session.result && (
-                <p style={{ fontSize: "0.84rem", margin: "0 0 0.4rem" }}>
-                  outcome <strong>{session.result.outcome}</strong>
-                  {session.result.enforcement && (
-                    <>
-                      {" · "}enforcement: tools {session.result.enforcement.tools}, budget{" "}
-                      {session.result.enforcement.budget}, isolation {session.result.enforcement.isolation}
-                    </>
-                  )}
-                  {session.result.verification && (
-                    <>
-                      {" · "}verification <VerificationVerdict verification={session.result.verification} />
-                    </>
-                  )}
-                </p>
-              )}
-              {session.result?.verification && <VerificationChecks verification={session.result.verification} />}
-              {session.audit.length > 0 && (
-                <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem", fontSize: "0.82rem" }}>
-                  {session.audit.map((e) => (
-                    <li key={e.seq}>
-                      <span style={{ fontFamily: tokens.mono, color: tokens.muted }}>{e.type}</span> {e.summary}
+              {spent.length > 0 && (
+                <ul className="time-slices" aria-label="Where the time went">
+                  {spent.map(s => (
+                    <li key={s.kind}>
+                      <span>{s.kind}</span>
+                      <span>{duration(s.ms)}</span>
+                      <span className="time-bar" aria-hidden="true"><span style={{ width: `${Math.max(1, s.share * 100)}%` }} /></span>
                     </li>
                   ))}
                 </ul>
               )}
-            </div>
+              <Fold title={`Everything it did · ${events.length} ${events.length === 1 ? "event" : "events"}`} startOpen={!finished}>
+                <div ref={timelineRef} style={{ maxHeight: 460, overflowY: "auto" }}>
+                  {events.length === 0 && <p style={{ color: tokens.muted, fontSize: "0.9rem" }}>No events yet.</p>}
+                  {events.map((e) => (
+                    <div
+                      key={eventKey(e)}
+                      data-event-key={eventKey(e)}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "62px 130px 1fr",
+                        gap: "0.75rem",
+                        padding: "0.3rem 0",
+                        borderBottom: `1px solid ${tokens.border}`,
+                        fontSize: "0.85rem",
+                      }}
+                    >
+                      <span style={{ color: tokens.muted, fontFamily: tokens.mono }}>
+                        {new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                      </span>
+                      <span style={{ fontFamily: tokens.mono, color: eventColor(e.type) }}>{e.type}</span>
+                      <span>
+                        {e.type === "message" ? <span style={{ whiteSpace: "pre-wrap" }}>{messageText(e)}</span> : e.summary}
+                        {e.phase && <em style={{ color: tokens.muted }}> · {e.phase}</em>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Fold>
+              {!!detail.schedulerEvents?.length && (
+                <Fold title="Scheduling history">
+                  <ul>{detail.schedulerEvents.map(event => <li key={event.id}>
+                    <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time> · {event.type}
+                    {typeof event.payload.reason === "string" ? ` · ${event.payload.reason}` : ""}
+                  </li>)}</ul>
+                </Fold>
+              )}
+            </>
           )}
-        </Card>
+
+          {open.name === "Changes" && (
+            <>
+              <Section title="Changed files" items={progress.artifacts.changedFiles} />
+              <Section title="Completed" items={progress.completed} />
+              <Section title="Remaining" items={progress.remaining} />
+              <Section title="Decisions" items={progress.decisions.map(d => `${d.text} (${d.madeBy})`)} />
+              <Section title="Limits you set" items={progress.constraints} />
+              {![progress.artifacts.changedFiles, progress.completed, progress.remaining, progress.decisions, progress.constraints].some(l => l.length) && (
+                <p className="muted">No changes, decisions or open work were recorded.</p>
+              )}
+              {compared?.decided && comparisonView}
+              <p className="fine-print">
+                <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/progress.md`)} target="_blank" rel="noopener">Open the full progress file</a>
+              </p>
+            </>
+          )}
+
+          {open.name === "Checks" && (
+            <>
+              {verification && <VerificationChecks verification={verification} />}
+              <TaskReviews taskId={taskId} state={state} refreshKey={`${state}:${detail.runs.length}`} />
+              <Fold title={`Runs · ${sessions.length}`} startOpen={!verification || !finished}>
+                <h3>Mission runs and results</h3>
+                {sessions.length === 0 && (
+                  <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>
+                    No Harness sessions recorded for this task yet.
+                  </p>
+                )}
+                {sessions.map((s) => (
+                  <div key={s.sessionId} style={{ fontSize: "0.86rem", marginBottom: "0.4rem" }}>
+                    <button
+                      onClick={() => openSession(s.sessionId)}
+                      style={{
+                        fontFamily: tokens.mono,
+                        fontSize: "0.78rem",
+                        background: "none",
+                        border: "none",
+                        color: tokens.accent,
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      {s.sessionId}
+                    </button>{" "}
+                    <strong>{s.sessionState}</strong>
+                    <span style={{ color: tokens.muted }}> ({s.state}) · attempt {s.attempt}</span>
+                    {s.cancelRequested && <span style={{ color: tokens.warn }}> · cancel requested</span>}
+                  </div>
+                ))}
+
+                {session && (
+                  <div style={{ marginTop: "1rem", borderTop: `1px solid ${tokens.muted}33`, paddingTop: "0.8rem" }}>
+                    <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.4rem" }}>
+                      {session.sessionId} — {session.sessionState}
+                      <span style={{ color: tokens.muted, fontWeight: 400 }}> / legacy {session.state}</span>
+                    </h4>
+                    {session.approvals.filter(a => a.state === "pending").map(a => (
+                      <div key={a.id} role="group" aria-label="Pending session approval" style={{ margin: "12px 0" }}>
+                        <p>Approval requested: <code>{a.providerRequestId}</code>. Review the recorded request below.</p>
+                        <div className="controls">
+                          {[true, false].map(approved => (
+                            <Button key={String(approved)} disabled={busy || answering === a.providerRequestId} variant={approved ? "primary" : "danger"}
+                              onClick={() => void respond(a.providerRequestId, approved)}>{approved ? "Approve" : "Deny"}</Button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    {session.correlation?.parentTaskId && (
+                      <p style={{ fontSize: "0.82rem", margin: "0 0 0.4rem", color: tokens.muted }}>
+                        parent {session.correlation.parentTaskId}
+                        {session.correlation.groupId && ` · group ${session.correlation.groupId}`}
+                      </p>
+                    )}
+                    {session.result && (
+                      <p style={{ fontSize: "0.84rem", margin: "0 0 0.4rem" }}>
+                        outcome <strong>{session.result.outcome}</strong>
+                        {session.result.enforcement && (
+                          <>
+                            {" · "}enforcement: tools {session.result.enforcement.tools}, budget{" "}
+                            {session.result.enforcement.budget}, isolation {session.result.enforcement.isolation}
+                          </>
+                        )}
+                        {session.result.verification && (
+                          <>
+                            {" · "}verification <VerificationVerdict verification={session.result.verification} />
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {session.result?.verification && <VerificationChecks verification={session.result.verification} />}
+                    {session.audit.length > 0 && (
+                      <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem", fontSize: "0.82rem" }}>
+                        {session.audit.map((e) => (
+                          <li key={e.seq}>
+                            <span style={{ fontFamily: tokens.mono, color: tokens.muted }}>{e.type}</span> {e.summary}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </Fold>
+            </>
+          )}
+
+          {open.name === "Usage" && (
+            <>
+              {detail.runs.length > 0 && (
+                <dl className="identity-grid">
+                  <div><dt>Tokens in</dt><dd>{usage.input?.toLocaleString() ?? "Not reported"}</dd></div>
+                  <div><dt>Tokens out</dt><dd>{usage.output?.toLocaleString() ?? "Not reported"}</dd></div>
+                  {usage.costUsd !== null && <div><dt>Estimated cost</dt><dd>${usage.costUsd.toFixed(4)}</dd></div>}
+                </dl>
+              )}
+              {detail.runs.length > 1 && (
+                <Fold title={`Each run · ${detail.runs.length}`}>
+                  <ul>{detail.runs.map(r => <li key={r.id}>
+                    <strong>{r.assistant_id}</strong> · {r.state} · started {new Date(r.started_at).toLocaleTimeString()} · tokens in/out:{" "}
+                    {String(r.usage?.inputTokens ?? "?")}/{String(r.usage?.outputTokens ?? "?")}
+                  </li>)}</ul>
+                </Fold>
+              )}
+              <Fold title={detail.runs.length ? "Estimate for another run" : "Estimate"} startOpen={!detail.runs.length}>
+                <TaskEstimate taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
+              </Fold>
+            </>
+          )}
+
+          {open.name === "Agent" && (
+            <>
+              <dl className="identity-grid">
+                <div><dt>{lastRun ? "Ran on" : "Chosen"}</dt><dd>{lastRun?.assistant_id ?? decision?.chosen ?? "Not chosen yet"}</dd></div>
+                {lastRun && <div><dt>Model</dt><dd>{lastRun.modelIdentity?.resolvedModelId ?? "Not reported by the agent"}</dd></div>}
+                {decision && <div><dt>Chosen by</dt><dd>{decision.explanation.userOverride ? "You" : "Agentic OS"}</dd></div>}
+                {others.length > 0 && <div><dt>Could also have run it</dt><dd>{others.map(c => c.assistantId).join(", ")}</dd></div>}
+              </dl>
+              <Fold title="How it was chosen" startOpen={!lastRun}>
+                <TaskRouting routing={routing} unavailable={unavailable.includes("Routing")} runs={readError ? null : detail.runs} />
+              </Fold>
+              <h3>Handoffs</h3>
+              {handoffs.length === 0 && (
+                <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>
+                  One agent did all of it.
+                </p>
+              )}
+              {handoffs.map((h) => (
+                <div key={h.id} style={{ fontSize: "0.88rem", marginBottom: "0.5rem" }}>
+                  <span
+                    style={{
+                      fontFamily: tokens.mono,
+                      fontSize: "0.78rem",
+                      color: h.trigger === "manual" ? tokens.accent : tokens.warn,
+                    }}
+                  >
+                    {h.trigger}
+                  </span>{" "}
+                  {h.from_assistant ?? "—"} → <strong>{h.to_assistant ?? "(pending)"}</strong>
+                  <span style={{ color: tokens.muted }}> · {new Date(h.at).toLocaleString()}</span>
+                </div>
+              ))}
+              <Fold title="Where each run started from">
+                <TaskProvenance taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
+              </Fold>
+            </>
+          )}
+
+          {open.name === "Setup" && (
+            <>
+              <p>Repository: <strong>{detail.repo_path ?? "none"}</strong>{detail.branch && <> · branch <code>{detail.branch}</code></>}</p>
+              <WorkspaceCompositionPanel taskId={taskId} runs={detail.runs} refreshKey={`${state}:${detail.runs.length}`} />
+              <h3>Checkpoints</h3>
+              {checkpoints.length === 0 && (
+                <p style={{ color: tokens.muted, fontSize: "0.85rem" }}>No checkpoints yet.</p>
+              )}
+              {checkpoints.map((c) => (
+                <div key={c.id} style={{ fontSize: "0.85rem" }}>
+                  <span style={{ fontFamily: tokens.mono, fontSize: "0.78rem", color: tokens.muted }}>
+                    {CHECKPOINT_REASONS[c.reason] ?? c.reason}
+                  </span>{" "}
+                  {new Date(c.at).toLocaleString()}
+                  {c.gitRef && (
+                    <code style={{ fontFamily: tokens.mono, color: tokens.muted }}> · {c.gitRef.slice(0, 8)}</code>
+                  )}
+                </div>
+              ))}
+
+              {checkpoints.length > 0 && (
+                <p style={{ marginTop: "1rem", fontSize: "0.82rem", color: tokens.muted }}>
+                  <a href={apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/files/handoff.md`)} target="_blank" rel="noopener">
+                    See what another agent would receive
+                  </a>
+                </p>
+              )}
+            </>
+          )}
+        </section>
       )}
     </div>
   );
 }
 
-function Section({ title, items }: { title: string; items: string[] }) {
+const CHECKPOINT_REASONS: Record<string, string> = { pre_verification: "Before the checks", completion: "When it finished", manual: "Saved by you" };
+
+/** Secondary evidence: one line until it is opened, and nothing is read for it before that. */
+function Fold({ title, startOpen = false, children }: { title: string; startOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
   return (
-    <div style={{ marginBottom: "0.9rem" }}>
-      <h4 style={{ fontSize: "0.85rem", margin: "0 0 0.3rem" }}>{title}</h4>
-      {items.length === 0 ? (
-        <p style={{ color: tokens.muted, fontSize: "0.85rem", margin: 0 }}>—</p>
-      ) : (
-        <ul style={{ margin: 0, paddingLeft: "1.1rem", fontSize: "0.85rem" }}>
-          {items.map((i) => (
-            <li key={i}>{i}</li>
-          ))}
-        </ul>
-      )}
+    <details className="task-fold" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open && children}
+    </details>
+  );
+}
+
+function MoreActions({ children }: { children: ReactNode }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const close = () => { if (menu.current) menu.current.open = false; };
+  return (
+    <details ref={menu} className="task-more" onKeyDown={e => { if (e.key === "Escape") { close(); menu.current?.querySelector("summary")?.focus(); } }}>
+      <summary>More actions</summary>
+      <div onClick={e => { if ((e.target as Element).closest("button")) close(); }}>{children}</div>
+    </details>
+  );
+}
+
+const ANSWER_FOLD = 700;
+/** The mission's answer, short enough to leave the tiles in view; the chat has it in full too. */
+function Answer({ text }: { text: string }) {
+  const long = text.length > ANSWER_FOLD;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="task-answer-text">
+      <div className={long && !open ? "is-clamped" : undefined}><RichText text={text} /></div>
+      {long && <button type="button" className="chat-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole answer"}</button>}
     </div>
+  );
+}
+
+function Section({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <h3>{title}</h3>
+      <ul>{items.map(i => <li key={i}>{i}</li>)}</ul>
+    </>
   );
 }
 

@@ -87,7 +87,7 @@ test("the approval link focuses the pending approval card and answers nothing", 
   await expect(card).toBeVisible();
   await expect(card).toBeFocused();
   await expect(page.getByRole("button", { name: "Approve", exact: true })).not.toBeFocused();
-  await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(id);
   await page.screenshot({ path: info.outputPath("approval-link-focused.png"), fullPage: true });
 
   // Nothing was answered by opening the link; the owner presses Approve.
@@ -116,6 +116,6 @@ test("the approval link focuses the pending approval card and answers nothing", 
     await route.continue();
   });
   await page.reload();
-  await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(id);
   await expect(card).toHaveCount(0);
 });

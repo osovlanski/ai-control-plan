@@ -78,8 +78,8 @@ for (const harness of [true, false]) test.describe(harness ? "Harness session" :
     const id = (await (await api.post("/api/tasks", { data: { goal: "Ship the changelog fix [FAKE:APPROVAL]" } })).json()).taskId as string;
     const page = await h.openApp(context);
     await page.goto(`${h.origin}/#/missions/${id}`);
-    await expect(page.getByRole("heading", { name: id, exact: true })).toBeVisible();
-    await expect(page.getByText("No events yet.")).toBeVisible();
+    await expect(page.locator(".task-detail-id")).toHaveText(id);
+    await expect(page.getByRole("group", { name: "Mission details" }).getByRole("button", { name: /^Time/ })).toHaveCount(0); // nothing has happened yet
 
     // Lock the phone, then let the run happen: every frame it publishes is lost to the page.
     await lock(page);
