@@ -210,3 +210,22 @@ export async function boot(
       expect.poll(() => built.tasks.get(id)?.state, { timeout: 30_000, intervals: [100] }).toBe(expected),
   };
 }
+
+/** Everything behind the answer lives in one panel; open it on a tab. */
+export async function openPanel(page: Page, tab: "Steps" | "Checks" | "Agent" | "Usage") {
+  await page.getByRole("button", { name: /How it got here/ }).click();
+  await page.getByRole("group", { name: "Details to show" }).getByRole("button", { name: tab }).click();
+}
+
+/** Open one tile of Mission details (Time is open on arrival), and one of its folds. */
+export async function openTile(page: Page, tile: "Time" | "Changes" | "Checks" | "Usage" | "Agent" | "Setup", fold?: string | RegExp) {
+  const button = page.getByRole("group", { name: "Mission details" }).getByRole("button", { name: new RegExp(`^${tile}`) });
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+  const panel = page.getByRole("region", { name: tile, exact: true });
+  await expect(panel).toBeVisible();
+  if (fold) {
+    const details = panel.locator("details.task-fold").filter({ has: page.locator("summary", { hasText: fold }) });
+    if (!(await details.evaluate(el => (el as HTMLDetailsElement).open))) await details.locator(":scope > summary").click();
+  }
+  return panel;
+}

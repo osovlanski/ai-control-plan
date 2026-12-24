@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   CATALOG_NORMALIZATION_VERSION,
   EVIDENCE_PRIORITY,
@@ -14,6 +15,7 @@ import type {
   Freshness,
   ModelCatalogEntry,
   ModelPriceEvidence,
+  ModelPriceProposal,
   ModelPriceView,
   Provenance,
 } from '@agent-plane/core';
@@ -57,6 +59,11 @@ export interface CatalogObservation {
    * to an entry a stronger source already established (§13, §14).
    */
   benchmarks?: BenchmarkPrior[];
+  /**
+   * A release the benchmark list shows before any local source does. It may
+   * create a catalog entry, which grants no availability and no price.
+   */
+  establishes?: boolean;
 }
 
 /** One stored evidence row, as `GET /api/models/:id` returns it unmerged. */
@@ -84,7 +91,26 @@ export interface CatalogSource {
    * refresh log (e.g. a mapped/unmatched count — §13). `detail` must never
    * contain a transport error, response body or credential.
    */
-  collect(ctx: { fetch: typeof globalThis.fetch }): Promise<CatalogObservation[] | { observations: CatalogObservation[]; detail?: string }>;
+  collect(ctx: { fetch: typeof globalThis.fetch }): Promise<CatalogObservation[] | { observations: CatalogObservation[]; detail?: string; prices?: PriceReading }>;
+}
+
+/** One model's list price as the provider's page states it, USD per million tokens. */
+export interface OfficialPrice {
+  modelId: string;
+  inputPerMtok: number;
+  outputPerMtok: number;
+  cacheReadPerMtok: number;
+  cacheWritePerMtok: number;
+  /** Said when the page prices the model in a way one row cannot hold. */
+  note?: string;
+}
+
+/** A provider's price list as last read. Never a price by itself: a person approves each difference. */
+export interface PriceReading {
+  provider: string;
+  sourceUrl: string;
+  readAt: string;
+  prices: OfficialPrice[];
 }
 
 /** Deterministic conflict rank. External benchmark priors always rank last: they
@@ -92,6 +118,7 @@ export interface CatalogSource {
 const CATALOG_SOURCE_PRIORITY: Record<EvidenceSource | ExternalEvidenceSource, number> = {
   ...EVIDENCE_PRIORITY,
   'external:artificial-analysis': 0,
+  'external:vals-ai': 0,
 };
 
 export interface RefreshAttempt {
@@ -120,6 +147,8 @@ export const PRICE_SEED_VERSION = '2026-10-30';
  * evidence row can do that.
  */
 export const PRICE_SEED_OBSERVED_AT = '2026-10-30T00:00:00.000Z';
+/** The 2026-12-23 revisions: the 5.6 models and Fable 5.2, the 2026-10-30 models read again, and Haiku 5.5 at its upper tier. */
+export const PRICE_SEED_2026_12_23 = '2026-12-23';
 
 type SeedEntry = { modelId: string; provider: string; aliases?: string[]; price: Omit<ModelPriceEvidence, 'provenance' | 'pricingVersion'> };
 interface PriceSeedRevision {
@@ -143,7 +172,7 @@ const anthropic = (modelId: string, inputPerMtok: number, outputPerMtok: number,
  * 2026-10-30 deliberately leaves unpriced:
  * - `claude-haiku-5-5`: its price depends on prompt length (up to / over 100,000
  *   tokens) and `ModelPriceEvidence` has no tier, so one row would misprice one
- *   of the two.
+ *   of the two. (2026-12-23 prices it at the upper tier as a bound; see below.)
  * - Codex (`openai:default`): the adapter advertises `default` and reports no
  *   resolved model, and the CLI picks "a recommended model" when config.toml
  *   names none (developers.openai.com/codex/models). There is no model id a
@@ -151,8 +180,9 @@ const anthropic = (modelId: string, inputPerMtok: number, outputPerMtok: number,
  *
  * The `opus` and `sonnet` aliases follow the Claude Code CLI: since v2.1.280
  * `opus` resolves to Opus 5.5 and since v2.1.284 `sonnet` to Sonnet 5.5 on the
- * Anthropic API (code.claude.com/docs/en/model-config, alias changelog). An
- * older CLI resolves them to older models, so an alias is a lookup convenience
+ * Anthropic API (code.claude.com/docs/en/model-config, alias changelog), and
+ * 2.1.357 resolves both to the 5.6 models. An older CLI resolves them to older
+ * models, so an alias is a lookup convenience
  * here and never prices a run: prices bind to the served model id.
  */
 const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
@@ -171,16 +201,52 @@ const PRICE_SEED_REVISIONS: PriceSeedRevision[] = [
     source: 'https://platform.claude.com/docs/en/about-claude/pricing',
     entries: [
       anthropic('claude-fable-5-1', 10, 50, 0.25, 12.5),
-      anthropic('claude-opus-5-5', 4, 20, 0.2, 5, ['opus']),
+      anthropic('claude-opus-5-5', 4, 20, 0.2, 5),
       anthropic('claude-opus-5', 5, 25, 0.5, 6.25),
-      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5, ['sonnet']),
+      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5),
       anthropic('claude-sonnet-5', 2, 10, 0.2, 2.5),
       anthropic('claude-haiku-4-5', 1, 5, 0.1, 1.25),
       // The dated snapshot `claude-haiku-4-5` points to; a provider can report either.
       anthropic('claude-haiku-4-5-20251001', 1, 5, 0.1, 1.25),
     ],
   },
+  {
+    // The models released since the 2026-10-30 snapshot, then that snapshot's own models, read again and
+    // unchanged: a manual price expires after 60 days, so those rows end on 2026-12-29. The aliases moved here:
+    // Claude Code 2.1.357 serves `opus` as Opus 5.6 and `sonnet` as Sonnet 5.6 (observed 2026-12-23).
+    version: '2026-12-23',
+    observedAt: '2026-12-23T00:00:00.000Z',
+    source: 'https://platform.claude.com/docs/en/about-claude/pricing',
+    entries: [
+      anthropic('claude-fable-5-2', 8, 40, 0.2, 10),
+      anthropic('claude-opus-5-6', 4, 20, 0.2, 5, ['opus']),
+      anthropic('claude-sonnet-5-6', 2, 10, 0.1, 2.5, ['sonnet']),
+      anthropic('claude-fable-5-1', 10, 50, 0.25, 12.5),
+      anthropic('claude-opus-5-5', 4, 20, 0.2, 5),
+      anthropic('claude-opus-5', 5, 25, 0.5, 6.25),
+      anthropic('claude-sonnet-5-5', 2, 10, 0.1, 2.5),
+      anthropic('claude-sonnet-5', 2, 10, 0.2, 2.5),
+      anthropic('claude-haiku-4-5', 1, 5, 0.1, 1.25),
+      anthropic('claude-haiku-4-5-20251001', 1, 5, 0.1, 1.25),
+    ],
+  },
+  {
+    // Haiku 5.5 is priced by prompt length and a price row has no tier. The row records the
+    // over-100,000-token tier as an upper bound: it never undercounts, and it overstates a
+    // shorter run up to 5x (the lower tier is $0.10 / $0.50 / $0.01 / $0.125).
+    version: PRICE_SEED_2026_12_23,
+    observedAt: '2026-12-23T00:00:00.000Z',
+    source: 'https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5 over-100k-token tier, an upper bound that overstates shorter prompts)',
+    entries: [
+      // The alias stops the advertised `haiku` selector from passing as a model id of its own.
+      anthropic('claude-haiku-5-5', 0.5, 2.5, 0.05, 0.625, ['haiku']),
+    ],
+  },
 ];
+
+const PRICE_KEYS = ['inputPerMtok', 'outputPerMtok', 'cacheReadPerMtok', 'cacheWritePerMtok'] as const;
+/** The rule the benchmark list uses for a release no local source has met: Claude 5 and later. */
+const isCurrentGeneration = (modelId: string): boolean => Number(/^claude-[a-z]+-(\d+)/.exec(modelId)?.[1] ?? 0) >= 5;
 
 const nowIso = (now: () => Date): string => now().toISOString();
 
@@ -269,9 +335,12 @@ export class ModelCatalogService {
         const result = await source.collect({ fetch: this.fetchImpl });
         const observations = Array.isArray(result) ? result : result.observations;
         const okDetail = Array.isArray(result) ? undefined : result.detail;
+        const reading = Array.isArray(result) ? undefined : result.prices;
+        const entries = observations.length + (reading?.prices.length ?? 0);
         this.store(observations);
-        attempts.push({ source: source.name, status: 'ok', entries: observations.length, detail: okDetail });
-        this.recordAttempt(source.name, 'ok', observations.length, okDetail, startedAt);
+        if (reading) this.storeReading(reading);
+        attempts.push({ source: source.name, status: 'ok', entries, detail: okDetail });
+        this.recordAttempt(source.name, 'ok', entries, okDetail, startedAt);
       } catch (err) {
         // A source may hand us a fixed classification label (`CatalogSourceError`);
         // otherwise a generic one. NEVER the raw transport error — it can echo the
@@ -311,7 +380,26 @@ export class ModelCatalogService {
       // built; drop silently if none — a prior is not catalog availability (§13,
       // §14). Ranked last, so `existing` is fully built by now.
       if (row.tier === 'external-benchmark') {
-        const entry = byModel.get(key);
+        let entry = byModel.get(key);
+        if (!entry && observed.establishes) {
+          entry = {
+            schemaVersion: 2,
+            modelKey: key,
+            modelId: row.model_id,
+            provider: row.provider,
+            aliases: [],
+            pricing: prices.get(key) ?? [],
+            availableVia: availability.get(key) ?? [],
+            status: 'unknown',
+            provenance: {
+              source: row.source, tier: row.tier, observedAt: row.observed_at,
+              normalizationVersion: CATALOG_NORMALIZATION_VERSION, attribution: observed.provenance.attribution,
+            },
+            freshness: freshnessOf(row.observed_at, row.tier, nowMs),
+            catalogRevision: row.catalog_revision,
+          };
+          byModel.set(key, entry);
+        }
         if (!entry || !observed.benchmarks?.length) continue;
         entry.benchmarkPriors = [
           ...(entry.benchmarkPriors ?? []),
@@ -401,6 +489,74 @@ export class ModelCatalogService {
       .prepare('SELECT source, status, entries, detail, started_at, finished_at FROM model_catalog_refresh ORDER BY id DESC LIMIT ?')
       .all(limit) as Array<{ source: string; status: string; entries: number; detail: string | null; started_at: string; finished_at: string }>)
       .map((r) => ({ source: r.source, status: r.status, entries: r.entries, detail: r.detail, startedAt: r.started_at, finishedAt: r.finished_at }));
+  }
+
+  // --- price proposals ----------------------------------------------------
+
+  /**
+   * What the last reading of a provider's price page would change here: a price that differs, a model with no price,
+   * or an unchanged price whose record is past its fresh period and would expire. Computed on read, so it is always
+   * against the prices in force. A reading over a week old, or older than the price it would replace, proposes nothing.
+   */
+  priceProposals(): ModelPriceProposal[] {
+    const nowMs = this.now().getTime();
+    const readings = this.db.prepare('SELECT provider, source_url, read_at, prices_json FROM model_price_readings ORDER BY provider')
+      .all() as Array<{ provider: string; source_url: string; read_at: string; prices_json: string }>;
+    if (!readings.length) return [];
+    const entries = this.list();
+    return readings.flatMap((reading) => {
+      const age = freshnessOf(reading.read_at, 'provider-official', nowMs);
+      if (age !== 'live' && age !== 'fresh') return [];
+      return (JSON.parse(reading.prices_json) as OfficialPrice[]).flatMap(({ modelId, note, ...price }) => {
+        const known = entries.filter((entry) => entry.provider === reading.provider
+          && (entry.modelId === modelId || entry.modelId.replace(/-\d{8}$/, '') === modelId));
+        // A release the catalog has not met yet is still worth a price; an old model nobody here uses is not.
+        const ids = known.length ? known.map((entry) => entry.modelId) : isCurrentGeneration(modelId) ? [modelId] : [];
+        return ids.flatMap((id): ModelPriceProposal[] => {
+          const current = known.find((entry) => entry.modelId === id)?.pricing
+            .find((row) => row.appliesTo?.servingProvider === reading.provider && row.appliesTo.accountKind === 'api');
+          if (current && current.provenance.observedAt > reading.read_at) return [];
+          const same = !!current && PRICE_KEYS.every((key) => current[key] === price[key]);
+          if (same && (current.freshness === 'live' || current.freshness === 'fresh')) return [];
+          const body = {
+            modelKey: modelKey(reading.provider, id), modelId: id, provider: reading.provider,
+            reason: !current ? 'new' as const : same ? 'expiring' as const : 'changed' as const,
+            price: { ...price, currency: 'USD' as const },
+            ...(current ? { current: { ...Object.fromEntries(PRICE_KEYS.map((key) => [key, current[key]])) as Partial<typeof price>,
+              pricingVersion: current.pricingVersion } } : {}),
+            ...(note ? { note } : {}),
+          };
+          return [{ ...body, sourceUrl: reading.source_url, readAt: reading.read_at,
+            digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') }];
+        });
+      });
+    }).sort((a, b) => a.modelKey.localeCompare(b.modelKey));
+  }
+
+  /**
+   * Enter the prices a person approved, all or none. Each digest covers the model, the new price and the one it
+   * replaces, so an approval never enters numbers other than those shown. Returns undefined when one no longer stands.
+   */
+  approvePrices(digests: string[]): ModelPriceProposal[] | undefined {
+    return this.db.transaction(() => {
+      const open = new Map(this.priceProposals().map((proposal) => [proposal.digest, proposal]));
+      const approved = [...new Set(digests)].map((digest) => open.get(digest));
+      if (!approved.every((proposal) => proposal !== undefined)) return undefined;
+      for (const { provider, modelId, price, note, sourceUrl, readAt } of approved) {
+        const provenance: Provenance = {
+          // `manual` keeps its 30/60-day life. The observation is when the page was read, not when it was approved.
+          source: 'manual', tier: 'manual', observedAt: readAt, normalizationVersion: CATALOG_NORMALIZATION_VERSION,
+          attribution: `read from ${sourceUrl}${note ? ` (${note})` : ''} and approved by a person on ${nowIso(this.now).slice(0, 10)}`,
+        };
+        this.insertPrice(provider, modelId, { ...price, appliesTo: { servingProvider: provider, accountKind: 'api' }, pricingVersion: readAt, provenance });
+        // Identity only where there is none: the seed's own row carries the aliases.
+        const observation: CatalogObservation = { modelId, provider, provenance };
+        this.db.prepare(`INSERT INTO model_catalog (provider, model_id, source, tier, observed_at, catalog_revision, entry_json)
+                         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model_id, source) DO NOTHING`)
+          .run(provider, modelId, provenance.source, provenance.tier, readAt, CATALOG_REVISION, JSON.stringify(observation));
+      }
+      return approved;
+    })();
   }
 
   // --- sources ------------------------------------------------------------
@@ -499,18 +655,26 @@ export class ModelCatalogService {
                       catalog_revision = excluded.catalog_revision, entry_json = excluded.entry_json`)
           .run(observation.provider, observation.modelId, observation.provenance.source, observation.provenance.tier,
             observation.provenance.observedAt, CATALOG_REVISION, JSON.stringify(observation));
-        for (const price of observation.pricing ?? []) {
-          this.db
-            .prepare(`INSERT INTO model_prices (provider, model_id, pricing_version, serving_provider, account_kind, source, tier, observed_at, price_json)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                      ON CONFLICT(provider, model_id, pricing_version, serving_provider, account_kind) DO UPDATE SET
-                        source = excluded.source, tier = excluded.tier, observed_at = excluded.observed_at, price_json = excluded.price_json`)
-            .run(observation.provider, observation.modelId, price.pricingVersion, price.appliesTo?.servingProvider ?? '*',
-              price.appliesTo?.accountKind ?? '*', price.provenance.source, price.provenance.tier,
-              price.provenance.observedAt, JSON.stringify(price));
-        }
+        for (const price of observation.pricing ?? []) this.insertPrice(observation.provider, observation.modelId, price);
       }
     })();
+  }
+
+  private insertPrice(provider: string, modelId: string, price: ModelPriceEvidence): void {
+    this.db
+      .prepare(`INSERT INTO model_prices (provider, model_id, pricing_version, serving_provider, account_kind, source, tier, observed_at, price_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider, model_id, pricing_version, serving_provider, account_kind) DO UPDATE SET
+                  source = excluded.source, tier = excluded.tier, observed_at = excluded.observed_at, price_json = excluded.price_json`)
+      .run(provider, modelId, price.pricingVersion, price.appliesTo?.servingProvider ?? '*',
+        price.appliesTo?.accountKind ?? '*', price.provenance.source, price.provenance.tier,
+        price.provenance.observedAt, JSON.stringify(price));
+  }
+
+  private storeReading(reading: PriceReading): void {
+    this.db.prepare(`INSERT INTO model_price_readings (provider, source_url, read_at, prices_json) VALUES (?, ?, ?, ?)
+                     ON CONFLICT(provider) DO UPDATE SET source_url = excluded.source_url, read_at = excluded.read_at, prices_json = excluded.prices_json`)
+      .run(reading.provider, reading.sourceUrl, reading.readAt, JSON.stringify(reading.prices));
   }
 
   private recordAttempt(source: string, status: string, entries: number, detail: string | undefined, startedAt: string): void {

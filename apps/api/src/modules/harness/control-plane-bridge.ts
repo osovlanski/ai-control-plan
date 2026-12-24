@@ -64,6 +64,8 @@ export interface BridgeStartInput {
   budget?: BudgetPolicy;
   /** P0-A2: the task's `run_as`. Becomes `policy.runAs`; absent for every other task. */
   runAs?: "agent";
+  /** API 2.48: a review task. Becomes `runSpec.isolation`; absent for every other task. */
+  isolation?: "review";
 }
 
 const APPROVAL_STRICTNESS: Readonly<Record<ApprovalMode, number>> = { "auto-approve": 0, "prompt-on-escalation": 1, "read-only": 2 };
@@ -152,6 +154,7 @@ export function buildExecutionRequest(input: BridgeStartInput): ExecutionRequest
       workdir: input.workdir,
       ...(model ? { model } : {}),
       permissionPolicy: { mode: input.approvalMode },
+      ...(input.isolation ? { isolation: input.isolation } : {}),
       env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: input.maxRuntimeMs, ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}) },
     },
     policy: {

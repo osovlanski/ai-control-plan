@@ -1,0 +1,688 @@
+#!/usr/bin/env bash
+# aos-deploy: the automatic deploy after a merge into main (docs/autopilot/deploy-pipeline-design.md
+# sections 11 and 12). Run as the plane user (ubuntu), never as root. It reads no plane credential, and
+# GitHub is read anonymously. It never closes or reopens the workspace, never restores a database and
+# never touches a migration, dependency, setup/ or CI change: those stay with itay.
+#
+#   aos-deploy --dry-run   [--target SHA]   every gate before a change; changes nothing
+#   aos-deploy --adopt                      once: turn the live checkout into the first release directory.
+#                                           No restart. Asks for a typed yes.
+#   aos-deploy --run       [--target SHA]   one real deploy, started by itay. Asks for a typed yes.
+#   aos-deploy --from-main                  one real deploy, unattended (aos-deploy.timer). Needs the
+#                                           notification topic: it announces a deploy before it starts.
+#
+# Exit:  0 deployed (dry run: a deploy would start now)   4 wait: nothing to do now, a later run tries again
+#        3 refused: itay decides   2 could not decide (a probe failed, a wrong argument): never a go
+#        1 the deploy failed; the plane runs the previous release, or the output says that it does not
+#
+# itay installs it root-owned beside copies of its helpers, so neither the plane nor a deployed commit
+# can rewrite it:
+#   sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
+#   sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
+#
+# Needs git, node (22 or newer), python3 and df; a real run also pnpm, curl, flock and systemctl --user.
+# Settings (defaults are the box's paths, from docs/autopilot/daily-readiness.md):
+#   OP          the live checkout: a symlink to a release after --adopt (~/workspace/personal/ai-control-plan-operator)
+#   RELEASES    the release directories        (~/workspace/personal/aos-releases)
+#   KEEP        built releases to keep, never fewer than live + previous (3)
+#   PLANE_DIR   the plane's workspace home     (~/.agent-plane/personal)
+#   WORKSPACE   the workspace name             (personal)
+#   UNIT, BACKUP_UNIT, PORT                    (agent-plane-operator.service, aos-backup.service, 4176)
+#   REPO_URL    where main is fetched from     (https://github.com/osovlanski/ai-control-plan.git)
+#   GITHUB      OWNER/REPO for the API         (osovlanski/ai-control-plan)
+#   CACHE       the cache of main and the unattended run's own state (~/.cache/aos-deploy)
+#   FREEZE      itay's off switch              (~/.config/aos/deploy-freeze)
+#   TOPIC_FILE  the ntfy topic name, mode 0600 (~/.config/aos/deploy-ntfy-topic)    NTFY_SERVER (https://ntfy.sh)
+#   TOOLS_PATH  PATH for pnpm and the build    (~/.local/lib/agent-plane-operator/bin, then PATH)
+#   AGENT_USER  whose slice must be empty      (aos-agent)
+#   HOURS       allowed box hours, START-END   (08-22; --run ignores it)
+#   WINDOW_MARGIN_MIN  minutes clear before a window (60)    DISK_MIN_MB  free space floor (2048)
+#   MIN_AGE_MIN        the cooling-off after a merge and after its announcement (15; --run: 0)
+#   SOAK, WAIT         seconds to watch the new release (120), and to wait for it to listen (90)
+#   NOW, CGROUP_ROOT, PROC_ROOT, DEPLOY_GATE_API, AOS_DEPLOY_AS_ROOT=1: for tests only.
+set -u
+umask 077
+
+here=$(cd "$(dirname "$0")" && pwd)
+lib() {  # the installed copy beside this script, else the repository's (when run from a checkout)
+  if [ -f "$here/$1" ]; then printf '%s\n' "$here/$1"; else printf '%s\n' "$here/../scripts/$1"; fi
+}
+OP="${OP:-$HOME/workspace/personal/ai-control-plan-operator}"
+RELEASES="${RELEASES:-$HOME/workspace/personal/aos-releases}"
+KEEP="${KEEP:-3}"
+UNIT="${UNIT:-agent-plane-operator.service}"
+BACKUP_UNIT="${BACKUP_UNIT:-aos-backup.service}"
+PORT="${PORT:-4176}"
+TOPIC_FILE="${TOPIC_FILE:-$HOME/.config/aos/deploy-ntfy-topic}"
+NTFY_SERVER="${NTFY_SERVER:-https://ntfy.sh}"
+TOOLS_PATH="${TOOLS_PATH:-$HOME/.local/lib/agent-plane-operator/bin:$PATH}"
+SOAK="${SOAK:-120}"
+WAIT="${WAIT:-90}"
+PLANE_DIR="${PLANE_DIR:-$HOME/.agent-plane/personal}"
+WORKSPACE="${WORKSPACE:-personal}"
+REPO_URL="${REPO_URL:-https://github.com/osovlanski/ai-control-plan.git}"
+GITHUB="${GITHUB:-osovlanski/ai-control-plan}"
+CACHE="${CACHE:-$HOME/.cache/aos-deploy}"
+FREEZE="${FREEZE:-$HOME/.config/aos/deploy-freeze}"
+AGENT_USER="${AGENT_USER:-aos-agent}"
+HOURS="${HOURS:-08-22}"
+WINDOW_MARGIN_MIN="${WINDOW_MARGIN_MIN:-60}"
+DISK_MIN_MB="${DISK_MIN_MB:-2048}"
+MIN_AGE_MIN="${MIN_AGE_MIN:-15}"
+CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
+PROC_ROOT="${PROC_ROOT:-/proc}"
+fixed_now="${NOW:-}"
+now() { if [ -n "$fixed_now" ]; then echo "$fixed_now"; else date -u +%Y-%m-%dT%H:%M:%SZ; fi; }
+NOW=$(now)
+
+mode=""; target=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run|--adopt|--run|--from-main)
+      [ -z "$mode" ] || { echo "aos-deploy: one of --dry-run, --adopt, --run, --from-main"; exit 2; }
+      mode="${1#--}" ;;
+    --target) target="${2:-}"; [ -n "$target" ] || { echo "aos-deploy: --target needs a commit SHA"; exit 2; }; shift ;;
+    *) echo "aos-deploy: unknown argument $1"; exit 2 ;;
+  esac
+  shift
+done
+if [ -z "$mode" ]; then
+  echo "aos-deploy: say what to do: --dry-run, --adopt, --run or --from-main. Nothing was done."; exit 2
+fi
+if [ -n "$target" ] && ! [[ "$target" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "aos-deploy: --target must be a full 40-character lowercase commit SHA"; exit 2
+fi
+if [ -n "$target" ] && [ "$mode" != run ] && [ "$mode" != dry-run ]; then
+  echo "aos-deploy: --target goes with --dry-run or --run"; exit 2
+fi
+if [ "$(id -u)" -eq 0 ] && [ "$mode" != dry-run ] && [ "${AOS_DEPLOY_AS_ROOT:-0}" != 1 ]; then
+  echo "aos-deploy: run it as the plane user, not as root"; exit 2
+fi
+# itay is at the terminal: the typed yes replaces the cooling-off and the hours.
+if [ "$mode" = run ]; then MIN_AGE_MIN=0; HOURS=00-24; fi
+
+# Defined this early so that a run that cannot even start is counted and told.
+LOG=""
+say() { echo "$*"; [ -z "$LOG" ] || echo "$*" >> "$LOG"; }
+info() { say "INFO    $*"; }
+
+notify() {  # best effort for the caller to judge; the topic goes to curl on stdin, never in its arguments
+  local topic
+  [ -f "$TOPIC_FILE" ] || return 1
+  [ "$(stat -c '%a %u' "$TOPIC_FILE")" = "600 $(id -u)" ] || { info "notification: $TOPIC_FILE must be mode 600 and yours"; return 1; }
+  topic=$(tr -d '[:space:]' < "$TOPIC_FILE")
+  [[ "$topic" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { info "notification: $TOPIC_FILE must hold one bare topic name"; return 1; }
+  printf 'url = "%s/%s"\nheader = "Title: Oracle deploy"\n' "${NTFY_SERVER%/}" "$topic" \
+    | curl -q -sf -o /dev/null --max-time 15 -K - --data-binary "$1" \
+    || { info "notification: could not send"; return 1; }
+}
+
+blocked() {  # $1 why
+  local n
+  say "BLOCKED: $1. Nothing was changed."
+  if [ "$mode" = from-main ] && mkdir -p "$CACHE"; then
+    # One failed read is normal. An hour of them would mean that deploys stopped without a word.
+    n=$(( $(cat "$CACHE/blocked" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CACHE/blocked"
+    [ "$n" -ne 6 ] || notify "Automatic deploys are stuck: 6 runs in a row could not decide ($1). Run aos-deploy --dry-run on the box."
+  fi
+  exit 2
+}
+
+tools="git node python3 df"
+[ "$mode" = dry-run ] || { export PATH="$TOOLS_PATH"; tools="$tools curl flock systemctl journalctl"; }
+[ "$mode" = dry-run ] || [ "$mode" = adopt ] || tools="$tools pnpm"
+for tool in $tools; do
+  command -v "$tool" >/dev/null 2>&1 || blocked "$tool is not installed, or not on PATH ($PATH)"
+done
+gate_js=$(lib deploy-gate.mjs); classify_js=$(lib deploy-classify.mjs); verify_sh=$(lib verify-deploy.sh)
+for f in "$gate_js" "$classify_js" "$verify_sh"; do [ -f "$f" ] || blocked "$f is missing: install it beside aos-deploy"; done
+
+deployments="$PLANE_DIR/deployments"
+index="$deployments/index.jsonl"
+progress="$deployments/in-progress.json"
+stamp=$(date -u +%Y%m%dT%H%M%SZ); backup=""
+case "$mode" in run|from-main) LOG=$(mktemp) || blocked "mktemp failed"; trap 'rm -f "$LOG"' EXIT ;; esac
+refused=0; waits=0; broken=0; kinds=""; held=""; why=""
+pass()   { say "PASS    $*"; }
+refuse() { say "REFUSE  $*"; refused=1; kinds="$kinds ${1%%:*},"; }
+wait_()  { say "WAIT    $*"; waits=1; held="$held ${1%%:*},"; }
+broke()  { say "BLOCKED $*"; broken=1; }
+fail()   { say "FAIL    $*"; }
+
+quote()  { while IFS= read -r l; do say "        $1 | $l"; done <<< "$2"; }
+
+# The newest line of the deploy index, or the newest one for a target: "VERDICT", plus " frozen"
+# when that run set the freeze file.
+last_deploy() {
+  python3 -I - "$index" "$1" <<'PY'
+import json, sys
+last = ""
+try:
+    for line in open(sys.argv[1], encoding="utf8"):
+        if not line.strip(): continue
+        r = json.loads(line)
+        if sys.argv[2] and r.get("target") != sys.argv[2]: continue
+        # A refusal does not replace what the last real deploy said.
+        if r.get("verdict") == "REFUSED": continue
+        last = str(r.get("verdict", "")) + (" frozen" if r.get("frozen") else "")
+    print(last)
+except (OSError, ValueError, AttributeError):
+    print("unreadable")
+PY
+}
+
+release_layout() {  # sets live_dir; true when OP is a link to a directory directly under RELEASES
+  [ -L "$OP" ] || return 1
+  live_dir=$(readlink -f "$OP") && [ "$(dirname "$live_dir")" = "$(readlink -f "$RELEASES")" ]
+}
+
+point_op_at() { ln -sfn "$1" "$OP.next" && mv -T "$OP.next" "$OP"; }  # one rename: OP always exists
+
+# Worktrees and their checkout name each other by path, so after a move they must learn the new one, or they
+# break at the first switch. `git worktree repair` sees nothing to do while the link still leads there.
+move_worktrees() {  # $1 where the checkout is now, $2 the old path, $3 the new path
+  local admin wt
+  for admin in "$1"/.git/worktrees/*/; do
+    [ -f "${admin}gitdir" ] || continue
+    wt=$(cat "${admin}gitdir")
+    case "$wt" in "$2"/*) wt="$3${wt#"$2"}"; echo "$wt" > "${admin}gitdir" || return 1 ;; esac
+    [ -f "$wt" ] || continue  # its directory is gone; git prunes it by itself
+    [ "$(cat "$wt")" != "gitdir: $2/.git/worktrees/$(basename "$admin")" ] \
+      || echo "gitdir: $3/.git/worktrees/$(basename "$admin")" > "$wt" || return 1
+  done
+}
+
+confirm() {  # itay types yes; anything else, or no terminal input, is a no
+  local answer=""
+  printf '%s Type yes to go on: ' "$1"
+  IFS= read -r answer || true
+  echo
+  [ "$answer" = yes ] || { say "Not confirmed. Nothing was changed."; exit 3; }
+}
+
+unblock() { rm -f "$CACHE/blocked"; }
+
+# Unattended only: a wait clears by itself, but one of a day (a row that nothing settles) should not stay silent.
+waiting() {
+  local since now_s
+  [ "$mode" = from-main ] || return
+  now_s=$(date -d "$(now)" +%s)
+  [ -f "$CACHE/waiting" ] || echo "$now_s" > "$CACHE/waiting"
+  since=$(head -n 1 "$CACHE/waiting")
+  [ "$((now_s - since))" -ge 86400 ] && [ ! -e "$CACHE/waiting-told" ] || return
+  notify "A deploy to Oracle has waited for a day ($(sed "s/^ //; s/,$//" <<< "$held")). Run aos-deploy --dry-run on the box." && touch "$CACHE/waiting-told"
+}
+not_waiting() { rm -f "$CACHE/waiting" "$CACHE/waiting-told"; }
+
+announced() {  # when this target was announced (epoch seconds), or nothing
+  [ -f "$CACHE/announced" ] && awk -v t="$target" '$1 == t {print $2}' "$CACHE/announced"
+}
+
+# Unattended only: nothing goes live before a message about it has had time to reach itay.
+unattended_gate() {
+  local at age
+  if [ ! -f "$TOPIC_FILE" ]; then refuse "notification: no $TOPIC_FILE, so a deploy could not be announced"; return; fi
+  [ "$refused" -eq 0 ] && [ "$broken" -eq 0 ] || return
+  at=$(announced)
+  if [ -z "$at" ]; then
+    if notify "main is at ${target:0:7}. It goes live on Oracle in $MIN_AGE_MIN minutes or more, once its checks pass and nothing runs. To stop it: touch $FREEZE"; then
+      echo "$target $(date -d "$(now)" +%s)" > "$CACHE/announced"
+      wait_ "announcement: sent now; waiting $MIN_AGE_MIN min"
+    else
+      broke "announcement: could not be sent, so nothing deploys"
+    fi
+    return
+  fi
+  age=$(( ($(date -d "$(now)" +%s) - at) / 60 ))
+  if [ "$age" -ge "$MIN_AGE_MIN" ]; then pass "announcement: sent $age min ago"
+  else wait_ "announcement: sent $age min ago, waiting for $MIN_AGE_MIN"; fi
+}
+
+# One directory per run, and one line in the index. $1 verdict, $2 one-line reason.
+record() {
+  local dir="$deployments/oci-operator-$stamp"
+  mkdir -p "$dir" || { info "record: cannot write $dir"; return 1; }
+  { echo "# aos-deploy $stamp: $1"; echo
+    echo "- Reason: $2"
+    echo "- Started by: --$mode"
+    echo "- From: ${deployed:-unknown}"
+    echo "- To: ${target:-unknown}"
+    echo "- Backup: ${backup:-none}"
+    [ -z "${deployed:-}" ] || [ -z "${target:-}" ] || { echo; echo '```'; git -C "$mirror" log --oneline --first-parent -n 50 "$deployed..$target" 2>/dev/null; echo '```'; }
+    echo; echo '```'; [ -z "$LOG" ] || cat "$LOG"; echo '```'
+  } > "$dir/README.md"
+  python3 -I - "$index" "$1" "$2" "$mode" "${deployed:-}" "${target:-}" "$stamp" "$([ -e "$FREEZE" ] && echo 1)" <<'PY'
+import json, os, sys
+path, verdict, reason, trigger, prev, target, stamp, frozen = sys.argv[1:]
+line = {"at": stamp, "verdict": verdict, "reason": reason, "trigger": trigger, "previous": prev, "target": target}
+if frozen and verdict.startswith("ROLL"): line["frozen"] = True
+with open(path, "a", encoding="utf8") as f:
+    f.write(json.dumps(line) + "\n"); f.flush(); os.fsync(f.fileno())
+PY
+}
+
+finish() {  # $1 verdict, $2 reason, $3 exit code: record it, tell itay, leave
+  record "$1" "$2" || info "record: could not be written"
+  notify "$1: ${target:0:7} over ${deployed:0:7}. $2" || info "notification: none sent"
+  say; say "$1: $2"
+  exit "$3"
+}
+
+plane_facts() {  # "<migrations> <admission events> <phase>", read-only
+  python3 -I - "$PLANE_DIR/agent-plane.db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=10)
+one = lambda sql: con.execute(sql).fetchone()
+snap = one("SELECT snapshot FROM workspace_admission")
+print(one("SELECT count(*) FROM schema_migrations")[0], one("SELECT count(*) FROM admission_audit")[0],
+      ((json.loads(snap[0]) if snap else {}).get("state") or {}).get("phase"))
+PY
+}
+
+unit_prop() { systemctl --user show "$UNIT" -p "$1" --value 2>/dev/null; }
+
+verify() {  # $1 sha, $2 optional SECTIONS: the installed verify-deploy.sh, never the target's own copy
+  local out rc
+  out=$(OP="$OP" UNIT="$UNIT" PORT="$PORT" WAIT="$WAIT" STAMP=require MARKERS="" SECTIONS="${2:-all}" bash "$verify_sh" "$1" 2>&1 9>&-); rc=$?
+  quote verify "$out"
+  return "$rc"
+}
+
+# Gate 10: is the plane that was just restarted really $1, healthy, and still enforcing admission?
+judge() {
+  local facts code since fatal
+  verify "$1" || { fail "verify-deploy did not pass"; return 1; }
+  # Anonymous: 401 where the build enforces admission, 404 where it does not.
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$PORT/api/admission")
+  [ "$code" = 401 ] || { fail "admission: GET /api/admission answered $code, expected 401"; return 1; }
+  since=$(unit_prop ActiveEnterTimestamp)
+  [ "$SOAK" -eq 0 ] || { say "INFO    watching it for ${SOAK}s"; sleep "$SOAK"; }
+  [ "$(unit_prop ActiveState)" = active ] && [ "$(unit_prop NRestarts)" = 0 ] || { fail "soak: $UNIT is $(unit_prop ActiveState), NRestarts=$(unit_prop NRestarts)"; return 1; }
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$PORT/")" = 200 ] || { fail "soak: GET / is not 200"; return 1; }
+  # pino level 60 is fatal. Level 50 is a warning here: one failed provider probe must not undo a deploy.
+  fatal=$(journalctl --user -u "$UNIT" --since "$since" -o cat --no-pager 2>/dev/null | grep -c '"level":60')
+  [ "${fatal:-0}" -eq 0 ] || { fail "soak: $fatal fatal log lines"; return 1; }
+  facts=$(plane_facts 2>/dev/null) || { fail "database: cannot be read after the restart"; return 1; }
+  [ "${facts%% *}" = "${facts_before%% *}" ] || { fail "migrations: ${facts_before%% *} before, ${facts%% *} after"; return 1; }
+  if [ "$facts" != "$facts_before" ]; then
+    # The phase moved. A new admission event means that itay closed it meanwhile, which is no fault of the build.
+    [ "$(echo "$facts" | cut -d' ' -f2)" != "$(echo "$facts_before" | cut -d' ' -f2)" ] \
+      || { fail "admission: '$facts_before' before, '$facts' after"; return 1; }
+    info "workspace: changed by its owner during the deploy, now ${facts##* }"
+  fi
+  pass "healthy: ${1:0:7} serves, the workspace is ${facts##* }, ${facts%% *} migrations as before"
+}
+
+# Any failure after the switch: back to the previous release, judged by the same gate.
+roll_back() {
+  local frozen=1
+  fail "$1; going back to $deployed"
+  mkdir -p "$(dirname "$FREEZE")" && echo "$stamp aos-deploy: ${target} failed ($1). Read $deployments/oci-operator-$stamp, then remove this file." > "$FREEZE" || frozen=0
+  [ "$frozen" = 1 ] || info "freeze: could not write $FREEZE"
+  if point_op_at "$live_dir" && { systemctl --user reset-failed "$UNIT" 2>/dev/null; systemctl --user restart "$UNIT" 9>&-; } && judge "$deployed"; then
+    rm -f "$progress"
+    finish ROLLED_BACK "$1. The previous release runs again. Automatic deploys are off until you remove $FREEZE" 1
+  fi
+  finish ROLLBACK_FAILED "$1, and the previous release does not pass either. The plane needs you now" 1
+}
+
+build_release() {  # gate 8, in $new; the old release keeps serving. The marker beside it says it is whole.
+  local build_env=(env -i "HOME=$HOME" "PATH=$PATH" "LANG=C.UTF-8" "TMPDIR=${TMPDIR:-/tmp}" "CI=1")
+  if [ -f "$new.ready" ] && [ "$(git -C "$new" rev-parse HEAD 2>/dev/null)" = "$target" ] && [ -z "$(git -C "$new" status --porcelain 2>/dev/null)" ]; then
+    pass "build: reusing $new"; return 0
+  fi
+  rm -f "$new.ready"; rm -rf -- "$new"
+  (
+    umask 022  # like an ordinary checkout; nothing in it is private
+    git clone -q --no-checkout "$mirror" "$new" && git -C "$new" remote set-url origin "$REPO_URL" \
+      && git -C "$new" -c advice.detachedHead=false checkout -q --detach "$target" \
+      && cd "$new" && "${build_env[@]}" nice -n 10 pnpm install --frozen-lockfile --prefer-offline \
+      && "${build_env[@]}" nice -n 10 pnpm --filter @agent-plane/web build
+  ) > "$deployments/oci-operator-$stamp.build.log" 2>&1 9>&- || return 1
+  [ -z "$(git -C "$new" status --porcelain)" ] || { info "build: it left changes in the checkout"; return 1; }
+  touch "$new.ready"
+  pass "build: $new"
+}
+
+config_check() {  # the text matters too: a check that did not run must not count as one that passed
+  local out rc
+  out=$(cd "$new" && env -i "HOME=$HOME" "PATH=$PATH" LANG=C.UTF-8 pnpm --silent config:check "$PLANE_DIR/config.yaml" 2>&1 9>&-); rc=$?
+  quote config "$out"
+  [ "$rc" -eq 0 ] && [[ "$out" == *"config ok:"* ]]
+}
+
+take_backup() {  # gate 9: sets backup
+  local since out i
+  since=$(date +%s)
+  systemctl --user start "$BACKUP_UNIT" 9>&- || { info "backup: $BACKUP_UNIT failed"; return 1; }
+  # By time, not by invocation: systemd forgets a finished oneshot. Its last lines can reach the journal late.
+  for i in 1 2 3 4 5; do
+    out=$(journalctl --user -u "$BACKUP_UNIT" --since "@$since" -o cat --no-pager 2>/dev/null)
+    [[ "$out" != *"off-host copy done"* ]] || break
+    sleep "$i"
+  done
+  [[ "$out" == *'"integrity": "ok"'* ]] || { info "backup: the journal does not say integrity ok"; return 1; }
+  [[ "$out" == *"off-host copy done"* ]] || { info "backup: no off-host copy"; return 1; }
+  backup=$(sed -n 's/^ *"path": "\(.*\)",*$/\1/p' <<< "$out" | tail -n 1)
+  pass "backup: ${backup:-made}, copied off host"
+}
+
+prune_releases() {  # built releases only (named by a full SHA), never the live or the previous one, or one in use
+  local d n=0 cwds
+  # A session that started in the live checkout keeps its release as its working directory. Other users'
+  # processes cannot be read, and the agent's slice was empty before the restart.
+  cwds=$(find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' -printf '%l/\n' 2>/dev/null)
+  while IFS= read -r d; do
+    [[ "$(basename "$d")" =~ ^[0-9a-f]{40}$ ]] || continue
+    n=$((n+1))
+    [ "$n" -gt "$KEEP" ] && [ "$d" != "$new" ] && [ "$d" != "$live_dir" ] || continue
+    [ -z "$(ls -A "$d/.git/worktrees" 2>/dev/null)" ] || { info "releases: kept $d, it has worktrees"; continue; }
+    [[ $'\n'"$cwds" != *$'\n'"$d/"* ]] || { info "releases: kept $d, a process works in it"; continue; }
+    rm -f "$d.ready"; rm -rf -- "$d" && info "releases: removed $d"
+  done < <(find "$(readlink -f "$RELEASES")" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+}
+
+idle_checks() {  # gate 6, run twice: before anything, and again just before the restart
+local agent_uid idle line kind msg
+agent_uid=$(id -u "$AGENT_USER" 2>/dev/null || true)
+[ -n "$agent_uid" ] || info "agent slice: no user $AGENT_USER, so nothing to census"
+idle=$(python3 -I - "$PLANE_DIR/agent-plane.db" "$WORKSPACE" "$(now)" "$WINDOW_MARGIN_MIN" "$HOURS" \
+  "$CGROUP_ROOT" "$PROC_ROOT" "$agent_uid" "$PLANE_DIR" <<'PY' 2>&1
+import json, os, sqlite3, sys, time
+from datetime import datetime, timedelta, timezone
+db_path, workspace, now_s, margin, hours, cg_root, proc_root, uid, plane_dir = sys.argv[1:10]
+now = datetime.strptime(now_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+def out(kind, msg): print(f"{kind} {msg}")
+
+# Box hours, in the box's own time zone (the tests pin TZ).
+start, end = (int(x) for x in hours.split("-"))
+local = datetime.fromtimestamp(now.timestamp()).hour
+out("PASS" if start <= local < end else "WAIT", f"hours: {local:02d}h box time, allowed {start:02d}-{end:02d}")
+
+if os.path.exists(os.path.join(plane_dir, "restored_at.json")):
+    out("REFUSE", "restore: restored_at.json is waiting for the next boot; a restore is reconciled by hand first")
+else:
+    out("PASS", "restore: none pending")
+
+try:
+    # Read-only and immutable-free: safe while the plane runs, as in daily-readiness.md.
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+    q = lambda sql, *a: con.execute(sql, a).fetchall()
+    rows = q("SELECT snapshot FROM workspace_admission")
+    if not rows:
+        out("WAIT", "workspace: no admission state; the plane serves diagnostics only")
+    else:
+        # The snapshot is the newest audit event, {request, state, at}, as workspace-admission.ts writes it.
+        snap = (json.loads(rows[0][0]) or {}).get("state") or {}
+        phase = snap.get("phase")
+        if snap.get("workspace") != workspace:
+            out("REFUSE", f"workspace: the state names {snap.get('workspace')!r}, not {workspace!r}")
+        elif phase == "open":
+            out("PASS", "workspace: open")
+        else:
+            out("WAIT", f"workspace: {phase}; itay is at work, and only he closes or reopens it")
+    soon = iso(now + timedelta(minutes=int(margin)))
+    w = q("SELECT id, opens_at, closes_at FROM autopilot_windows WHERE opens_at <= ? AND closes_at > ? ORDER BY opens_at", soon, iso(now))
+    out("WAIT" if w else "PASS", f"windows: {len(w)} open or opening within {margin} min" + (f" (first {w[0][0]} {w[0][1]})" if w else ""))
+    states = ["reserving","admitted","running","suspended","settled","accepting","accepted","publishing","publish_uncertain"]
+    a = q(f"SELECT count(*) FROM autopilot_attempts WHERE state IN ({','.join('?'*len(states))})", *states)[0][0]
+    out("WAIT" if a else "PASS", f"attempts: {a} not final")
+    active = ["ROUTING","RUNNING","HANDING_OFF","WAITING_RESOURCE","LIMIT_PAUSED"]
+    t = q(f"SELECT count(*) FROM tasks WHERE state IN ({','.join('?'*len(active))})", *active)[0][0]
+    out("WAIT" if t else "PASS", f"tasks: {t} active")
+    # What the plane itself would wait for: SOURCES in apps/api/src/modules/admission-drain.ts, kept equal by a
+    # test. A provider process can outlive its run, and a run its task, so the two lines above are not enough.
+    # A call that has no row is visible only inside the running plane, so this cannot see one.
+    OUTSTANDING = {
+    "task": "SELECT id, state, id AS taskId, updated_at AS since FROM tasks WHERE state IN ('ROUTING','RUNNING','HANDING_OFF')",
+    "run": "SELECT id, COALESCE(session_state, state) AS state, task_id AS taskId, started_at AS since FROM runs WHERE ended_at IS NULL",
+    "attempt": "SELECT attempt_id AS id, state, task_id AS taskId, COALESCE(entered_at, created_at) AS since FROM execution_attempts WHERE state NOT IN ('queued','settled','dropped')",
+    "dispatch": "SELECT dispatch_id AS id, phase AS state, task_id AS taskId, created_at AS since FROM dispatches WHERE phase IN ('reserved','start_attempted')",
+    "handoff": "SELECT id, state, task_id AS taskId, updated_at AS since FROM handoff_envelopes WHERE state IN ('claimed','start_ambiguous')",
+    "input": "SELECT a.attempt_id AS id, a.outcome AS state, i.task_id AS taskId, a.started_at AS since FROM session_input_attempts a JOIN session_inputs i ON i.id = a.message_id WHERE a.outcome = 'in_flight'",
+    "approval": "SELECT a.id, a.state, r.task_id AS taskId, a.updated_at AS since FROM approvals a JOIN runs r ON r.id = a.session_id WHERE a.state = 'delivering' AND r.ended_at IS NULL",
+    "acceptance": "SELECT r.id, r.state, a.task_id AS taskId, r.started_at AS since FROM acceptance_runs r JOIN autopilot_attempts a ON a.id = r.attempt_id WHERE r.state IN ('preparing','running')",
+    "reservation": "SELECT id, state, task_id AS taskId, created_at AS since FROM autopilot_attempts WHERE state = 'reserving'",
+    "mutation": "SELECT CAST(m.id AS TEXT) AS id, m.kind || ':' || COALESCE(m.outcome, 'sent') AS state, a.task_id AS taskId, m.issued_at AS since FROM autopilot_publication_mutations m JOIN autopilot_publications p ON p.id = m.publication_id JOIN autopilot_attempts a ON a.id = p.attempt_id WHERE (m.outcome IS NULL OR m.outcome = 'unknown') AND m.resolved_at IS NULL"
+    }
+    left = [f"{kind} {row[0]}" for kind, sql in OUTSTANDING.items() for row in q(sql)]
+    out("WAIT" if left else "PASS", f"outstanding: {len(left)}" + (f" ({', '.join(left[:5])})" if left else ""))
+    con.close()
+except Exception as e:
+    out("BLOCKED", f"database: cannot read {db_path} read-only ({type(e).__name__})")
+
+# The agent's slice, as host-admission.ts reads it: everything but its own user manager counts.
+if uid:
+    root = os.path.join(cg_root, "user.slice", f"user-{uid}.slice")
+    busy = []
+    def walk(d, rel):
+        with open(os.path.join(d, "cgroup.events")) as f:
+            if "populated 1" not in f.read().split("\n"):
+                return
+        with open(os.path.join(d, "cgroup.procs")) as f:
+            pids = [p for p in f.read().split() if p]
+        if os.path.basename(d) == "init.scope" and os.path.basename(os.path.dirname(d)) == f"user@{uid}.service":
+            def comm(p):
+                try:
+                    with open(os.path.join(proc_root, p, "comm")) as f: return f.read().strip()
+                except OSError: return None
+            foreign = [p for p in pids if comm(p) not in (None, "systemd", "(sd-pam)")]
+            if foreign or len(pids) > 2: busy.append(rel)
+        elif pids:
+            busy.append(rel)
+        for e in sorted(os.listdir(d)):
+            if os.path.isdir(os.path.join(d, e)): walk(os.path.join(d, e), f"{rel}/{e}")
+    if not os.path.isdir(root):
+        out("PASS", "agent slice: not present")
+    else:
+        try:
+            walk(root, f"user-{uid}.slice")
+            out("WAIT" if busy else "PASS", "agent slice: " + (", ".join(busy) + " busy" if busy else "empty"))
+        except OSError as e:
+            out("BLOCKED", f"agent slice: cannot read {root} ({type(e).__name__})")
+PY
+)
+while IFS= read -r line; do
+  kind=${line%% *}; msg=${line#* }
+  case "$kind" in
+    PASS) pass "$msg" ;; WAIT) wait_ "$msg" ;; REFUSE) refuse "$msg" ;;
+    BLOCKED) broke "$msg" ;; *) broke "idle probe: $line" ;;
+  esac
+done <<< "$idle"
+}
+
+say "== aos-deploy --$mode at $NOW"
+
+# --- gate 1: itay's switches ---------------------------------------------------------------------
+if [ "$mode" != adopt ]; then  # adopting restarts nothing, and a freeze is a good moment for it
+if [ -e "$FREEZE" ]; then refuse "freeze: $FREEZE exists (remove it to allow automatic deploys)"; else pass "freeze: no $FREEZE"; fi
+if [ -e "$progress" ]; then
+  refuse "interrupted: $progress exists, so a deploy stopped halfway (a reboot or a kill); check the plane, then remove the file"
+fi
+if [ -f "$index" ]; then
+  last=$(last_deploy "")
+  case "$last" in
+    "ROLLED_BACK frozen"|"ROLLBACK_FAILED frozen") if [ -e "$FREEZE" ]; then info "last deploy: ${last% frozen}, which set the freeze"; else pass "last deploy: ${last% frozen}, and itay removed the freeze it set"; fi ;;
+    ROLLED_BACK*|ROLLBACK_FAILED*) refuse "last deploy: $last; itay reads the record first" ;;
+    unreadable) broke "last deploy: $index has an unreadable line" ;;
+    *) pass "last deploy: ${last:-none recorded}" ;;
+  esac
+else
+  pass "last deploy: no record yet"
+fi
+fi
+
+# --- gate 7 (read first, it names the deployed commit): the live checkout ---------------------------
+deployed=$(git -C "$OP" rev-parse --verify HEAD 2>/dev/null) || { broke "checkout: $OP is not a git checkout"; deployed=""; }
+if [ -n "$deployed" ]; then
+  info "deployed: $deployed ($OP)"
+  if [ -n "$(git -C "$OP" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    refuse "checkout: $OP has local changes; commit or remove them by hand first (first-upgrade-procedure.md, Later upgrades)"
+  else
+    pass "checkout: clean"
+  fi
+  if [ "$mode" != adopt ]; then
+    if release_layout; then pass "layout: $OP -> $live_dir"
+    elif [ "$mode" = dry-run ]; then info "layout: $OP is not a release directory yet; a real run refuses until itay runs --adopt"
+    else refuse "layout: $OP is not a link into $RELEASES; itay runs --adopt once"; fi
+  fi
+fi
+
+# --- --adopt: the live checkout becomes the first release directory ----------------------------------
+if [ "$mode" = adopt ]; then
+  if release_layout; then say "ADOPT: already done, $OP -> $live_dir"; exit 0; fi
+  [ -d "$OP/.git" ] && [ ! -L "$OP" ] || refuse "layout: $OP is not a plain checkout with its own .git"
+  case "$(unit_prop WorkingDirectory)/" in
+    "$OP"/*) pass "unit: $UNIT runs from $OP" ;;
+    *) refuse "unit: $UNIT runs from '$(unit_prop WorkingDirectory)', not from $OP, so a switch would not reach it" ;;
+  esac
+  others=$(git -C "$OP" status --porcelain --ignored 2>/dev/null | grep -vE '[ /](node_modules|dist)/$' | head -n 20)
+  [ -z "$others" ] || { info "files git does not track; a new release will not have them:"; quote local "$others"; }
+  if [ "$broken" -ne 0 ]; then say "ADOPT: BLOCKED. Nothing was changed."; exit 2; fi
+  if [ "$refused" -ne 0 ]; then say "ADOPT: REFUSED. Nothing was changed."; exit 3; fi
+  first="$RELEASES/adopted-$(date -u +%Y%m%dT%H%M%SZ)"
+  confirm "Move $OP to $first and leave a link in its place (no restart)?"
+  (umask 022; mkdir -p "$RELEASES") && mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "ADOPT: BLOCKED. Another aos-deploy runs, or a directory cannot be made."; exit 2; }
+  [ "$(stat -c %d "$RELEASES")" = "$(stat -c %d "$OP")" ] || { say "ADOPT: REFUSED. $RELEASES is on another file system."; exit 3; }
+  trap '' INT TERM HUP PIPE
+  undo() { rm -f "$OP"; mv -T "$first" "$OP" && move_worktrees "$OP" "$first" "$OP"; say "ADOPT: FAILED ($1). $OP is a plain checkout again."; exit 1; }
+  mv -T "$OP" "$first" || { say "ADOPT: FAILED. Nothing was changed."; exit 1; }
+  ln -s "$first" "$OP" || undo "could not make the link"
+  move_worktrees "$first" "$OP" "$first" || undo "could not move its worktrees"
+  [ "$(git -C "$OP" rev-parse HEAD)" = "$deployed" ] && WAIT=5 verify "$deployed" "1 2 4" || undo "the plane no longer passes its check"
+  say "ADOPT: DONE. $OP -> $first. The plane was not restarted."
+  exit 0
+fi
+
+
+# --- gates 2 and 5: a fresh main, and the class of the whole range -----------------------------------
+ask_github=0
+mirror="$CACHE/main.git"
+if [ ! -d "$mirror" ]; then mkdir -p "$CACHE" && git init -q --bare "$mirror" || broke "cache: cannot create $mirror"; fi
+if [ "$broken" -eq 0 ] && git -C "$mirror" fetch -q --no-tags "$REPO_URL" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null \
+  && main_sha=$(git -C "$mirror" rev-parse -q --verify "refs/remotes/origin/main^{commit}"); then
+  info "main: $main_sha (fetched from $REPO_URL)"
+  [ -n "$target" ] || target="$main_sha"
+  if [ "$target" = "$deployed" ]; then
+    say; say "UP TO DATE: $deployed is what the box runs."; unblock; not_waiting; exit 4
+  fi
+  if [ -n "$deployed" ] && ! git -C "$mirror" cat-file -e "$deployed^{commit}" 2>/dev/null; then
+    refuse "deployed: $deployed is not on main; the box runs something main never had"
+  elif [ -n "$deployed" ]; then
+    class_out=$(node --no-warnings "$classify_js" --repo "$mirror" --base "$deployed" --head "$target" 2>&1); class=$?
+    quote class "$class_out"
+    case $class in
+      0) pass "class: auto" ;;
+      3) refuse "class: needs a human deploy (see the class lines)" ;;
+      *) broke "class: could not classify (exit $class)" ;;
+    esac
+    if [ "$mode" = from-main ] && [ -f "$index" ] && [[ "$(last_deploy "$target")" =~ ^(FAIL|ROLL) ]]; then
+      refuse "failed before: $target already failed here; merge a fix, or run aos-deploy --run"
+    fi
+    ask_github=1
+  fi
+else
+  [ "$broken" -ne 0 ] || broke "fetch: could not fetch main from $REPO_URL"
+fi
+
+# --- gate 6: the box is idle --------------------------------------------------------------------
+idle_checks
+free_mb=$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+if [ -z "$free_mb" ]; then broke "disk: df gave no answer"
+elif [ "$free_mb" -lt "$DISK_MIN_MB" ]; then refuse "disk: ${free_mb} MB free, below $DISK_MIN_MB"
+else pass "disk: ${free_mb} MB free"; fi
+
+# --- gates 3 and 4: the approval and CI ------------------------------------------------------------
+# The anonymous API allows 60 requests an hour, and a range costs two per merge. So an unattended run
+# asks only when the answer can matter: not when it is refused already, and while it waits for something
+# else only until the deploy is announced.
+if [ "$mode" = from-main ] && [ "$ask_github" -eq 1 ]; then
+  if [ "$refused" -ne 0 ] || [ "$broken" -ne 0 ]; then ask_github=0
+  elif [ "$waits" -ne 0 ] && [ -n "$(announced)" ]; then ask_github=0; fi
+fi
+if [ "$ask_github" -eq 1 ]; then
+  rules=(); [ "$mode" != from-main ] || rules=(--require-rules)
+  gate_out=$(node --no-warnings "$gate_js" ${rules[@]+"${rules[@]}"} --cache "$CACHE/merged.jsonl" \
+    --repo "$mirror" --main refs/remotes/origin/main --github "$GITHUB" --deployed "$deployed" --target "$target" --min-age-minutes "$MIN_AGE_MIN" --now "$NOW" 2>&1); gate=$?
+  quote gate "$gate_out"
+  case $gate in
+    0) pass "approval and CI: approved by the merge" ;;
+    4) wait_ "approval and CI: wait (see the gate lines)" ;;
+    3) refuse "approval and CI: refused (see the gate lines)"; why=$(sed -n 's/^REFUSE  \([a-z-]*\):.*/\1/p' <<< "$gate_out" | sort -u | paste -sd' ') ;;
+    *) broke "approval and CI: the gate could not decide (exit $gate)" ;;
+  esac
+fi
+
+if [ "$mode" = from-main ]; then unattended_gate; fi
+
+say
+if [ "$mode" = dry-run ]; then
+  if [ "$broken" -ne 0 ]; then echo "DRY-RUN: BLOCKED. A check could not answer, so no deploy would start."; exit 2; fi
+  if [ "$refused" -ne 0 ]; then echo "DRY-RUN: REFUSED. A deploy of ${target:-main} needs itay."; exit 3; fi
+  if [ "$waits" -ne 0 ]; then echo "DRY-RUN: WAIT. Nothing is wrong; a later run would try again."; exit 4; fi
+  cat <<TXT
+DRY-RUN: WOULD DEPLOY $target over $deployed.
+  A real run would next: build in a release directory, pnpm config:check, back up, check idle again,
+  switch and restart $UNIT, verify, watch it, and go back by itself on any failure. Nothing was changed.
+TXT
+  exit 0
+fi
+
+# --- a real run: --run or --from-main --------------------------------------------------------------
+[ "$broken" -eq 0 ] || blocked "a check could not answer"
+if [ "$refused" -ne 0 ]; then
+  unblock; not_waiting
+  say "REFUSED:${kinds%,}. Nothing was changed."
+  # Tell itay once per reason, not every ten minutes. A freeze needs no message: he set it, or the rollback said so.
+  key="$deployed$kinds$(grep -oE '^  [a-z-]+:' <<< "${class_out:-}" | tr -d '\n')"
+  case "$kinds" in *approval*) key="$key $target" ;; esac
+  if [ "$mode" = from-main ] && [[ "$kinds" != *" freeze,"* ]]; then
+    if [ "$key" != "$(cat "$CACHE/refused" 2>/dev/null)" ]; then record REFUSED "needs itay:${kinds%,}" && echo "$key" > "$CACHE/refused"; fi
+    if [ "$key" != "$(cat "$CACHE/refused-told" 2>/dev/null)" ]; then
+      notify "Not deployed: ${target:0:7} needs you ($(sed "s/^ //; s/,$//" <<< "$kinds")${why:+: $why}). Run aos-deploy --dry-run on the box for the details." && echo "$key" > "$CACHE/refused-told"
+    fi
+  fi
+  exit 3
+fi
+if [ "$waits" -ne 0 ]; then unblock; waiting; say "WAIT. Nothing is wrong; a later run tries again."; exit 4; fi
+
+[ "$mode" != run ] || confirm "Deploy $target over $deployed?"
+mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "WAIT. Another aos-deploy holds the lock."; exit 4; }
+new="$(readlink -f "$RELEASES")/$target"
+[ "$new" != "$live_dir" ] || finish FAIL "the live release directory is named after the target but holds $deployed" 1
+info "from $deployed to $target"
+
+# A rollback is judged by this same check, so the running release has to pass it now.
+WAIT=5 verify "$deployed" "1 2 4" || blocked "the running release does not pass its own check, so a rollback could not be judged"
+unblock
+build_release || finish FAIL "the release did not build (see oci-operator-$stamp.build.log). The running plane was not touched" 1
+rm -f "$deployments/oci-operator-$stamp.build.log"
+config_check || finish FAIL "the new release refuses the live config. The running plane was not touched" 1
+take_backup || finish FAIL "no good backup, so no deploy. The running plane was not touched" 1
+
+say "== checking again just before the restart"
+config_check || broke "config: it changed during the build"
+idle_checks  # after the slow checks: work that starts during one of them must be seen
+[ ! -e "$FREEZE" ] || refuse "freeze: $FREEZE appeared"
+[ "$(readlink -f "$OP")" = "$live_dir" ] && [ "$(git -C "$OP" rev-parse HEAD)" = "$deployed" ] || refuse "checkout: it changed during the build"
+facts_before=$(plane_facts 2>/dev/null) || broke "database: cannot be read"
+if [ "$((refused + waits + broken))" -ne 0 ]; then
+  say "WAIT. The box is not idle any more. The build is kept, and the running plane was not touched."; exit 4
+fi
+
+# From here to the verdict nothing may stop halfway: a closed SSH session, Ctrl-C and a reader of this output
+# that went away (`| tee log`) are ignored. A kill or a power cut leaves in-progress.json, and every later run
+# refuses until itay has looked.
+trap '' INT TERM HUP PIPE
+printf '{"at":"%s","previous":"%s","target":"%s","previous_dir":"%s"}\n' "$stamp" "$deployed" "$target" "$live_dir" > "$progress" \
+  || finish FAIL "could not write $progress. The running plane was not touched" 1
+sync "$progress" 2>/dev/null
+say "== switching to $new"
+point_op_at "$new" || roll_back "the switch failed"
+systemctl --user restart "$UNIT" 9>&- || roll_back "the restart failed"
+judge "$target" || roll_back "the new release did not pass"
+rm -f "$progress"
+not_waiting
+prune_releases
+finish PASS "the new release is live" 0

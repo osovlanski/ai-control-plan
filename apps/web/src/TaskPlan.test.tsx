@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
+
+describe("TaskPlan wording", () => {
+  it("names a model only when the plane proposed one", () => {
+    expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "claude", model: "opus" } })).toBe("opus on claude");
+    for (const modelStatus of ["no-clear-winner", "no-evidence", "withheld-classification"] as const) {
+      expect(partModel({ modelStatus, proposal: null })).toMatch(/Routed when it starts\.$/);
+    }
+  });
+  it("names reviewers only for a forecast that has them, and never offers the author's vendor instead", () => {
+    const r = { goal: "review the diff", after: ["code" as const], reviewers: [] };
+    expect(planReviewer({ ...r, status: "expected", reviewers: ["codex"] })).toBe("codex, from a vendor that writes none of the parts");
+    expect(planReviewer({ ...r, status: "no-eligible-reviewer" })).toMatch(/^No agent can review this independently now/);
+    for (const status of ["no_repository", "agent_lane_unsupported", "composer_revision_required"] as const) expect(planReviewer({ ...r, status })).toMatch(/^Not available/);
+  });
+  it("a known refusal says nothing was created; an unknown failure does not claim it", () => {
+    for (const r of ["plan_changed", "parent_started", "repo_not_allowed"]) expect(planRefusal(r, "x")).toContain("othing was created");
+    expect(planRefusal(undefined, "network down")).toMatch(/not confirmed.*network down/);
+  });
+});
+
+describe("the proposed team", () => {
+  const team = { tier: "pair" as const, because: ["sensitive_area" as const], review: { status: "undecided" as const, reviewers: [] }, loop: { maxRounds: 3, blockedBy: null, taskId: null } };
+  it("offers the loop only when the plane would take it and somebody could review", () => {
+    expect(proposesLoop(team)).toBe(true);
+    expect(proposesLoop(undefined)).toBe(false); // a plane older than 2.53
+    expect(proposesLoop({ ...team, tier: "solo" })).toBe(false);
+    expect(proposesLoop({ ...team, review: { status: "no-eligible-reviewer", reviewers: [] } })).toBe(false);
+    expect(proposesLoop({ ...team, loop: { ...team.loop, blockedBy: "no_plane_checks" } })).toBe(false);
+    expect(proposesLoop({ ...team, loop: { ...team.loop, taskId: "t" } })).toBe(false);
+  });
+});

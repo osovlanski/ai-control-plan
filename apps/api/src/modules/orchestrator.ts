@@ -3,7 +3,7 @@ import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
 import { buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
-import type { ExecutionRequest, VerificationCheckResult } from '@agent-plane/core';
+import type { ExecutionRequest, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
 import type { Scheduler } from './scheduler.js';
 import { join } from "node:path";
@@ -69,6 +69,8 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
+import { SiblingBaseResolver } from "./sibling-base.js";
+import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
@@ -300,6 +302,9 @@ export class Orchestrator {
    * flight at once (one worktree per competing assistant).
    */
   private active = new Map<string, ActiveRun>();
+  /** Legacy settlements still running. A task is COMPLETED here before its completion checkpoint is committed. */
+  private readonly settling = new Map<string, Promise<void>>();
+  private readonly siblingBase: SiblingBaseResolver;
   /** Tasks with a manual handoff in flight (`handoff` is single-flight per task). */
   private readonly handoffsInFlight = new Set<string>();
   /** How long a manual handoff waits for its source's cancel acknowledgment and drain; injectable for tests. */
@@ -529,7 +534,12 @@ export class Orchestrator {
      * carries no recommendation, and with it nothing about execution changes.
      */
     private modelCatalog?: ModelCatalogService,
-  ) {}
+  ) {
+    this.siblingBase = new SiblingBaseResolver(db, async (id) => { await this.settling.get(id); });
+  }
+
+  /** Resolves once a legacy run that already moved its task to COMPLETED has committed its checkpoint. */
+  async settled(taskId: string): Promise<void> { await this.settling.get(taskId); }
 
   /** qcq-04b part 2b: the execution path a direct `/start` of this task takes (packet 2.2 Harness-only rule). */
   directPath(taskId: string): "harness" | "legacy" {
@@ -891,6 +901,14 @@ export class Orchestrator {
     const adapter = this.registry.adapter(assistantId);
     let row = this.tasks.get(taskId);
     if (!row) throw new Error(`Unknown task ${taskId}`);
+    // API 2.48: a review always starts from its own prompt. A successor (failover, wake) reviews afresh:
+    // half a review by another model is not a checkpoint worth continuing.
+    const review = reviewRules(this.db, taskId);
+    const isolation = review ? { isolation: "review" as const } : {};
+    if (review) {
+      if (this.registry.manifest(assistantId)?.harness?.reviewIsolation !== true) throw new Error(`${assistantId} ${NOT_ISOLATED}`);
+      options = { ...options, continuation: undefined };
+    }
     let envelope = this.tasks.envelope(taskId);
     // qcq-04a/04d (packet 2.12): a legacy direct start or candidate owns a `held` attempt, written by R,
     // before any preparation, so a cancel during the worktree await drops it and the commit refuses.
@@ -912,12 +930,18 @@ export class Orchestrator {
       // composer's base or the clone's HEAD, so the publication is a fast-forward of `os/<item>`.
       const autopilotBase = this.autopilot?.baseCommitOf(taskId);
       if (this.autopilot?.owns(taskId) && !autopilotBase) throw new Error(`Task ${taskId} is an autopilot task with no reservation commit`);
-      const baseCommit = autopilotBase ?? options.composition?.baseCommit;
+      // A subtask that waited on a sibling builds on that sibling's work, not on the composer's base or HEAD.
+      const sibling = autopilotBase ? undefined : await this.siblingBase.resolve(taskId, envelope.repository.path);
+      if (sibling && (sibling.baseCommit || sibling.missing.length)) this.scheduler?.recordSiblingBase(taskId, sibling);
+      if (sibling?.missing.length) this.notice(taskId, "warn", `Started without the work of ${sibling.missing.join(", ")}, which did not complete.`);
+      const fixBase = fixBaseCommit(this.db, taskId);
+      const baseCommit = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit ?? options.composition?.baseCommit;
       const worktree = await this.parallelContinuationWorktree(taskId, envelope.repository.path) ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
         worktreesRoot(this.config, row.run_as),
-        ...(baseCommit !== undefined ? [{ baseCommit }] : []),
+        // A review and its fix start at a commit that already exists, so the owner's uncommitted files don't matter to them.
+        ...(baseCommit !== undefined ? [{ baseCommit, ...(review || fixBase ? { allowDirty: true } : {}) }] : []),
       );
       workdir = worktree.path;
       if (runAs) shareWorktreeWithGroup(worktree.path); // the agent user edits it as a group member
@@ -926,8 +950,8 @@ export class Orchestrator {
       envelope = this.tasks.envelope(taskId);
     }
 
-    const prompt =
-      options.continuation?.kind === "checkpoint"
+    const prompt = review ? review.prompt
+      : options.continuation?.kind === "checkpoint"
         ? this.renderHandoffFor(taskId, options)
         : renderTaskPrompt(envelope, row.conversation_digest);
 
@@ -964,7 +988,7 @@ export class Orchestrator {
     if (options.dispatchId) {
       const taskRow = this.tasks.get(taskId)!;
       const attempt = ((this.db.prepare('SELECT MAX(attempt) m FROM execution_requests WHERE task_id = ?').get(taskId) as { m: number | null }).m ?? 0) + 1;
-      const project = envelope.repository && this.projectVerification ? this.projectVerification(workdir) : undefined;
+      const project = envelope.repository && !review && this.projectVerification ? this.projectVerification(workdir) : undefined;
       // M2 S6: a dispatch recomposed at the grant persists its revision here, after the worktree
       // identity exists, and the request takes its policy from it, exactly as an operator start does.
       const composed = this.bindComposition(options.composition, executionTarget, taskRow.branch);
@@ -981,7 +1005,7 @@ export class Orchestrator {
         maxRuntimeMs: Math.min(policy?.maxRuntimeMs ?? this.maxRuntimeMs, autopilotLaunch?.remainingMs ?? Number.POSITIVE_INFINITY),
         // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance.
         approvalWaitMs: autopilotLaunch ? 0 : approvalWaitMsFor(this.config),
-        routingDecisionRef: options.routingDecisionRef!, verificationPlan: project?.plan, ...(runAs ? { runAs } : {}),
+        routingDecisionRef: options.routingDecisionRef!, verificationPlan: project?.plan, ...(runAs ? { runAs } : {}), ...isolation,
         ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}) });
       this.db.transaction(() => {
         const d = this.db.prepare('SELECT phase, origin FROM dispatches WHERE dispatch_id = ?').get(options.dispatchId) as { phase: string; origin: string };
@@ -1024,7 +1048,7 @@ export class Orchestrator {
           }),
       );
       const taskRow = this.tasks.get(taskId)!;
-      const projectVerification = envelope.repository && this.projectVerification
+      const projectVerification = envelope.repository && !review && this.projectVerification
         ? this.projectVerification(workdir)
         : { warnings: [] };
       for (const warning of projectVerification.warnings) this.notice(taskId, "warn", warning);
@@ -1063,6 +1087,7 @@ export class Orchestrator {
           verification: agentVerification(projectVerification.plan?.checks ?? [], runAs),
           verificationPlan: projectVerification.plan,
           ...(runAs ? { runAs } : {}),
+          ...isolation,
           ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}),
         },
         (result, sid) => this.settleFromResult(taskId, assistantId, sid, result),
@@ -1096,7 +1121,8 @@ export class Orchestrator {
       ...(requestedModel ? { model: { id: requestedModel } } : {}),
       // Instance policy, not a hardcoded default: a work workspace can demand
       // approval on escalation while a personal one runs broadly auto-approved.
-      permissionPolicy: { mode: this.config.policy.approvalMode },
+      permissionPolicy: { mode: this.approvalBaseline(taskId) },
+      ...isolation,
       env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: this.maxRuntimeMs },
     };
     // qcq-04a (packet 2.4.1): the provider-entry commit, after the run spec is built; the adapter call
@@ -1221,7 +1247,7 @@ export class Orchestrator {
    * replay re-executes the committed request, revision included, and must not compose again.
    */
   async recompose(taskId: string, assistantId: string, origin: RecomposeOrigin, routingDecisionRef: string | number, dispatchId?: string): Promise<DispatchComposition | undefined> {
-    if (!this.dispatchComposer) return undefined;
+    if (!this.dispatchComposer || reviewRules(this.db, taskId)) return undefined; // a review runs without a composed profile
     if (dispatchId && this.db.prepare('SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0 AND request_json IS NOT NULL').get(dispatchId)) return undefined;
     const unbindable = this.compositionUnbindable(taskId);
     try {
@@ -1239,7 +1265,7 @@ export class Orchestrator {
    * Whether a start of this task can carry a revision (plan Q4: the Harness path only, and a
    * revision's workspace needs a worktree identity). Undefined when it can; otherwise the reason.
    */
-  compositionUnbindable(taskId: string): string | undefined {
+  compositionUnbindable(taskId: string): UnbindableReason | undefined {
     if (!this.harnessRouting(taskId, {})) return "legacy_execution_path";
     if (!this.tasks.envelope(taskId).repository) return "no_repository";
     if (!this.repositoryIdentities) return "no_worktree_identity";
@@ -1247,6 +1273,8 @@ export class Orchestrator {
   }
 
   private dispatchPrompt(request: ExecutionRequest, options: StartOptions): string {
+    const review = reviewRules(this.db, request.taskId);
+    if (review) return review.prompt;
     if (request.origin.kind === 'handoff') {
       const env = new HandoffService(this.db).get(request.origin.envelopeId);
       if (!env || env.taskId !== request.taskId) throw new Error('Missing immutable continuation envelope');
@@ -1433,9 +1461,10 @@ export class Orchestrator {
       this.active.delete(run.runId);
       const ok = endedOk ?? false;
       if (!streamEnded && iter) this.drainUnconsumed(run, iter);
-      void this.settleRun(run, ok, streamEnded).catch(() => {
+      const settling = this.settleRun(run, ok, streamEnded).catch(() => {
         // Settling is best-effort: a shutting-down process must not raise here.
-      });
+      }).finally(() => { if (this.settling.get(run.taskId) === settling) this.settling.delete(run.taskId); });
+      this.settling.set(run.taskId, settling);
     }
   }
 
@@ -2502,7 +2531,7 @@ export class Orchestrator {
 
   private approvalBaseline(taskId: string): ApprovalMode {
     const workspace = this.config.policy.approvalMode;
-    if (workspace === "read-only") return workspace;
+    if (workspace === "read-only" || reviewRules(this.db, taskId)) return "read-only";
     return this.tasks.get(taskId)?.run_as === "agent" && this.autopilot?.owns(taskId) ? this.config.autopilot.approvalMode : workspace;
   }
 
@@ -3275,13 +3304,14 @@ export class Orchestrator {
   /**
    * Waits until the task reaches a resting state — terminal, or parked waiting
    * for the user. Spans failover, where one run ends and another begins.
+   * A legacy run's settlement counts: the task is COMPLETED before its last checkpoint is committed.
    */
   async waitForSettled(taskId: string, timeoutMs = 15_000): Promise<string> {
     const resting = new Set(["COMPLETED", "FAILED", "CANCELLED", "WAITING_INPUT"]);
     const start = Date.now();
     for (;;) {
       const row = this.tasks.get(taskId);
-      if (row && resting.has(row.state) && !this.isActive(taskId)) return row.state;
+      if (row && resting.has(row.state) && !this.isActive(taskId) && !this.settling.has(taskId)) return row.state;
       if (Date.now() - start > timeoutMs) {
         throw new Error(`Task ${taskId} did not settle in ${timeoutMs}ms (state ${row?.state})`);
       }

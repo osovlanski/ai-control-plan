@@ -27,6 +27,7 @@ import { isClaudeEffort, newRunId, NotSupportedError, type ProfileRuntimeEvidenc
 import type { ClaudeLiveSession } from "./claude-session-input.js";
 import { EventQueue } from "./event-queue.js";
 import { claudeInitEvidence } from "./profile-evidence.js";
+import { CLAUDE_REVIEW_OPTIONS, requireReviewable } from "./review-isolation.js";
 import { claudeProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
 interface ClaudeRunState {
@@ -124,10 +125,11 @@ export class ClaudeAdapter implements AgentAdapter {
       assistantId: this.id,
       provider: "anthropic",
       core: {
-        // Aliases the CLI resolves; enriched from supportedModels() after first live run.
+        // Aliases the CLI resolves. The list is static: nothing enriches it from the CLI.
         models: [
           { id: "opus", displayName: "Claude Opus (alias)" },
           { id: "sonnet", displayName: "Claude Sonnet (alias)" },
+          { id: "haiku", displayName: "Claude Haiku (alias)" },
         ],
         canResume: true,
         canMcp: true,
@@ -143,7 +145,7 @@ export class ClaudeAdapter implements AgentAdapter {
       // Usage: the `result` message carries the run's totals, so its `usage.updated` is cumulative
       // for the run; the quota-only `usage.updated` from `rate_limit_event` carries no tokens and
       // adds nothing. No `usageReporting` contract is declared, so a token cap stays advisory.
-      harness: { usageAccounting: "cumulative", toolGating: "none", approvalRelay: true, processIsolation: "none", provisioning: "full",
+      harness: { usageAccounting: "cumulative", toolGating: "none", approvalRelay: true, processIsolation: "none", provisioning: "full", reviewIsolation: true,
         ...(this.options.agentLauncher ? { agentUser: true } : {}) },
       // M14 K9 — the Agent SDK's `getContextUsage` control request reports live
       // occupancy (`totalTokens`) against the resolved autocompaction window
@@ -197,6 +199,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (run.effort !== undefined && !isClaudeEffort(run.effort)) {
       throw new Error(`effort ${JSON.stringify(run.effort)} is not a Claude Code effort (low, medium, high, xhigh, max)`);
     }
+    const review = requireReviewable(run);
     const agent = agentLaunch(run, this.options.agentLauncher); // refuses before any state or process exists
     if (run.scope && (agent || !SCOPE_UNIT.test(run.scope.unit))) {
       throw new Error(agent ? "a run as the agent user runs in its wrapper's scope; it takes no plane scope" : "scope unit is not an aos-att unit name");
@@ -222,7 +225,7 @@ export class ClaudeAdapter implements AgentAdapter {
     // A manifest cannot exempt itself. Only the reviewed local DIY release has
     // exemptions. Unknown tools, revisions and packages require a human reply.
     // The CLI names the MCP tool `diy.plan_project` as `diy_plan_project`.
-    const review: HookCallback = async (input, _id, {signal}) => {
+    const reviewCall: HookCallback = async (input, _id, {signal}) => {
       if (input.hook_event_name !== "PreToolUse") return {};
       const match = installed.find(([name]) => input.tool_name.startsWith("mcp__" + name + "__"));
       if (!match) return {};
@@ -244,7 +247,7 @@ export class ClaudeAdapter implements AgentAdapter {
     // provider identity — and therefore the transcript path and the process
     // signature — to exist BEFORE the first byte is pushed. The CLI honours a
     // caller-supplied `sessionId`, and a resume keeps the ref it is resuming.
-    const live = this.options.liveInput && !resumeRef
+    const live = this.options.liveInput && !resumeRef && !review
       ? {
           providerSessionRef: randomUUID(),
           cwd: run.workdir,
@@ -263,18 +266,24 @@ export class ClaudeAdapter implements AgentAdapter {
         model: run.model?.id,
         // `--effort <level>`; absent ⇒ no flag, the CLI's own default, exactly as before.
         ...(run.effort !== undefined ? { effort: run.effort as NonNullable<Options["effort"]> } : {}),
+        // Ask for the thinking SUMMARY only: `--thinking-display summarized`, never `--thinking`, so
+        // whether and how much the model thinks stays the CLI's and the model's own default. Per the
+        // API docs, display "doesn't change what Claude generates, what you're billed".
+        ...(this.options.thinkingSummaries === false ? {} : { extraArgs: { "thinking-display": "summarized" } }),
         resume: resumeRef,
         abortController: state.abort,
         ...(Object.keys(secretEnv).length > 0 ? { env: { ...process.env, ...secretEnv } } : {}),
         // The agent user cannot execute the plane user's CLI; it runs the root-owned copy.
         ...(agent ? { pathToClaudeCodeExecutable: agent.launcher.executable } : {}),
         spawnClaudeCodeProcess: (options) => this.spawnProvider(options, state),
-        ...(run.profile
+        ...(review
+          ? CLAUDE_REVIEW_OPTIONS
+          : run.profile
           ? provisionedOptions(run.profile)
           : this.options.profile
             ? { settings: profileSettings(this.options.profile), strictMcpConfig: true, mcpServers: this.options.profile.mcpServers }
             : {}),
-        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[review], timeout: REVIEW_HOOK_TIMEOUT_S }] } } : {}),
+        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[reviewCall], timeout: REVIEW_HOOK_TIMEOUT_S }] } } : {}),
         allowedTools: [...SEARCH_TOOL_RULES],
         permissionMode: run.permissionPolicy.mode === "auto-approve" ? "bypassPermissions" : "default",
         allowDangerouslySkipPermissions: run.permissionPolicy.mode === "auto-approve" ? true : undefined,
@@ -438,6 +447,10 @@ export class ClaudeAdapter implements AgentAdapter {
         for (const block of msg.message.content) {
           if (block.type === "text" && block.text.trim()) {
             emit({ type: "message", summary: truncate(block.text), payload: { text: block.text }, raw: undefined });
+          } else if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+            // The provider's own thinking summary (`--thinking-display summarized`). Same shape Codex
+            // uses for its reasoning items. The text only: never the signature, never the raw block.
+            emit({ type: "message", summary: truncate(block.thinking), payload: { text: block.thinking, kind: "reasoning" }, raw: undefined });
           } else if (block.type === "tool_use") {
             if (block.name in FILE_MUTATING_TOOLS) {
               state.pendingTools.set(block.id, {
@@ -812,6 +825,12 @@ export interface ClaudeAdapterOptions {
    * is set; every other run launches exactly as before. Without it such a run is refused.
    */
   agentLauncher?: AgentLauncher;
+  /**
+   * Show the model's thinking summary as `message` events with `kind: "reasoning"`. Default on;
+   * `false` launches without `--thinking-display summarized`, so thinking blocks arrive empty
+   * (the API's "omitted" default on current models) and nothing of them is stored.
+   */
+  thinkingSummaries?: boolean;
   /** qcq-04b: `systemd-run` used for a plane-lane scope (`RunSpec.scope`). Default from PATH. */
   systemdRun?: string;
   /** qcq-04b: `systemctl` used to stop a plane-lane scope. Default from PATH. */

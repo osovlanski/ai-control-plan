@@ -12,7 +12,7 @@ export type StateBucket = "needs-you" | "running" | "waiting" | "ready" | "compl
 export const STATE_BUCKETS: ReadonlyArray<{ id: StateBucket; label: string }> = [
   { id: "needs-you", label: "Needs you" },
   { id: "running", label: "Running" },
-  { id: "waiting", label: "Scheduler wait" },
+  { id: "waiting", label: "Waiting" },
   { id: "ready", label: "Not started" },
   { id: "completed", label: "Completed" },
   { id: "failed", label: "Failed" },

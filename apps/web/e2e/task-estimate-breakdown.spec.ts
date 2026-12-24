@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { EstimateBreakdown } from "../src/api.js";
-import { A, B, boot, type Harness } from "./harness.js";
+import { A, B, boot, type Harness, openTile } from "./harness.js";
 
 // qcq-06 S4 (Web half): the Usage tab shows the plane's parent estimate, as served, for a task with subtasks.
 let h: Harness;
@@ -30,7 +30,7 @@ function seedEnded(n: number, goal: string, handoff: boolean) {
 
 async function open(page: Page, taskId: string) {
   await page.goto(`${h.origin}/#/missions/${taskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Usage", exact: true }).click();
+  await openTile(page, "Usage", /^Estimate/);
 }
 
 test("a parent shows its subtasks, the overhead and totals as the plane served them; a plain task shows no subtask section", async ({ context }, info) => {

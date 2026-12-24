@@ -9,6 +9,7 @@
 #   sudo rehearse-first-upgrade.sh before-restart
 #   (reboot the host, or restart the plane user's manager)
 #   sudo rehearse-first-upgrade.sh after-restart && sudo rehearse-first-upgrade.sh restore
+#   sudo rehearse-first-upgrade.sh guarded     (a later upgrade: the running plane enforces admission)
 set -euo pipefail
 B=/opt/aos-rehearsal
 U=aosplane
@@ -40,6 +41,19 @@ fetch(\"http://127.0.0.1:4176\"+process.argv[2],{method:process.argv[1],headers:
 sql() { as $U python3 -c 'import sqlite3,sys,os
 c=sqlite3.connect(os.environ["HOME"]+"/.agent-plane/personal/agent-plane.db",timeout=10)
 print(*[ "|".join(map(str,r)) for r in c.execute(sys.argv[1])],sep="\n"); c.commit()' "$1"; }
+# The operator's admission commands. The secret is made on this throwaway host and never printed.
+ws() { as $U env AOS_WORKSPACE_SECRET="$(cat $B/workspace-secret 2>/dev/null)" bash -c 'cd "$1/apps/api" && shift && exec node --import tsx src/bin/workspace.ts "$@"' _ "$OPDIR" "$@"; }
+admission() { ws status | sed -n 's/^personal: \([a-z]*\), position \([^,]*\),.*/\1 \2/p'; }
+reopen() { expect 0 "New work is accepted" -- ws reopen --seen "$(admission | cut -d' ' -f2)" --reason rehearsal; }
+# A guarded plane without a state serves diagnostics only. This is the owner's one-time set-up, on the running unit.
+set_up_admission() {
+  case $(api GET /api/admission) in 404*) echo "    | this build does not enforce admission"; return;; esac
+  sc stop $UNIT
+  as $U bash -c 'cd "$1/apps/api" && node --import tsx src/bin/rotate-operate-secret.ts --workspace' _ "$OPDIR" | tail -1 > $B/workspace-secret; chmod 600 $B/workspace-secret
+  expect 0 "personal: closed" -- ws initialize --reason first-setup
+  sc start $UNIT; wait_up; reopen
+}
+creates() { case $(api POST /api/tasks "{\"goal\":\"$1\"}") in 201*) ;; *) die "a task is not accepted: $1";; esac; }
 use() { as $U git -C "$OPDIR" checkout -q --detach "$1"; as $U bash -c "cd '$OPDIR' && pnpm install --frozen-lockfile --offline --silent"; }
 
 prepare() {
@@ -159,6 +173,10 @@ after_restart() {
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/next --sha "$NEXT" --expect-migrations "$EXPECT"
   expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/rollback --sha "$ROLLBACK"
   pass "the new release and the rollback build both boot held on the migrated data and change no work"
+  as $U git clone -q /home/$U/next /home/$U/dirty
+  as $U bash -c "cd ~/dirty && printf '%s\n' 'process.prependListener(\"SIGTERM\", () => process.exit(3));' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam dirty && pnpm install --frozen-lockfile --offline --silent"
+  expect 1 "it exited 3 on SIGTERM" -- $HOLD boot --checkout /home/$U/dirty --sha "$(as $U git -C /home/$U/dirty rev-parse HEAD)" --dwell 5
+  pass "a build that does not shut down cleanly is still refused"
   expect 1 "the data changed under the hold" -- $HOLD abort --authorize-release
   pass "abort is refused once a migration has run"
 
@@ -170,7 +188,8 @@ after_restart() {
   [ "$(stat -c '%U:%G' /home/$U/.agent-plane)" = "$U:$U" ] || die "ownership was not restored"
   diff <(sql "SELECT id FROM tasks ORDER BY id") $B/tasks || die "the tasks differ"
   [ "$(sql "SELECT count(*) FROM workspace_admission")" = 0 ] || die "admission was initialized"
-  case $(api POST /api/tasks '{"goal":"created on the new release"}') in 201*) ;; *) die "create on the new release";; esac
+  set_up_admission
+  creates "created on the new release"
   sql "SELECT id FROM tasks ORDER BY id" > $B/tasks
   pass "the new release serves the same tasks and accepts work"
 
@@ -181,7 +200,7 @@ after_restart() {
   expect 0 "released. Nothing was started" -- $HOLD release --to "$ROLLBACK" --rollback "$ROLLBACK" --authorize-release
   sc start $UNIT; wait_up
   diff <(sql "SELECT id FROM tasks ORDER BY id") $B/tasks || die "the rollback lost a task"
-  case $(api POST /api/tasks '{"goal":"created after the rollback"}') in 201*) ;; *) die "create after the rollback";; esac
+  creates "created after the rollback"
   pass "the rollback build runs on the migrated database and keeps the work written after the upgrade"
 
 }
@@ -216,10 +235,73 @@ restore() {
   sc stop $UNIT
 }
 
+# Every upgrade after the first: the plane that is stopped enforces admission, and so does its replacement.
+guarded() {
+  local bad kept position restore="node --import tsx src/bin/autopilot-backup.ts restore --from latest"
+  echo "== a running release that enforces admission"
+  as $U git clone -q /home/$U/next /home/$U/running
+  as $U bash -c 'cd ~/running && export GIT_AUTHOR_NAME=r GIT_COMMITTER_NAME=r GIT_AUTHOR_EMAIL=r@example.invalid GIT_COMMITTER_EMAIL=r@example.invalid
+    sed -i "s/guarded: false/guarded: true/" apps/api/src/index.ts && grep -q "guarded: true" apps/api/src/index.ts && git commit -q --allow-empty -am running && pnpm install --frozen-lockfile --offline --silent
+    git clone -q ~/running ~/candidate && cd ~/candidate && git commit -q --allow-empty -m candidate && pnpm install --frozen-lockfile --offline --silent'
+  local run cand; run=$(as $U git -C /home/$U/running rev-parse HEAD); cand=$(as $U git -C /home/$U/candidate rev-parse HEAD)
+  as $U git -C "$OPDIR" fetch -q /home/$U/candidate HEAD
+  use "$run"; sc start $UNIT; wait_up; set_up_admission; creates "created under admission"
+  kept="--except restore:$(sql "SELECT id FROM autopilot_restores WHERE cleared_at IS NULL")"
+  pass "an earlier restore does not stop the set-up, and the workspace is open"
+
+  echo "== upgrade while the workspace is closed"
+  expect 0 "personal: closed" -- ws close --minutes 1 --reason upgrade
+  position=$(admission)
+  case $(api POST /api/tasks '{"goal":"too late"}') in 409*) ;; *) die "a closed workspace took a task";; esac
+  expect 0 "held. Baseline" -- $HOLD take $(opts) $kept --authorize-stop
+  expect 0 "control is unbroken" -- $HOLD run -- node --import tsx src/bin/autopilot-backup.ts
+  expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "boots held on this data" -- $HOLD boot --checkout "$OPDIR" --sha "$run" --dwell 5
+  use "$cand"
+  expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$run" --authorize-release
+  sc start $UNIT; wait_up
+  [ "$(admission)" = "$position" ] || die "the upgrade moved admission: $position -> $(admission)"
+  case $(api POST /api/tasks '{"goal":"still too early"}') in 409*) ;; *) die "the new release reopened by itself";; esac
+  reopen; creates "created after the reopen"
+  pass "the workspace stays closed through the upgrade, with the running release as the rollback, until the owner reopens it"
+
+  echo "== restore under the hold"
+  expect 0 "held. Baseline" -- $HOLD take $(opts) $kept --authorize-stop
+  expect 0 "control is unbroken" -- $HOLD run --replaces-db -- $restore
+  # A build that reopens the workspace by itself while it is held.
+  as $U git clone -q /home/$U/candidate /home/$U/reopens
+  as $U bash -c "cd ~/reopens && printf '%s\n' 'import { openDb } from \"./db/index.js\"; import { readAdmission, recordAdmission } from \"./db/workspace-admission.js\";' \
+    'const own = openDb(process.env.AGENT_PLANE_HOME + \"/personal/agent-plane.db\"); recordAdmission(own, { workspace: \"personal\", operation: \"op-by-itself\", actor: \"plane\", reason: \"by-itself\", action: \"reopen\", expected: readAdmission(own, \"personal\") });' >> apps/api/src/index.ts && git -c user.name=r -c user.email=r@example.invalid commit -qam reopens && pnpm install --frozen-lockfile --offline --silent"
+  bad=$(as $U git -C /home/$U/reopens rev-parse HEAD)
+  expect 1 "held boot changed work: admission_audit" -- $HOLD boot --checkout /home/$U/reopens --sha "$bad" --dwell 5
+  expect 1 "not what was last verified" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  pass "a build that moves admission by itself is refused, and trying again does not make its change the new baseline"
+  expect 0 "control is unbroken" -- $HOLD run --replaces-db -- $restore
+  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/running --sha "$run" --dwell 5
+  expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$run" --authorize-release
+  sc start $UNIT; wait_up
+  case $(admission) in "closed "*) ;; *) die "a restored workspace came back $(admission)";; esac
+  [ "$(admission)" != "$position" ] || die "the restore kept its old position"
+  reopen; creates "created after the restore"
+  pass "a restored database is held in a new epoch, the held boot accepts exactly that, and the owner reopens it"
+
+  echo "== a build without admission records the restore first"
+  kept="$kept $(sql "SELECT '--except restore:' || id FROM autopilot_restores WHERE cleared_at IS NULL" | tr '\n' ' ')"
+  expect 0 "held. Baseline" -- $HOLD take $(opts) $kept --authorize-stop
+  expect 0 "control is unbroken" -- $HOLD run --replaces-db -- $restore
+  expect 0 "boots held on this data" -- $HOLD boot --checkout /home/$U/rollback --sha "$ROLLBACK" --dwell 5
+  expect 0 "the workspace is closed until you reopen it" -- $HOLD boot --checkout /home/$U/candidate --sha "$cand" --dwell 5
+  expect 0 "released. Nothing was started" -- $HOLD release --to "$cand" --rollback "$ROLLBACK" --authorize-release
+  sc start $UNIT; wait_up; reopen; creates "created after the second restore"
+  pass "the order of the two held boots does not matter after a restore"
+  sc stop $UNIT
+}
+
 stage=${1:-}
 case $stage in
   prepare) shift; [ $# = 4 ] || { echo "prepare REPO PREV NEXT ROLLBACK"; exit 2; }; prepare "$@" ;;
-  before-restart|after-restart|restore) . $B/env; "${stage//-/_}" ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  before-restart|after-restart|restore|guarded) . $B/env; "${stage//-/_}" ;;
+  *) sed -n '2,13p' "$0"; exit 2 ;;
 esac
 echo "REHEARSAL $stage: PASS ($n checks)"

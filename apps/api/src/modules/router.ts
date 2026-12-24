@@ -16,6 +16,7 @@ import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.j
 import { continuationProvenance } from "./context-continuation.js";
 import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
+import { reviewFilterFailures, reviewRules } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -342,6 +343,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const now = deps.now?.() ?? new Date();
   const lane = row.run_as === "agent" ? "agent" : "plane";
   const modelsDenied = catalogDenials(deps.db, taskId);
+  const review = reviewRules(deps.db, taskId);
   const accountOf = (id: string) => accountKey(deps.config.accounts ?? DEFAULT_ACCOUNTS, id, lane);
   const requested = intent.overrides?.model ?? options.modelOverride;
   const costPolicy = row.mode === "single" ? deps.config.models.costRouting : undefined;
@@ -365,7 +367,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     const denial = modelsDenied.find(denied => denied.assistant_id === a.id ||
       (account.source === "declared" && accountOf(denied.assistant_id).key === account.key));
     const modelFailures = new Map<string, string>();
-    const policyFailures: string[] = [];
+    const policyFailures: string[] = review ? reviewFilterFailures(review, a.provider, a.manifestParsed) : [];
     if ((deps.config.composer.enabled || costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
       !runtimeKindFor(a.provider)?.approvalModes.includes(approval) &&
       !(approval === "prompt-on-escalation" && a.provider === "openai" &&
@@ -390,7 +392,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
       if ((qualification && !qualification.taskKinds.includes(kind)) || (needsQualification && !qualification)) {
         policyFailures.push(`runtime has no declared qualification for ${kind} tasks`);
       }
-      if (approval === "read-only" && intent.repository) policyFailures.push("read-only approval mode blocks repository work");
+      if (approval === "read-only" && intent.repository && !review) policyFailures.push("read-only approval mode blocks repository work");
     }
     let accountModel: string | undefined;
     if (catalog && manifest) {

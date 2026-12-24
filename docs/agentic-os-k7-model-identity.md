@@ -144,6 +144,17 @@ refresh that loaded it. Refreshing records that a refresh was attempted now; the
 keeps its original `observedAt` and therefore ages out on schedule. Only a newer price
 revision, with its own evidence row, makes a price fresh again.
 
+### Prices read from the provider's page (API 2.51)
+
+The daily catalog refresh and the Refresh button also read Anthropic's public price page (`anthropic-prices.ts`; one
+GET, no key, nothing about the workspace). The reading is stored apart, in `model_price_readings`, and is not a price.
+`GET /api/models` compares it with the prices in force and returns `priceProposals`: a price that changed, a model
+without one, or an unchanged price past its fresh period. `POST /api/models/prices/approve` enters the ones a person
+names by digest, as a new `manual` revision dated by the reading. If a number changed since it was shown, nothing is
+entered. A page whose table no longer has the expected columns fails as `malformed response` and proposes nothing.
+
+Selection uses the newest revision of a price, not the cheapest, so an approved increase takes effect at once.
+
 ### Cold start
 
 `refreshLocalEvidence()` is split from `refresh()`: it re-derives the three local sources

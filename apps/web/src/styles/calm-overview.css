@@ -19,7 +19,7 @@
 }
 .calm-overview { border-left: 3px solid var(--tone-neutral); }
 .calm-active { border-left-color: var(--tone-active); }
-.calm-human, .calm-limit { border-left-color: var(--tone-human); background: linear-gradient(145deg, #2a2418a1, #0b1221bf); }
+.calm-human, .calm-limit { border-left-color: var(--tone-human); background: color-mix(in srgb, var(--tone-human) 7%, var(--surface-solid)); }
 .calm-failed { border-left-color: var(--tone-failed); }
 .calm-complete { border-left-color: var(--tone-complete); }
 .calm-resource { border-left-color: var(--tone-resource); }
@@ -30,6 +30,8 @@
   /* A long goal must not push the badge, next step and primary action off the first screen: two lines here, the full text in the title tooltip and the task details. */
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
+/* The latest answer, a few lines of it; the mission holds the rest. */
+.calm-answer { max-width: 70ch; max-height: 7.8em; overflow: hidden; font-size: 15px; line-height: 1.55; }
 .calm-reason { color: var(--text-2); font-size: 14px; max-width: 70ch; }
 .calm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .calm-counts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 16px; font-size: 12px; color: var(--text-3); }

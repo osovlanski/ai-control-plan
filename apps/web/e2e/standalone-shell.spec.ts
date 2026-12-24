@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { boot, A, type Harness, showDiagnostics } from "./harness.js";
+import { boot, A, type Harness, openPanel, showDiagnostics } from "./harness.js";
 
 let h: Harness;
 const captures = fileURLToPath(new URL("../../../docs/ui/assets/standalone-shell/", import.meta.url));
@@ -50,20 +50,30 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();
   const result = page.getByRole("region", { name: "Mission result and verification" });
   await expect(result).toBeVisible();
-  await expect(result.getByRole("link", { name: "Mission details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
-  await expect(result).toContainText(/verification|no verification result/i);
+  await expect(result).toContainText("Done");
+  await expect(page.getByRole("navigation", { name: "Mission evidence" }).getByRole("link", { name: "Mission details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
   const workspace = page.getByRole("region", { name: "Mission workspace" });
   await expect(workspace.locator(".shell-user-goal strong")).toHaveText(/^You asked( · .+)?$/);
   await expect(workspace).not.toContainText("recorded in the kernel");
-  await expect(workspace.locator(".shell-followup-off")).toHaveText("Replying to the agent isn't available yet. Mission details has the full controls.");
+  // A finished mission offers the chat composer; the session follow-up line is for one that still runs.
+  await expect(workspace.getByRole("form", { name: "Continue this chat" })).toBeVisible();
+  await expect(workspace.locator(".shell-followup-off")).toHaveCount(0);
   await expect(workspace.getByRole("textbox", { name: "Follow-up to this mission" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Mission transcript")).toContainText("run · ended");
+  // The run's own records are one press away, not in the conversation.
+  const panel = page.getByRole("complementary", { name: "How it got here" });
+  await expect(page.getByLabel("Mission transcript")).not.toContainText("run · ended");
+  await result.getByRole("button", { name: /How it got here/ }).click();
+  await panel.getByText(/^Run log/).click();
+  await expect(panel).toContainText("run · ended");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(result.getByRole("button", { name: /How it got here/ })).toBeFocused();
   const count = await page.getByLabel("Mission transcript").locator("p").count();
   await page.reload();
   await expect(page.getByLabel("Mission transcript").locator("p")).toHaveCount(count);
   await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveAttribute("aria-current", "page");
   await capture(page, "completed-mission");
+  await openPanel(page, "Agent");
   await page.getByText("Orbit · this mission", { exact: true }).click();
   await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await capture(page, "orbit");
@@ -86,6 +96,10 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   await page.reload();
   const approval = page.getByRole("group", { name: "Mission approval" });
   await expect(approval).toBeVisible();
+  // Plain words and the exact command; session and request IDs stay in Mission details.
+  await expect(approval).toContainText("wants to run this command");
+  await expect(approval.locator("code")).toHaveText("rm -rf ./dist");
+  await expect(approval).not.toContainText(/apr_|es_/);
   expect(await approval.evaluate(el => {
     const goal = document.querySelector(".shell-user-goal");
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
@@ -93,15 +107,12 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
       !!(el.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING) &&
       !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
   })).toBe(true);
-  const executionDetails = page.locator(".shell-execution-summary");
-  await expect(executionDetails.locator("summary")).toHaveText("Execution details");
-  await expect(executionDetails).not.toHaveAttribute("open", "");
-  await executionDetails.locator("summary").focus();
-  await page.keyboard.press("Enter");
-  await expect(executionDetails).toHaveAttribute("open", "");
-  await expect(executionDetails).toContainText("Observed model:");
-  await page.keyboard.press("Enter");
-  await expect(executionDetails).not.toHaveAttribute("open", "");
+  const panel = page.getByRole("complementary", { name: "How it got here" });
+  await expect(panel).toHaveCount(0);
+  await openPanel(page, "Agent");
+  await expect(panel).toContainText("Observed model");
+  await panel.getByRole("button", { name: "Close details" }).click();
+  await expect(panel).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await capture(page, "approval-desktop");
   for (const [name, width, height] of [["laptop", 1280, 800], ["tablet", 900, 1000], ["mobile", 390, 844], ["narrow", 320, 800]] as const) {
@@ -114,18 +125,22 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
     await capture(page, name);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openPanel(page, "Agent");
   await page.getByText("Orbit · this mission", { exact: true }).click();
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
   await capture(page, "reduced-motion");
-  await page.getByText("Context & quota evidence", { exact: true }).click();
+  await panel.getByRole("button", { name: "Usage", exact: true }).click();
   await expect(page.getByText("Occupancy unavailable", { exact: true })).toBeVisible();
   await approval.getByRole("button", { name: "Approve", exact: true }).focus();
   await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeFocused();
   await approval.getByRole("button", { name: "Approve", exact: true }).press("Enter");
   await h.waitForState(id, "COMPLETED");
   await expect(approval).toHaveCount(0);
-  await expect(page.getByLabel("Mission transcript")).toContainText("run · ended");
+  await panel.getByRole("button", { name: "Steps", exact: true }).click();
+  await panel.getByText(/^Run log/).click();
+  await expect(panel).toContainText("run · ended");
   await api.dispose();
 });
 
@@ -179,7 +194,7 @@ test("Shell reconciles after SSE reconnect and ignores unpersisted stream claims
   h.built.tasks.transition(task.taskId, "ROUTING");
   h.built.bus.publish(task.taskId, { kind: "state", state: { state: "COMPLETED" } });
   // The deliberately inconsistent frame is only a refresh hint; canonical task state wins.
-  await expect(page.locator(".shell-workspace .shell-conversation-head .badge")).toContainText("Choosing environment");
+  await expect(page.locator(".shell-workspace .shell-conversation-head .badge")).toContainText("Choosing an agent");
   const api = await h.privileged();
   expect((await (await api.get(`/api/tasks/${task.taskId}`)).json()).state).toBe("ROUTING");
   await api.dispose();
@@ -198,18 +213,19 @@ test("Mission history stays scannable with long goals and every row opens its ow
     const visible = await nav.evaluate(el => {
       const box = el.getBoundingClientRect();
       return [...el.querySelectorAll("a")].filter(a => {
-        const row = a.getBoundingClientRect(), meta = a.querySelector("span")!.getBoundingClientRect();
-        return row.top >= box.top - 1 && meta.bottom <= box.bottom + 1 && meta.height > 0 && a.textContent!.includes("·");
+        const row = a.getBoundingClientRect();
+        return row.top >= box.top - 1 && row.bottom <= box.bottom + 1 && row.height > 0 && row.height < 80;
       }).length;
     });
-    expect(visible, `rows with status and id fully visible at ${width}px`).toBeGreaterThanOrEqual(minVisible);
+    expect(visible, `one-line rows fully visible at ${width}px`).toBeGreaterThanOrEqual(minVisible);
     for (const id of ids) {
       await page.goto(`${h.origin}/#/shell`);
       const link = nav.locator(`a[href="#/shell/${id}"]`);
       await link.scrollIntoViewIfNeeded();
       await link.click();
       await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
-      await expect(nav.locator(`a[href="#/shell/${id}"]`)).toHaveAttribute("aria-current", "page");
+      // On a phone the open mission covers the history, so read the row without asking that it shows.
+      await expect(page.locator(`.shell-history nav a[href="#/shell/${id}"]`)).toHaveAttribute("aria-current", "page");
     }
   }
 });

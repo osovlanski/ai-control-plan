@@ -1,8 +1,9 @@
 # First upgrade under exclusive control: `e96dd98` to `main`
 
-**Status, 22 December 2026: rehearsed on disposable hosts, never run on the OCI box. This document
-does not authorize a stop, a deploy or a restore.** Every step marked **OWNER** needs itay's explicit
-go at that moment.
+**Status: done on the OCI box on 22 December 2026 (to `46fa308`). For the next upgrade use
+[Later upgrades](#later-upgrades-from-a-plane-that-enforces-admission), which changes some of the steps
+below. This document does not authorize a stop, a deploy or a restore.** Every step marked **OWNER**
+needs itay's explicit go at that moment.
 
 It answers the six requirements in [workspace-admission-review.md](workspace-admission-review.md),
 "First upgrade requires exclusive control outside the Plane". It does not replace the admission work:
@@ -48,7 +49,7 @@ processes that Round 3 could not see without root.
 
 ### Differences from the review, for itay to accept
 
-- **Admission stays uninitialized.** The review asks for a closed, sealed admission state now. Today's
+- **Admission stays uninitialized** in this first upgrade. The review asks for a closed, sealed admission state now. Today's
   entry point does not read it, so the database would say "closed" while the Plane takes work.
   An uninitialized state is already refused by the guarded server, never read as open. Slice D should
   initialize it in the same change that makes the entry point obey it.
@@ -126,6 +127,31 @@ acceptance each need their own go afterwards. A held boot checks no credential a
 `release` leaves its record in `/var/lib/aos-hold/record-<operation>.json`, readable by root only. It
 holds IDs and digests, never row contents.
 
+## Later upgrades, from a plane that enforces admission
+
+Since 23 December 2026 the plane on the box enforces workspace admission. The day stays as above, with
+these differences. The hold tool must be the version that knows admission: reinstall it first (step 4 of
+"Before the day"). An older copy refuses the first held boot after a restore, and passes the second.
+
+| When | What changes |
+| --- | --- |
+| Before the day | `inspect` refuses a checkout with local changes. If the switch is still a local edit in `$OP`, commit it there: `git -C $OP commit -am "guarded entry"`. Do not stash or revert it, because a restart would then come up unguarded. |
+| `$PREV` and `$ROLLBACK` | `PREV=$(git -C $OP rev-parse HEAD)`, and `ROLLBACK=$PREV`: the running release has a held boot and enforces admission. #565 is no longer the rollback. It ignores a closed workspace and takes new work. |
+| Before step 2, **OWNER** | `workspace close --minutes 30 --reason upgrade` must end `closed`. New work is refused while sessions finish, so nothing can start between `inspect` and the stop. |
+| Steps 4 and 5 | They also end with `the workspace is closed until you reopen it`. |
+| After step 9, **OWNER** | `workspace status`, then `workspace reopen --seen <position> --reason upgrade-done`. Until then the new release refuses new work, on purpose. |
+
+The `workspace` commands are in [runbook.md](runbook.md), "Close and reopen the workspace". They talk to
+the running plane, so they do not work under the hold.
+
+**Abort or rollback:** the workspace is still closed afterwards. Reopen it the same way.
+
+**After a restore** the first held boot of a build that enforces admission moves the workspace to a new
+position, and the tool accepts exactly that one step. An open workspace comes back `closing`: after the
+start run `workspace wait`, then reopen. If the backup is older than the set-up (23 December 2026),
+the tool says `admission was never set up in this data`. The plane then serves diagnostics only: stop it, run
+`workspace initialize --reason restored`, start it, and reopen.
+
 ## When something says BLOCKED
 
 The Plane is down and stays down. Nothing expires and nothing reopens by itself.
@@ -138,6 +164,7 @@ The Plane is down and stays down. Nothing expires and nothing reopens by itself.
 | Before step 4 you want the old release back | **OWNER**: `aos-hold abort --authorize-release`, then start the unit. Refused once the data changed. |
 | Abort reports interrupted work | The old release may mark it failed at boot. **OWNER** adds `--accept-interrupted`. |
 | Step 4 or 5 fails after the migration | Read the log it names. If no work changed and the rollback build passes, release that one (it may be its own `--rollback`). If work changed, restore. |
+| Step 4 or 5 is refused only for `exited N on SIGTERM` | The build came up held but did not exit 0 when stopped. The tool starts it with `node --import tsx`, so no launcher sits between them and the exit code is the Plane's own. Read the log it names. Treat it as a failed boot, do not repeat until it passes, and handle it like the row above. A copy of `aos-hold` installed before this was fixed starts the tsx launcher instead, which can exit 143 on a busy single CPU for a healthy build: there, one repeat that passes is enough. |
 | A held command left a process, or the tool was killed during `boot` | Stop that process. If the data differs from the last check, restore. |
 
 **Rollback after release.** Repeat steps 2, 3 and 5, put `$OP` at `$ROLLBACK`, build, then
@@ -166,8 +193,12 @@ user service with `Restart=on-failure`, and the real `setup/aos-hold`. It covers
 - `kill -9` of the tool while it takes the hold;
 - a unit start, a Plane started by hand, a backup job and a plain read, all refused under the hold;
 - a restart with the enabled unit: it stays down;
-- a build that crashes, and one that writes work and connects out while held: both refused;
-- upgrade, rollback without a restore, and a restore killed halfway.
+- a build that crashes, one that does not exit 0 on SIGTERM, and one that writes work and connects out
+  while held: all refused;
+- upgrade, rollback without a restore, and a restore killed halfway;
+- a later upgrade from a release that enforces admission: closed before, closed after, and reopened by the
+  owner; a restore on such a release; and a build that reopens the workspace by itself, which is refused
+  and stays refused on a second try.
 
 The first restart was a hard kill of the whole systemd host followed by a fresh boot of the same disk,
 in a container. The workflow `.github/workflows/first-upgrade-rehearsal.yml` repeats everything on a

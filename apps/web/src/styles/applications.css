@@ -12,6 +12,22 @@
 .task-routing summary { cursor: pointer; font-size: 0.875rem; }
 .task-routing .decision-evidence { margin-top: 0.8rem; }
 
+.task-plan { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.task-plan h3 { font-size: 0.95rem; margin-bottom: 0.4rem; }
+.task-plan ol { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding-left: 1.4rem; }
+.task-plan li > * { display: block; }
+.task-plan li > .badge { display: inline-block; margin-top: 0.3rem; }
+.task-plan-loop { display: flex; align-items: flex-start; gap: 0.6rem; }
+.task-plan-model { color: var(--accent); }
+.task-plan-actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+
+.price-proposals { overflow-wrap: anywhere; }
+.price-proposals h3 { font-size: 1rem; margin-bottom: 0.4rem; }
+.price-proposals ul { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding: 0; list-style: none; font-size: 0.875rem; }
+.price-proposals li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.price-proposals li > div { flex: 1 1 16rem; min-width: 0; }
+.price-proposals li > div > div { color: var(--text-2); }
+
 [hidden] { display: none !important; }
 .os-nav { text-decoration: none; min-height: 48px; }
 .os-nav:last-child { margin-top: 18px; }
@@ -143,6 +159,9 @@
 .prov-join--inferred { border-style: dashed; color: var(--tone-limit); }
 .prov-join--unrecorded { color: var(--text-3); }
 .prov-open { color: var(--tone-limit); }
+.review-verdict--good { color: var(--tone-complete); }
+.review-verdict--bad { color: var(--tone-failed); }
+.review-verdict--open { color: var(--tone-limit); }
 @media (max-width: 760px) { .task-provenance .identity-grid { grid-template-columns: 1fr; } }
 /* Settings (N1): workspace facts, appearance, account and the pages that are off the rail. */
 .settings-section { padding: 26px 0; border-top: 1px solid var(--line-strong); }
@@ -159,7 +178,6 @@
 .settings-pages li:first-child { border-top: 0; padding-top: 0; }
 .settings-pages a { font-weight: 500; }
 .application-workspace .settings-pages p { flex: 1 1 100%; margin: 0; font-size: 14px; line-height: 1.6; }
-.settings-later { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-3); font-size: 11px; }
 @media (max-width: 760px) {
   .settings-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .settings-facts dd + dt { margin-top: 10px; }

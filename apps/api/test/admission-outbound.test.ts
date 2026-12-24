@@ -229,6 +229,7 @@ type Label = "GUARDED" | "SESSION" | "READ" | "LOCAL" | "OFFLINE" | "PORT";
 type Site = readonly [count: number, label: Label, why: string];
 
 const NETWORK: Record<string, Site> = {
+  "modules/anthropic-prices.ts": [1, "PORT", "a catalog source; `modelCatalog.refresh` asks before each one"],
   "modules/artificial-analysis.ts": [1, "PORT", "a catalog source; `modelCatalog.refresh` asks before each one"],
   "modules/autopilot-dispatcher.ts": [2, "PORT", "the Git port's own `fetch`"],
   "modules/autopilot-heartbeat.ts": [2, "READ", "says the plane is alive and nothing else; silence under a hold would raise a false alarm"],
@@ -236,6 +237,7 @@ const NETWORK: Record<string, Site> = {
   "modules/decision-model.ts": [1, "SESSION", "judges a tool call of a running session"],
   "modules/decision-typesafe.ts": [3, "SESSION", "judges a tool call of a running session"],
   "modules/gemini-task-shadow.ts": [2, "GUARDED", "sends the goal; the server checks the creating request's generation first"],
+  "modules/jev-task-shadow.ts": [2, "GUARDED", "sends the goal; same check as the Gemini shadow"],
   "modules/k20-judge-replay.ts": [4, "OFFLINE", "`bin/k20-judge-replay`"],
   "modules/memory-federation.ts": [2, "READ", "the memory bundle snapshot from Cockpit on loopback"],
   "modules/model-catalog.ts": [1, "PORT", "the transport it hands its sources"],
@@ -270,6 +272,7 @@ const PROCESSES: Record<string, Site> = {
   "packages/adapters/src/codex-sdk-binary.ts": [1, "LOCAL", "finds the binary"],
   "packages/adapters/src/codex.ts": [1, "SESSION", "entered with an attempt permit (C2b-1)"],
   "packages/adapters/src/cursor.ts": [1, "SESSION", "entered with an attempt permit (C2b-1)"],
+  "packages/adapters/src/review-isolation.ts": [2, "LOCAL", "types only: builds the options a review is launched with"],
   "packages/core/src/protected-unix-listener.ts": [2, "LOCAL", "a listener"],
   "packages/oidc/src/testing.ts": [2, "OFFLINE", "a test issuer"],
   "repo/git.ts": [1, "LOCAL", "local Git only; its one fetch is from the repository itself"],

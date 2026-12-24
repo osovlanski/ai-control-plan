@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { missionState, type Mission } from "../board/execution.js";
 import { MissionStatus } from "../ui.js";
-import { HISTORY_GROUP_LABELS, historyView, markSeen, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
+import { HISTORY_GROUP_LABELS, historyView, markSeen, neverStarted, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
 
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
@@ -13,12 +13,14 @@ type Announce = (message: string, undo?: () => void) => void;
  * the workspace name is read; the row menus appear once it is known, so a pin is never stored under
  * the wrong workspace.
  */
-export function MissionHistory({ tasks, loading, error, taskId, workspace = null }: {
+export function MissionHistory({ tasks, loading, error, taskId, workspace = null, onClose }: {
   tasks: Mission[];
   loading: boolean;
   error: string | null;
   taskId?: string;
   workspace?: string | null;
+  /** Set while the history is open over a mission on a phone. */
+  onClose?: () => void;
 }) {
   const [prefs, update] = useHistoryPrefs(workspace);
   const [showArchived, setShowArchived] = useState(false);
@@ -68,9 +70,13 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   };
   // A failed read keeps the last rows but cannot vouch for their state, so they stay ungrouped and unedited.
   const groups = !error ? view.groups
-    : tasks.length ? [{ key: "other" as const, rows: tasks.map(task => ({ task, group: "other" as const, pinned: false, archived: false })) }] : [];
-  return <aside ref={root} className="shell-history" aria-label="Mission history">
-    <div className="shell-history-heading"><h2>History</h2><a className="btn" href="#/shell">New mission</a></div>
+    : tasks.length ? [{ key: "earlier" as const, rows: tasks.map(task => ({ task, group: "other" as const, pinned: false, archived: false })) }] : [];
+  return <aside ref={root} className="shell-history" aria-label="Mission history"
+    onKeyDown={e => { if (e.key === "Escape") onClose?.(); }}
+    onClick={e => { if ((e.target as Element).closest("a")) onClose?.(); }}>
+    <div className="shell-history-heading"><h2>History</h2><a className="btn" href="#/shell">New mission</a>
+      {onClose && <button type="button" className="how-close" aria-label="Close history" autoFocus onClick={onClose}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>}</div>
     {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">{tasks.length ? `Showing the last successful read (${error}). States may be out of date.` : `History unavailable: ${error}.`}</p>
       : !tasks.length && <p>No missions recorded yet.</p>}
     <nav aria-label="Mission history">
@@ -115,9 +121,10 @@ function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchiv
     <a href={destination(task.id)} title={task.goal} aria-current={current ? "page" : undefined}
       aria-keyshortcuts={editable ? (canArchive ? "P A" : "P") : undefined} onKeyDown={onKeyDown}>
       <strong>{task.goal}{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
-      <MissionStatus state={missionState(task)} label={error ? "State unavailable" : undefined}>
-        <span className="shell-history-id">· {task.id}{row.pinned && row.group === "needs-you" ? " · Pinned" : ""}</span>
-      </MissionStatus>
+      {/* Done and never started are the quiet cases: the day or the group heading already says it. */}
+      {(error || !(task.state === "COMPLETED" || neverStarted(task))) && <MissionStatus state={missionState(task)} label={error ? "State unavailable" : undefined}>
+        {row.pinned && row.group === "needs-you" && <span className="shell-history-id">· Pinned</span>}
+      </MissionStatus>}
     </a>
     {editable && <RowMenu goal={task.goal} pinned={row.pinned} archived={row.archived} canArchive={canArchive} onPin={onPin} onArchive={onArchive} />}
   </div>;

@@ -1,9 +1,11 @@
+import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, type CompositionPreview, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, LAST_REPO_KEY, threadRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
+import { agentInitial } from "./shell/RichText.js";
 import { Button, Field, QuotaBar, tokens } from "./ui.jsx";
 
 /**
@@ -71,6 +73,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Technical details stay folded unless something in them needs a look.
+  const [techOpen, setTechOpen] = useState(false);
   const invalidatePreview = () => {
     createKey.current = undefined;
     sendKey.current = undefined;
@@ -78,6 +82,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setExplanation(null);
     setComposition({ state: "none" });
     setTarget(undefined);
+    setTechOpen(false);
     setNotice(null);
   };
   const voice = useComposerVoice(active && !busy, text => {
@@ -252,6 +257,13 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   const eligible = explanation?.candidates.filter((c) => c.passedFilters) ?? [];
   const composed = composition.state === "ready" && composition.preview.outcome.status === "composed" ? composition.preview : null;
+  // With composer.requireRevision the plane refuses a start that carries no revision (422), so a preview
+  // that did not compose offers no Run button: pressing it could only fail.
+  const unrunnable = composition.state === "ready" && !composed && workspace?.composer?.requireRevision === true
+    ? composition.preview.outcome : null;
+  // Open the details by themselves only when they hold the reason nothing can run.
+  const needsLook = !!explanation && (!explanation.chosen || !!unrunnable || composition.state === "error");
+  useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
     if (!taskId) return;
@@ -325,7 +337,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           </button>
           <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
             onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
-            placeholder={conversation ? "Follow-up (new mission)…" : "Ask Agentic OS…"}
+            placeholder={conversation ? "Ask a follow-up…" : "Ask Agentic OS…"}
             onKeyDown={e => {
               const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
               if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
@@ -395,41 +407,37 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         {error && <p role="alert" className="error">{error}</p>}
       </form>
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">
-        <div className="shell-proposal-summary" role="status">
-          <span className="eyebrow">Proposed route</span>
-          {/* Four labelled rows answer what runs, on which model, why, and what to do next, before any details are opened. */}
-          <dl className="shell-route-rows" aria-label="Route summary">
-            <div>
-              <dt>Tool</dt>
-              <dd>
-                <strong>{target ?? explanation.chosen ?? "No eligible assistant"}</strong>
-                {target && explanation.chosen && <span className="fine-print">You chose it instead of the recommended {explanation.chosen}.</span>}
-              </dd>
-            </div>
-            <div>
-              <dt>Model</dt>
-              <dd>
-                {composed?.specDraft ? <strong>{composed.specDraft.model.primary.id}</strong> : "decided at launch"}
-                <span className="fine-print">{composed?.specDraft
-                  ? "The revision binds it, so the run requests it unless the task's own model override is set. The model that served the run is reported when execution provides evidence."
-                  : "The model that served the run is reported when execution provides evidence."}</span>
-              </dd>
-            </div>
-            <div>
-              <dt>Why</dt>
-              <dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd>
-            </div>
-            <div>
-              <dt>Next step</dt>
-              <dd>{explanation.chosen
-                ? <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>
-                : "None yet: every candidate failed a hard filter. Open the routing evidence below."}</dd>
-            </div>
-          </dl>
+        {/* One plain card first: who runs it, on which model, why, and the button. The route table,
+            composition stages, limits and digests fold under Technical details. */}
+        <div className="shell-ready" role="status">
+          <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
+          <div className="shell-ready-text">
+            <h2 className="shell-ready-title">{(target ?? explanation.chosen) ? `Ready to send to ${target ?? explanation.chosen}` : "No agent can take this yet"}</h2>
+            <dl className="shell-ready-facts" aria-label="Route summary">
+              <div><dt>Model</dt><dd>{composed?.specDraft ? composed.specDraft.model.primary.id : "decided at launch"}</dd></div>
+              <div><dt>Why</dt><dd>{explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</dd></div>
+              <div><dt>Repository</dt><dd>{repoPath.trim() ? repoLabel(repoPath.trim()) : "none"}</dd></div>
+            </dl>
+            {target && explanation.chosen && <p className="fine-print">You chose it instead of the recommended {explanation.chosen}.</p>}
+          </div>
+        </div>
+        <div className="shell-ready-actions">{!explanation.chosen
+          ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. Technical details says why.</p>
+          : unrunnable
+            ? <p className="shell-ready-blocked">{unrunnable.status === "skipped" && unrunnable.reason === "no_repository"
+              ? "Nothing started. This workspace runs only composed missions, and a mission with no repository can't be composed. Choose a repository in the + menu and send it again."
+              : "Nothing started. This workspace runs only composed missions, and this one didn't compose. Technical details says why."}</p>
+            : <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
+          {explanation.chosen && <span className="shell-ready-note fine-print">{composed?.specDraft
+            ? "The model is bound by the plan. The model that actually served the run is shown once it reports."
+            : "The model that served the run is shown once it reports."}</span>}
         </div>
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
-        {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}
+        {taskId && <TaskPlan taskId={taskId} onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(taskId)}`; }} />}
         {composition.state === "error" && <p role="alert" className="error">Composition preview unavailable: {composition.message}</p>}
+        <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
+          <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>
+        {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}
         {composition.state === "ready" && (
           <section className="shell-composition" aria-label="Composition preview">
             <div className="shell-composition-head">
@@ -501,6 +509,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
               <Button variant="secondary" disabled={busy} onClick={() => void startParallel("race")}>Race {eligible.length}</Button>
             </div>}
             {!explanation.chosen && <p className="error">No eligible assistant — every candidate failed a hard filter.</p>}
+        </details>
         </details>
       </section>}
     </div>

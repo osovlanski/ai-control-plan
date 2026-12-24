@@ -12,13 +12,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string;
 let repo: string;
 let cockpit: FakeCockpit;
 let h: Harness;
+/** The live plane config, so a test can switch `composer.requireRevision` the way an operator's config does. */
+let planeConfig: { composer: { requireRevision: boolean } };
 let consoleErrors: string[];
 
 test.beforeEach(async ({ context }) => {
@@ -34,6 +36,7 @@ test.beforeEach(async ({ context }) => {
   writeFileSync(tokenPath, `${FAKE_COCKPIT_TOKEN}\n`, { mode: 0o600 });
   cockpit = await fakeCockpit();
   h = await boot(4320, "chat-send", { [A]: { provider: "fake" }, [B]: { provider: "fake" } }, undefined, (config) => {
+    planeConfig = config;
     config.repoAllowlist = [repo];
     config.policy.approvalMode = "auto-approve";
     config.execution = { harnessModes: { single: true } };
@@ -96,6 +99,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
   const api = await h.privileged();
   const history = await (await api.get(`/api/tasks/${task!.id}/composition`)).json();
   expect(history.revisions).toHaveLength(1);
+  await openPanel(page, "Agent");
   const chip = page.getByRole("group", { name: "Route" });
   await expect(chip).toContainText(new RegExp(`(${A}|${B}) · `));
   await chip.locator("summary").click();
@@ -131,6 +135,45 @@ test("No repository stops at a preview and starts nothing", async ({ context }, 
   expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
   await expect(shell.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("chat-send-no-repo.png"), fullPage: true });
+});
+
+// The Missions "1+2" report (2026-12-22): the repo-less preview said "Composed" with a digest, and "Run composed"
+// answered a red "no composition revision for this start". The preview now says it cannot compose, and Run starts it.
+test("No repository: the preview says it cannot compose, and Run recommended starts it route-only", async ({ context }, info) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  await goal.fill("1+2");
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText("No repository is selected");
+  // The route and composition fold under Technical details; the plain card above says enough to run.
+  await proposal.locator(".shell-technical > summary").click();
+  const composition = page.getByRole("region", { name: "Composition preview" });
+  await expect(composition).toContainText("Not composed: skipped, no_repository");
+  await expect(proposal.getByRole("button", { name: "Run composed" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("repo-less-preview.png"), fullPage: true });
+  await proposal.getByRole("button", { name: "Run recommended" }).click();
+  const [task] = tasksWith("1+2");
+  await h.waitForState(task!.id, "COMPLETED");
+  await expect(shell.getByText("no composition revision for this start")).toHaveCount(0);
+  expect(writes.start).toBe(1);
+});
+
+test("No repository with composer.requireRevision: no Run button, and the reason says to choose a repository", async ({ context }, info) => {
+  planeConfig.composer.requireRevision = true;
+  const { page, goal } = await composer(context);
+  const writes = countWrites(page);
+  await goal.fill("1+2");
+  await goal.press("Enter");
+  const proposal = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal).toContainText("a mission with no repository can't be composed. Choose a repository");
+  // The reason nothing can run sits in Technical details, so they open by themselves.
+  await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeVisible();
+  await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toHaveCount(0);
+  const [task] = tasksWith("1+2");
+  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
+  expect(writes.start).toBe(0);
+  await page.screenshot({ path: info.outputPath("repo-less-require-revision.png"), fullPage: true });
 });
 
 test("Metered API billing stops at a preview and starts nothing", async ({ context }, info) => {

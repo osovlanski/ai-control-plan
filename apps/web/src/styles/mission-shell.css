@@ -60,10 +60,11 @@
 .shell-conversation-head .badge { flex-shrink: 0; }
 .shell-next-step { margin: 4px 0 14px; }
 .shell-messages { margin: 18px 0; display: grid; gap: 10px; max-height: 220px; overflow-y: auto; }
-.shell-messages p { border-left: 2px solid #657dae70; padding-left: 12px; font-size: 14px; color: var(--text-2); white-space: pre-wrap; }
+.shell-messages p { border-left: 2px solid var(--line-strong); padding-left: 12px; font-size: 14px; color: var(--text-2); white-space: pre-wrap; }
 .shell-messages span { display: block; font-size: 11px; color: var(--accent); margin-bottom: 4px; }
 .shell-approval { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; border: 1px solid #f3b56570; border-radius: 10px; margin-bottom: 12px; }
-.shell-approval > div { flex: 1 1 260px; }
+.shell-approval > div { flex: 1 1 260px; min-width: 0; }
+.shell-approval-subject { margin: 8px 0 0; padding: 8px 10px; max-height: 240px; overflow: auto; border-radius: var(--r-1); background: var(--surface-2); font: 13px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .shell-notice { font-size: 13px; color: var(--accent); }
 .shell-conversation-actions { display: flex; gap: 18px; align-items: center; margin-top: 14px; }
 .shell-conversation-actions .fine-print { max-width: 62ch; }

@@ -1,0 +1,132 @@
+import type { TaskDetail, TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
+import { verificationCheckView, verificationVerdict } from "../orbital.js";
+import { isReasoning, isReply, messageText, replyText } from "./ProjectPlan.js";
+
+/** What the chat says about one mission, read from the plane's own records. Nothing here is a second state. */
+
+export const FINISHED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+/** Events that are the agent's own work (shown as steps); everything else is run plumbing. */
+const STEP_EVENTS = /^(tool\.started|file\.|test\.|approval\.|error$)/;
+
+export interface ChatTurnView {
+  /** The agent's last message, once the mission finished. A thinking summary is never the reply. */
+  reply?: { event: TaskEvent; text: string };
+  steps: TaskEvent[];
+  plumbing: TaskEvent[];
+}
+
+export function chatTurn(events: readonly TaskEvent[], finished: boolean): ChatTurnView {
+  const messages = events.filter(isReply).map(event => ({ event, text: replyText(messageText(event)) })).filter(m => m.text);
+  const reply = finished ? messages.at(-1) : undefined;
+  const isStep = (e: TaskEvent) => e.type === "message" || STEP_EVENTS.test(e.type);
+  return { reply, steps: events.filter(e => e !== reply?.event && isStep(e)), plumbing: events.filter(e => !isStep(e)) };
+}
+
+/** An agent's everyday name; the exact assistant id is on the Agent tab. */
+export function agentName(assistantId: string | null | undefined): string {
+  const id = (assistantId ?? "").toLowerCase();
+  if (id.includes("claude")) return "Claude";
+  if (id.includes("codex")) return "Codex";
+  if (id.includes("cursor")) return "Cursor";
+  return assistantId || "Agent";
+}
+
+/** What an approval asks for, in plain words. `subject` is the exact command or file, so nothing is approved unseen. */
+export function approvalAsk(event: Pick<TaskEvent, "summary" | "payload"> | undefined, assistantId: string | null | undefined): { title: string; subject: string | null; note: string | null } {
+  const who = agentName(assistantId);
+  const payload = event?.payload as { tool?: unknown; input?: Record<string, unknown> } | null | undefined;
+  const input = payload?.input ?? {};
+  const text = (key: string) => typeof input[key] === "string" && input[key].trim() ? input[key] as string : null;
+  const note = text("reason") ?? text("description");
+  const command = text("command");
+  if (command) return { title: `${who} wants to run this command`, subject: command, note };
+  const path = text("file_path") ?? text("path");
+  if (path && /^(write|edit|multiedit|notebookedit|filechange)$/i.test(String(payload?.tool))) return { title: `${who} wants to change this file`, subject: path, note };
+  // Any other request shows what the agent sent, minus IDs that mean nothing to a person.
+  const sent = Object.entries(input).filter(([key, value]) => !/id$/i.test(key) && key !== "reason" && key !== "description" && value != null && value !== "")
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  if (/^filechange$/i.test(String(payload?.tool))) return { title: `${who} wants to change files`, subject: sent.join("\n") || null, note };
+  return { title: `${who} is asking for your approval`, subject: sent.join("\n") || null, note: event?.summary ?? note };
+}
+
+const READS = /^(read|grep|glob|ls|notebookread)$/i;
+const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch)$/i;
+const COMMANDS = /^(bash|shell|exec|command)/i;
+
+/** One step in plain words. The event's own summary is shown beside it, so nothing is lost. */
+export function stepLabel(e: Pick<TaskEvent, "type" | "payload">): string {
+  if (e.type === "tool.started") {
+    const tool = typeof e.payload?.tool === "string" ? e.payload.tool : "";
+    if (READS.test(tool)) return "Read files";
+    if (EDITS.test(tool)) return "Edited files";
+    if (COMMANDS.test(tool)) return "Ran a command";
+    return "Used a tool";
+  }
+  if (e.type.startsWith("file.")) return "Changed a file";
+  if (e.type.startsWith("test.")) return "Ran tests";
+  if (e.type === "approval.requested") return "Asked for approval";
+  if (e.type.startsWith("approval.")) return "Approval answered";
+  if (e.type === "error") return "Hit an error";
+  return e.type.replaceAll(".", " · ").replaceAll("_", " ");
+}
+
+const LIVE: Record<string, string> = {
+  "Read files": "Reading files", "Edited files": "Editing files", "Changed a file": "Editing files",
+  "Ran a command": "Running a command", "Ran tests": "Running tests", "Used a tool": "Using a tool",
+};
+
+/** What a running agent is doing now, from its newest step; null when no step says so. */
+export function liveStep(steps: readonly TaskEvent[]): string | null {
+  const last = steps.at(-1);
+  if (!last) return null;
+  return isReasoning(last) ? "Thinking" : last.type === "message" ? null : LIVE[stepLabel(last)] ?? null;
+}
+
+/** A run that ended well: the session state, and the older run vocabulary. */
+const DONE_RUN = new Set(["COMPLETED", "ENDED_OK"]);
+
+type Run = TaskDetail["runs"][number];
+
+/** "9 seconds", "1 min 48 s", "2 h 5 min"; empty while the run is open or its times are unusable. */
+export function runDuration(run: Pick<Run, "started_at" | "ended_at"> | undefined): string {
+  if (!run?.ended_at) return "";
+  const s = Math.round((Date.parse(run.ended_at) - Date.parse(run.started_at)) / 1000);
+  if (!Number.isFinite(s) || s < 0) return "";
+  if (s === 0) return "under a second";
+  if (s < 60) return s === 1 ? "1 second" : `${s} seconds`;
+  if (s < 3600) return s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+/**
+ * One agent stopped and another carried on. Only sequential runs count: a compare or a race runs agents
+ * side by side, which is not a takeover. Says that it stopped, not why: the reason is in the steps.
+ */
+export function takeover(runs: readonly Pick<Run, "assistant_id" | "state" | "started_at" | "ended_at">[]): string | null {
+  const last = runs.at(-1), prior = runs.at(-2);
+  if (!last || !prior?.ended_at || prior.assistant_id === last.assistant_id || DONE_RUN.has(prior.state)) return null;
+  if (!(Date.parse(prior.ended_at) <= Date.parse(last.started_at))) return null;
+  const names = [agentName(prior.assistant_id), agentName(last.assistant_id)];
+  const [from, to] = names[0] === names[1] ? [prior.assistant_id, last.assistant_id] : names;
+  return `${from} stopped before finishing, so ${to} took over.`;
+}
+
+/**
+ * The checks in a few words for the line under a reply. A verdict of "passed" where every check was
+ * skipped checked nothing, so it says so instead of claiming a pass. Null when there is nothing to say.
+ */
+export function checksLabel(verification: VerificationView | null, summary: TaskVerificationSummary | null | undefined): string | null {
+  if (verification) {
+    const { label } = verificationVerdict(verification);
+    const ran = verification.checks.some(c => verificationCheckView(c).label !== "skipped");
+    return label === "passed" && !ran ? "nothing to check" : `checks ${label}`;
+  }
+  if (!summary) return null;
+  if (summary.runState === "interrupted") return "checks interrupted";
+  if (summary.runState !== "completed") return "checks in progress";
+  const { passed, failed, blocked } = summary.checks;
+  if (summary.passed === true) return passed + failed + blocked === 0 ? "nothing to check" : "checks passed";
+  if (summary.passed === false) return blocked > 0 && failed === 0 ? "checks blocked" : "checks failed";
+  return "checks have no result";
+}

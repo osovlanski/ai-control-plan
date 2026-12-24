@@ -1,6 +1,6 @@
 import { DEFAULT_MAX_SUBTASKS } from "./subtasks.js";
 
-const order = { code: 0, tests: 1, review: 2 };
+const order = { code: 0, tests: 1, review: 2, docs: 3 };
 type Phase = keyof typeof order;
 interface Step {
   id: Phase;
@@ -14,11 +14,21 @@ const checks = {
   code: "Typecheck the change and verify the requested behavior",
   tests: "Run the focused regression tests",
   review: "Report findings against the diff without making edits",
+  docs: "Check the text names the change and matches the diff",
 };
+
+/**
+ * The routing profile each phase is scored under (D2 default, 2026-12-23). One profile for every
+ * part made the K13 weights almost identical, so the model choice was close to a coin toss.
+ */
+export const PHASE_PROFILES = {
+  code: "best-quality", tests: "auto", review: "auto", docs: "lowest-tokens",
+} as const satisfies Record<Phase, string>;
 
 function phase(clause: string): Phase | null {
   if (/^(?:(?:add|write|create) (?:regression |unit |integration )?tests?\b|(?:הוסף|כתוב|צור) (?:בדיקות|טסטים)(?: |$))/i.test(clause)) return "tests";
   if (/^(?:review |סקור |בצע סקירה |בצע ריוויו )\S/i.test(clause)) return "review";
+  if (/^(?:(?:write|update|draft) (?:a |an |the )?(?:short |brief )?(?:release notes?|changelog(?: entry)?|docs|documentation|readme)\b|(?:כתוב|עדכן) (?:הערת שחרור|הערות שחרור|תיעוד|את התיעוד)(?: |$))/i.test(clause)) return "docs";
   if (/^(?:implement|build|improve|fix|refactor|שפר|תקן|ממש|בנה) \S/i.test(clause)) return "code";
   return null;
 }
@@ -57,5 +67,5 @@ export function decomposePrompt(prompt: string, cap = DEFAULT_MAX_SUBTASKS) {
 /** Supply the recognized imperative to the English task-kind classifier. Preserve
  * the actual user goal for display and leave the parent and checklist unchanged. */
 export function phaseIntent(id: Phase, goal: string) {
-  return ({ code: "Implement ", tests: "Add tests ", review: "Review " })[id] + goal;
+  return ({ code: "Implement ", tests: "Add tests ", review: "Review ", docs: "Write docs " })[id] + goal;
 }

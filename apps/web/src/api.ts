@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -437,6 +437,9 @@ type Prov = {
 /** A merged fact and the evidence that supplied it — not the entry's provenance. */
 type Attributed<T> = { value: T; provenance: Prov };
 
+/** API 2.51: a price read from the provider's page that waits for a person's approval. */
+export type { ModelPriceProposal };
+
 /** K7 catalog entry as served by `GET /api/models`. Evidence, never a score. */
 export interface CatalogModel {
   /** `provider:modelId` — model ids alone are not unique across providers. */
@@ -464,7 +467,7 @@ export interface CatalogModel {
   }>;
   /** K8 normalized external benchmark priors. Evidence about intelligence, never a selection. */
   benchmarkPriors?: Array<{
-    dimension: "coding" | "speed";
+    dimension: "coding" | "general" | "speed";
     normalized: number;
     raw: { metric: string; value: number; unit: string };
     sourceModelId: string;
@@ -504,6 +507,40 @@ export interface RecordedEstimates {
 
 /** `GET /api/tasks/:id/estimate/breakdown` (routing.read, API 2.30): the advisory parent estimate (qcq-06). */
 export type EstimateBreakdown = ParentEstimate;
+
+/** `GET /api/tasks/:id/plan` (tasks.read, API 2.47): the parts the Operator would split this task into. */
+export interface OperatorPlanPart {
+  id: "code" | "tests" | "review" | "docs";
+  goal: string;
+  readOnly: boolean;
+  dependsOn: OperatorPlanPart["id"][];
+  effort: "low" | "medium" | "high" | null;
+  modelStatus: "ranked" | "no-clear-winner" | "no-evidence" | "withheld-classification";
+  proposal: { assistantId: string; model: string } | null;
+}
+export interface OperatorPlan {
+  taskId: string;
+  planDigest: string;
+  blockedBy: "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
+  subtaskIds: string[];
+  /** Exactly the subtasks an approval creates. */
+  parts: OperatorPlanPart[];
+  /** API 2.50: the independent review of the parts' work. Not a part: a person asks for it once the work is done. */
+  review?: {
+    goal: string;
+    after: OperatorPlanPart["id"][];
+    status: "expected" | "undecided" | "no-eligible-reviewer" | "no_repository" | "agent_lane_unsupported" | "composer_revision_required";
+    reviewers: string[];
+  } | null;
+  /** API 2.53: who does what, and whether a second vendor is worth its quota. Null once the task is not a proposal any more. */
+  team?: {
+    tier: "solo" | "pair";
+    because: Array<"review_requested" | "high_stakes" | "sensitive_area">;
+    review: Pick<NonNullable<OperatorPlan["review"]>, "status" | "reviewers">;
+    loop: { maxRounds: number; blockedBy: string | null; taskId: string | null };
+  } | null;
+  evidenceAsOf: string | null;
+}
 
 /** A non-2xx answer. `reason` and `body` carry what the plane said beyond the message (M2: `composer_disabled`, `composition_drift`). */
 export class ApiError extends Error {
@@ -737,6 +774,10 @@ export const api = {
       body: JSON.stringify(assistantId ? { overrides: { harness_model: { assistantId } } } : {}),
     }),
   composition: (id: string) => req<CompositionHistory>(`/api/tasks/${id}/composition`),
+  taskPlan: (id: string) => req<OperatorPlan>(`/api/tasks/${id}/plan`),
+  /** Creates exactly the plan with this digest, or nothing. It starts none of the parts. `reviewLoop` also approves the loop on the last one. */
+  approveTaskPlan: (id: string, planDigest: string, reviewLoop = false) =>
+    req<{ taskId: string; planDigest: string; parts: Array<{ taskId: string }> }>(`/api/tasks/${id}/plan`, { method: "POST", body: JSON.stringify({ planDigest, ...(reviewLoop ? { reviewLoop } : {}) }) }),
   estimate: (id: string) => req<TaskEstimate>(`/api/tasks/${id}/estimate`),
   recordedEstimates: (id: string) => req<RecordedEstimates>(`/api/tasks/${id}/estimates/recorded`),
   estimateBreakdown: (id: string) => req<EstimateBreakdown>(`/api/tasks/${id}/estimate/breakdown`),
@@ -780,9 +821,11 @@ export const api = {
       }>
     >(`/api/tasks/${id}/handoffs`),
   models: () =>
-    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }> }>(
+    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[] }>(
       "/api/models",
     ),
+  approvePrices: (proposals: string[]) =>
+    req<{ approved: ModelPriceProposal[]; priceProposals: ModelPriceProposal[] }>("/api/models/prices/approve", { method: "POST", body: JSON.stringify({ proposals }) }),
   refreshModels: () => req<{ attempts: Array<{ source: string; status: string; entries: number; detail?: string }> }>("/api/models/refresh", { method: "POST" }),
   cooldowns: () =>
     req<Array<{ assistantId: string; reason: string; until: string }>>("/api/cooldowns"),
@@ -808,6 +851,16 @@ export const api = {
     req<SessionSummary[]>(`/api/sessions?parentTaskId=${encodeURIComponent(parentTaskId)}`),
   provenance: (id: string) => req<TaskProvenance>(`/api/tasks/${encodeURIComponent(id)}/provenance`),
   taskLinks: (id: string) => req<TaskLinks>(`/api/tasks/${encodeURIComponent(id)}/links`),
+  taskReviews: (id: string) => req<TaskReviews>(`/api/tasks/${encodeURIComponent(id)}/reviews`),
+  /** Starts a read-only run on the task's finished commit. Without a named assistant the plane picks an independent one. */
+  startReview: (id: string, assistantId?: string) =>
+    req<{ reviewTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),
+  /** API 2.52: reviews and fixes in turn until a review passes or a limit is met. */
+  startReviewLoop: (id: string) => req<ReviewLoop>(`/api/tasks/${encodeURIComponent(id)}/review-loop`, { method: "POST", body: "{}" }),
+  stopReviewLoop: (id: string) => req<ReviewLoop>(`/api/tasks/${encodeURIComponent(id)}/review-loop/stop`, { method: "POST" }),
+  /** API 2.49: starts a task that fixes what this review found, from the commit it read. */
+  startReviewFix: (id: string, reviewId: string, assistantId?: string) =>
+    req<{ fixTaskId: string }>(`/api/tasks/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/fix`, { method: "POST", body: JSON.stringify(assistantId ? { assistantId } : {}) }),
 };
 
 /**

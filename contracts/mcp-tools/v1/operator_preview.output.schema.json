@@ -78,6 +78,8 @@
         },
         "modelStatus": {
           "enum": [
+            "ranked",
+            "no-clear-winner",
             "no-evidence",
             "withheld-classification"
           ]
@@ -117,14 +119,14 @@
               }
             }
           ],
-          "description": "A ranked model for this phase, or null. Always null until a live evidence source exists."
+          "description": "A shadow K13 model for this part when modelStatus is ranked; otherwise null."
         }
       },
       "description": "The whole request as one task."
     },
     "phases": {
       "type": "array",
-      "maxItems": 3,
+      "maxItems": 4,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -143,7 +145,8 @@
             "enum": [
               "code",
               "tests",
-              "review"
+              "review",
+              "docs"
             ]
           },
           "goal": {
@@ -156,12 +159,13 @@
           },
           "dependsOn": {
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 3,
             "items": {
               "enum": [
                 "code",
                 "tests",
-                "review"
+                "review",
+                "docs"
               ]
             }
           },
@@ -181,6 +185,8 @@
           },
           "modelStatus": {
             "enum": [
+              "ranked",
+              "no-clear-winner",
               "no-evidence",
               "withheld-classification"
             ]
@@ -220,7 +226,7 @@
                 }
               }
             ],
-            "description": "A ranked model for this phase, or null. Always null until a live evidence source exists."
+            "description": "A shadow K13 model for this part when modelStatus is ranked; otherwise null."
           }
         }
       },

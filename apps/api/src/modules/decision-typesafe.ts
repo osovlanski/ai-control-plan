@@ -51,9 +51,37 @@ const RETRIES = 2;
 const BACKOFF_MS = 500;
 
 /** `NAME=value` or whitespace: the K19i key-file mistake, which the vendor answers with a bare 401. */
-const NOT_A_BARE_KEY = /^[A-Za-z_][A-Za-z0-9_]*=|\s/;
+export const NOT_A_BARE_KEY = /^[A-Za-z_][A-Za-z0-9_]*=|\s/;
 
 const isProbability = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+/** One Jev Noul → `DecisionAnswer`. Throws on anything off-contract. */
+export function parseJevNoul(raw: unknown, key: string): DecisionAnswer {
+  const a = raw as Record<string, unknown> | null | undefined;
+  if (!a || typeof a !== "object") throw new Error(`malformed judgement: "${key}" missing`);
+  if (a.type !== "noul" || !isProbability(a.noul)) throw new Error(`malformed judgement: "${key}" is not a noul probability`);
+  return { kind: "noul", value: a.noul };
+}
+
+/** One Jev Score over `levels` (ascending) → the most probable level and the whole distribution; a tie goes to the higher level. */
+export function parseJevScore(raw: unknown, levels: readonly string[], key: string): DecisionAnswer {
+  const a = raw as Record<string, unknown> | null | undefined;
+  if (!a || typeof a !== "object") throw new Error(`malformed judgement: "${key}" missing`);
+  if (a.type !== "score" || !isProbability(a.confidence)) throw new Error(`malformed judgement: ${key} is not a score`);
+  const legend = a.legend as Record<string, unknown> | undefined;
+  const dist = a.probabilities as Record<string, unknown> | undefined;
+  const probabilities: Record<string, number> = {};
+  let value = levels[0]!;
+  levels.forEach((level, i) => {
+    const p = dist?.[String(i)];
+    if (legend?.[String(i)] !== level) throw new Error(`malformed judgement: ${key} legend "${i}"`);
+    if (!isProbability(p)) throw new Error(`malformed judgement: ${key} probability "${level}"`);
+    probabilities[level] = p;
+    if (p >= probabilities[value]!) value = level;
+  });
+  // `confidence` feeds no threshold until §7.3 measures it (I-D5).
+  return { kind: "score", value, probabilities, confidence: a.confidence };
+}
 
 /**
  * Jev answer map → `DecisionAnswer`s. Throws on anything off-contract (I-D2):
@@ -67,32 +95,8 @@ const isProbability = (v: unknown): v is number => typeof v === "number" && Numb
  */
 export function parseJevAnswers(answers: unknown, keys: readonly JudgedKey[]): Record<string, DecisionAnswer> {
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("malformed judgement: answers is not an object");
-  const obj = answers as Record<string, Record<string, unknown> | undefined>;
-  const out: Record<string, DecisionAnswer> = {};
-  for (const k of keys) {
-    const a = obj[k];
-    if (!a || typeof a !== "object") throw new Error(`malformed judgement: "${k}" missing`);
-    if (k !== "risk") {
-      if (a.type !== "noul" || !isProbability(a.noul)) throw new Error(`malformed judgement: "${k}" is not a noul probability`);
-      out[k] = { kind: "noul", value: a.noul };
-      continue;
-    }
-    if (a.type !== "score" || !isProbability(a.confidence)) throw new Error("malformed judgement: risk is not a score");
-    const legend = a.legend as Record<string, unknown> | undefined;
-    const dist = a.probabilities as Record<string, unknown> | undefined;
-    const probabilities: Record<string, number> = {};
-    let value: string = TOOL_GATE_RISK_LEVELS[0];
-    TOOL_GATE_RISK_LEVELS.forEach((level, i) => {
-      const p = dist?.[String(i)];
-      if (legend?.[String(i)] !== level) throw new Error(`malformed judgement: risk legend "${i}"`);
-      if (!isProbability(p)) throw new Error(`malformed judgement: risk probability "${level}"`);
-      probabilities[level] = p;
-      if (p >= probabilities[value]!) value = level; // ascending scan: a tie goes to the more dangerous level
-    });
-    // `confidence` feeds no threshold until §7.3 measures it (I-D5).
-    out.risk = { kind: "score", value, probabilities, confidence: a.confidence };
-  }
-  return out;
+  const obj = answers as Record<string, unknown>;
+  return Object.fromEntries(keys.map((k) => [k, k === "risk" ? parseJevScore(obj[k], TOOL_GATE_RISK_LEVELS, k) : parseJevNoul(obj[k], k)]));
 }
 
 export interface TypeSafeDecisionProviderOptions {

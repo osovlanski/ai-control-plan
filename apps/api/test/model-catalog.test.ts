@@ -13,7 +13,8 @@ import type { AssistantId } from '@agent-plane/core';
 import { loadConfig, type ResolvedConfig } from '../src/config.js';
 import { openDb, type Db } from '../src/db/index.js';
 import { buildServer, type BuiltServer } from '../src/server.js';
-import { PRICE_SEED_OBSERVED_AT, PRICE_SEED_VERSION, type CatalogSource } from '../src/modules/model-catalog.js';
+import { resolveCandidateIdentity } from '../src/modules/model-selection.js';
+import { PRICE_SEED_2026_12_23, PRICE_SEED_OBSERVED_AT, PRICE_SEED_VERSION, type CatalogSource } from '../src/modules/model-catalog.js';
 import { randomBytes } from 'node:crypto';
 import { atomicWriteCredential, credentialPath, readCredential } from '../src/auth/credential-file.js';
 
@@ -386,7 +387,9 @@ describe('price seed 2026-10-30', () => {
       'claude-haiku-4-5-20251001': [1, 5, 0.1, 1.25],
     };
     for (const [modelId, [input, output, cacheRead, cacheWrite]] of Object.entries(expected)) {
-      const prices = priceOf(`anthropic:${modelId}`);
+      // Newest first: the same numbers read again on 2026-12-23, then this revision, which stays.
+      const [again, ...prices] = priceOf(`anthropic:${modelId}`);
+      expect(again).toMatchObject({ inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite, pricingVersion: PRICE_SEED_2026_12_23 });
       expect(prices, modelId).toHaveLength(1);
       expect(prices[0]).toMatchObject({
         inputPerMtok: input, outputPerMtok: output, cacheReadPerMtok: cacheRead, cacheWritePerMtok: cacheWrite,
@@ -394,6 +397,16 @@ describe('price seed 2026-10-30', () => {
       });
       expect(prices[0]!.provenance.observedAt).toBe(PRICE_SEED_OBSERVED_AT);
       expect(prices[0]!.provenance.attribution).toContain(PRICING_URL);
+    }
+  });
+
+  it('still has a usable price for each of them after the 2026-10-30 rows expire on 2026-12-29', async () => {
+    clock = new Date('2026-12-30T00:00:00.000Z');
+    await boot();
+    await built.modelCatalog.refresh();
+    for (const modelId of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001']) {
+      const usable = priceOf(`anthropic:${modelId}`).filter((p) => p.freshness !== 'expired');
+      expect(usable.map((p) => p.pricingVersion), modelId).toEqual([PRICE_SEED_2026_12_23]);
     }
   });
 
@@ -411,16 +424,29 @@ describe('price seed 2026-10-30', () => {
   it('moves the opus and sonnet aliases to the models the current CLI resolves them to, with no ambiguity', async () => {
     await boot();
     await built.modelCatalog.refresh();
-    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-5');
-    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-5');
+    expect(built.modelCatalog.resolve('opus').entry?.modelKey).toBe('anthropic:claude-opus-5-6');
+    expect(built.modelCatalog.resolve('sonnet').entry?.modelKey).toBe('anthropic:claude-sonnet-5-6');
     const old = built.modelCatalog.list().find((m) => m.modelKey === 'anthropic:claude-opus-4-1')!;
     expect(old.aliases).toEqual([]);
   });
 
-  it('leaves unpriced what it cannot price honestly: tiered Haiku 5.5 and the Codex default', async () => {
+  it('prices tiered Haiku 5.5 at its upper tier, labelled as a bound that overstates short prompts', async () => {
     await boot();
     await built.modelCatalog.refresh();
-    expect(priceOf('anthropic:claude-haiku-5-5')).toEqual([]);
+    const prices = priceOf('anthropic:claude-haiku-5-5');
+    expect(prices).toHaveLength(1);
+    expect(prices[0]).toMatchObject({
+      inputPerMtok: 0.5, outputPerMtok: 2.5, cacheReadPerMtok: 0.05, cacheWritePerMtok: 0.625,
+      pricingVersion: PRICE_SEED_2026_12_23, appliesTo: { servingProvider: 'anthropic', accountKind: 'api' },
+    });
+    expect(prices[0]!.provenance.attribution).toContain('upper bound that overstates shorter prompts');
+    // An alias is never a model id of its own: `haiku` binds only by observed runs, like `opus` and `sonnet`.
+    expect(resolveCandidateIdentity(db, { assistantId: 'claude', provider: 'anthropic', selector: 'haiku', catalog: built.modelCatalog.list() }).basis).toBe('unresolved');
+  });
+
+  it('leaves unpriced what it cannot price honestly: the Codex default', async () => {
+    await boot();
+    await built.modelCatalog.refresh();
     expect(built.modelCatalog.list().filter((m) => m.provider !== 'anthropic' && m.pricing.length > 0)).toEqual([]);
   });
 });

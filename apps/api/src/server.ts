@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
+import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
+import { previewRecommender, standingCandidates } from "./modules/operator-preview-models.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
@@ -55,6 +57,9 @@ import { ParentEstimates } from "./modules/parent-estimates.js";
 import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { DiffAuditService } from "./modules/diff-audit.js";
+import { reviewRules } from "./modules/review-rules.js";
+import { ReviewLoops } from "./modules/review-loop.js";
+import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
@@ -82,6 +87,7 @@ import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-hea
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
+import { createValsSource } from "./modules/vals-benchmarks.js";
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
 import { ADMISSION_REFUSAL, configureWindowRechecks } from "./modules/attempts.js";
@@ -89,6 +95,7 @@ import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { ConversationError, ConversationService } from "./modules/conversations.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
+import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { TaskStore } from "./modules/tasks.js";
 import {
@@ -180,6 +187,8 @@ export interface ServerDeps {
   modelCatalogSources?: CatalogSource[];
   /** Transport handed to those sources. Test/demo only. */
   modelCatalogFetch?: typeof globalThis.fetch;
+  /** The provider's own price page. Only the real entry installs it, so nothing else reaches the network on a refresh. */
+  priceSource?: CatalogSource;
   /**
    * Overrides the session-input delivery adapters. Test/demo only — the default
    * resolver hands the deterministic fake adapter to `provider: fake`
@@ -207,6 +216,8 @@ export interface BuiltServer {
   app: FastifyInstance;
   registry: Registry;
   orchestrator: Orchestrator;
+  reviews: ReviewService;
+  reviewLoops: ReviewLoops;
   tasks: TaskStore;
   bus: TaskEventBus;
   checkpoints: CheckpointService;
@@ -250,7 +261,7 @@ const MAX_ASSISTANT_ID_LENGTH = 128;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/review-loop", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -310,6 +321,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   }
 
   if (!deps.maintenance && process.env.AOS_OLLAMA_TASK_SHADOW === "1") taskShadows.push(createOllamaTaskShadow(app.log));
+  const taskJudge = config.decisions.sites["task-classifier"];
+  if (!deps.maintenance && taskJudge.mode === "shadow" && config.decisions.typesafeApiKeyRef) {
+    taskShadows.push(createJevTaskShadow({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd }));
+  }
   const localShadow = !deps.maintenance && process.env.AOS_LOCAL_TASK_SHADOW === "1";
   if (localShadow) {
     app.addHook("onReady", async () => {
@@ -329,7 +344,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         if (admission && !admission.holds(ticket)) return; // a shadow may send the goal to its provider
         if (tasks.onCreated !== observe) return;
         const task = tasks.get(taskId);
-        if (!task) return;
+        if (!task || reviewRules(db, taskId)) return; // a review's goal is the plane's own text: nothing to classify
         for (const shadow of taskShadows) {
           const ask = () => shadow.observe(taskId, task.goal, task.task_kind);
           void (admission ? admission.track("task shadow", ask) : ask());
@@ -512,6 +527,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // decision — advisory, and a catalog failure degrades to no recommendation.
   const modelCatalogSources = deps.modelCatalogSources ?? [
     createArtificialAnalysisSource({ apiKey: process.env.AA_API_KEY, now }),
+    createValsSource(),
+    ...(deps.priceSource ? [deps.priceSource] : []),
   ];
   const modelCatalog = deps.modelCatalog ?? new ModelCatalogService(db, registry, now, modelCatalogSources, deps.modelCatalogFetch);
   const registryFederation = deps.registryFederation ?? new RegistryFederation(db, config.registry.cockpit, undefined, now, app.log);
@@ -696,6 +713,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     catalogRevision: CATALOG_REVISION,
     models: modelCatalog.list(),
     refreshes: modelCatalog.refreshes(10),
+    priceProposals: modelCatalog.priceProposals(),
   }));
 
   // Provider Lab is read-only here: the UI reads the scheduled experiment summary;
@@ -768,6 +786,18 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.post("/api/models/refresh", write, async (req, reply) => {
     if (held(req)) return admissionRefused(reply);
     return { attempts: await modelCatalog.refresh(() => held(req)) };
+  });
+
+  // A price enters the catalog only here, by the digests a person was shown.
+  app.post<{ Body: { proposals?: unknown } | null }>("/api/models/prices/approve", write, (req, reply) => {
+    const digests = req.body?.proposals;
+    if (!Array.isArray(digests) || !digests.length || digests.length > 200 || !digests.every((digest): digest is string => typeof digest === "string")) {
+      return reply.code(400).send({ error: "proposals must list the digests to approve" });
+    }
+    const approved = modelCatalog.approvePrices(digests);
+    const priceProposals = modelCatalog.priceProposals();
+    if (!approved) return reply.code(409).send({ error: "The price list changed since you read it. Nothing was approved.", priceProposals });
+    return { approved, priceProposals };
   });
 
   // ---- Usage ingestion (M1; Cockpit M11 posts into it) ----
@@ -1030,7 +1060,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const ex = routed?.explanation;
     let compositionDigest: string | null = null;
     if (composer) {
-      const preview = await composer.preview(taskId);
+      const preview = await composer.preview(taskId, undefined, orchestrator.compositionUnbindable(taskId));
       if (preview.ok) compositionDigest = preview.preview.compositionDigest;
     }
     const chosen = ex?.chosen ?? null;
@@ -1182,6 +1212,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   // 2.40: Operator preview. Read-only and stateless: no task, reservation, approval, snapshot read or
   // provider call. `tasks.read` is held by the narrow MCP credential, so no new grant is minted.
+  // 2.46: each part also carries a shadow K13 model proposal (operator-preview-models.ts).
+  const recommendForPreview = previewRecommender({ db, config, registry, catalog: modelCatalog, now });
   app.post<{ Body: { goal?: unknown } }>("/api/operator/preview", read.tasks, (req, reply) => {
     const body = req.body;
     const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : null;
@@ -1189,10 +1221,68 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     if (typeof goal !== "string" || !goal.trim() || goal.length > OPERATOR_PREVIEW_MAX_GOAL) {
       return refuse(reply, 400, "invalid_input", `goal must be a non-empty string up to ${OPERATOR_PREVIEW_MAX_GOAL} characters and the only field`);
     }
-    return operatorPreview(goal, now().getTime());
+    return operatorPreview(goal, now().getTime(), recommendForPreview);
   });
   app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
+
+  // 2.47: the same plan for one existing task, and its approval. The approval creates the parts and starts none.
+  const planReviewers = () => {
+    const passed = new Set(standingCandidates({ db, config, registry, now }, "auto").filter((c) => c.passedFilters).map((c) => String(c.assistantId)));
+    return {
+      assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
+      revisionRequired: composer !== undefined && config.composer.requireRevision,
+      checksRun: config.execution.harnessModes.single,
+      loopOn: (taskIds: string[]) => taskIds.find((id) => (reviewLoops.read(id)?.state ?? "stopped") !== "stopped") ?? null,
+    };
+  };
+  const readPlan = (taskId: string): { parent: PlanParent; plan: TaskPlan } | undefined => {
+    const row = tasks.get(taskId);
+    if (!row) return undefined;
+    const parent: PlanParent = { ...row, constraints: tasks.envelope(taskId).constraints };
+    // A goal longer than the preview reads is one task, like any other goal it cannot split.
+    const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
+    const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview);
+    return { parent, plan: planFor(parent, preview, subtasks.childIds(taskId), planReviewers()) };
+  };
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>
+    readPlan(req.params.id)?.plan ?? reply.status(404).send({ error: "not found" }));
+  // 2.53: `reviewLoop: true` also approves the review loop, on the last part, whose work holds all the others'.
+  app.post<{ Params: { id: string }; Body: { planDigest?: unknown; reviewLoop?: unknown } }>("/api/tasks/:id/plan", write, (req, reply) => {
+    const ticket = tickets.get(req);
+    const digest = req.body?.planDigest;
+    const looped = req.body?.reviewLoop;
+    if (typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest) || (looped !== undefined && typeof looped !== "boolean")
+      || Object.keys(req.body).some((k) => k !== "planDigest" && k !== "reviewLoop")) {
+      return refuse(reply, 400, "invalid_input", "body must be { planDigest, reviewLoop? } with the digest from GET on this path");
+    }
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    if (admission && !ticket) return admissionRefused(reply);
+    try {
+      const apply = db.transaction(() => {
+        const { parent, plan } = readPlan(req.params.id)!;
+        // A repeated approval after a lost answer lands on `already_split`, which names the parts that exist.
+        if (plan.blockedBy) return { refused: plan.blockedBy, plan };
+        if (plan.planDigest !== digest) return { refused: "plan_changed" as const, plan };
+        if (parent.repo_path && !repoAllowed(parent.repo_path)) return { refused: "repo_not_allowed" as const, plan };
+        const parts = createParts(parent, plan, {
+          subtasks,
+          create: (input) => tasks.create(redactValue(input), ticket).taskId,
+          attach: (taskId, wait) => { scheduler.attach(taskId, wait, ticket); },
+        });
+        return { parts, plan, loop: looped ? reviewLoops.create(parts.at(-1)!.taskId, {}, ticket) : null };
+      });
+      const done = admission ? apply.immediate() : apply();
+      if ("refused" in done) return refuse(reply, 409, done.refused!, "nothing was created", { plan: done.plan });
+      for (const p of done.parts) if (p.dependsOn.length) scheduler.publish(p.taskId);
+      return reply.status(201).send({ taskId: req.params.id, planDigest: digest, parts: done.parts, reviewLoop: done.loop });
+    } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+      if (err instanceof SubtaskError) return refuse(reply, err.status, err.reason, err.message);
+      if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message);
+      throw err;
+    }
+  });
 
   const missions = publicMissions(db, config);
   // `?parentTaskId=` lists one parent's subtasks; the row shape is unchanged (the task-stage contract is vendored).
@@ -1543,7 +1633,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     const parsed = parseOverrides(body.overrides, registry.list().map((a) => a.id));
     if (!parsed.ok) return reply.status(400).send({ error: parsed.error });
-    const result = await composer.preview(req.params.id, parsed.overrides);
+    const result = await composer.preview(req.params.id, parsed.overrides, orchestrator.compositionUnbindable(req.params.id));
     if (!result.ok) return reply.status(result.status).send({ error: result.error, ...(result.reason ? { reason: result.reason } : {}) });
     return result.preview;
   });
@@ -2070,11 +2160,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // C1 (API 2.44): the diff audit. Read-only facts about a mission's diff (base to latest checkpoint
   // commit), read from git objects through the same workspace authority the Harness uses. A flag is
   // information only: nothing here feeds verification, publication or the task state machine.
-  const diffAudit = new DiffAuditService(db, new TaskDiffReader(db, new WorkspaceAuthority({
+  const taskDiffs = new TaskDiffReader(db, new WorkspaceAuthority({
     repoAllowlist: config.repoAllowlist,
     worktreeRoot: join(config.dir, "worktrees"),
     ...(config.execution.agentUser ? { agentWorktreeRoot: config.execution.agentUser.worktreesRoot } : {}),
-  })), config.autopilot);
+  }));
+  const diffAudit = new DiffAuditService(db, taskDiffs, config.autopilot);
   app.get<{ Params: { id: string } }>("/api/tasks/:id/diff-audit", read.tasks, async (req, reply) => {
     try {
       const audit = await diffAudit.forTask(req.params.id);
@@ -2084,6 +2175,94 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", check: err.check });
       throw err;
     }
+  });
+
+  // Reviews (API 2.48): another model reads a finished task's work at one commit. The POST creates and
+  // starts an ordinary read-only task (commands.write: never the narrow or the remote credential); the
+  // GET serves the reports and the plane's verdict. A verdict starts, merges and approves nothing.
+  const reviews = new ReviewService({
+    db, tasks, diffs: taskDiffs, now, log: app.log, revisionRequired: composer !== undefined && config.composer.requireRevision,
+    assistants: () => registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed })),
+    route: (taskId, assistantId) => orchestrator.routeTask(taskId, "intake", assistantId ? { override: assistantId } : {}),
+    repoAllowed,
+    settled: (taskId) => orchestrator.settled(taskId),
+  });
+  const wakeDependents = tasks.onTerminal;
+  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); if (!bootHeld) reviewLoops.onTerminal(); };
+  app.addHook("onClose", async () => { await reviewLoops.close(); await reviews.idle(); });
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) => {
+    const body = reviews.read(req.params.id);
+    return body ? { ...body, loop: reviewLoops.read(req.params.id) } : reply.status(404).send({ error: "not found" });
+  });
+  /** A review or a fix whose task exists: start it, and leave nothing unstarted behind a refused start. */
+  const startRound = async (taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, ticket: TaskTicket | undefined) => {
+    const started = await launch(taskId, created.assistantId, created.routingDecisionId, () => ({}), { ticket, recorded: false });
+    // Nothing else would ever end it.
+    if (started.status >= 400 && tasks.get(taskId)?.state === "CREATED") tasks.transition(taskId, "CANCELLED");
+    return started;
+  };
+  const launchRound = async (key: "reviewTaskId" | "fixTaskId", taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, targetId: string, ticket: TaskTicket | undefined, reply: FastifyReply) => {
+    const started = await startRound(taskId, created, ticket);
+    if (started.status >= 400) return reply.status(started.status).send({ ...started.body, [key]: taskId });
+    return reply.status(started.status === 202 ? 202 : 201).send({ ...started.body, taskId: targetId, [key]: taskId });
+  };
+  const roundRefused = (err: unknown, reply: FastifyReply) => {
+    if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+    if (err instanceof ReviewError) return refuse(reply, err.status, err.reason, err.message, err.extra);
+    if (err instanceof WorkspaceError) return reply.status(409).send({ error: "workspace_refused", reason: "workspace_refused", check: err.check });
+    throw err;
+  };
+  app.post<{ Params: { id: string; reviewId: string }; Body: { assistantId?: unknown } | null }>("/api/tasks/:id/reviews/:reviewId/fix", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId")) return refuse(reply, 400, "invalid_input", "body must be { assistantId? }");
+    if (held(req)) return admissionRefused(reply);
+    try {
+      const ticket = tickets.get(req);
+      const created = reviews.createFix(req.params.id, req.params.reviewId, body, (work) => guarded(req, work), ticket);
+      return await launchRound("fixTaskId", created.fixTaskId, created, req.params.id, ticket, reply);
+    } catch (err) {
+      return roundRefused(err, reply);
+    }
+  });
+  app.post<{ Params: { id: string }; Body: { assistantId?: unknown; criteria?: unknown } | null }>("/api/tasks/:id/reviews", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "assistantId" && k !== "criteria")) {
+      return refuse(reply, 400, "invalid_input", "body must be { assistantId?, criteria? }");
+    }
+    if (held(req)) return admissionRefused(reply);
+    try {
+      const ticket = tickets.get(req);
+      const created = await reviews.create(req.params.id, body, (work) => guarded(req, work), ticket);
+      return await launchRound("reviewTaskId", created.reviewTaskId, created, req.params.id, ticket, reply);
+    } catch (err) {
+      return roundRefused(err, reply);
+    }
+  });
+
+  // The loop (API 2.52): one approval for several of the starts above. A loop never merges or approves anything.
+  const reviewLoops = new ReviewLoops({
+    db, tasks, reviews, admission, now, log: app.log, checksRun: config.execution.harnessModes.single,
+    assistants: () => registry.list().map((a) => ({ id: a.id, manifest: a.manifestParsed })),
+    launch: async (taskId, created, ticket) => {
+      const started = await startRound(taskId, created, ticket);
+      return started.status < 400 ? { ok: true } : { ok: false, error: String((started.body as { error?: unknown }).error ?? `HTTP ${started.status}`) };
+    },
+  });
+  app.post<{ Params: { id: string }; Body: { maxRounds?: unknown; maxTokens?: unknown } | null }>("/api/tasks/:id/review-loop", write, async (req, reply) => {
+    const body = req.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "maxRounds" && k !== "maxTokens")) {
+      return refuse(reply, 400, "invalid_input", "body must be { maxRounds?, maxTokens? }");
+    }
+    if (held(req)) return admissionRefused(reply);
+    try {
+      return reply.status(201).send(reviewLoops.create(req.params.id, body, tickets.get(req)));
+    } catch (err) {
+      return roundRefused(err, reply);
+    }
+  });
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/review-loop/stop", write, (req, reply) => {
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    return reviewLoops.stop(req.params.id) ?? refuse(reply, 409, "no_loop", "no review loop is running on this work");
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {
@@ -2682,7 +2861,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {

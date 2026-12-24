@@ -31,13 +31,13 @@ Orbit|Shell toggle and the Show diagnostics disclosure (one per-browser preferen
 Above the Missions composer one **Needs you** line names the first mission waiting on
 you, with Review and "+N more" (to Overview). It sorts the read Missions already holds
 by the plane's task stage, like the top-bar badge, and shows nothing while the read is
-pending or failed. The conversation's evidence bar links Mission details only.
+pending or failed. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
 
 ## Presentation and truth
 
 | Surface | First step | Later boundary |
 | --- | --- | --- |
-| History | Existing tasks, including unstarted route previews; state labels and task IDs | Pagination/search API when scale warrants it |
+| History | Existing tasks: what needs you and what runs first, then by day, then those never started. A finished row is its title alone; task IDs are not shown | Pagination/search API when scale warrants it |
 | Transcript | Persisted goal, readable normalized events, session ownership and timestamps; bounded recent window with full evidence link; flag-gated follow-ups read back from the input ledger with their delivery state | Attachments and a delivery receipt per provider turn |
 | Updates | Existing authenticated SSE invalidates canonical reads; periodic reconciliation and reconnect refresh | Resumable event cursor and heartbeat protocol |
 | Composer | Shared goal form, automatic routing, preview then start; persistent draft within mounted mode; flag-gated session-addressed send reusing one client message id | Attachments; a finished conversation experience |
@@ -49,8 +49,12 @@ pending or failed. The conversation's evidence bar links Mission details only.
 | Orbit | Reuse execution field and effective-state semantics, optionally disclosed | Only participating execution is highlighted |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
-The goal is labelled **You asked · <time>**. It is the recorded goal, not provider-confirmed
-delivery; Execution details says so.
+**Answer first.** The conversation is the request, the answer and one line ("Done · Claude ·
+9 seconds"), right above the composer. Everything else is one press away: **How it got here**
+opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow screen. Only
+what the person has to know stays in the chat: an approval, a failure, a limit or a wait, and a
+line saying that one agent took over from another. The goal shown is the recorded goal, not
+provider-confirmed delivery.
 New mission is not a claim to clear an existing provider session. A successful
 start request is not a message-delivery acknowledgement. A lost create response
 is currently ambiguous; inspect history before retrying. Do not manufacture a
@@ -88,9 +92,10 @@ History is a labelled navigation list; current mission uses `aria-current`. Rout
 changes focus main. Native links/buttons/disclosures provide keyboard operation;
 Ctrl/Cmd+Enter previews a goal, Enter stays a newline. Inputs have unique IDs even
 when the Operator draft is retained. Do not steal focus when events arrive or
-force scroll while reading history. Long IDs, goal text and summaries wrap.
+force scroll while reading history; opening a mission scrolls to its answer once. Long IDs, goal text and summaries wrap.
 Desktop has history beside the primary transcript and a composer at the bottom
-of the conversation; narrow screens stack history with a bounded scroll region.
+of the conversation; on a narrow screen an open mission takes the whole
+width and history opens from the button beside its title.
 The sticky composer must not obscure focused controls. Reuse reduced-motion CSS;
 no streaming typewriter, animated text or new motion requirement.
 

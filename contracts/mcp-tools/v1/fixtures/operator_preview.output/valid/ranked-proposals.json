@@ -1,0 +1,69 @@
+{
+  "mode": "shadow",
+  "executes": false,
+  "evidenceAsOf": "2026-12-23T00:00:00.000Z",
+  "decomposition": "ordered-phases",
+  "recommendation": "none",
+  "reason": "no-baseline-route",
+  "single": {
+    "effort": null,
+    "modelStatus": "withheld-classification",
+    "proposal": null
+  },
+  "phases": [
+    {
+      "id": "code",
+      "goal": "Implement a CSV export",
+      "readOnly": false,
+      "dependsOn": [],
+      "check": "Typecheck the change and verify the requested behavior",
+      "effort": "high",
+      "modelStatus": "ranked",
+      "proposal": {
+        "assistantId": "claude",
+        "model": "opus",
+        "effort": "high"
+      }
+    },
+    {
+      "id": "tests",
+      "goal": "add tests",
+      "readOnly": false,
+      "dependsOn": [
+        "code"
+      ],
+      "check": "Run the focused regression tests",
+      "effort": "medium",
+      "modelStatus": "no-clear-winner",
+      "proposal": null
+    },
+    {
+      "id": "review",
+      "goal": "review the implementation",
+      "readOnly": true,
+      "dependsOn": [
+        "tests"
+      ],
+      "check": "Report findings against the diff without making edits",
+      "effort": "medium",
+      "modelStatus": "no-clear-winner",
+      "proposal": null
+    },
+    {
+      "id": "docs",
+      "goal": "write a short release note",
+      "readOnly": false,
+      "dependsOn": [
+        "review"
+      ],
+      "check": "Check the text names the change and matches the diff",
+      "effort": "low",
+      "modelStatus": "ranked",
+      "proposal": {
+        "assistantId": "claude",
+        "model": "haiku",
+        "effort": "low"
+      }
+    }
+  ]
+}

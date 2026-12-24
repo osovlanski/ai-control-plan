@@ -32,19 +32,21 @@ describe("mission status dot", () => {
 });
 
 describe("Missions history", () => {
-  it("groups needs you, running and other, in that order, each row keeping its status and id", () => {
+  it("groups needs you, running and settled missions, in that order, and says a status only where it adds something", () => {
     const html = renderToStaticMarkup(<MissionHistory loading={false} error={null} tasks={[
-      task("AG-done", "COMPLETED"), task("AG-run", "RUNNING", { execution: { awaitingApproval: false, assistants: ["a"], verified: true } }),
+      task("AG-done", "COMPLETED"), task("AG-stop", "FAILED"), task("AG-run", "RUNNING", { execution: { awaitingApproval: false, assistants: ["a"], verified: true } }),
       task("AG-ask", "RUNNING", { execution: { awaitingApproval: true, assistants: [], verified: true } }),
     ]} />);
     const at = (s: string) => html.indexOf(s);
     expect(at("Needs you")).toBeLessThan(at("Goal AG-ask"));
     expect(at("Goal AG-ask")).toBeLessThan(at(">Running"));
     expect(at(">Running")).toBeLessThan(at("Goal AG-run"));
-    expect(at("Goal AG-run")).toBeLessThan(at(">Other"));
-    expect(at(">Other")).toBeLessThan(at("Goal AG-done"));
+    expect(at("Goal AG-run")).toBeLessThan(at(">Earlier"));
+    expect(at(">Earlier")).toBeLessThan(at("Goal AG-done"));
     expect(html).toContain("Approval required");
-    expect(html).toContain("· AG-done");
+    expect(html).toContain("Failed");
+    expect(html).not.toContain("Completed");
+    expect(html).not.toContain("· AG-done");
   });
   it("a failed read keeps the last rows ungrouped with an explicit unknown state", () => {
     const html = renderToStaticMarkup(<MissionHistory loading={false} error="boom" tasks={[task("AG-1", "RUNNING")]} />);

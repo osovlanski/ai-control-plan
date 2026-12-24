@@ -4,7 +4,7 @@ import type { TaskSummary } from "../api.js";
 import type { Mission } from "../board/execution.js";
 import { MissionHistory } from "./MissionHistory.js";
 import {
-  EMPTY_PREFS, HISTORY_PREFS_CAP, historyPrefsKey, historyView, neverStarted, baselineSince, markSeen, readHistoryPrefs, setIds, unseenFinished, writeHistoryPrefs,
+  EMPTY_PREFS, HISTORY_PREFS_CAP, historyPrefsKey, historyView, neverStarted, baselineSince, markSeen, readHistoryPrefs, setIds, settledGroup, unseenFinished, writeHistoryPrefs,
 } from "./historyPrefs.js";
 
 const task = (id: string, state: string, over: Partial<Mission> = {}): Mission => ({
@@ -107,15 +107,29 @@ describe("never started", () => {
   });
 });
 
+describe("settled missions by day", () => {
+  const now = new Date(2026, 11, 23, 0, 30);
+  const on = (state: string, at: Date) => settledGroup(task("a", state, { updatedAt: at.toISOString() }), now);
+  it("uses this browser's calendar days, not 24-hour spans", () => {
+    expect(on("COMPLETED", new Date(2026, 11, 23, 0, 5))).toBe("today");
+    expect(on("COMPLETED", new Date(2026, 11, 24, 9, 0))).toBe("today");
+    expect(on("FAILED", new Date(2026, 11, 22, 23, 50))).toBe("yesterday");
+    expect(on("COMPLETED", new Date(2026, 11, 21, 23, 50))).toBe("earlier");
+  });
+  it("lists a mission that never started apart, whatever its day", () => {
+    expect(on("CREATED", new Date(2026, 11, 23, 0, 5))).toBe("never-started");
+  });
+});
+
 describe("history view", () => {
   const tasks = [task("done", "COMPLETED"), task("draft", "CREATED"), task("stop", "CANCELLED"), ask("ask"), running("run"), task("queued", "CREATED", { wait: wait("active") })];
   it("puts pins on top, in pin order, but keeps a pinned mission that needs you in Needs you", () => {
     const view = historyView([...tasks, task("done2", "COMPLETED")], { pinned: ["done", "ask", "run", "done2"], archived: [], seen: {} }, false);
-    expect(view.groups.map(g => g.key)).toEqual(["pinned", "needs-you", "other"]);
+    expect(view.groups.map(g => g.key)).toEqual(["pinned", "needs-you", "earlier", "never-started"]);
     expect(view.groups[0]!.rows.map(r => r.task.id)).toEqual(["done2", "run", "done"]);
     expect(view.groups[1]!.rows.map(r => r.task.id)).toEqual(["ask"]);
   });
-  it("archives only missions in Other, so running and needs-you missions are never hidden", () => {
+  it("archives only settled missions, so running and needs-you missions are never hidden", () => {
     const view = historyView(tasks, { pinned: [], archived: ["done", "ask", "run"], seen: {} }, false);
     const shown = view.groups.flatMap(g => g.rows.map(r => r.task.id));
     expect(shown).not.toContain("done");

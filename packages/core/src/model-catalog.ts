@@ -17,11 +17,10 @@ export type Freshness = "live" | "fresh" | "stale" | "expired";
 
 /**
  * External benchmark sources, namespaced so they never collide with the
- * capability-negotiation `EvidenceSource` enum. K8 adds exactly one
- * (`external:artificial-analysis`); the architecture requires one source to
- * prove value before a second is fetched (§5.3 K8).
+ * capability-negotiation `EvidenceSource` enum. Artificial Analysis is the one
+ * that is fetched (§5.3 K8); Vals AI scores are copied by hand.
  */
-export type ExternalEvidenceSource = "external:artificial-analysis";
+export type ExternalEvidenceSource = "external:artificial-analysis" | "external:vals-ai";
 
 /**
  * K13's own source label for the cost prior: K7 price evidence re-normalized
@@ -88,8 +87,8 @@ export interface Provenance {
  * `normalized`.
  */
 export interface BenchmarkPrior {
-  /** Only dimensions the source can truthfully support (§8). */
-  dimension: "coding" | "speed";
+  /** Only dimensions the source can truthfully support (§8). `general` is overall quality across kinds of work. */
+  dimension: "coding" | "general" | "speed";
   /** Deterministic 0..1, higher = better. Reconstructible from `raw` + `normalizationVersion`. */
   normalized: number;
   /** The untouched source measurement behind `normalized`. */
@@ -137,6 +136,24 @@ export interface ModelPriceEvidence {
   /** Where this price applies. Absent = applicability not established. */
   appliesTo?: { servingProvider: string; accountKind?: string };
   provenance: Provenance;
+}
+
+/**
+ * A price read from the provider's own page that a person has not approved yet. `digest` names exactly these
+ * numbers and the price they replace. Nothing scores or budgets with a proposal.
+ */
+export interface ModelPriceProposal {
+  digest: string;
+  modelKey: string;
+  modelId: string;
+  provider: string;
+  /** `expiring`: the page still says the same, and approving keeps the price from running out. */
+  reason: "new" | "changed" | "expiring";
+  price: Pick<ModelPriceEvidence, "inputPerMtok" | "outputPerMtok" | "cacheReadPerMtok" | "cacheWritePerMtok" | "currency">;
+  current?: Partial<Pick<ModelPriceEvidence, "inputPerMtok" | "outputPerMtok" | "cacheReadPerMtok" | "cacheWritePerMtok">> & { pricingVersion: string };
+  note?: string;
+  sourceUrl: string;
+  readAt: string;
 }
 
 /**

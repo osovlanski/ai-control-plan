@@ -1471,7 +1471,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **What a reopen starts:** waiting tasks, schedules and queued runs that are due start by themselves. The status counts them so that the operator can look first.
 - **Not here:** initialize, seal, unseal and restore stay offline steps. D-3 decides how the first guarded boot initializes the workspace.
 
-## 2026-12-22 — Workspace admission at boot, slice D-3 (PROPOSED until merged)
+## 2026-12-22 — Workspace admission at boot, slice D-3 (SHIPPED, #587)
 
 - **Entry:** the boot moved from `index.ts` to `runPlane` in `plane.ts`. `index.ts` passes `guarded: false`, so production behaves as before. Changing that one value turns enforcement on, and only itay decides it.
 - **Before the server is built** (`modules/admission-boot.ts`): a missing, damaged or sealed state gives diagnostics only, the maintenance reads plus `GET /api/admission`. No recovery, probe, snapshot read or timer runs.
@@ -1483,6 +1483,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **At the switch:** dispatches that an older version reserved have no permit and are parked at the first guarded boot. Going back to the unguarded entry ignores the hold, and coming forward again finds it unchanged.
 - **Not here:** there is no command to repair a damaged history, or to seal and unseal.
 
+## 2026-12-23 — Upgrades of a plane that enforces admission (PROPOSED until merged)
+
+- **Finding:** `setup/aos-hold` reported the first guarded held boot after a restore as changed work, because the boot records `restore-<id>` in admission. A second boot of the same build then passed, since the tool had taken the changed data as its new baseline. The same path accepted a build that reopened the workspace by itself.
+- **Now:** the tool accepts exactly one new admission step, the recorded restore's own, and only if the workspace is not open after it. Changed work never becomes the baseline, also not after a migration or a restore. Only a new restore goes on from there.
+- **Procedure:** close the workspace before `take`, use the running release as the rollback, reopen after the start. See "Later upgrades" in `docs/autopilot/first-upgrade-procedure.md`.
+- **Rehearsal:** the new `guarded` stage covers it, and the workflow passes with either value of `guarded` in `index.ts`. The API tests no longer depend on that value either.
+- **For the box:** the installed copy of `aos-hold` has to be replaced by itay before the next upgrade.
+
 ## 2026-12-22: floor discovery pin moved from jev-1.13 to jev-1.16 (PROPOSED)
 
 - **Decision:** owner yes on 2026-12-22, to take effect when itay merges. The K20 judge replay takes the same pin, so it moves too (`--model` still overrides).
@@ -1491,3 +1499,147 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - **Wire check:** one synthetic request through `TypeSafeDecisionProvider` on the OpenRouter `/v1/systemone` route, owner-approved 2026-12-22: `jev-1.16` answered 200 as `typesafe/jev-1.16-20261216`.
 - **Not measured:** the discovery job itself on 1.16 and the direct TypeSafe route.
 - **Gemini Decision 2** was compared in the same run and not adopted.
+
+## 2026-12-22: workspace admission turned on in production (PROPOSED until merged)
+
+- **Decision:** itay ran the real switch on the box on 2026-12-22 after a rehearsal on a copy of the live database. `index.ts` now passes `guarded: true`.
+- **Rehearsal (46fa308, own home and port, no providers):** rotate-workspace, initialize, guarded boot, status, reopen. The boot reconciled 0 orphans and changed no task, dispatch or approval. There were no old reservations to park. The 20 unstarted tasks stayed unstarted. The 4 stale approvals did not block the reopen. A closed workspace refused a task with 409 `admission_blocked`.
+- **Autopilot:** the live state was `running` since 2026-12-06. Initialize and reopen leave it there. Only `workspace close` moves it to `draining`.
+- **Going back:** stop, set `guarded: false`, start. The unguarded entry ignores the hold. Coming forward again finds it unchanged.
+
+- 2026-12-23: K13 `last-n-agreement-v2` (two CLI builds are not a disagreement); unmapped Claude 5.x AA rows map and list themselves; price revision 2026-12-23 (Fable 5.2, Opus 5.6, Sonnet 5.6); Agent SDK 0.3.357 serves `opus`/`sonnet` as 5.6. The agent lane's `/usr/local/lib/aos/claude` stays on its own build until the owner updates it.
+## 2026-12-23: Claude thinking summaries in the Missions chat (PROPOSED until merged)
+
+- **Shape:** a `message` event with `payload.kind: "reasoning"`, the shape both Codex adapters already used for reasoning items. The web folds it under "Show steps", labelled Thinking, and never picks it as the reply, the chat preview or the plan card.
+- **Launch:** the Claude adapter passes only `--thinking-display summarized`, never `--thinking`. Claude 5 models already think adaptively by default with display `omitted` (empty text). The API docs say display "doesn't change what Claude generates, what you're billed". Only the signature-free summary text is stored; signatures, redacted blocks and empty blocks are dropped.
+- **Decision (coordinator, for itay's review):** on by default, stored in the plane database with the mission's other events. Off per assistant with `assistants.<id>.options.thinkingSummaries: false`.
+- **Not exercised:** a real Claude run (paid). Driven with the fake adapter's `[FAKE:THINKING]` marker.
+
+## 2026-12-23: deploy-readiness red since the guarded switch; merge-as-approval design (PROPOSED)
+
+- **Defect:** from #592 every push-to-main `deploy-readiness` run failed: the scratch plane had no admission state, served diagnostics only, and `GET /` answered 503. `scripts/deploy-readiness.sh` now initializes and reopens the scratch workspace when the build is guarded. The phase 0 ten-green count restarts there.
+- **Design:** `deploy-pipeline-design.md` section 11 (itay asked that a merge deploy by itself). Automatic deploys never close or reopen the workspace (that needs the owner's secret) and never use `aos-hold` (only human classes do). New human class `ci` (`.github/**`, `deploy-readiness.sh`). itay chose the merge as the approval (2026-12-23); the plane's D-3 token (a token of itay's account) can also merge, so `os/*` PRs stay manual.
+
+## 2026-12-23: model split slice 2b, a shadow model per preview part (API 2.46)
+
+- `POST /api/operator/preview` now scores each part, and the whole request, with K13 in shadow (`operator-preview-models.ts`). There is no task row, so it runs the router's own `route()` over each assistant's standing facts and passes that verdict to `recommendModel`. Filters that need a task are left out: cooldowns, approval-mode and account-catalog policy, the cost budget and a repository requirement. The answer is a hint and is never persisted.
+- `modelStatus` adds `ranked` (proposal `{assistantId, model, effort}`) and `no-clear-winner` (lead under `CLEAR_WINNER_MARGIN` 0.03, proposal null). `evidenceAsOf` is the newest prior behind a ranked proposal. A withheld part is never scored. The single/split recommendation still has no scoped snapshot and stays `none / no-baseline-route`.
+- Drive (scratch plane, fake adapters, injected benchmark, HTTP): one assistant with evidence gives `ranked` on every part, two assistants serving the same model give `no-clear-winner`, and no source gives `no-evidence`. No rows were written.
+
+## 2026-12-23: model split slice 2c, log-scaled cost prior (`price-normalization-v2`)
+
+- The K13 cost prior was linear from $0 to $50/Mtok (v1) and put every 2026-12 Claude model between 0.89 and 1.0, so cost could not separate them. v2 (`normalizePrice`) is logarithmic from $0.10 (1.0) to $50 (0.0) at the same 0.9/0.1 mix: Opus 5.6 0.352, Sonnet 5.6 0.464, Haiku 5.5 upper tier 0.687, lower tier 0.946. It is shadow only and changes no applied selection.
+- **Two defects from slices 1 and 2b, fixed here.** `haiku` had no catalog alias, so the advertised selector passed as its own model id (`anthropic:haiku`, catalog-exact) and never received Haiku 5.5's price. It now binds by observed runs, like `opus` and `sonnet`. `winnerClarity` also ranked a leader scored on 8% of the weight (price alone, for a coding part); it now needs `MIN_RANKED_COVERAGE` 0.5.
+- A subscription account has no applicable price row (`priceApplicability`), so v2 changes nothing there and cost cannot favour a cheaper model. Whether list price may stand in for quota use is an open owner decision.
+- The offline drive used invented coding and speed scores; it shows the arithmetic, not which model suits a part. The HTTP drive uses the real Claude manifest and price seed with synthetic run rows and no benchmark.
+- **Independent review of #603, three fixes (owner approved, shadow only).** (1) Code, tests and review need coding evidence; speed plus price was exactly 0.5 of the tests weight. (2) In `winnerClarity` a model cannot win by losing its own evidence, nor by default because its rivals were never measured: a missing score is 0 for the leader and 1 for a rival. The review proposed comparing only shared dimensions, but that lifts a model whose expired price was its weak point, against the review's own row 5. (3) Cost telemetry moved from linear $1 per task to the prior's log curve through a 0.33 Mtok reference task (`task-cost-normalization-v2`). `COST_SCALE_USD_PER_TASK` now serves only the offline joint replay.
+- 2c does not reduce tokens and has no effect on subscriptions. Follow-ups before any activation: the same missing-evidence rule and the margin inside `selectModel`, coding floors, failed-run cost, cache-read cost, quota per accepted result.
+
+## 2026-12-23: Jev tags task complexity, shadow only
+
+- Off by default. `decisions.sites.task-classifier.mode: shadow` sends each new task's redacted goal to Jev and stores `complexity`, `high_stakes` and `long_horizon` beside the rules row. Nothing reads them to choose anything. Owner approved real task text at up to $0.50 a day.
+- The cap is a ledger (`task_judge_spend`, migration 072) that reserves the worst case before sending. It uses a rolling 24 hours, because a calendar day allows two caps around midnight. A lost answer keeps its full reservation.
+- It uses the existing task-shadow hook, not the provider chain: `TypeSafeDecisionProvider` claims only tool-gate keys, and widening it would change what the activation gate sees (I-D8).
+- Drive: PASS on a real plane process with a fake Jev. No live call was made.
+
+## 2026-12-23: aos-deploy can deploy and roll back; timer written, nothing installed (PROPOSED)
+
+- **Built:** `setup/aos-deploy --adopt | --run | --from-main` and `aos-deploy.service/.timer`. Design and the owner's set-up steps: `deploy-pipeline-design.md` section 12. Merges deploy by themselves only after itay installs it, adopts the checkout and enables the timer.
+- **Layout after adoption:** the operator checkout path is a link to `aos-releases/<dir>`. Node resolves it, so `import.meta.url === argv[1]` guards fail for a script started through the link by absolute path (it exits 0 and does nothing). Start such scripts relative to the working directory.
+- **Found by the drive, not by the tests:** systemd forgets the `InvocationID` of a finished oneshot, so its journal is read by time; `git fetch` exits 0 without the ref when the source is shallow; `git worktree repair` does nothing while the old path still resolves through a link.
+- **Independent review of #604, eight fixes.** CI had a `paths` filter on pushes to `main`, so 37% of the ordinary merges (web, docs) had no `check` run and would never have deployed; the filter is gone and a test keeps it out. A closed output pipe no longer kills a deploy after the switch. The idle check uses the plane's own `SOURCES` (`admission-drain.ts`): change both together. Pruning keeps a release that a process works in. The timer mode refuses while `main` has no ruleset; its setup is step 1 of section 12.3.
+
+## 2026-12-23: the October list prices read again
+
+- The seven models of price revision 2026-10-30 were read again on the live pricing page and are unchanged. They are now also in revision 2026-12-23, because a manual price expires 60 days after it was read, so the old rows end on 2026-12-29. **These end on 2027-02-21, and nothing renews them by itself.** The living catalog slice (scan on a schedule or on request) has to cover prices too.
+- Opus 4.1 and Sonnet 4.5 (revision 2026-09-08) stay expired: no adapter advertises them.
+
+## 2026-12-23: a dependent subtask starts from its sibling's work (SHIPPED)
+
+- Every task branch was cut at HEAD, so a subtask that waited on a sibling ran after it without seeing its changes. It now starts at the sibling's commit (`sibling-base.ts`), recorded as `dependency.base`. A plain task with a dependency wait is still only ordered.
+- Siblings whose work diverged, or cannot be read, park the subtask as `harness_error`, not `intervention_required`: only the former accepts a new wait, so the other is a dead end.
+
+## 2026-12-23: an approved plan becomes subtasks (SHIPPED, API 2.47)
+
+- `GET`/`POST /api/tasks/:id/plan` (`operator-plan.ts`). The approval names a digest, and the plane computes the plan again, so nobody can submit a plan of their own. It creates all parts or none, and starts none. Starting the first part runs the rest as each one finishes.
+- A `ranked` part is pinned to the model the person approved. **That is a per-task override by a person, not K13 activation**, which stays off. The suggested effort is shown but not stored: a task has no effort field.
+
+## 2026-12-23: the plan of a task on the Web (SHIPPED)
+
+- `TaskPlan.tsx` shows the plan under "Preview routing" and on a mission that has not started. Approving opens the mission, which lists its parts. Starting the first part needs a second press that names the agent, model and billing.
+- A request sent directly (Enter) starts at once, so it never shows a plan. A refused approval shows the plan the refusal carried: waiting for a re-read left the old digest behind an enabled button.
+
+## 2026-12-23: the intelligence index is the quality score (SHIPPED, shadow only)
+
+- Artificial Analysis stopped publishing its coding index with v5: the field is always null. So K13 had no quality evidence, and code, tests and review parts always answered `no-evidence`. The free intelligence index (25% coding) now fills the `coding` dimension, one index for all candidates (`qualityBenchmark`).
+- AA scores each reasoning effort as its own row, so a score attaches only after a model's own runs report that effort. **Before activation:** own-run quality (a success rate, near 1) and this index (34 to 65 of 100) are on different scales, so a model with history gains on one without.
+
+## 2026-12-23: one assistant reviews another's finished work, bound to a commit (API 2.48)
+
+- Slice 1 of the implement/review loop: `POST` and `GET /api/tasks/:id/reviews`, table `task_reviews` (migration 073), contract `review-report/1`. A review is an ordinary read-only task; the plane binds it to the target's commit and computes the verdict. Nothing loops, fixes or merges yet.
+- Owner's rule: a pass needs no blocking finding, every criterion met, and the plane's checks passed at the same commit. The score is a trend; the verdict never reads it. Missing evidence is `incomplete`.
+- No second selector. The router picks the reviewer with two more hard filters: it can be isolated, and its model vendor did none of the work. They also hold on failover and wake, so a reviewer at its limit waits instead of being replaced by the implementer's vendor.
+- **Read-only is not isolation.** Codex's `read-only` sandbox still starts every configured MCP server, the user's and the repository's. `--ignore-user-config` is the only switch that keeps the login and drops the user config, and the SDK has no option for it, so a review runs through a per-run launcher. `review-isolation.test.ts` reads the request the real binary sends, with a control run. The owner's `$CODEX_HOME/AGENTS.md` has no switch and is still read.
+- A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
+- Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.
+
+## 2026-12-23: a finished mission reads as a chat, answer first (SHIPPED)
+
+- The owner's rule for every screen: remove detail rather than add it, and a first-time user understands it without a guide. A new fact about a run goes under "How it got here" (`HowItGotHere.tsx`), not in the conversation, unless the person must act on it.
+- The "Completed / Remaining / Decisions" report on every answer came from our own prompt (`render/prompt.ts`). It is now asked only where work was done; a question gets just its answer.
+- Thinking summaries were counted as completed work in the envelope (`envelope-derivation.ts`), so a handoff listed thoughts as results. They no longer are.
+
+## 2026-12-23: a person sends a review's findings back to be fixed (API 2.49)
+
+- Slice 3 of the review loop: `POST /api/tasks/:id/reviews/:reviewId/fix`, table `task_review_fixes` (migration 074), buttons in the Reviews tab, `aos task review` and `aos task fix`. Every round is still started by a person.
+- A finished task cannot run again, so a fix is a new ordinary task that starts at the reviewed commit. The work ends up on the last fix's branch, which holds every round. Whoever did the work fixes it unless the person names another.
+- The findings are in the fix task's goal, not in a side prompt, so a restart, a wake or a hand-off carries them.
+- A review of a fix reads the whole change since the first base, not only the fix. Each earlier blocking finding becomes a criterion, so a round that says nothing about one cannot pass. Independence counts everyone who worked in the chain.
+- The fixer may refuse a finding with evidence in its final message. That closes nothing: only a later review does. A third model that settles a dispute is slice 4.
+
+## 2026-12-23: a plan's review is not a part (API 2.50)
+
+- `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`, not in `parts`. As a subtask it could be pinned to the model that wrote the code. `parts` is exactly what an approval creates; nothing creates or starts the review.
+- `review.status` is a forecast with the reviews route's own rule (`reviewFilterFailures`) over the proposed authors. It names another vendor's assistants, or says that there is none; it never falls back to an author. The router decides again from who really ran. The forecast is outside the digest.
+- A review with nothing written before it stays an ordinary read-only part.
+
+## 2026-12-23: a review of a part covers the parts it was built on
+
+- A subtask that waited on siblings starts at the last one's commit. A review of it now reads from the base of the first of those parts, counts who worked on any of them, and judges the change against the parent's goal. Before this, tests by one vendor hid code by another, and the code's own vendor could review it as independent.
+- The line of parts comes from the recorded `dependency.base` events (`from`), not from what the subtask was told to wait on: a wait can be changed after the work was done. A part built on no other is still read alone.
+
+## 2026-12-24: one approval reviews, fixes and reviews again until it passes (API 2.52)
+
+- Slice 4 of the review loop: `POST /api/tasks/:id/review-loop` and `/stop`, tables `review_loops` and `review_loop_tasks` (migration 076), `modules/review-loop.ts`, one button under Checks on the mission page, `aos task review-loop`.
+- The loop decides order and stops only. The router still picks who runs, `ReviewService` still refuses, and the plane's verdict is the only thing that ends a loop as passed. It merges nothing.
+- No step is stored. Each pass reads the chain of reviews and fixes and starts at most one task, so a restart or a missed event repeats nothing. A step whose start a crash prevented is forgotten and taken again.
+- Stops: 3 reviews, a fix that left as many blocking findings, or 1.5 times the work's own tokens (at least 150,000, cache reads left out). **The token limit is checked before each start, so one run can pass it.** Usage that an assistant did not report is unknown, never zero, and then only the review count limits the loop.
+- An account at its limit makes the loop wait, not pick a reviewer of the same vendor. A refusal nothing will change ends it with the reason.
+- With `execution.harnessModes.single` off the plane runs no checks, so no review can pass and a loop is refused (`no_plane_checks`). Single reviews still work.
+
+## 2026-12-24: the Operator's plan proposes a team, and one approval can attach the review loop (API 2.53)
+
+- Slice 5 of the review loop. `GET /api/tasks/:id/plan` adds `team`: `solo` or `pair`, why, who could review, and whether a loop may be asked for or exists. `POST` takes `reviewLoop: true` and starts the loop of 2.52 on the last part, in the same transaction, so a refused loop creates no part.
+- The owner decided that the Operator picks a team and divides the duties, not one model. The parts' authors write, another vendor reviews, the last part's author fixes. What a duty may do is fixed where it runs, and the router still picks who fills it, so the plan names a reviewer only as a forecast.
+- `pair` comes from rules over the goal: a review was asked for, an action that is hard to undo (`classifyTaskV2`), or a sensitive area (stored data, access, contracts, scheduling, CI, agent rules; English and Hebrew words). Work that changes nothing is always `solo`. Jev's tags are not read: the owner approved them for comparison only.
+- A mission that is not split gets the same offer on its own, through the existing review-loop route. A mission that needs no second vendor shows nothing.
+- Not built: the third reviewer for critical work or a disputed finding, and raising the tier from the finished diff.
+
+## 2026-12-24: model prices are read from the provider's page and approved by a person (API 2.51)
+
+- The daily refresh and Refresh read Anthropic's price page as Markdown. Differences appear as `priceProposals` on `GET /api/models`, in the Agents app and in `aos models prices`. **Owner's rule: no price enters without a person's approval.** Migration 075 holds the reading, never a price.
+- `applicablePrices` took the cheapest revision that had not expired, so a price increase would have been hidden for up to 60 days. The newest revision now wins.
+- Only the real entry (`plane.ts`) installs the source. A server built in a test never reaches the network on a refresh.
+
+## 2026-12-24: Mission details is the answer and six tiles (SHIPPED)
+
+- `#/missions/<id>` had ten tabs named after our own records. It now shows the answer, then Time, Changes, Checks, Usage, Agent and Setup (`mission-tiles.ts`), one open at a time. New evidence goes in the tile whose question it answers, folded if it is technical; it does not get a tile of its own.
+- What waits for the person (an approval, a comparison to decide, a plan) stays above the tiles, never inside one.
+- The time bars come from the gaps between a run's events, so they are an estimate of what the agent was doing, not a measurement by the provider.
+
+## 2026-12-24: Terminal-Bench 4.1 scores code and test parts (shadow only)
+
+- `vals-benchmarks.ts` holds Vals AI's scores, copied by hand from a page that states CC BY 4.0. They expire like any benchmark, 60 days after they were read. Review and docs parts keep the intelligence index; the two are never averaged.
+- **The effort differs by model and the leaderboard does not show it.** Vals ran the 5.6 models and Fable 5.2 at high, the 5.5 models at max. A row counts only for a model whose own runs report that effort.
+- `qualityBenchmark` now names one benchmark, not a dimension. Two coding benchmarks would otherwise have been compared with each other.
+- Opus 5.6 and Sonnet 5.6 are 4.5 points apart at high, inside the error, and equal at max. Expect "no clear winner" between them more often.

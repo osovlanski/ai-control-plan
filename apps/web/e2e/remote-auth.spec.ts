@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { devices, expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 import { credentialPath } from "../../api/src/auth/credential-file.js";
 import { CANONICAL_HOST, startRemoteRig, type RemoteRig } from "../../api/test/helpers/remote-rig.js";
 
@@ -178,6 +178,16 @@ test.describe("desktop rail", () => {
   });
 });
 
+/** Mission details from the chat: the bar's link, or on a phone, where the bar has no room, the one under "How it got here". */
+async function openDetails(workspace: Locator) {
+  const how = workspace.getByRole("button", { name: /How it got here/ });
+  await expect(how).toBeVisible();
+  const link = workspace.getByRole("link", { name: "Mission details" });
+  if (await link.isVisible()) return link.click();
+  await how.click();
+  await workspace.page().getByRole("complementary", { name: "How it got here" }).getByRole("link", { name: "Open all details" }).click();
+}
+
 for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => {
   if (layout === "desktop") test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false, userAgent: undefined });
 
@@ -211,10 +221,10 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     const history = page.getByRole("navigation", { name: "Mission history" });
     await history.getByRole("link", { name: new RegExp(existingGoal) }).click();
     const workspace = page.getByRole("region", { name: "Mission workspace" });
-    await workspace.getByRole("link", { name: "Mission details" }).first().click();
+    await openDetails(workspace);
     const detail = page.locator(".task-detail");
-    await expect(detail.getByRole("heading", { name: existingId, exact: true })).toBeVisible();
-    await expect(detail.getByText(existingGoal, { exact: true })).toBeVisible();
+    await expect(detail.locator(".task-detail-id")).toHaveText(existingId);
+    await expect(detail.getByRole("heading", { name: existingGoal, exact: true })).toBeVisible();
 
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
     const goal = "Check private Web progress [FAKE:APPROVAL]";
@@ -222,7 +232,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     await composer.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
     await composer.getByRole("button", { name: "Preview routing" }).click();
     const recommendation = workspace.getByRole("region", { name: "Routing recommendation" });
-    await expect(recommendation.getByRole("definition").first()).toHaveText("fake-claude");
+    await expect(recommendation.getByRole("heading", { name: "Ready to send to fake-claude" })).toBeVisible();
     const mission = rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string };
     const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);
     expect(runs()).toEqual([]);
@@ -232,7 +242,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
       new URL(response.url()).pathname === `/api/tasks/${mission.id}/events/stream` && response.status() === 200;
     await Promise.all([
       page.waitForResponse(isStream),
-      workspace.getByRole("link", { name: "Mission details" }).first().click(),
+      openDetails(workspace),
     ]);
     const approval = detail.getByRole("group", { name: "Approval requested" });
     await expect(detail.locator("[data-event-key]").filter({ hasText: "Planning the change" })).toBeVisible();

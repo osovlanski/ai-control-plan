@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { ModelRecommendation } from "@agent-plane/core";
 import type { RoutingExplanation } from "../src/api.js";
-import { A, B, boot, type Harness } from "./harness.js";
+import { A, B, boot, type Harness, openTile } from "./harness.js";
 
 let h: Harness;
 let errors: string[];
@@ -65,7 +65,7 @@ function run(taskId: string, requested: string | null, resolved: string | null) 
 async function open(context: BrowserContext, taskId: string) {
   const page = await h.openApp(context);
   await page.goto(`${h.origin}/#/missions/${taskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Routing", exact: true }).click();
+  await openTile(page, "Agent", "How it was chosen");
   return page;
 }
 const panel = (page: Page) => page.getByRole("region", { name: "Task routing", exact: true });
@@ -139,7 +139,7 @@ test("missing routing and missing recommendation remain distinct", async ({ cont
   await expect(panel(page)).not.toContainText("No model recommendation");
   record(task.taskId, explanation());
   await page.reload();
-  await page.locator(".task-detail").getByRole("button", { name: "Routing", exact: true }).click();
+  await openTile(page, "Agent", "How it was chosen");
   await expect(latest(page)).toContainText("No model recommendation was recorded");
   await expect(latest(page)).toContainText("Selected assistant: fake-a");
   await expect(latest(page)).not.toContainText("SHADOW");

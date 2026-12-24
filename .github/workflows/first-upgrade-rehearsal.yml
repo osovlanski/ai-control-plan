@@ -20,7 +20,10 @@ on:
       - "setup/aos-hold"
       - "scripts/rehearse-first-upgrade.sh"
       - "apps/api/src/index.ts"
+      - "apps/api/src/plane.ts"
       - "apps/api/src/maintenance.ts"
+      - "apps/api/src/modules/admission-boot.ts"
+      - "apps/api/src/db/workspace-admission.ts"
       - "apps/api/src/db/migrations/**"
 
 permissions:
@@ -58,3 +61,5 @@ jobs:
         run: sudo bash scripts/rehearse-first-upgrade.sh after-restart
       - name: Interrupted restore
         run: sudo bash scripts/rehearse-first-upgrade.sh restore
+      - name: A later upgrade, from a release that enforces workspace admission
+        run: sudo bash scripts/rehearse-first-upgrade.sh guarded

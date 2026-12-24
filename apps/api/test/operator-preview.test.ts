@@ -32,6 +32,17 @@ const post = async (headers: Record<string, string>, payload?: unknown) => {
 const rows = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
 
 describe("operator preview route", () => {
+  it("adds a docs phase scored under its own profile, so each part gets a different effort", async () => {
+    const r = await post(main(), { goal: "Implement a CSV export for the missions list, add tests, review the implementation and write a short release note." });
+    expect(r.status).toBe(200);
+    expect(r.body.phases.map((p: { id: string; effort: string | null; modelStatus: string; readOnly: boolean }) =>
+      [p.id, p.effort, p.modelStatus, p.readOnly])).toEqual([
+      ["code", "high", "no-evidence", false], ["tests", "medium", "no-evidence", false],
+      ["review", "medium", "no-evidence", true], ["docs", "low", "no-evidence", false],
+    ]);
+    expect(r.body.phases.at(-1)).toMatchObject({ dependsOn: ["review"], check: "Check the text names the change and matches the diff" });
+  });
+
   it("decomposes ordered phases, with no proposal, and writes nothing", async () => {
     const before = [rows("tasks"), rows("runs")];
     const r = await post(main(), { goal: "Implement the quota helper, add regression tests, review the diff" });

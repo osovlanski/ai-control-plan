@@ -60,7 +60,7 @@ test("captures: Overview, Missions history and Spotlight at 1440 and 375", async
   }
 });
 
-test("one status dot: green running, amber waiting, red failed, grey completed in History, Overview and the register", async ({ context }) => {
+test("one status dot: green running, amber waiting, red failed, and no dot for a completed one, in History, Overview and the register", async ({ context }) => {
   const ids = await seed();
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -71,13 +71,14 @@ test("one status dot: green running, amber waiting, red failed, grey completed i
   await expect(row(ids.approval)).toContainText("Approval required");
   await expect(row(ids.running)).toHaveAttribute("data-status", "running");
   await expect(row(ids.failed)).toHaveAttribute("data-status", "failed");
-  await expect(row(ids.done)).toHaveAttribute("data-status", "idle");
+  // Done is the quiet case: its row is the title alone, under the day it finished.
+  await expect(row(ids.done)).toHaveCount(0);
   await expect(history.getByRole("group", { name: "Needs you" }).getByRole("link")).toHaveCount(1);
   await expect(history.getByRole("group", { name: "Running" }).getByRole("link")).toHaveCount(1);
-  await expect(history.getByRole("group", { name: "Other" }).getByRole("link")).toHaveCount(2);
+  await expect(history.getByRole("group", { name: "Today" }).getByRole("link")).toHaveCount(2);
   const colour = (id: string) => row(id).locator(".status-dot").evaluate(el => getComputedStyle(el).backgroundColor);
-  const colours = await Promise.all([ids.running, ids.approval, ids.failed, ids.done].map(colour));
-  expect(new Set(colours).size, `four distinct dot colours: ${colours.join(", ")}`).toBe(4);
+  const colours = await Promise.all([ids.running, ids.approval, ids.failed].map(colour));
+  expect(new Set(colours).size, `three distinct dot colours: ${colours.join(", ")}`).toBe(3);
 
   await page.goto(`${h.origin}/#/overview`);
   const missions = page.getByRole("region", { name: "Missions" });

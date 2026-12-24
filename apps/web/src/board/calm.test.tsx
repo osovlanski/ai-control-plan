@@ -30,20 +30,20 @@ describe("calm Overview", () => {
     const tasks = Array.from({ length: 7 }, (_, i) => task(`AG-${i}`, "COMPLETED"));
     const html = render(tasks);
     expect(html.match(/aria-pressed/g)).toHaveLength(5);
-    expect(html).toContain("All 7 on the Map");
+    expect(html).toContain("Show all 7");
   });
-  it("groups the mission list as Needs you, Running, Other with the pulse counts", () => {
+  it("groups the mission list as Needs you, Running, Everything else with the pulse counts", () => {
     // The board passes them already ordered; the groups keep that order and show whole-workspace counts.
     const tasks = [task("AG-1", "AWAITING_APPROVAL"), task("AG-2", "RUNNING"), task("AG-3", "ROUTING"), task("AG-4", "CREATED"), task("AG-5", "COMPLETED")];
     const html = render(tasks);
     const at = (s: string) => html.indexOf(s);
     expect(at(">Needs you <span class=\"calm-group-count\">1</span>")).toBeGreaterThan(-1);
     expect(at(">Running <span class=\"calm-group-count\">2</span>")).toBeGreaterThan(-1);
-    expect(at(">Other <span class=\"calm-group-count\">2</span>")).toBeGreaterThan(-1);
+    expect(at(">Everything else <span class=\"calm-group-count\">2</span>")).toBeGreaterThan(-1);
     expect(at("Goal AG-1</strong>")).toBeLessThan(at(">Running <"));
     expect(at(">Running <")).toBeLessThan(at("Goal AG-2</strong>"));
-    expect(at("Goal AG-3</strong>")).toBeLessThan(at(">Other <"));
-    expect(at(">Other <")).toBeLessThan(at("Goal AG-4</strong>"));
+    expect(at("Goal AG-3</strong>")).toBeLessThan(at(">Everything else <"));
+    expect(at(">Everything else <")).toBeLessThan(at("Goal AG-4</strong>"));
   });
   it("leaves out a group with nothing in it", () => {
     const html = render([task("AG-1", "CREATED"), task("AG-2", "COMPLETED")]);

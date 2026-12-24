@@ -23,6 +23,16 @@ export function projectPlan(text: string): Plan | undefined {
 
 /** The full message. `summary` is cut to 200 characters. */
 export const messageText = (e: TaskEvent) => typeof e.payload?.text === "string" ? e.payload.text : e.summary;
+/** The provider's own thinking or reasoning summary (`kind: "reasoning"`): a step, never the reply. */
+export const isReasoning = (e: TaskEvent) => e.type === "message" && e.payload?.kind === "reasoning";
+/** A message the agent wrote as an answer, not its thinking. */
+export const isReply = (e: TaskEvent) => e.type === "message" && !isReasoning(e);
+
+/** A reply as the chat shows it: a valid plan block is drawn as the card, so its JSON is left out here. */
+export function replyText(text: string): string {
+  if (!projectPlan(text)) return text;
+  return /```project-plan\s/.test(text) ? text.replace(/```project-plan\s+[\s\S]*?```/, "").trim() : "";
+}
 
 /** A completed `plan_project` call's input, checked as a card. The model may not repeat it in a message. */
 function toolPlan(e: TaskEvent, events: readonly TaskEvent[]): Plan | undefined {
@@ -37,12 +47,12 @@ function toolPlan(e: TaskEvent, events: readonly TaskEvent[]): Plan | undefined 
 export function ProjectPlan({events}: {events: readonly TaskEvent[]}) {
   // Latest run only: a plan from an earlier attempt may rest on other assumptions.
   const reversed = [...events].reverse();
-  const run = reversed.find(e => e.type === "message")?.run_id;
+  const run = reversed.find(isReply)?.run_id;
   const newest = reversed.filter(e => e.run_id === run);
   const find = (read: (e: TaskEvent) => Plan | undefined) => {
     for (const e of newest) { const found = read(e); if (found) return found; }
   };
-  const plan = find(e => e.type === "message" ? projectPlan(messageText(e)) : undefined) ?? find(e => toolPlan(e, events));
+  const plan = find(e => isReply(e) ? projectPlan(messageText(e)) : undefined) ?? find(e => toolPlan(e, events));
   if (!plan) return null;
   return <article className="shell-result-summary" aria-label="Project plan">
     <span className="eyebrow">DIY · Project plan</span>

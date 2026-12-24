@@ -121,7 +121,7 @@ loopback listener behind a private reverse proxy (Tailscale Serve) with OIDC own
 
 ## Integration
 
-`GET /api/meta` publishes the API contract version (currently **2.45**), the normalized-event
+`GET /api/meta` publishes the API contract version (currently **2.46**), the normalized-event
 contract version (**1.0**) and the capabilities your credential holds. Cockpit is a live consumer.
 Contract changes land here first; JSON Schemas are in `contracts/`.
 

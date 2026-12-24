@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
@@ -113,22 +113,27 @@ test("a message to a finished mission continues its chat as a new mission on the
   expect(row.conversation_digest).toContain("Asked: Add a health endpoint");
   await expect.poll(() => assistantsOf(follow!.id)).toEqual([B]);
 
-  // The new mission's page shows the chat, and the route chip says why it stayed on fake-b.
+  // The new mission's page shows the chat: the earlier mission as a turn above (what you asked and a way
+  // back into it), and the route chip says why it stayed on fake-b.
   const thread = shell.getByRole("navigation", { name: "This chat" });
   await expect(thread).toContainText("This chat · 2 missions");
-  await expect(thread.getByRole("link", { name: "Add a health endpoint" })).toBeVisible();
-  await expect(thread.getByRole("link", { name: "Now add a test for it" })).toHaveAttribute("aria-current", "page");
+  await expect(thread.locator(".chat-turn-user")).toHaveText("Add a health endpoint");
+  await expect(thread.getByRole("link", { name: "Open mission: Add a health endpoint" })).toHaveAttribute("href", `#/shell/${first!.id}`);
+  await expect(shell.getByRole("heading", { name: "Now add a test for it" })).toBeVisible();
+  await openPanel(page, "Agent");
   await expect(page.getByRole("group", { name: "Route" })).toContainText(`prefer-same: continuing on ${B}`);
   await expect.poll(() => h.built.tasks.get(follow!.id)!.state, { timeout: 20_000 }).toBe("COMPLETED");
-  // Once it finishes, the follow-up can itself be continued, and its row in the chat says so too.
+  // Once it finishes, the follow-up can itself be continued, and its own status line says so.
   await expect(shell.getByRole("form", { name: "Continue this chat" })).toBeVisible({ timeout: 15_000 });
-  await expect(thread.getByRole("listitem").filter({ hasText: "Now add a test for it" })).toContainText("Completed");
+  await expect(shell.getByRole("region", { name: "Mission result and verification" })).toContainText("Done");
   await page.screenshot({ path: info.outputPath("chat-thread-continued.png"), fullPage: true });
 
-  // The earlier mission links back into the same chat.
-  await thread.getByRole("link", { name: "Add a health endpoint" }).click();
+  // The earlier mission opens in the same chat, with the follow-up now shown below it.
+  await thread.getByRole("link", { name: "Open mission: Add a health endpoint" }).click();
   await expect(page).toHaveURL(new RegExp(`#/shell/${first!.id}$`));
-  await expect(shell.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: "Add a health endpoint" })).toHaveAttribute("aria-current", "page");
+  const later = shell.getByRole("navigation", { name: "Later in this chat" });
+  await expect(later.locator(".chat-turn-user")).toHaveText("Now add a test for it");
+  await expect(later.getByRole("link", { name: "Open mission: Now add a test for it" })).toHaveAttribute("href", `#/shell/${follow!.id}`);
 });
 
 test("a running mission keeps the session follow-up line, not the chat composer", { tag: "@live-approval" }, async ({ context }) => {

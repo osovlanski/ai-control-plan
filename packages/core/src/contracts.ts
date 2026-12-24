@@ -206,7 +206,44 @@
 // `{ text, verb, object?, until?, tool?, since? }`, one plane-worded sentence of what the task is doing now or
 // waits on (core `deriveStatus`, docs/contracts/task-status-v1.md). `text` carries no clock time; `until` and
 // `since` are ISO. Redacted like event summaries. Not on the public listener, not in MCP `get_task`.
-export const CONTROL_PLANE_API_VERSION = "2.45";
+// 2.46 (additive, model split slice 2b): POST /api/operator/preview scores each part (and the whole request)
+// with K13 in shadow. `modelStatus` adds `ranked` (proposal set: assistantId, model, effort) and
+// `no-clear-winner` (the leader's lead is under CLEAR_WINNER_MARGIN, proposal null). `evidenceAsOf` is the
+// newest prior observation behind a ranked proposal. A leader whose evidence covers under half of the part's
+// weight (MIN_RANKED_COVERAGE) stays `no-evidence`. Nothing is persisted and no task is read.
+// 2.47 (additive, model split slice 5b): GET /api/tasks/:id/plan (tasks.read) is the Operator's plan for one task:
+// `parts` (the preview's phases plus `profile`), `planDigest`, `blockedBy` and `subtaskIds`. POST on the same path
+// (commands.write, body `{ planDigest }` only) creates those parts as subtasks in one transaction and starts none;
+// 409 `plan_changed` | `parent_started` | `parent_is_subtask` | `already_split` | `not_splittable` creates nothing and
+// carries the current plan. A `ranked` part is pinned to the approved assistant and model; the rest are routed at start.
+// 2.48 (additive, migration 073, review-report/1): POST /api/tasks/:id/reviews (commands.write, body
+// `{ assistantId?, criteria? }`) starts a read-only review of the task's latest checkpoint commit by an assistant
+// of another model vendor, as an ordinary task; 201, or 202 when it waits for an account. GET on the same path
+// (tasks.read) serves `TaskReviews`: each report, and the plane's verdict `pending` | `pass` | `changes_requested` |
+// `incomplete` | `invalid`. `pass` needs no blocking finding, every criterion met and the plane's checks passed at
+// the reviewed commit; the reviewer's score is never read. A refusal carries `reason` and creates nothing. Without
+// `assistantId` a review that would not be independent is refused (`no_independent_reviewer`). The capability
+// manifest adds the optional `harness.reviewIsolation`. Not on the public listener.
+// 2.49 (additive, migration 074): POST /api/tasks/:id/reviews/:reviewId/fix (commands.write, body `{ assistantId? }`)
+// starts an ordinary task at the reviewed commit, asked to fix the review's blocking and major findings, by default
+// with the assistant that did the work; 201 or 202 with `fixTaskId`. A refusal carries `reason` and creates nothing.
+// A review of that task covers the whole change since the first base, adds each earlier blocking finding as a
+// criterion, and is independent only of everyone who worked anywhere in the chain. `TaskReview` adds `fix` and
+// `canFix`; `TaskReviews` adds `fixOf`. Not on the public listener.
+// 2.50 (no migration): `GET /api/tasks/:id/plan` lists the review of the parts' own work as `review`
+// (`{ goal, after, status, reviewers }`, or null) instead of in `parts`. An approval creates exactly `parts`.
+// 2.51 (migration 075): `GET /api/models` adds `priceProposals`: prices read from the provider's own page that differ
+// from the catalog, are missing in it or are about to expire. `POST /api/models/prices/approve` (`commands.write`)
+// with `{ proposals: [digest] }` enters exactly those, all or none; 409 with the current list when one has changed.
+// 2.52 (additive, migration 076): POST /api/tasks/:id/review-loop (commands.write, body `{ maxRounds?, maxTokens? }`)
+// is one approval to review a task, fix what the review found and review the fix, until the verdict is `pass` or a
+// limit is met; 201 with a `ReviewLoop`. At most 3 reviews. It may be asked for before the task has ended. Refusals
+// carry `reason`, among them `loop_running`, `already_passed` and `no_plane_checks`. POST /api/tasks/:id/review-loop/stop starts nothing
+// more and leaves the current run alone; 409 `no_loop`. `TaskReviews` adds `loop`. Not on the public listener.
+// 2.53 (additive, no migration): `GET /api/tasks/:id/plan` adds `team`: `tier` `solo` | `pair` with `because`, who could
+// review, and whether a review loop may be asked for or exists (`loop`). POST takes `reviewLoop: true`, which also
+// starts the loop of 2.52 on the last part it creates; a loop that is refused creates none of the parts.
+export const CONTROL_PLANE_API_VERSION = "2.53";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

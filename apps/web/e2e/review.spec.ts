@@ -1,7 +1,7 @@
 import { FakeAdapter } from "@agent-plane/adapters";
 import { writeFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
-import { boot, A, composerProbe, type Harness, openMissions, showDiagnostics } from "./harness.js";
+import { boot, A, composerProbe, type Harness, openMissions, showDiagnostics, openTile } from "./harness.js";
 
 let h: Harness;
 let consoleErrors: string[];
@@ -61,20 +61,20 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   await showDiagnostics(page);
   await page.getByRole("button", { name: new RegExp(`Select task: ${goal}`) }).click();
   await page.getByRole("button", { name: /Open full controls/ }).click();
-  await page.getByRole("button", { name: "Runs & results", exact: true }).click();
+  await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
   await expect(page.locator('[data-testid="verification-verdict"]')).toHaveText("passed");
   await expect(page.getByRole("list", { name: "Verification checks" })).toContainText("fake verification");
   await page.screenshot({ path: info.outputPath("latest-run-result-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "Runs & results", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Checks", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("latest-run-result-phone.png"), fullPage: true });
   await api.dispose();
 });
 
-test("task details header shows a verification chip for passed, failed, blocked, and not run", async ({ context }, info) => {
+test("the Checks tile says passed, failed, blocked, and nothing for a mission that has not run", async ({ context }, info) => {
   const api = await h.privileged();
   // Fixture data only: a verification.result event on each completed run, the shape the Harness records.
   const verdicts = {
@@ -101,16 +101,14 @@ test("task details header shows a verification chip for passed, failed, blocked,
     await page.setViewportSize({ width, height: width === 375 ? 812 : 1000 });
     for (const [label, id] of Object.entries(ids)) {
       await page.goto(`${h.origin}/#/missions/${id}`);
-      const toolbar = page.locator(".task-detail-toolbar");
-      await expect(toolbar.getByRole("heading", { name: id })).toBeVisible();
-      const chip = toolbar.getByRole("button", { name: `Verification ${label}. Open Runs & results` });
-      await expect(chip).toBeVisible();
-      await expect(chip.getByTestId("verification-chip-verdict")).toHaveText(label);
-      await page.screenshot({ path: info.outputPath(`chip-${label.replace(" ", "-")}-${width}.png`) });
+      await expect(page.locator(".task-detail-id")).toHaveText(id);
+      const tile = page.getByRole("group", { name: "Mission details" }).getByRole("button", { name: /^Checks/ });
+      if (label === "not run") { await expect(tile).toHaveCount(0); continue; }
+      await expect(tile).toContainText({ passed: "1 of 1", failed: "1 failed", blocked: "Blocked" }[label]!);
+      await page.screenshot({ path: info.outputPath(`checks-${label}-${width}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await chip.click();
-      await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Runs & results", exact: true })).toHaveClass(/btn-primary/);
+      const checks = await openTile(page, "Checks");
+      await expect(checks.getByRole("list", { name: "Verification checks" })).toContainText(/project (test|lint)/);
     }
   }
   await api.dispose();
@@ -138,7 +136,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("approval.png"), fullPage: true });
   await page.getByRole("button", { name: /Open full controls/ }).click();
-  await page.getByRole("button", { name: "Runs & results", exact: true }).click();
+  await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
   await page.getByRole("button", { name: /es_/ }).click();
@@ -148,7 +146,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await expect(pending.getByRole("button", { name: "Deny", exact: true })).toBeEnabled();
   // Reload discards all transient SSE/UI state; recover the pending request from storage.
   await page.reload();
-  await expect(page.getByRole("heading", { name: id })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(id);
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page.locator(".workspace-status .tone-human")).toContainText("1 need you");
   await page.getByRole("button", { name: /Select task: Review deployment/ }).click();
@@ -156,7 +154,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await page.getByRole("button", { name: /Open full controls/ }).click();
-  await page.getByRole("button", { name: "Runs & results", exact: true }).click();
+  await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
   await page.getByRole("button", { name: /es_/ }).click();
   await expect(pending).toBeVisible();
@@ -190,7 +188,7 @@ test("scale, keyboard, responsive detail, and reduced motion review", async ({ c
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
   await page.getByRole("button", { name: /Open full controls/ }).click();
-  await expect(page.getByRole("heading", { name: oldest.id })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(oldest.id);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath("mobile-task-detail.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -232,7 +230,7 @@ test("legacy execution without durable sessions reports unknown instead of claim
   await h.built.orchestrator.startTask(id, A);
   const page = await h.openApp(context);
   await showDiagnostics(page);
-  await expect(page.locator(".workspace-status")).toContainText("1 runtime unknown");
+  await expect(page.locator(".workspace-status")).toContainText("1 status unknown");
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await expect(page.locator(".inspector .badge")).toHaveText("Runtime unknown");
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { NewTask, type NewTaskDraftHandle } from "../NewTask.js";
 import { useBoard } from "../board/useBoard.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
@@ -6,12 +6,14 @@ import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
 import { OrbitalField } from "../board/OrbitalField.js";
-import { actualLifecycle, contextPercent, fieldPulse, modelIdentityView, observedModel } from "../orbital.js";
+import { actualLifecycle, contextPercent, describeState, fieldPulse, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
 import { MissionConversation } from "./MissionShell.js";
+import { HowItGotHere } from "./HowItGotHere.js";
+import { FINISHED } from "./chat-turn.js";
 import { MissionHistory } from "./MissionHistory.js";
 import { NeedsYouRow } from "./NeedsYouRow.js";
 import { RouteChip } from "./RouteChip.js";
-import { ChatThread } from "./ChatThread.js";
+import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
@@ -41,23 +43,50 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
       .catch(() => { if (!disposed) { setSessionInput(false); setWorkspace(current => current ?? ""); } });
     return () => { disposed = true; };
   }, [active]);
-  return <div className="standalone-shell">
-    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} workspace={workspace} />
+  // On a phone an open mission owns the screen: the history waits behind a button in its header.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => setHistoryOpen(false), [taskId]);
+  return <div className={`standalone-shell${taskId ? " has-mission" : ""}${historyOpen ? " is-history-open" : ""}`}>
+    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} workspace={workspace}
+      onClose={historyOpen ? () => setHistoryOpen(false) : undefined} />
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
-        <div className="shell-welcome"><span className="eyebrow">Agentic OS · Mission</span><h1>What are we working on?</h1>
-          <p>Set a goal. Inspect the route. Follow the work here.</p></div>
+        <div className="shell-welcome"><h1>What are we working on?</h1>
+          <p>Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p></div>
         {/* The needs-you line rides in the dock, so it stays on screen with the composer at every width. */}
         <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
-      {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}
+      {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput}
+        historyOpen={historyOpen} onHistory={() => setHistoryOpen(true)} />}
     </section>
   </div>;
 }
 
-function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: string; revision: number; onChanged: () => void; sessionInput: boolean }) {
+function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, onHistory }: {
+  taskId: string; revision: number; onChanged: () => void; sessionInput: boolean; historyOpen: boolean; onHistory: () => void;
+}) {
   const { snapshot, error } = useMissionSnapshot(taskId, revision, true);
+  // Re-read when this mission changes state, so the chat around it never lags the badge below.
+  const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
   const [orbit, setOrbit] = useState(false);
+  const [details, setDetails] = useState(false);
+  const turn = useRef<HTMLDivElement>(null);
+  const closeDetails = () => { setDetails(false); turn.current?.querySelector<HTMLElement>(".chat-how")?.focus(); };
+  // Open on the answer: the end of this turn sits above the composer, or its start is at the top when it
+  // is longer than the screen. Again when the mission finishes, unless you scrolled away to read.
+  const finished = snapshot ? FINISHED.has(snapshot.detail.state) : null;
+  const seen = useRef(false);
+  const chatRead = chat.thread !== null;
+  useEffect(() => {
+    const el = turn.current;
+    if (finished === null || !el) return;
+    const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 240;
+    if (seen.current && !atEnd) return;
+    seen.current = true;
+    // A pending approval leads the turn and must stay on screen, so nothing scrolls past it.
+    if (el.querySelector(".shell-approval")) return;
+    el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.6 ? "start" : "end" });
+  }, [finished, chatRead]);
   const controls = `#/missions/${encodeURIComponent(taskId)}`;
   if (error) return <div className="shell-mission-unavailable"><h1>Mission unavailable</h1><p role="alert">{error}. Execution and delivery state cannot be confirmed.</p>
     <button className="btn" onClick={onChanged}>Refresh mission</button><a className="btn" href="#/shell">New mission</a></div>;
@@ -72,33 +101,20 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
   const context = snapshot.context;
   const occupancy = context?.status === "known" && context.observation?.effectiveWindowSource !== "unavailable" && context.observation
     ? contextPercent(context.observation) : undefined;
-  return <>
-    <header className="shell-mission-bar"><span className="eyebrow">Mission conversation</span>
-      <RouteChip route={route} />
-      <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
-    {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
-    <details className="shell-execution-summary">
-      <summary>Execution details</summary>
-      <div className="shell-execution-readouts">
-        <p>Mission {detail.id}. Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
-        {identities.length ? identities.map(run => {
-          const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
-          return <p key={run.id}><strong>{run.ended_at ? "Last assistant" : "Session assistant"}: {run.assistant_id}</strong>
-            <span>Session {run.id} · {run.state}</span><span>Observed model: {identity.served}</span><span>Requested model: {identity.requested}</span></p>;
-        }) : <p>No execution session recorded.</p>}
-        <p>Route: {route ? `${route.chosen ?? "No eligible assistant"} · ${route.explanation.ruleFired}` : "No routing decision recorded."}</p>
-        {occupancy !== undefined && occupancy >= 80 && <p className="tone-human" role="status">Context pressure: {occupancy}% of the observed effective window. Inspect context evidence before continuing.</p>}
-        {detail.wait && <p className="tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
-        {detail.state === "LIMIT_PAUSED" && <p className="tone-limit" role="status">Quota pause recorded. Review recovery evidence in mission controls.</p>}
-      </div>
-    </details>
-    {/* Re-read when this mission changes state, so its row in the chat never lags the badge below. */}
-    <ChatThread taskId={detail.id} revision={`${revision}:${detail.state}`} href={destination} />
-    <MissionConversation task={task} snapshot={snapshot} expanded onChanged={onChanged}
-      onOpen={() => { window.location.hash = controls; }} />
-    <details className="shell-observations"><summary>Context & quota evidence</summary>
-      <ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} />
-    </details>
+  const state = describeState(missionState(task));
+  const agent = <div className="how-facts">
+    <RouteChip route={route} />
+    {identities.length ? identities.map(run => {
+      const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
+      return <dl key={run.id}>
+        <div><dt>{run.ended_at ? "Last assistant" : "Assistant"}</dt><dd>{run.assistant_id}</dd></div>
+        <div><dt>Observed model</dt><dd>{identity.served}</dd></div>
+        <div><dt>Requested model</dt><dd>{identity.requested}</dd></div>
+        <div><dt>Session</dt><dd>{run.id} · {run.state}</dd></div>
+      </dl>;
+    }) : <p>No execution session recorded.</p>}
+    <dl><div><dt>Mission</dt><dd>{detail.id}</dd></div></dl>
+    <p className="fine-print">Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
     <details className="shell-orbit" onToggle={e => setOrbit(e.currentTarget.open)}><summary>Orbit · this mission</summary>
       {orbit && <OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
         pulse={fieldPulse([task])} satellites={snapshot.assistants.filter(a => execution.assistants.includes(a.id)).map(assistant => ({ assistant, executing: true, cooling: false }))}
@@ -106,13 +122,40 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: { taskId: s
           running: execution.assistants.length > 0, lifecycle: actualLifecycle(missionState(task)) }}
         readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" />}
     </details>
+  </div>;
+  return <div className={`shell-mission${details ? " has-details" : ""}`}>
+    <div className="shell-chat">
+      <header className="shell-mission-bar shell-conversation-head">
+        <button type="button" className="shell-history-open" aria-label="Past missions" aria-expanded={historyOpen} onClick={onHistory}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg></button>
+        <h1 title={detail.goal}>{detail.goal}</h1>
+        {/* A finished answer speaks for itself; any other state is said here too, in view while you scroll. */}
+        {detail.state !== "COMPLETED" && <span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span>}
+        <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
+      {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
+      <div className="shell-chat-turns">
+        <ChatTurns read={chat} taskId={detail.id} part="before" href={destination} />
+        <div ref={turn} className="shell-current-turn">
+          <MissionConversation task={task} snapshot={snapshot} onChanged={onChanged} detailsOpen={details}
+            onToggleDetails={() => setDetails(open => !open)} />
+          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under How it got here before continuing.</p>}
+          {detail.wait && !finished && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+          {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Mission details shows when it can continue.</p>}
+        </div>
+        <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
+      </div>
     {/* D5a: a finished mission cannot take input, so a message continues its chat as a new mission.
         Only on a plane that serves conversations (2.42 adds conversationId to this read). */}
     {FINISHED_STATES.has(detail.state) && detail.conversationId !== undefined
       ? <div className="shell-dock shell-thread-dock"><NewTask conversation={{ id: detail.conversationId ?? detail.id, repoPath: detail.repo_path }}
         onPreviewed={onChanged} onStarted={id => { onChanged(); window.location.hash = destination(id); }} /></div>
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} />}
-  </>;
+    </div>
+    {details && <HowItGotHere events={snapshot.events} finished={!!finished} summary={detail.verification}
+      verification={latestRunVerification(snapshot.events, detail.verification ?? null, detail.runs.at(-1)?.id)}
+      agent={agent} detailsHref={controls} onClose={closeDetails}
+      usage={<><ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} /></>} />}
+  </div>;
 }
 
 /**

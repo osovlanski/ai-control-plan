@@ -10,22 +10,24 @@ const workspace: Workspace = {
 };
 
 describe("Settings", () => {
-  it("shows the workspace it reads and links every page that is off the rail", () => {
+  it("shows the workspace it reads and links the off-rail pages that have something to show", () => {
     const html = renderToStaticMarkup(<Settings workspace={workspace} error={null} />);
     expect(html).toContain("<h1>Settings</h1>");
     expect(html).toContain("personal");
     expect(html).toContain("<code>/repos/one</code>");
     expect(html).toContain("2 configured");
-    for (const href of ["#/memory", "#/routing", "#/traces", "#/tools", "#/about"]) expect(html).toContain(`href="${href}"`);
+    expect(html).toContain('href="#/about"');
+    // Pages that only describe a plan are not offered.
+    for (const href of ["#/memory", "#/routing", "#/traces", "#/tools"]) expect(html).not.toContain(`href="${href}"`);
     expect(html).not.toContain("Planned integration");
     // Local mode has no remote session, so there is nothing to sign out of.
     expect(html).not.toContain("Sign out");
   });
-  it("marks Traces ready only while delivery records exist, and says when the workspace is unreadable", () => {
+  it("lists Traces only while delivery records exist, and says when the workspace is unreadable", () => {
     const off = renderToStaticMarkup(<Settings workspace={workspace} error={null} />);
     const on = renderToStaticMarkup(<Settings workspace={{ ...workspace, sessionInput: { enabled: true } }} error={null} />);
-    expect(off.match(/Coming later/g)).toHaveLength(4);
-    expect(on.match(/Coming later/g)).toHaveLength(3);
+    expect(off).not.toContain('href="#/traces"');
+    expect(on).toContain('href="#/traces"');
     expect(renderToStaticMarkup(<Settings workspace={null} error="boom" />)).toContain("Unavailable");
   });
   it("offers Sign out in remote mode", () => {

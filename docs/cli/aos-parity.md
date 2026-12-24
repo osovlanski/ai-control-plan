@@ -116,6 +116,10 @@ Columns:
 | Mission detail (`TaskDetail`, `Inspector`) | `GET /api/tasks/:id` | **`aos task show <id>`** (detail, stage from `GET /api/tasks`, and the provenance block) | — | P0 |
 | Context readout (`TaskDetail`) | `GET /api/tasks/:id/context` | **`aos task context <id> [--json]`** (`context.read`). Displays the plane's observation, freshness, and continuation state when available. | — | P0 |
 | Run and handoff provenance (`TaskProvenance`, `TaskDetail` Provenance tab, tlm-03) | `GET /api/tasks/:id/provenance` (API 2.12) | **`aos task provenance <id> [--json]`** (tlm-03); embedded by `aos task show` (same read, same `provenanceText`) | — | P1 |
+| Reviews by another assistant, bound to a commit (`TaskReviews`, `TaskDetail` Checks) | `GET /api/tasks/:id/reviews` (API 2.48) | **`aos task reviews <id> [--json]`** | — | P1 |
+| Ask for a review (`TaskReviews`) | `POST /api/tasks/:id/reviews` (API 2.48) | **`aos task review <id> [--assistant <id>] [--json]`** (`commands.write`) | — | P1 |
+| Fix what a review found (`TaskReviews`) | `POST /api/tasks/:id/reviews/:reviewId/fix` (API 2.49) | **`aos task fix <id> [--assistant <id>] [--json]`** (`tasks.read`, `commands.write`). Takes the newest review. | — | P1 |
+| Review until it passes, and stop that (`TaskReviews`) | `POST /api/tasks/:id/review-loop`, `POST /api/tasks/:id/review-loop/stop` (API 2.52) | **`aos task review-loop <id> [--stop] [--json]`** (`commands.write`). Its state is in `aos task reviews`. | — | P1 |
 | Run estimate and recommendation (`TaskDetail` Usage tab, qcq-03) | `GET /api/tasks/:id/estimate` (API 2.15), `GET /api/tasks/:id/estimates/recorded` (API 2.16) | **`aos task estimate <id> [--deadline] [--approval-required] [--assistant]`**, **`aos task estimate <id> --recorded`** (qcq-03) | — | P1 |
 | Parent estimate of a task and its subtasks (`TaskDetail` Usage tab, "Subtasks", qcq-06 S4) | `GET /api/tasks/:id/estimate/breakdown` (API 2.30) | **`aos task estimate <id> --breakdown [--json]`** (qcq-06 S4) | — | P1 |
 | Live activity (`TaskDetail.tsx:50`, SSE) | `GET /api/tasks/:id/events`, `/events/stream` | **`aos task events <id> [--follow] [--json]`** (NDJSON when following; exits when the stage is `done`) | — | P0 |
@@ -142,7 +146,8 @@ Columns:
 | *(no web caller)* | `POST /api/schedules`, `DELETE /api/schedules/:id` | — | `aos schedule new\|rm` | C |
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
 | Model catalog (`Agents.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |
-| Refresh model catalog (`Agents.tsx`) | `POST /api/models/refresh` | — | `aos models refresh` | P1 |
+| Refresh model catalog (`Agents.tsx`) | `POST /api/models/refresh` | **`aos models refresh [--json]`** (`commands.write`). Looks for new models, scores and prices. | — | P1 |
+| Approve a model price (`PriceProposals.tsx`) | `POST /api/models/prices/approve` | **`aos models prices`** lists what waits; **`aos models approve <digest>...`** enters it (`commands.write`). | — | P1 |
 | *(no web caller)* | `GET /api/scores`, `/api/decisions*`, `/api/composition/{shadow,asset-*}`, `/api/memory/proposals`, `/api/registry/*` | DB-reading bins | `aos telemetry …` read-only, over routes | C |
 | *Cockpit Schedule shows the plane's Autopilot state* | `GET /api/autopilot/state`, `/report`, `/scope`, `/publications`, `/externals`, `/restore*`, `/attempts/:id/acceptance` | **`aos autopilot status`**, **`aos autopilot acceptance <attemptId>`**, and **`aos autopilot report [--window <id>] [--scope [--day YYYY-MM-DD]] [--json]`**. With `--scope`, JSON is `{report, scope}`; a scope error preserves the report and exits 1. | `aos autopilot publications` | C |
 | *(no web caller)* | `POST /api/autopilot/{start,stop,dispatch,windows,attestations,release}`, `…/requeue`, `…/resolve` | — | Out of p1-3. They need the `autopilot.operate` secret, which only you hold. A later `aos autopilot` write group would prompt for it, never store it. | C, owner |

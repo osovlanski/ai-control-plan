@@ -53,12 +53,20 @@ function work(): Record<string, unknown[]> {
   } finally { d.close(); }
 }
 
+/**
+ * Below the range the system hands out for port 0 (32768 and up on Linux). A port from that range, closed
+ * here, can go to a parallel test's server before the plane listens on it.
+ */
 async function freePort(): Promise<number> {
-  const s = createServer(); s.listen(0, "127.0.0.1"); await once(s, "listening");
-  const free = (s.address() as AddressInfo).port; s.close(); await once(s, "close"); return free;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const s = createServer();
+    const free = await new Promise<boolean>((done) => { s.once("error", () => done(false)); s.listen(port, "127.0.0.1", () => done(true)); });
+    if (free) { s.close(); await once(s, "close"); return port; }
+  }
 }
-function start(entry: "guarded" | "production" = "guarded", env: Record<string, string> = {}): Plane {
-  const file = entry === "guarded" ? "test/helpers/guarded-entry.ts" : "src/index.ts";
+function start(entry: "guarded" | "unguarded" = "guarded", env: Record<string, string> = {}): Plane {
+  const file = `test/helpers/${entry}-entry.ts`;
   const child = spawn(process.execPath, ["--import", "tsx", file], {
     env: { PATH: process.env.PATH, HOME: home, NODE_ENV: "test", AGENT_PLANE_HOME: home, AGENT_PLANE_PROVIDER_SCOPES: "off", ...env }, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -71,7 +79,8 @@ function start(entry: "guarded" | "production" = "guarded", env: Record<string, 
 async function boot(...how: Parameters<typeof start>): Promise<Plane> {
   const plane = start(...how); const { child } = plane;
   for (let i = 0; i < 400 && child.exitCode === null; i++) {
-    if (await fetch(`http://127.0.0.1:${port}/api/health`).then(() => true, () => false)) return plane;
+    // Its own log says it listens: an answer alone could come from another process on the port.
+    if (plane.log().includes("Server listening at") && await fetch(`http://127.0.0.1:${port}/api/health`).then(() => true, () => false)) return plane;
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`the plane did not come up:\n${plane.log()}`);
@@ -286,15 +295,15 @@ describe("the first set-up", () => {
     const after = new Database(config.dbPath, { readonly: true }); expect(after.prepare("SELECT name FROM sqlite_master").all()).toEqual([{ name: "tasks" }]); after.close();
   });
   it("is refused while a plane runs, and so is a second plane", async () => {
-    const plane = await boot("production");
+    const plane = await boot("unguarded");
     expect(await command("initialize --reason first-setup")).toBe(1); expect(printed[0]).toContain("Another plane is running");
     const second = start(); expect([await second.exited, second.log()]).toEqual([1, expect.stringContaining("Another plane is running")]);
     expect(await plane.stop()).toBe(0); expect(actions()).toEqual([]);
   }, SLOW);
 });
 
-it("the production entry does not enforce admission yet, and going back to it and forward again keeps the hold", async () => {
-  set("closed"); const old = await boot("production");
+it("an entry that does not enforce admission ignores the hold, and coming forward again finds it unchanged", async () => {
+  set("closed"); const old = await boot("unguarded");
   expect((await http("GET", "/api/admission")).code).toBe(404);
   expect((await http("POST", "/api/tasks", { goal: "work while rolled back" })).code).toBe(201);
   await old.stop();

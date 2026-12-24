@@ -183,6 +183,32 @@ describe("conversation-v1", () => {
     expect(rig!.built.tasks.list()).toHaveLength(2);
   });
 
+  it("carries the latest run's completed plan_project call when the agent's card is broken", async () => {
+    await boot();
+    const first = await create({ goal: "Plan a floating shelf", overrides: { assistantId: "fake-a" } });
+    await run(first.taskId);
+    const { id } = rig!.db.prepare("SELECT id FROM runs WHERE task_id = ?").get(first.taskId) as { id: string };
+    let seq = 1000;
+    const event = (type: string, payload: Record<string, unknown>, summary = type) => rig!.db.prepare(
+      "INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, ++seq, new Date().toISOString(), type, summary, JSON.stringify(payload));
+    const call = (toolUseId: string, input: Record<string, unknown>) =>
+      event("tool.started", { tool: "mcp__installed_diy_server__diy_plan_project", toolUseId, input });
+    const input = { title: "Shelf", steps: ["Measure"], materials: [{ item: "Board", quantity: 2, unitCents: 2400 }] };
+    call("done", input);
+    event("tool.completed", { toolUseId: "done" });
+    call("unfinished", { ...input, title: "Never completed" });
+    const broken = '```project-plan\n{"type":"project-plan","data":{"title":"Shelf"}\n```';
+    event("message", { text: broken }, broken);
+
+    await create({ goal: "save it", conversationId: first.taskId, propose: true });
+    const follow = await create({ goal: "save it", conversationId: first.taskId });
+    await run(follow.taskId);
+    const digest = prompts.at(-1)!.digest!;
+    expect(digest).toContain(JSON.stringify({ type: "project-plan", data: { ...input, currency: "USD", totalCents: 4800 } }));
+    expect(digest).not.toContain("Never completed");
+  });
+
   it("the migration holds the link: no self-thread, no follow-up as a root, never changed after creation", async () => {
     await boot();
     const root = rig!.built.tasks.create({ goal: "Root" }).taskId;

@@ -23,7 +23,7 @@
   overflow: hidden; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--text);
   background: var(--surface-2); box-shadow: 0 24px 90px #0009;
 }
-.os-spotlight::backdrop { background: #030712b8; backdrop-filter: blur(5px); }
+.os-spotlight::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(5px); }
 .os-spotlight-panel { display: flex; flex-direction: column; max-height: min(72vh, 620px); }
 .os-spotlight-search { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); color: var(--text-2); }
 .os-spotlight-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: 17px var(--font-sans); }
@@ -45,12 +45,15 @@
 .os-spotlight-note.is-armed { color: var(--status-failed); }
 .os-spotlight-empty { padding: 16px 12px; color: var(--text-2); font-size: 13px; }
 .os-spotlight-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; }
-/* Route changes move focus to main for screen readers; the ring there marks nothing actionable. */
-/* Route changes focus the workspace; show the cue for keyboard navigation only. */
-#main-content:focus-visible {
+/* A route change by keyboard focuses the workspace. The page's title carries the cue: a ring around the
+   whole page read as an error frame. */
+#main-content:focus-visible { outline: none; }
+#main-content:focus-visible :is(h1, .shell-conversation-head h2, .shell-conversation-head strong, .task-detail-title) {
   outline: 2px solid var(--accent);
-  outline-offset: 4px;
+  outline-offset: 6px;
   border-radius: 6px;
+  width: fit-content;
+  max-width: 100%;
 }
 
 @media (max-width: 760px) {

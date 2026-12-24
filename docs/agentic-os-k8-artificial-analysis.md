@@ -60,12 +60,15 @@ not block ingestion; it is recorded as a known gap and surfaced as `n/a`.
 
 No `docs/agentic-os-k8-blocker.md` was created.
 
-## 2. One source only
+## 2. One fetched source
 
 `apps/api/src/modules/artificial-analysis.ts` is the only external
 `CatalogSource`. LiveBench, BenchLM, Arena and every other leaderboard are **not**
 fetched — the architecture requires one source to prove value in the (future) K13
 shadow log first (§5.3 K8).
+
+Since 2026-12-24 `vals-benchmarks.ts` adds Terminal-Bench 4.1 scores that were
+copied by hand. It makes no request.
 
 ## 3. Credential
 
@@ -151,6 +154,7 @@ Only the dimensions AA can truthfully support:
 | Dimension | Raw metric (documented location) | Unit | Direction | Release identity |
 |---|---|---|---|---|
 | `coding` | `evaluations.artificial_analysis_coding_index` (flat `coding_index` / flat key tried as resilience fallback) | index 0–100 | higher-is-better | `intelligence-index-<root intelligence_index_version>` — **required**; absent ⇒ the coding prior is skipped with a diagnostic |
+| `general` | `evaluations.artificial_analysis_intelligence_index` | index 0–100 | higher-is-better | same as `coding` |
 | `speed` | `performance.median_output_tokens_per_second` (flat key also supported) | tokens/second | higher-is-better | `aa-speed-measurement`, `configuration = prompt_length=medium (AA free-tier default)` |
 | `speed` | `performance_v3.mean_output_tokens_per_second` | tokens/second | higher-is-better | `aa-speed-measurement-v3`, `configuration = statistic=mean (AA free-tier performance_v3)` |
 
@@ -159,8 +163,14 @@ takes precedence. A negative throughput value is invalid for either measurement.
 The v3 mean retains its own raw metric and measurement provenance. Both values
 use the same tokens-per-second scale. The v3 configuration records the
 statistic and response field, leaving prompt length unspecified. Coding still
-requires the coding index. Engineering and overall intelligence indices
-describe different dimensions.
+requires the coding index, and the overall intelligence index is its own
+dimension, `general`.
+
+AA no longer publishes the coding index: since v5 the field is always null
+(AA's API reference, read 2026-12-23). The coding path is kept for a source that
+has one. `general` is 25% coding, and K13 uses it as the quality prior (K13 doc).
+The Engineering index is not read: it is mostly civil, electrical and mechanical
+engineering, with 15% coding. The Coding Agent Index needs a paid AA plan.
 
 `benchmark.modelReleaseDate` carries the row's `release_date` when present, on
 both priors — diagnostic context only, never conflated with `publishedAt`.
@@ -309,13 +319,13 @@ this is a diagnostic, not the payload.
 When a row passes the exact model ID and creator ID join but produces zero
 priors, the refresh detail breaks down the existing `unmatched` total into
 `unknown-id` and `matched-without-priors`. The breakdown includes aggregate
-reason counts for coding, speed overall and the v3 speed field across the exact
+reason counts for coding, general, speed overall and the v3 speed field across the exact
 matches with zero priors.
 `missing` means every recognized field for the metric was absent or null.
 `invalid` means the available values could not supply a usable number.
-`noBenchmarkRelease` means a finite coding value was available and the response
+`noBenchmarkRelease` means a finite index value was available and the response
 lacked the benchmark methodology version needed to use it. Each row contributes
-one count to each of `coding`, `speed`, and `speedV3`. The breakdown stores
+one count to each of `coding`, `general`, `speed`, and `speedV3`. The breakdown stores
 counts only.
 
 Rules for the next `AA_MODEL_MAP` change:
@@ -344,6 +354,16 @@ Rules for the next `AA_MODEL_MAP` change:
 4. The test `a UUID-id row whose slug equals a mapped aaId stays unmatched and
    is listed` pins the rule: a slug match is never a join, and the row shows
    up in the list for review.
+
+**Amendment 2026-12-23 (owner request: new releases must not need a code
+change).** Rules 1 and 4 still govern `AA_MODEL_MAP`. A row the map does not
+list is also mapped when all of these hold: Anthropic's `model_creator.id`, a
+`claude-<family>-<5 or later>[-<minor>][-<effort>]` slug, and a display name
+stating the same family, version and effort. Such a row may create a catalog
+entry. The entry has no availability, no price and no alias, and is never
+`catalog-exact` proof. Everything else stays unmatched and listed. The scan is
+the existing daily refresh, or `POST /api/models/refresh` on demand. Prices are
+still transcribed by hand from the official page.
 
 ### 17.3 Free-tier page 1 for Intelligence Index v5
 

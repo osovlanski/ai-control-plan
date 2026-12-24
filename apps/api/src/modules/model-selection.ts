@@ -12,6 +12,7 @@ import {
   classifyTask,
   effortLevelFor,
   plannedClaudeEffort,
+  qualityBenchmark,
   evaluateActivationGate,
   modelKey,
   normalizeBenchmark,
@@ -20,6 +21,7 @@ import {
 } from '@agent-plane/core';
 import type {
   AssistantId,
+  BenchmarkPrior,
   CandidateEffort,
   CandidateIdentity,
   DimensionEvidence,
@@ -62,12 +64,19 @@ import { cohortId, modelCohorts, type ModelCohort } from './telemetry.js';
  */
 
 /**
- * Cost normalization, `price-normalization-v1`. A fixed ABSOLUTE rescale, like
+ * Cost normalization, `price-normalization-v2`. A fixed ABSOLUTE rescale, like
  * K8's benchmark normalization: no cross-model dataset is needed, so ties and
  * outliers have no degenerate case and an out-of-range price simply clamps.
  * Bump the version on ANY change to the mix or the scale.
+ *
+ * v1 was linear from $0 to $50/Mtok, a scale set when the dearest model cost
+ * $15/$75. At 2026-12 list prices it put every Claude model between 0.89 and
+ * 1.0, so a model at a quarter of another's price scored only ~0.04 higher and
+ * cost could not separate them. v2 is logarithmic between COST_FLOOR and
+ * COST_SCALE: each halving of price adds the same score, which is how price
+ * ratios between model tiers actually differ.
  */
-export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v1';
+export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v2';
 /**
  * The reference token mix a cost prior is priced at. Agentic runs are strongly
  * input-heavy (repository context, transcripts, tool output), so a naive
@@ -77,7 +86,31 @@ export const PRICE_NORMALIZATION_VERSION = 'price-normalization-v1';
 export const COST_REFERENCE_MIX = { input: 0.9, output: 0.1 };
 /** USD per Mtok at the reference mix that normalizes to 0.0. Above it clamps. */
 export const COST_SCALE_USD_PER_MTOK = 50;
-/** USD per completed task that normalizes to 0.0 for OWN cost telemetry. */
+/** USD per Mtok at the reference mix that normalizes to 1.0. Below it clamps. */
+export const COST_FLOOR_USD_PER_MTOK = 0.1;
+
+/** `price-normalization-v2`: log-scaled, cheaper is better, clamped to [0, 1]. */
+export function normalizePrice(perMtok: number): number | undefined {
+  if (!Number.isFinite(perMtok) || perMtok < 0) return undefined;
+  if (perMtok <= COST_FLOOR_USD_PER_MTOK) return 1;
+  if (perMtok >= COST_SCALE_USD_PER_MTOK) return 0;
+  return Math.log(COST_SCALE_USD_PER_MTOK / perMtok) / Math.log(COST_SCALE_USD_PER_MTOK / COST_FLOOR_USD_PER_MTOK);
+}
+
+/**
+ * The size of one reference task, in Mtok. It turns a cost per task into the same $/Mtok scale as the
+ * price prior, so own cost telemetry and list price are blended on one curve. Until 2026-12-23 the
+ * telemetry was linear to $1 per task, which pulled a model's cost score down as its runs accrued.
+ * A round-number assumption, not a measured median: about $0.033 scores 1.0 and $16.50 scores 0.0.
+ */
+export const REFERENCE_TASK_MTOK = 0.33;
+export const TASK_COST_NORMALIZATION_VERSION = 'task-cost-normalization-v2';
+/** `task-cost-normalization-v2`: a completed task's cost on the `price-normalization-v2` curve. */
+export function normalizeTaskCost(usd: number): number | undefined {
+  return normalizePrice(usd / REFERENCE_TASK_MTOK);
+}
+
+/** USD per task that normalizes to 0.0 in the offline joint replay (operator-joint-routing.ts) only. */
 export const COST_SCALE_USD_PER_TASK = 1;
 
 /** The cost prior's pinned source label — K7 price evidence, never a benchmark's pricing. */
@@ -124,6 +157,7 @@ export function recommendModel(
       : undefined;
 
   const candidates: ModelCandidateInput[] = [];
+  const measured = new Map<ModelCandidateInput, BenchmarkPrior[]>();
   for (const assistant of deps.registry.list()) {
     const manifest = assistant.manifestParsed;
     const assistantFilter = filtersByAssistant.get(assistant.id);
@@ -191,21 +225,31 @@ export function recommendModel(
         advisories.push(`benchmark prior withheld: ${baseConfig.reason}`);
       }
 
-      candidates.push({
+      const priors = attachablePriors(entry, identity, baseConfig);
+      const candidate: ModelCandidateInput = {
         assistantId: assistant.id as AssistantId,
         provider: assistant.provider,
         selector: model.id,
         identity,
         filterFailures,
         advisories,
-        evidence: gatherEvidence(entry, assistant.id, identity, cohorts, baseConfig, {
+        evidence: gatherEvidence(entry, assistant.id, identity, cohorts, priors, {
           servingProvider: assistant.provider,
           ...(deps.config.assistants[assistant.id]?.accountKind
             ? { accountKind: deps.config.assistants[assistant.id]!.accountKind! }
             : {}),
         }),
-      });
+      };
+      candidates.push(candidate);
+      measured.set(candidate, priors);
     }
+  }
+
+  // The quality prior comes from one benchmark for every candidate, so it is picked once all of them are known.
+  const eligible = candidates.filter((c) => c.filterFailures.length === 0);
+  const quality = qualityBenchmark(classification.taskKind, eligible.map((c) => measured.get(c) ?? []));
+  for (const [candidate, priors] of measured) {
+    candidate.evidence.coding!.priors.push(...priors.filter((p) => p.dimension !== 'speed' && p.raw.metric === quality).map(asDimensionPrior));
   }
 
   // An override that names a selector no assistant advertises must fail
@@ -418,9 +462,9 @@ export function resolveCandidateIdentity(
     .map((e) => e.modelKey)
     .sort();
   const exact = input.catalog.find(
-    // An entry established ONLY by external benchmark evidence cannot exist
-    // (the catalog refuses it), so any hit here is provider/own evidence.
-    (e) => e.modelKey === key,
+    // A benchmark-only entry (a new release) is not proof: it needs provider
+    // or own evidence to count as `catalog-exact`.
+    (e) => e.modelKey === key && e.provenance.tier !== 'external-benchmark',
   );
   if (exact && aliasOf.length === 0) {
     return {
@@ -439,7 +483,7 @@ export function resolveCandidateIdentity(
   // Newest first. The CLI version is `runs.harness_cli_version` (migration 041,
   // written once from `run.started`). Rows from before 041 have it NULL, so only
   // then fall back to the run's own `run.started` payload.
-  const rows = db
+  const history = db
     .prepare(
       `SELECT r.model_resolved AS model_resolved, r.started_at AS started_at,
               COALESCE(r.harness_cli_version,
@@ -449,13 +493,20 @@ export function resolveCandidateIdentity(
         WHERE r.assistant_id = ? AND r.model_requested = ?
           AND r.model_resolved IS NOT NULL
         ORDER BY r.started_at DESC, r.rowid DESC
-        LIMIT ?`,
+        LIMIT 200`,
     )
-    .all(input.assistantId, input.selector, requiredRuns) as Array<{
+    .all(input.assistantId, input.selector) as Array<{
       model_resolved: string;
       started_at: string;
       cli_version: string | number | null;
     }>;
+  // v2: the CLI build decides what an alias means. When the last N disagree,
+  // compare only runs of the newest run's build, so two lanes on two builds are
+  // not a disagreement. A build bump that serves the same model changes nothing.
+  const lastN = history.slice(0, requiredRuns);
+  const rows = new Set(lastN.map((r) => r.model_resolved)).size > 1
+    ? history.filter((r) => String(r.cli_version) === String(history[0]!.cli_version)).slice(0, requiredRuns)
+    : lastN;
 
   if (rows.length === 0) {
     return {
@@ -560,47 +611,51 @@ export function baseConfigAttestation(attestedAt: string | undefined, at: Date):
   return { fresh: true, reason: `${key} (${attestedAt}) is ${ageDays.toFixed(1)} days old, within ${BASE_CONFIG_ATTESTATION_DAYS} days` };
 }
 
+const asDimensionPrior = (p: BenchmarkPrior): DimensionPrior => ({
+  value: p.normalized,
+  normalizationVersion: p.normalizationVersion,
+  provenance: p.provenance,
+  freshness: p.freshness,
+  raw: p.raw,
+});
+
+// A candidate running under a non-default execution configuration is not the
+// thing the benchmark measured. K8 maps only base configurations, so any
+// declared execution setting withholds the prior rather than misattributing it.
+const configuredDifferently = (identity: CandidateIdentity) => Object.keys(identity.executionSettings ?? {}).length > 0;
+
+/** The benchmark priors a bound candidate is entitled to, for every dimension. */
+function attachablePriors(entry: ModelCatalogEntry | undefined, identity: CandidateIdentity, baseConfig: BaseConfigAttestation): BenchmarkPrior[] {
+  // The plane sets no effort, but it cannot see the operator's own Claude
+  // settings. Benchmark priors attach only under a fresh attestation that they
+  // set none; the price prior is a tariff, not a measurement at a configuration.
+  if (!identity.resolvedModelKey || configuredDifferently(identity) || !baseConfig.fresh) return [];
+  // An effort-tagged AA row (K8 doc §17a) describes one reasoning effort. It
+  // attaches only when this candidate's own runs report that same effort
+  // (P1-5); otherwise it cannot be shown to match: withhold, never blend.
+  return (entry?.benchmarkPriors ?? []).filter((p) => !isEffortTagged(p) || effortMatches(p, identity.effort));
+}
+
 /**
  * Attach the priors and own telemetry a bound candidate is entitled to. An
  * unbound candidate gets neither: external evidence about some other model is
- * not evidence about this one.
+ * not evidence about this one. The quality prior is added by the caller
+ * (`qualityBenchmark`), because it depends on the other candidates.
  */
 function gatherEvidence(
   entry: ModelCatalogEntry | undefined,
   assistantId: string,
   identity: CandidateIdentity,
   cohorts: Map<string, ModelCohort>,
-  baseConfig: BaseConfigAttestation,
+  priors: BenchmarkPrior[],
   account: AccountIdentity,
 ): Partial<Record<TaskDimension, DimensionEvidence>> {
   const evidence: Partial<Record<TaskDimension, DimensionEvidence>> = {};
   for (const dimension of TASK_DIMENSIONS) evidence[dimension] = { priors: [] };
   if (!identity.resolvedModelKey) return evidence;
 
-  // A candidate running under a non-default execution configuration is not the
-  // thing the benchmark measured. K8 maps only base configurations, so any
-  // declared execution setting withholds the prior rather than misattributing it.
-  const configuredDifferently = Object.keys(identity.executionSettings ?? {}).length > 0;
-
-  if (entry && !configuredDifferently) {
-    // The plane sets no effort, but it cannot see the operator's own Claude
-    // settings. Benchmark priors attach only under a fresh attestation that they
-    // set none; the price prior is a tariff, not a measurement at a configuration.
-    for (const prior of baseConfig.fresh ? (entry.benchmarkPriors ?? []) : []) {
-      // An effort-tagged AA row (K8 doc §17a) describes one reasoning effort. It
-      // attaches only when this candidate's own runs report that same effort
-      // (P1-5); otherwise it cannot be shown to match: withhold, never blend.
-      if (isEffortTagged(prior) && !effortMatches(prior, identity.effort)) continue;
-      const target = evidence[prior.dimension];
-      if (!target) continue;
-      target.priors.push({
-        value: prior.normalized,
-        normalizationVersion: prior.normalizationVersion,
-        provenance: prior.provenance,
-        freshness: prior.freshness,
-        raw: prior.raw,
-      });
-    }
+  evidence.speed!.priors.push(...priors.filter((p) => p.dimension === 'speed').map(asDimensionPrior));
+  if (entry && !configuredDifferently(identity)) {
     const costPrior = priceEvidencePrior(entry, account);
     if (costPrior) evidence.cost!.priors.push(costPrior);
   }
@@ -723,9 +778,18 @@ export function operatorTariff(
   return model ? modelTariff(deps, assistantId, provider, model, true) : undefined;
 }
 
-/** Non-expired price rows proven to apply to this candidate's account, cheapest first. */
+/**
+ * Non-expired price rows proven to apply to this candidate's account, cheapest first. Of several revisions for one
+ * account only the newest counts: older ones are history, and the cheapest of them would hide a price increase.
+ */
 function applicablePrices(entry: ModelCatalogEntry, account: AccountIdentity) {
-  return entry.pricing
+  const newest = new Map<string, ModelPriceView>();
+  for (const p of entry.pricing) {
+    const scope = JSON.stringify([p.appliesTo?.servingProvider, p.appliesTo?.accountKind]);
+    const held = newest.get(scope);
+    if (!held || p.pricingVersion > held.pricingVersion) newest.set(scope, p);
+  }
+  return [...newest.values()]
     .filter((p) => p.freshness !== 'expired' && priceApplicability(p, account).applicable)
     .sort((a, b) => blendedPrice(a) - blendedPrice(b) || b.pricingVersion.localeCompare(a.pricingVersion));
 }
@@ -741,7 +805,7 @@ function priceEvidencePrior(entry: ModelCatalogEntry, account: AccountIdentity):
   const price = applicablePrices(entry, account)[0];
   if (!price) return undefined;
   const perMtok = blendedPrice(price);
-  const normalized = normalizeBenchmark({ value: perMtok, direction: 'lower', scaleMax: COST_SCALE_USD_PER_MTOK });
+  const normalized = normalizePrice(perMtok);
   if (normalized === undefined) return undefined;
   const provenance: Provenance = {
     ...price.provenance,
@@ -843,12 +907,12 @@ function costTelemetry(
   const outputTokens = cohort.medianOutputTokens ?? 0;
   if (inputTokens + outputTokens === 0) return undefined;
   const usd = (inputTokens * price.inputPerMtok + outputTokens * price.outputPerMtok) / 1_000_000;
-  const value = normalizeBenchmark({ value: usd, direction: 'lower', scaleMax: COST_SCALE_USD_PER_TASK });
+  const value = normalizeTaskCost(usd);
   if (value === undefined) return undefined;
   return {
     value,
     n: cohort.completedUsageRuns,
-    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason})`,
+    metric: `median cost per completed task ($${usd.toFixed(4)} at pricing ${price.pricingVersion}, ${priceApplicability(price, account).reason}; ${TASK_COST_NORMALIZATION_VERSION})`,
     cohort: cohortKey(cohort),
   };
 }

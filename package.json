@@ -25,6 +25,7 @@
     "provider:lab:evidence": "pnpm --silent --filter @agent-plane/api provider:lab:evidence",
     "provider:lab": "pnpm --filter @agent-plane/api provider:lab",
     "model:shadow-report": "pnpm --filter @agent-plane/api model:shadow-report",
+    "jev:task-report": "pnpm --filter @agent-plane/api jev:task-report",
     "asset:shadow-report": "pnpm --filter @agent-plane/api asset:shadow-report",
     "soak:check": "pnpm --silent --filter @agent-plane/api soak:check",
     "config:check": "pnpm --silent --filter @agent-plane/api config:check",

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
@@ -95,6 +95,7 @@ test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you
   expect(writes).toEqual({ create: 1, start: 1 });
   const runs = h.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(task!.id) as Array<{ assistant_id: string }>;
   expect(runs.map(r => r.assistant_id)).toEqual([B]);
+  await openPanel(page, "Agent");
   const chip = page.getByRole("group", { name: "Route" });
   await expect(chip).toContainText(`${B} · user-override`);
   await chip.locator("summary").click();
