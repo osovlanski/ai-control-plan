@@ -1590,3 +1590,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The findings are in the fix task's goal, not in a side prompt, so a restart, a wake or a hand-off carries them.
 - A review of a fix reads the whole change since the first base, not only the fix. Each earlier blocking finding becomes a criterion, so a round that says nothing about one cannot pass. Independence counts everyone who worked in the chain.
 - The fixer may refuse a finding with evidence in its final message. That closes nothing: only a later review does. A third model that settles a dispute is slice 4.
+
+## 2026-12-23: a review of a part covers the parts it was built on
+
+- A subtask that waited on siblings starts at the last one's commit. A review of it now reads from the base of the first of those parts, counts who worked on any of them, and judges the change against the parent's goal. Before this, tests by one vendor hid code by another, and the code's own vendor could review it as independent.
+- The line of parts comes from the recorded `dependency.base` events (`from`), not from what the subtask was told to wait on: a wait can be changed after the work was done. A part built on no other is still read alone.
