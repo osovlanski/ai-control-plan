@@ -67,6 +67,8 @@ const CLICK_LINES = [
 // change, waits whole. It is found by what it contains, so a new or a renamed one is found too.
 const isWebCode = (p) => /^apps\/web\/.*\.[cm]?[jt]sx?$/.test(p) && !isTest(p);
 export const WEB_APPROVAL = /\bapprove\w*\s*[(:=,}?]|\bapproval\w*\s*\(|\/approv|\/input\b|["'`](approve|approval|deny)["'`]|pendingApproval|providerRequestId/i;
+// The same for sign-in: a sign-out that no longer reaches the server, or an app without its gate.
+export const WEB_SIGN_IN = /csrf|AuthGate|sign(in|out)|log(in|out)\b|publicReadOnlyMode|publicGatewayConfigured|auth\/remote|\/auth\//i;
 
 const WHOLE_FILE = 1_000_000; // lines of context
 function changedLines(repo, from, to, file, context = 0) {
@@ -109,7 +111,11 @@ export function clickReasons(repo, from, to, branch = "") {
       const why = removed.has(file) ? "the file is removed" : weakened(changedLines(repo, from, to, file), GUARD_TEST.test(file));
       if (why) add("tests", `${file}: ${why}`);
     }
-    if (isWebCode(file) && changedLines(repo, from, to, file, WHOLE_FILE).some((l) => WEB_APPROVAL.test(l))) add("approvals", `${file} takes part in approvals`);
+    if (isWebCode(file)) {
+      const all = changedLines(repo, from, to, file, WHOLE_FILE);
+      if (all.some((l) => WEB_APPROVAL.test(l))) add("approvals", `${file} takes part in approvals`);
+      if (all.some((l) => WEB_SIGN_IN.test(l))) add("sign-in", `${file} takes part in sign-in`);
+    }
     if (!PLAIN_SERVER.has(file)) continue;
     for (const line of changedLines(repo, from, to, file)) {
       for (const [name, match] of CLICK_LINES) if (match.test(line)) add(name, `${file}: ${line.slice(0, 120)}`);

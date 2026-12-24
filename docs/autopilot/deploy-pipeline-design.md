@@ -720,7 +720,7 @@ for his click. This replaces D-10's "auto-merge off".
 | server settings | `setup/**`, `apps/api/src/config.ts`, `.env*` |
 | deploy tools | every script: `scripts/**`, `apps/*/scripts/**`, `*.sh` |
 | CI | `.github/**`, `*.config.*`, `tsconfig*`, the code of `eval/`, and any file in the root except the README and the plans, because tools find their files there by name |
-| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: the sign-in files, and every file that shows or sends an approval, whole. It is found by what it contains, before or after the change |
+| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: every file that takes part in sign-in, or shows or sends an approval, whole. It is found by what it contains, before or after the change |
 | tests | a test that is removed or switched off, and any edit of a test of the four areas or of the deploy, except the API version it names |
 | (D-10) agent instructions | `AGENTS.md`, `CLAUDE.md`, `.claude/**` and the like, `docs/PROJECT_MEMORY.md` |
 | (11.3) the Autopilot | an `os/*` branch, and `docs/progress/backlog.yaml`, which it runs |

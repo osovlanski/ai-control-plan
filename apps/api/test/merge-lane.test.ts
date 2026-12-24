@@ -16,7 +16,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const script = (name: string) => path.join(repoRoot, "scripts", name);
 const { contentOf } = (await import(script("pr-card.mjs"))) as { contentOf: (repo: string, base: string, head: string) => { content: string } };
-const lane = (await import(script("merge-lane.mjs"))) as { WEB_APPROVAL: RegExp; clickReasons: (repo: string, from: string, to: string) => { name: string }[] };
+const lane = (await import(script("merge-lane.mjs"))) as { WEB_APPROVAL: RegExp; WEB_SIGN_IN: RegExp; clickReasons: (repo: string, from: string, to: string) => { name: string }[] };
 const { clickReasons } = lane;
 const root = mkdtempSync(path.join(tmpdir(), "merge-lane-"));
 const GIT_ENV = {
@@ -260,11 +260,27 @@ describe("merge-lane: which pull requests wait for a click", () => {
     expect(await reasonsOf(h, edit("apps/web/src/Plain.tsx", "1", "2"))).toEqual({ code: 0, names: [] });
   });
 
-  it("the real web files that send an answer are found by what they contain", () => {
+  it("a web file that takes part in sign-in waits whole", async () => {
+    const h = new Hub();
+    const page = "const signOut = async () => {\n  await publicApi.logout(session);\n};\nconst touch = (event: Event) => {\n  if (!event.isTrusted) return;\n};\n";
+    const main = "root.render(<AuthGate>\n  <App />\n</AuthGate>);\n";
+    h.merge(h.open({ "apps/web/src/public/PublicApp.tsx": page, "apps/web/src/main.tsx": main }), "osovlanski");
+    for (const files of [
+      { "apps/web/src/public/PublicApp.tsx": page.replace("  await publicApi.logout(session);\n", "") },
+      { "apps/web/src/public/PublicApp.tsx": page.replace("  if (!event.isTrusted) return;\n", "") },
+      { "apps/web/src/main.tsx": main.replace("<App />", "<Other />") },
+      { "apps/web/src/main.tsx": "root.render(<App />);\n" },
+    ] as Record<string, string>[]) expect(await reasonsOf(h, h.open(files))).toEqual({ code: 3, names: ["sign-in"] });
+  });
+
+  it("the real web files that send an answer or sign in are found by what they contain", () => {
     const src = path.join(repoRoot, "apps/web/src");
-    const { WEB_APPROVAL } = lane;
+    const { WEB_APPROVAL, WEB_SIGN_IN } = lane;
     for (const f of ["api.ts", "TaskDetail.tsx", "TaskPlan.tsx", "task-reconcile.ts", "shell/MissionShell.tsx", "shell/chat-turn.ts", "shell/PriceProposals.tsx", "shell-view/ShellView.tsx", "shell-view/commands.ts", "shell-view/reads.ts"]) {
       expect(readFileSync(path.join(src, f), "utf8"), f).toMatch(WEB_APPROVAL);
+    }
+    for (const f of ["main.tsx", "api.ts", "api-origin.ts", "public/api.ts", "public/PublicApp.tsx", "shell/UserMenu.tsx", "shell/Settings.tsx"]) {
+      expect(readFileSync(path.join(src, f), "utf8"), f).toMatch(WEB_SIGN_IN);
     }
   });
 
