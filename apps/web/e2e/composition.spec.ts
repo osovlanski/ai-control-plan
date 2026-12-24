@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { fileDigest } from "../../api/src/bundle-contract.js";
 import { computeMemoryBundleDigest, computeMemorySnapshotDigest, type MemoryBundle } from "../../api/src/memory-contract.js";
-import { boot, A, B, composerProbe, type Harness, openMissions, showDiagnostics } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, showDiagnostics, openTile } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 const SKILL = "claude-skills:ts-review";
@@ -160,7 +160,7 @@ test.describe("Composer on", () => {
     expect(detail.runs.map((r: { compositionRevisionId: string }) => r.compositionRevisionId)).toEqual([revisionId]);
 
     await page.getByRole("region", { name: "Mission workspace" }).getByRole("link", { name: "Mission details" }).first().click();
-    await page.getByRole("button", { name: "Composition", exact: true }).click();
+    await openTile(page, "Setup");
     const panel = page.locator(".comp-panel");
     await expect(panel).toBeVisible();
     const bound = panel.getByRole("region", { name: "Bound revision" });
@@ -231,7 +231,7 @@ test.describe("Composer on", () => {
     await inspector.getByText("Composition", { exact: true }).click();
     await checkCandidates(inspector.locator(".comp-panel"));
     await inspector.getByRole("button", { name: /Open full controls/ }).click();
-    await page.getByRole("button", { name: "Composition", exact: true }).click();
+    await openTile(page, "Setup");
     await checkCandidates(page.locator(".comp-panel"));
     await expect(page.locator(".comp-panel").getByRole("table", { name: "Task budget", exact: true })).toContainText("50,000");
     await page.screenshot({ path: info.outputPath("compare-candidate-compositions.png"), fullPage: true });
@@ -403,7 +403,7 @@ test.describe("Composer off", () => {
     await inspector.getByText("Composition", { exact: true }).click();
     await expect(inspector.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
     await inspector.getByRole("button", { name: /Open full controls/ }).click();
-    await page.getByRole("button", { name: "Composition", exact: true }).click();
+    await openTile(page, "Setup");
     await expect(page.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
     expect(compositionRequests).toEqual([]);
   });
