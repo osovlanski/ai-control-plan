@@ -1,5 +1,6 @@
 import { registerAdmissionRoutes } from "./modules/admission-routes.js";
 import { ADMISSION_BLOCKED, AdmissionBlocked, TaskAdmission, admitted, type TaskTicket } from "./modules/task-admission.js";
+import { gzipJson } from "./compress-reply.js";
 import { installMaintenanceGate } from "./maintenance.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -1287,7 +1288,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const missions = publicMissions(db, config);
   // `?parentTaskId=` lists one parent's subtasks; the row shape is unchanged (the task-stage contract is vendored).
-  app.get<{ Querystring: { parentTaskId?: string } }>("/api/tasks", read.tasks, (req, reply) => {
+  // Every open screen polls this whole list. The public mission listener keeps its own reviewed answer, untouched.
+  const gzipPrivate = async (req: FastifyRequest, reply: FastifyReply, payload: unknown) =>
+    remoteAuthFor(req.raw)?.publicListener ? payload : gzipJson(req, reply, payload);
+  app.get<{ Querystring: { parentTaskId?: string } }>("/api/tasks", { ...read.tasks, onSend: gzipPrivate }, (req, reply) => {
     if (remoteAuthFor(req.raw)?.publicListener) return missions.list();
     const parentFilter = req.query.parentTaskId;
     if (parentFilter !== undefined && (typeof parentFilter !== "string" || !parentFilter)) return reply.status(400).send({ error: "parentTaskId must be a task id" });
