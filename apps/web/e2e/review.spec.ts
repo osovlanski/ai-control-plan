@@ -230,7 +230,7 @@ test("legacy execution without durable sessions reports unknown instead of claim
   await h.built.orchestrator.startTask(id, A);
   const page = await h.openApp(context);
   await showDiagnostics(page);
-  await expect(page.locator(".workspace-status")).toContainText("1 runtime unknown");
+  await expect(page.locator(".workspace-status")).toContainText("1 status unknown");
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await expect(page.locator(".inspector .badge")).toHaveText("Runtime unknown");
 });

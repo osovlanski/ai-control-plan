@@ -32,6 +32,24 @@ export function agentName(assistantId: string | null | undefined): string {
   return assistantId || "Agent";
 }
 
+/** What an approval asks for, in plain words. `subject` is the exact command or file, so nothing is approved unseen. */
+export function approvalAsk(event: Pick<TaskEvent, "summary" | "payload"> | undefined, assistantId: string | null | undefined): { title: string; subject: string | null; note: string | null } {
+  const who = agentName(assistantId);
+  const payload = event?.payload as { tool?: unknown; input?: Record<string, unknown> } | null | undefined;
+  const input = payload?.input ?? {};
+  const text = (key: string) => typeof input[key] === "string" && input[key].trim() ? input[key] as string : null;
+  const note = text("reason") ?? text("description");
+  const command = text("command");
+  if (command) return { title: `${who} wants to run this command`, subject: command, note };
+  const path = text("file_path") ?? text("path");
+  if (path && /^(write|edit|multiedit|notebookedit|filechange)$/i.test(String(payload?.tool))) return { title: `${who} wants to change this file`, subject: path, note };
+  // Any other request shows what the agent sent, minus IDs that mean nothing to a person.
+  const sent = Object.entries(input).filter(([key, value]) => !/id$/i.test(key) && key !== "reason" && key !== "description" && value != null && value !== "")
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  if (/^filechange$/i.test(String(payload?.tool))) return { title: `${who} wants to change files`, subject: sent.join("\n") || null, note };
+  return { title: `${who} is asking for your approval`, subject: sent.join("\n") || null, note: event?.summary ?? note };
+}
+
 const READS = /^(read|grep|glob|ls|notebookread)$/i;
 const EDITS = /^(edit|write|multiedit|notebookedit|apply_patch)$/i;
 const COMMANDS = /^(bash|shell|exec|command)/i;

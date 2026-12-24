@@ -102,7 +102,7 @@ test.describe("delivery state is visible and recoverable", () => {
   });
 });
 
-/** Traces left the rail: Settings lists it under More pages. */
+/** Traces left the rail: Settings lists it under More pages while delivery records exist. */
 async function openTraces(page: Page) {
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("main").getByRole("region", { name: "More pages" }).getByRole("link", { name: "Traces", exact: true }).click();
@@ -125,7 +125,10 @@ test.describe("with the capability off", () => {
     await expect.poll(async () => (await (await api.get(`/api/tasks/${taskId}/sessions`)).json())[0]?.sessionState).toBe("RUNNING");
 
     const page = await h.openApp(context);
-    await openTraces(page);
+    // Nothing to show, so Settings does not offer the page; its address still works.
+    await page.goto(`${h.origin}/#/settings`);
+    await expect(page.getByRole("region", { name: "More pages" }).getByRole("link")).toHaveText(["About"]);
+    await page.goto(`${h.origin}/#/traces`);
     await expect(page.getByRole("heading", { name: "Traces" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Delivery recovery" })).toHaveCount(0);
 

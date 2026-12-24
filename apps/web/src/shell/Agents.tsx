@@ -6,7 +6,7 @@ import {
 import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
 import {
-  agentStanding, agentTally, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
+  agentStanding, agentTally, shownStanding, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
 } from "./runtime-registry.js";
 import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
 
@@ -444,6 +444,7 @@ export function Catalog() {
     }
   };
 
+  const coolingDown = (id: string) => cooldowns.some((c) => c.assistantId === id && Date.parse(c.until) > Date.now());
   const configuredModels = loaded && !unavailable.includes("Assistant discovery")
     ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? []))
     : null;
@@ -476,7 +477,7 @@ export function Catalog() {
       {loaded && !unavailable.includes("Capability changes") && <details className="catalog-disclosure"><summary>What changed today</summary><Card>{today.length === 0 ? <p style={{ color: tokens.muted }}>No capability changes observed today.</p> : today.map((c, i) => <p key={i} style={{ fontSize: "0.83rem" }}><strong>{c.assistant_id}</strong>: {c.field} — {c.old_value || "(none)"} → {c.new_value || "(none)"}</p>)}</Card></details>}
       {assistants.length > 0 && (
         <div className="agent-toolbar">
-          <span className="agent-tally">{agentTally(assistants.map((a) => agentStanding(a.lifecycle, a.enabled).label))}</span>
+          <span className="agent-tally">{agentTally(assistants.map((a) => shownStanding(agentStanding(a.lifecycle, a.enabled), coolingDown(a.id)).label))}</span>
           <button type="button" className="agent-link" onClick={() => setOpen(open.size === assistants.length ? new Set() : new Set(assistants.map((a) => a.id)))}>
             {open.size === assistants.length ? "Collapse all" : "Expand all"}
           </button>
@@ -493,7 +494,7 @@ export function Catalog() {
           const mine = busy?.id === a.id;
           const operatorDisabled = lifecycle?.enablement.operator === "disabled";
           const borderColor = cooldown ? `${tokens.warn}66` : lifecycle && !lifecycle.enablement.effective ? `${tokens.danger}55` : undefined;
-          const standing = agentStanding(lifecycle, a.enabled);
+          const standing = shownStanding(agentStanding(lifecycle, a.enabled), !!cooldown);
           const connection = connectionChip(lifecycle?.auth, core?.auth);
           const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits, probe: probeEvidence(scheduler, a.id) });
           const expanded = open.has(a.id);

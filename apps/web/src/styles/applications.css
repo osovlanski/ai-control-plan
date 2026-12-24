@@ -170,7 +170,6 @@
 .settings-pages li:first-child { border-top: 0; padding-top: 0; }
 .settings-pages a { font-weight: 500; }
 .application-workspace .settings-pages p { flex: 1 1 100%; margin: 0; font-size: 14px; line-height: 1.6; }
-.settings-later { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-3); font-size: 11px; }
 @media (max-width: 760px) {
   .settings-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .settings-facts dd + dt { margin-top: 10px; }

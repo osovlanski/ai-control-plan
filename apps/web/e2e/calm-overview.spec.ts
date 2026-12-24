@@ -150,6 +150,26 @@ test("the Map opens on demand by mouse or keyboard, remembers the choice, and Su
   await page.evaluate(() => localStorage.clear());
 });
 
+test("with nothing to do, the Overview opens on the latest answer instead of a mission nobody started", async ({ context }) => {
+  h = await boot(4262, "calm-overview-result", { [A]: { provider: "fake" } }, undefined, config => { config.execution = { harnessModes: { single: true } }; },
+    new Map([[A, new FakeAdapter(A, { ok: true, events: [{ type: "message", summary: "2", payload: { text: "The answer is 2." } }] })]]));
+  const api = await h.privileged();
+  const done = (await (await api.post("/api/tasks", { data: { goal: "1+1" } })).json()).taskId as string;
+  await api.post(`/api/tasks/${done}/start`, { data: { assistantId: A } });
+  await h.waitForState(done, "COMPLETED");
+  await api.post("/api/tasks", { data: { goal: "Never started" } });
+  await api.dispose();
+  const page = await h.openApp(context);
+  const current = page.getByRole("region", { name: "Current mission" });
+  await expect(current.getByRole("heading", { name: "1+1" })).toBeVisible();
+  await expect(current.getByText("Latest result")).toBeVisible();
+  await expect(current.getByText("The answer is 2.")).toBeVisible();
+  // Picking another mission still wins over the default.
+  await page.getByRole("region", { name: "Missions" }).getByRole("button", { name: /Never started/ }).click();
+  await expect(current.getByRole("heading", { name: "Never started" })).toBeVisible();
+  await expect(current.getByText("The answer is 2.")).toHaveCount(0);
+});
+
 test("the Overview orders what needs you, then what is running, then the rest, under one header switch", async ({ context }, info) => {
   await seeded();
   const api = await h.privileged();
@@ -162,11 +182,11 @@ test("the Overview orders what needs you, then what is running, then the rest, u
     const list = page.getByRole("region", { name: "Missions" });
     await expect(list.getByRole("heading", { name: /Needs you/ })).toHaveText("Needs you 1");
     await expect(list.getByRole("heading", { name: /Running/ })).toHaveText("Running 1");
-    await expect(list.getByRole("heading", { name: /Other/ })).toHaveText("Other 3");
+    await expect(list.getByRole("heading", { name: /Everything else/ })).toHaveText("Everything else 3");
     const goals = await list.locator("li strong").allTextContents();
     expect(goals.slice(0, 2), name).toEqual(["Push the release branch [FAKE:APPROVAL]", "Refactor the billing reconciliation"]);
     expect(goals.slice(2).sort(), name).toEqual(["Audit stale feature flags", "Draft the onboarding checklist", "Publish the nightly digest"]);
-    for (const [group, goal] of [["Needs you", goals[0]], ["Running", goals[1]], ["Other", goals[2]]] as const) {
+    for (const [group, goal] of [["Needs you", goals[0]], ["Running", goals[1]], ["Everything else", goals[2]]] as const) {
       await expect(list.getByRole("region", { name: new RegExp(`^${group}`) }).getByRole("button", { name: new RegExp(goal!.replace(/[[\]]/g, "\\$&")) })).toBeVisible();
     }
     // The view switch sits in the page header, above the decisions and the running work.

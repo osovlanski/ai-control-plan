@@ -5,17 +5,15 @@ import { schedulerSummary } from "./NeedsYouBadge.js";
 
 /**
  * Pages that are off the rail. Their URLs keep working; this list and Spotlight reach them.
- * `ready` marks a page that shows real records today rather than a description of what is planned.
+ * A page is listed once it shows real records. Memory, Routing and Tools only describe a plan, so they stay
+ * out of the list, and Traces joins it while delivery records exist.
  */
 function morePages(workspace: Workspace | null) {
   const delivery = !!workspace?.sessionInput?.enabled;
   return [
-    { href: "#/memory", label: "Memory", text: "Searchable memory with its sources.", ready: false },
-    { href: "#/routing", label: "Routing", text: "Workspace routing policy. Each mission already shows why it went where it did.", ready: false },
-    { href: "#/traces", label: "Traces", text: delivery ? "Messages that could not be delivered to a running mission, and their retry." : "A timeline across missions.", ready: delivery },
-    { href: "#/tools", label: "Tools", text: "Skills, plugins and MCP servers your agents can use. Cockpit manages them today.", ready: false },
-    { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result.", ready: true },
-  ] as const;
+    ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
+    { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result." },
+  ];
 }
 
 /** Read once when Settings opens. The same summary sits in the needs-you badge tooltip. */
@@ -30,14 +28,14 @@ function useScheduler() {
   return status;
 }
 
-/** Settings: what this workspace is, where its limits are, and the pages that are not on the rail. */
+/** Settings: what this workspace is, where its limits are, and the pages off the rail that have something to show. */
 export function Settings({ workspace, error }: { workspace: Workspace | null; error: string | null }) {
   const scheduler = useScheduler();
   const remote = useRemoteSession();
   const pending = error ? "Unavailable" : "Reading…";
   const repositories = workspace?.repoAllowlist ?? [];
   return <section className="application-workspace settings-page" aria-label="Settings">
-    <div className="application-heading"><h1>Settings</h1><p>Your workspace, its limits, and the pages that are not on the rail.</p></div>
+    <div className="application-heading"><h1>Settings</h1><p>Your workspace and its limits.</p></div>
 
     <section className="settings-section" aria-labelledby="settings-workspace">
       <h2 id="settings-workspace">Workspace</h2>
@@ -70,7 +68,6 @@ export function Settings({ workspace, error }: { workspace: Workspace | null; er
       <ul className="settings-pages">
         {morePages(workspace).map(page => <li key={page.href}>
           <a href={page.href}>{page.label}</a>
-          {!page.ready && <span className="settings-later">Coming later</span>}
           <p>{page.text}</p>
         </li>)}
       </ul>

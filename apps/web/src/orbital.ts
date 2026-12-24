@@ -9,12 +9,12 @@ export function describeState(state: string, pauseKind?: string | null) {
     { label: string; reason: string; tone: string }
   > = {
     CREATED: {
-      label: "Ready to route",
-      reason: "Created; no execution has started.",
+      label: "Not started",
+      reason: "Saved, and nothing has run yet.",
       tone: "neutral",
     },
     ROUTING: {
-      label: "Choosing environment",
+      label: "Choosing an agent",
       reason: "The control plane evaluates eligible assistants.",
       tone: "active",
     },
@@ -34,7 +34,7 @@ export function describeState(state: string, pauseKind?: string | null) {
       tone: "neutral",
     },
     WAITING_RESOURCE: {
-      label: "Scheduler wait",
+      label: "Waiting",
       reason:
         "The scheduler owns this task (K1/K2). It holds a durable wait condition and wakes at the next eligible time; a quota wait revalidates provider evidence before it re-routes.",
       tone: "resource",
@@ -45,7 +45,7 @@ export function describeState(state: string, pauseKind?: string | null) {
       tone: "human",
     },
     LIMIT_PAUSED: {
-      label: "Limit paused",
+      label: "Paused at a limit",
       reason:
         "Execution hit a provider limit. K2 checkpoints the run and parks it as a scheduler quota wait; if the wake budget is exhausted it lands here for an operator decision.",
       tone: "limit",
@@ -406,7 +406,7 @@ export function nextStep(input: {
   resourceWait?: ResourceWaitStatus | null;
 }): string {
   const { state, wait } = input;
-  if (state === "AWAITING_APPROVAL") return "Waits for your approval; open full controls, then Sessions to review the pending request.";
+  if (state === "AWAITING_APPROVAL") return "Waits for your approval. The agent is paused until you approve or deny.";
   if (state === "RUNTIME_UNKNOWN") return "Inspect full controls and recorded events; the next runtime action cannot be confirmed.";
   if (state === "WAITING_RESOURCE" && wait) {
     if (input.schedulerEnabled === false) return "Scheduling is disabled; waits until an operator runs it now.";
@@ -423,13 +423,13 @@ export function nextStep(input: {
       ? "Waits for your approval; nothing runs until you decide."
       : "Waits for your decision; the scheduler will not wake it.";
   if (state === "LIMIT_PAUSED") return "Paused at a limit; inspect quota and recovery evidence for the next action.";
-  if (state === "RUNNING") return `Executing on ${input.assistant ?? "the routed assistant"}; events stream in below.`;
-  if (state === "ROUTING") return "The router is evaluating eligible assistants.";
+  if (state === "RUNNING") return `${input.assistant ?? "The chosen agent"} is working on it.`;
+  if (state === "ROUTING") return "Picking the agent that fits this mission.";
   if (state === "HANDING_OFF") return "Control transfers to another execution environment.";
-  if (state === "CREATED") return "Route it to preview which assistant it would run on.";
-  if (state === "COMPLETED") return "Settled. History stays inspectable.";
-  if (state === "FAILED") return "Settled in failure; inspect events and verification.";
-  if (state === "CANCELLED") return "Retired without further execution.";
+  if (state === "CREATED") return "Nothing has run yet. Open it to choose an agent and start.";
+  if (state === "COMPLETED") return "Done. Open it to read the answer.";
+  if (state === "FAILED") return "It did not finish. Open it to see what went wrong.";
+  if (state === "CANCELLED") return "Cancelled. Nothing more will run.";
   return "Unknown state; no next step can be derived.";
 }
 

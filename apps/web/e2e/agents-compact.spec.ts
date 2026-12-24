@@ -85,11 +85,12 @@ test("each row separates connection, quota and fit, and an active cooldown shows
       const signals = page.getByRole("region", { name: `Assistant ${id}` }).getByRole("group", { name: `Standing of ${id}` });
       await expect(signals.locator('[data-signal="connection"]')).toHaveText("auth: ok");
       await expect(signals.locator('[data-signal="fit"]')).toHaveText("fit: decided per mission");
-      // Ready never stands alone: every row carries a quota label beside it.
-      await expect(signals.locator('[data-signal="standing"]')).toHaveText("Ready");
+      // Ready never stands alone: every row carries a quota label beside it. A cooling agent does not say Ready.
+      await expect(signals.locator('[data-signal="standing"]')).toHaveText(id === B ? "Cooling down" : "Ready");
       await expect(signals.locator('[data-signal="quota"]')).toHaveCount(1);
     }
     const quota = (id: string) => page.getByRole("region", { name: `Assistant ${id}` }).locator('[data-signal="quota"]');
+    await expect(page.getByText("3 agents · 2 ready · 1 cooling down")).toBeVisible();
     await expect(quota(B)).toHaveText("quota: cooling down");
     await expect(quota(B)).toHaveAttribute("data-tone", "warn");
     // The fake runtime reports limits but the probe has not recorded an attempt: unknown with the reason, never green.
