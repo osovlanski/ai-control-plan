@@ -4,10 +4,11 @@
  * reviewed or fixed, and the plane's verdict is the only thing that ends it as passed.
  *
  * No step is stored. Each pass reads where the chain of reviews and fixes stands and starts at most one
- * task, so a restart, a missed event or a second pass does the same thing once.
+ * task, so a restart, a missed event or a second pass does the same thing once. A start that was refused for a
+ * reason that passes by itself keeps its task, and later passes start that one.
  */
 import { randomUUID } from "node:crypto";
-import { isTerminal, REVIEW_LOOP_MAX_ROUNDS, type AssistantId, type CapabilityManifest, type ReviewLoop, type ReviewLoopStop, type TaskReview } from "@agent-plane/core";
+import { isTerminal, REVIEW_LOOP_MAX_ROUNDS, type AssistantId, type CapabilityManifest, type ReviewLoop, type ReviewLoopStop, type TaskReview, type TaskStatus, type TaskStatusVerb } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { runUsage } from "./provenance.js";
 import { ReviewError, type ReviewService } from "./reviews.js";
@@ -19,10 +20,17 @@ import { WorkspaceError } from "./harness/workspace-authority.js";
 const TOKENS_PER_WORK_TOKEN = 1.5;
 /** A review of a tiny change still reads the repository, so a small task is not held to a tiny number. */
 const TOKENS_MIN = 150_000;
-/** Picks up what no event announces: an account that is free again, a workspace that reopened. */
+/** Picks up what no event announces: an account that is free again, a workspace that reopened, a Cockpit that is back. */
 const RETRY_MS = 60_000;
 /** Someone else moved first. The next pass reads where that left the chain. */
 const MOVED: ReadonlySet<string> = new Set(["review_running", "target_running", "fix_exists", "review_stale"]);
+
+/** A step that stands still, as `task-status-v1` words it, and what a person can do about it. */
+const STANDS_STILL: Partial<Record<TaskStatusVerb, (taskId: string) => string>> = {
+  "waiting-approval": (id) => `; open ${id} to answer it`,
+  "waiting-input": (id) => `; open ${id} to continue or cancel it`,
+  limit: () => "", queued: () => "", scheduled: () => "", "waiting-dependency": () => "",
+};
 
 interface LoopRow { id: string; task_id: string; max_rounds: number; max_tokens: number | null; state: ReviewLoop["state"]; reason: ReviewLoopStop | null; detail: string | null; created_at: string; completed_at: string | null }
 interface Started { assistantId: AssistantId; routingDecisionId: number }
@@ -35,8 +43,15 @@ export interface ReviewLoopDeps {
   /** The plane checks finished work at its commit. Without that no review can pass, so a loop could only spend. */
   checksRun: boolean;
   assistants(): Array<{ id: string; manifest: CapabilityManifest | null }>;
-  /** Starts a created task, or cancels it and says why not. */
-  launch(taskId: string, created: Started, ticket: TaskTicket | undefined): Promise<{ ok: true } | { ok: false; error: string }>;
+  /**
+   * Starts a created task, or says why not. `waitFor`: what stands in the way passes by itself, and the task is
+   * still CREATED. After any other refusal nothing unstarted is left.
+   */
+  launch(taskId: string, created: Started, ticket: TaskTicket | undefined): Promise<{ ok: true } | { ok: false; error: string; waitFor?: string }>;
+  /** Routes a created task again, to the assistant it was created for. Null when that one cannot run it now. */
+  reroute(taskId: string, assistantId: AssistantId): Started | null;
+  /** What a task is doing now, in the plane's words. */
+  status(taskId: string): TaskStatus | undefined;
   now(): Date;
   log?: { warn(obj: object, msg: string): void };
 }
@@ -77,6 +92,8 @@ export class ReviewLoops {
     const live = this.newest(taskId);
     if (live?.state !== "running") return undefined;
     this.finish(live.id, "stopped", "person");
+    const unstarted = this.unstarted(this.own(live.id));
+    if (unstarted) this.d.tasks.transition(unstarted, "CANCELLED"); // nothing else would ever start or end it
     return this.project(this.row(live.id));
   }
 
@@ -125,7 +142,17 @@ export class ReviewLoops {
     if (loop.state !== "running") return;
     const ticket = this.d.admission?.capture();
     if (this.d.admission && !ticket) return this.waiting(loop, "the workspace is closed");
-    const own = this.own(loop.id);
+    let own = this.own(loop.id);
+    const kept = this.unstarted(own);
+    if (kept) {
+      const again = this.current(kept) ? this.again(kept, ticket) : null;
+      if (again) return this.launch(loop, kept, again, ticket);
+      // Its commit moved, or its agent cannot run it now. The step is not taken, so it is decided afresh below.
+      this.forget(kept);
+      this.d.tasks.transition(kept, "CANCELLED");
+      await this.d.reviews.idle();
+      own = this.own(loop.id);
+    }
     const tip = this.tip(loop.task_id, own);
     const { state } = this.d.tasks.get(tip)!;
     if (!isTerminal(state)) return this.waiting(loop, null);
@@ -154,14 +181,50 @@ export class ReviewLoops {
     try {
       const created = toFix ? this.d.reviews.createFix(tip, toFix.id, {}, commit("fix"), ticket) : await this.d.reviews.create(tip, {}, commit("review"), ticket);
       this.waiting(loop, null);
-      const started = await this.d.launch("fixTaskId" in created ? created.fixTaskId : created.reviewTaskId, created, ticket);
-      if (!started.ok) this.finish(loop.id, "stopped", "refused", started.error);
+      await this.launch(loop, "fixTaskId" in created ? created.fixTaskId : created.reviewTaskId, created, ticket);
     } catch (err) {
       if (err instanceof LoopEnded || err instanceof AdmissionBlocked || (err instanceof ReviewError && MOVED.has(err.reason))) return;
       if (err instanceof ReviewError && mayFreeUp(err)) return this.waiting(loop, err.message);
       this.finish(loop.id, "stopped", "refused", err instanceof ReviewError || err instanceof WorkspaceError ? err.message : "the plane could not prepare the next step");
       if (!(err instanceof ReviewError)) this.d.log?.warn({ loopId: loop.id, err: err instanceof Error ? err.message : String(err) }, "review loop stopped on an error");
     }
+  }
+
+  private async launch(loop: LoopRow, taskId: string, created: Started, ticket: TaskTicket | undefined): Promise<void> {
+    const started = await this.d.launch(taskId, created, ticket);
+    if (started.ok) return this.waiting(loop, null);
+    if (started.waitFor !== undefined) return this.waiting(loop, started.waitFor);
+    this.finish(loop.id, "stopped", "refused", started.error);
+  }
+
+  /** The step this loop created and could not start yet. */
+  private unstarted(own: ReadonlyMap<string, unknown>): string | undefined {
+    const last = [...own.keys()].at(-1);
+    return last !== undefined && this.d.tasks.get(last)?.state === "CREATED" ? last : undefined;
+  }
+
+  /** Whether the review that is waiting to start, or that the waiting fix answers, is still about the newest commit. */
+  private current(taskId: string): boolean {
+    const row = this.d.db.prepare(`SELECT id, target_task_id AS target FROM task_reviews
+      WHERE review_task_id = @id OR id = (SELECT review_id FROM task_review_fixes WHERE fix_task_id = @id)`).get({ id: taskId }) as { id: string; target: string };
+    return this.d.reviews.read(row.target)!.reviews.find((r) => r.id === row.id)?.freshness === "current";
+  }
+
+  /** The kept step's route, made again: quota, policy and settings may have changed while it waited. */
+  private again(taskId: string, ticket: TaskTicket | undefined): Started | null {
+    const { chosen } = JSON.parse(this.d.db.prepare("SELECT explanation FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1").pluck().get(taskId) as string) as { chosen: AssistantId };
+    return admitted(this.d.db, this.d.admission, ticket, () => this.d.reroute(taskId, chosen));
+  }
+
+  /** What the step in flight stands still for, or null when it moves. */
+  private standsStill(loop: LoopRow, own: ReadonlyMap<string, unknown>): string | null {
+    const tip = this.tip(loop.task_id, own);
+    const id = isTerminal(this.d.tasks.get(tip)!.state) ? this.d.reviews.read(tip)!.reviews.find((r) => r.state === "running")?.reviewTaskId : tip;
+    const state = id === undefined ? undefined : this.d.tasks.get(id)!.state;
+    if (id === undefined || state === undefined || state === "CREATED" || isTerminal(state)) return null;
+    const now = this.d.status(id);
+    const next = now && STANDS_STILL[now.verb];
+    return next ? `${id}: ${now.text}${next(id)}` : null;
   }
 
   /** Where the work stands: the last fix in the chain. One that failed counts only when this loop asked for it. */
@@ -230,7 +293,8 @@ export class ReviewLoops {
   private project(r: LoopRow): ReviewLoop {
     const own = this.own(r.id);
     return {
-      id: r.id, taskId: r.task_id, tipTaskId: this.tip(r.task_id, own), state: r.state, reason: r.reason, detail: r.detail,
+      id: r.id, taskId: r.task_id, tipTaskId: this.tip(r.task_id, own), state: r.state, reason: r.reason,
+      detail: (r.state === "running" ? this.standsStill(r, own) : null) ?? r.detail,
       rounds: [...own.values()].filter((k) => k === "review").length, maxRounds: r.max_rounds, tokens: this.tokens(r, own),
       createdAt: r.created_at, completedAt: r.completed_at,
     };
