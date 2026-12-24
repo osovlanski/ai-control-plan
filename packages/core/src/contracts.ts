@@ -253,7 +253,12 @@
 // 2.55 (additive, no migration): cancelling a task that was split also cancels its parts that never ran and stops the
 // review loop on any part (reason `person`). POST /api/tasks/:id/cancel adds `stillRunning`: the ids of the parts, reviews
 // and fixes that had already started and are left to end by themselves; empty for any other task.
-export const CONTROL_PLANE_API_VERSION = "2.55";
+// 2.57 (additive, no migration): POST /api/tasks/preview (`tasks.create`) takes a create's body and answers
+// `{ draftId, explanation, composition, estimate, plan }` for a mission that does not exist: nothing is stored and no
+// provider is called. `on` asks for another assistant. POST /api/tasks takes that `draftId` as the new mission's id, so the
+// digests of the preview still hold for its start and its plan; 409 `draft_used` once it has been created.
+// Not on the public listener. (2.56 is taken by an open change.)
+export const CONTROL_PLANE_API_VERSION = "2.57";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

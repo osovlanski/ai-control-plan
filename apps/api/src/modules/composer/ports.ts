@@ -250,14 +250,14 @@ export class RouteHarnessModelPort implements HarnessModelPort {
 export class CockpitBundlePort implements BundlePort {
   private last: RenderedBundle | undefined;
 
-  constructor(private readonly bundled: BundledComposition) {}
+  constructor(private readonly bundled: BundledComposition, private readonly unstored = false) {}
 
   lastRendered(): RenderedBundle | undefined {
     return this.last;
   }
 
   async render(draft: BundleRenderDraft, options: { charsPerToken: number; tokenBudget: number }): Promise<BundlePortResult> {
-    const result = await this.bundled.render({ spec: draft, charsPerToken: options.charsPerToken, tokenBudget: options.tokenBudget });
+    const result = await this.bundled.render({ spec: draft, charsPerToken: options.charsPerToken, tokenBudget: options.tokenBudget }, this.unstored);
     if (result.ok) {
       this.last = result.bundle;
       return { status: "ok", request: result.bundle.request, response: result.bundle.response };

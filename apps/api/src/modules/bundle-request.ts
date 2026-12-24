@@ -209,22 +209,25 @@ export class BundledComposition {
    * Everything decidable before Cockpit is asked: the gate, the request, and what the store would
    * refuse regardless of the bundle. `decision` is passed when the caller is about to persist.
    */
-  private precheck(input: BundleRenderInput<BundleRenderSpec>, decision?: CompositionDecision): BundleRenderFailure | BundleRequest {
+  private precheck(input: BundleRenderInput<BundleRenderSpec>, decision?: CompositionDecision, unstored = false): BundleRenderFailure | BundleRequest {
     if (!this.options.enabled) return { ok: false, reason: "disabled" };
     const request = bundleRequestFor(input);
     if ("error" in request) return { ok: false, reason: "unsupported_harness", detail: request.error };
     const checked = validateBundleRequest(request);
     if (!checked.ok) return { ok: false, reason: "invalid_request", detail: checked.errors.slice(0, 3).join("; ") };
     const spec = input.spec;
-    const refused = this.missingTask(spec.task_id)
+    const refused = (unstored ? undefined : this.missingTask(spec.task_id))
       ?? (decision && spec.composition_revision_id !== undefined ? this.reusedId({ composition_revision_id: spec.composition_revision_id }, decision) : undefined);
     if (refused) return { ok: false, reason: "composition_rejected", detail: refused };
     return request;
   }
 
-  /** Requests the bundle for a draft. Writes nothing, whatever the outcome. */
-  async render<S extends BundleRenderSpec>(input: BundleRenderInput<S>): Promise<BundleRenderResult<S>> {
-    return this.renderChecked(input, this.precheck(input));
+  /**
+   * Requests the bundle for a draft. Writes nothing, whatever the outcome. `unstored`: the task itself is a
+   * preview's draft, so it has no row yet; `persistRendered` still refuses one that never got it.
+   */
+  async render<S extends BundleRenderSpec>(input: BundleRenderInput<S>, unstored = false): Promise<BundleRenderResult<S>> {
+    return this.renderChecked(input, this.precheck(input, undefined, unstored));
   }
 
   private async renderChecked<S extends BundleRenderSpec>(input: BundleRenderInput<S>, checked: BundleRenderFailure | BundleRequest): Promise<BundleRenderResult<S>> {

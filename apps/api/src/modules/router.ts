@@ -4,7 +4,7 @@ import { catalogDenials, freshAccountCatalog, unavailableModel } from "./account
 import { accountKey, DEFAULT_ACCOUNTS } from "./accounts.js";
 import { QuotaProjection } from './quota.js';
 import type { ApprovalMode, ResolvedConfig } from '../config.js';
-import type { TaskStore } from './tasks.js';
+import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
 import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
@@ -318,7 +318,7 @@ function qualityScore(score: AssistantScore | undefined): number | undefined {
 export type RouteOrigin = 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield';
 
 export interface RouteDeps {
-  db: Db; config: ResolvedConfig; tasks: TaskStore;
+  db: Db; config: ResolvedConfig; tasks: TaskReader;
   registry: Registry; cooldowns: CooldownStore; now?: () => Date;
   /**
    * K13 model catalog. Optional: without it the routing decision simply
@@ -439,7 +439,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     : undefined;
   // conversation-v1: a follow-up prefers the agent the thread last ran on (D5a). A K11 continuation
   // of this same task is the stronger fact, so it wins when both exist.
-  const conversation = continuation ? undefined : new ConversationService(deps.db).previous(taskId);
+  const conversation = continuation ? undefined : new ConversationService(deps.db).previous(row);
   const request: RouteRequest = {
     taskId, profile: intent.profile, needsRepo: !!intent.repository,
     ...(row.run_as === 'agent' ? { needsAgentUser: true } : {}),

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { REPO_MARKER_FILES, type RepoSignals, type TaskIntent } from "@agent-plane/core";
 import type { ResolvedConfig } from "../../config.js";
-import type { TaskStore } from "../tasks.js";
+import type { TaskReader } from "../tasks.js";
 
 const exec = promisify(execFile);
 
@@ -160,7 +160,7 @@ function decode(raw: Buffer, truncated: boolean): string {
  * the Composer never reads a repository the router would refuse.
  */
 export async function repoSignalsForTask(
-  deps: { tasks: TaskStore; config: Pick<ResolvedConfig, "repoAllowlist"> },
+  deps: { tasks: TaskReader; config: Pick<ResolvedConfig, "repoAllowlist"> },
   taskId: string,
   plannedBase?: (taskId: string) => Promise<string | undefined>,
 ): Promise<RepoSignals> {
