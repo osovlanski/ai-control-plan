@@ -38,6 +38,7 @@ function migrateLegacy(database: Database.Database): void {
 describe("005_harness on a legacy DB", () => {
   beforeEach(() => {
     db = new Database(join(dir, "legacy.db"));
+    db.pragma("synchronous = OFF"); // no crash is tested here, and a sync per migration can stall for seconds on a busy CI disk
     db.pragma("foreign_keys = ON");
     migrateLegacy(db);
 

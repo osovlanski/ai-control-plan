@@ -329,8 +329,9 @@ describe.skipIf(!onLinux)("F2: boot reap", () => {
     const unrecorded = track(spawn("sleep", ["1000"], { stdio: "ignore", detached: true, env: { ...process.env, [INCARNATION_ENV]: tag } }));
     const read = (f: string) => (existsSync(f) ? Number(readFileSync(f, "utf8").trim()) || undefined : undefined);
     await until(() => [".daemon", ".tool", ".orphan"].every((f) => read(pids + f) !== undefined) && exited.exitCode !== null);
-    await sleep(50);
     const daemon = read(pids + ".daemon")!;
+    await until(() => pgidOf(daemon) === daemon); // its pid is written before setsid runs, so on a slow machine it leaves later
+    await sleep(50); // let exec land so /proc/<pid>/environ is the child's
     const tool = read(pids + ".tool")!;
     const orphan = read(pids + ".orphan")!;
     expect(pgidOf(daemon)).toBe(daemon); // it really left the provider's group
