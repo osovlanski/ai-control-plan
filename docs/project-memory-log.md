@@ -1661,6 +1661,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Earlier models" are superseded Claude releases that no agent lists and no recent run used. The order is the plane's: the table is not a ranking.
 - The publishers' credits stay visible under the table. Vals AI's licence (CC BY 4.0) requires it.
 
+## 2026-12-24: a run is composed from the commit it starts at (PROPOSED)
+
+- A fix and a dependent part of a plan were composed from the repository's HEAD, while their worktree started at the reviewed commit or at the sibling's work. The revision's evidence named the wrong commit, and a marker file that differed between the two could add or drop an asset. `Orchestrator.plannedBase` now answers for both.
+- A start whose profile and worktree would begin at different commits is refused. A planned base that cannot be read gives no repository signals, never HEAD's.
+- Compare and race candidates still branch from HEAD, also for a dependent part, so they are composed from HEAD.
+
 ## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
 
 - `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.

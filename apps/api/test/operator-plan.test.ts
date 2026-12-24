@@ -8,7 +8,7 @@ import { AA_NORMALIZATION_VERSION, type AssistantId, type CapabilityManifest } f
 import type { CatalogObservation, CatalogSource } from "../src/modules/model-catalog.js";
 import { createParts, planFor, type PlanAssistant, type PlanParent, type TaskPlan } from "../src/modules/operator-plan.js";
 import { operatorPreview } from "../src/modules/operator-preview.js";
-import type { PreviewRecommender } from "../src/modules/operator-preview-models.js";
+import { standingCandidates, type PreviewRecommender } from "../src/modules/operator-preview-models.js";
 import type { SubtaskService } from "../src/modules/subtasks.js";
 import { bootRig, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
 
@@ -167,6 +167,52 @@ describe("the plan's review, through the real routes", () => {
     expect(asked, JSON.stringify(asked.body)).toMatchObject({ status: 201, body: { assistantId: B } });
     await vi.waitFor(() => expect(rig!.built.tasks.get(asked.body.reviewTaskId)!.state).toBe("COMPLETED"), { timeout: 15_000, interval: 25 });
   }, 40_000);
+});
+
+describe("the plan names only an assistant that routing accepts", () => {
+  const B = "fake-b" as AssistantId;
+  // A Codex harness gets a partial profile, so this policy keeps it from ordinary work but not from a review.
+  const assistants = { [A]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [B]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } } };
+  const strict = (c: Rig["config"]) => { c.composer.policy.permitAmbient = false; c.composer.policy.permitPartial = false; c.policy.approvalMode = "prompt-on-escalation"; };
+  const verdicts = (candidates: Array<{ assistantId: unknown; passedFilters: boolean; filterFailures: string[] }>) => candidates.map((c) => [String(c.assistantId), c.passedFilters, c.filterFailures]);
+  const agree = () => {
+    const forecast = verdicts(standingCandidates({ db: rig!.db, config: rig!.config, registry: rig!.built.registry, now: () => new Date() }, "auto", "work"));
+    expect(forecast).toEqual(verdicts(rig!.built.orchestrator.routeTask(parent("Add it"), "intake").explanation.candidates));
+    return forecast;
+  };
+
+  it("proposes nobody when only a partial profile is left, and still counts it as a reviewer", async () => {
+    await boot({ assistants, enabled: true, configure: strict });
+    rig!.db.prepare("UPDATE assistants SET operator_state = 'disabled' WHERE id = ?").run(A);
+    expect(agree()).toEqual([[A, false, ["disabled by operator"]], [B, false, ["profile is partial and partial is not permitted"]]]);
+    const p = await plan(parent());
+    expect(p.parts.map((x) => x.proposal)).toEqual([null, null]);
+    expect(p.review).toMatchObject({ status: "undecided" });
+  });
+
+  it("proposes the assistant with a full profile, and the partial one as its reviewer", async () => {
+    await boot({ assistants: { ...assistants, [B]: { provider: "fake", options: { ...assistants[B]!.options, models: [{ id: "fake-2" }] } } }, enabled: true, configure: strict,
+      serverDeps: { modelCatalogSources: [scored("fake-1", 0.2), scored("fake-2", 0.8)] } });
+    agree();
+    const p = await plan(parent());
+    expect(p.parts.map((x) => x.proposal?.assistantId)).toEqual([A, A]);
+    expect(p.review).toMatchObject({ status: "expected", reviewers: [B] });
+  });
+
+  it("keeps a partial profile where the policy permits it", async () => {
+    await boot({ assistants, enabled: true, configure: (c) => { strict(c); c.composer.policy.permitPartial = true; } });
+    expect(agree()).toEqual([[A, true, []], [B, true, []]]);
+  });
+
+  it("drops an assistant whose runtime cannot enforce the approval mode, for work and for a review", async () => {
+    await boot({ assistants, enabled: true, configure: strict });
+    // No fake refuses a mode, so the row stands in for a runtime that has no approval relay.
+    const list = rig!.built.registry.list.bind(rig!.built.registry);
+    vi.spyOn(rig!.built.registry, "list").mockImplementation(() => list().map((a) => (a.id === B ? { ...a, provider: "openai" } : a)));
+    expect(agree()[1]![2]).toContain("runtime cannot enforce prompt-on-escalation approval mode");
+    const review = verdicts(standingCandidates({ db: rig!.db, config: rig!.config, registry: rig!.built.registry, now: () => new Date() }, "auto", "review"));
+    expect(review).toEqual([[A, true, []], [B, false, ["runtime cannot enforce prompt-on-escalation approval mode"]]]);
+  });
 });
 
 describe("createParts", () => {

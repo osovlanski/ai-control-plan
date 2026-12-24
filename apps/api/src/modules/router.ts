@@ -24,6 +24,31 @@ export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): 
     h.provisioning === "full" && h.approvalRelay === true;
 }
 
+/**
+ * What the workspace policy refuses an assistant for: an approval mode its runtime cannot enforce, and a
+ * partial profile. Shared by `routeInputs` and the plan forecast (operator-preview-models.ts), so the
+ * forecast cannot name an assistant that routing refuses for either reason.
+ */
+export function runtimePolicyFailures(
+  config: ResolvedConfig,
+  a: Pick<ReturnType<Registry["list"]>[number], "id" | "provider" | "manifestParsed">,
+  { approval, enforced, review }: { approval: ApprovalMode; /** The approval mode is checked at routing. */ enforced: boolean; review: boolean },
+): string[] {
+  const failures: string[] = [];
+  if (enforced && approval !== "auto-approve" &&
+    !runtimeKindFor(a.provider)?.approvalModes.includes(approval) &&
+    !(approval === "prompt-on-escalation" && a.provider === "openai" &&
+      config.assistants[a.id]?.options?.profiledCodex === true && hasCodexRelay(a.manifestParsed))) {
+    failures.push(`runtime cannot enforce ${approval} approval mode`);
+  }
+  // A review binds no composed profile: `reviewFilterFailures` asks for the review isolation instead.
+  if (!review && config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&
+    !config.composer.policy.permitPartial && !config.composer.policy.permitAmbient) {
+    failures.push("profile is partial and partial is not permitted");
+  }
+  return failures;
+}
+
 export interface RouteCandidate {
   id: AssistantId;
   /** Config `enabled` (and not the excluded handoff source). */
@@ -368,17 +393,9 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
       (account.source === "declared" && accountOf(denied.assistant_id).key === account.key));
     const modelFailures = new Map<string, string>();
     const policyFailures: string[] = review ? reviewFilterFailures(review, a.provider, a.manifestParsed) : [];
-    if ((deps.config.composer.enabled || costPolicy || catalog || modelsDenied.length) && approval !== "auto-approve" &&
-      !runtimeKindFor(a.provider)?.approvalModes.includes(approval) &&
-      !(approval === "prompt-on-escalation" && a.provider === "openai" &&
-        deps.config.assistants[a.id]?.options?.profiledCodex === true && hasCodexRelay(a.manifestParsed))) {
-      policyFailures.push(`runtime cannot enforce ${approval} approval mode`);
-    }
-    // A review binds no composed profile: its own filter above asks for the review isolation instead.
-    if (!review && deps.config.composer.enabled && a.manifestParsed?.harness?.provisioning === "partial" &&
-      !deps.config.composer.policy.permitPartial && !deps.config.composer.policy.permitAmbient) {
-      policyFailures.push("profile is partial and partial is not permitted");
-    }
+    policyFailures.push(...runtimePolicyFailures(deps.config, a, {
+      approval, review: !!review, enforced: deps.config.composer.enabled || !!costPolicy || !!catalog || modelsDenied.length > 0,
+    }));
     if (denial) {
       policyFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
     }
