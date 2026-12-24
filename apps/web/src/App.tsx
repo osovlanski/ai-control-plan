@@ -110,7 +110,7 @@ export function App() {
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "apps" && <Apps />}
     {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
-      <p>Runtime setup, provider evidence and conformance. Missions route automatically.</p></div><Catalog /></>}
+      <p>The AI agents that do the work. Agentic OS picks one for each mission.</p></div><Catalog /></>}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
     {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&

@@ -49,7 +49,11 @@ export function OrbitalBoard({
           : !terminal.has(t.state))) &&
       `${t.goal} ${t.id}`.toLowerCase().includes(query.toLowerCase()),
   ).sort((a, b) => rank(a) - rank(b));
-  const current = visible.find((t) => t.id === selected) ?? visible[0];
+  // Summary opens on what needs you or runs; with neither, on the latest result rather than a mission nobody started.
+  const latestResult = !map && visible[0] && overviewGroup(visible[0]) === "other"
+    ? visible.filter((t) => t.state === "COMPLETED" || t.state === "FAILED").reduce<Mission | undefined>((a, b) => a && a.updatedAt >= b.updatedAt ? a : b, undefined)
+    : undefined;
+  const current = visible.find((t) => t.id === selected) ?? latestResult ?? visible[0];
   const bodies = visible.slice(0, MAX_BODIES);
   if (current && !bodies.some((t) => t.id === current.id)) bodies[bodies.length - 1] = current;
   // Summary reads the selected mission itself; on the Map the Inspector owns that read.

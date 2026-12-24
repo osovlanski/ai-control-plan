@@ -96,6 +96,10 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   await page.reload();
   const approval = page.getByRole("group", { name: "Mission approval" });
   await expect(approval).toBeVisible();
+  // Plain words and the exact command; session and request IDs stay in Mission details.
+  await expect(approval).toContainText("wants to run this command");
+  await expect(approval.locator("code")).toHaveText("rm -rf ./dist");
+  await expect(approval).not.toContainText(/apr_|es_/);
   expect(await approval.evaluate(el => {
     const goal = document.querySelector(".shell-user-goal");
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
@@ -190,7 +194,7 @@ test("Shell reconciles after SSE reconnect and ignores unpersisted stream claims
   h.built.tasks.transition(task.taskId, "ROUTING");
   h.built.bus.publish(task.taskId, { kind: "state", state: { state: "COMPLETED" } });
   // The deliberately inconsistent frame is only a refresh hint; canonical task state wins.
-  await expect(page.locator(".shell-workspace .shell-conversation-head .badge")).toContainText("Choosing environment");
+  await expect(page.locator(".shell-workspace .shell-conversation-head .badge")).toContainText("Choosing an agent");
   const api = await h.privileged();
   expect((await (await api.get(`/api/tasks/${task.taskId}`)).json()).state).toBe("ROUTING");
   await api.dispose();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { agentName, chatTurn, checksLabel, liveStep, runDuration, stepLabel, takeover } from "./chat-turn.js";
+import { approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, stepLabel, takeover } from "./chat-turn.js";
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown> | null = null, summary = type): TaskEvent =>
@@ -70,5 +70,24 @@ describe("checks in a few words", () => {
     expect(checksLabel(null, summary(false, { blocked: 1 }))).toBe("checks blocked");
     expect(checksLabel(null, summary(null, {}, "running"))).toBe("checks in progress");
     expect(checksLabel(null, null)).toBeNull();
+  });
+});
+
+describe("what an approval asks for", () => {
+  const ask = (tool: string, input: Record<string, unknown>, summary = "Allow it?") =>
+    approvalAsk({ summary, payload: { requestId: "apr_1", tool, input } }, "personal-claude");
+  it("names the agent and shows the exact command, never an ID", () => {
+    expect(ask("shell", { command: "rm -rf ./dist", description: "Clean the build" }))
+      .toEqual({ title: "Claude wants to run this command", subject: "rm -rf ./dist", note: "Clean the build" });
+  });
+  it("names the file for an edit", () => {
+    expect(ask("Write", { file_path: "/repo/a.ts", content: "x" }).subject).toBe("/repo/a.ts");
+    expect(ask("fileChange", { itemId: "item_9", reason: "Needs write access" }))
+      .toEqual({ title: "Claude wants to change files", subject: null, note: "Needs write access" });
+  });
+  it("shows what any other tool was sent, and survives a missing event", () => {
+    expect(ask("WebFetch", { url: "https://example.com", callId: "c1" }, "Allow WebFetch?"))
+      .toEqual({ title: "Claude is asking for your approval", subject: "url: https://example.com", note: "Allow WebFetch?" });
+    expect(approvalAsk(undefined, null)).toEqual({ title: "Agent is asking for your approval", subject: null, note: null });
   });
 });

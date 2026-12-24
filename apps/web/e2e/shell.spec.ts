@@ -49,13 +49,16 @@ test("keyboard route changes show a visible workspace focus cue on desktop and p
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await expect(main).toBeFocused();
-  await expect(main).toHaveCSS("outline-style", "solid");
-  await expect(main).toHaveCSS("outline-width", "2px");
+  // The page title carries the ring; a frame around the whole workspace read as an error.
+  const title = main.getByRole("heading", { name: "Agents", level: 1 });
+  await expect(title).toHaveCSS("outline-style", "solid");
+  await expect(title).toHaveCSS("outline-width", "2px");
+  await expect(main).toHaveCSS("outline-style", "none");
   await page.screenshot({ path: info.outputPath("route-focus-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(main).toBeFocused();
-  await expect(main).toHaveCSS("outline-style", "solid");
+  await expect(title).toHaveCSS("outline-style", "solid");
   await page.screenshot({ path: info.outputPath("route-focus-phone.png"), fullPage: true });
 });
 
@@ -84,11 +87,10 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
     await expect(page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
     await expect(page.locator("#main-content")).toBeFocused();
   }
-  // The pages that left the rail open from Settings, keep Settings marked, and lead back to it.
+  // The pages with nothing to show yet open by address, keep Settings marked, and lead back to it.
   const settings = page.getByRole("main").getByRole("region", { name: "Settings" });
-  const more = settings.getByRole("region", { name: "More pages" });
   for (const label of ["Memory", "Routing", "Traces", "Tools"]) {
-    await more.getByRole("link", { name: label, exact: true }).click();
+    await page.evaluate(path => { window.location.hash = `#/${path}`; }, label.toLowerCase());
     await expect(page).toHaveURL(`${h.origin}/#/${label.toLowerCase()}`);
     const workspace = page.getByRole("main").getByRole("region", { name: label });
     await expect(workspace.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
@@ -144,7 +146,7 @@ test("inline preview never executes, starts a real mission in its conversation, 
   await expect(inspector.getByRole("heading", { name: "Inspect retry behavior", exact: true })).toBeVisible();
   await page.goto(`${h.origin}/#/missions/${encodeURIComponent(mission.id)}`);
   await page.reload();
-  await expect(page.getByRole("heading", { name: mission.id, exact: true })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(mission.id);
   await api.dispose();
 });
 
