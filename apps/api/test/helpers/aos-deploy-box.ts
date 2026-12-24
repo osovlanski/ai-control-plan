@@ -84,7 +84,7 @@ export function box() {
   const deployed = g(op, "rev-parse", "HEAD");
 
   /** A PR merged into main by the owner, pushed, with green CI on it. */
-  const merge = (files: Record<string, string> = { "a.txt": `${prNumber}\n` }) => {
+  const merge = (files: Record<string, string | Buffer> = { "a.txt": `${prNumber}\n` }) => {
     const head = `claude/x-${prNumber}`;
     g(work, "checkout", "-q", "-b", head);
     for (const [f, t] of Object.entries(files)) {

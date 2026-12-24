@@ -1695,3 +1695,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A test that needs a port before it listens takes it from `vitest.ports.ts`. A closed port from the system's own range can go to a parallel test first.
 - `ci.yml` runs the api suite in four parts and the other packages in a fifth job. `check` is still the one result that branch protection and `aos-deploy` read; `deploy-gate.test.ts` fails when a job is missing from it or the parts do not add up.
 - To look for load failures, run the api suite with `--maxWorkers=10` on 4 cores: 48 tests failed before this change (5 of them because the container had no `setfacl`) and none after. `apt-get install acl` first.
+## 2026-12-24: every pull request carries a card in plain Hebrew (PROPOSED)
+
+- Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.
+- A file cannot name the commit that holds it, so a card names a hash of the files that the pull request leaves changed. A change to one of them makes the card out of date. Merging `main` does not, unless it changed one of the same files.
+- A card is never a gate for `aos-deploy`. Nothing requires one in CI yet: the two merge lanes will.
+- The PNG stays in git history for good, hence the limit of 400 KB. A card without a screenshot is about 70 KB.

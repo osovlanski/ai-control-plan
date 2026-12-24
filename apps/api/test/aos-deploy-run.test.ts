@@ -107,7 +107,7 @@ describe("aos-deploy --from-main: unattended", () => {
     const first = await b.deploy(["--from-main"], "");
     expect(lines(first.out, "WAIT")).toEqual([expect.stringMatching(/^announcement: sent now/)]);
     expect(first.code).toBe(4);
-    expect(b.messages).toEqual([expect.stringMatching(new RegExp(`^/FAKE-topic-not-real main is at ${target.slice(0, 7)}\\. .*touch .*deploy-freeze$`))]);
+    expect(b.messages).toEqual([expect.stringMatching(new RegExp(`^/FAKE-topic-not-real PR \\d+: אין כרטיס\n\nmain is at ${target.slice(0, 7)}\\. .*touch .*deploy-freeze$`))]);
     const early = await b.deploy(["--from-main"], "", { NOW: "2026-12-23T12:10:00Z" });
     expect(early.code).toBe(4);
     expect(b.messages).toHaveLength(1);

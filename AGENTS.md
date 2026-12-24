@@ -25,6 +25,7 @@ The diff is ground truth. A doc, a PR body or a prior session summary is a claim
 - Each agent session works in its own git worktree, never in the shared checkout.
 - Agents never merge. itay merges. Stacked PRs merge with merge commits only, after being retargeted to `main`.
 - A contract change lands here first. Cockpit vendors it pinned by SHA (`VENDORED.json`).
+- Every pull request carries a card for itay: one PNG and three plain Hebrew sentences (what changed, what we will feel, what may break). The author of the pull request writes it, after the last commit: `node scripts/pr-card-make.mjs --changed … --feel … --risk …` (`--picture` for a visible change). Look at the picture, commit both files, and put the line that `node scripts/pr-card.mjs check` prints at the top of the description. A later commit makes the card out of date, so write it again and check again.
 - Use `FAKE-*-not-real` values in any runtime secret test.
 
 ## Project memory
