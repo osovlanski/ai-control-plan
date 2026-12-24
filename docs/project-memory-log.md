@@ -1692,5 +1692,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.
 - A file cannot name the commit that holds it, so a card names a hash of the files that the pull request leaves changed. A change to one of them makes the card out of date. Merging `main` does not, unless it changed one of the same files.
-- A card is never a gate for `aos-deploy`. Nothing requires one in CI yet: the two merge lanes will.
+- A card is never a gate for `aos-deploy`. The ordinary merge lane requires one (next section).
 - The PNG stays in git history for good, hence the limit of 400 KB. A card without a screenshot is about 70 KB.
+
+## 2026-12-24: two merge lanes, and D-10 changes (PROPOSED)
+
+- Decided by itay: an ordinary change with green checks and a card merges and installs by itself. Database, dependencies, server settings, deploy tools, CI, sign-in, permissions, approvals and admission wait for his click. Agent instructions and `os/*` branches do too, from D-10's own conditions. In effect once he merges the pull request that carries this.
+- Leaving draft now means "ready to go live". A finished pull request that must wait has to stay a draft.
+- The merge is made by a workflow with its own run token, not by an agent and not with a token of itay's. Two results: `merged_by` tells it from his click, so the box can judge it again, and GitHub starts no push run for it, so the workflow starts CI and deploy-readiness on `main` itself.
+- The four sensitive areas live inside shared files, so a list of paths is not enough. The changed lines of server code are read too, and a mere mention costs a click. Do not loosen that without counting again on real merges.

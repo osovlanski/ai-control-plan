@@ -123,7 +123,7 @@ What revision 4 changes, and why:
 10. Kept from revision 3: token caps are advisory on both real providers (`claude.ts:120`,
    `codex.ts:110`, `control-plane-bridge.ts:85`); the dispatcher is an in-plane `selectNext()`;
    AI Doctor, the provider manifest, Apps, mobile, graph and radar are outside launch acceptance;
-   **auto-merge stays off and off the roadmap**, and `AGENTS.md` merge authority is unchanged.
+   **auto-merge stays off for the Autopilot** (D-10, changed 2026-12-24 for ordinary changes from other branches).
 
 ### The eight questions, answered
 
@@ -1063,7 +1063,7 @@ Overall verdict PASS only when all thirty pass.
 | D-7 | Jev shadow experiment spend | ≤ $1 on OpenRouter, shadow only | measures Jev on classification |
 | D-8 | Phase 8 close basis | close on "gate holds and is shown live" after P1-7 | does not wait a week |
 | D-9 | AI Doctor | deferred until G passes | no work now |
-| D-10 | Auto-merge | **off; not on the roadmap**; a future option would need its own approval, independently verified checks, head-SHA binding, branch protection, a kill switch, and a rule treating agent-instruction Markdown as code | `AGENTS.md` merge authority unchanged |
+| D-10 | Auto-merge | **changed 2026-12-24 (itay): two lanes.** An ordinary change with green checks and a card merges and installs by itself. Database, dependencies, server settings, deploy tools, CI, sign-in, permissions, approvals, admission and agent instructions wait for his click, and so does every `os/*` branch: the Autopilot never merges its own work. It takes effect when he merges the pull request that carries it. (Before: off, not on the roadmap.) | the conditions set here earlier hold: checks read from GitHub and judged again on the box, the merge bound to the head SHA, the `main` ruleset, a kill switch, agent-instruction Markdown treated as code (`docs/autopilot/deploy-pipeline-design.md` section 13) |
 | D-11 | Off-host backup destination | OCI Object Storage bucket in the same tenancy, client-side encrypted, 7-day retention | a small storage cost; restore needs the key |
 | D-12 | Who may start or release the autopilot | itay only, **enforced** by the `autopilot.operate` secret that lives on his machine (§C.0); anyone may stop | no agent can restart it |
 | D-13 | Billing attestation | **decided 2026-11-07 (itay): extra usage and auto-reload stay off.** The attestation records that, re-checked every 30 days. When Claude's plan limit is reached, work should continue on Codex if Codex has quota left (P1-0) | without the attestation the launch gate admits nothing; until P1-0 lands, a Claude limit re-parks the attempt to its reset or the next window |
@@ -1147,7 +1147,7 @@ Rows 3, 4, 6 and 9 were replaced by revision 4; see the end of §I.4.
 | Planner → Implementer → Reviewer → Verifier by default | single agent + deterministic acceptance; other-vendor reviewer by policy |
 | A new plugin contract | deferred (§C.7) |
 | Best / Balanced / Fast | existing routing profiles |
-| Docs-only auto-merge | off; Markdown carries instructions |
+| Docs-only auto-merge | was off; since 2026-12-24 ordinary docs merge by themselves, agent instructions wait for itay (D-10) |
 | Backlog drives execution | backlog = desired work; plane = attempts; GitHub ref = reservation |
 | Cloud chats as workers | manual lanes |
 

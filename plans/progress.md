@@ -50,7 +50,7 @@ design; slices below are implementation status.
 - **Migrations:** the highest on `main` is 027. 028 is reserved for session input (Stream A,
   being re-stacked by another agent).
 - **Merge policy:** stacked PRs merge with merge commits only, never squash. Agents never merge;
-  the owner does.
+  the owner does, or the ordinary merge lane (`AGENTS.md`, since 2026-12-24).
 
 K17 through K19e are pushed and PR #49 is green. Everything ships in shadow:
 the default provider is `rules`, `applied` is closed, nothing is activated.

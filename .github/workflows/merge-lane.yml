@@ -1,0 +1,46 @@
+# The ordinary merge lane (docs/autopilot/deploy-pipeline-design.md, section 13): merges a pull request that needs no
+# click once its checks are green and its card fits. To stop it: Actions, merge-lane, "Disable workflow".
+#
+# It always runs main's copy of this file and of the scripts, with main's checkout. No code of a pull request is
+# run here, and nothing from the event is read.
+name: merge-lane
+
+on:
+  workflow_run:
+    workflows: [CI, deploy-readiness]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *" # a pull request that left draft, or a run whose end started nothing
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: merge-lane
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # merge
+      pull-requests: write
+      actions: write # start CI and deploy-readiness on main after a merge
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Merge at most one ordinary pull request
+        run: node scripts/merge-lane-run.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

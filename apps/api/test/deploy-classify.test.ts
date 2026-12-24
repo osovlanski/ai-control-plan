@@ -97,15 +97,15 @@ describe("deploy-classify: classes (section 6.3)", () => {
     const r = repo();
     r.commit({ "setup/aos-deploy": "#!/bin/sh\n" });
     expect(names(classify(r.dir).result)).toEqual(["host"]);
-    r.commit({ "scripts/verify-deploy.sh": "x\n", "scripts/deploy-classify.mjs": "x\n", "scripts/deploy-gate.mjs": "x\n", "scripts/pr-card.mjs": "x\n" });
+    r.commit({ "scripts/verify-deploy.sh": "x\n", "scripts/deploy-classify.mjs": "x\n", "scripts/deploy-gate.mjs": "x\n", "scripts/pr-card.mjs": "x\n", "scripts/merge-lane.mjs": "x\n" });
     const { result } = classify(r.dir);
     expect(names(result)).toEqual(["guard"]);
-    expect(result.classes[0]!.paths).toEqual(["scripts/deploy-classify.mjs", "scripts/deploy-gate.mjs", "scripts/pr-card.mjs", "scripts/verify-deploy.sh"]);
+    expect(result.classes[0]!.paths).toEqual(["scripts/deploy-classify.mjs", "scripts/deploy-gate.mjs", "scripts/merge-lane.mjs", "scripts/pr-card.mjs", "scripts/verify-deploy.sh"]);
   });
 
   it.each([
     [".github/workflows/ci.yml"], [".github/workflows/deploy-readiness.yml"], [".github/actions/x/action.yml"],
-    ["scripts/deploy-readiness.sh"],
+    ["scripts/deploy-readiness.sh"], ["scripts/merge-lane-run.mjs"],
   ])("%s is human (ci): a merge that edits its own judge cannot pass it", (file) => {
     const r = repo();
     r.commit({ [file]: "x\n" });
