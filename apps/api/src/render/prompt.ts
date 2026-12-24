@@ -22,9 +22,13 @@ export function renderTaskPrompt(envelope: TaskEnvelope, conversationDigest?: st
       "Commit your work with clear messages as you complete logical steps.",
     );
   }
+  // The last message is what the person reads as the answer. Asked of every task, a report buried
+  // "1 + 1 = 2" under Completed / Remaining / Decisions, so it is asked only where work was done.
   parts.push(
     "",
-    "When you finish, summarize: what was completed, what (if anything) remains, and any decisions you made along the way.",
+    "Your last message is shown to the person as the answer, so start it with the answer or the outcome.",
+    "If you changed files or carried out work, also say briefly what was completed, what (if anything) remains, and any decisions you made along the way.",
+    "If the request only needed an answer, give just the answer, with no summary of what you did.",
   );
   return parts.join("\n");
 }

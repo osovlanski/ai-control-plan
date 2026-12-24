@@ -337,7 +337,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           </button>
           <textarea ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
             onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
-            placeholder={conversation ? "Follow-up (new mission)…" : "Ask Agentic OS…"}
+            placeholder={conversation ? "Ask a follow-up…" : "Ask Agentic OS…"}
             onKeyDown={e => {
               const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
               if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }

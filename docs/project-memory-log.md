@@ -1583,6 +1583,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A project check that writes files git does not ignore (npm leaves `.npm/` in the worktree) makes the finished commit another one than the checks ran on. Reviews there stay `incomplete`. Add the path to `.gitignore`.
 - Refused for now: tasks of the agent user, and workspaces with `composer.requireRevision`.
 
+## 2026-12-23: a finished mission reads as a chat, answer first (SHIPPED)
+
+- The owner's rule for every screen: remove detail rather than add it, and a first-time user understands it without a guide. A new fact about a run goes under "How it got here" (`HowItGotHere.tsx`), not in the conversation, unless the person must act on it.
+- The "Completed / Remaining / Decisions" report on every answer came from our own prompt (`render/prompt.ts`). It is now asked only where work was done; a question gets just its answer.
+- Thinking summaries were counted as completed work in the envelope (`envelope-derivation.ts`), so a handoff listed thoughts as results. They no longer are.
+
 ## 2026-12-23: a person sends a review's findings back to be fixed (API 2.49)
 
 - Slice 3 of the review loop: `POST /api/tasks/:id/reviews/:reviewId/fix`, table `task_review_fixes` (migration 074), buttons in the Reviews tab, `aos task review` and `aos task fix`. Every round is still started by a person.

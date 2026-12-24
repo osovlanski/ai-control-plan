@@ -109,11 +109,22 @@ export function neverStarted(task: Pick<Mission, "state" | "wait">): boolean {
   return task.state === "CREATED" && task.wait?.state !== "active";
 }
 
-export type HistoryGroupKey = "pinned" | OverviewGroup | "archived";
+/** Settled missions are listed by day, and the ones that never started apart: "Other" said neither. */
+export type HistoryGroupKey = "pinned" | Exclude<OverviewGroup, "other"> | "today" | "yesterday" | "earlier" | "never-started" | "archived";
 export const HISTORY_GROUP_LABELS: Record<HistoryGroupKey, string> = {
-  "pinned": "Pinned", "needs-you": "Needs you", "running": "Running", "other": "Other", "archived": "Archived",
+  "pinned": "Pinned", "needs-you": "Needs you", "running": "Running", "today": "Today", "yesterday": "Yesterday",
+  "earlier": "Earlier", "never-started": "Never started", "archived": "Archived",
 };
-const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "other", "archived"];
+const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "today", "yesterday", "earlier", "never-started", "archived"];
+
+/** The day group of a settled mission, by its last update in this browser's time zone. */
+export function settledGroup(task: Pick<Mission, "state" | "wait" | "updatedAt">, now: Date): HistoryGroupKey {
+  if (neverStarted(task)) return "never-started";
+  const at = Date.parse(task.updatedAt), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  // A plane clock ahead of this browser's still means today, not a day that has not come.
+  if (at >= today) return "today";
+  return at >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() ? "yesterday" : "earlier";
+}
 
 export interface HistoryRow { task: Mission; group: OverviewGroup; pinned: boolean; archived: boolean }
 export interface HistoryView {
@@ -125,10 +136,10 @@ export interface HistoryView {
 
 /**
  * Group the board's missions for the rail. Attention wins over preference: a pinned mission that
- * needs you stays in Needs you, and archive only hides missions in Other (finished, cancelled or
+ * needs you stays in Needs you, and archive only hides settled missions (finished, cancelled or
  * not started), so a mission that is running or waiting on you is never hidden.
  */
-export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, showArchived: boolean): HistoryView {
+export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, showArchived: boolean, now = new Date()): HistoryView {
   const pinned = new Set(prefs.pinned), archived = new Set(prefs.archived);
   const buckets = new Map<HistoryGroupKey, HistoryRow[]>(ORDER.map(k => [k, []]));
   const cleanup: string[] = [];
@@ -142,7 +153,7 @@ export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, show
       continue;
     }
     if (group === "other" && !row.pinned && (neverStarted(task) || task.state === "CANCELLED")) cleanup.push(task.id);
-    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group)!.push(row);
+    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group === "other" ? settledGroup(task, now) : group)!.push(row);
   }
   // Pinned keeps the order the user pinned in, newest pin first.
   const rank = new Map(prefs.pinned.map((id, i) => [id, i]));
