@@ -117,7 +117,7 @@ minimum is an **advisory** (`candidate.advisories`), never an exclusion.
 | speed | K8 AA `median_output_tokens_per_second`, normalized `aa-normalization-v1` | `external:artificial-analysis` |
 | cost | K7 price evidence, normalized `price-normalization-v2` (log scale, $0.10 = 1.0 to $50 = 0.0 per Mtok at the 0.9/0.1 mix) | `k7:price-evidence` |
 
-Own cost telemetry uses the same curve: the cost of a completed task divided by a 0.33 Mtok reference task (`task-cost-normalization-v2`, about $0.033 = 1.0 to $16.50 = 0.0). The reference size is an assumption, not a measured median. The log scale only makes price differences visible. It does not reduce tokens, and it has no effect on a subscription account, where no list price applies.
+Own cost telemetry uses the same curve: the cost of a completed task divided by a 0.33 Mtok reference task (`task-cost-normalization-v2`, about $0.033 = 1.0 to $16.50 = 0.0). The reference size is an assumption, not a measured median. The log scale only makes price differences visible. It does not reduce tokens. A declared subscription account uses it only as the estimate in §4.1.
 
 The operator preview reads a recommendation through `winnerClarity`, which is stricter than `recommended`. Code, tests and review need quality evidence (the `coding` dimension). A missing score counts as 0 for the leader and as 1 for a rival. The worst-case lead must reach 0.03, and the leader's evidence must cover half of the weight. A model left alone because its eligible rivals lack evidence is `no-clear-winner`, not a winner by default. A dimension that both the leader and a rival lack is left out, which can still turn a near tie into a win. The preview does not show which dimensions were missing. `selectModel` itself still averages only the known dimensions, so its `recommended` can rise when evidence goes missing; fix that before activation.
 
@@ -147,6 +147,11 @@ Account identity is proven by one thing only: the operator's own
 With it unset, an Anthropic **API** tariff can never price a Claude
 **subscription** run. When nothing applies, the cost prior and the cost
 telemetry are both **missing** — a valid and common outcome, and the honest one.
+
+**One exception, for ranking only** (itay, 2026-12-24): with `accountKind: subscription` declared, the cost
+*prior* falls back to the provider's own API list price, since a dearer model uses the quota up faster. The
+recorded metric calls it an estimate of quota use, not a charge. Tariffs, budgets and own-run cost still find
+no price, and an undeclared account kind still gets nothing.
 
 - **Expired** evidence stays readable and visible in the explanation
   (`excludedPriors`), and is never selected.

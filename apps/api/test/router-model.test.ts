@@ -25,7 +25,7 @@ import type { CatalogObservation, CatalogSource } from '../src/modules/model-cat
 import { buildExecutionRequest } from '../src/modules/harness/control-plane-bridge.js';
 import { effortPlan, plannedEffortForRequest, priorEffort, resolveCandidateEffort, resolveCandidateIdentity } from '../src/modules/model-selection.js';
 import { cohortId, modelCohorts } from '../src/modules/telemetry.js';
-import { countHardFilterViolations, priceApplicability } from '../src/modules/model-selection.js';
+import { countHardFilterViolations, modelTariff, priceApplicability } from '../src/modules/model-selection.js';
 import { Scheduler } from '../src/modules/scheduler.js';
 
 let home: string;
@@ -763,8 +763,19 @@ describe('a price is evidence only where it applies (§4.4.5)', () => {
     expect(costPrior(routeAndRead(task.taskId).recommendation)).toBeUndefined();
   });
 
-  it('refuses a tariff for a different account kind', async () => {
+  it('ranks a subscription by the API list price, as an estimate and never as a charge', async () => {
     const task = await bootPriced({ servingProvider: 'fake', accountKind: 'api' }, 'subscription');
+    recordRun({ taskId: task.taskId, assistantId: A, usage: { inputTokens: 100, outputTokens: 10 }, result: { outcome: 'completed' } });
+    const { recommendation } = routeAndRead(task.taskId);
+    expect(costPrior(recommendation)?.raw?.metric).toContain('API list price as an estimate of subscription quota use, not a charge');
+    const cost = scored(recommendation, A).dimensions.find((d) => d.dimension === 'cost')!;
+    expect(cost.telemetry).toBeUndefined();
+    const deps = { db, config, catalog: built.modelCatalog, now };
+    expect(modelTariff(deps, A, 'fake', FAKE_MODEL)).toBeUndefined();
+  });
+
+  it('refuses a tariff for any other account kind', async () => {
+    const task = await bootPriced({ servingProvider: 'fake', accountKind: 'subscription' }, 'api');
     expect(costPrior(routeAndRead(task.taskId).recommendation)).toBeUndefined();
   });
 
@@ -1063,6 +1074,30 @@ describe('P1-5 recommendation reads the cohort and the prior of the candidate\'s
     expect(bCoding.prior).toBeUndefined();
     expect(bCoding.telemetry).toBeUndefined();
     expect(b.advisories.join(' ')).toContain("2 benchmark prior(s) withheld: each scores one reasoning effort and this candidate's runs bind no effort");
+  });
+
+  it('compares at the planned level when the plane applies it, whatever levels recent runs used', async () => {
+    await boot([effortBenchmarkSource([{ effort: 'high', coding: 0.9 }, { effort: 'medium', coding: 0.4 }])]);
+    const seed = built.tasks.create({ goal: 'Implement the parser' });
+    // A model that runs ordinary work at mixed levels: past runs alone bind no effort.
+    for (const effort of ['high', 'medium', 'low']) recordRun({ taskId: seed.taskId, assistantId: A, modelRequested: FAKE_MODEL, effort });
+    const read = (profile: 'best-quality' | 'lowest-tokens') => scored(routeAndRead(built.tasks.create({ goal: 'Implement the parser', profile }).taskId).recommendation, A);
+    const prior = (c: ReturnType<typeof read>) => c.dimensions.find((d) => d.dimension === 'coding')!.prior?.value;
+    expect(read('best-quality').identity.effort).toMatchObject({ basis: 'unknown' });
+
+    config.models.selection.applyEffort = true;
+    config.execution.harnessModes.single = true;
+    const high = read('best-quality');
+    expect(high.identity.effort).toEqual({ basis: 'planned-effort', value: 'high', evidence: expect.stringContaining('models.selection.applyEffort') });
+    expect(prior(high)).toBe(0.9);
+    expect(high.advisories.join(' ')).toContain('other than the high this candidate would run at');
+    // No benchmark scored the low level, so nothing attaches to it.
+    expect(read('lowest-tokens').identity.effort).toMatchObject({ basis: 'planned-effort', value: 'low' });
+    expect(prior(read('lowest-tokens'))).toBeUndefined();
+
+    // With the Harness off no level reaches the agent, so past runs decide again.
+    config.execution.harnessModes.single = false;
+    expect(read('best-quality').identity.effort).toMatchObject({ basis: 'unknown' });
   });
 
   it('an unknown-effort candidate reads only the unknown cohort, never an effort-specific one', async () => {
