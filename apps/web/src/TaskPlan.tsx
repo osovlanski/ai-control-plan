@@ -150,7 +150,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
         </li>;
       })}</ol>
       {plan.review && <p className="fine-print">{canReview(plan.review)
-        ? "The review is not one of the parts and does not start by itself. Ask for it on a part's page once that part has finished. For now a review covers that part's changes only."
+        ? "The review is not one of the parts and does not start by itself. Ask for it on the last part's page once that part has finished. It covers every part that one was built on."
         : `Review: ${planReviewer(plan.review)}`}</p>}
       {first?.state === "CREATED" && <StartFirst task={first} onStarted={reread} />}
     </section>;

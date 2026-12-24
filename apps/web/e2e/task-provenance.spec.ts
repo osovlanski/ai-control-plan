@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { TaskProvenance } from "../src/api.js";
-import { A, B, boot, type Harness } from "./harness.js";
+import { A, B, boot, type Harness, openTile } from "./harness.js";
 
 // tlm-03 (Web half): task detail shows the plane's provenance read and the task's links, as served.
 let h: Harness;
@@ -38,7 +38,7 @@ function seedHandoff(taskId: string) {
 async function open(context: BrowserContext, taskId: string) {
   const page = await h.openApp(context);
   await page.goto(`${h.origin}/#/missions/${taskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Provenance", exact: true }).click();
+  await openTile(page, "Agent", "Where each run started from");
   return page;
 }
 const panel = (page: Page) => page.getByRole("region", { name: "Task provenance", exact: true });
@@ -152,7 +152,7 @@ test("either read failing leaves the other shown, and says why", async ({ contex
   // A plane older than API 2.12 answers the provenance route with 404; the links read still shows.
   await page.route("**/api/tasks/*/provenance", route => route.fulfill({ status: 404, contentType: "application/json", body: '{"error":"not found"}' }));
   await page.goto(`${h.origin}/#/missions/${task.taskId}`);
-  await page.locator(".task-detail").getByRole("button", { name: "Provenance", exact: true }).click();
+  await openTile(page, "Agent", "Where each run started from");
   await expect(panel(page)).toContainText("Provenance unavailable in this read (HTTP 404)");
   await expect(panel(page).getByRole("region", { name: "Run provenance" })).toHaveCount(0);
   await expect(panel(page).getByRole("region", { name: "Linked issues and PRs" })).toContainText("No issue or PR is linked to this task.");
@@ -161,7 +161,7 @@ test("either read failing leaves the other shown, and says why", async ({ contex
   await page.unroute("**/api/tasks/*/provenance");
   await page.route("**/api/tasks/*/links", route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ taskId: task.taskId }) }));
   await page.reload();
-  await page.locator(".task-detail").getByRole("button", { name: "Provenance", exact: true }).click();
+  await openTile(page, "Agent", "Where each run started from");
   await expect(panel(page).getByRole("region", { name: "Run provenance" })).toContainText("Runs (2)");
   await expect(panel(page).getByRole("region", { name: "Linked issues and PRs" })).toContainText("not the API 2.13 shape, so none are shown: links is not a list");
   // The browser logs the intercepted 404 itself; that one is expected here, nothing else is.

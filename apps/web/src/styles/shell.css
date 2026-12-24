@@ -349,14 +349,6 @@ a {
   border-radius: 50%;
   background: currentColor;
 }
-button.verification-chip {
-  font-family: inherit;
-  font-size: 11px;
-  line-height: inherit;
-  cursor: pointer;
-}
-button.verification-chip:hover { border-color: var(--tone, var(--text-3)); }
-button.verification-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .eyebrow {
   font-size: 11px;
   letter-spacing: 0.14em;

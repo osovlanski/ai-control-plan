@@ -93,7 +93,7 @@ export class ReviewService {
     }
     this.refuseTarget(targetId);
     await this.d.settled(targetId);
-    const read = await this.d.diffs.forTask(targetId, source?.base_sha);
+    const read = await this.d.diffs.forTask(targetId, source?.base_sha ?? this.firstBase(targetId));
     if (!read) throw new ReviewError(404, "not_found", "not found");
     if (!read.available) {
       throw read.reason === "no-repository" ? new ReviewError(409, "no_repository", "the task has no repository, so there is no commit to review")
@@ -205,10 +205,32 @@ export class ReviewService {
     return this.d.db.prepare(`SELECT ${COLUMNS} FROM task_reviews WHERE id = (SELECT review_id FROM task_review_fixes WHERE fix_task_id = ?)`).get(taskId) as ReviewRow | undefined;
   }
 
-  /** The task a chain of fixes began with: it holds what the person asked for. */
+  /**
+   * The task that holds what the person asked for: where a chain of fixes began, and for a part built on
+   * other parts of a split task, the task that was split.
+   */
   private origin(taskId: string): string {
     for (let r = this.fixedReview(taskId); r; r = this.fixedReview(taskId)) taskId = r.target_task_id;
-    return taskId;
+    const parent = this.d.tasks.get(taskId)!.parent_task_id;
+    return parent && this.builtOn(taskId).length ? parent : taskId;
+  }
+
+  /**
+   * The parts whose work is in this part's commit, nearest first. Each part records the one sibling it
+   * started from; any other it waited on is an ancestor of that one (`sibling-base.ts`), so the walk is a line.
+   */
+  private builtOn(taskId: string): string[] {
+    const from = this.d.db.prepare(`SELECT json_extract(e.payload, '$.from') AS id FROM scheduler_events e JOIN tasks t ON t.id = e.task_id
+      WHERE e.task_id = ? AND e.type = 'dependency.base' AND json_extract(e.payload, '$.baseCommit') = t.base_ref ORDER BY e.rowid DESC LIMIT 1`);
+    const parts: string[] = [];
+    for (let id: string | undefined = taskId; (id = (from.get(id) as { id: string | null } | undefined)?.id ?? undefined) && !parts.includes(id);) parts.push(id);
+    return parts;
+  }
+
+  /** Where the first of those parts began. Undefined for a task that was built on no other. */
+  private firstBase(taskId: string): string | undefined {
+    const first = this.builtOn(taskId).at(-1);
+    return first === undefined ? undefined : this.d.tasks.get(first)!.base_ref ?? undefined;
   }
 
   private latestSha(taskId: string): string | null {
@@ -261,9 +283,10 @@ export class ReviewService {
       : new ReviewError(422, "reviewer_not_eligible", `${named} cannot run now: ${failures.join("; ")}`, { candidates });
   }
 
-  /** Everyone who ran on the task, or on the work it fixes. Independence is about who did the work, not who was asked to. */
+  /** Everyone who ran on the task, on the parts it was built on, or on the work it fixes. Independence is about who did the work, not who was asked to. */
   private implementersOf(taskId: string, source?: ReviewRow): ReviewImplementer[] {
-    const runs = this.d.db.prepare("SELECT assistant_id, model_resolved FROM runs WHERE task_id = ? ORDER BY started_at, rowid").all(taskId) as Array<{ assistant_id: string; model_resolved: string | null }>;
+    const ran = this.d.db.prepare("SELECT assistant_id, model_resolved FROM runs WHERE task_id = ? ORDER BY started_at, rowid");
+    const runs = [...this.builtOn(taskId).reverse(), taskId].flatMap((id) => ran.all(id) as Array<{ assistant_id: string; model_resolved: string | null }>);
     const known = new Map(this.d.assistants().map((a) => [a.id, a]));
     const earlier = source ? JSON.parse(source.implementers_json) as ReviewImplementer[] : [];
     const out = new Map(earlier.map((i) => [`${i.assistantId}\0${i.vendor}`, i]));

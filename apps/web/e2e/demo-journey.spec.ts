@@ -371,8 +371,8 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await page.setViewportSize(phone);
   await page.goto(`${h.origin}/#/missions/${task3}`);
   await page.reload();
-  await expect(page.getByRole("heading", { name: task3, exact: true })).toBeVisible();
-  await expect(page.getByText("No events yet.")).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(task3);
+  await expect(page.getByRole("group", { name: "Mission details" }).getByRole("button", { name: /^Time/ })).toHaveCount(0); // nothing has happened yet
   // The lock: the tab goes hidden, the network drops, and every live frame is lost before the page sees it.
   await page.evaluate(() => { const w = window as unknown as PhoneWindow; w.__dropFrames = true; w.__hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
   await context.setOffline(true);
@@ -521,7 +521,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   expect(h.built.tasks.get(task4)?.state).toBe("CREATED");
   const { transcript: startTranscript } = await aos("10b-start", "task", "start", task4, "--assistant", B);
   await page.goto(`${h.origin}/#/missions/${task4}`);
-  await expect(page.getByRole("heading", { name: task4, exact: true })).toBeVisible();
+  await expect(page.locator(".task-detail-id")).toHaveText(task4);
   const mission = page.getByRole("main");
   await expect(mission.getByRole("link", { name: "Source idea", exact: true })).toHaveAttribute("href", new RegExp(idea.id + "$"));
   const cliApproval = mission.getByRole("group", { name: "Approval requested" });
