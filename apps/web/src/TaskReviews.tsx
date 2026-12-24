@@ -1,10 +1,10 @@
 /**
  * Reviews of a mission (API 2.48), in task detail: `GET /api/tasks/:id/reviews` printed as served, and the
- * two starts a person can make from it, a review and a fix round (API 2.49). The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
+ * starts a person can make from it: a review, a fix round (API 2.49), and a loop of both (API 2.51). The verdict is the plane's and is never recomputed here; the reviewer's score is shown as
  * what it is, a trend that decides nothing. A reviewer's text is untrusted and is only ever text.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReviewFinding, ReviewVerdictStatus, TaskReview, TaskReviews as Reviews } from "@agent-plane/core";
+import { REVIEW_LOOP_MAX_ROUNDS, REVIEW_LOOP_STOP_TEXT, type ReviewFinding, type ReviewLoop, type ReviewVerdictStatus, type TaskReview, type TaskReviews as Reviews } from "@agent-plane/core";
 import { api, ApiError } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
@@ -29,6 +29,8 @@ export function reviewsProblem(body: unknown, taskId: string): string | null {
   if (!isObject(body)) return "not an object";
   if (body.taskId !== taskId) return `taskId is ${JSON.stringify(body.taskId)}`;
   if (!Array.isArray(body.reviews)) return "reviews is not a list";
+  // Absent on a plane older than API 2.51.
+  if (body.loop != null && (!isObject(body.loop) || !["running", "passed", "stopped"].includes(String(body.loop.state)) || typeof body.loop.tipTaskId !== "string")) return "the review loop has no known state";
   for (const v of body.reviews as unknown[]) {
     const r = isObject(v) ? v : {};
     const name = `review ${JSON.stringify(r.id)}`;
@@ -138,17 +140,44 @@ function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void })
   );
 }
 
+/** The loop in one line: what it is doing or why it ended, and where the work is now. */
+function LoopLine({ loop, taskId, onStarted }: { loop: ReviewLoop; taskId: string; onStarted?: () => void }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const n = `${loop.rounds} of ${loop.maxRounds} reviews started`;
+  const text = loop.state === "running" ? `Reviewing until it passes · ${n}${loop.detail ? ` · waiting: ${loop.detail}` : ""}`
+    : loop.state === "passed" ? `Passed after ${loop.rounds === 1 ? "1 review" : `${loop.rounds} reviews`}`
+    : `Stopped: ${loop.reason ? REVIEW_LOOP_STOP_TEXT[loop.reason] ?? loop.reason : "no reason recorded"} · ${n}${loop.detail ? ` · ${loop.detail}` : ""}`;
+  return (
+    <div className="task-plan-actions" role="group" aria-label="Review loop" data-loop={loop.state}>
+      <span role="status">{text}{loop.tipTaskId !== taskId && <> · the work is now in <Mission id={loop.tipTaskId} /></>}</span>
+      {loop.state === "running" && onStarted && <Button variant="secondary" onClick={() => {
+        setFailed(null);
+        void api.stopReviewLoop(taskId).catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e))).finally(onStarted);
+      }}>Stop after this step</Button>}
+      {failed && <p role="alert" className="error">Not stopped: {failed}</p>}
+    </div>
+  );
+}
+
 /** `onStarted` runs after a start was tried. Without it the view only shows. */
 export function ReviewsView({ body, stopped = false, onStarted }: { body: Reviews; stopped?: boolean; onStarted?: () => void }) {
   const running = body.reviews.some((r) => r.state === "running");
+  const looping = body.loop?.state === "running";
+  // A running loop makes the next start itself, so nothing else offers one.
+  const act = looping ? undefined : onStarted;
+  const canStart = act && stopped && !running && !body.reviewOf;
   return (
     <>
+      {body.loop && <LoopLine loop={body.loop} taskId={body.taskId} onStarted={onStarted} />}
       {body.fixOf && <p>This mission fixes what round {body.fixOf.round} found in <Mission id={body.fixOf.taskId} />. A review here reads the whole change.</p>}
       {body.reviewOf && <p>This mission is a review of <Mission id={body.reviewOf} />. Its verdict is shown there.</p>}
       <h3>Reviews ({body.reviews.length})</h3>
       {body.reviews.length === 0 ? <p className="fine-print">No review of this mission.</p>
-        : <ol className="prov-list" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} onStarted={onStarted} />)}</ol>}
-      {onStarted && stopped && !running && !body.reviewOf && <StartRound label={body.reviews.length ? "Review again" : "Ask for a review"} secondary={body.reviews.length > 0} onStarted={onStarted}
+        : <ol className="prov-list" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} onStarted={act} />)}</ol>}
+      {canStart && body.loop !== undefined && body.reviews[0]?.verdict.status !== "pass" && <StartRound label="Review until it passes" onStarted={act}
+        note={`Another vendor's agent reviews, the agent that did the work fixes, and it repeats: up to ${REVIEW_LOOP_MAX_ROUNDS} reviews. It stops early if a fix does not help. It uses both agents' quota and merges nothing.`}
+        run={() => api.startReviewLoop(body.taskId)} />}
+      {canStart && <StartRound label={body.reviews.length ? "Review once more" : "Review once"} secondary onStarted={act}
         note="Starts a read-only run by an agent of another vendor on this mission's latest commit. It uses that agent's quota."
         run={(assistantId) => api.startReview(body.taskId, assistantId)} />}
     </>
@@ -174,7 +203,7 @@ export function TaskReviews({ taskId, state, refreshKey }: { taskId: string; sta
     }
   }, [taskId]);
   useEffect(() => { void read(); }, [read, refreshKey]);
-  const moving = body?.reviews.some((r) => r.state === "running" || (r.fix && !FINISHED_STATES.has(r.fix.state))) ?? false;
+  const moving = body?.loop?.state === "running" || !!body?.reviews.some((r) => r.state === "running" || (r.fix && !FINISHED_STATES.has(r.fix.state)));
   useEffect(() => {
     if (!moving) return;
     const poller = startPolling(read, ROUND_POLL_MS, { firstIn: ROUND_POLL_MS });

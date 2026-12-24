@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ReviewFinding, TaskReview, TaskReviews } from "@agent-plane/core";
+import type { ReviewFinding, ReviewLoop, TaskReview, TaskReviews } from "@agent-plane/core";
 import { bySeverity, nameable, reviewsProblem, ReviewsView } from "./TaskReviews.js";
 
 const finding = (id: string, severity: ReviewFinding["severity"]): ReviewFinding =>
@@ -18,7 +18,7 @@ function review(over: Partial<TaskReview> = {}): TaskReview {
     verdict: { status: "changes_requested", reasons: ["blocking findings: F2"] }, fix: null, canFix: true, ...over,
   };
 }
-const body = (...reviews: TaskReview[]): TaskReviews => ({ taskId: "t1", reviewOf: null, fixOf: null, reviews });
+const body = (...reviews: TaskReview[]): TaskReviews => ({ taskId: "t1", reviewOf: null, fixOf: null, loop: null, reviews });
 const html = (b: TaskReviews) => renderToStaticMarkup(<ReviewsView body={b} />);
 
 describe("mission reviews (API 2.48)", () => {
@@ -42,16 +42,34 @@ describe("mission reviews (API 2.48)", () => {
 
   it("offers a start only where the plane says one is possible", () => {
     const act = (b: TaskReviews, stopped = true) => renderToStaticMarkup(<ReviewsView body={b} stopped={stopped} onStarted={() => undefined} />);
-    expect(act(body())).toContain("Ask for a review");
-    expect(act(body(), false)).not.toContain("Ask for a review");
-    expect(act({ ...body(), reviewOf: "t0" })).not.toContain("Ask for a review");
-    expect(act(body(review()))).toMatch(/Fix the findings.*Review again/s);
+    expect(act(body())).toContain("Review once");
+    expect(act(body(), false)).not.toContain("Review once");
+    expect(act({ ...body(), reviewOf: "t0" })).not.toContain("Review once");
+    expect(act(body(review()))).toMatch(/Fix the findings.*Review once more/s);
     expect(act(body(review({ canFix: false, state: "running" })))).not.toContain("<button");
     const fixed = act(body(review({ canFix: false, fix: { taskId: "t3", state: "RUNNING" } })));
     expect(fixed).toContain('href="#/missions/t3"');
     expect(fixed).not.toContain("Fix the findings");
     expect(act({ ...body(), fixOf: { taskId: "t0", round: 2 } })).toContain("This mission fixes what round 2 found in");
     expect(html(body(review()))).not.toContain("<button"); // the read-only view
+  });
+
+  it("shows a loop in one line, and leaves every start to it while it runs", () => {
+    const loop: ReviewLoop = { id: "loop_1", taskId: "t1", tipTaskId: "t1", state: "running", reason: null, detail: null, rounds: 1, maxRounds: 3, tokens: { used: 0, limit: null }, createdAt: "2026-12-24T00:00:00.000Z", completedAt: null };
+    const act = (over: Partial<ReviewLoop>, ...reviews: TaskReview[]) => renderToStaticMarkup(<ReviewsView body={{ ...body(...reviews), loop: { ...loop, ...over } }} stopped onStarted={() => undefined} />);
+    const running = act({}, review());
+    expect(running).toContain("1 of 3 reviews started");
+    expect(running).toContain("Stop after this step");
+    expect(running).not.toMatch(/Fix the findings|Review once|>Review until/);
+    const ended = act({ state: "stopped", reason: "no_progress", tipTaskId: "t5" }, review());
+    expect(ended).toContain("Stopped: a fix left as many blocking findings as before");
+    expect(ended).toContain('href="#/missions/t5"');
+    expect(ended).toMatch(/Review until it passes.*Review once more/s);
+    expect(act({ state: "passed" }, review({ verdict: { status: "pass", reasons: [] } }))).not.toContain("Review until it passes");
+    const older = { ...body() } as Partial<TaskReviews>;
+    delete older.loop;
+    expect(renderToStaticMarkup(<ReviewsView body={older as TaskReviews} stopped onStarted={() => undefined} />)).not.toContain("Review until it passes");
+    expect(reviewsProblem({ ...body(), loop: { state: "odd" } }, "t1")).toMatch(/loop/);
   });
 
   it("names only agents that independence alone kept out", () => {

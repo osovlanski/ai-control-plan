@@ -76,8 +76,10 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
     await acceptance?.reconcileOnBoot();
     await scheduler.reconcileOnBoot();
     // API 2.48: a review that ended with the previous process still gets its verdict recorded.
-    await built.reviews.reconcile();
+    await built.reviews.reconcile((taskId) => built.reviewLoops.forget(taskId));
     built.releaseBoot();
+    // API 2.51: a loop takes its next step from wherever the last process left the work.
+    built.reviewLoops.start();
     // P0-7b (§C.5): a restored database gets its one reconciliation now, off the boot path. It reads
     // GitHub and the disk and launches nothing; a start stays refused until its report is read back.
     void restore.reconcileIfPending();
