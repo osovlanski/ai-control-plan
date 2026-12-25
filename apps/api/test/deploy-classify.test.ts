@@ -7,11 +7,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { KEPT_TABLES, classify as classifyPaths, whyNotAdditive } from "../../../scripts/deploy-classify.mjs";
 import { openDb } from "../src/db/index.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const script = path.join(repoRoot, "scripts/deploy-classify.mjs");
+const { KEPT_TABLES, classify: classifyPaths, whyNotAdditive } = await import(script) as {
+  KEPT_TABLES: string[];
+  classify: (paths: string[], versions: { apiBefore: string; apiAfter: string }) => { class: string };
+  whyNotAdditive: (sql: string) => string | null;
+};
 const root = mkdtempSync(path.join(tmpdir(), "deploy-classify-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
