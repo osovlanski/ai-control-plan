@@ -2542,7 +2542,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         .prepare(
           `SELECT id, provider_request_id, state, decision, answered_by, answered_at, delivered_at,
                   delivery_note, settled_reason, answers, grant_key, remembered_at, revoked_at, created_at, updated_at
-             FROM approvals WHERE session_id = ? ORDER BY created_at, id`,
+             FROM approvals LEFT JOIN approval_replies ON approval_id = id WHERE session_id = ? ORDER BY created_at, id`,
         )
         .all(req.params.id) as Array<Record<string, unknown>>
     ).map((a) => ({

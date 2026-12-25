@@ -115,6 +115,7 @@ describe("migrations", () => {
       "acceptance_runs",
       "admission_audit", "admission_permits",
       "agent_specs",
+      "approval_replies",
       "approvals",
       "asset_shadow_log",
       "asset_usage",

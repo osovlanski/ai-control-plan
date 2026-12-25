@@ -70,7 +70,7 @@ describe("answer", () => {
 
   it("never remembers a request without a key, nor a no", () => {
     expect(() => approvals.answer(S, "prq-1", "approved", "user", { remember: true })).toThrow(/only be answered once/);
-    db.prepare("UPDATE approvals SET grant_key = 'edits'").run();
+    db.prepare("INSERT INTO approval_replies (approval_id, grant_key) SELECT id, 'edits' FROM approvals").run();
     expect(() => approvals.answer(S, "prq-1", "denied", "user", { remember: true })).toThrow(/only an approval/);
     expect(approvals.isRemembered(S, "edits")).toBe(false);
     approvals.answer(S, "prq-1", "approved", "user", { remember: true });
