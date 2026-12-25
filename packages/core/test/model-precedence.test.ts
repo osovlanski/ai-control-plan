@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { MODEL_PRECEDENCE, pickModel, type ModelPrecedenceInputs } from "../src/model-precedence.js";
 
 describe("pickModel (decision D2: one model order, the task's override first)", () => {
-  const values = { "task-override": "t", "stage-override": "s", "k13-applied": "k", default: "d" } as const;
-  // Every subset of the four sources.
-  const subsets = Array.from({ length: 16 }, (_, mask) =>
+  const values = { "task-override": "t", "stage-override": "s", "k13-applied": "k", "task-size": "z", default: "d" } as const;
+  // Every subset of the five sources.
+  const subsets = Array.from({ length: 32 }, (_, mask) =>
     Object.fromEntries(MODEL_PRECEDENCE.filter((_, i) => mask & (1 << i)).map((s) => [s, values[s]])) as ModelPrecedenceInputs);
 
   it.each(subsets)("%o picks the highest-ranked source present", (inputs) => {
@@ -22,6 +22,6 @@ describe("pickModel (decision D2: one model order, the task's override first)", 
   });
 
   it("the order is the one the composer and the launch both document", () => {
-    expect(MODEL_PRECEDENCE).toEqual(["task-override", "stage-override", "k13-applied", "default"]);
+    expect(MODEL_PRECEDENCE).toEqual(["task-override", "stage-override", "k13-applied", "task-size", "default"]);
   });
 });

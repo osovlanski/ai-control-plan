@@ -23,7 +23,7 @@ import { hasCodexRelay, explainRoute, persistRoutingDecision, route, routeInputs
 
 /** `pickModel`'s source names as stage 2's `modelSource` (the composer's names predate D2). */
 const COMPOSER_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, ModelSource>> = {
-  "task-override": "intent-override", "stage-override": "stage-override", "k13-applied": "k13-applied", default: "manifest-first",
+  "task-override": "intent-override", "stage-override": "stage-override", "k13-applied": "k13-applied", "task-size": "task-size", default: "manifest-first",
 };
 
 /**
@@ -207,12 +207,13 @@ export class RouteHarnessModelPort implements HarnessModelPort {
 
     // Model order (§2 stage 2, decision D2): one rule for the composer and the launch, `pickModel`
     // in core — the task's model override, the operator's stage-2 override, a selector K13
-    // committed in applied mode for this assistant, the manifest's first model.
+    // committed in applied mode for this assistant, the small-task rule, the manifest's first model.
     const applied = recommendation?.applied?.assistantId === chosenId ? recommendation.applied.selector : undefined;
     const picked = pickModel({
       "task-override": inputs.intent.overrides?.model,
       "stage-override": override?.model,
       "k13-applied": applied,
+      "task-size": explanation.taskSize?.small ? explanation.taskSize.selector : undefined,
       default: explanation.costModel ?? explanation.accountModel ?? manifest.core.models[0]?.id,
     });
     const pick = picked

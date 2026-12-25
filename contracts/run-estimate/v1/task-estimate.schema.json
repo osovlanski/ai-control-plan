@@ -53,7 +53,7 @@
               "minLength": 1
             },
             "source": {
-              "enum": ["default", "task-override", "stage-override", "k13-applied", "cost-routing", "account-catalog", "unrecorded"]
+              "enum": ["default", "task-override", "stage-override", "k13-applied", "task-size", "cost-routing", "account-catalog", "unrecorded"]
             },
             "shadowSuggestion": {
               "type": "string",

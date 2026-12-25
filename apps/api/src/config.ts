@@ -178,6 +178,12 @@ export interface WorkspaceConfig {
    */
   models?: {
     costRouting?: { preferLowerCost?: boolean; maxTaskUsd?: number };
+    /**
+     * Small, low-risk tasks run on a lighter model of the chosen assistant (`task-size-v1`). On unless
+     * this is `false`; a pinned model always wins. It reads the request's text only, so it is not K13
+     * and has none of its gates.
+     */
+    smallTaskRule?: boolean;
     selection?: {
       /**
        * Automatic model selection. Default FALSE and fail-closed: shadow is the
@@ -641,6 +647,8 @@ export interface ResolvedExecutionConfig {
 /** The resolved model block — always present, always fail-closed by default. */
 export interface ResolvedModelsConfig {
   costRouting?: NonNullable<NonNullable<WorkspaceConfig["models"]>["costRouting"]>;
+  /** Present only when the operator turned the small-task rule off. */
+  smallTaskRule?: false;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
 
@@ -1131,7 +1139,11 @@ function resolveModels(file: WorkspaceConfig["models"], configPath: string): Res
     (cost.maxTaskUsd !== undefined && (!Number.isFinite(cost.maxTaskUsd) || cost.maxTaskUsd <= 0)))) {
     throw new Error(`${configPath}: models.costRouting takes preferLowerCost (boolean) and maxTaskUsd (positive finite USD)`);
   }
+  if (file?.smallTaskRule !== undefined && typeof file.smallTaskRule !== "boolean") {
+    throw new Error(`${configPath}: models.smallTaskRule must be true or false`);
+  }
   return {
+    ...(file?.smallTaskRule === false ? { smallTaskRule: false as const } : {}),
     ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),
     selection: {
       enabled: selection?.enabled === true,

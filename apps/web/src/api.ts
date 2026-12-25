@@ -297,6 +297,8 @@ export interface RoutingExplanation {
   userOverride?: string;
   /** K13 model recommendation, recorded on the decision (§4.4.3). */
   modelRecommendation?: ModelRecommendation;
+  /** The small-task rule's reading (API 2.62). With a selector, an unpinned run uses that model. */
+  taskSize?: { small: boolean; rule: string; selector?: string };
 }
 
 export interface TaskEvent {
@@ -511,7 +513,7 @@ export interface OperatorPlanPart {
   modelStatus: "ranked" | "no-clear-winner" | "no-evidence" | "withheld-classification";
   proposal: { assistantId: string; model: string } | null;
   /** API 2.58: what a part without a proposal would run on, as things stand. */
-  expected?: { assistantId: string; model: string } | null;
+  expected?: { assistantId: string; model: string; because?: "task-size" } | null;
 }
 export interface OperatorPlan {
   taskId: string;

@@ -1,4 +1,4 @@
-import type { AssistantId, ModelRecommendation, TaskIntent } from "@agent-plane/core";
+import { decideTaskSize, type AssistantId, type ModelRecommendation, type TaskIntent } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { freshAccountCatalog } from "./account-catalog.js";
@@ -6,7 +6,7 @@ import type { ModelCatalogService } from "./model-catalog.js";
 import { recommendModel } from "./model-selection.js";
 import { QuotaProjection } from "./quota.js";
 import type { Registry } from "./registry.js";
-import { route, runtimePolicyFailures, type RouteCandidate } from "./router.js";
+import { harnessIdOf, route, runtimePolicyFailures, type RouteCandidate } from "./router.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { TelemetryService } from "./telemetry.js";
 
@@ -60,18 +60,25 @@ function standingRoute(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskInt
   }, candidates);
 }
 
+/** `because` is set when a rule, and not the assistant's own default, named the model. */
+export interface StandingDefault { assistantId: string; model: string; because?: "task-size" }
+
 /**
- * What work without a pinned model would run on: the assistant the router picks today and the first model it lists,
- * which is the composer's default. Null whenever something else decides the model: no composer (the CLI's own default),
+ * What work without a pinned model would run on: the assistant the router picks today, and the small-task model or the
+ * first model it lists, as the composer would choose. Null whenever something else decides the model: no composer (the CLI's own default),
  * cost routing, an account catalog, or K13 switched on. A forecast, never a commitment.
  */
-export function standingDefault(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskIntent["profile"]): { assistantId: string; model: string } | null {
+export function standingDefault(deps: Omit<PreviewModelDeps, "catalog">, intent: Pick<TaskIntent, "goal" | "constraints" | "profile" | "planPart">): StandingDefault | null {
   const { config } = deps;
   if (!config.composer.enabled || config.models.costRouting || config.models.selection.enabled) return null;
-  const chosen = standingRoute(deps, profile, "work").chosen;
+  const chosen = standingRoute(deps, intent.profile, "work").chosen;
   if (!chosen || freshAccountCatalog(config, chosen, "plane", deps.now())) return null;
-  const model = deps.registry.list().find((a) => a.id === chosen)?.manifestParsed?.core.models[0]?.id;
-  return model ? { assistantId: String(chosen), model } : null;
+  const manifest = deps.registry.list().find((a) => a.id === chosen)?.manifestParsed;
+  const model = manifest?.core.models[0]?.id;
+  if (!model) return null;
+  const size = config.models.smallTaskRule === false ? undefined
+    : decideTaskSize({ intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id) });
+  return size?.small ? { assistantId: String(chosen), model: size.selector, because: "task-size" } : { assistantId: String(chosen), model };
 }
 
 /** Recommends a model for one preview part, or answers undefined when K13 cannot run. */

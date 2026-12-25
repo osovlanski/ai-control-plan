@@ -78,6 +78,7 @@ function legacyEstimateModel(s: RunEstimate["subject"]): ModelReadout {
   const shadow = /^assistant default \(K13 shadow suggests (.+); not applied\)$/.exec(s.modelSource);
   const source = s.modelSource === "task override (requested selector)" ? "task-override"
     : s.modelSource === "routing (K13 applied)" ? "k13-applied"
+    : s.modelSource === "routing (small, low-risk task)" ? "task-size"
     : s.modelSource === "routing (cost estimate)" ? "cost-routing"
     : s.modelSource === "routing (account catalog)" ? "account-catalog"
     : s.modelSource === "assistant default" || shadow ? "default" : "unrecorded";
