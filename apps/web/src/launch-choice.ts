@@ -19,7 +19,9 @@ export function launchChoice(explanation: RoutingExplanation, assistantId: strin
   const observed = model ? recommendation?.candidates.find(c => c.assistantId === assistantId && c.selector === model)?.identity.effort : undefined;
   const usual = observed?.basis === "observed-effort" ? observed.value : null;
   const headline = [who, model ? modelName(model) : null, effort ? `${effort} effort` : null].filter(Boolean).join(" · ");
+  // The person sees a lighter model than usual, so say why.
+  const small = model && explanation.taskSize?.small && explanation.taskSize.selector === model ? `Small, low-risk task, so it runs on ${modelName(model)}.` : null;
   const open = [model ? null : "model", effort ? null : "effort"].filter(Boolean).join(" and ");
-  if (!open) return { headline, note: null };
-  return { headline, note: `${who} picks the ${open} when it starts.${!effort && usual ? ` Its recent runs used ${usual} effort.` : ""}` };
+  if (!open) return { headline, note: small };
+  return { headline, note: `${small ? `${small} ` : ""}${who} picks the ${open} when it starts.${!effort && usual ? ` Its recent runs used ${usual} effort.` : ""}` };
 }

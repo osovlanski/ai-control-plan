@@ -237,11 +237,11 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
-  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', default: 'revision',
+  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-size': 'task-size', default: 'revision',
 };
 
 /** `composer.requireRevision` is on and a start that is not a review carries no revision. Nothing was started. */
@@ -351,12 +351,13 @@ export class Orchestrator {
    *  2. an operator's stage-2 model override;
    *  3. the model an ACTIVE K13 decision committed, read back from the durable
    *     routing decision this dispatch already owns;
-   *  4. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
+   *  4. the small-task rule's model, read back from the same routing decision;
+   *  5. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
    *     failover recomposes, so its destination's own revision applies.
    *
-   * A bound revision's `model.primary` IS the composer's answer to 2–4 (stage 2 ran this order), so
-   * with a revision bound, 2 and 3 take part only as the revision recorded them: a stage-2 override
-   * its decision records, a K13 selector equal to its model. A run therefore requests the task's
+   * A bound revision's `model.primary` IS the composer's answer to 2–5 (stage 2 ran this order), so
+   * with a revision bound, 2 to 4 take part only as the revision recorded them: a stage-2 override
+   * its decision records, a K13 or small-task selector equal to its model. A run therefore requests the task's
    * override or the revision's model, never a third. When the task's override differs from the
    * revision's model (a revision reused by another task), `revisionModel` names the outranked one.
    *
@@ -380,9 +381,10 @@ export class Orchestrator {
         'task-override': taskOverride,
         'stage-override': revision.stageOverride,
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
+        'task-size': routeModels?.small !== undefined && routeModels.small === revision.model ? routeModels.small : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied, default: routeModels?.costModel ?? routeModels?.accountModel });
+      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
     this.assertRoutingCost(taskId, routeModels, picked?.id, revision?.maxCostUsd);
     if (!picked) return undefined;
     const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
@@ -466,11 +468,11 @@ export class Orchestrator {
     const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
       .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
     if (row?.chosen_assistant_id !== assistantId) return undefined;
-    const { accountModel, costModel, remainingUsd, candidates, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const { accountModel, costModel, remainingUsd, candidates, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
     const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
-    return { accountModel, applied, costModel, remainingUsd, highUsd };
+    return { accountModel, applied, small: taskSize?.small ? taskSize.selector : undefined, costModel, remainingUsd, highUsd };
   }
 
   private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {
