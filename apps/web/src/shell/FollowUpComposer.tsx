@@ -10,7 +10,7 @@
  *     id, so a lost answer can never produce a second message.
  */
 import { useEffect, useId, useState } from "react";
-import { api, type SessionInput } from "../api.js";
+import { api, failureText, repeatLostWrite, type SessionInput } from "../api.js";
 import { composerKey } from "../chat-send.js";
 
 const newClientMessageId = (): string =>
@@ -40,11 +40,11 @@ export function FollowUpComposer({ enabled, sessionId, inputs = [], onSent }: {
     // An answer only speaks for the message it belongs to; the box may already hold the next one.
     const settle = (next: () => Draft) => setDraft(now => now.id === id ? next() : now);
     try {
-      await api.sendSessionInput(sessionId, { clientMessageId: id, text });
+      await repeatLostWrite(() => api.sendSessionInput(sessionId, { clientMessageId: id, text }));
       settle(empty);
       onSent?.();
     } catch (err) {
-      settle(() => ({ id, text, phase: "editing", error: err instanceof Error ? err.message : String(err) }));
+      settle(() => ({ id, text, phase: "editing", error: failureText(err) }));
     }
   };
 
@@ -63,6 +63,6 @@ export function FollowUpComposer({ enabled, sessionId, inputs = [], onSent }: {
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
       </button>
     </div>
-    {draft.error && <p className="error" role="alert">Not confirmed: {draft.error}. Press Send again; it can't arrive twice.</p>}
+    {draft.error && <p className="error" role="alert">Not confirmed: {draft.error} Press Send again; it can't arrive twice.</p>}
   </form></div>;
 }

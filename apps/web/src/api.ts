@@ -573,8 +573,8 @@ export function failureText(e: unknown): string {
 const LOST_ANSWER_WAITS_MS = [500, 1_500];
 
 /**
- * Repeats a write whose answer never arrived. Only for a request that carries an idempotency key: the plane then
- * returns the first answer instead of doing the work twice, or says the first one is still being handled.
+ * Repeats a write whose answer never arrived. Only for a request that stores nothing, or one that carries its
+ * own key: the plane then returns the first answer instead of doing the work twice, or says the first one is still being handled.
  * An answer from the plane, including a refusal, is never repeated.
  */
 export async function repeatLostWrite<T>(write: () => Promise<T>, waits: readonly number[] = LOST_ANSWER_WAITS_MS): Promise<T> {
@@ -782,8 +782,9 @@ export const api = {
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
   createTask: (body: MissionRequest & { wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; draftId?: string }) =>
     req<{ taskId: string; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
-  /** `on` asks what the mission would be on another agent. */
-  previewTask: (body: MissionRequest & { on?: string }) => req<MissionPreview>("/api/tasks/preview", { method: "POST", body: JSON.stringify(body) }),
+  /** `on` asks what the mission would be on another agent. It stores nothing, so a lost answer is simply asked for again. */
+  previewTask: (body: MissionRequest & { on?: string }) =>
+    repeatLostWrite(() => req<MissionPreview>("/api/tasks/preview", { method: "POST", body: JSON.stringify(body) })),
   /** conversation-v1 (API 2.42): the chat a mission belongs to, root first. Any mission id answers for its chat. */
   conversation: (id: string) => req<Conversation>(`/api/conversations/${encodeURIComponent(id)}`),
   route: (id: string, assistantId?: string) =>

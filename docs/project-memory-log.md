@@ -1725,3 +1725,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A repository named `chat` in the allowlist is where questions run. The composer picks it alone, hides it from the list and says "Question, no repository". A chat that lost its code repository asks again and never falls back to `chat`.
 - Replying mid-run: Claude Code confirms each message on stdout (`--replay-user-messages`), so it works when the CLI runs as the agent user, with no host change. A receipt that comes minutes later is still recorded (`awaitReceipt`). Off until `sessionInput.enabled: true`; Codex cannot take messages mid-run without its app-server option.
 - The CLI's replay of our own message must never become an agent event.
+
+## 2026-12-25: the first Send no longer fails when its answer is lost (SHIPPED)
+
+- On the box, over the private link, the first `POST /api/tasks/preview` of a Send lost its connection twice out of two (tailscaled: `proxy error: context canceled`, 0.1 s and 1 s after the plane got it). The second press passed. The browser side closed it; why is not known, and the plane and the relay path were ruled out.
+- Since API 2.57 a Send asks for a preview first, and that request was the one write that `repeatLostWrite` did not cover. It stores nothing, so it is repeated now. A reply to a running agent is repeated too: its client message id makes it one message.
+- "Approved. Checking that the agent picked it up" goes away when the mission ends.
