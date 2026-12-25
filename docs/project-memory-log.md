@@ -1736,3 +1736,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
 - It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
 - It is not in the digest: approving still creates the part without a pinned model.
+
+## 2026-12-25: a card follows the pull request's own changes, not whole files (PROPOSED)
+
+- #644 reached the phone without its card: after #643 was merged, "Update branch" combined the two sections that both had added to this log, and the card counted that as a change. Nearly every pull request adds here, so it would have happened again and again.
+- `content` in a card is now a hash of the paths, modes and added or removed lines. Merging `main` keeps a card unless it changes those. Line numbers and empty lines do not count.
+- Cards written before this are out of date, so an open pull request needs its card written again once.
