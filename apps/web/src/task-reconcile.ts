@@ -25,6 +25,8 @@ export interface StreamEvent {
 export interface PendingApproval {
   requestId: string;
   summary: string;
+  /** What "always" would cover; unknown until the session's row is read. */
+  rememberable?: "command" | "edits" | null;
 }
 
 /** `(run, seq)` is unique in the `events` table and is what both the stream and `/events` carry. */
@@ -96,7 +98,8 @@ export function pendingApprovals(input: {
   if (input.sessions.length > 0) {
     return input.sessionDetails.flatMap(session => session.approvals
       .filter(approval => approval.state === "pending")
-      .map(approval => ({ requestId: approval.providerRequestId, summary: summaryFor(approval.providerRequestId) })));
+      .map(approval => ({ requestId: approval.providerRequestId, summary: summaryFor(approval.providerRequestId),
+        ...(approval.rememberable ? { rememberable: approval.rememberable } : {}) })));
   }
   if (TERMINAL.has(input.state)) return [];
   const lastOfRun = new Map<string, TaskEvent>();

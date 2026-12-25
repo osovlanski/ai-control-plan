@@ -51,7 +51,7 @@ const DEFAULT_SCRIPT: FakeScript = {
 interface FakeRunState {
   queue: EventQueue<NormalizedEvent>;
   cancelled: boolean;
-  pendingApproval?: { requestId: string; resolve: (approved: boolean) => void };
+  pendingApproval?: { requestId: string; resolve: (approved: boolean, answers?: string[]) => void };
   /** K9 scripted context observation (from `[FAKE:CONTEXT:…]` prompt markers). */
   context?: { unavailable: boolean; tokens?: number; window?: number };
   /** Set once a scripted `[FAKE:COMPACT]` boundary has fired — later samples show relief. */
@@ -63,6 +63,24 @@ interface FakeRunState {
 }
 
 const FAKE_CONTEXT_WINDOW = 200_000;
+
+/** The shape of the CLI's `AskUserQuestion` input. */
+const FAKE_QUESTIONS = {
+  questions: [
+    {
+      question: "What should \"the quota helper\" do? I found no spec for it in the code or the docs.", header: "Quota helper", multiSelect: false,
+      options: [
+        { label: "It was a sample goal", description: "This run came from trying the Operator with the sample text. I stop here and change nothing." },
+        { label: "Shared worst-window", description: "Add one function that picks the most-used quota window, and use it in the router." },
+        { label: "Headroom helper", description: "Add a new function that returns the remaining quota." },
+      ],
+    },
+    {
+      question: "Which checks should I run?", header: "Checks", multiSelect: true,
+      options: [{ label: "Unit tests", description: "Fast." }, { label: "Browser tests", description: "Slower." }],
+    },
+  ],
+};
 
 /**
  * Parse `[FAKE:CONTEXT:0.46]`, `[FAKE:CONTEXT:unavailable]`, `[FAKE:CONTEXT:nowindow]`
@@ -362,8 +380,25 @@ export class FakeAdapter implements AgentAdapter {
     // shaped as Claude's `canUseTool` request, so the pre-exec hook sees a real command line.
     for (const m of run.prompt.matchAll(/\[FAKE:BASH:([^\]]+)\]/g)) {
       if (state.cancelled) return this.finish(state, emit, false, "cancelled");
-      const approved = await this.requestApproval(runId as string, state, emit, { tool: "Bash", command: m[1]! });
+      const approved = await this.requestApproval(runId as string, state, emit, { tool: "Bash", input: { command: m[1]! } });
       if (!approved) return this.finish(state, emit, false, "denied");
+    }
+
+    // `[FAKE:ASKEDIT:<path>]`: approval of one file edit per marker (`{cwd}` is the run's workdir).
+    for (const m of run.prompt.matchAll(/\[FAKE:ASKEDIT:([^\]]+)\]/g)) {
+      if (state.cancelled) return this.finish(state, emit, false, "cancelled");
+      const file_path = m[1]!.replaceAll("{cwd}", run.workdir);
+      if (!(await this.requestApproval(runId as string, state, emit, { tool: "Edit", input: { file_path } }))) return this.finish(state, emit, false, "denied");
+    }
+
+    // `[FAKE:QUESTION]`: Claude's `AskUserQuestion`, one single choice and one multiple. The run then says
+    // which answers it got, or that there were none, and goes on either way, as Claude does.
+    if (run.prompt.includes("[FAKE:QUESTION]")) {
+      if (state.cancelled) return this.finish(state, emit, false, "cancelled");
+      let got: string[] | undefined;
+      await this.requestApproval(runId as string, state, emit, { tool: "AskUserQuestion", input: FAKE_QUESTIONS }, (answers) => { got = answers; });
+      const text = got ? `Your answers: ${got.join(" | ")}` : "You did not answer the questions.";
+      emit({ type: "message", summary: text, payload: { text } });
     }
 
     // `[FAKE:THINKING]`: a thinking summary first, shaped as the Claude adapter forwards one
@@ -462,16 +497,17 @@ export class FakeAdapter implements AgentAdapter {
     runId: string,
     state: FakeRunState,
     emit: (e: EmittedEvent) => void,
-    call: { tool: string; command: string } = { tool: "shell", command: "rm -rf ./dist" },
+    call: { tool: string; input: Record<string, unknown> } = { tool: "shell", input: { command: "rm -rf ./dist" } },
+    onAnswers?: (answers: string[] | undefined) => void,
   ): Promise<boolean> {
     const requestId = `apr_fake_${Math.random().toString(36).slice(2, 8)}`;
     emit({
       type: "approval.requested",
-      summary: `Fake tool wants to run \`${call.command}\``,
-      payload: { requestId, tool: call.tool, input: { command: call.command } },
+      summary: typeof call.input.command === "string" ? `Fake tool wants to run \`${call.input.command}\`` : `Allow ${call.tool}?`,
+      payload: { requestId, tool: call.tool, input: call.input },
     });
     return new Promise((resolve) => {
-      state.pendingApproval = { requestId, resolve };
+      state.pendingApproval = { requestId, resolve: (approved, answers) => { onAnswers?.(answers); resolve(approved); } };
     });
   }
 
@@ -493,7 +529,7 @@ export class FakeAdapter implements AgentAdapter {
     if (input.kind === "approval" && state.pendingApproval?.requestId === input.requestId) {
       const pending = state.pendingApproval;
       state.pendingApproval = undefined;
-      pending.resolve(input.approved);
+      pending.resolve(input.approved, input.answers);
       return;
     }
     throw new NotSupportedError(`no pending approval ${input.kind === "approval" ? input.requestId : ""}`);
