@@ -1767,3 +1767,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
 - The Codex SDK path gives no diff, only the path and kind of a change.
 - Event payload fields are additive, so there is no API version step.
+## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
+
+- Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
+- An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
