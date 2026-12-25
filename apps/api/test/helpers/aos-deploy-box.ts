@@ -4,7 +4,7 @@
 // "plane" is a small HTTP server that serves the release the unit's link points to, as the real one does.
 import { execFile, execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -77,6 +77,10 @@ export function box() {
   writeFileSync(path.join(work, ".gitignore"), "node_modules/\ndist/\n");
   mkdirSync(path.join(work, "packages/core/src"), { recursive: true });
   writeFileSync(path.join(work, "packages/core/src/contracts.ts"), 'export const CONTROL_PLANE_API_VERSION = "2.45";\n');
+  // The real migrations and the real code that runs them: the database below has all of them.
+  mkdirSync(path.join(work, "apps/api/src"), { recursive: true });
+  cpSync(path.join(repoRoot, "apps/api/src/db"), path.join(work, "apps/api/src/db"), { recursive: true });
+  writeFileSync(path.join(work, "apps/api/package.json"), '{ "name": "@agent-plane/api", "type": "module" }\n');
   g(work, "add", "-A"); g(work, "commit", "-q", "-m", "base");
   g(work, "remote", "add", "origin", origin);
   g(work, "push", "-q", "origin", "main");
@@ -144,9 +148,18 @@ export const lines = (out: string, kind: string) => out.split("\n").filter((l) =
 // ---- real runs -----------------------------------------------------------------------------------
 
 const PLANE = `
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 const release = realpathSync(process.env.OP);
+const Database = createRequire(${JSON.stringify(path.join(repoRoot, "apps/api/package.json"))})("better-sqlite3");
+const db = new Database(process.env.DB, { readonly: true });
+const ran = db.prepare("SELECT name FROM schema_migrations").pluck().all();
+db.close();
+if (readdirSync(release + "/apps/api/src/db/migrations").some((f) => !ran.includes(f))) {
+  execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", 'const { openDb } = await import(process.cwd() + "/src/db/index.ts"); openDb(process.env.DB).close();'], { cwd: release + "/apps/api" });
+}
 if (existsSync(release + "/BROKEN_BOOT")) process.exit(1);
 createServer((req, res) => {
   const send = (code, body = "") => { res.writeHead(code); res.end(body); };
@@ -174,11 +187,11 @@ echo "$verb $*" >> $S/calls
 case "$verb" in
   restart)
     [ ! -f $S/pid ] || { kill $(cat $S/pid) 2>/dev/null; while kill -0 $(cat $S/pid) 2>/dev/null; do sleep 0.05; done; }
-    OP=${b.op} PORT=${port} setsid node $S/plane.mjs > /dev/null 2>&1 < /dev/null &
+    OP=${b.op} DB=${b.dbPath} PORT=${port} setsid node $S/plane.mjs > /dev/null 2>&1 < /dev/null &
     echo $! > $S/pid; date '+%Y-%m-%d %H:%M:%S' > $S/since
-    for _ in $(seq 100); do kill -0 $(cat $S/pid) 2>/dev/null && ! (exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null || break; sleep 0.05; done
+    for _ in $(seq 200); do kill -0 $(cat $S/pid) 2>/dev/null && ! (exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null || break; sleep 0.05; done
     [ ! -f $S/on-restart ] || bash $S/on-restart ;;
-  start) [ ! -f $S/backup-fails ] || exit 1; touch $S/backed-up; [ ! -f $S/on-backup ] || bash $S/on-backup ;;
+  start) [ ! -f $S/backup-fails ] || exit 1; touch $S/backed-up; python3 -I $S/backup.py; [ ! -f $S/on-backup ] || bash $S/on-backup ;;
   show) case "$3" in
     ActiveState) kill -0 $(cat $S/pid) 2>/dev/null && echo active || echo failed ;;
     NRestarts) echo 0 ;;
@@ -186,10 +199,14 @@ case "$verb" in
     WorkingDirectory) echo ${b.op} ;;
   esac ;;
 esac; exit 0`);
+  const copy = path.join(b.dir, "backup.db");
+  writeFileSync(path.join(state, "backup.py"), `import sqlite3\na = sqlite3.connect(${JSON.stringify(b.dbPath)}); b = sqlite3.connect(${JSON.stringify(copy)})\na.backup(b); b.close()\n`);
   tool("journalctl", `
-case "$*" in *"-u aos-backup.service --since @"*) printf '{\n  "backup": {\n    "integrity": "ok"\n  },\n  "path": "/b/x.db",\n}\naos-backup: off-host copy done\n' ;; esac`);
+case "$*" in *"-u aos-backup.service --since @"*) printf '{\n  "backup": {\n    "integrity": "ok"\n  },\n  "path": "${copy}",\n}\naos-backup: off-host copy done\n' ;; esac`);
   tool("pnpm", `
 case "$*" in
+  *" exec node "*) cd apps/api && mkdir -p node_modules && ln -sfn ${repoRoot}/apps/api/node_modules/{better-sqlite3,tsx} node_modules/ || exit 1
+    while [ "$1" != exec ]; do shift; done; shift; exec "$@" ;;
   install*) mkdir -p node_modules ;;
   *build) [ ! -f BROKEN_BUILD ] || { echo "vite: no"; exit 1; }
     mkdir -p apps/web/dist/assets; sha=$(git rev-parse HEAD); echo js > apps/web/dist/assets/index-$sha.js
@@ -221,7 +238,7 @@ esac`);
     writeFileSync(path.join(state, `${name}.py`), `import sqlite3\nc = sqlite3.connect(${JSON.stringify(b.dbPath)})\nfor s in ${JSON.stringify(sql)}: c.execute(s)\nc.commit()\n`);
     writeFileSync(path.join(state, name), `python3 -I ${path.join(state, `${name}.py`)}\n`);
   };
-  return { ...b, hook, deploy, index, restarts, served, messages, releases, state, topic, freeze: path.join(b.home, ".config/aos/deploy-freeze"), progress: path.join(b.plane, "deployments/in-progress.json") };
+  return { ...b, copy, hook, deploy, index, restarts, served, messages, releases, state, topic, freeze: path.join(b.home, ".config/aos/deploy-freeze"), progress: path.join(b.plane, "deployments/in-progress.json") };
 }
 const stops: (() => void)[] = [];
 afterEach(() => { for (const stop of stops.splice(0)) stop(); });

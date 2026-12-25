@@ -290,7 +290,7 @@ box. A green run is evidence for the commit; it deploys nothing.
 1. **Deploy class.** `scripts/deploy-classify.mjs` compares the commit with the newest `deploy/*`
    tag that is an ancestor of it, else with its parent, and prints the class in the job summary:
    `auto`, or the human classes with their paths (`migration`, `deps`, `host`, `contract-major`,
-   `guard`; design section 6.3). A human class is an answer, not a failure: the job stays green.
+   `guard`; design section 6.3; a migration that only adds tables is `auto`, 12.4). A human class is an answer, not a failure: the job stays green.
    The tag only picks the base; it is never an approval.
 2. **Scratch plane.** `scripts/deploy-readiness.sh` boots the commit's plane on `127.0.0.1:4186`
    under `env -i`, with a temporary home, the workspace `deploy-readiness` (no assistants, no GitHub

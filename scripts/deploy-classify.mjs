@@ -20,13 +20,14 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 export const CONTRACTS_FILE = "packages/core/src/contracts.ts";
+export const MIGRATIONS_DIR = "apps/api/src/db/migrations/";
 
 // Order is the order a reader meets them in the design table. `auto` is the absence of all of them.
 export const HUMAN_CLASSES = [
   {
     name: "migration",
-    reason: "forward-only migration: rolling the code back then needs a DB restore and a stopped plane",
-    match: (p) => p.startsWith("apps/api/src/db/migrations/"),
+    reason: "forward-only migration that does more than add new tables: rolling the code back could need a DB restore and a stopped plane",
+    match: (p) => p.startsWith(MIGRATIONS_DIR),
   },
   {
     name: "deps",
@@ -60,6 +61,83 @@ export const HUMAN_CLASSES = [
   },
 ];
 
+// The existing tables a new table may point at. While a row of the new table points at a row of an old one, that old
+// row cannot be deleted, and the release a rollback returns to does not know the new table. So only tables whose
+// rows the plane never deletes are here; a test holds the list against the code and the schema.
+export const KEPT_TABLES = [
+  "agent_specs", "approvals", "assistants", "autopilot_attempts", "checkpoints", "composition_attempts", "dispatches",
+  "execution_attempts", "execution_requests", "mission_ideas", "review_loops", "routing_decisions", "runs", "task_reviews", "tasks",
+];
+
+const TOKEN = /(\s+|--[^\n]*|\/\*[\s\S]*?\*\/)|('(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\])|([A-Za-z_][A-Za-z0-9_]*)|([0-9][0-9A-Za-z_.]*|[-+*/%=<>!|&~(),;.])/y;
+
+/** SQL as a flat token list: words in lower case, anything quoted as "'". Null when a character is not understood. */
+function tokens(sql) {
+  const out = [];
+  TOKEN.lastIndex = 0;
+  while (TOKEN.lastIndex < sql.length) {
+    const m = TOKEN.exec(sql);
+    if (!m) return null;
+    if (m[2]) out.push("'");
+    else if (m[3]) out.push(m[3].toLowerCase());
+    else if (m[4]) out.push(m[4]);
+  }
+  return out;
+}
+
+/** Splits at `;`, and a trigger only at the `;` after its END, as SQLite does. Null when the last one is not closed. */
+function statements(list) {
+  const out = [];
+  let from = 0;
+  list.forEach((t, i) => {
+    if (t !== ";") return;
+    const trigger = list[from] === "create" && list[from + 1] === "trigger";
+    if (trigger && !(list[i - 1] === "end" && list[i - 2] === ";")) return;
+    if (i > from) out.push(list.slice(from, i));
+    from = i + 1;
+  });
+  return from === list.length ? out : null;
+}
+
+/**
+ * Null when the SQL only adds new tables, with their own indexes and triggers; else a sentence that says why not.
+ * `added` holds the tables that earlier migrations of the same range made, and gets the ones made here.
+ * Anything it does not recognise is a reason: a false one costs a manual deploy, a missed one could cost data.
+ */
+export function whyNotAdditive(sql, added = new Set()) {
+  const list = tokens(sql);
+  const all = list && statements(list);
+  if (!all) return "it cannot be read as plain SQL statements";
+  if (!all.length) return "it has no statement";
+  const word = (t) => /^[a-z_][a-z0-9_]*$/.test(t ?? "");
+  for (const s of all) {
+    const shown = s.slice(0, 4).join(" ");
+    if (s[0] !== "create") return `\`${shown}\` does more than add a table`;
+    if (s[1] === "table") {
+      // Not IF NOT EXISTS: a name that is taken has to fail, not pass in silence.
+      if (!word(s[2]) || s[3] !== "(") return `\`${shown}\` is not a plain new table`;
+      // SQLite looks for a table before a built-in table function, so such a name would break json_each() everywhere.
+      if (/^(json|pragma|sqlite|fts|rtree|dbstat|bytecode|tables_used|generate_series)/.test(s[2])) return `${s[2]} could hide a function of SQLite itself`;
+      let depth = 0;
+      const close = s.findIndex((t, i) => i > 2 && (depth += t === "(" ? 1 : t === ")" ? -1 : 0) === 0);
+      if (close < 0 || !/^(strict|without rowid)?(,(strict|without rowid))?$/.test(s.slice(close + 1).join(" ").replace(" , ", ","))) return `\`${shown}\` is not a plain new table`;
+      added.add(s[2]);
+      const parent = s.find((t, i) => s[i - 1] === "references" && !added.has(t) && !KEPT_TABLES.includes(t));
+      if (parent) return `${s[2]} points at ${parent === "'" ? "a quoted name" : parent}, which is not in KEPT_TABLES`;
+    } else if (s[1] === "index" || (s[1] === "unique" && s[2] === "index")) {
+      const on = s[1] === "index" ? 3 : 4;
+      if (!word(s[on - 1]) || s[on] !== "on" || !added.has(s[on + 1])) return `\`${shown}\` is not on a table that is new here`;
+    } else if (s[1] === "trigger") {
+      const begin = s.indexOf("begin");
+      const on = s.indexOf("on");
+      if (!word(s[2]) || on < 0 || on > begin || !added.has(s[on + 1])) return `\`${shown}\` is not on a table that is new here`;
+      // The body may only read or RAISE.
+      if (s.some((t, i) => i > begin && (i === begin + 1 || s[i - 1] === ";") && t !== "select" && !(t === "end" && i === s.length - 1))) return `trigger ${s[2]} writes`;
+    } else return `\`${shown}\` does more than add a table`;
+  }
+  return null;
+}
+
 /** Major of a "MAJOR.MINOR" API version string, or null when it cannot be read. */
 export function apiMajor(version) {
   const m = typeof version === "string" ? /^(\d+)\./.exec(version) : null;
@@ -74,13 +152,14 @@ export function readApiVersion(source) {
 
 /**
  * Pure classification. `paths` are repository-relative paths changed between base and head (both
- * sides of a rename). `apiBefore` / `apiAfter` are the declared API versions at base and head.
+ * sides of a rename). `apiBefore` / `apiAfter` are the declared API versions at base and head. `additive` are the
+ * migrations known to only add tables; a caller that does not say (the merge lane) gets every migration as human.
  * Returns { class: "auto" | "human", classes: [{ name, reason, paths }] }.
  */
-export function classify(paths, { apiBefore = null, apiAfter = null } = {}) {
+export function classify(paths, { apiBefore = null, apiAfter = null, additive = [] } = {}) {
   const classes = [];
   for (const c of HUMAN_CLASSES) {
-    const hit = paths.filter((p) => c.match(p));
+    const hit = paths.filter((p) => c.match(p) && !(c.name === "migration" && additive.includes(p)));
     if (hit.length) classes.push({ name: c.name, reason: c.reason, paths: hit });
   }
   const before = apiMajor(apiBefore);
@@ -122,6 +201,27 @@ export function newestDeployTag(repo, head) {
   return null;
 }
 
+/** The migrations of base..head: which only add tables, and why the others do more. */
+function readMigrations(repo, base, head) {
+  const field = git(repo, ["diff", "--name-status", "--no-renames", "-z", base, head, "--", MIGRATIONS_DIR]).split("\0");
+  const additive = [];
+  const notes = {};
+  const added = new Set();
+  const last = git(repo, ["ls-tree", "-z", "--name-only", base, MIGRATIONS_DIR]).split("\0").filter(Boolean).sort().pop() ?? "";
+  for (let i = 0; i + 1 < field.length; i += 2) {
+    const [status, p] = [field[i], field[i + 1]];
+    let why = null;
+    if (status !== "A") why = "it changes or removes a migration that exists";
+    else if (!/^\d{3}_[A-Za-z0-9_]+\.sql$/.test(p.slice(MIGRATIONS_DIR.length))) why = "its name is not a plain migration name";
+    else if (p <= last) why = "it sorts before a migration that already ran";
+    else why = whyNotAdditive(git(repo, ["show", `${head}:${p}`]), added);
+    if (why) notes[p] = why;
+    else additive.push(p);
+  }
+  // One that needs a person takes the rest with it: they run in one boot.
+  return Object.keys(notes).length ? { additive: [], notes } : { additive, notes };
+}
+
 /** Classifies base..head in a checkout. Throws when git cannot resolve a ref. */
 export function classifyRange(repo, { base, head = "HEAD" } = {}) {
   const headSha = git(repo, ["rev-parse", "--verify", `${head}^{commit}`]);
@@ -145,8 +245,9 @@ export function classifyRange(repo, { base, head = "HEAD" } = {}) {
     : git(repo, ["diff", "--name-only", "--no-renames", "-z", baseSha, headSha]).split("\0").filter(Boolean);
   const apiBefore = readApiVersion(tryGit(repo, ["show", `${baseSha}:${CONTRACTS_FILE}`]));
   const apiAfter = readApiVersion(tryGit(repo, ["show", `${headSha}:${CONTRACTS_FILE}`]));
-  const result = classify(paths, { apiBefore, apiAfter });
-  return { ...result, base: { ref: baseRef, sha: baseSha, source: baseSource }, head: { ref: head, sha: headSha }, apiBefore, apiAfter, changed: paths.length };
+  const { additive, notes } = readMigrations(repo, baseSha, headSha);
+  const result = classify(paths, { apiBefore, apiAfter, additive });
+  return { ...result, migrations: additive, notes, base: { ref: baseRef, sha: baseSha, source: baseSource }, head: { ref: head, sha: headSha }, apiBefore, apiAfter, changed: paths.length };
 }
 
 const MAX_PATHS_SHOWN = 20;
@@ -163,19 +264,22 @@ export function render(r, format) {
     const lines = ["### Deploy class", "", `Range: \`${range}\`, ${r.changed} changed path(s), API ${r.apiBefore ?? "?"} -> ${r.apiAfter ?? "?"}.`, ""];
     if (r.class === "auto") {
       lines.push("**auto**: an automated deploy could take this range.");
+      if (r.migrations.length) lines.push("", "Migrations that only add new tables:", ...r.migrations.map((p) => `- \`${p}\``));
     } else {
       lines.push(`**human**: ${r.classes.map((c) => `\`${c.name}\``).join(", ")}. Use the manual deploy sequence.`, "");
       for (const c of r.classes) {
         lines.push(`- \`${c.name}\`: ${c.reason}`);
-        for (const p of shownPaths(c.paths)) lines.push(`  - \`${p}\``);
+        for (const p of shownPaths(c.paths)) lines.push(`  - \`${p}\`${r.notes[p] ? `: ${r.notes[p]}` : ""}`);
       }
     }
     return lines.join("\n");
   }
   const lines = [`range: ${range}`, `changed: ${r.changed}`, `api: ${r.apiBefore ?? "?"} -> ${r.apiAfter ?? "?"}`, `class: ${r.class}`];
+  // aos-deploy reads these lines: it tries each of them on a copy of the database first.
+  for (const p of r.migrations) lines.push(`adds tables: ${p.slice(MIGRATIONS_DIR.length)}`);
   for (const c of r.classes) {
     lines.push(`  ${c.name}: ${c.reason}`);
-    for (const p of shownPaths(c.paths)) lines.push(`    ${p}`);
+    for (const p of shownPaths(c.paths)) lines.push(`    ${p}${r.notes[p] ? ` (${r.notes[p]})` : ""}`);
   }
   return lines.join("\n");
 }
