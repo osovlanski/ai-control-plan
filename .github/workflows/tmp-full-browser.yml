@@ -12,8 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [before, after]
-        part: ["chromium 1/4", "chromium 2/4", "chromium 3/4", "chromium 4/4", "visual 1/1", "demo-b 1/1", "demo-a 1/1", "demo-a5 1/1"]
+        include:
+          - { side: before, part: 'chromium 3/4' }
+          - { side: after, part: 'chromium 2/4' }
+          - { side: before, part: 'visual 1/1' }
+          - { side: after, part: 'visual 1/1' }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           read -r project shard <<< "${{ matrix.part }}"
-          pnpm --filter @agent-plane/web exec playwright test --project=$project --shard=$shard --reporter=list 2>&1 | tee result.txt
+          pnpm --filter @agent-plane/web exec playwright test --project=$project --shard=$shard --reporter=list,github 2>&1 | tee result.txt
       - run: echo "name=$(echo '${{ matrix.side }} ${{ matrix.part }}' | tr ' /' '--')" >> "$GITHUB_OUTPUT"
         id: n
         if: always()
