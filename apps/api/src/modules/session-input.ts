@@ -131,6 +131,42 @@ export class SessionInputCommandRejectedError extends Error {
   }
 }
 
+/** How much of the person's messages a successor is told, newest kept: two of the longest there can be. */
+const MAX_CARRIED_BYTES = 2 * MAX_SESSION_INPUT_TEXT_BYTES;
+
+/**
+ * What the person wrote to the earlier sessions of a task, oldest first, for the prompt of the
+ * session that takes over. Read only: every row stays with the session it was sent to, so nothing
+ * is sent twice or reported as delivered to a successor.
+ *
+ * A message counts when the provider has it or may have it (`accepted`). One that was refused,
+ * expired or cancelled was shown to the person as not delivered, so theirs is the choice to send
+ * it again. A comparison's candidates hear only their own messages: once it is over, those of the
+ * picked one count and those of the others do not. `exceptRequest` leaves out the sessions of the
+ * request being rendered, so that replaying a request renders the same prompt.
+ */
+export function messagesToCarry(db: Db, taskId: string, exceptRequest?: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT m.text FROM session_inputs m
+         JOIN runs r ON r.id = m.session_id
+         JOIN tasks t ON t.id = m.task_id
+        WHERE m.task_id = ? AND m.state IN ('delivered','accepted')
+          AND (r.branch IS NULL OR r.branch IS t.branch OR r.outcome = 'winner')
+          AND (? IS NULL OR r.execution_request_id IS NOT ?)
+        ORDER BY m.created_at DESC, m.rowid DESC`,
+    )
+    .all(taskId, exceptRequest ?? null, exceptRequest ?? null) as Array<{ text: string }>;
+  const kept: string[] = [];
+  let bytes = 0;
+  for (const { text } of rows) {
+    bytes += Buffer.byteLength(text, "utf8");
+    if (bytes > MAX_CARRIED_BYTES) break;
+    kept.push(text);
+  }
+  return kept.reverse();
+}
+
 export interface SessionInputSubmission {
   sessionId: string;
   clientMessageId: string;

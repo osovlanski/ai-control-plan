@@ -574,6 +574,7 @@ interface HandoffEnvelope {
                                      // this checkpoint's immutable snapshot, never from the
                                      // live mutable task envelope
   objective: string;
+  personMessages?: string[];         // what the person wrote to the task's earlier sessions
   currentSubtask?: string;
   completedActions: string[];
   outstanding: string[];
