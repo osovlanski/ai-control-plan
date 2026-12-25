@@ -1673,6 +1673,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `startTask` had no check of its own and trusted every caller to compose first. It now refuses a start with no revision before a worktree, a run or a provider exists. So does a comparison candidate launched later. Two exceptions: a review, whose fixed isolation profile stands in, and a replay whose saved request names its revision.
 - A refused dispatch waits for an operator (`revision_required`) and is not retried.
 
+## 2026-12-24: with `applyEffort` on, a model is compared at the task's planned effort (API 2.56, SHIPPED)
+
+- Benchmark scores are per effort. Until now a candidate's effort came only from its last 3 runs, so one ordinary run at another level cleared the evidence for that model. A split plan does this by itself: its parts are planned at different levels.
+- When the plane hands Claude Code the planned level at start (`models.selection.applyEffort`, Harness on), that level is what the run uses, so it decides which scores attach (`identity.effort.basis: planned-effort`). The model itself still has to be proven by its last 3 runs.
+- Otherwise nothing changes: Codex and an unset flag still read past runs. K13 stays shadow.
+- The live box has the flag on since 2026-12-24, approved by itay.
+- Same PR, itay's decision on 2026-12-24: with `accountKind: subscription` declared, the cost prior is the provider's API list price, as an estimate of quota use. Ranking only: tariffs, budgets and own-run cost still find no price there.
+
 ## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
 
 - `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.

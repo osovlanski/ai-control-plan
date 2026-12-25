@@ -25,6 +25,11 @@ const UNRANKED: Record<Exclude<OperatorPlanPart["modelStatus"], "ranked">, strin
   "withheld-classification": "The kind of work is unclear, so no model was scored",
 };
 
+/** Pure: the part's planned effort. It is a promise only while the plane hands it over at start (API 2.54). */
+export function partEffort(effort: string | null, appliesEffort: boolean): string {
+  return !effort ? "" : appliesEffort ? ` · ${effort} effort` : ` · suggested effort ${effort} (not applied)`;
+}
+
 /** Pure: which model runs a part, or why none is named yet. */
 export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal">): string {
   if (p.proposal) return `${p.proposal.model} on ${p.proposal.assistantId}`;
@@ -105,8 +110,16 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [declined, setDeclined] = useState(false);
+  const [appliesEffort, setAppliesEffort] = useState(false);
   const [revision, setRevision] = useState(0);
   const reread = useCallback(() => setRevision(r => r + 1), []);
+
+  useEffect(() => {
+    let active = true;
+    // Unread keeps the cautious wording: the level is then only a suggestion.
+    void api.workspace().then(w => { if (active) setAppliesEffort(w.routing?.appliesEffort === true); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -194,7 +207,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
       <span className="fine-print">
         {p.dependsOn.length ? `After ${p.dependsOn.map(d => PART_NAMES[d]).join(" and ")}` : "First"}
         {p.readOnly ? " · read only" : ""}
-        {p.effort ? ` · suggested effort ${p.effort} (not applied)` : ""}
+        {partEffort(p.effort, appliesEffort)}
       </span>
     </li>)}
       {review && <li>
