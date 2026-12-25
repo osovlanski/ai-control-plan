@@ -5,10 +5,11 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AA_NORMALIZATION_VERSION, type AssistantId, type CapabilityManifest } from "@agent-plane/core";
+import type { ResolvedConfig } from "../src/config.js";
 import type { CatalogObservation, CatalogSource } from "../src/modules/model-catalog.js";
 import { createParts, planFor, type PlanAssistant, type PlanParent, type TaskPlan } from "../src/modules/operator-plan.js";
 import { operatorPreview } from "../src/modules/operator-preview.js";
-import { standingCandidates, type PreviewRecommender } from "../src/modules/operator-preview-models.js";
+import { standingCandidates, standingDefault, type PreviewRecommender } from "../src/modules/operator-preview-models.js";
 import type { SubtaskService } from "../src/modules/subtasks.js";
 import { bootRig, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
 import { eventually } from "./helpers/wait.js";
@@ -59,6 +60,38 @@ describe("GET /api/tasks/:id/plan", () => {
     expect((await plan(id)).planDigest).toBe(p.planDigest);
     expect([count("tasks"), count("runs"), count("routing_decisions"), count("wait_conditions")]).toEqual(before);
     expect((await call("GET", "/api/tasks/nope/plan")).status).toBe(404);
+  });
+
+  it("names the model an unranked part would run on, the one its start is composed with, and leaves it out of the approval", async () => {
+    let cfg!: ResolvedConfig;
+    await boot({ enabled: true, configure: (c) => { cfg = c; }, serverDeps: { modelCatalogSources: [] } });
+    const id = parent();
+    const p = await plan(id);
+    expect(p.parts.map((x) => [x.modelStatus, x.proposal, x.expected])).toEqual([
+      ["no-evidence", null, { assistantId: A, model: "fake-1" }], ["no-evidence", null, { assistantId: A, model: "fake-1" }]]);
+    cfg.composer.enabled = false; // without the composer the CLI picks its own model, so none is named
+    const bare = await plan(id);
+    expect(bare.parts.map((x) => x.expected)).toEqual([null, null]);
+    expect(bare.planDigest).toBe(p.planDigest);
+    cfg.composer.enabled = true;
+    await approve(id, p.planDigest);
+    const child = (await plan(id)).subtaskIds[0]!;
+    expect(rig!.built.tasks.get(child)!.intent_json).not.toContain("fake-1");
+    const composed = (await call("POST", `/api/tasks/${child}/compose`, {})).body;
+    expect(composed.specDraft.model.primary.id).toBe("fake-1");
+  });
+
+  it("names no default for a ranked part, or while something else decides the model", async () => {
+    let cfg!: ResolvedConfig;
+    await boot({ enabled: true, configure: (c) => { cfg = c; } });
+    expect((await plan(parent())).parts.map((x) => x.expected)).toEqual([null, null]);
+    const deps = { db: rig!.db, config: cfg, registry: rig!.built.registry, now: () => new Date() };
+    expect(standingDefault(deps, "auto")).toEqual({ assistantId: A, model: "fake-1" });
+    deps.config.models.selection.enabled = true;
+    expect(standingDefault(deps, "auto")).toBeNull();
+    deps.config.models.selection.enabled = false;
+    deps.config.models.costRouting = { preferLowerCost: true };
+    expect(standingDefault(deps, "auto")).toBeNull();
   });
 
   it("says why a plan cannot be applied", async () => {

@@ -506,6 +506,8 @@ export interface OperatorPlanPart {
   effort: "low" | "medium" | "high" | null;
   modelStatus: "ranked" | "no-clear-winner" | "no-evidence" | "withheld-classification";
   proposal: { assistantId: string; model: string } | null;
+  /** API 2.58: what a part without a proposal would run on, as things stand. */
+  expected?: { assistantId: string; model: string } | null;
 }
 export interface OperatorPlan {
   taskId: string;

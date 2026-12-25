@@ -1731,3 +1731,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - On the box, over the private link, the first `POST /api/tasks/preview` of a Send lost its connection twice out of two (tailscaled: `proxy error: context canceled`, 0.1 s and 1 s after the plane got it). The second press passed. The browser side closed it; why is not known, and the plane and the relay path were ruled out.
 - Since API 2.57 a Send asks for a preview first, and that request was the one write that `repeatLostWrite` did not cover. It stores nothing, so it is repeated now. A reply to a running agent is repeated too: its client message id makes it one message.
 - "Approved. Checking that the agent picked it up" goes away when the mission ends.
+## 2026-12-25: a plan's part always names a model (API 2.58, SHIPPED)
+
+- A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
+- It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
+- It is not in the digest: approving still creates the part without a pinned model.
