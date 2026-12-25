@@ -21,6 +21,11 @@ export interface TaskIntent {
    * code and tests parts of an approved plan. Absent means nothing is claimed, never that no change is expected.
    */
   expectsChanges?: true;
+  /**
+   * The task is a part of an approved plan. Its constraints then hold sentences of the plane's own, one of which quotes
+   * the whole request, so `classifyTask` weighs its goal alone: exactly what the plan its owner approved was weighed on.
+   */
+  planPart?: true;
 }
 export type Continuation = { kind: 'fresh' } | { kind: 'checkpoint'; checkpointId: string };
 export type PauseKind = 'limit' | 'provider_unavailable' | 'no_candidate' | 'harness_error'

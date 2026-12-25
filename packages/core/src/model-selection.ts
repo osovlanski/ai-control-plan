@@ -386,11 +386,11 @@ const SIGNALS: Array<{ name: string; test: RegExp; add: Partial<Record<TaskDimen
  * dimensions. Pure function of the durable intent — same intent, same weights,
  * forever, with the matched signals persisted alongside them.
  */
-export function classifyTask(intent: Pick<TaskIntent, "goal" | "profile" | "constraints">): TaskClassification {
+export function classifyTask(intent: Pick<TaskIntent, "goal" | "profile" | "constraints" | "planPart">): TaskClassification {
   const base = PROFILE_WEIGHTS[intent.profile] ?? PROFILE_WEIGHTS.auto!;
   const weights: Record<TaskDimension, number> = { ...base };
   const signals = [`profile:${intent.profile}`];
-  const text = [intent.goal, ...(intent.constraints ?? [])].join(" ").toLowerCase();
+  const text = [intent.goal, ...(intent.planPart ? [] : intent.constraints ?? [])].join(" ").toLowerCase();
 
   for (const signal of SIGNALS) {
     if (!signal.test.test(text)) continue;

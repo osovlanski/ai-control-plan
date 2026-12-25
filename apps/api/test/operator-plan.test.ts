@@ -154,6 +154,20 @@ describe("POST /api/tasks/:id/plan", () => {
     expect(models).toEqual(Array(2).fill({ m: "fake-1", s: "task-override" }));
   });
 
+  it("every part runs at the effort its plan showed, whatever the whole request says", async () => {
+    await boot({ configure: (c) => { c.execution.harnessModes.single = true; c.models.selection.applyEffort = true; } });
+    agentsWrite(() => true);
+    // "Implement" and "review" in the whole request used to lift the tests part from medium to high.
+    const id = parent("Implement the quota helper, add regression tests, review the diff and write a short release note");
+    const shown = await plan(id);
+    expect(shown.parts.map((p) => [p.id, p.effort])).toEqual([["code", "high"], ["tests", "medium"], ["docs", "low"]]);
+    const { parts } = (await approve(id, shown.planDigest)).body as { parts: Array<{ taskId: string }> };
+    expect((await call("POST", `/api/tasks/${parts[0]!.taskId}/start`, {})).status).toBe(200);
+    await eventually(() => expect(rig!.built.tasks.get(parts[2]!.taskId)!.state).toBe("COMPLETED"), { interval: 25 });
+    const planned = parts.map((p) => (rig!.db.prepare("SELECT json_extract(explanation, '$.modelRecommendation.effortPlan.level') AS level FROM routing_decisions WHERE task_id = ? ORDER BY id DESC").get(p.taskId) as { level: string }).level);
+    expect(planned).toEqual(shown.parts.map((p) => p.effort));
+  });
+
   describe.each([false, true])("a part that finished without changing a file (Harness=%s)", (harness) => {
     const begin = async (writes: (goal: string) => boolean) => {
       await boot({ configure: (c) => { c.execution.harnessModes.single = harness; } });

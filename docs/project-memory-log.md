@@ -1751,3 +1751,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The plane does not read the agent's words. The code and tests parts of an approved plan carry `expectsChanges` in their intent; when one completes with the same tree it started from, the dependent's wake holds it as WAITING_INPUT `dependency_unchanged`. The finished part stays COMPLETED: reviews, sibling bases and schedules read that state.
 - Only the dependency's own wake checks. "Start it anyway" is the owner's ordinary wait plus run-now. Not held: ordinary subtasks (they may only read), a docs part, a mission without a repository.
 - Limit: a part that changed something and then stopped short is still taken as done.
+
+## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
+
+- Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
+- An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
