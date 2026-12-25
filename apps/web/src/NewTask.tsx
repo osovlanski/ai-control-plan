@@ -1,7 +1,7 @@
 import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ApiError, api, failureText, repeatLostWrite, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
+import { ApiError, api, failureText, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
@@ -193,7 +193,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   /** Turns the mission on screen into a stored one. Repeating it is safe: the key makes it the same mission. */
   const create = async (mission: Draft) => {
     if (mission.created) return;
-    await repeatLostWrite(() => api.createTask({ ...mission.request, draftId: mission.id, idempotencyKey: mission.key, ...(sourceIdea ? { sourceIdea } : {}) }));
+    await api.createTask({ ...mission.request, draftId: mission.id, idempotencyKey: mission.key, ...(sourceIdea ? { sourceIdea } : {}) });
     mission.created = true;
     onPreviewed();
   };
@@ -248,7 +248,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       await create(mission);
       rememberRepo(chosen);
       try {
-        await repeatLostWrite(() => api.start(mission.id, undefined, confirm.compositionDigest, { confirm, idempotencyKey: startKeyFor(mission.key) }));
+        await api.start(mission.id, undefined, confirm.compositionDigest, { confirm, idempotencyKey: startKeyFor(mission.key) });
       } catch (e) {
         if (e instanceof ApiError && e.reason === "route_changed") {
           await showCreated(mission);

@@ -18,6 +18,10 @@
 .shell-composer-icon:focus-visible, .shell-composer-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shell-composer-icon.shell-send { background: var(--accent); color: var(--bg-0); }
 .shell-composer-icon.shell-send:disabled { background: var(--surface-2); color: var(--text-3); }
+.shell-composer-icon.shell-stop { background: var(--surface-2); color: var(--text); }
+.shell-composer-icon.shell-stop svg { fill: currentColor; }
+.shell-composer-icon.shell-stop[data-confirm] { background: var(--tone-failed); color: var(--bg-0); }
+.shell-stop-text { align-self: center; font-size: 13px; color: var(--text-2); }
 .shell-composer-icon:disabled, .shell-composer-link:disabled { cursor: default; opacity: .65; }
 .shell-composer-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 0 4px; min-width: 0; }
 .shell-repo-label { color: var(--text-2); font-size: 12px; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -401,6 +401,8 @@ export interface TaskDetail {
       resolvedModelId: string | null;
       resolvedSource: string;
       servingProvider: string | null;
+      /** API 2.18: the effort the provider reported or the plane applied to it; null when neither is known. */
+      reportedEffort?: string | null;
     };
   }>;
   active: boolean;
@@ -552,7 +554,7 @@ export const isRateLimited = (e: unknown): boolean => e instanceof ApiError && e
  */
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const read = (init?.method ?? "GET").toUpperCase() === "GET" && init?.body === undefined;
-  if (!read) return send<T>(url, init);
+  if (!read) return write<T>(url, init);
   const wait = readGateRemaining();
   if (wait > 0) {
     const seconds = Math.ceil(wait / 1000);
@@ -591,12 +593,29 @@ export async function repeatLostWrite<T>(write: () => Promise<T>, waits: readonl
   }
 }
 
+const newRequestKey = (): string =>
+  globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/**
+ * Every command goes out with its own key (API 2.59), so one whose answer was lost is asked for again and the
+ * plane answers it without doing the work twice. A split-origin API and the gateway do not take the header; there only a
+ * command that is safe by itself (`safeAlone`) is repeated.
+ */
+export function keyedWrite<T>(call: (headers: Record<string, string>) => Promise<T>, safeAlone = false): Promise<T> {
+  const keyed = !isGatewayMode() && apiUrl("/api").startsWith("/");
+  const headers: Record<string, string> = keyed ? { "idempotency-key": newRequestKey() } : {};
+  return keyed || safeAlone ? repeatLostWrite(() => call(headers)) : call(headers);
+}
+
+const write = <T>(url: string, init?: RequestInit, safeAlone = false): Promise<T> =>
+  keyedWrite((headers) => send<T>(url, { ...init, headers }), safeAlone);
+
 async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(url), {
     ...init,
     credentials: "include",
     // B2: unsafe requests on the private Web link carry the remote session's CSRF token (empty locally).
-    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...csrfHeaders(init?.method) },
+    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...(init?.headers as Record<string, string> | undefined), ...csrfHeaders(init?.method) },
   });
   if (!res.ok) {
     if (res.status === 401) { emitAuthExpired(); throw new AuthExpiredError(); }
@@ -714,11 +733,14 @@ export interface CompositionBudget {
  * persisted record of a message the plane refused, which the caller must show
  * rather than retry.
  */
-async function submitSessionInput(sessionId: string, body: { clientMessageId: string; text: string }): Promise<SessionInput> {
+const submitSessionInput = (sessionId: string, body: { clientMessageId: string; text: string }): Promise<SessionInput> =>
+  keyedWrite((headers) => postSessionInput(sessionId, body, headers), true); // `clientMessageId` makes it one message
+
+async function postSessionInput(sessionId: string, body: { clientMessageId: string; text: string }, headers: Record<string, string>): Promise<SessionInput> {
   const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/inputs`), {
     method: "POST",
     credentials: "include",
-    headers: { "content-type": "application/json", ...csrfHeaders("POST") },
+    headers: { "content-type": "application/json", ...headers, ...csrfHeaders("POST") },
     body: JSON.stringify(body),
   });
   if (res.status === 401) { emitAuthExpired(); throw new AuthExpiredError(); }
@@ -783,10 +805,10 @@ export const api = {
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
   createTask: (body: MissionRequest & { wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; draftId?: string }) =>
-    req<{ taskId: string; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+    write<{ taskId: string; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }, !!body.idempotencyKey),
   /** `on` asks what the mission would be on another agent. It stores nothing, so a lost answer is simply asked for again. */
   previewTask: (body: MissionRequest & { on?: string }) =>
-    repeatLostWrite(() => req<MissionPreview>("/api/tasks/preview", { method: "POST", body: JSON.stringify(body) })),
+    write<MissionPreview>("/api/tasks/preview", { method: "POST", body: JSON.stringify(body) }, true),
   /** conversation-v1 (API 2.42): the chat a mission belongs to, root first. Any mission id answers for its chat. */
   conversation: (id: string) => req<Conversation>(`/api/conversations/${encodeURIComponent(id)}`),
   route: (id: string, assistantId?: string) =>
@@ -799,7 +821,7 @@ export const api = {
    * operator was shown: a re-run that does not reproduce it is a 409 `composition_drift`.
    */
   start: (id: string, assistantId?: string, compositionDigest?: string, guard: StartGuard = {}) =>
-    req<{ runId?: string; queued?: boolean; reason?: string; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
+    write<{ runId?: string; queued?: boolean; reason?: string; assistantId: string; composition?: { outcome: CompositionAttempt["outcome"]; reason: string | null; compositionRevisionId: string | null } | null }>(`/api/tasks/${id}/start`, {
       method: "POST",
       body: JSON.stringify({
         ...(isGatewayMode() ? (assistantId ? { assistantId } : {}) : { assistantId }),
@@ -807,7 +829,7 @@ export const api = {
         ...(guard.confirm ? { confirm: guard.confirm } : {}),
         ...(guard.idempotencyKey ? { idempotencyKey: guard.idempotencyKey } : {}),
       }),
-    }),
+    }, !!guard.idempotencyKey),
   compose: (id: string, assistantId?: string) =>
     req<CompositionPreview>(`/api/tasks/${id}/compose`, {
       method: "POST",
