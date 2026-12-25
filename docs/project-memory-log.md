@@ -1764,3 +1764,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
 - An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
+
+## 2026-12-25: what waits for an answer stands at the end of the chat (SHIPPED)
+
+- itay's first real question on the box was answered and reached Claude (mission AG-my383fhn1). The card stood above his own message, though, as if it came first. It is now the last thing in the turn, above the composer; a new one scrolls into view unless you scrolled away to read.
+- "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
+- A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.

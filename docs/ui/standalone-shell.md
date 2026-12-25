@@ -53,7 +53,8 @@ pending or failed. The bar over the conversation holds the goal, the state (noth
 9 seconds"), right above the composer. Everything else is one press away: **How it got here**
 opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow screen. Only
 what the person has to know stays in the chat: an approval, a failure, a limit or a wait, and a
-line saying that one agent took over from another. The goal shown is the recorded goal, not
+line saying that one agent took over from another. What waits for
+your answer is the last thing in the chat, under your request and right above the composer. The goal shown is the recorded goal, not
 provider-confirmed delivery.
 New mission is not a claim to clear an existing provider session. A successful
 start request is not a message-delivery acknowledgement. A lost create response

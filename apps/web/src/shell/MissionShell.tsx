@@ -2,7 +2,7 @@ import { ProjectPlan } from "./ProjectPlan.js";
 import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, liveStep, runDuration, runModel, takeover } from "./chat-turn.js";
 import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
 import { HOW_PANEL_ID } from "./HowItGotHere.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
@@ -47,6 +47,17 @@ export function StatusLine({ state, assistantId, at, href, label, extra }: {
     {href && <a href={href} aria-label={label}>Open</a>}
   </p>;
 }
+
+/**
+ * Shows the end of a turn above the composer, or its start when it is longer than the screen. What waits for
+ * your answer is the last thing in the turn, so it is what must be on screen.
+ */
+export function showTurn(turn: HTMLElement) {
+  const el = turn.querySelector<HTMLElement>(".shell-approval") ?? turn;
+  el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.6 ? "start" : "end" });
+}
+/** You are reading the end of the chat. `added` is the height of what was just put there. */
+export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - added - 240;
 
 /**
  * One mission as a chat turn: what you asked, then the agent's answer. How it got there is one press away
@@ -107,6 +118,19 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
   };
+  // A new ask comes into view, unless you scrolled away to read. What was said about the previous one is over.
+  const turn = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  const asking = snapshot ? pending[0]?.id : undefined;
+  useEffect(() => {
+    if (loading || !snapshot) return;
+    const card = turn.current?.querySelector<HTMLElement>(".shell-approval");
+    if (asking !== undefined && turn.current && card) {
+      setNotice("");
+      if (!opened.current || atChatEnd(card.offsetHeight)) showTurn(turn.current);
+    }
+    opened.current = true;
+  }, [asking, loading, !snapshot]);
   const route = snapshot?.routing.at(-1);
   const noAssistant = route?.explanation.ruleFired === "no-eligible-candidate";
   const attachedApps = snapshot?.detail.attachedApps ?? [];
@@ -131,7 +155,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const facts = [next, assistant ? agentName(assistant) : "",
     ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : []), finished ? runDuration(run) : "",
     checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
-  return <div className="mission-conversation is-chat">
+  return <div ref={turn} className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
     {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
       <strong>No eligible assistant</strong>
@@ -139,8 +163,6 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     </div>}
     {loading && <p role="status" className="sr-only">Checking for approvals…</p>}
     {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
-    {approvals}
-    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     <div className="chat-turn chat-turn-user shell-user-goal">
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
@@ -163,6 +185,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         </section>}
       </div>
     </div>
+    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
+    {approvals}
     <p className="shell-notice" role="status">{finished ? "" : notice}</p>
   </div>;
 }
