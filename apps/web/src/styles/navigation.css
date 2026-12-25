@@ -21,12 +21,12 @@
 .os-spotlight {
   width: min(620px, calc(100vw - 28px)); max-width: none; max-height: min(72vh, 620px); padding: 0;
   overflow: hidden; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--text);
-  background: var(--surface-2); box-shadow: 0 24px 90px #0009;
+  background: var(--surface-solid); box-shadow: 0 24px 90px var(--shadow);
 }
-.os-spotlight::backdrop { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(5px); }
+.os-spotlight::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }
 .os-spotlight-panel { display: flex; flex-direction: column; max-height: min(72vh, 620px); }
 .os-spotlight-search { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); color: var(--text-2); }
-.os-spotlight-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: 17px var(--font-sans); }
+.os-spotlight-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: 17px var(--font-ui); }
 .os-spotlight-search input::placeholder { color: var(--text-3); }
 .os-spotlight-results { overflow-y: auto; list-style: none; margin: 0; padding: 8px; }
 .os-spotlight-results li[role="presentation"] { margin: 0; }
@@ -103,7 +103,7 @@
 .os-user-chevron { flex: 0 0 auto; width: 16px; height: 16px; fill: none; stroke: var(--text-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transform: rotate(180deg); }
 .os-user-menu-list {
   position: absolute; z-index: 40; left: 0; right: 0; bottom: calc(100% + 6px); display: grid; gap: 2px; padding: 6px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--surface-solid, #10182a); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--surface-solid); box-shadow: 0 12px 32px var(--shadow);
 }
 .os-user-menu-head { display: grid; gap: 2px; padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .os-user-menu-head strong { font-weight: 500; overflow-wrap: anywhere; }
@@ -114,7 +114,6 @@
 }
 .os-user-menu-list [role="menuitem"]:hover, .os-user-menu-list [role="menuitem"]:focus-visible { background: var(--surface-2); outline: none; }
 .os-user-menu-list .os-user-signout { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-1) var(--r-1); }
-.os-user-menu-note { margin: 2px 10px 4px; font-size: 11px; color: var(--text-2); }
 .os-user-menu.is-compact { display: none; position: relative; }
 @media (max-width: 760px) {
   .os-user-menu.is-compact { display: block; flex: 0 0 auto; }
@@ -123,4 +122,3 @@
 }
 /* The old rail foot styled its own strong/p; the account block sets its own sizes. */
 .os-rail .os-user-menu strong { font-size: 13px; font-weight: 500; line-height: 1.3; color: var(--text); }
-.os-rail .os-user-menu p.os-user-menu-note { margin: 2px 10px 4px; font-size: 11px; line-height: 1.45; }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type SchedulerStatus, type Workspace } from "../api.js";
 import { useRemoteSession } from "../auth/remote-session.js";
+import { setTheme, THEMES, useTheme } from "../theme.js";
 import { schedulerSummary } from "./NeedsYouBadge.js";
 
 /**
@@ -26,6 +27,21 @@ function useScheduler() {
     return () => { disposed = true; };
   }, []);
   return status;
+}
+
+/** One press changes the whole screen. The swatches take their colours from the themes themselves. */
+function ThemePicker() {
+  const choice = useTheme();
+  return <fieldset className="theme-picker">
+    <legend className="sr-only">Colour theme</legend>
+    {([{ key: "device", label: "Match device" }, ...THEMES] as const).map(({ key, label }) => <label key={key}>
+      <input type="radio" name="theme" value={key} checked={choice === key} onChange={() => setTheme(key)} />
+      <span className="theme-swatch" aria-hidden="true">
+        {(key === "device" ? ["abyss", "mist"] : [key]).map(theme => <span key={theme} data-theme={theme}>Aa<i /></span>)}
+      </span>
+      {label}
+    </label>)}
+  </fieldset>;
 }
 
 /** Settings: what this workspace is, where its limits are, and the pages off the rail that have something to show. */
@@ -54,7 +70,7 @@ export function Settings({ workspace, error }: { workspace: Workspace | null; er
 
     <section className="settings-section" aria-labelledby="settings-appearance">
       <h2 id="settings-appearance">Appearance</h2>
-      <p>Colours follow your device's light or dark setting.</p>
+      <ThemePicker />
     </section>
 
     {remote && <section className="settings-section" aria-labelledby="settings-account">

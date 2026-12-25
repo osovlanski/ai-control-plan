@@ -14,7 +14,7 @@
   background: var(--surface-solid);
   color: var(--text);
   font: 500 14px/1.2 var(--font-ui);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 28px var(--shadow);
 }
 .aos-update-banner > span[aria-hidden] { color: var(--text-3); }
 .aos-update-banner button {

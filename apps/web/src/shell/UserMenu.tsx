@@ -84,7 +84,6 @@ export function UserMenu({ workspace, publicMode = false, compact = false }: {
       <div className="os-user-menu-head" aria-hidden="true"><strong>{name}</strong><span>{access}. You stay in command.</span></div>
       <a role="menuitem" tabIndex={-1} href="#/settings" onClick={() => close(false)}>Settings</a>
       <a role="menuitem" tabIndex={-1} href="#/about" onClick={() => close(false)}>About Agentic OS</a>
-      <p className="os-user-menu-note">Colours follow your device's light or dark setting.</p>
       {remote && <button role="menuitem" tabIndex={-1} type="button" className="os-user-signout"
         onClick={() => { setOpen(false); remote.signOut(); }}>Sign out</button>}
     </div>}

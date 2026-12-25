@@ -357,15 +357,16 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await page.screenshot({ path: info.outputPath("shell-command-390.png"), fullPage: true });
 });
 
-for (const scheme of ["light", "dark"] as const) test(`follows the ${scheme} system theme at 1280 and 390`, async ({ context }, info) => {
+for (const scheme of ["light", "dark"] as const) test(`follows the ${scheme} setting of the device at 1280 and 390`, async ({ context }, info) => {
   const page = await h.openApp(context);
   await page.emulateMedia({ colorScheme: scheme });
   const shell = await openShell(page);
   await expect(rowOf(page, ids.running)).toContainText(A);
   await expect(shell.getByRole("region", { name: "Event log" })).toContainText("approval.requested");
-  expect(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor)).toBe(scheme === "light" ? "rgb(251, 251, 248)" : "rgb(4, 6, 16)");
-  const bg = await shell.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe(scheme === "light" ? "rgb(251, 251, 248)" : "rgb(7, 11, 22)");
+  // Mist in light, Abyss in dark (styles/themes.css), for the page and the shell alike.
+  const background = scheme === "light" ? "rgb(220, 235, 231)" : "rgb(6, 25, 30)";
+  await expect(page.locator("body")).toHaveCSS("background-color", background);
+  await expect(shell).toHaveCSS("background-color", background);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 860 });
     await expect(shell.getByRole("textbox", { name: /agentic-os \[.*\]\$/ })).toBeInViewport();

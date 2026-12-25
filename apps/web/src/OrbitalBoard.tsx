@@ -128,7 +128,7 @@ export function OrbitalBoard({
         )}
         <MissionActivity tasks={tasks} selectedId={current?.id ?? null} snapshot={forCurrent ? snapshot : null}
           loading={loading} error={error} onSelect={(id) => { setFilter("all"); setQuery(""); setSelected(id); }} />
-        <section className="orbital-map" aria-label="Task orbital map">
+        <section className="orbital-map orbit-field" aria-label="Task orbital map">
           {active && <OrbitalField
             tasks={bodies}
             totalTasks={visible.length}

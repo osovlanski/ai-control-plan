@@ -15,7 +15,7 @@
 /* global self, caches, fetch, Request, Response, URL */
 "use strict";
 
-const VERSION = "aos-shell-v1";
+const VERSION = "aos-shell-v2"; // bump when a precached file below changes
 const SCOPE = new URL(self.registration.scope);
 const BASE = SCOPE.pathname; // ends with "/"
 const OFFLINE_URL = new URL("offline.html", SCOPE).href;

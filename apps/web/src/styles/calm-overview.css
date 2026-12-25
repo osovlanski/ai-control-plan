@@ -10,8 +10,6 @@
 .overview-switch button:hover { color: var(--text); }
 .overview-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
 .overview-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Processes follows the system theme (shell-view.css); the header reads in either one. */
-:root.shell-overview .overview-head h1 { color: var(--text); }
 :root.shell-overview .overview-head p { display: none; }
 .calm-overview, .calm-missions {
   min-width: 0; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 16px;

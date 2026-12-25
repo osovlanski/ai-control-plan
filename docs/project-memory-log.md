@@ -1718,6 +1718,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
 - GitHub starts the 15-minute schedule far less often than that: one run in the first six hours. The lane normally wakes when a CI run ends. A pull request that leaves draft after its CI ended may wait for hours; Actions, merge-lane, "Run workflow" looks at once.
 
+## 2026-12-25: colour themes (SHIPPED)
+
+- Four themes in `styles/themes.css`: Abyss and Ember (dark), Dawn and Mist (light). Settings > Appearance picks one, or "Match device", which is the default: Abyss in dark, Mist in light. **In light mode the whole app is now light**; before, only Overview > Processes was.
+- `index.html` sets the theme before the first paint with its own copy of the rule in `src/theme.ts`. `theme.test.ts` runs both and also checks the contrast of every pair, so change a colour there and not by eye.
+- Never append hex alpha to a colour (`${tokens.warn}66`): with a variable that is invalid CSS and fails silently. Use `tint()` or `color-mix()`.
+- The Execution field keeps its old dark palette in every theme (`.orbit-field`), because its sphere is drawn for it. It goes when the field is redrawn.
+
 ## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
 
 - `POST /api/tasks/preview` answers what a mission would get (route, composition, estimate, plan) and writes nothing. It returns a `draftId`; creating with that id keeps the composition digest the person saw. A used id answers 409 `draft_used`. The terminal-style view and `aos` still create the mission first.

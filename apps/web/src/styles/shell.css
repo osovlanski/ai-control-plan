@@ -64,17 +64,17 @@ a {
   background:
     radial-gradient(
       900px 620px at 62% 42%,
-      rgba(155, 185, 255, 0.03),
+      color-mix(in srgb, var(--accent) 3%, transparent),
       transparent 70%
     ),
     radial-gradient(
       700px 500px at 12% 8%,
-      rgba(214, 196, 170, 0.035),
+      color-mix(in srgb, var(--text) 3%, transparent),
       transparent 70%
     ),
     radial-gradient(
       1200px 800px at 90% 100%,
-      rgba(240, 137, 92, 0.015),
+      color-mix(in srgb, var(--tone-limit) 2%, transparent),
       transparent 70%
     ),
     linear-gradient(180deg, var(--bg-1), var(--bg-0) 60%);
@@ -112,9 +112,9 @@ a {
   margin-bottom: 18px;
   position: relative;
   background:
-    radial-gradient(circle at 35% 30%, #d9e7ff, var(--accent) 35%, #182955 75%);
+    radial-gradient(circle at 35% 30%, var(--text), var(--accent) 35%, var(--bg-rail) 75%);
   box-shadow:
-    0 0 0 1px rgba(155, 185, 255, 0.35),
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
     0 0 26px var(--accent-glow);
 }
 .os-mark::after {
@@ -122,7 +122,7 @@ a {
   position: absolute;
   inset: -7px;
   border-radius: 50%;
-  border: 1px solid rgba(155, 185, 255, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   transform: rotate(-30deg) scaleY(0.42);
 }
 .os-rail nav {
@@ -278,18 +278,18 @@ a {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 0 22px rgba(155, 185, 255, 0.18);
+  box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #bdceff;
-  border-color: #bdceff;
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--text));
 }
 .btn-danger {
   color: var(--tone-failed);
-  border-color: rgba(240, 124, 124, 0.35);
+  border-color: color-mix(in srgb, var(--tone-failed) 35%, transparent);
 }
 .btn-danger:hover:not(:disabled) {
-  background: rgba(240, 124, 124, 0.08);
+  background: color-mix(in srgb, var(--tone-failed) 8%, transparent);
   border-color: var(--tone-failed);
 }
 .btn-quiet {
@@ -320,14 +320,14 @@ a {
   padding: 10px 12px;
   border-radius: var(--r-2);
   border: 1px solid var(--line-strong);
-  background: rgba(4, 7, 11, 0.6);
+  background: var(--well);
   color: var(--text);
   font-size: 14px;
 }
 .input:focus {
   border-color: var(--accent);
   outline: none;
-  box-shadow: 0 0 0 3px rgba(155, 185, 255, 0.14);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .badge {
   display: inline-flex;

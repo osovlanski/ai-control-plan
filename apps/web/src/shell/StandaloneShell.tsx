@@ -120,11 +120,11 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
     <dl><div><dt>Mission</dt><dd>{detail.id}</dd></div></dl>
     <p className="fine-print">Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
     <details className="shell-orbit" onToggle={e => setOrbit(e.currentTarget.open)}><summary>Orbit · this mission</summary>
-      {orbit && <OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
+      {orbit && <div className="orbit-field"><OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
         pulse={fieldPulse([task])} satellites={snapshot.assistants.filter(a => execution.assistants.includes(a.id)).map(assistant => ({ assistant, executing: true, cooling: false }))}
         models={[]} actual={{ assistantId: execution.assistants[0] ?? route?.chosen ?? null, modelSelector: null,
           running: execution.assistants.length > 0, lifecycle: actualLifecycle(missionState(task)) }}
-        readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" />}
+        readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" /></div>}
     </details>
   </div>;
   return <div className={`shell-mission${details ? " has-details" : ""}`}>

@@ -1,34 +1,16 @@
-/* Shell view: the Overview as a Linux-style shell. Follows the system theme;
-   its palette is scoped here so the rest of the console is unchanged. */
+/* Shell view: the Overview as a Linux-style shell, in the theme's own colours. */
 .shell-view {
-  color-scheme: dark;
-  --sv-bg: #0a0908;
-  --sv-panel: #131210;
-  --sv-fg: #e4dfd7;
-  --sv-dim: #9a9285;
-  --sv-line: rgba(214, 196, 170, 0.16);
-  --sv-sel: rgba(155, 185, 255, 0.16);
+  --sv-bg: var(--bg-0);
+  --sv-panel: var(--surface-solid);
+  --sv-fg: var(--text);
+  --sv-dim: var(--text-3);
+  --sv-line: var(--line);
+  --sv-sel: color-mix(in srgb, var(--accent) 16%, transparent);
   --sv-accent: var(--tone-active);
   --sv-human: var(--tone-human);
   --sv-ok: var(--tone-complete);
   --sv-err: var(--tone-failed);
   --sv-wait: var(--tone-resource);
-}
-@media (prefers-color-scheme: light) {
-  .shell-view {
-    color-scheme: light;
-    --sv-bg: #fbfbf8;
-    --sv-panel: #f0f1ec;
-    --sv-fg: #1c2330;
-    --sv-dim: #5c6676;
-    --sv-line: rgba(28, 35, 48, 0.16);
-    --sv-sel: rgba(40, 90, 200, 0.12);
-    --sv-accent: #2350b8;
-    --sv-human: #8a4b00;
-    --sv-ok: #1d6b3b;
-    --sv-err: #b42323;
-    --sv-wait: #4a5a78;
-  }
 }
 
 .shell-view {
@@ -178,7 +160,7 @@
   background: var(--sv-panel);
   border: 1px solid var(--sv-line);
   border-radius: var(--r-1);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 8px 30px var(--shadow);
 }
 .sv-help p { margin: 0 0 6px; }
 .sv-help dl { margin: 0 0 6px; }
