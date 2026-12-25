@@ -83,7 +83,7 @@ describe("where missions sit", () => {
 
 describe("mission names on the scene", () => {
   const TRAVEL = 0.12;
-  const sizes = [["wide desktop", 1400, 200], ["desktop", 1070, 200], ["tablet", 745, 200], ["phone", 405, 112]] as const;
+  const sizes = [["wide desktop", 1400, 200], ["desktop", 1070, 200], ["tablet", 745, 200], ["phone", 390, 112]] as const;
   const crowds = [
     ["a full mix", [1, 0, 0, 1, 2, 2, 2, 2], 1], ["eight held", [1, 1, 1, 1, 1, 1, 1, 1], 0], ["eight finished", [2, 2, 2, 2, 2, 2, 2, 2], 0],
     ["eight running", [0, 0, 0, 0, 0, 0, 0, 0], 0], ["three that need you", [1, 1, 1, 0, 0, 0, 2, 2], 3],

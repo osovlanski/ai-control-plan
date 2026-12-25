@@ -139,7 +139,66 @@
 }
 .orbit-scene:active { cursor: grabbing; }
 .orbit-scene:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.orbit-lines, .orbit-globe, .orbit-glow, .orbital-body, .body-label {
+.orbit-lines, .orbit-globe, .orbit-glow, .orbital-body, .body-label { position: absolute; }
+.orbit-lines { inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; fill: none; }
+.orbit-back { z-index: 0; }
+.orbit-globe { z-index: 2; aspect-ratio: 1; pointer-events: none; }
+.orbit-front { z-index: 3; }
+/* Light behind the glass, and the shadow that puts it in the room. */
+.orbit-glow {
+  inset: -6% 12%; pointer-events: none;
+  background:
+    radial-gradient(38% 9% at 50% 86%, var(--shadow), transparent),
+    radial-gradient(closest-side, color-mix(in srgb, var(--accent) 20%, transparent), transparent);
+}
+.orbit-ring { stroke: var(--text); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.orbit-back .orbit-ring { stroke-opacity: 0.22; }
+.orbit-front .orbit-ring { stroke-opacity: 0.6; }
+.orbit-ring-2 { stroke-width: 1; }
+.orbit-trail { stroke: var(--status-running); stroke-width: 4; stroke-linecap: butt; vector-effect: non-scaling-stroke; stroke-opacity: calc(var(--fade) * 1); }
+.orbit-trail-0 { --fade: 0.12; }
+.orbit-trail-1 { --fade: 0.26; }
+.orbit-trail-2 { --fade: 0.42; }
+.orbit-trail-3 { --fade: 0.62; }
+.orbit-trail-4 { --fade: 0.85; }
+.orbit-back .orbit-trail { stroke-width: 2.5; stroke-opacity: calc(var(--fade) * 0.5); }
+
+/* One colour for each status: the bead, its name's outline and the chip that counts it. */
+.group-attention { --group: var(--status-waiting); }
+.group-running { --group: var(--status-running); }
+.group-waiting { --group: var(--status-scheduled); }
+.group-failed { --group: var(--status-failed); }
+.group-done, .group-ready, .group-cancelled, .group-unknown { --group: var(--status-idle); }
+.bead { position: relative; display: block; flex: none; }
+.bead img, .bead svg { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; }
+.bead svg { fill: none; color: var(--text); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.orbital-body .bead svg { stroke-width: 1.5; }
+.bead.group-ready img, .bead.group-cancelled img, .bead.group-unknown img { box-shadow: inset 0 0 0 1.5px var(--group); }
+
+/* A mission: a glass bead whose colour, mark, size and outline say its state. */
+.orbital-body {
+  top: 0; left: 0; display: grid; place-items: center;
+  width: max(var(--bead), 44px); height: max(var(--bead), 44px);
+  padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; will-change: transform;
+}
+.orbital-body .bead { width: max(var(--bead), 24px); height: max(var(--bead), 24px); transition: scale var(--t-med) var(--ease); }
+.orbital-body::before, .orbital-body::after {
+  content: ""; position: absolute; width: calc(max(var(--bead), 24px) + 8px); aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+}
+.orbital-body:hover .bead { scale: 1.12; }
+.orbital-body.selected::before { border: 2px solid var(--accent); }
+.orbital-body:focus-visible { outline: none; }
+.orbital-body:focus-visible::before { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* Needs a person: a slow beacon. */
+.orbital-body.state-WAITING_INPUT::after, .orbital-body.state-AWAITING_APPROVAL::after { border: 2px solid var(--group); animation: orbit-beacon 2.4s var(--ease) infinite; }
+/* Stopped at a limit: a broken outline. Held by the scheduler: a thin whole one. */
+.orbital-body.state-LIMIT_PAUSED::after { border: 2px dashed var(--group); }
+.orbital-body.state-WAITING_RESOURCE::after { border: 1px solid var(--group); }
+@keyframes orbit-beacon {
+  from { transform: none; opacity: 0.9; }
+  to { transform: scale(1.7); opacity: 0; }
+}
+.body-label {
   top: 0; left: 0; z-index: 5; max-width: 200px; padding: 3px 9px; border: 1px solid var(--group); border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--group) 14%, var(--surface-solid)); color: var(--text); font-size: 12px; line-height: 1.45; pointer-events: none;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--t-fast);
@@ -176,9 +235,9 @@ html.orbit-ambient body { visibility: hidden; }
   .orbit-tools { grid-row: 4; }
 }
 @media (max-width: 760px) {
-  /* The scene uses the whole width of the phone; the outermost ring just reaches the edge. */
+  /* The scene uses the whole width of the phone; to the edges of the screen. */
   .orbital-map { margin-inline: -16px; overflow: clip; overflow-clip-margin: 0px; }
-  .orbit-scene { width: 104%; margin-inline: -2%; }
+  .orbit-scene { width: 100%; }
   .orbit-chip { padding: 6px 9px; gap: 5px; font-size: 12px; min-height: 40px; }
   .orbit-chips { gap: 5px; }
   .orbit-tools .btn { flex: 1 1 auto; justify-content: center; min-height: 44px; }

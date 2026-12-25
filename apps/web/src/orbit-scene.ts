@@ -138,7 +138,7 @@ const SHIFTS = Array.from({ length: 49 }, (_, i) => ((i - 24) * Math.PI) / 24);
 /** Room kept between two names, in pixels. */
 const ROOM = 4;
 const covered = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-const outside = (a: Box, scene: { w: number; h: number }) => { const out = a.w * a.h - covered(a, { x: 0, y: 0, ...scene }); return out < 0.5 ? 0 : out; };
+const outside = (a: Box, scene: { w: number; h: number }, edge = 0) => { const out = a.w * a.h - covered(a, { x: edge, y: edge, w: scene.w - 2 * edge, h: scene.h - 2 * edge }); return out < 0.5 ? 0 : out; };
 
 /**
  * Seats every mission so that no name covers another name, a mission or the card. A mission moves
@@ -162,7 +162,7 @@ export function arrange(sitters: readonly Sitter[], scene: { w: number; h: numbe
         const spots = beads.map(bead => {
           const box = nameBox(side, bead.w / 2, s.w, s.h);
           const name = { ...box, x: bead.x + bead.w / 2 + box.x, y: bead.y + bead.h / 2 + box.y };
-          const own = 200 * Math.min(1, outside(name, scene)) + outside(name, scene) + blocked.reduce((n, b) => n + (overlaps(name, b) ? 200 + covered(name, b) : 0), 0);
+          const own = 200 * Math.min(1, outside(name, scene, ROOM)) + outside(name, scene, ROOM) + blocked.reduce((n, b) => n + (overlaps(name, b) ? 200 + covered(name, b) : 0), 0);
           return { bead, name, own };
         });
         return {
@@ -193,12 +193,12 @@ export function arrange(sitters: readonly Sitter[], scene: { w: number; h: numbe
     }
     return cost;
   };
-  /** Moves one at a time to its best seat until nobody gains. */
-  const settle = (backwards: boolean) => {
+  const last = sitters.map((_, i) => sitters.length - 1 - i);
+  /** Moves one at a time to its best seat until nobody gains. After the first round what matters least makes way first. */
+  const settle = (order: readonly number[]) => {
     for (let pass = 0; pass < 8; pass++) {
       let changed = false;
-      for (let n = 0; n < sitters.length; n++) {
-        const i = backwards ? sitters.length - 1 - n : n;
+      for (const i of pass ? last : order) {
         let best = chosen[i];
         let least = best ? costOf(best, i, Infinity) : Infinity;
         for (const option of all[i]!) {
@@ -208,18 +208,20 @@ export function arrange(sitters: readonly Sitter[], scene: { w: number; h: numbe
         if (best !== chosen[i]) { chosen[i] = best; changed = true; }
       }
       if (!changed) return;
-      backwards = true; // from now on what matters least makes way first
     }
   };
-  settle(sitters.every(one => one.seat));
   const crowded = () => chosen.reduce((n, option, i) => n + costOf(option!, i, Infinity), 0);
-  const least = crowded();
-  // Still in each other's way: that was a corner. Seat them once more from an empty scene, the other way round.
-  if (least > 150 && times.length === 1) {
+  settle(sitters.every(one => one.seat) ? last : [...last].reverse());
+  // Still in each other's way: that was a corner. Seat them again from an empty scene, starting with another one.
+  // Not while work travels: a small touch now is better than everyone changing places.
+  let least = crowded();
+  for (let start = 0; start < sitters.length && least > 150 && times.length === 1; start++) {
     const before = [...chosen];
     chosen.fill(undefined);
-    settle(true);
-    if (crowded() >= least) before.forEach((option, i) => { chosen[i] = option; });
+    settle(last.map((_, i) => last[(i + start) % last.length]!));
+    const now = crowded();
+    if (now < least) least = now;
+    else before.forEach((option, i) => { chosen[i] = option; });
   }
   return new Map(sitters.map((one, i) => [one.id, { shift: chosen[i]!.shift, side: chosen[i]!.side }]));
 }

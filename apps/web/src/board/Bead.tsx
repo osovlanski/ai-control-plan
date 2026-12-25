@@ -18,6 +18,7 @@ export function Bead({ group }: { group: PulseGroup }) {
   const mark = MARK[group];
   return <span className={`bead group-${group}`} aria-hidden="true">
     <img src={PICTURE[group]} alt="" draggable={false} />
-    {mark && <svg viewBox="0 0 24 24"><path d={mark} /></svg>}
+    {/* The grey and the red bead look the same in every theme; a clear one shows the page behind it. */}
+    {mark && <svg viewBox="0 0 24 24" stroke={group === "failed" ? "#fff" : group === "done" ? "#1b222c" : "currentColor"}><path d={mark} /></svg>}
   </span>;
 }
