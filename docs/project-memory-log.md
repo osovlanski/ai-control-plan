@@ -1774,6 +1774,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
 - The Codex SDK path gives no diff, only the path and kind of a change.
 - Event payload fields are additive, so there is no API version step.
+## 2026-12-25: Overview is one Orbit, a rendered glass globe with real missions (SHIPPED)
+
+- itay picked the Glass direction and asked for an impressive 3D Orbit with less text. Summary and Map became one view; the list, the evidence and the search open under it when asked for.
+- The globe is 48 Blender frames drawn on a canvas, not live 3D: no WebGL, no new package, and it looks the same on a phone. Rings and missions use the camera the frames were rendered with, so change `apps/web/orbit/globe.py` and `src/orbit-scene.ts` together.
+- Agents and recommended models left the scene. A model drawn beside a running mission reads as if it runs. ACTUAL and SHADOW are words in the inspector.
+- Kept from the old map and tested: only work in progress moves, a mission that waits for approval never does, an unknown runtime never does, a failed read stops everything and claims no counts, and names never cover each other.
+- A bead on the move cannot be pressed reliably, so it holds still while the pointer or the keyboard is on it.
+
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
