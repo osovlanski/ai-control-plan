@@ -7,6 +7,7 @@ import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
+import { HeldPart } from "./HeldPart.js";
 import { TaskPlan } from "./TaskPlan.js";
 import { TaskProvenance } from "./TaskProvenance.js";
 import { TaskReviews } from "./TaskReviews.js";
@@ -440,6 +441,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <Fold title="Full request"><FoldedRequest text={detail.goal} /></Fold>
       ) : null}
       {state === "CREATED" && <TaskPlan taskId={taskId} />}
+      <HeldPart task={detail} onStarted={refresh} />
       {detail.sourceIdea && <p>
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
         {" · Revision "}{detail.sourceIdea.revision}

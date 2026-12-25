@@ -264,7 +264,10 @@
 // Not on the public listener.
 // 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
 // would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
-export const CONTROL_PLANE_API_VERSION = "2.58";
+// 2.60 (additive, no migration): the code and tests parts of an approved plan carry `expectsChanges` in their intent. When
+// such a part completes with the files it started from, the part that waits on it is not started: it moves to WAITING_INPUT
+// with the new pause kind `dependency_unchanged`, and its owner may start it anyway with an ordinary wait or cancel it.
+export const CONTROL_PLANE_API_VERSION = "2.60";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

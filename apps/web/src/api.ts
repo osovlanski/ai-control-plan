@@ -366,6 +366,8 @@ export interface TaskDetail {
   id: string;
   goal: string;
   state: string;
+  /** Why a WAITING_INPUT task waits for its owner. */
+  pause_kind?: string | null;
   activity_phase: string | null;
   profile: string;
   repo_path: string | null;

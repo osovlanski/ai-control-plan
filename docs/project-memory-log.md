@@ -1736,3 +1736,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
 - It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
 - It is not in the digest: approving still creates the part without a pinned model.
+
+## 2026-12-25: a part that changed nothing no longer starts the next one (API 2.60, SHIPPED)
+
+- Seen live in the first real split: the code part asked a question nobody could answer, ended "BLOCKED" with no change, and was COMPLETED like any other run. The tests part then started on code that did not exist.
+- The plane does not read the agent's words. The code and tests parts of an approved plan carry `expectsChanges` in their intent; when one completes with the same tree it started from, the dependent's wake holds it as WAITING_INPUT `dependency_unchanged`. The finished part stays COMPLETED: reviews, sibling bases and schedules read that state.
+- Only the dependency's own wake checks. "Start it anyway" is the owner's ordinary wait plus run-now. Not held: ordinary subtasks (they may only read), a docs part, a mission without a repository.
+- Limit: a part that changed something and then stopped short is still taken as done.

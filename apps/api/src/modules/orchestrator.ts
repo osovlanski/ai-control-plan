@@ -550,6 +550,9 @@ export class Orchestrator {
   /** Resolves once a legacy run that already moved its task to COMPLETED has committed its checkpoint. */
   async settled(taskId: string): Promise<void> { await this.settling.get(taskId); }
 
+  /** The finished part this task waited on that should have changed files and changed none, if there is one. */
+  unchangedDependency(taskId: string): Promise<string | undefined> { return this.siblingBase.unchanged(taskId); }
+
   /** qcq-04b part 2b: the execution path a direct `/start` of this task takes (packet 2.2 Harness-only rule). */
   directPath(taskId: string): "harness" | "legacy" {
     return this.harnessRouting(taskId, {}) ? "harness" : "legacy";

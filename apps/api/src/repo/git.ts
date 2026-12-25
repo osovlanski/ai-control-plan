@@ -201,6 +201,12 @@ export async function isAncestor(repoPath: string, ancestor: string, commit: str
   }
 }
 
+/** Whether two commits hold the same files, whatever commits lie between them. */
+export async function sameTree(repoPath: string, a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([a, b].map((ref) => git(repoPath, ["rev-parse", "--verify", `${ref}^{tree}`])));
+  return x === y;
+}
+
 export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
   await git(repoPath, ["worktree", "remove", "--force", worktreePath]);
 }
