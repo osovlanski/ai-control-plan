@@ -28,7 +28,7 @@ import type { ClaudeLiveSession } from "./claude-session-input.js";
 import { EventQueue } from "./event-queue.js";
 import { claudeInitEvidence } from "./profile-evidence.js";
 import { CLAUDE_REVIEW_OPTIONS, requireReviewable } from "./review-isolation.js";
-import { keptText, resultText } from "./kept-text.js";
+import { keptOutput, keptText, resultText } from "./kept-text.js";
 import { claudeProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
 interface ClaudeRunState {
@@ -532,7 +532,7 @@ export class ClaudeAdapter implements AgentAdapter {
             if (typeof block === "object" && block.type === "tool_result") {
               const pending = state.pendingTools.get(block.tool_use_id);
               // What a command printed, and why any call failed. What a read or a search returned is never kept.
-              const text = block.is_error || pending?.tool === "Bash" ? keptText(resultText(block.content), "end") : "";
+              const text = block.is_error || pending?.tool === "Bash" ? (pending?.tool === "Bash" ? keptOutput(resultText(block.content)) : keptText(resultText(block.content), "end")) : "";
               emit({
                 type: block.is_error ? "tool.failed" : "tool.completed",
                 summary: block.is_error ? "Tool failed" : "Tool completed",

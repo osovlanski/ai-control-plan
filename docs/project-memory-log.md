@@ -1797,3 +1797,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The box works from a clone nobody pulls. Its local `main` stood at 747e8e7 (2026-11-14) while `origin/main` moved on, and every task branch was cut at HEAD, so missions silently built on six-week-old code.
 - New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
 - Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.
+
+## 2026-12-25: live steps show what a command wrote (SHIPPED)
+
+- From the first live trial on the box: a file written from Bash had no step of its own, and a long output kept only its end, so a result printed before the checks was lost.
+- The Harness now looks at the worktree after each command and records a `file.changed` with the diff for every file it left different (at most 50 a command). It writes to an index and object folder of its own, so the task's index, branch and repository are only read; ignored files are left out. If the worktree cannot be read, the looking stops and the run goes on. `apps/api/src/repo/command-changes.ts`.
+- A long command output keeps its first 2,000 and last 4,000 characters, with the number of lines left out between them.

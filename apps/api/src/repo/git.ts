@@ -29,16 +29,20 @@ export function trustedWorktreeGitDir(commonDir: string, worktreePath: string): 
   throw new Error(`no plane-owned git dir is registered for worktree ${worktreePath}`);
 }
 
-async function confinedGit(repoPath: string, worktreePath: string, args: string[]): Promise<string> {
-  const commonRaw = (await git(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-  const gitDir = trustedWorktreeGitDir(realpathSync(commonRaw), worktreePath);
+export async function commonGitDir(repoPath: string): Promise<string> {
+  return realpathSync(await git(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+}
+
+export async function confinedGit(repoPath: string, worktreePath: string, args: string[], opt: { env?: NodeJS.ProcessEnv; timeout?: number } = {}): Promise<string> {
+  const gitDir = trustedWorktreeGitDir(await commonGitDir(repoPath), worktreePath);
   const { stdout } = await run(
     "git",
     ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args],
     {
       cwd: realpathSync(worktreePath),
       maxBuffer: 10 * 1024 * 1024,
-      env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: realpathSync(worktreePath), GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0" },
+      timeout: opt.timeout,
+      env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: realpathSync(worktreePath), GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", ...opt.env },
     },
   );
   return stdout.trim();
