@@ -28,6 +28,7 @@ import type { ClaudeLiveSession } from "./claude-session-input.js";
 import { EventQueue } from "./event-queue.js";
 import { claudeInitEvidence } from "./profile-evidence.js";
 import { CLAUDE_REVIEW_OPTIONS, requireReviewable } from "./review-isolation.js";
+import { keptText, resultText } from "./kept-text.js";
 import { claudeProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
 interface ClaudeRunState {
@@ -487,7 +488,7 @@ export class ClaudeAdapter implements AgentAdapter {
             // uses for its reasoning items. The text only: never the signature, never the raw block.
             emit({ type: "message", summary: truncate(block.thinking), payload: { text: block.thinking, kind: "reasoning" }, raw: undefined });
           } else if (block.type === "tool_use") {
-            if (block.name in FILE_MUTATING_TOOLS) {
+            if (block.name in FILE_MUTATING_TOOLS || block.name === "Bash") {
               state.pendingTools.set(block.id, {
                 tool: block.name,
                 input: block.input as Record<string, unknown>,
@@ -520,12 +521,14 @@ export class ClaudeAdapter implements AgentAdapter {
         if (Array.isArray(content)) {
           for (const block of content) {
             if (typeof block === "object" && block.type === "tool_result") {
+              const pending = state.pendingTools.get(block.tool_use_id);
+              // What a command printed, and why any call failed. What a read or a search returned is never kept.
+              const text = block.is_error || pending?.tool === "Bash" ? keptText(resultText(block.content), "end") : "";
               emit({
                 type: block.is_error ? "tool.failed" : "tool.completed",
                 summary: block.is_error ? "Tool failed" : "Tool completed",
-                payload: { toolUseId: block.tool_use_id },
+                payload: { toolUseId: block.tool_use_id, ...(text ? { [pending?.tool === "Bash" ? "output" : "error"]: text } : {}) },
               });
-              const pending = state.pendingTools.get(block.tool_use_id);
               if (pending) {
                 state.pendingTools.delete(block.tool_use_id);
                 const spec = FILE_MUTATING_TOOLS[pending.tool];

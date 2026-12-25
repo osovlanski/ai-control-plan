@@ -71,7 +71,11 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
   const [orbit, setOrbit] = useState(false);
   const [details, setDetails] = useState(false);
   const turn = useRef<HTMLDivElement>(null);
-  const closeDetails = () => { setDetails(false); turn.current?.querySelector<HTMLElement>(".chat-how")?.focus(); };
+  const closeDetails = () => {
+    setDetails(false);
+    const find = (selector: string) => turn.current?.querySelector<HTMLElement>(selector);
+    (find(".live-details") ?? find(".live-toggle"))?.focus();
+  };
   // Open on the answer: the end of this turn sits above the composer, or its start is at the top when it
   // is longer than the screen. Again when the mission finishes, unless you scrolled away to read.
   const finished = snapshot ? FINISHED.has(snapshot.detail.state) : null;
@@ -138,7 +142,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
         <div ref={turn} className="shell-current-turn">
           <MissionConversation task={task} snapshot={snapshot} onChanged={onChanged} detailsOpen={details}
             onToggleDetails={() => setDetails(open => !open)} />
-          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under How it got here before continuing.</p>}
+          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
           {detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
           {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Mission details shows when it can continue.</p>}

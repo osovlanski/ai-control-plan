@@ -49,9 +49,13 @@ pending or failed. The bar over the conversation holds the goal, the state (noth
 | Orbit | Reuse execution field and effective-state semantics, optionally disclosed | Only participating execution is highlighted |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
-**Answer first.** The conversation is the request, the answer and one line ("Done · Claude ·
-9 seconds"), right above the composer. Everything else is one press away: **How it got here**
-opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow screen. Only
+**Answer first.** The conversation is the request, one line and the answer. The line says what
+the agent does now ("Editing chat-turn.ts… 41 s"), then what it came to ("Done · 48 seconds ·
+2 files changed"), with the agent, its model and its effort. **Show steps** opens the steps in
+place: thinking, files read, code changed and commands with their output. The newest code is
+open by itself while the agent works, and the steps fold when it finishes. **All details**, under
+the steps, opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow
+screen. Only
 what the person has to know stays in the chat: an approval, a failure, a limit or a wait, and a
 line saying that one agent took over from another. The goal shown is the recorded goal, not
 provider-confirmed delivery.

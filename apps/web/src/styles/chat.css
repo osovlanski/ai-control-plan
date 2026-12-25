@@ -22,7 +22,7 @@
 .shell-history-open svg, .how-close svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .shell-history-open { display: none; margin-left: -12px; }
 .shell-history-open:hover, .how-close:hover { background: var(--surface-2); color: var(--text); }
-.shell-chat :is(.chat-how, .shell-history-open):focus-visible, .how-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shell-chat .shell-history-open:focus-visible, .how-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shell-workspace .shell-chat .shell-dock { margin-top: 12px; }
 /* The live region stays in the tree for announcements but takes no room while it is empty. */
 .mission-conversation.is-chat .shell-notice:empty { margin: -26px 0 0; }
@@ -78,19 +78,8 @@
 .chat-status-dot.tone-human, .chat-status-dot.tone-resource, .chat-status-dot.tone-limit { background: var(--status-waiting); }
 .chat-status-dot.tone-failed { background: var(--status-failed); }
 .chat-status a { font-size: 12px; }
-/* The one line under an answer: who, how long, and the way to everything else. */
-.chat-how { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-height: 44px; margin-left: -4px; padding: 4px 8px 4px 4px;
-  border: 0; border-radius: var(--r-pill); background: none; color: var(--text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.chat-how .chat-avatar { width: 22px; height: 22px; font-size: 11px; }
-.chat-how-label { color: var(--accent); }
-.chat-how:hover .chat-how-label { text-decoration: underline; }
 .shell-workspace .shell-messages .chat-reply.is-short p { font-size: 24px; line-height: 1.35; font-weight: 500; }
 .chat-takeover { margin: 0; font-size: 14px; color: var(--tone-handoff); }
-/* While it works, one line says what it is doing; the dot is the only thing on the page that moves. */
-.shell-workspace .chat-messages > .chat-waiting.is-live { display: flex; align-items: center; gap: 10px; font-size: 16px; color: var(--text); }
-.chat-waiting.is-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: chat-live 1.6s var(--ease) infinite; }
-@keyframes chat-live { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .chat-waiting.is-live::before { animation: none; } }
 
 /* ---- how it got here: a column beside the chat, a sheet on a narrow screen ---- */
 .how-panel { position: sticky; top: 0; flex: 0 0 360px; box-sizing: border-box; height: calc(100dvh - 24px); display: flex; flex-direction: column; gap: 14px;

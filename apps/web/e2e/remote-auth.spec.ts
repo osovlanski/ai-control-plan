@@ -178,13 +178,15 @@ test.describe("desktop rail", () => {
   });
 });
 
-/** Mission details from the chat: the bar's link, or on a phone, where the bar has no room, the one under "How it got here". */
+/** Mission details from the chat: the bar's link, or on a phone, where the bar has no room, the one under "All details". */
 async function openDetails(workspace: Locator) {
-  const how = workspace.getByRole("button", { name: /How it got here/ });
-  await expect(how).toBeVisible();
+  const steps = workspace.getByRole("button", { name: /(Show|Hide) steps/ });
+  await expect(steps).toBeVisible();
   const link = workspace.getByRole("link", { name: "Mission details" });
   if (await link.isVisible()) return link.click();
-  await how.click();
+  // The page keeps the choice to show the steps, so a second mission may open with them shown.
+  if (await steps.getAttribute("aria-expanded") !== "true") await steps.click();
+  await workspace.getByRole("button", { name: "All details", exact: true }).click();
   await workspace.page().getByRole("complementary", { name: "How it got here" }).getByRole("link", { name: "Open all details" }).click();
 }
 

@@ -1744,3 +1744,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Stop takes Send's place while the box is empty. It cancels the mission, so it asks for a second press; a double click on Send therefore cannot cancel.
 - "Failed to fetch" on a first press is not only Send: a mission start was answered 200 and the browser lost the answer. Every web command now carries an `Idempotency-Key` and is repeated by itself; the plane repeats the answer, not the work (`lost-answer.ts`, in memory, five minutes). Why the connection drops is still NOT known.
 - The chat's status line names the model and effort the run reported ("Claude · Opus 5.6 · high effort") and nothing before it reports them. "Waiting: …" is gone from a mission that already runs: the wait record outlives the wait.
+
+## 2026-12-25: the chat shows the agent's steps with their code (SHIPPED)
+
+- itay asked for more detailed thinking in the chat, with code, shown and hidden at will. One line over the answer replaces "How it got here" there; the steps open in place, and the old panel stays behind "All details".
+- The adapters used to drop what a tool returned. Claude command output and the reason a tool failed are now kept, up to 4,000 characters, and so is Codex's diff on the app-server path. They go through the same redaction before they are saved. What a Read or a search returned is still never kept: the person has the file, and the database should not.
+- Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
+- The Codex SDK path gives no diff, only the path and kind of a change.
+- Event payload fields are additive, so there is no API version step.
