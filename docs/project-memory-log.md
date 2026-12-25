@@ -1759,3 +1759,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Always" was decided by itay on a card: this run only. It covers the exact same command, or edits of ordinary files inside the worktree. The plane answers for him and records it; no rule is handed to the CLI, so the tool gate still sees every call. A floor hit, a dotfile, the web, MCP and an admission hold always ask.
 - A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
 - Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
+
+## 2026-12-25: a migration that only adds tables installs by itself (SHIPPED; on the box only after the deploy tool is reinstalled)
+
+- itay's decision: a backup before, an automatic rollback on failure; permission changes and the deploy tool itself stay manual, and merging any migration stays his click. Rules in `deploy-pipeline-design.md` section 12.4.
+- The rollback is code only, on purpose. Restoring the database would drop the work since the backup, needs a stopped plane and stops the Autopilot. The new table stays, unused.
+- So a fix after a rollback must not edit that migration: it already ran on the box and would not run again. The deploy compares and refuses. Write a new migration.
+- A new table that points at an existing one needs that table in `KEPT_TABLES` (`deploy-classify.mjs`), else the range is manual.

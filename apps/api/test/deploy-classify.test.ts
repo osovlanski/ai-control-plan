@@ -2,11 +2,13 @@
 // human classes (docs/autopilot/deploy-pipeline-design.md section 6.3). Driven as a process against
 // real throwaway git repositories, the way the deploy-readiness workflow and the box call it.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { KEPT_TABLES, classify as classifyPaths, whyNotAdditive } from "../../../scripts/deploy-classify.mjs";
+import { openDb } from "../src/db/index.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const script = path.join(repoRoot, "scripts/deploy-classify.mjs");
@@ -215,5 +217,85 @@ describe("deploy-classify: output and errors", () => {
     const out = run(single.dir);
     expect(out.code).toBe(2);
     expect(out.err).toContain("git could not answer");
+  });
+});
+
+describe("deploy-classify: a migration that only adds tables", () => {
+  const T = "CREATE TABLE a (id TEXT PRIMARY KEY, t TEXT REFERENCES tasks(id), CHECK (id <> ';') -- ; ALTER\n) STRICT;";
+  it.each([
+    ["a table with an index and a guard trigger", `/* DROP */ ${T} CREATE UNIQUE INDEX i ON a(t) WHERE t IS NOT NULL;
+      CREATE TRIGGER g BEFORE UPDATE OF t ON a WHEN OLD.t <> 'x' BEGIN SELECT CASE WHEN 1 THEN RAISE(ABORT, 'no; never') END; END;`],
+    ["two tables that point at each other", `${T} CREATE TABLE b (a TEXT REFERENCES a(id), PRIMARY KEY (a)) WITHOUT ROWID, STRICT;`],
+  ])("%s: yes", (_n, sql) => expect(whyNotAdditive(sql)).toBeNull());
+
+  it.each([
+    ["ALTER", `${T} ALTER TABLE tasks ADD COLUMN x TEXT;`],
+    ["DROP", "DROP TABLE tasks;"],
+    ["rows", `${T} INSERT INTO a SELECT id, id FROM tasks;`],
+    ["PRAGMA", `PRAGMA foreign_keys = OFF; ${T}`],
+    ["an index on an old table", `${T} CREATE INDEX i ON tasks(goal);`],
+    ["a trigger on an old table", `${T} CREATE TRIGGER g AFTER INSERT ON tasks BEGIN SELECT 1; END;`],
+    ["a trigger that writes", `${T} CREATE TRIGGER g AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM tasks; END;`],
+    ["a trigger that writes first", `${T} CREATE TRIGGER g AFTER INSERT ON a BEGIN UPDATE tasks SET goal = ''; END;`],
+    ["work hidden behind a trigger", `${T} CREATE TRIGGER g AFTER INSERT ON a BEGIN SELECT 1; END; DROP TABLE tasks;`],
+    ["IF NOT EXISTS", "CREATE TABLE IF NOT EXISTS tasks (id TEXT);"],
+    ["AS SELECT", "CREATE TABLE a AS SELECT * FROM tasks;"],
+    ["a view", "CREATE VIEW v AS SELECT 1;"],
+    ["a virtual table", "CREATE VIRTUAL TABLE v USING fts5(x);"],
+    ["a temporary table", "CREATE TEMP TABLE a (id TEXT);"],
+    ["another schema", "CREATE TABLE main.a (id TEXT);"],
+    ["a quoted name", 'CREATE TABLE "tasks" (id TEXT);'],
+    ["a parent whose rows are deleted", "CREATE TABLE a (s TEXT REFERENCES schedules(schedule_id));"],
+    ["a quoted parent", 'CREATE TABLE a (s TEXT REFERENCES "schedules"(schedule_id));'],
+    ["an open comment", `${T} /* DROP TABLE tasks;`],
+    ["an open string", `${T} DROP TABLE 'tasks;`],
+    ["no last semicolon", "CREATE TABLE a (id TEXT)"],
+    ["a NUL", `${T}\0DROP TABLE tasks;`],
+    ["nothing", "-- later\n"],
+  ])("%s: no", (_n, sql) => expect(whyNotAdditive(sql)).toEqual(expect.any(String)));
+
+  it("the range is auto and names the migration; one that does more takes the whole range with it", () => {
+    const r = repo();
+    const base = r.commit({ "apps/api/src/a.ts": "1\n" });
+    r.commit({ "apps/api/src/db/migrations/002_y.sql": `${T}\n` });
+    const yes = classify(r.dir, ["--base", base]);
+    expect(yes.code).toBe(0);
+    expect(yes.result.class).toBe("auto");
+    expect(run(r.dir, ["--base", base]).out).toContain("\nadds tables: 002_y.sql\n");
+    // An index in a later migration, on the table that this range made.
+    r.commit({ "apps/api/src/db/migrations/003_z.sql": "CREATE INDEX i ON a(t);\n" });
+    expect(classify(r.dir, ["--base", base]).result.class).toBe("auto");
+    expect(names(classify(r.dir).result)).toEqual(["migration"]); // on its own, `a` is an old table
+    r.commit({ "apps/api/src/db/migrations/004_w.sql": "ALTER TABLE tasks ADD COLUMN x;\n" });
+    const no = classify(r.dir, ["--base", base]).result;
+    expect(names(no)).toEqual(["migration"]);
+    expect(no.classes[0]!.paths).toHaveLength(3);
+    expect(run(r.dir, ["--base", base]).out).not.toContain("adds tables");
+  });
+
+  it("an edit of an old migration, one that sorts before it, or another file there: no", () => {
+    for (const file of ["001_x.sql", "000_early.sql", "002_y.txt", "sub/002_y.sql"]) {
+      const r = repo();
+      r.commit({ [`apps/api/src/db/migrations/${file}`]: `${T}\n` });
+      expect(names(classify(r.dir).result), file).toEqual(["migration"]);
+    }
+  });
+
+  it("the merge lane still sees every migration as a click", () => {
+    expect(classifyPaths(["apps/api/src/db/migrations/002_y.sql"], { apiBefore: "2.1", apiAfter: "2.1" }).class).toBe("human");
+  });
+
+  it("KEPT_TABLES: the plane never deletes their rows, itself or through a cascade", () => {
+    const api = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+    const src = path.join(api, "src");
+    const code = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => readFileSync(path.join(src, f), "utf8")).join("\n");
+    const db = openDb(":memory:");
+    for (const table of KEPT_TABLES) {
+      expect(db.prepare(`PRAGMA table_info(${table})`).all(), table).not.toEqual([]);
+      expect(code).not.toMatch(new RegExp(`(DELETE\\s+FROM|REPLACE\\s+INTO)\\s+["'\`]?${table}\\b`, "i"));
+      const cascades = (db.prepare(`PRAGMA foreign_key_list(${table})`).all() as { on_delete: string }[]).filter((f) => f.on_delete === "CASCADE");
+      expect(cascades, table).toEqual([]);
+    }
+    db.close();
   });
 });

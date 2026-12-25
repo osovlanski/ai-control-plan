@@ -240,7 +240,7 @@ points to the manual sequence.
 
 | Class | Paths or signal | Reason |
 |---|---|---|
-| `migration` | `apps/api/src/db/migrations/**` | forward-only; rolling back the code then needs a DB restore and a stopped plane |
+| `migration` | `apps/api/src/db/migrations/**`, except new files that only add tables (section 12.4) | forward-only; rolling back the code then needs a DB restore and a stopped plane |
 | `deps` | `pnpm-lock.yaml`, any `package.json`, `pnpm-workspace.yaml` (`onlyBuiltDependencies`, `patchedDependencies`), `patches/**`, `.npmrc` | new install scripts run as the plane user (T6); a changed pnpm or Node pin |
 | `host` | `setup/**` | needs root (`aos-setup` with the password); the box copy of a wrapper never updates from git |
 | `contract-major` | the major of `CONTROL_PLANE_API_VERSION` changes | Cockpit consumes the API and checks versions; a major bump needs the Cockpit side too |
@@ -392,7 +392,7 @@ Only after phase 2 is stable and after a drill on a scratch plane: a `migration`
 stops the plane, backs up, deploys, and on failure restores that backup with
 `restore-runbook.md` section 2 before starting the previous SHA. A restore stops the autopilot by
 design (`stop_reason: restored`), so even a successful automatic rollback leaves work for itay. Not
-proposed now.
+proposed now. Migrations that only add tables need none of this and are built: section 12.4.
 
 ## 8. What itay decides or does
 
@@ -426,7 +426,7 @@ Actions only itay can do:
 - Merging. The pipeline deploys what was merged. Who may merge is D-10 (changed 2026-12-24, section 13).
 - Cockpit (`cockpit-dashboard.service`), the notifier in `/opt/aos-notifier`, the `aos` CLI install,
   and anything under `setup/` that lands outside the checkout. They keep their manual paths.
-- Migration deploys before phase 3, and any automatic database restore.
+- Migration deploys before phase 3, except those of section 12.4, and any automatic database restore.
 - The public gateway from #373. It must not be deployed or exposed before the V1.1 redesign.
 - Inbound access of any kind, a self-hosted runner, and any credential for the box held by GitHub.
 - More than one host, blue/green across hosts, or a staging box.
@@ -548,7 +548,7 @@ All must hold, in this order. Every refusal leaves the running plane untouched a
 
 | Signal | What the box does | Path |
 |---|---|---|
-| `migration` | refuses, notifies with the paths | `first-upgrade-procedure.md`, "Later upgrades" (hold, close, reopen) |
+| `migration` (anything more than new tables, section 12.4) | refuses, notifies with the paths | `first-upgrade-procedure.md`, "Later upgrades" (hold, close, reopen) |
 | `deps`, `host`, `guard`, `ci`, `contract-major` | refuses, notifies | the manual upgrade; for `host` and `guard`, a reinstall with `aos-setup` first |
 | an `os/*` PR, or a merge made neither by `osovlanski` nor by the ordinary lane (section 13) | refuses, notifies | manual |
 | the new build answers 404 on `/api/admission` | rolls back | a deliberate unguard is a manual change |
@@ -614,7 +614,7 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
    closed SSH session, Ctrl-C or a reader of the output that went away (`| tee log`) does not stop it.
 7. Judge: the installed `verify-deploy.sh` (all sections, `STAMP=require`), `GET /api/admission` answers
    401 (a build without admission answers 404), 120 s of soak with no restart and no fatal log line, the
-   same number of migrations, and an unchanged admission state.
+   expected number of migrations, and an unchanged admission state.
 8. `PASS`: keep the newest three builds. The live one, the previous one, the adopted checkout and any
    release with worktrees, or with a process that works in it, are never removed.
 9. Anything else after step 6: write the freeze file, move the link back, restart, judge the old release
@@ -704,6 +704,33 @@ timer would not. Its last lines must be `UP TO DATE`, `WAIT` or a refusal you ex
 - **Manual upgrades** work as before. `$OP` is then the live release directory, and its name no longer says
   which commit it holds. `git -C $OP rev-parse HEAD` does.
 
+### 12.4 Migrations that only add tables (2026-12-25)
+
+itay approved on 2026-12-25 that these install by themselves, with a backup before and an automatic rollback.
+Permission changes and the deploy tool itself stay manual. The merge of any migration is still his click (13.1).
+
+**Which.** `deploy-classify.mjs` reads the SQL of each migration in the range. It accepts `CREATE TABLE`, and indexes
+and triggers on a table that the same range creates. A trigger may only read or `RAISE`. Everything else, and anything
+it cannot read, is class `migration` as before: `ALTER`, `DROP`, rows, `PRAGMA`, `IF NOT EXISTS`, quoted names, an
+edited or removed migration, a number below one that already ran. One such migration makes the whole range manual.
+A new table may point only at a table in `KEPT_TABLES`, whose rows the plane never deletes (a test checks that
+against the code). Otherwise its rows could stop the previous release from deleting one after a rollback.
+
+**No workspace secret is needed.** The plane applies its migrations when it opens the database at boot, each in one
+transaction, and the restart is the same as for any deploy. The workspace stays `open`; the idle gates apply as before.
+
+**Before the switch**, right after the backup of step 4, the new release opens a *copy* of that backup with its own
+code. The deploy goes on only when the copy gained exactly the new tables, they are empty, and every existing table has the
+same definition and the same rows. A failure here is `FAIL`, and the running plane was not touched.
+
+**A rollback goes back to the previous release and does not restore the database.** That release does not know the new
+table, so the table stays, unused, and no work done since the backup is lost. The backup is there for a person, with
+`restore-runbook.md`. The fix can carry the same migration: it is in the database already and does not run again. If
+the fix *edited* it, the copy shows the difference and the deploy fails before the switch: use a new migration.
+
+**What remains.** The check of the copy reads every row twice, so it grows with the database. New code that writes new
+values into an old table is a risk of every deploy, and this check does not see it.
+
 ## 13. Two merge lanes (2026-12-24)
 
 itay decided on 2026-12-24 that an ordinary change merges and installs by itself, and that the sensitive kinds wait
@@ -739,7 +766,7 @@ The rules err toward a click. Judged so, 7 of the 85 merges from 2026-12-10 to 2
 file that also handles approvals. Moving that part of them to small files of its own would win such changes back.
 
 A click is about the merge only. What itay merged installs by itself exactly as before when its class is `auto`: a
-change to sign-in does, a migration does not.
+change to sign-in does, and so does a migration that only adds tables (12.4). Any other migration does not.
 
 ### 13.2 The ordinary lane
 
