@@ -39,6 +39,17 @@ async function start(goal: string) {
 }
 const shot = async (page: Page, name: string) => { if (process.env.APPROVAL_SHOTS) await page.screenshot({ path: join(process.env.APPROVAL_SHOTS, `${name}.png`), fullPage: true }); };
 
+/** The ask is the last thing in the chat, under what you asked, and its buttons are on screen without scrolling. */
+async function expectAfterRequest(page: Page) {
+  const card = page.getByRole("group", { name: "Mission approval" });
+  const request = (await page.locator(".shell-user-goal").boundingBox())!;
+  const answer = (await page.locator(".chat-turn-agent").last().boundingBox())!;
+  const box = (await card.boundingBox())!;
+  expect(answer.y).toBeGreaterThanOrEqual(request.y + request.height);
+  expect(box.y).toBeGreaterThanOrEqual(answer.y + answer.height);
+  await expect(card.locator(".ask-title")).toBeInViewport();
+}
+
 for (const [device, viewport] of [["desktop", { width: 1280, height: 900 }], ["phone", { width: 390, height: 844 }]] as const) {
   test(`a question is answered in the chat and reaches the agent (${device})`, async ({ context }) => {
     const id = await start("Implement the quota helper [FAKE:QUESTION]");
@@ -50,6 +61,7 @@ for (const [device, viewport] of [["desktop", { width: 1280, height: 900 }], ["p
     await expect(card).not.toContainText(/AskUserQuestion|multiSelect|[{}]/);
     await expect(card.getByRole("button", { name: /Approve|Always|Deny/ })).toHaveCount(0);
     await expect(page.getByLabel("Mission result and verification")).toContainText("Waiting for your answer");
+    await expectAfterRequest(page);
     const send = card.getByRole("button", { name: "Send answers" });
     await expect(send).toBeDisabled();
 
@@ -84,6 +96,9 @@ for (const [device, viewport] of [["desktop", { width: 1280, height: 900 }], ["p
     await card.getByRole("button", { name: "Always allow this command" }).click();
     // The second `npm test` asks nobody; the next thing on screen is the build.
     await expect(card.locator("code")).toHaveText("npm run build");
+    await expectAfterRequest(page);
+    // What was said about the first command is over once the next one asks.
+    await expect(page.getByText("Checking that the agent picked it up")).toHaveCount(0);
     const allowed = page.getByRole("list", { name: "Always allowed in this run" });
     await expect(allowed).toContainText("npm test");
     await shot(page, `always-${device}`);
@@ -116,4 +131,19 @@ test("a risky command has no always button", async ({ context }) => {
   const card = page.getByRole("group", { name: "Mission approval" });
   await expect(card.locator("code")).toHaveText("rm -rf ./dist");
   await expect(card.getByRole("button")).toHaveText(["Approve", "Deny"]);
+});
+
+test("the history shows as much of a mission's name as fits, also when its second word is long", async ({ context }) => {
+  await start("Use AskUserQuestionToAskMeWhichColorIPrefer and write it down [FAKE:QUESTION]");
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${h.origin}/#/shell`);
+  const name = page.locator(".shell-history nav strong > span").first();
+  await expect(name).toHaveText(/^Use AskUser/);
+  const drawn = await name.evaluate(el => ({ lines: el.getClientRects().length, height: el.clientHeight, cut: el.scrollWidth > el.clientWidth,
+    share: el.clientWidth / el.closest("a")!.clientWidth, inside: el.getBoundingClientRect().right <= el.closest("nav")!.getBoundingClientRect().right }));
+  expect(drawn).toMatchObject({ lines: 1, cut: true, inside: true });
+  expect(drawn.height).toBeLessThan(30);
+  expect(drawn.share).toBeGreaterThan(0.6);
+  await shot(page, "history");
 });

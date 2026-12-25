@@ -101,8 +101,8 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
     const goal = document.querySelector(".shell-user-goal");
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
     return !!goal && !!transcript &&
-      !!(el.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING);
+      !!(el.compareDocumentPosition(goal) & Node.DOCUMENT_POSITION_PRECEDING) &&
+      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_PRECEDING);
   })).toBe(true);
   const panel = page.getByRole("complementary", { name: "How it got here" });
   await expect(panel).toHaveCount(0);
