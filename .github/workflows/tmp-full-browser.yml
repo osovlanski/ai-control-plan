@@ -1,0 +1,46 @@
+# Temporary: the whole browser suite on main and on this branch, side by side. Removed before review.
+name: tmp-full-browser
+on:
+  push:
+    branches: [claude/glass-themes]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+        part: ["chromium 1/4", "chromium 2/4", "chromium 3/4", "chromium 4/4", "visual 1/1", "demo-b 1/1", "demo-a 1/1", "demo-a5 1/1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.side == 'before' && '7b3ae4ed06abb5fd56c0e9d469a8eda19ad2b57a' || '3716efd96733bb48566a2e727a00d9cdd4774199' }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agent-plane/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @agent-plane/web build
+      - name: Browser tests
+        run: |
+          set -o pipefail
+          read -r project shard <<< "${{ matrix.part }}"
+          pnpm --filter @agent-plane/web exec playwright test --project=$project --shard=$shard --reporter=list 2>&1 | tee result.txt
+      - run: echo "name=$(echo '${{ matrix.side }} ${{ matrix.part }}' | tr ' /' '--')" >> "$GITHUB_OUTPUT"
+        id: n
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.n.outputs.name }}
+          path: |
+            result.txt
+            apps/web/test-results/**/*.png
+          retention-days: 3
