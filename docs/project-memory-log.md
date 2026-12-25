@@ -1801,3 +1801,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - On by default, because the owner asked for the behaviour. `models.smallTaskRule: false` turns it off.
 - Codex has no entry in `SMALL_TASK_MODELS`: its accounts list no models here. Effort is unchanged, so a small fix can still be planned at high effort.
 - Cockpit's vendored `run-estimate` schema is older than `modelSelection` itself, so it already flags the plane's estimates as unknown shape. It needs a new pin after this merges.
+
+## 2026-12-25: saved text hides more kinds of secrets (SHIPPED)
+
+- Found by the integration acceptance: 18 of 23 made-up secrets came through redaction. A GitHub token, a password in a URL, a private key, a JSON or YAML password and `NAME=value` behind something else on its line were saved in events and served by the API. Saving command output (the live steps) made it matter more.
+- The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
+- A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
+- Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
