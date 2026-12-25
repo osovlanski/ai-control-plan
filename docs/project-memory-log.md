@@ -1737,6 +1737,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
 - It is not in the digest: approving still creates the part without a pinned model.
 
+## 2026-12-25: a reply reaches a working agent, the chat can stop it, and a lost answer is repeated everywhere (API 2.59, SHIPPED)
+
+- Every reply to a running agent on the box was refused with `provider_session_unavailable`, shown as "the agent had already finished". The Harness names a session itself and the Claude adapter mints another run id, so `liveSession(sessionId)` never found it. `RunSpec.runControl.sessionId` now carries the plane's id. The earlier tests missed it because they used one id for both; `session-input-harness.test.ts` runs the production path.
+- Checked with the real Claude Code CLI against a loopback fake API (no spend): Harness mode, a reply during a running tool call, delivered, and present in the CLI's next model request.
+- Stop takes Send's place while the box is empty. It cancels the mission, so it asks for a second press; a double click on Send therefore cannot cancel.
+- "Failed to fetch" on a first press is not only Send: a mission start was answered 200 and the browser lost the answer. Every web command now carries an `Idempotency-Key` and is repeated by itself; the plane repeats the answer, not the work (`lost-answer.ts`, in memory, five minutes). Why the connection drops is still NOT known.
+- The chat's status line names the model and effort the run reported ("Claude · Opus 5.6 · high effort") and nothing before it reports them. "Waiting: …" is gone from a mission that already runs: the wait record outlives the wait.
+
 ## 2026-12-25: a part that changed nothing no longer starts the next one (API 2.60, SHIPPED)
 
 - Seen live in the first real split: the code part asked a question nobody could answer, ended "BLOCKED" with no change, and was COMPLETED like any other run. The tests part then started on code that did not exist.

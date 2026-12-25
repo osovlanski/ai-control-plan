@@ -32,7 +32,7 @@ test.beforeEach(async ({ context }) => {
   errors = [];
   context.on("page", page => {
     page.on("pageerror", error => errors.push(error.message));
-    page.on("console", m => { if (m.type() === "error" && !/status of (404|409)/.test(m.text())) errors.push(m.text()); });
+    page.on("console", m => { if (m.type() === "error" && !/status of (404|409)|ERR_CONNECTION_RESET/.test(m.text())) errors.push(m.text()); });
   });
 });
 test.afterEach(async () => { await h.close(); expect(errors).toEqual([]); });
@@ -71,8 +71,18 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await expect(parts).toContainText("fake-a, model fake-1, billing:");
   expect(runs()).toBe(0);
   await page.screenshot({ path: info.outputPath("parts.png"), fullPage: true });
+  // The plane starts it, and the answer is lost on the way back, as seen on 2026-12-25. One press is still enough.
+  let lost = 0;
+  await page.route("**/api/tasks/*/start", async (route) => {
+    if (lost > 0) return route.fallback();
+    lost += 1;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
   await parts.getByRole("button", { name: "Confirm start" }).click();
   await expect(parts.getByRole("button", { name: "Start the first part" })).toHaveCount(0);
+  await expect(parts.getByRole("alert")).toHaveCount(0);
+  expect(lost).toBe(1);
   await expect.poll(runs).toBeGreaterThan(0);
   // The list follows the chain by itself, without a reload.
   await expect.poll(() => h.built.tasks.list().filter(t => t.state === "COMPLETED").length, { timeout: 30_000 }).toBe(2);

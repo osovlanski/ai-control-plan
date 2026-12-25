@@ -25,6 +25,7 @@ unpinned full-page capture would overlay the transcript and misrepresent the sta
 | --- | --- |
 | [Shell · delivery unknown](shell-delivery-unknown.png) | 1440×1000; the reply is in the chat as sent and not yet confirmed. Never "the agent got it", never "not delivered" |
 | [Shell · manual recovery](shell-manual-recovery.png) | The same message after a retry that could not reconcile it: named as something the plane can't confirm, toned as needing a person, with why it is not sent again, and the plane's own check |
+| [Shell · stop](shell-stop-confirm.png) | Stop in place of Send while the box is empty, after its first press: it asks for a second one before it cancels the mission |
 | [Operator · delivery recovery](operator-delivery-recovery.png) | Traces, `/api/inputs/unresolved`: the same record found without knowing which mission to open, with mission and session identity, the last attempt's diagnostic, and links back into the conversation and the trace |
 
 With `sessionInput.enabled` false — the default — none of this exists: no

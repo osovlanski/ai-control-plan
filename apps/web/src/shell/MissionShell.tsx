@@ -1,12 +1,12 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, approvalAsk, chatTurn, checksLabel, liveStep, runDuration, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, approvalAsk, chatTurn, checksLabel, liveStep, runDuration, runModel, takeover } from "./chat-turn.js";
 import { HOW_PANEL_ID } from "./HowItGotHere.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
-import { describeState, latestRunVerification } from "../orbital.js";
+import { describeState, latestRunVerification, observedModel } from "../orbital.js";
 import { FoldedRequest, RichText, agentInitial } from "./RichText.js";
 
 /** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
@@ -121,7 +121,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const checks = checksLabel(verification, summary);
   const switched = takeover(runs);
   const live = effective === "RUNNING" ? liveStep(steps) : null;
-  const facts = [nextStep(effective, state.label), assistant ? agentName(assistant) : "", finished ? runDuration(run) : "",
+  const facts = [nextStep(effective, state.label), assistant ? agentName(assistant) : "",
+    ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : []), finished ? runDuration(run) : "",
     checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
   return <div className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}

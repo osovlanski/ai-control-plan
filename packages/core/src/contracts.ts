@@ -264,6 +264,9 @@
 // Not on the public listener.
 // 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
 // would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
+// 2.59 (additive, no migration): any authenticated write may carry an `Idempotency-Key` header. The same key again within
+// five minutes, on the same route with the same body and credential, gets the first answer (`Idempotent-Replayed: true`) and
+// does nothing; 409 `idempotency_conflict` with another body, 409 `idempotency_unknown` when the answer cannot be repeated.
 // 2.60 (additive, no migration): the code and tests parts of an approved plan carry `expectsChanges` in their intent. When
 // such a part completes with the files it started from, the part that waits on it is not started: it moves to WAITING_INPUT
 // with the new pause kind `dependency_unchanged`, and its owner may start it anyway with an ordinary wait or cancel it.
