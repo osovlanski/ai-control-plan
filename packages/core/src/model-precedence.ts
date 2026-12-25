@@ -7,7 +7,7 @@
  *  1. `task-override`  — the task's `intent.overrides.model`: the operator's hard intent;
  *  2. `stage-override` — an operator's stage-2 `harness_model.model` override for this composition;
  *  3. `k13-applied`    — a selector K13 committed in applied mode for the chosen assistant;
- *  4. `task-size`      — the small-task rule's lighter model (`task-size.ts`), for small, low-risk work;
+ *  4. `task-size`      — the model the task's size names (`task-size.ts`): a lighter one for small, low-risk work;
  *  5. `default`        — the manifest's first model (composer) or the bound revision's
  *                        `model.primary` (launch).
  *

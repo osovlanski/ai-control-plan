@@ -207,13 +207,13 @@ export class RouteHarnessModelPort implements HarnessModelPort {
 
     // Model order (§2 stage 2, decision D2): one rule for the composer and the launch, `pickModel`
     // in core — the task's model override, the operator's stage-2 override, a selector K13
-    // committed in applied mode for this assistant, the small-task rule, the manifest's first model.
+    // committed in applied mode for this assistant, the task-size rule, the manifest's first model.
     const applied = recommendation?.applied?.assistantId === chosenId ? recommendation.applied.selector : undefined;
     const picked = pickModel({
       "task-override": inputs.intent.overrides?.model,
       "stage-override": override?.model,
       "k13-applied": applied,
-      "task-size": explanation.taskSize?.small ? explanation.taskSize.selector : undefined,
+      "task-size": explanation.taskSize?.selector,
       default: explanation.costModel ?? explanation.accountModel ?? manifest.core.models[0]?.id,
     });
     const pick = picked

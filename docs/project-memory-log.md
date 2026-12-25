@@ -1801,3 +1801,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - On by default, because the owner asked for the behaviour. `models.smallTaskRule: false` turns it off.
 - Codex has no entry in `SMALL_TASK_MODELS`: its accounts list no models here. Effort is unchanged, so a small fix can still be planned at high effort.
 - Cockpit's vendored `run-estimate` schema is older than `modelSelection` itself, so it already flags the plane's estimates as unknown shape. It needs a new pin after this merges.
+
+## 2026-12-25: effort follows the size of the task (API 2.63) (SHIPPED)
+
+- Effort used to follow the verb: "fix a typo" ran at high and "design the backup architecture" at medium. itay chose on a card to build the size table, for Claude first.
+- `sizeOf` (`task-size-v2`) reads small, normal or hard once, without knowing a vendor. `SIZE_TABLES` turns a size into a model and an effort per harness: small = Sonnet/medium, normal = the default/medium, hard = the default/high. Levels are not comparable between vendors, hence a table each.
+- Work that failed the checks, filled its context or came back from a review moves up one size.
+- The other profiles and a request that itself asks for speed or low cost still decide the effort directly. So the code part of a split (`best-quality`) stays at high and its docs part (`lowest-tokens`) at low.
+- Nothing picks xhigh or max by itself. `models.taskSizes.<assistant>` changes a row for one Claude Code assistant; a typo there stops the start.
+- `smallTaskRule: false` turns off the model choice only. Effort reaches Claude only with `models.selection.applyEffort`, as before.
+- Codex: no table until its real model names and effort values are checked on the box.

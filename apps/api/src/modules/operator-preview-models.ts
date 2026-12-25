@@ -1,9 +1,9 @@
-import { decideTaskSize, type AssistantId, type ModelRecommendation, type TaskIntent } from "@agent-plane/core";
+import { classifyTask, decideTaskSize, effortLevelFor, sizeOf, type AssistantId, type ModelRecommendation, type TaskEffortLevel, type TaskIntent, type TaskSizeName } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { freshAccountCatalog } from "./account-catalog.js";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { recommendModel } from "./model-selection.js";
+import { ownEffort, recommendModel } from "./model-selection.js";
 import { QuotaProjection } from "./quota.js";
 import type { Registry } from "./registry.js";
 import { harnessIdOf, route, runtimePolicyFailures, type RouteCandidate } from "./router.js";
@@ -60,11 +60,18 @@ function standingRoute(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskInt
   }, candidates);
 }
 
-/** `because` is set when a rule, and not the assistant's own default, named the model. */
-export interface StandingDefault { assistantId: string; model: string; because?: "task-size" }
+export interface StandingDefault {
+  assistantId: string;
+  model: string;
+  /** Set when a rule, and not the assistant's own default, named the model; `size` is what it read. */
+  because?: "task-size";
+  size?: TaskSizeName;
+  /** The level this assistant's own size table gives, when it is not the one the plan names for the part. */
+  effort?: TaskEffortLevel;
+}
 
 /**
- * What work without a pinned model would run on: the assistant the router picks today, and the small-task model or the
+ * What work without a pinned model would run on: the assistant the router picks today, and the model its size names or the
  * first model it lists, as the composer would choose. Null whenever something else decides the model: no composer (the CLI's own default),
  * cost routing, an account catalog, or K13 switched on. A forecast, never a commitment.
  */
@@ -76,9 +83,14 @@ export function standingDefault(deps: Omit<PreviewModelDeps, "catalog">, intent:
   const manifest = deps.registry.list().find((a) => a.id === chosen)?.manifestParsed;
   const model = manifest?.core.models[0]?.id;
   if (!model) return null;
+  const own = config.models.taskSizes?.[chosen];
+  const task = sizeOf(intent);
+  const planned = effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), task).level;
+  const effort = ownEffort(config, chosen, intent.profile, task, planned);
   const size = config.models.smallTaskRule === false ? undefined
-    : decideTaskSize({ intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id) });
-  return size?.small ? { assistantId: String(chosen), model: size.selector, because: "task-size" } : { assistantId: String(chosen), model };
+    : decideTaskSize({ intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id), ...(own ? { own } : {}) });
+  return { assistantId: String(chosen), model: size?.selector ?? model,
+    ...(size?.selector ? { because: "task-size" as const, size: size.size } : {}), ...(effort !== planned ? { effort } : {}) };
 }
 
 /** Recommends a model for one preview part, or answers undefined when K13 cannot run. */

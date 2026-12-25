@@ -281,7 +281,11 @@
 // Code: `sonnet`). The routing explanation says so in `taskSize` (`task-size-v1`: small or not, and the rule), and a model's
 // `source` may be `task-size` in every readout and in `runs.model_requested_source`. A plan part's `expected` may carry
 // `because: "task-size"`. Off with `models.smallTaskRule: false`.
-export const CONTROL_PLANE_API_VERSION = "2.62";
+// 2.63 (additive, no migration): the planned effort follows the task's size, not its verb (`effort-choice-v2`). `taskSize` is
+// `task-size-v2` and also carries `size` (`small`, `normal`, `hard`); work that failed the checks, filled its context or came
+// back from a review moves up one size. A plan part's `expected` may carry `effort`, when the assistant's own table differs.
+// Rows per assistant: `models.taskSizes`.
+export const CONTROL_PLANE_API_VERSION = "2.63";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
