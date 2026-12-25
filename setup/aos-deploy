@@ -2,7 +2,9 @@
 # aos-deploy: the automatic deploy after a merge into main (docs/autopilot/deploy-pipeline-design.md
 # sections 11 and 12). Run as the plane user (ubuntu), never as root. It reads no plane credential, and
 # GitHub is read anonymously. It never closes or reopens the workspace, never restores a database and
-# never touches a migration, dependency, setup/ or CI change: those stay with itay.
+# never touches a dependency, setup/ or CI change: those stay with itay. Of the migrations it takes only those that
+# add new tables and nothing else (deploy-classify.mjs decides), after trying them on a copy of the backup. A
+# rollback leaves such a table where it is: the previous release does not know it.
 #
 #   aos-deploy --dry-run   [--target SHA]   every gate before a change; changes nothing
 #   aos-deploy --adopt                      once: turn the live checkout into the first release directory.
@@ -145,6 +147,7 @@ progress="$deployments/in-progress.json"
 stamp=$(date -u +%Y%m%dT%H%M%SZ); backup=""
 case "$mode" in run|from-main) LOG=$(mktemp) || blocked "mktemp failed"; trap 'rm -f "$LOG"' EXIT ;; esac
 refused=0; waits=0; broken=0; kinds=""; held=""; why=""
+new_tables=""; pending=0  # the migrations of this deploy (each only adds tables), and how many the database lacks
 pass()   { say "PASS    $*"; }
 refuse() { say "REFUSE  $*"; refused=1; kinds="$kinds ${1%%:*},"; }
 wait_()  { say "WAIT    $*"; waits=1; held="$held ${1%%:*},"; }
@@ -224,7 +227,7 @@ announced() {  # when this target was announced (epoch seconds), or nothing
 # the newest one's picture. A card never decides anything here: without one, the plain message goes out.
 announce() {
   local plain cards="" url="" card_js
-  plain="main is at ${target:0:7}. It goes live on Oracle in $MIN_AGE_MIN minutes or more, once its checks pass and nothing runs. To stop it: touch $FREEZE"
+  plain="main is at ${target:0:7}. It goes live on Oracle in $MIN_AGE_MIN minutes or more, once its checks pass and nothing runs.${new_tables:+ It adds tables to the database ($new_tables), after a backup.} To stop it: touch $FREEZE"
   card_js=$(lib pr-card.mjs)
   if cards=$(node --no-warnings "$card_js" announce --repo "$mirror" --deployed "$deployed" --target "$target" --github "$GITHUB" 2>/dev/null) && [ -n "$cards" ]; then
     url=$(head -n 1 <<< "$cards"); cards=$(tail -n +2 <<< "$cards")
@@ -307,8 +310,8 @@ verify() {  # $1 sha, $2 optional SECTIONS: the installed verify-deploy.sh, neve
 }
 
 # Gate 10: is the plane that was just restarted really $1, healthy, and still enforcing admission?
-judge() {
-  local facts code since fatal
+judge() {  # $1 sha, $2 the fewest migrations that are right for it (default: with all of this deploy's)
+  local facts code since fatal most count
   verify "$1" || { fail "verify-deploy did not pass"; return 1; }
   # Anonymous: 401 where the build enforces admission, 404 where it does not.
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$PORT/api/admission")
@@ -321,25 +324,27 @@ judge() {
   fatal=$(journalctl --user -u "$UNIT" --since "$since" -o cat --no-pager 2>/dev/null | grep -c '"level":60')
   [ "${fatal:-0}" -eq 0 ] || { fail "soak: $fatal fatal log lines"; return 1; }
   facts=$(plane_facts 2>/dev/null) || { fail "database: cannot be read after the restart"; return 1; }
-  [ "${facts%% *}" = "${facts_before%% *}" ] || { fail "migrations: ${facts_before%% *} before, ${facts%% *} after"; return 1; }
-  if [ "$facts" != "$facts_before" ]; then
+  count=${facts%% *}; most=$(( ${facts_before%% *} + pending ))
+  [ "$count" -ge "${2:-$most}" ] && [ "$count" -le "$most" ] || { fail "migrations: ${facts_before%% *} before, $count after, expected $most"; return 1; }
+  if [ "${facts#* }" != "${facts_before#* }" ]; then
     # The phase moved. A new admission event means that itay closed it meanwhile, which is no fault of the build.
     [ "$(echo "$facts" | cut -d' ' -f2)" != "$(echo "$facts_before" | cut -d' ' -f2)" ] \
       || { fail "admission: '$facts_before' before, '$facts' after"; return 1; }
     info "workspace: changed by its owner during the deploy, now ${facts##* }"
   fi
-  pass "healthy: ${1:0:7} serves, the workspace is ${facts##* }, ${facts%% *} migrations as before"
+  pass "healthy: ${1:0:7} serves, the workspace is ${facts##* }, $count migrations ($((count - ${facts_before%% *})) new)"
 }
 
 # Any failure after the switch: back to the previous release, judged by the same gate.
 roll_back() {
-  local frozen=1
+  local frozen=1 kept=""
   fail "$1; going back to $deployed"
   mkdir -p "$(dirname "$FREEZE")" && echo "$stamp aos-deploy: ${target} failed ($1). Read $deployments/oci-operator-$stamp, then remove this file." > "$FREEZE" || frozen=0
   [ "$frozen" = 1 ] || info "freeze: could not write $FREEZE"
-  if point_op_at "$live_dir" && { systemctl --user reset-failed "$UNIT" 2>/dev/null; systemctl --user restart "$UNIT" 9>&-; } && judge "$deployed"; then
+  if point_op_at "$live_dir" && { systemctl --user reset-failed "$UNIT" 2>/dev/null; systemctl --user restart "$UNIT" 9>&-; } && judge "$deployed" "${facts_before%% *}"; then
     rm -f "$progress"
-    finish ROLLED_BACK "$1. The previous release runs again. Automatic deploys are off until you remove $FREEZE" 1
+    [ -z "$new_tables" ] || kept=" The database was not restored: a table that $new_tables added stays, unused."
+    finish ROLLED_BACK "$1. The previous release runs again.$kept Automatic deploys are off until you remove $FREEZE" 1
   fi
   finish ROLLBACK_FAILED "$1, and the previous release does not pass either. The plane needs you now" 1
 }
@@ -383,6 +388,75 @@ take_backup() {  # gate 9: sets backup
   [[ "$out" == *"off-host copy done"* ]] || { info "backup: no off-host copy"; return 1; }
   backup=$(sed -n 's/^ *"path": "\(.*\)",*$/\1/p' <<< "$out" | tail -n 1)
   pass "backup: ${backup:-made}, copied off host"
+}
+
+open_db() {  # $1 release, then database files: opens each as that release's plane does at boot, migrations included
+  local dir="$1"; shift
+  (cd "$dir" && env -i "HOME=$HOME" "PATH=$PATH" LANG=C.UTF-8 pnpm --silent --filter @agent-plane/api exec node --import tsx --input-type=module \
+    -e 'const { openDb } = await import(`${process.cwd()}/src/db/index.ts`); for (const f of process.argv.slice(1)) openDb(f).close();' "$@" 2>&1 9>&-)
+}
+
+# The new migrations, run by the new release on a copy of the backup that was just made. The live database is only
+# read. Sets pending: how many of them the live database does not have yet.
+rehearse_migrations() {
+  local dir="$deployments/.rehearsal" out rc need free
+  mkdir -p "$dir" || return 1
+  need=$(( 2 * $(stat -c %s "$backup" 2>/dev/null || echo 0) / 1048576 + DISK_MIN_MB ))
+  free=$(df -Pm "$dir" 2>/dev/null | awk 'NR==2 {print $4}')
+  [ "${free:-0}" -ge "$need" ] || { info "migrations: ${free:-0} MB free, two copies of the database need $need"; rm -rf -- "$dir"; return 1; }
+  { [ -f "$backup" ] && cp -- "$backup" "$dir/copy.db" && cp -- "$backup" "$dir/before.db"; } 2>/dev/null \
+    || { info "migrations: the backup '$backup' cannot be copied"; rm -rf -- "$dir"; return 1; }
+  # An empty database from each release as well: the difference between the two is what the migrations should add.
+  out=$(open_db "$live_dir" "$dir/old.db" && open_db "$new" "$dir/new.db" "$dir/copy.db") \
+    || { quote migrate "$(tail -n 15 <<< "$out")"; info "migrations: they do not run on a copy of the database"; rm -rf -- "$dir"; return 1; }
+  # shellcheck disable=SC2086 # migration names hold no spaces
+  out=$(python3 -I - "$dir" "$PLANE_DIR/agent-plane.db" $new_tables <<'PY' 2>&1
+import sqlite3, sys
+from itertools import zip_longest
+folder, live_path, names = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+def ro(path):
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+    con.text_factory = bytes
+    return con
+def schema(con): return {(t, n): (tbl, sql) for t, n, tbl, sql in con.execute("SELECT type, name, tbl_name, sql FROM sqlite_master")}
+def ran(con): return {r[0].decode() for r in con.execute("SELECT name FROM schema_migrations")}
+def stop(why): print(why); sys.exit(1)
+old, new, before, copy = (ro(f"{folder}/{n}.db") for n in ("old", "new", "before", "copy"))
+if ran(ro(live_path)) != ran(before): stop("the live database and its backup do not have the same migrations")
+if ran(new) - ran(old) != names: stop(f"the new release adds {sorted(ran(new) - ran(old))}, the class says {sorted(names)}")
+if ran(old) - ran(before): stop(f"the live database lacks {sorted(ran(old) - ran(before))} of the running release")
+s_old, s_new, s_before, s_copy = schema(old), schema(new), schema(before), schema(copy)
+delta = {k: v for k, v in s_new.items() if k not in s_old}
+tables = {n for t, n in delta if t == b"table"}
+if any(s_new.get(k) != v for k, v in s_old.items()) or any(tbl not in tables for tbl, _ in delta.values()):
+    stop("the migrations change an existing table")
+# After a rollback the table is there already. A migration that was edited since then would never run again.
+for k, v in delta.items():
+    if s_copy.get(k) != v: stop(f"{k[1].decode()} is in the database in another form: the migration was edited after it ran here")
+# Nor would it take away what an edit removed. sqlite_stat* is what ANALYZE leaves, in any database.
+if names & ran(before):
+    gone = sorted(n.decode() for t, n in s_before if (t, n) not in s_new and not n.startswith(b"sqlite_stat"))
+    if gone: stop(f"{', '.join(gone)} is in the database and not in the new release: the migration was edited after it ran here")
+if s_copy != {**s_before, **delta}: stop("the migrations change the existing schema of the copy")
+rows = 0
+for t, n in s_before:
+    if t != b"table" or n == b"schema_migrations": continue
+    q = 'SELECT * FROM "%s"' % n.decode().replace('"', '""')
+    for a, b in zip_longest(before.execute(q), copy.execute(q)):
+        rows += 1
+        if a != b: stop(f"the migrations change rows of {n.decode()}")
+for n in sorted(tables):
+    q = n.decode()
+    if (b"table", n) not in s_before and copy.execute(f'SELECT 1 FROM "{q}" LIMIT 1').fetchone(): stop(f"the new table {q} is not empty")
+    if copy.execute(f'PRAGMA foreign_key_check("{q}")').fetchone(): stop(f"{q} has a broken reference")
+print(len(names - ran(before)))
+print(f"tables {', '.join(sorted(n.decode() for n in tables))}; the {rows} existing rows did not change")
+PY
+  ); rc=$?
+  rm -rf -- "$dir"
+  [ "$rc" -eq 0 ] || { info "migrations: $(tail -n 1 <<< "$out")"; return 1; }
+  pending=$(head -n 1 <<< "$out")
+  pass "migrations: tried on a copy of the backup, $pending to run; $(tail -n 1 <<< "$out")"
 }
 
 prune_releases() {  # built releases only (named by a full SHA), never the live or the previous one, or one in use
@@ -591,7 +665,8 @@ if [ "$broken" -eq 0 ] && git -C "$mirror" fetch -q --no-tags "$REPO_URL" "+refs
     class_out=$(node --no-warnings "$classify_js" --repo "$mirror" --base "$deployed" --head "$target" 2>&1); class=$?
     quote class "$class_out"
     case $class in
-      0) pass "class: auto" ;;
+      0) new_tables=$(sed -n 's/^adds tables: \([0-9A-Za-z_]*\.sql\)$/\1/p' <<< "$class_out" | paste -sd' ')
+         pass "class: auto${new_tables:+, adds tables ($new_tables)}" ;;
       3) refuse "class: needs a human deploy (see the class lines)" ;;
       *) broke "class: could not classify (exit $class)" ;;
     esac
@@ -641,8 +716,8 @@ if [ "$mode" = dry-run ]; then
   if [ "$waits" -ne 0 ]; then echo "DRY-RUN: WAIT. Nothing is wrong; a later run would try again."; exit 4; fi
   cat <<TXT
 DRY-RUN: WOULD DEPLOY $target over $deployed.
-  A real run would next: build in a release directory, pnpm config:check, back up, check idle again,
-  switch and restart $UNIT, verify, watch it, and go back by itself on any failure. Nothing was changed.
+  A real run would next: build in a release directory, pnpm config:check, back up, try new migrations on
+  a copy of the backup, check idle again, switch and restart $UNIT, verify, watch it, and go back by itself on any failure. Nothing was changed.
 TXT
   exit 0
 fi
@@ -667,6 +742,7 @@ if [ "$waits" -ne 0 ]; then unblock; waiting; say "WAIT. Nothing is wrong; a lat
 
 [ "$mode" != run ] || confirm "Deploy $target over $deployed?"
 mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "WAIT. Another aos-deploy holds the lock."; exit 4; }
+rm -rf -- "$deployments/.rehearsal"  # copies of the database that a killed run left
 new="$(readlink -f "$RELEASES")/$target"
 [ "$new" != "$live_dir" ] || finish FAIL "the live release directory is named after the target but holds $deployed" 1
 info "from $deployed to $target"
@@ -678,6 +754,7 @@ build_release || finish FAIL "the release did not build (see oci-operator-$stamp
 rm -f "$deployments/oci-operator-$stamp.build.log"
 config_check || finish FAIL "the new release refuses the live config. The running plane was not touched" 1
 take_backup || finish FAIL "no good backup, so no deploy. The running plane was not touched" 1
+[ -z "$new_tables" ] || rehearse_migrations || finish FAIL "$new_tables did not pass on a copy of the database. The running plane was not touched" 1
 
 say "== checking again just before the restart"
 config_check || broke "config: it changed during the build"

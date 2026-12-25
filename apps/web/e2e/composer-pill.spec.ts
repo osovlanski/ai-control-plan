@@ -12,9 +12,6 @@ test("composer options and help are keyboard usable, responsive and preview only
     const help = form.getByRole("button", { name: "Keyboard shortcuts and send behavior" });
     for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      // Missions is dark by default today. Exercise the existing shared light
-      // palette explicitly without changing the rest of the application's theme.
-      await page.evaluate(() => document.documentElement.classList.add("shell-overview"));
       await expect.poll(() => page.locator("html").evaluate(el => getComputedStyle(el).colorScheme)).toBe(scheme);
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

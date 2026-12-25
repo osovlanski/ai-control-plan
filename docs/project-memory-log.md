@@ -1718,6 +1718,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
 - GitHub starts the 15-minute schedule far less often than that: one run in the first six hours. The lane normally wakes when a CI run ends. A pull request that leaves draft after its CI ended may wait for hours; Actions, merge-lane, "Run workflow" looks at once.
 
+## 2026-12-25: colour themes (SHIPPED)
+
+- Four themes in `styles/themes.css`: Abyss and Ember (dark), Dawn and Mist (light). Settings > Appearance picks one, or "Match device", which is the default: Abyss in dark, Mist in light. **In light mode the whole app is now light**; before, only Overview > Processes was.
+- `index.html` sets the theme before the first paint with its own copy of the rule in `src/theme.ts`. `theme.test.ts` runs both and also checks the contrast of every pair, so change a colour there and not by eye.
+- Never append hex alpha to a colour (`${tokens.warn}66`): with a variable that is invalid CSS and fails silently. Use `tint()` or `color-mix()`.
+- The Execution field keeps its old dark palette in every theme (`.orbit-field`), because its sphere is drawn for it. It goes when the field is redrawn.
+
 ## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
 
 - `POST /api/tasks/preview` answers what a mission would get (route, composition, estimate, plan) and writes nothing. It returns a `draftId`; creating with that id keeps the composition digest the person saw. A used id answers 409 `draft_used`. The terminal-style view and `aos` still create the mission first.
@@ -1760,10 +1767,24 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
 - Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
 
+## 2026-12-25: the chat shows the agent's steps with their code (SHIPPED)
+
+- itay asked for more detailed thinking in the chat, with code, shown and hidden at will. One line over the answer replaces "How it got here" there; the steps open in place, and the old panel stays behind "All details".
+- The adapters used to drop what a tool returned. Claude command output and the reason a tool failed are now kept, up to 4,000 characters, and so is Codex's diff on the app-server path. They go through the same redaction before they are saved. What a Read or a search returned is still never kept: the person has the file, and the database should not.
+- Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
+- The Codex SDK path gives no diff, only the path and kind of a change.
+- Event payload fields are additive, so there is no API version step.
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
 - An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
+
+## 2026-12-25: a migration that only adds tables installs by itself (SHIPPED; on the box only after the deploy tool is reinstalled)
+
+- itay's decision: a backup before, an automatic rollback on failure. The deploy tool, `setup/`, CI and dependencies stay manual. A permission or approval change installs by itself after his merge; merging it, or any migration, stays his click. Rules in `deploy-pipeline-design.md` section 12.4.
+- The rollback is code only, on purpose. Restoring the database would drop the work since the backup, needs a stopped plane and stops the Autopilot. The new table stays, unused.
+- So a fix after a rollback must not edit that migration: it already ran on the box and would not run again. The deploy compares and refuses. Write a new migration.
+- A new table that points at an existing one needs that table in `KEPT_TABLES` (`deploy-classify.mjs`), else the range is manual.
 
 ## 2026-12-25: what waits for an answer stands at the end of the chat (SHIPPED)
 

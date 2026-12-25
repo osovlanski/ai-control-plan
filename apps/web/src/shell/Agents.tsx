@@ -3,7 +3,7 @@ import {
   api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type ConformanceResult,
   type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus, type RuntimeCatalogEntry,
 } from "../api.js";
-import { Button, Card, QuotaBar, tokens } from "../ui.jsx";
+import { Button, Card, QuotaBar, tint, tokens } from "../ui.jsx";
 import { ModelCatalogCard } from "./ModelCatalog.js";
 import { startPolling } from "../board/poll.js";
 import {
@@ -408,7 +408,7 @@ export function Catalog() {
           );
           const mine = busy?.id === a.id;
           const operatorDisabled = lifecycle?.enablement.operator === "disabled";
-          const borderColor = cooldown ? `${tokens.warn}66` : lifecycle && !lifecycle.enablement.effective ? `${tokens.danger}55` : undefined;
+          const borderColor = cooldown ? tint(tokens.warn, 40) : lifecycle && !lifecycle.enablement.effective ? tint(tokens.danger, 33) : undefined;
           const standing = shownStanding(agentStanding(lifecycle, a.enabled), !!cooldown);
           const connection = connectionChip(lifecycle?.auth, core?.auth);
           const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits, probe: probeEvidence(scheduler, a.id) });

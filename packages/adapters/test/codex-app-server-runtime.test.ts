@@ -86,11 +86,13 @@ describe("opt-in Codex execution owner", () => {
     expect(requests.find(r => r.method === "turn/steer")?.params.clientUserMessageId).toBe("m");
     notify("item/started", { turnId: "turn", item: { id: "tool", type: "commandExecution", command: "sleep 1" } });
     notify("item/completed", { turnId: "turn", item: { id: "tool", type: "commandExecution", command: "sleep 1", status: "completed", exitCode: 0 } });
+    notify("item/completed", { turnId: "turn", item: { type: "fileChange", status: "completed", changes: [{ path: "a.ts", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-1\n+2\n" }] } });
     notify("item/completed", { turnId: "turn", item: { type: "agentMessage", text: "done" } });
     notify("thread/tokenUsage/updated", { turnId: "turn", tokenUsage: { last: { inputTokens: 2, outputTokens: 3, cachedInputTokens: 1 } } });
     notify("turn/completed", { turn: { id: "turn", status: "completed" } });
     await pump;
-    expect(events.map(e => e.type)).toEqual(["run.started", "tool.started", "tool.completed", "message", "usage.updated", "run.ended"]);
+    expect(events.map(e => e.type)).toEqual(["run.started", "tool.started", "tool.completed", "file.changed", "message", "usage.updated", "run.ended"]);
+    expect(events.find(e => e.type === "file.changed")?.payload).toEqual({ path: "a.ts", kind: "update", ok: true, diff: "@@ -1 +1 @@\n-1\n+2\n" });
     expect(events.at(-1)?.payload).toEqual({ ok: true });
     expect(await owner.sessionInput!.probeTarget(target)).toMatchObject({ available: false });
     expect(child.kill).toHaveBeenCalledTimes(1);

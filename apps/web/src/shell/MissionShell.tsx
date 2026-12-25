@@ -1,14 +1,15 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, liveStep, runDuration, runModel, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
 import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
-import { HOW_PANEL_ID } from "./HowItGotHere.js";
+import { LiveSteps } from "./LiveSteps.js";
+import { filesChanged } from "./live-steps.js";
 import { useEffect, useRef, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
 import { describeState, latestRunVerification, observedModel } from "../orbital.js";
-import { FoldedRequest, RichText, agentInitial } from "./RichText.js";
+import { FoldedRequest, RichText } from "./RichText.js";
 
 /** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
 const NEXT_STEP: Record<string, string> = {
@@ -60,8 +61,8 @@ export function showTurn(turn: HTMLElement) {
 export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - added - 240;
 
 /**
- * One mission as a chat turn: what you asked, then the agent's answer. How it got there is one press away
- * (HowItGotHere), so a one-line answer reads as one line.
+ * One mission as a chat turn: what you asked, one line that says what the agent does or did (LiveSteps), then
+ * its answer. The steps and their code are one press away, so a one-line answer reads as one line.
  */
 export function MissionConversation({ task, snapshot, onChanged, detailsOpen, onToggleDetails }: {
   task: Mission; snapshot: Snapshot | null; onChanged: () => void; detailsOpen: boolean; onToggleDetails: () => void;
@@ -143,7 +144,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
   const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer" : nextStep(effective, state.label);
   const finished = FINISHED.has(effective);
-  const { reply, steps } = chatTurn(snapshot?.events ?? [], finished);
+  const { reply } = chatTurn(snapshot?.events ?? [], finished);
   const runs = snapshot?.detail.runs ?? [];
   const run = runs.at(-1);
   const assistant = run?.assistant_id ?? route?.chosen ?? null;
@@ -151,11 +152,10 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const verification = snapshot ? latestRunVerification(snapshot.events, summary, run?.id) : null;
   const checks = checksLabel(verification, summary);
   const switched = takeover(runs);
-  const live = effective === "RUNNING" ? liveStep(steps) : null;
-  const facts = [next, assistant ? agentName(assistant) : "",
-    ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : []), finished ? runDuration(run) : "",
-    checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
-  return <div ref={turn} className="mission-conversation is-chat">
+  // The model and effort stay beside the agent, while it works and after.
+  const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : [])].filter(Boolean);
+  const facts = [next, runDuration(run), filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
+  return <div className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
     {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
       <strong>No eligible assistant</strong>
@@ -170,19 +170,16 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     <div className="chat-turn chat-turn-agent">
       <div className="chat-turn-body">
         {switched && <p className="chat-takeover">{switched}</p>}
+        {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
+          <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
+            since={run?.started_at} facts={facts} agent={agent} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
+        </section>}
         <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
             : reply ? <RichText text={reply.text} className={isShort(reply.text) ? "chat-reply is-short" : "chat-reply"} />
-            : <p className={finished ? "chat-waiting" : "chat-waiting is-live"}>{finished ? "No agent reply recorded." : `${live ?? next}…`}</p>}
+            : finished && <p className="chat-waiting">No agent reply recorded.</p>}
         </div>
         {snapshot && <ProjectPlan events={snapshot.events} />}
-        {snapshot && <section className="chat-result" aria-label="Mission result and verification">
-          <button type="button" className="chat-how" aria-expanded={detailsOpen} aria-controls={detailsOpen ? HOW_PANEL_ID : undefined} onClick={onToggleDetails}>
-            <span className="chat-avatar" aria-hidden="true">{agentInitial(assistant)}</span>
-            <span className="chat-how-facts" title={state.reason}>{facts.join(" · ")}</span>
-            <span className="chat-how-label">{detailsOpen ? "Hide details" : "How it got here"}</span>
-          </button>
-        </section>}
       </div>
     </div>
     <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />

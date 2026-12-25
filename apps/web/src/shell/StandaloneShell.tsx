@@ -71,7 +71,11 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
   const [orbit, setOrbit] = useState(false);
   const [details, setDetails] = useState(false);
   const turn = useRef<HTMLDivElement>(null);
-  const closeDetails = () => { setDetails(false); turn.current?.querySelector<HTMLElement>(".chat-how")?.focus(); };
+  const closeDetails = () => {
+    setDetails(false);
+    const find = (selector: string) => turn.current?.querySelector<HTMLElement>(selector);
+    (find(".live-details") ?? find(".live-toggle"))?.focus();
+  };
   // Open on the answer: the end of this turn sits above the composer, or its start is at the top when it
   // is longer than the screen. Again when the mission finishes, unless you scrolled away to read.
   const finished = snapshot ? FINISHED.has(snapshot.detail.state) : null;
@@ -113,11 +117,11 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
     <dl><div><dt>Mission</dt><dd>{detail.id}</dd></div></dl>
     <p className="fine-print">Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
     <details className="shell-orbit" onToggle={e => setOrbit(e.currentTarget.open)}><summary>Orbit · this mission</summary>
-      {orbit && <OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
+      {orbit && <div className="orbit-field"><OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
         pulse={fieldPulse([task])} satellites={snapshot.assistants.filter(a => execution.assistants.includes(a.id)).map(assistant => ({ assistant, executing: true, cooling: false }))}
         models={[]} actual={{ assistantId: execution.assistants[0] ?? route?.chosen ?? null, modelSelector: null,
           running: execution.assistants.length > 0, lifecycle: actualLifecycle(missionState(task)) }}
-        readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" />}
+        readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" /></div>}
     </details>
   </div>;
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
@@ -135,7 +139,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
         <div ref={turn} className="shell-current-turn">
           <MissionConversation task={task} snapshot={snapshot} onChanged={onChanged} detailsOpen={details}
             onToggleDetails={() => setDetails(open => !open)} />
-          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under How it got here before continuing.</p>}
+          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
           {detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
           {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Mission details shows when it can continue.</p>}

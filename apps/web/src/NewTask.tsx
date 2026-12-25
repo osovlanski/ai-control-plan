@@ -8,7 +8,7 @@ import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
 import { agentInitial } from "./shell/RichText.js";
-import { Button, Field, QuotaBar, tokens } from "./ui.jsx";
+import { Button, Field, QuotaBar, tint, tokens } from "./ui.jsx";
 
 /**
  * The composition shown next to the route. `off` is advertised by the plane (or a legacy 404 `composer_disabled`),
@@ -511,7 +511,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
                   marginBottom: "0.6rem",
                   borderRadius: 8,
                   border: `1px solid ${c.assistantId === explanation.chosen ? tokens.accent : tokens.border}`,
-                  background: c.assistantId === explanation.chosen ? `${tokens.accent}0a` : "transparent",
+                  background: c.assistantId === explanation.chosen ? tint(tokens.accent, 4) : "transparent",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

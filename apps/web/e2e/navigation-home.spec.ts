@@ -100,3 +100,50 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   await page.mouse.click(10, 700);
   await expect(phoneMenu).toHaveCount(0);
 });
+
+test("a colour theme changes the screen at once, on every page, and survives a reload", async ({ context }, info) => {
+  await h.privileged().then(api => api.post("/api/tasks", { data: { goal: "Review the release plan" } }));
+  const page = await h.openApp(context);
+  const html = page.locator("html"), body = page.locator("body");
+  const shot = (name: string) => page.screenshot({ path: info.outputPath(`theme-${name}.png`) });
+  const go = async (hash: string) => { await page.evaluate(to => { window.location.hash = to; }, hash); };
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await go("#/settings");
+  const themes = page.getByRole("group", { name: "Colour theme" });
+  await expect(themes.getByRole("radio")).toHaveCount(5);
+  // Nothing chosen yet: the device decides, and the page follows it live.
+  await expect(themes.getByRole("radio", { name: "Match device" })).toBeChecked();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(html).toHaveAttribute("data-theme", "mist");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveAttribute("data-theme", "abyss");
+
+  for (const [name, background] of [["Abyss", "rgb(6, 25, 30)"], ["Ember", "rgb(40, 16, 14)"], ["Dawn", "rgb(242, 228, 234)"], ["Mist", "rgb(220, 235, 231)"]] as const) {
+    const key = name.toLowerCase();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await go("#/settings");
+    await themes.locator("label", { hasText: name }).click();
+    await expect(body).toHaveCSS("background-color", background);
+    await shot(`${key}-settings-1440`);
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", key);
+    await expect(themes.getByRole("radio", { name })).toBeChecked();
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", /^#[0-9a-f]{6}$/);
+    for (const [hash, ready] of [["#/shell", "What are we working on?"], ["#/overview", "Overview"], ["#/agents", "Agents"], ["#/about", "About Agentic OS"]] as const) {
+      await go(hash);
+      await expect(page.getByRole("main").getByRole("heading", { name: ready, level: 1, exact: true })).toBeVisible();
+      await expect(body).toHaveCSS("background-color", background);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await shot(`${key}-${hash.slice(2)}-${width}`);
+      }
+    }
+  }
+  // The keyboard moves the choice like any radio group, and it applies straight away.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await go("#/settings");
+  await themes.getByRole("radio", { name: "Mist" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(html).toHaveAttribute("data-theme", "dawn");
+});

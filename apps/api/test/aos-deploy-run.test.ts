@@ -64,7 +64,7 @@ describe("aos-deploy: a real deploy", () => {
     expect(existsSync(b.progress)).toBe(false);
     expect(existsSync(b.freeze)).toBe(false);
     const dir = readdirSync(path.join(b.plane, "deployments")).find((d) => d.startsWith("oci-operator-"))!;
-    expect(readFileSync(path.join(b.plane, "deployments", dir, "README.md"), "utf8")).toMatch(/aos-deploy .*: PASS[\s\S]*Backup: \/b\/x\.db[\s\S]*class: auto/);
+    expect(readFileSync(path.join(b.plane, "deployments", dir, "README.md"), "utf8")).toMatch(/aos-deploy .*: PASS[\s\S]*Backup: .*backup\.db[\s\S]*class: auto/);
     expect((await b.deploy(["--run"])).out).toContain("UP TO DATE");
   });
 

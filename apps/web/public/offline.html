@@ -3,32 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#080d1d" />
+    <meta name="theme-color" content="#06191e" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#dcebe7" media="(prefers-color-scheme: light)" />
     <title>Can't reach Agentic OS</title>
     <!--
       Served by the service worker (sw.js) when a page load cannot reach the plane. It is static on
       purpose: no data from the plane is cached, so nothing here can be mistaken for current state.
     -->
     <style>
-      :root { color-scheme: dark; }
+      :root { color-scheme: dark; --bg: #06191e; --glow: #124a52; --text: #e1f7f3; --text-2: #ccddda; --accent: #7ff0dc; --ink: #04302b; }
+      @media (prefers-color-scheme: light) {
+        :root { color-scheme: light; --bg: #dcebe7; --glow: #ffffff; --text: #10393a; --text-2: #305556; --accent: #0a6f66; --ink: #ffffff; }
+      }
       body {
         margin: 0; min-height: 100vh; display: grid; place-items: center;
-        background: radial-gradient(circle at 50% 30%, #10182b, #040610 70%);
-        color: #e8eef4; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: radial-gradient(circle at 50% 30%, var(--glow), var(--bg) 70%);
+        color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
       }
       main { max-width: 26rem; padding: 2rem 1.5rem; text-align: center; }
       .mark {
         width: 64px; height: 64px; margin: 0 auto; border-radius: 50%;
-        background: radial-gradient(circle at 35% 30%, #d9e7ff, #9bb9ff 35%, #182955 75%);
-        box-shadow: 0 0 0 1px rgba(155, 185, 255, 0.35), 0 0 32px rgba(92, 133, 255, 0.35);
+        background: radial-gradient(circle at 35% 30%, var(--text), var(--accent) 35%, var(--bg) 75%);
+        box-shadow: 0 0 0 1px var(--accent);
       }
       h1 { font-size: 1.4rem; font-weight: 600; margin: 1.2rem 0 0.5rem; }
-      p { color: #a3b1be; margin: 0 0 1.5rem; }
+      p { color: var(--text-2); margin: 0 0 1.5rem; }
       button {
-        font: inherit; font-weight: 600; color: #09152c; background: #9bb9ff; border: 0;
+        font: inherit; font-weight: 600; color: var(--ink); background: var(--accent); border: 0;
         border-radius: 999px; padding: 0.65rem 1.6rem; cursor: pointer; min-height: 44px;
       }
-      button:focus-visible { outline: 2px solid #d9e7ff; outline-offset: 3px; }
+      button:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
     </style>
   </head>
   <body>
