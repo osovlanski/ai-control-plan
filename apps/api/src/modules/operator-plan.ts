@@ -165,7 +165,7 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
 
 export interface PlanWriter {
   subtasks: SubtaskService;
-  create(input: { goal: string; constraints: string[]; repoPath?: string; profile: TaskIntent["profile"]; overrides?: TaskIntent["overrides"]; runAs?: "agent"; parentTaskId: string; expectsChanges?: true }): string;
+  create(input: { goal: string; constraints: string[]; repoPath?: string; profile: TaskIntent["profile"]; overrides?: TaskIntent["overrides"]; runAs?: "agent"; parentTaskId: string; expectsChanges?: true; planPart: true }): string;
   attach(taskId: string, wait: WaitInput): void;
 }
 
@@ -189,6 +189,7 @@ export function createParts(parent: PlanParent, plan: TaskPlan, writer: PlanWrit
       ...(part.proposal ? { overrides: { assistantId: part.proposal.assistantId, model: part.proposal.model } as TaskIntent["overrides"] } : {}),
       ...(parent.run_as === "agent" ? { runAs: "agent" as const } : {}),
       parentTaskId: parent.id,
+      planPart: true,
       // A docs part may answer in text, so only these two are held to having changed a file.
       ...(part.id === "code" || part.id === "tests" ? { expectsChanges: true as const } : {}),
     });

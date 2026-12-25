@@ -1759,3 +1759,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Always" was decided by itay on a card: this run only. It covers the exact same command, or edits of ordinary files inside the worktree. The plane answers for him and records it; no rule is handed to the CLI, so the tool gate still sees every call. A floor hit, a dotfile, the web, MCP and an admission hold always ask.
 - A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
 - Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
+
+## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
+
+- Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
+- An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
