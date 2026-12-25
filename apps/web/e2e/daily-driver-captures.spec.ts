@@ -39,8 +39,8 @@ test("capture current Overview and pending-approval journeys on desktop and phon
     const transcript = document.querySelector('[aria-label="Mission transcript"]');
     const result = document.querySelector('[aria-label="Mission result and verification"]');
     return !!transcript && !!result &&
-      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-      !!(el.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING);
+      !!(el.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_PRECEDING) &&
+      !!(el.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_PRECEDING);
   })).toBe(true);
   await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeInViewport({ ratio: 0.9 });
   await capture("approval-mobile");
