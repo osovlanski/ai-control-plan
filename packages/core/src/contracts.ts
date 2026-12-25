@@ -262,7 +262,9 @@
 // provider is called. `on` asks for another assistant. POST /api/tasks takes that `draftId` as the new mission's id, so the
 // digests of the preview still hold for its start and its plan; 409 `draft_used` once it has been created.
 // Not on the public listener.
-export const CONTROL_PLANE_API_VERSION = "2.57";
+// 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
+// would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
+export const CONTROL_PLANE_API_VERSION = "2.58";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

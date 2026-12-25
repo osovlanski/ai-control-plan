@@ -1724,3 +1724,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A repository named `chat` in the allowlist is where questions run. The composer picks it alone, hides it from the list and says "Question, no repository". A chat that lost its code repository asks again and never falls back to `chat`.
 - Replying mid-run: Claude Code confirms each message on stdout (`--replay-user-messages`), so it works when the CLI runs as the agent user, with no host change. A receipt that comes minutes later is still recorded (`awaitReceipt`). Off until `sessionInput.enabled: true`; Codex cannot take messages mid-run without its app-server option.
 - The CLI's replay of our own message must never become an agent event.
+
+## 2026-12-25: a plan's part always names a model (API 2.58, SHIPPED)
+
+- A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
+- It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
+- It is not in the digest: approving still creates the part without a pinned model.

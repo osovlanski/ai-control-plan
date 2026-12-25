@@ -13,6 +13,7 @@ import { StartRound } from "./TaskReviews.js";
 import { api, ApiError, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
+import { modelName } from "./launch-choice.js";
 import { Button, StateBadge } from "./ui.jsx";
 
 /** The parts run one after another for minutes at a time, so their states are re-read slowly. */
@@ -25,14 +26,22 @@ const UNRANKED: Record<Exclude<OperatorPlanPart["modelStatus"], "ranked">, strin
   "withheld-classification": "The kind of work is unclear, so no model was scored",
 };
 
+/** Why a part runs on the default model. Short on purpose: the model is what a person looks for here. */
+const DEFAULTED: typeof UNRANKED = {
+  "no-clear-winner": "default, too close to call",
+  "no-evidence": "default, nothing to compare",
+  "withheld-classification": "default, the kind of work is unclear",
+};
+
 /** Pure: the part's planned effort. It is a promise only while the plane hands it over at start (API 2.54). */
 export function partEffort(effort: string | null, appliesEffort: boolean): string {
   return !effort ? "" : appliesEffort ? ` · ${effort} effort` : ` · suggested effort ${effort} (not applied)`;
 }
 
 /** Pure: which model runs a part, or why none is named yet. */
-export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal">): string {
-  if (p.proposal) return `${p.proposal.model} on ${p.proposal.assistantId}`;
+export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal" | "expected">): string {
+  if (p.proposal) return `${modelName(p.proposal.model)} on ${p.proposal.assistantId}`;
+  if (p.expected && p.modelStatus !== "ranked") return `${modelName(p.expected.model)} on ${p.expected.assistantId} (${DEFAULTED[p.modelStatus]})`;
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
