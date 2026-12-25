@@ -1547,6 +1547,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       runtimeLimitMs: (capMs) => orchestrator.runtimeLimitMs(capMs),
       autopilotOwns: (taskId) => autopilot.owns(taskId),
       plannedBase: (taskId) => orchestrator.plannedBase(taskId),
+      newWorkBase: (repoPath) => orchestrator.newWorkBase(repoPath),
       federation: registryFederation,
       bundled: new BundledComposition(db, new CockpitBundleClient(config.registry.cockpit.baseUrl, config.registry.cockpit.tokenPath), {
         enabled: config.registry.cockpit.enabled, logger: app.log,
