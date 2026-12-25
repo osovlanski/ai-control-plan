@@ -707,7 +707,8 @@ timer would not. Its last lines must be `UP TO DATE`, `WAIT` or a refusal you ex
 ### 12.4 Migrations that only add tables (2026-12-25)
 
 itay approved on 2026-12-25 that these install by themselves, with a backup before and an automatic rollback.
-Permission changes and the deploy tool itself stay manual. The merge of any migration is still his click (13.1).
+The deploy tool itself, `setup/`, CI and dependencies stay manual. He also decided that a change to permissions or
+approvals installs by itself once he merged it, with or without such a migration. Merging either is his click (13.1).
 
 **Which.** `deploy-classify.mjs` reads the SQL of each migration in the range. It accepts `CREATE TABLE`, and indexes
 and triggers on a table that the same range creates. A trigger may only read or `RAISE`. Everything else, and anything
