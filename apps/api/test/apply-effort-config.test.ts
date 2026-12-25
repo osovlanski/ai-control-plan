@@ -36,7 +36,7 @@ describe('models.selection.applyEffort', () => {
 });
 
 describe('models.taskSizes', () => {
-  const base = 'assistants:\n  me:\n    provider: claude\n  cx:\n    provider: codex\n';
+  const base = 'assistants:\n  me:\n    provider: anthropic\n  cx:\n    provider: openai\n';
   const rows = (json: string) => models(`${base}models:\n  taskSizes: ${json}\n`).taskSizes;
 
   it('is absent by default and keeps the rows it is given', () => {
