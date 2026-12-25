@@ -137,10 +137,10 @@ test("No repository stops at a preview and starts nothing", async ({ context }, 
   await page.screenshot({ path: info.outputPath("chat-send-no-repo.png"), fullPage: true });
 });
 
-/** Lets the plane handle the first `count` creates and loses only their answers. */
-async function loseCreateAnswers(page: Page, count: number) {
+/** Lets the plane handle the first `count` posts to `path` (a create, by default) and loses only their answers. */
+async function loseAnswers(page: Page, count: number, path = "/api/tasks") {
   const lost = { answers: 0 };
-  await page.route("**/api/tasks", async (route) => {
+  await page.route(`**${path}`, async (route) => {
     if (route.request().method() !== "POST" || lost.answers >= count) return route.fallback();
     lost.answers += 1;
     await route.fetch();
@@ -186,7 +186,7 @@ test("A lost answer is repeated as the same request: one mission from Run, one m
   const { page, shell, goal } = await composer(context);
   await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
-  const lost = await loseCreateAnswers(page, 1);
+  const lost = await loseAnswers(page, 1);
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
   await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed" }).click();
@@ -197,7 +197,7 @@ test("A lost answer is repeated as the same request: one mission from Run, one m
 
   // A changed message is a new request, not a replay of the old one.
   await page.unroute("**/api/tasks");
-  await loseCreateAnswers(page, 1);
+  await loseAnswers(page, 1);
   await openMissions(page);
   await goal.fill("Move the other database");
   await goal.press("Enter");
@@ -207,11 +207,25 @@ test("A lost answer is repeated as the same request: one mission from Run, one m
   forgiveLostAnswers();
 });
 
+// The 2026-12-25 report: the first press failed every time. Send asks for a preview first, and that one was never repeated.
+test("A lost preview answer is asked for again by itself, from one press", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  const lost = await loseAnswers(page, 2, "/api/tasks/preview");
+  await goal.fill("Move the database");
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  expect(lost.answers).toBe(2);
+  expect(tasksWith("Move the database")).toHaveLength(1);
+  forgiveLostAnswers();
+});
+
 test("When every repeat is lost too, the message says what happened and another press resumes the same request", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   await shell.getByRole("button", { name: "Composer options" }).click();
   await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
-  const lost = await loseCreateAnswers(page, 3);
+  const lost = await loseAnswers(page, 3);
   await goal.fill("Move the database");
   await goal.press("Enter");
   await expect(shell.getByRole("alert")).toHaveText("The connection dropped before the plane's answer arrived. Press Send again to retry this same request; it will not start a second mission.");

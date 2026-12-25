@@ -1718,6 +1718,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
 - GitHub starts the 15-minute schedule far less often than that: one run in the first six hours. The lane normally wakes when a CI run ends. A pull request that leaves draft after its CI ended may wait for hours; Actions, merge-lane, "Run workflow" looks at once.
 
+## 2026-12-25: colour themes (SHIPPED)
+
+- Four themes in `styles/themes.css`: Abyss and Ember (dark), Dawn and Mist (light). Settings > Appearance picks one, or "Match device", which is the default: Abyss in dark, Mist in light. **In light mode the whole app is now light**; before, only Overview > Processes was.
+- `index.html` sets the theme before the first paint with its own copy of the rule in `src/theme.ts`. `theme.test.ts` runs both and also checks the contrast of every pair, so change a colour there and not by eye.
+- Never append hex alpha to a colour (`${tokens.warn}66`): with a variable that is invalid CSS and fails silently. Use `tint()` or `color-mix()`.
+- The Execution field keeps its old dark palette in every theme (`.orbit-field`), because its sphere is drawn for it. It goes when the field is redrawn.
+
 ## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
 
 - `POST /api/tasks/preview` answers what a mission would get (route, composition, estimate, plan) and writes nothing. It returns a `draftId`; creating with that id keeps the composition digest the person saw. A used id answers 409 `draft_used`. The terminal-style view and `aos` still create the mission first.
@@ -1726,13 +1733,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Replying mid-run: Claude Code confirms each message on stdout (`--replay-user-messages`), so it works when the CLI runs as the agent user, with no host change. A receipt that comes minutes later is still recorded (`awaitReceipt`). Off until `sessionInput.enabled: true`; Codex cannot take messages mid-run without its app-server option.
 - The CLI's replay of our own message must never become an agent event.
 
-## 2026-12-25: colour themes (SHIPPED)
+## 2026-12-25: the first Send no longer fails when its answer is lost (SHIPPED)
 
-- Four themes in `styles/themes.css`: Abyss and Ember (dark), Dawn and Mist (light). Settings > Appearance picks one, or "Match device", which is the default: Abyss in dark, Mist in light. **In light mode the whole app is now light**; before, only Overview > Processes was.
-- `index.html` sets the theme before the first paint with its own copy of the rule in `src/theme.ts`. `theme.test.ts` runs both and also checks the contrast of every pair, so change a colour there and not by eye.
-- Never append hex alpha to a colour (`${tokens.warn}66`): with a variable that is invalid CSS and fails silently. Use `tint()` or `color-mix()`.
-- The Execution field keeps its old dark palette in every theme (`.orbit-field`), because its sphere is drawn for it. It goes when the field is redrawn.
-
+- On the box, over the private link, the first `POST /api/tasks/preview` of a Send lost its connection twice out of two (tailscaled: `proxy error: context canceled`, 0.1 s and 1 s after the plane got it). The second press passed. The browser side closed it; why is not known, and the plane and the relay path were ruled out.
+- Since API 2.57 a Send asks for a preview first, and that request was the one write that `repeatLostWrite` did not cover. It stores nothing, so it is repeated now. A reply to a running agent is repeated too: its client message id makes it one message.
+- "Approved. Checking that the agent picked it up" goes away when the mission ends.
 ## 2026-12-25: a plan's part always names a model (API 2.58, SHIPPED)
 
 - A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".

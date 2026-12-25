@@ -154,7 +154,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         </section>}
       </div>
     </div>
-    <p className="shell-notice" role="status">{notice}</p>
+    <p className="shell-notice" role="status">{finished ? "" : notice}</p>
   </div>;
 }
 
