@@ -3,6 +3,8 @@
  * part as a subtask with the model the person saw, or nothing at all, and starts none of them.
  */
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AA_NORMALIZATION_VERSION, type AssistantId, type CapabilityManifest } from "@agent-plane/core";
 import type { ResolvedConfig } from "../src/config.js";
@@ -44,6 +46,19 @@ const call = async (method: "GET" | "POST", url: string, payload?: unknown, head
 const parent = (goal = GOAL, extra: object = {}) => rig!.built.tasks.create({ goal, repoPath: rig!.repo, ...extra }).taskId;
 const plan = async (id: string) => (await call("GET", `/api/tasks/${id}/plan`)).body as unknown as TaskPlan;
 const approve = (id: string, planDigest: string) => call("POST", `/api/tasks/${id}/plan`, { planDigest });
+/** The fake agent writes no files. This one leaves a file behind, as a real one does, when `writes` says so of its prompt. */
+const agentsWrite = (writes: (prompt: string) => boolean) => {
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  const adapter = rig!.built.registry.adapter(A);
+  const start = adapter.start.bind(adapter);
+  let n = 0;
+  vi.spyOn(adapter, "start").mockImplementation(async (run, ...rest) => {
+    if (writes(run.prompt)) writeFileSync(join(run.workdir, `part-${++n}.txt`), `${n}\n`);
+    return start(run, ...rest);
+  });
+};
+const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, ...args], { stdio: "pipe" });
 const count = (t: string) => (rig!.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
 
 describe("GET /api/tasks/:id/plan", () => {
@@ -130,12 +145,61 @@ describe("POST /api/tasks/:id/plan", () => {
 
   it("runs the whole chain, each part under its approved model, once the first part is started", async () => {
     await boot();
+    agentsWrite(() => true);
     const id = parent();
     const { parts } = (await approve(id, (await plan(id)).planDigest)).body as { parts: Array<{ taskId: string }> };
     expect((await call("POST", `/api/tasks/${parts[0]!.taskId}/start`, {})).status).toBe(200);
     await eventually(() => expect(rig!.built.tasks.get(parts[1]!.taskId)!.state).toBe("COMPLETED"), { interval: 25 });
     const models = rig!.db.prepare("SELECT model_requested AS m, model_requested_source AS s FROM runs").all();
     expect(models).toEqual(Array(2).fill({ m: "fake-1", s: "task-override" }));
+  });
+
+  describe.each([false, true])("a part that finished without changing a file (Harness=%s)", (harness) => {
+    const begin = async (writes: (goal: string) => boolean) => {
+      await boot({ configure: (c) => { c.execution.harnessModes.single = harness; } });
+      agentsWrite(writes);
+      const id = parent("Implement the quota helper, add regression tests and write a short release note");
+      const { parts } = (await approve(id, (await plan(id)).planDigest)).body as { parts: Array<{ taskId: string }> };
+      expect((await call("POST", `/api/tasks/${parts[0]!.taskId}/start`, {})).status).toBe(200);
+      return parts.map((p) => p.taskId);
+    };
+    const task = (id: string) => rig!.built.tasks.get(id)!;
+    const reaches = (id: string, state: string) => eventually(() => expect(task(id).state).toBe(state), { interval: 25 });
+
+    it("holds the next part for its owner, and nothing after it runs", async () => {
+      const [code, tests, docs] = await begin(() => false) as [string, string, string];
+      await reaches(tests, "WAITING_INPUT");
+      expect(task(code).state).toBe("COMPLETED");
+      expect(task(tests).pause_kind).toBe("dependency_unchanged");
+      expect(task(docs).state).toBe("WAITING_RESOURCE");
+      expect(count("runs")).toBe(1);
+      expect(JSON.stringify(rig!.built.scheduler.events(tests))).toContain(`${code} completed without changing any file`);
+      expect((await call("GET", `/api/tasks/${tests}`)).body.status.text).toBe("The part before it changed no files, waiting for you");
+    });
+
+    it("starts anyway when the owner says so, and the check still guards the part after that", async () => {
+      const [, tests, docs] = await begin(() => false) as [string, string, string];
+      await reaches(tests, "WAITING_INPUT");
+      const wait = await call("POST", `/api/tasks/${tests}/wait`, { kind: "time", notBefore: new Date(Date.now() + 60_000).toISOString() });
+      expect((await call("POST", `/api/tasks/${tests}/run-now`, { generation: wait.body.generation })).status).toBe(200);
+      await reaches(tests, "COMPLETED");
+      await reaches(docs, "WAITING_INPUT");
+      expect(task(docs).pause_kind).toBe("dependency_unchanged");
+      expect(count("runs")).toBe(2);
+    });
+
+    it("can be cancelled instead", async () => {
+      const [, tests] = await begin(() => false) as [string, string];
+      await reaches(tests, "WAITING_INPUT");
+      expect((await call("POST", `/api/tasks/${tests}/cancel`, {})).status).toBe(200);
+      expect(task(tests).state).toBe("CANCELLED");
+    });
+
+    it("does not hold a chain whose parts did their work, also when the docs part only answers in text", async () => {
+      const [, , docs] = await begin((prompt) => !/part 3 of 3/.test(prompt)) as [string, string, string];
+      await reaches(docs, "COMPLETED");
+      expect(count("runs")).toBe(3);
+    });
   });
 
   it("a second approval creates nothing and names the parts that exist", async () => {

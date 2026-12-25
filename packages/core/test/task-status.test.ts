@@ -93,7 +93,7 @@ describe("deriveStatus", () => {
   it("words every pause kind and the queued rules", () => {
     const kinds: PauseKind[] = ["limit", "provider_unavailable", "no_candidate", "harness_error", "approval_pending", "verification_failed",
       "comparison_pending", "handoff_requested", "intervention_required", "dependency_failed", "continuation_evidence_missing",
-      "continuation_limit_reached", "continuation_no_progress", "successor_immediately_critical", "budget_exhausted", "window_replan", "unknown"];
+      "continuation_limit_reached", "continuation_no_progress", "successor_immediately_critical", "budget_exhausted", "window_replan", "dependency_unchanged", "unknown"];
     for (const pauseKind of kinds) {
       const s = deriveStatus(f("WAITING_INPUT", "waiting-input", { pauseKind }));
       expect(s.text.length).toBeGreaterThan(0);

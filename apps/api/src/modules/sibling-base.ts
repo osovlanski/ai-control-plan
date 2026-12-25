@@ -9,8 +9,9 @@
  * HEAD would silently drop work the subtask was told to build on.
  */
 import { existsSync } from "node:fs";
+import type { TaskIntent } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
-import { branchHead, commitCheckpoint, isAncestor } from "../repo/git.js";
+import { branchHead, commitCheckpoint, isAncestor, sameTree } from "../repo/git.js";
 
 export class SiblingBaseError extends Error {
   readonly reason = "sibling_base_unavailable";
@@ -29,7 +30,8 @@ export interface SiblingBase {
   missing: string[];
 }
 
-interface SiblingRow { id: string; state: string; repo_path: string | null; worktree_path: string | null; branch: string | null; run_as: string | null }
+interface SiblingRow { id: string; state: string; repo_path: string | null; worktree_path: string | null; branch: string | null; run_as: string | null; base_ref: string | null; intent_json: string }
+const SIBLING = "SELECT id, state, repo_path, worktree_path, branch, run_as, base_ref, intent_json FROM tasks WHERE id = ?";
 
 export class SiblingBaseResolver {
   /** Two dependents of one sibling can start together; git allows one writer per worktree index. */
@@ -42,7 +44,7 @@ export class SiblingBaseResolver {
     const missing: string[] = [];
     let base: { id: string; commit: string } | undefined;
     for (const id of ids) {
-      const row = this.db.prepare("SELECT id, state, repo_path, worktree_path, branch, run_as FROM tasks WHERE id = ?").get(id) as SiblingRow | undefined;
+      const row = this.db.prepare(SIBLING).get(id) as SiblingRow | undefined;
       if (row?.state !== "COMPLETED") { missing.push(id); continue; }
       if (row.repo_path !== repoPath) continue; // its work is not in this repository
       const commit = await this.commitOf(row, repoPath);
@@ -52,6 +54,24 @@ export class SiblingBaseResolver {
       }
     }
     return { missing, ...(base ? { baseCommit: base.commit, from: base.id } : {}) };
+  }
+
+  /**
+   * The first sibling the subtask waited on that exists to change files (`expectsChanges`) and completed with
+   * the tree it started from. Its own words are not read: an agent that stops with a question still ends its
+   * run normally, and what it left in the repository is the fact. Work that cannot be read is no finding here;
+   * `resolve` refuses it by name.
+   */
+  async unchanged(taskId: string): Promise<string | undefined> {
+    for (const id of this.waitedOn(taskId)) {
+      const row = this.db.prepare(SIBLING).get(id) as SiblingRow | undefined;
+      if (row?.state !== "COMPLETED" || !row.repo_path || !row.base_ref) continue;
+      if ((JSON.parse(row.intent_json) as TaskIntent).expectsChanges !== true) continue;
+      try {
+        if (await sameTree(row.repo_path, row.base_ref, await this.commitOf(row, row.repo_path))) return id;
+      } catch { /* unreadable: see above */ }
+    }
+    return undefined;
   }
 
   /** The siblings of the task's last dependency wait. A later pool or quota wait does not erase it. */

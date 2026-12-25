@@ -12,6 +12,8 @@ export interface CreateTaskInput {
   overrides?: TaskIntent["overrides"];
   /** Declared hard requirements — a minimum context window excludes candidates (K13). */
   requirements?: TaskIntent["requirements"];
+  /** API 2.60: this task exists to change files. Set by an approved plan, never by a request. */
+  expectsChanges?: TaskIntent["expectsChanges"];
   /** P0-A2: `"agent"` = this task's provider and repository code run as the agent Unix user only. */
   runAs?: "agent";
   /** qcq-06 S1: the parent this task is a subtask of. Written once, here; the checks live in SubtaskService and migration 063. */
@@ -68,7 +70,7 @@ export function draftTask(input: CreateTaskInput, taskId: string = newTaskId()):
     decisions: (input.constraints ?? []).map((c) => ({ text: c, madeBy: "user" as const, at: now })),
     artifacts: { changedFiles: [], testResults: [] },
   };
-  const intent = { goal: input.goal, constraints: input.constraints ?? [], repository: envelope.repository, profile: input.profile ?? "auto", overrides: input.overrides, requirements: input.requirements } satisfies TaskIntent;
+  const intent = { goal: input.goal, constraints: input.constraints ?? [], repository: envelope.repository, profile: input.profile ?? "auto", overrides: input.overrides, requirements: input.requirements, ...(input.expectsChanges ? { expectsChanges: true as const } : {}) } satisfies TaskIntent;
   const row: TaskRow = {
     id: taskId,
     goal: input.goal,
