@@ -116,6 +116,8 @@ export function whyNotAdditive(sql, added = new Set()) {
     if (s[1] === "table") {
       // Not IF NOT EXISTS: a name that is taken has to fail, not pass in silence.
       if (!word(s[2]) || s[3] !== "(") return `\`${shown}\` is not a plain new table`;
+      // SQLite looks for a table before a built-in table function, so such a name would break json_each() everywhere.
+      if (/^(json|pragma|sqlite|fts|rtree|dbstat|bytecode|tables_used|generate_series)/.test(s[2])) return `${s[2]} could hide a function of SQLite itself`;
       let depth = 0;
       const close = s.findIndex((t, i) => i > 2 && (depth += t === "(" ? 1 : t === ")" ? -1 : 0) === 0);
       if (close < 0 || !/^(strict|without rowid)?(,(strict|without rowid))?$/.test(s.slice(close + 1).join(" ").replace(" , ", ","))) return `\`${shown}\` is not a plain new table`;

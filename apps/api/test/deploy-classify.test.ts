@@ -248,6 +248,8 @@ describe("deploy-classify: a migration that only adds tables", () => {
     ["a virtual table", "CREATE VIRTUAL TABLE v USING fts5(x);"],
     ["a temporary table", "CREATE TEMP TABLE a (id TEXT);"],
     ["another schema", "CREATE TABLE main.a (id TEXT);"],
+    ["a name that hides json_each()", "CREATE TABLE json_each (id TEXT);"],
+    ["a name that hides a pragma", "CREATE TABLE pragma_table_info (id TEXT);"],
     ["a quoted name", 'CREATE TABLE "tasks" (id TEXT);'],
     ["a parent whose rows are deleted", "CREATE TABLE a (s TEXT REFERENCES schedules(schedule_id));"],
     ["a quoted parent", 'CREATE TABLE a (s TEXT REFERENCES "schedules"(schedule_id));'],

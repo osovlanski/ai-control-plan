@@ -542,7 +542,7 @@ All must hold, in this order. Every refusal leaves the running plane untouched a
     6.6.
 11. Any failure from 8 on: switch back to the previous release, restart, run the same gate, record
     `ROLLED_BACK` or `ROLLBACK_FAILED`, set the freeze file, notify. The database is never restored
-    automatically. A rollback needs no restore because the `auto` class has no migration.
+    automatically. A rollback needs no restore: the `auto` class has no migration, or only one that adds tables (12.4).
 
 ### 11.5 What still stops for itay
 
@@ -726,7 +726,7 @@ same definition and the same rows. A failure here is `FAIL`, and the running pla
 **A rollback goes back to the previous release and does not restore the database.** That release does not know the new
 table, so the table stays, unused, and no work done since the backup is lost. The backup is there for a person, with
 `restore-runbook.md`. The fix can carry the same migration: it is in the database already and does not run again. If
-the fix *edited* it, the copy shows the difference and the deploy fails before the switch: use a new migration.
+the fix *edited* it, also by taking something out, the copy shows the difference and the deploy fails before the switch: use a new migration.
 
 **What remains.** The check of the copy reads every row twice, so it grows with the database. New code that writes new
 values into an old table is a risk of every deploy, and this check does not see it.

@@ -1,6 +1,6 @@
 // setup/aos-deploy with a migration that only adds tables (design section 12.4): tried on a copy of the backup,
 // run by the new release at boot, and left in place by a rollback.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { lines, liveBox } from "./helpers/aos-deploy-box.js";
@@ -95,6 +95,42 @@ describe("aos-deploy: a migration that only adds tables", () => {
     expect(out).toContain("tried on a copy of the backup, 0 to run");
     expect(code).toBe(0);
     expect(await b.served()).toBe(fixed);
+  });
+
+  it.each([
+    ["an index", SQL.replace(/CREATE INDEX.*/, ""), "idx_notes_task"],
+    ["a whole table", SQL, "extras"],
+  ])("after a rollback, a fix that takes %s out of the migration is stopped before the switch", async (_n, fixed, gone) => {
+    const b = await adopted();
+    b.merge({ [FILE]: `${SQL}${gone === "extras" ? "CREATE TABLE extras (id TEXT) STRICT;\n" : ""}`, BROKEN_WEB: "x" });
+    expect((await b.deploy(["--run"], "yes\n", { WAIT: "3" })).out).toContain("ROLLED_BACK:");
+    rmSync(b.freeze);
+    b.g(path.join(b.dir, "work"), "rm", "-q", "BROKEN_WEB");
+    b.merge({ [FILE]: fixed });
+    const { code, out } = await b.deploy(["--run"]);
+    expect(out).toContain(`${gone} is in the database and not in the new release`);
+    expect(code).toBe(1);
+    expect(b.restarts()).toBe(2);
+  });
+
+  it("no room for the copies: FAIL before the switch; copies that a killed run left are removed by any deploy", async () => {
+    const b = await adopted();
+    const left = path.join(b.plane, "deployments/.rehearsal");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(path.join(left, "copy.db"), "x");
+    b.merge();
+    expect((await b.deploy(["--run"])).code).toBe(0);
+    expect(b.clean()).toBe(true);
+
+    b.merge({ [FILE]: SQL });
+    // The disk fills up during the backup.
+    const df = path.join(b.home, "bin/df");
+    writeFileSync(path.join(b.state, "on-backup"), `printf '#!/bin/sh\\nprintf "h\\\\nx 1 1 0 1 /\\\\n"\\n' > ${df}; chmod 755 ${df}\n`);
+    const { code, out } = await b.deploy(["--run"]);
+    expect(out).toContain("migrations: 0 MB free, two copies of the database need");
+    expect(code).toBe(1);
+    expect(b.restarts()).toBe(1);
+    expect(b.clean()).toBe(true);
   });
 
   it("a migration that touches an existing table still waits for itay", async () => {

@@ -399,8 +399,11 @@ open_db() {  # $1 release, then database files: opens each as that release's pla
 # The new migrations, run by the new release on a copy of the backup that was just made. The live database is only
 # read. Sets pending: how many of them the live database does not have yet.
 rehearse_migrations() {
-  local dir="$deployments/.rehearsal" out rc
-  rm -rf -- "$dir"; mkdir -p "$dir" || return 1
+  local dir="$deployments/.rehearsal" out rc need free
+  mkdir -p "$dir" || return 1
+  need=$(( 2 * $(stat -c %s "$backup" 2>/dev/null || echo 0) / 1048576 + DISK_MIN_MB ))
+  free=$(df -Pm "$dir" 2>/dev/null | awk 'NR==2 {print $4}')
+  [ "${free:-0}" -ge "$need" ] || { info "migrations: ${free:-0} MB free, two copies of the database need $need"; rm -rf -- "$dir"; return 1; }
   { [ -f "$backup" ] && cp -- "$backup" "$dir/copy.db" && cp -- "$backup" "$dir/before.db"; } 2>/dev/null \
     || { info "migrations: the backup '$backup' cannot be copied"; rm -rf -- "$dir"; return 1; }
   # An empty database from each release as well: the difference between the two is what the migrations should add.
@@ -430,6 +433,10 @@ if any(s_new.get(k) != v for k, v in s_old.items()) or any(tbl not in tables for
 # After a rollback the table is there already. A migration that was edited since then would never run again.
 for k, v in delta.items():
     if s_copy.get(k) != v: stop(f"{k[1].decode()} is in the database in another form: the migration was edited after it ran here")
+# Nor would it take away what an edit removed. sqlite_stat* is what ANALYZE leaves, in any database.
+if names & ran(before):
+    gone = sorted(n.decode() for t, n in s_before if (t, n) not in s_new and not n.startswith(b"sqlite_stat"))
+    if gone: stop(f"{', '.join(gone)} is in the database and not in the new release: the migration was edited after it ran here")
 if s_copy != {**s_before, **delta}: stop("the migrations change the existing schema of the copy")
 rows = 0
 for t, n in s_before:
@@ -735,6 +742,7 @@ if [ "$waits" -ne 0 ]; then unblock; waiting; say "WAIT. Nothing is wrong; a lat
 
 [ "$mode" != run ] || confirm "Deploy $target over $deployed?"
 mkdir -p "$deployments" && exec 9> "$deployments/.lock" && flock -n 9 || { say "WAIT. Another aos-deploy holds the lock."; exit 4; }
+rm -rf -- "$deployments/.rehearsal"  # copies of the database that a killed run left
 new="$(readlink -f "$RELEASES")/$target"
 [ "$new" != "$live_dir" ] || finish FAIL "the live release directory is named after the target but holds $deployed" 1
 info "from $deployed to $target"
