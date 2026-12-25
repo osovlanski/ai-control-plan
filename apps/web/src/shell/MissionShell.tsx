@@ -73,6 +73,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  // Said while nothing waits for you: beside a new ask it would read as if that one was answered.
+  const [sent, setSent] = useState("");
   useEffect(() => {
     let disposed = false;
     const load = async () => {
@@ -110,11 +112,11 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     finally { setBusy(false); }
   };
   const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
-    setBusy(true); setNotice("");
+    setBusy(true); setNotice(""); setSent("");
     try {
       await api.approve(task.id, requestId, approved, reply);
       setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setNotice(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
+      setSent(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
       setRevision(r => r + 1); onChanged();
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
@@ -184,7 +186,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     </div>
     <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     {approvals}
-    <p className="shell-notice" role="status">{finished ? "" : notice}</p>
+    <p className="shell-notice" role="status">{finished ? "" : notice || (pending.length ? "" : sent)}</p>
   </div>;
 }
 
