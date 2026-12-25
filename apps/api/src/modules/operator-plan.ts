@@ -75,7 +75,11 @@ export interface TaskPlan {
   /** Subtasks the task already has. */
   subtaskIds: string[];
   /** Exactly the subtasks an approval creates. */
-  parts: Array<Phase & { profile: string }>;
+  parts: Array<Phase & {
+    profile: string;
+    /** API 2.58: what a part without a proposal would run on, as things stand; null when that is not known. Not part of the approval. */
+    expected: { assistantId: string; model: string } | null;
+  }>;
   /** The independent review of the parts' work, when the goal asks for one. An approval does not create it. */
   review: PlanReview | null;
   /** Null for a task that is a part itself or has started: its team is no longer a proposal. */
@@ -92,6 +96,8 @@ export interface ReviewContext {
   checksRun: boolean;
   /** The first of these tasks whose review loop runs or has passed. A stopped one may be asked for again. */
   loopOn(taskIds: string[]): string | null;
+  /** What unpinned work under this profile would run on (`standingDefault`). */
+  defaultFor?(profile: TaskIntent["profile"]): { assistantId: string; model: string } | null;
 }
 
 function forecastReview(parent: PlanParent, writers: ReadonlyArray<Pick<Phase, "proposal">>, ctx: ReviewContext): Pick<PlanReview, "status" | "reviewers"> {
@@ -144,7 +150,7 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
   // The review reads all of the work, so a part that waited for it waits for what the review waited for.
   const parts = phases.filter((p) => p !== asked).map((p) => (asked && p.dependsOn.includes("review") ? { ...p, dependsOn: asked.dependsOn } : p));
   const review = asked ? { goal: asked.goal, after: parts.map((p) => p.id), ...forecastReview(parent, parts, ctx) } : null;
-  // Everything the person is approving, and nothing that moves without changing it (the evidence date, the reviewer forecast).
+  // Everything the person is approving, and nothing that moves without changing it (the evidence date, the reviewer forecast, the default model).
   const planDigest = `sha256:${createHash("sha256").update(canonicalJson({ taskId: parent.id, goal: parent.goal, parts, review: review && { goal: review.goal, after: review.after } })).digest("hex")}`;
   const blockedBy: PlanBlock | null = parent.parent_task_id !== null ? "parent_is_subtask"
     // A parent that ran, or is running, has done some of this work itself.
@@ -152,7 +158,9 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
     : subtaskIds.length > 0 ? "already_split"
     : phases.length < 2 ? "not_splittable" : null;
   const team = blockedBy === "parent_is_subtask" || blockedBy === "parent_started" ? null : teamFor(parent, parts, asked !== undefined, subtaskIds, ctx);
-  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts, review, team, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
+  // The agent lane has its own assistants, so nothing is forecast for it.
+  const expected = (p: (typeof parts)[number]) => p.proposal || parent.run_as === "agent" ? null : ctx.defaultFor?.(p.profile) ?? null;
+  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts: parts.map((p) => ({ ...p, expected: expected(p) })), review, team, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
 }
 
 export interface PlanWriter {

@@ -3,10 +3,16 @@ import { partEffort, partModel, planRefusal, planReviewer, proposesLoop } from "
 
 describe("TaskPlan wording", () => {
   it("names a model only when the plane proposed one", () => {
-    expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "claude", model: "opus" } })).toBe("opus on claude");
+    expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "claude", model: "opus" } })).toBe("Opus on claude");
     for (const modelStatus of ["no-clear-winner", "no-evidence", "withheld-classification"] as const) {
       expect(partModel({ modelStatus, proposal: null })).toMatch(/Routed when it starts\.$/);
     }
+  });
+  it("names the default model of a part that nothing separates, and says why it is the default", () => {
+    const expected = { assistantId: "personal-claude", model: "opus" };
+    expect(partModel({ modelStatus: "no-clear-winner", proposal: null, expected })).toBe("Opus on personal-claude (default, too close to call)");
+    expect(partModel({ modelStatus: "no-evidence", proposal: null, expected })).toBe("Opus on personal-claude (default, nothing to compare)");
+    expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "personal-claude", model: "sonnet" }, expected: null })).toBe("Sonnet on personal-claude");
   });
   it("promises an effort only when the plane applies it", () => {
     expect(partEffort("high", true)).toBe(" · high effort");

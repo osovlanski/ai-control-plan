@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
 import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
-import { previewRecommender, standingCandidates } from "./modules/operator-preview-models.js";
+import { previewRecommender, standingCandidates, standingDefault } from "./modules/operator-preview-models.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
@@ -35,6 +35,7 @@ import {
   type MissionIdeaSource,
   type ScheduleInput,
   type TaskEnvelope,
+  type TaskIntent,
   type WaitInput,
   type WindowBound,
 } from "@agent-plane/core";
@@ -1192,6 +1193,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return {
       assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
       checksRun: config.execution.harnessModes.single,
+      defaultFor: (profile: TaskIntent["profile"]) => standingDefault({ db, config, registry, now }, profile),
       loopOn: (taskIds: string[]) => taskIds.find((id) => (reviewLoops.read(id)?.state ?? "stopped") !== "stopped") ?? null,
     };
   };

@@ -19,12 +19,14 @@ const scores = (clock: Clock, modelId: string, normalized: number): CatalogSourc
 };
 let h: Harness;
 let applyEffort: () => void;
+let withoutEvidence: () => void;
 let errors: string[];
 test.beforeEach(async ({ context }) => {
   const clock = new Clock();
-  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { 
+  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => {
     config.models.selection.baseConfigAttestedAt = dayBefore(clock);
     applyEffort = () => { config.models.selection.applyEffort = true; config.execution.harnessModes.single = true; };
+    withoutEvidence = () => { config.composer.enabled = true; delete config.models.selection.baseConfigAttestedAt; };
   }, undefined, [scores(clock, "fake-1", 0.8)]);
   await h.built.modelCatalog.refresh();
   errors = [];
@@ -91,6 +93,18 @@ test("a part's effort is a suggestion until the plane applies it", async ({ cont
   await expect(parts.first()).toContainText("First · high effort");
   await expect(parts.nth(1)).toContainText("After Code · medium effort");
   await page.screenshot({ path: info.outputPath("effort.png") });
+});
+
+test("a part that no score separates names the default model it would run on", async ({ context }, info) => {
+  withoutEvidence();
+  applyEffort();
+  const page = await h.openApp(context);
+  const { taskId } = h.built.tasks.create({ goal: GOAL });
+  await page.goto(`${new URL(page.url()).origin}/#/missions/${taskId}`);
+  const parts = page.getByRole("region", { name: "Suggested split" }).getByRole("listitem");
+  await expect(parts.first()).toContainText("fake-1 on fake-a (default, nothing to compare)");
+  await expect(parts.nth(1)).toContainText("fake-1 on fake-a (default, nothing to compare)");
+  await page.screenshot({ path: info.outputPath("default-model.png") });
 });
 
 test("a plan that moved creates nothing and shows the new one; a request with one job shows no plan", async ({ context }, info) => {
