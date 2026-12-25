@@ -1,19 +1,20 @@
 import type { CSSProperties, ReactNode } from "react";
 import { describeState } from "./orbital.js";
 
-/** Values mirror `styles/tokens.css` for the few screens that still style inline. */
+/** The theme's colours, for the few screens that still style inline. Never append hex alpha: use `tint()`. */
 export const tokens = {
-  bg: "#04070b",
-  surface: "#0e161f",
-  border: "rgba(146, 178, 200, 0.13)",
-  text: "#e8eef4",
-  muted: "#a3b1be",
-  accent: "#7fe3dc",
-  ok: "#8fd3a8",
-  warn: "#f3b565",
-  danger: "#f07c7c",
+  border: "var(--line)",
+  text: "var(--text)",
+  muted: "var(--text-2)",
+  accent: "var(--accent)",
+  ok: "var(--tone-complete)",
+  warn: "var(--tone-human)",
+  danger: "var(--tone-failed)",
   mono: "var(--font-mono)",
 };
+
+/** A token at `percent` strength, for backgrounds and borders. */
+export const tint = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
 
 const STATE_TONES: Record<string, string> = {
   CREATED: "neutral",
@@ -137,9 +138,9 @@ export const inputStyle: CSSProperties = {
   width: "100%",
   padding: "10px 12px",
   borderRadius: 10,
-  border: `1px solid rgba(146, 178, 200, 0.26)`,
+  border: "1px solid var(--line-strong)",
   fontSize: "14px",
   fontFamily: "inherit",
-  background: "rgba(4, 7, 11, 0.6)",
+  background: "var(--well)",
   color: tokens.text,
 };

@@ -1687,3 +1687,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part, review or fix that already has a run is left to end by itself, also one that is paused. `POST /api/tasks/:id/cancel` names them in `stillRunning`. Cancel such a task by its own id.
 - Cancelling one part changes nothing for its parent or for the other parts beyond the ordinary dependency policy.
 - The rule is in `plan-cancel.ts` and runs from `Scheduler.cancel`, so Autopilot's `stop now` follows it too.
+
+## 2026-12-25: colour themes (SHIPPED)
+
+- Four themes in `styles/themes.css`: Abyss and Ember (dark), Dawn and Mist (light). Settings > Appearance picks one, or "Match device", which is the default: Abyss in dark, Mist in light. **In light mode the whole app is now light**; before, only Overview > Processes was.
+- `index.html` sets the theme before the first paint with its own copy of the rule in `src/theme.ts`. `theme.test.ts` runs both and also checks the contrast of every pair, so change a colour there and not by eye.
+- Never append hex alpha to a colour (`${tokens.warn}66`): with a variable that is invalid CSS and fails silently. Use `tint()` or `color-mix()`.
+- The Execution field keeps its old dark palette in every theme (`.orbit-field`), because its sphere is drawn for it. It goes when the field is redrawn.

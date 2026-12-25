@@ -22,7 +22,7 @@ import {
 } from "./api.js";
 import { CompositionPanel } from "./Composition.js";
 import { VerificationChecks, VerificationVerdict } from "./VerificationChecks.js";
-import { Button, Card, StateBadge, tokens } from "./ui.jsx";
+import { Button, Card, StateBadge, tint, tokens } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
 import { latestRunVerification } from "./orbital.js";
 
@@ -356,7 +356,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
             key={c.runId}
             style={{
               border: `1px solid ${c.outcome === "winner" ? tokens.ok : tokens.border}`,
-              background: c.outcome === "winner" ? `${tokens.ok}0d` : "transparent",
+              background: c.outcome === "winner" ? tint(tokens.ok, 5) : "transparent",
               borderRadius: 8,
               padding: "0.75rem",
               opacity: c.outcome === "rejected" ? 0.6 : 1,
@@ -454,7 +454,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
           key={i}
           style={{
             borderColor: n.level === "warn" ? tokens.warn : tokens.accent,
-            background: `${n.level === "warn" ? tokens.warn : tokens.accent}0d`,
+            background: tint(n.level === "warn" ? tokens.warn : tokens.accent, 5),
             marginBottom: "0.6rem",
             padding: "0.65rem 0.9rem",
           }}
@@ -467,7 +467,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
 
       {approvalNote && <p role="status" className="muted">{approvalNote}</p>}
       {approval && (
-        <Card style={{ borderColor: tokens.warn, background: `${tokens.warn}0d`, marginBottom: "1rem" }}>
+        <Card style={{ borderColor: tokens.warn, background: tint(tokens.warn, 5), marginBottom: "1rem" }}>
           <div ref={approvalCard} tabIndex={-1} role="group" aria-label="Approval requested">
             <strong style={{ fontSize: "0.9rem" }}>Approval requested</strong>
             <p style={{ margin: "0.4rem 0 0.7rem", fontSize: "0.9rem" }} dir="auto">{approval.summary}</p>
@@ -606,7 +606,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
                 ))}
 
                 {session && (
-                  <div style={{ marginTop: "1rem", borderTop: `1px solid ${tokens.muted}33`, paddingTop: "0.8rem" }}>
+                  <div style={{ marginTop: "1rem", borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem" }}>
                     <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.4rem" }}>
                       {session.sessionId} — {session.sessionState}
                       <span style={{ color: tokens.muted, fontWeight: 400 }}> / legacy {session.state}</span>

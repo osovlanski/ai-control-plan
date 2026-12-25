@@ -26,7 +26,7 @@
   .shell-history-more { opacity: 0; }
   .shell-history-row:is(:hover, :focus-within) .shell-history-more, .shell-history-more[aria-expanded="true"] { opacity: 1; }
 }
-.shell-history-popup { position: fixed; z-index: 30; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid); box-shadow: 0 12px 32px #0008; }
+.shell-history-popup { position: fixed; z-index: 30; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid); box-shadow: 0 12px 32px var(--shadow); }
 .shell-history-popup [role="menuitem"] { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .shell-history-popup [role="menuitem"]:is(:hover, :focus-visible) { background: var(--surface-2); outline: none; }
 .shell-history-popup [role="menuitem"][disabled] { color: var(--text-3); cursor: default; background: transparent; }
@@ -115,7 +115,7 @@
   .shell-mission-bar nav { display: none; }
   .has-mission .shell-history { display: none; }
   .has-mission.is-history-open .shell-history { display: block; position: fixed; inset: 0 auto 0 0; z-index: 30; box-sizing: border-box; width: min(88vw, 360px);
-    padding: 16px; overflow-y: auto; border: 0; background: var(--bg-1); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6); }
+    padding: 16px; overflow-y: auto; border: 0; background: var(--bg-1); box-shadow: 0 0 0 100vmax var(--scrim); }
   .has-mission.is-history-open .shell-history nav { max-height: none; }
 }
 
@@ -124,7 +124,7 @@
 .shell-needs-you {
   display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px 8px 20px;
   border-bottom: 1px solid var(--line-strong); box-shadow: inset 3px 0 0 var(--status-waiting);
-  background: #2a24182e; font-size: 14px;
+  background: color-mix(in srgb, var(--tone-human) 7%, transparent); font-size: 14px;
 }
 .shell-needs-you .status-dot { flex-shrink: 0; }
 .shell-needs-you-state { flex-shrink: 0; color: var(--status-waiting); }

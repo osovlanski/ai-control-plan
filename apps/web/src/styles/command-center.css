@@ -1,13 +1,13 @@
 /* V3 composition. Existing semantic tones/shapes and controls remain authoritative. */
 .os-shell { min-height: 100dvh; isolation: isolate; }
-.os-environment { background: radial-gradient(ellipse at 42% 0%, #d6c4aa0a, transparent 46%), linear-gradient(150deg, var(--bg-1), var(--bg-0) 65%); }
+.os-environment { background: radial-gradient(ellipse at 42% 0%, color-mix(in srgb, var(--scene-glow) 35%, transparent), transparent 58%), linear-gradient(150deg, var(--bg-1), var(--bg-0) 65%); }
 .os-rail { height: 100dvh; align-items: stretch; padding: 28px 16px 24px; background: var(--bg-rail); }
 .os-identity { display: flex; align-items: center; gap: 13px; padding: 0 4px 30px; }
 .os-identity strong { font-size: 22px; font-weight: 600; white-space: nowrap; letter-spacing: -.7px; }
 .os-identity em { color: var(--text-2); font-style: normal; }
 .os-identity span { display: block; font-size: 10px; color: var(--text-2); margin-top: 4px; }
-.os-mark { width: 34px; height: 34px; flex-shrink: 0; margin: 0; background: radial-gradient(ellipse at 20% 15%, #f6d59c, transparent 30%), repeating-conic-gradient(from 40deg at 55% 50%, #080d24 0deg, #676bf7 42deg, #adbaff 50deg, #161b4b 80deg); box-shadow: inset -6px -4px 12px #030716, 0 0 0 1px #a3b6ff70, 0 0 24px #6461ff30; }
-.os-mark::after { border-color: #b6bdff99; }
+.os-mark { width: 34px; height: 34px; flex-shrink: 0; margin: 0; background: radial-gradient(ellipse at 20% 15%, var(--text), transparent 30%), repeating-conic-gradient(from 40deg at 55% 50%, var(--scene-glow) 0deg, var(--accent) 42deg, var(--text) 50deg, var(--bg-rail) 80deg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent), 0 0 24px var(--accent-glow); }
+.os-mark::after { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .os-rail nav { padding: 0; gap: 9px; }
 .os-nav { display: flex; align-items: center; justify-content: start; text-align: left; gap: 14px; padding: 13px 15px; font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text-2); }
 .os-nav svg { width: 18px; height: 18px; flex-shrink: 0; }
@@ -32,17 +32,17 @@
 .command-surface { margin-bottom: 20px; }
 .command-bar { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; column-gap: 22px; row-gap: 0; padding: 18px 24px; border-radius: 24px; border-color: var(--line-strong); background: var(--surface-solid); box-shadow: none; }
 .command-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
-.command-bar .cb-mark { grid-row: 1/3; width: 28px; height: 36px; border-radius: 0; background: #b2d5ff; clip-path: polygon(50% 0, 64% 35%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 35%); }
+.command-bar .cb-mark { grid-row: 1/3; width: 28px; height: 36px; border-radius: 0; background: var(--accent); clip-path: polygon(50% 0, 64% 35%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 35%); }
 .command-bar input { grid-column: 2; grid-row: 1; font-size: clamp(18px, 1.6vw, 24px); padding: 8px 0 12px; width: 100%; }
 .command-bar input::placeholder { color: var(--text-3); opacity: 1; }
 .command-bar .command-help { grid-column: 2; grid-row: 2; margin: 0; color: var(--text-3); font-size: 12px; }
-.command-bar .cb-run { grid-column: 3; grid-row: 1/3; min-height: 52px; border-radius: 16px; background: linear-gradient(140deg, #5c8bff, #474bdb); color: white; border-color: #a0b7ff; box-shadow: inset 0 1px 5px #cfdeff40, 0 0 22px #4c69fc50; padding: 13px 19px; }
-.command-bar .cb-run:disabled { opacity: 1; background: #283660; color: #c1cbe5; border-color: #63769e; box-shadow: none; }
-.command-bar .cb-run:hover:not(:disabled) { background: #455cce; }
+.command-bar .cb-run { grid-column: 3; grid-row: 1/3; min-height: 52px; border-radius: 16px; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); box-shadow: 0 0 22px var(--accent-glow); padding: 13px 19px; }
+.command-bar .cb-run:disabled { opacity: 1; background: var(--surface-2); color: var(--text-3); border-color: var(--line-strong); box-shadow: none; }
+.command-bar .cb-run:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
 .command-suggestions { align-items: center; gap: 9px; margin-top: 13px; }
 .command-suggestions > span { color: var(--text-2); font-size: 11px; margin-right: 4px; }
 .cb-chip { background: var(--surface-2); border-color: var(--line-strong); font-size: 11px; padding: 7px 12px; }
-.cb-chip:hover { border-color: #93aaff; }
+.cb-chip:hover { border-color: var(--accent); }
 .orbital-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); grid-template-rows: auto auto 1fr auto; gap: 16px 24px; }
 .system-overview { grid-column: 1; grid-row: 1; }
 .system-overview, .inspector-summary, .inspector-detail, .overview-feed { min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: none; padding: 15px 17px; }
@@ -98,6 +98,9 @@
 .map-heading { position: absolute; top: 3px; width: 100%; gap: 8px; font-size: 10px; z-index: 4; }
 .map-heading strong { letter-spacing: .08em; }
 .sphere-scene { max-width: 740px; margin: 0 auto; }
+/* The Execution field keeps its own dark palette in every theme until it is redrawn. */
+.orbit-field { color: var(--text); background: var(--bg-0); border-radius: 16px; padding-inline: 14px; }
+.orbit-field .map-heading { width: calc(100% - 28px); }
 .map-caption { margin-top: 2px; font-size: 10px; gap: 10px; }
 .map-legend { font-size: 10px; gap: 7px 12px; line-height: 1.6; }
 .core-eyebrow { color: var(--text-2); }
@@ -106,12 +109,12 @@
 .satellite strong { overflow-wrap: anywhere; }
 .satellite span { background: var(--surface-solid); padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
 .satellite i { width: 32px; height: 32px; display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 600; color: var(--text); }
-.satellite.executing i { background: radial-gradient(circle at 30% 20%, #bde4ff, #537ae4 45%, #14285b); }
+.satellite.executing i { background: radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent) 40%, white), var(--accent) 45%, color-mix(in srgb, var(--accent) 25%, black)); }
 .satellite small { color: inherit; }
 .model-node { z-index: 3; width: 224px; max-width: 46%; }
 .model-node > span { background: var(--surface-solid); padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-strong); }
-.model-node.is-shadow > span { border: 1px dashed #f3b56580; }
-.model-node.is-actual > span { border-color: #9bb9ff99; }
+.model-node.is-shadow > span { border: 1px dashed color-mix(in srgb, var(--tone-human) 50%, transparent); }
+.model-node.is-actual > span { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .model-node.is-excluded { opacity: .75; }
 .model-node.is-excluded > span { border-style: dotted; }
 .skip-link { position: fixed; top: 8px; left: 8px; transform: translateY(-150%); z-index: 100; padding: 12px; background: var(--surface-solid); }
@@ -219,10 +222,3 @@
   .inspector-summary h2 { font-size: 20px; }
   .inspector-summary .state-reason { margin-block: 6px 10px; }
 }
-
-/* Overview Shell chrome shares the system tokens; application surfaces retain their own styling. */
-:root.shell-overview .os-environment { background: linear-gradient(150deg, var(--bg-1), var(--bg-0) 65%); }
-:root.shell-overview .os-rail { background: var(--bg-1); }
-:root.shell-overview .os-nav[aria-current="page"] { color: var(--accent); background: var(--surface-2); border-color: var(--line-strong); box-shadow: none; }
-:root.shell-overview .os-nav[aria-current="page"] svg { color: var(--accent); filter: none; }
-:root.shell-overview .os-health { background: var(--surface-2); }

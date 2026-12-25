@@ -122,7 +122,7 @@
 .how-panel > footer { font-size: 14px; }
 @media (max-width: 1180px) {
   .how-panel { position: fixed; inset: auto 0 0; z-index: 20; height: min(72dvh, 640px); padding: 12px 20px 16px; border-radius: 24px 24px 0 0;
-    border-top: 1px solid var(--line-strong); box-shadow: 0 -20px 60px rgba(0, 0, 0, .6); }
+    border-top: 1px solid var(--line-strong); box-shadow: 0 -20px 60px var(--shadow); }
 }
 
 /* ---- the plan card ---- */
@@ -142,7 +142,7 @@
 .chat-thread-after { padding-top: 8px; border-top: 1px solid var(--line); }
 
 /* ---- the composer: floats over the chat with a fade, never over the last words ---- */
-.shell-workspace .shell-dock { border-radius: 24px; box-shadow: 0 -26px 26px -6px var(--bg-0), 0 10px 30px rgba(0, 0, 0, .35); }
+.shell-workspace .shell-dock { border-radius: 24px; box-shadow: 0 -26px 26px -6px var(--bg-0), 0 10px 30px var(--shadow); }
 .shell-workspace .shell-thread-dock, .shell-workspace .shell-new-mission .shell-dock { margin-top: 32px; }
 .shell-workspace .shell-composer-pill { border-radius: 22px; background: var(--bg-2); }
 
@@ -161,7 +161,7 @@
 .shell-welcome:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { margin-top: 0; max-height: calc(100dvh - 148px); }
 .shell-ready-open { margin: 0; font-size: 14px; color: var(--text-2); }
-.shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid #f3b56559; background: #f3b5650f; color: var(--text); font-size: 14px; }
+.shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid color-mix(in srgb, var(--tone-human) 35%, transparent); background: color-mix(in srgb, var(--tone-human) 6%, transparent); color: var(--text); font-size: 14px; }
 .shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }
 .shell-technical > summary { cursor: pointer; color: var(--text-2); font-size: 13px; width: fit-content; padding: 4px 0; }
 .shell-technical > summary:hover { color: var(--text); }
@@ -197,7 +197,7 @@
 .task-more > summary::-webkit-details-marker { display: none; }
 .task-more > summary:hover, .task-more[open] > summary { color: var(--text); background: var(--surface-2); }
 .task-more > div { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; max-width: min(300px, 80vw); padding: 6px;
-  background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); }
+  background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 16px 40px var(--shadow); }
 .task-more > div button { display: block; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--text);
   font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .task-more > div button:hover:enabled { background: var(--surface-2); }

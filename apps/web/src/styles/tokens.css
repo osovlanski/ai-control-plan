@@ -1,6 +1,7 @@
-/* Agentic OS design tokens. Every colour, font and motion value the UI uses
-   lives here; components reference tokens, never raw values. */
-:root {
+/* Agentic OS design tokens. Components reference tokens, never raw values.
+   These colours are the fallback, and the Execution field's own: the field is drawn for them, so it
+   keeps them in every theme (.orbit-field). What the app shows comes from themes.css. */
+:root, .orbit-field {
   color-scheme: dark;
 
   /* Environment — warm near-black. Quiet on purpose: structure is felt, not seen,
@@ -16,15 +17,10 @@
   --line: rgba(214, 196, 170, 0.1);
   --line-strong: rgba(214, 196, 170, 0.22);
 
-  /* Type */
+  /* Text */
   --text: #ece8e2;
   --text-2: #b3ab9f;
   --text-3: #a0988c;
-  --font-ui:
-    "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system,
-    "Segoe UI", sans-serif;
-  --font-mono:
-    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Blue selection/execution; violet surface light, amber advisory/attention. */
   --accent: #9bb9ff;
@@ -46,6 +42,21 @@
   --status-waiting: #f3b565; /* amber: needs you, scheduler wait, limit */
   --status-failed: #f07c7c; /* red: failed */
   --status-idle: #8a97ab; /* grey: completed, cancelled, ready, unknown */
+
+  /* Overlays and inputs */
+  --shadow: rgba(0, 0, 0, 0.45);
+  --scrim: rgba(0, 0, 0, 0.62);
+  --well: rgba(4, 7, 11, 0.6);
+  --scene-glow: #1c1a17;
+}
+
+:root {
+  /* Type */
+  --font-ui:
+    "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono:
+    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Geometry */
   --r-1: 6px;
@@ -111,48 +122,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-/* Only the Overview Shell opts its shared chrome into the system palette. */
-:root.shell-overview {
-  color-scheme: light;
-  --bg-0: #fbfbf8;
-  --bg-1: #f0f1ec;
-  --bg-2: #e7e9e3;
-  --bg-rail: #e8e9e2;
-  --surface: rgba(28, 35, 48, 0.04);
-  --surface-2: rgba(28, 35, 48, 0.08);
-  --surface-solid: #f0f1ec;
-  --line: rgba(28, 35, 48, 0.16);
-  --line-strong: rgba(28, 35, 48, 0.3);
-  --text: #1c2330;
-  --text-2: #465163;
-  --text-3: #5c6676;
-  --accent: #2350b8;
-  --tone-active: #2350b8;
-  --tone-human: #8a4b00;
-  --tone-resource: #4a5a78;
-  --tone-limit: #9c421a;
-  --tone-handoff: #67449b;
-  --tone-complete: #1d6b3b;
-  --tone-failed: #b42323;
-  --tone-neutral: #5c6676;
-  --status-running: #1d7a43;
-  --status-waiting: #a35c00;
-  --status-failed: #b42323;
-  --status-idle: #6b7586;
-}
-@media (prefers-color-scheme: dark) {
-  :root.shell-overview { color-scheme: dark; }
-  :root.shell-overview {
-    --bg-0: #0c0b0a; --bg-1: #131210; --bg-2: #1c1a17; --bg-rail: #080706;
-    --surface: rgba(214, 196, 170, 0.045); --surface-2: rgba(214, 196, 170, 0.08); --surface-solid: #1b1916;
-    --line: rgba(214, 196, 170, 0.1); --line-strong: rgba(214, 196, 170, 0.22);
-    --text: #ece8e2; --text-2: #b3ab9f; --text-3: #a0988c; --accent: #9bb9ff;
-    --tone-active: #9bb9ff; --tone-human: #f3b565; --tone-resource: #8ea4c9; --tone-limit: #f0895c;
-    --tone-handoff: #c9bdf5; --tone-complete: #8fd3a8; --tone-failed: #f07c7c; --tone-neutral: #9aa8bc;
-    --status-running: #5fd18e; --status-waiting: #f3b565; --status-failed: #f07c7c; --status-idle: #8a97ab;
-  }
 }
 
 /* Read by screen readers, not drawn. */

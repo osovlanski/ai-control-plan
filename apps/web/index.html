@@ -6,7 +6,17 @@
     <title>Agent Control Plane</title>
     <!-- Installable app (PWA): manifest, icons and iOS home-screen metadata. See public/sw.js. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#080d1d" />
+    <meta name="theme-color" content="#06191e" />
+    <script>
+      // The colour theme, before the first paint. Same rule as src/theme.ts.
+      (function () {
+        var backgrounds = { abyss: "#06191e", ember: "#28100e", dawn: "#f2e4ea", mist: "#dcebe7" }, theme = null;
+        try { theme = localStorage.getItem("agentic-os.theme"); } catch (e) { /* blocked storage */ }
+        if (!Object.prototype.hasOwnProperty.call(backgrounds, theme)) theme = matchMedia("(prefers-color-scheme: light)").matches ? "mist" : "abyss";
+        document.documentElement.setAttribute("data-theme", theme);
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", backgrounds[theme]);
+      })();
+    </script>
     <meta name="application-name" content="Agentic OS" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />

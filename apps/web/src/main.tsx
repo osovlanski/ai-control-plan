@@ -2,6 +2,7 @@ import "@fontsource-variable/ibm-plex-sans";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./styles/tokens.css";
+import "./styles/themes.css";
 import "./styles/shell.css";
 import "./styles/orbital.css";
 import "./styles/inspector.css";
@@ -13,7 +14,10 @@ import { publicReadOnlyMode } from "./api-origin.js";
 import { PublicApp } from "./public/PublicApp.js";
 import { AuthGate } from "./auth/AuthGate.js";
 import { registerAppShell } from "./pwa/register.js";
+import { startTheme } from "./theme.js";
 import "./pwa/pwa.css";
+
+startTheme();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
