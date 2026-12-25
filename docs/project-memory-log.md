@@ -1760,6 +1760,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
 - Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
 
+## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
+
+- Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
+- An approved plan's parts carry `planPart` in their intent, and `classifyTask` weighs their goal alone. Risk still reads the constraints. Parts created before this keep the old reading.
+
 ## 2026-12-25: a migration that only adds tables installs by itself (SHIPPED; on the box only after the deploy tool is reinstalled)
 
 - itay's decision: a backup before, an automatic rollback on failure. The deploy tool, `setup/`, CI and dependencies stay manual. A permission or approval change installs by itself after his merge; merging it, or any migration, stays his click. Rules in `deploy-pipeline-design.md` section 12.4.
