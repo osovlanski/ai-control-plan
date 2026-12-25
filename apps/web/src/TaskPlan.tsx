@@ -9,6 +9,7 @@
  * review loop, and a mission that is not split gets that one choice on its own. A mission that needs neither shows nothing.
  */
 import { useCallback, useEffect, useState } from "react";
+import { HeldPartOf } from "./HeldPart.js";
 import { StartRound } from "./TaskReviews.js";
 import { api, ApiError, failureText, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
@@ -193,6 +194,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
         return <li key={id}>
           <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto">{child?.goal ?? id}</a>
           {child && <StateBadge state={child.state} />}
+          {child?.state === "WAITING_INPUT" && <HeldPartOf taskId={id} onStarted={reread} />}
         </li>;
       })}</ol>
       {team?.loop.taskId && <p className="fine-print">When the parts are done, another vendor's agent reviews them and the last part's agent fixes what it finds, up to {team.loop.maxRounds} reviews. <a href={`#/missions/${encodeURIComponent(team.loop.taskId)}`}>Follow or stop it on the last part</a>.</p>}
