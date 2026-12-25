@@ -51,7 +51,7 @@ describe("pr-card check", () => {
     expect(check(b).code).toBe(0);
   });
 
-  it("merging main keeps the card, unless main changed a file of the pull request", () => {
+  it("merging main keeps the card, unless the merge changed what the pull request itself does", () => {
     const b = box();
     branch(b);
     card(b);
@@ -59,6 +59,20 @@ describe("pr-card check", () => {
     onMain("other.txt");
     b.g(work(b), "merge", "-q", "--no-edit", "main");
     expect(check(b).code).toBe(0);
+    // Both add a section at the end of one log, as #643 and #644 did, and the conflict keeps both.
+    b.g(work(b), "checkout", "-q", "main"); put(b, "log.md", "start\n"); commit(b, "log");
+    b.g(work(b), "checkout", "-q", "claude/card"); b.g(work(b), "merge", "-q", "--no-edit", "main");
+    put(b, "log.md", "start\n\n## ours\n\nline\n"); commit(b, "ours");
+    expect(check(b).code).toBe(3);
+    card(b);
+    b.g(work(b), "checkout", "-q", "main"); put(b, "log.md", "start\n\n## theirs\n\nother\n"); commit(b, "theirs");
+    b.g(work(b), "checkout", "-q", "claude/card");
+    b.g(work(b), "merge", "-q", "--no-commit", "-s", "ours", "main");
+    put(b, "log.md", "start\n\n## theirs\n\nother\n\n## ours\n\nline\n"); commit(b, "merge log");
+    expect(check(b).code).toBe(0);
+    put(b, "log.md", "start\n\n## theirs\n\nother\n\n## ours\n\nedited\n"); commit(b, "edit");
+    expect(check(b).code).toBe(3);
+    card(b);
     onMain("a.txt");
     b.g(work(b), "merge", "-q", "--no-commit", "-s", "ours", "main");
     put(b, "a.txt", "both\n"); commit(b, "merge");
