@@ -27,6 +27,10 @@ export interface PreviewModelDeps {
  * binds no composed profile; the plan's review forecast adds the review's own filter to this answer.
  */
 export function standingCandidates(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskIntent["profile"], duty: "work" | "review" = "review") {
+  return standingRoute(deps, profile, duty).candidates;
+}
+
+function standingRoute(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskIntent["profile"], duty: "work" | "review") {
   const { config } = deps;
   const now = deps.now();
   const assistants = deps.registry.list();
@@ -53,7 +57,21 @@ export function standingCandidates(deps: Omit<PreviewModelDeps, "catalog">, prof
     cooldowns: new Map(),
     scores: new TelemetryService(deps.db).scores(),
     projections: new Map(assistants.map((a) => [a.id, projections.for(a.id, a.manifestParsed)])),
-  }, candidates).candidates;
+  }, candidates);
+}
+
+/**
+ * What work without a pinned model would run on: the assistant the router picks today and the first model it lists,
+ * which is the composer's default. Null whenever something else decides the model: no composer (the CLI's own default),
+ * cost routing, an account catalog, or K13 switched on. A forecast, never a commitment.
+ */
+export function standingDefault(deps: Omit<PreviewModelDeps, "catalog">, profile: TaskIntent["profile"]): { assistantId: string; model: string } | null {
+  const { config } = deps;
+  if (!config.composer.enabled || config.models.costRouting || config.models.selection.enabled) return null;
+  const chosen = standingRoute(deps, profile, "work").chosen;
+  if (!chosen || freshAccountCatalog(config, chosen, "plane", deps.now())) return null;
+  const model = deps.registry.list().find((a) => a.id === chosen)?.manifestParsed?.core.models[0]?.id;
+  return model ? { assistantId: String(chosen), model } : null;
 }
 
 /** Recommends a model for one preview part, or answers undefined when K13 cannot run. */
