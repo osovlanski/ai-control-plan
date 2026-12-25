@@ -34,7 +34,7 @@ const PLAIN_REASON: Record<string, string> = {
   session_completed: "the agent had already finished",
   session_failed: "the agent had already stopped",
   session_cancelled: "the mission was cancelled",
-  provider_session_unavailable: "the agent had already finished",
+  provider_session_unavailable: "the agent can't be reached",
   provider_session_ended_undelivered: "the agent finished before reading it",
   adapter_input_unsupported: "this agent can't take messages while it works",
 };

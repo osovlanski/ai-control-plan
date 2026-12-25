@@ -264,7 +264,10 @@
 // Not on the public listener.
 // 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
 // would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
-export const CONTROL_PLANE_API_VERSION = "2.58";
+// 2.59 (additive, no migration): any authenticated write may carry an `Idempotency-Key` header. The same key again within
+// five minutes, on the same route with the same body and credential, gets the first answer (`Idempotent-Replayed: true`) and
+// does nothing; 409 `idempotency_conflict` with another body, 409 `idempotency_unknown` when the answer cannot be repeated.
+export const CONTROL_PLANE_API_VERSION = "2.59";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

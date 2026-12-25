@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { StartRound } from "./TaskReviews.js";
-import { api, ApiError, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
+import { api, ApiError, failureText, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
 import { modelName } from "./launch-choice.js";
@@ -91,14 +91,15 @@ function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => v
   const run = (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    void work().catch((e: unknown) => setError(message(e))).finally(() => setBusy(false));
+    void work().catch((e: unknown) => setError(failureText(e))).finally(() => setBusy(false));
   };
   const ask = () => run(async () => {
     const { estimate } = await api.estimate(task.id);
     const s = estimate.subject;
     setRoute(`${s.assistantId ?? "No eligible agent"}, model ${s.model ?? "decided at launch"}, billing: ${estimate.spend.billing}`);
   });
-  const start = () => run(async () => { await api.start(task.id); setRoute(null); onStarted(); });
+  // Also after a refusal: the mission may have started elsewhere, and then this button has to go.
+  const start = () => run(async () => { try { await api.start(task.id); setRoute(null); } finally { onStarted(); } });
   return <div className="task-plan-actions" role="group" aria-label="Start the first part">
     {route === null
       ? <Button disabled={busy} onClick={ask}>Start the first part</Button>

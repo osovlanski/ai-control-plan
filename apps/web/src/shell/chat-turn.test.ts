@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, stepLabel, takeover } from "./chat-turn.js";
+import { approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown> | null = null, summary = type): TaskEvent =>
@@ -70,6 +70,19 @@ describe("checks in a few words", () => {
     expect(checksLabel(null, summary(false, { blocked: 1 }))).toBe("checks blocked");
     expect(checksLabel(null, summary(null, {}, "running"))).toBe("checks in progress");
     expect(checksLabel(null, null)).toBeNull();
+  });
+});
+
+describe("the model and effort of a run", () => {
+  const identity = { requestedSelector: "opus", resolvedModelId: null as string | null, resolvedSource: "unknown", servingProvider: "anthropic" };
+  it("names what the agent reported, in everyday words", () => {
+    expect(runModel({ ...identity, resolvedModelId: "claude-opus-5-6", reportedEffort: "high" }, "Unknown")).toEqual(["Opus 5.6", "high effort"]);
+    expect(runModel({ ...identity, resolvedModelId: "claude-haiku-4-5-20251001" }, "Unknown")).toEqual(["Haiku 4.5"]);
+    expect(runModel(identity, "gpt-x")).toEqual(["gpt-x"]);
+  });
+  it("says nothing before the agent reports: a requested model is a plan, not a fact", () => {
+    expect(runModel(identity, "Unknown")).toEqual([]);
+    expect(runModel(undefined, "Unknown")).toEqual([]);
   });
 });
 

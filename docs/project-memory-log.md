@@ -1736,3 +1736,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
 - It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
 - It is not in the digest: approving still creates the part without a pinned model.
+
+## 2026-12-25: a reply reaches a working agent, the chat can stop it, and a lost answer is repeated everywhere (API 2.59, SHIPPED)
+
+- Every reply to a running agent on the box was refused with `provider_session_unavailable`, shown as "the agent had already finished". The Harness names a session itself and the Claude adapter mints another run id, so `liveSession(sessionId)` never found it. `RunSpec.runControl.sessionId` now carries the plane's id. The earlier tests missed it because they used one id for both; `session-input-harness.test.ts` runs the production path.
+- Checked with the real Claude Code CLI against a loopback fake API (no spend): Harness mode, a reply during a running tool call, delivered, and present in the CLI's next model request.
+- Stop takes Send's place while the box is empty. It cancels the mission, so it asks for a second press; a double click on Send therefore cannot cancel.
+- "Failed to fetch" on a first press is not only Send: a mission start was answered 200 and the browser lost the answer. Every web command now carries an `Idempotency-Key` and is repeated by itself; the plane repeats the answer, not the work (`lost-answer.ts`, in memory, five minutes). Why the connection drops is still NOT known.
+- The chat's status line names the model and effort the run reported ("Claude · Opus 5.6 · high effort") and nothing before it reports them. "Waiting: …" is gone from a mission that already runs: the wait record outlives the wait.
