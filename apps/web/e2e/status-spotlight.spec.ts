@@ -45,7 +45,7 @@ test("captures: Overview, Missions history and Spotlight at 1440 and 375", async
   for (const [width, height, tag] of [[1440, 1000, "desktop"], [375, 812, "mobile"]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`${h.origin}/#/overview`);
-    await expect(page.getByRole("region", { name: "Missions" })).toContainText("Summarize the trial window");
+    await expect(page.getByRole("button", { name: /^Select task: Summarize the trial window/ })).toBeVisible();
     await shot(`overview-${tag}`);
     await page.goto(`${h.origin}/#/shell`);
     await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveCount(4);

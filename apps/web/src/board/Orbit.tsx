@@ -78,8 +78,9 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
     ringsAt: NaN, globe: "", sides: new Map<string, Side>(), sizes: new Map<string, { w: number; h: number }>(),
     sheets: [] as HTMLImageElement[], turnKind: null as keyof typeof TURNS | null, rest: null as HTMLImageElement | null,
   });
-  const latest = useRef({ bodies, named });
-  latest.current = { bodies, named };
+  const latest = useRef({ bodies, named, held: false });
+  // A mission you point at or reach with the keyboard holds still, so you can press it.
+  latest.current = { bodies, named, held: pointed !== null };
 
   const place = (body: Body) => ringPoint(body.ring, body.angle + (body.moving ? engine.current.travel : 0), engine.current.turn);
   const styleOf = (body: Body): CSSProperties => {
@@ -235,7 +236,7 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
       const dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
       last = now;
       if (e.drag === null) {
-        if (running) { e.travel += dt * TRAVEL; e.spin += dt * SPIN; }
+        if (running) { e.spin += dt * SPIN; if (!latest.current.held) e.travel += dt * TRAVEL; }
         e.turn += e.push;
         e.push = Math.abs(e.push) > 0.0004 ? e.push * Math.exp(-3.6 * dt) : 0;
       } else e.push *= 0.8; // held still before letting go: no throw

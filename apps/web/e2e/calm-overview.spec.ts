@@ -107,7 +107,14 @@ test("the next action opens the mission; other missions that need you are one cl
   await expect(current.getByRole("heading").first()).not.toHaveText(first!);
   await expect(current.getByRole("button", { name: "Review and decide" })).toBeVisible();
   // Picking a mission on the scene changes the current mission and nothing else.
-  await page.getByRole("button", { name: /^Select task: Refactor the billing reconciliation/ }).click();
+  // It is on the move; reaching it, by pointer or keyboard, holds it still to be pressed.
+  const moving = page.getByRole("button", { name: /^Select task: Refactor the billing reconciliation/ });
+  await moving.focus();
+  await page.waitForTimeout(100);
+  const held = await moving.boundingBox();
+  await page.waitForTimeout(500);
+  expect(await moving.boundingBox()).toEqual(held);
+  await page.keyboard.press("Enter");
   await expect(current.getByRole("heading", { name: "Refactor the billing reconciliation" })).toBeVisible();
   await expect(current.getByRole("button", { name: "Watch this mission" })).toBeVisible();
   await current.getByRole("button", { name: "Watch this mission" }).click();

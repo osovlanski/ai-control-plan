@@ -66,6 +66,7 @@ no room is left out, and the button still carries it.
 - **All missions** opens the full list with its search under the scene, and **Details** the inspector.
   Both are remembered in this browser.
 - **Ambient** leaves the scene alone on the whole window. Escape goes back.
+- A mission on the move holds still while the pointer or the keyboard is on it.
 - Drag the scene, or focus it and use the left and right arrow keys, to turn it.
 - The drawing loop runs only while something moves and the scene is on screen. With reduced motion
   nothing moves by itself, and dragging still turns it.
