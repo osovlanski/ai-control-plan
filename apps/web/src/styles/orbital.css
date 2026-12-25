@@ -119,8 +119,7 @@
   font: inherit; font-size: 13px; cursor: pointer; transition: background var(--t-fast), border-color var(--t-fast);
 }
 .orbit-chip b { color: var(--text); font-weight: 600; }
-.orbit-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
-.orbit-chip.status-running i { background: var(--status-running); }
+.orbit-chip .bead { width: 20px; height: 20px; margin-left: -4px; }
 .orbit-chip:hover { border-color: var(--line-strong); color: var(--text); }
 .orbit-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-2); color: var(--text); }
 
@@ -140,62 +139,14 @@
 }
 .orbit-scene:active { cursor: grabbing; }
 .orbit-scene:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.orbit-lines, .orbit-globe, .orbit-glow, .orbital-body, .body-label { position: absolute; }
-.orbit-lines { inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; fill: none; }
-.orbit-back { z-index: 0; }
-.orbit-globe { z-index: 2; aspect-ratio: 1; pointer-events: none; }
-.orbit-front { z-index: 3; }
-/* Light behind the glass, and the shadow that puts it in the room. */
-.orbit-glow {
-  inset: -6% 12%; pointer-events: none;
-  background:
-    radial-gradient(38% 9% at 50% 86%, var(--shadow), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--accent) 20%, transparent), transparent);
+.orbit-lines, .orbit-globe, .orbit-glow, .orbital-body, .body-label {
+  top: 0; left: 0; z-index: 5; max-width: 200px; padding: 3px 9px; border: 1px solid var(--group); border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--group) 14%, var(--surface-solid)); color: var(--text); font-size: 12px; line-height: 1.45; pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--t-fast);
 }
-.orbit-ring { stroke: var(--text); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-.orbit-back .orbit-ring { stroke-opacity: 0.22; }
-.orbit-front .orbit-ring { stroke-opacity: 0.6; }
-.orbit-ring-2 { stroke-width: 1; }
-.orbit-trail { stroke: var(--status-running); stroke-width: 4; stroke-linecap: butt; vector-effect: non-scaling-stroke; stroke-opacity: calc(var(--fade) * 1); }
-.orbit-trail-0 { --fade: 0.12; }
-.orbit-trail-1 { --fade: 0.26; }
-.orbit-trail-2 { --fade: 0.42; }
-.orbit-trail-3 { --fade: 0.62; }
-.orbit-trail-4 { --fade: 0.85; }
-.orbit-back .orbit-trail { stroke-width: 2.5; stroke-opacity: calc(var(--fade) * 0.5); }
-
-/* A mission: a glass bead whose colour, size and outline say its state. */
-.orbital-body {
-  top: 0; left: 0; display: grid; place-items: center;
-  width: max(var(--bead), 44px); height: max(var(--bead), 44px);
-  padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; will-change: transform;
-}
-.orbital-body img { width: max(var(--bead), 24px); height: max(var(--bead), 24px); border-radius: 50%; transition: scale var(--t-med) var(--ease); }
-.orbital-body::before, .orbital-body::after {
-  content: ""; position: absolute; width: calc(max(var(--bead), 24px) + 8px); aspect-ratio: 1; border-radius: 50%; pointer-events: none;
-}
-.orbital-body:hover img { scale: 1.12; }
-.orbital-body.selected::before { border: 2px solid var(--accent); }
-.orbital-body:focus-visible { outline: none; }
-.orbital-body:focus-visible::before { outline: 3px solid var(--accent); outline-offset: 2px; }
-/* Needs a person: a slow beacon. */
-.orbital-body.state-WAITING_INPUT::after, .orbital-body.state-AWAITING_APPROVAL::after { border: 2px solid var(--tone-human); animation: orbit-beacon 2.4s var(--ease) infinite; }
-/* Stopped at a limit: a broken outline. Held by the scheduler: a thin whole one. */
-.orbital-body.state-LIMIT_PAUSED::after { border: 2px dashed var(--tone-limit); }
-.orbital-body.state-WAITING_RESOURCE::after { border: 1px solid var(--tone-resource); }
-.orbital-body.state-CANCELLED img, .orbital-body.state-RUNTIME_UNKNOWN img { opacity: 0.6; }
-@keyframes orbit-beacon {
-  from { transform: none; opacity: 0.9; }
-  to { transform: scale(1.7); opacity: 0; }
-}
-.body-label {
-  top: 0; left: 0; z-index: 5; max-width: 190px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-pill);
-  background: var(--surface-solid); color: var(--text); font-size: 12px; line-height: 1.4; pointer-events: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.body-label.tone-human, .body-label.tone-limit { border-color: var(--tone); }
-.body-label.selected { border-color: var(--accent); }
-.body-label.no-room { visibility: hidden; }
+.body-label.selected { border-width: 2px; padding: 2px 8px; font-weight: 600; }
+/* Two names passing each other: the less important one waits. */
+.body-label.no-room { opacity: 0; visibility: hidden; }
 
 .orbit-card { grid-column: 2; grid-row: 2; z-index: 6; min-width: 0; }
 .orbit-tools { grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; z-index: 6; }
@@ -232,11 +183,12 @@ html.orbit-ambient body { visibility: hidden; }
   .orbit-chips { gap: 5px; }
   .orbit-tools .btn { flex: 1 1 auto; justify-content: center; min-height: 44px; }
   .orbit-ambient-button { margin-left: 0; }
-  .body-label { max-width: 150px; }
+  .body-label { max-width: 112px; padding: 1px 7px; font-size: 11px; }
+  .body-label.selected { padding: 0 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .orbital-body::after { animation: none; }
-  .orbital-body img { transition: none; }
+  .orbital-body .bead, .body-label { transition: none; }
 }
 
 /* Register */

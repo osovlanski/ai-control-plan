@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arcPath, GLOBE_FRAMES, GLOBE_TOP, GLOBE_WIDTH, globeFrame, overlaps, placeLabels, RINGS, ringAngles, ringPoint, SCENE_HEIGHT, type LabelRequest, type Ring } from "./orbit-scene.js";
+import { arcPath, arrange, GLOBE_FRAMES, GLOBE_TOP, GLOBE_WIDTH, globeFrame, nameBox, overlaps, readable, ringAngles, ringPoint, RINGS, SCENE_HEIGHT, shortest, type Box, type Ring, type Seat, type Sitter } from "./orbit-scene.js";
 
 const around = Array.from({ length: 72 }, (_, i) => (i * Math.PI) / 36);
 const rings = RINGS.map((_, i) => i as Ring);
@@ -82,33 +82,77 @@ describe("where missions sit", () => {
 });
 
 describe("mission names on the scene", () => {
-  const scene = { w: 900, h: 520 };
-  const label = (id: string, x: number, y: number, over: Partial<LabelRequest> = {}): LabelRequest => ({ id, x, y, r: 16, w: 160, h: 26, ...over });
+  const TRAVEL = 0.12;
+  const sizes = [["wide desktop", 1400, 200], ["desktop", 1070, 200], ["tablet", 745, 200], ["phone", 405, 112]] as const;
+  const crowds = [
+    ["a full mix", [1, 0, 0, 1, 2, 2, 2, 2], 1], ["eight held", [1, 1, 1, 1, 1, 1, 1, 1], 0], ["eight finished", [2, 2, 2, 2, 2, 2, 2, 2], 0],
+    ["eight running", [0, 0, 0, 0, 0, 0, 0, 0], 0], ["three that need you", [1, 1, 1, 0, 0, 0, 2, 2], 3],
+  ] as const;
+  const crowd = (rings: readonly Ring[], first: number, w: number, travel = 0): Sitter[] => {
+    const angles = ringAngles(rings);
+    return rings.map((ring, i) => ({ id: `m${i}`, ring, angle: angles[i]! + (ring === 0 ? travel : 0), speed: ring === 0 ? TRAVEL : 0,
+      bead: i < first ? 0.294 : 0.21, w: w - (i % 3) * 20, h: w > 120 ? 26 : 20, first: i < first }));
+  };
+  const drawn = (s: Sitter, seat: Seat, scene: { w: number }, turn = 0) => {
+    const p = ringPoint(s.ring, s.angle + seat.shift, turn);
+    const r = s.bead * p.unit * scene.w;
+    const n = nameBox(seat.side, r, s.w, s.h);
+    return { front: p.front, bead: { x: p.x * scene.w - r, y: p.y * scene.w - r, w: 2 * r, h: 2 * r }, name: { ...n, x: p.x * scene.w + n.x, y: p.y * scene.w + n.y } };
+  };
+  const card = (scene: { w: number; h: number }): Box[] => scene.w === 1070 ? [{ x: scene.w - 110, y: scene.h * 0.3, w: 320, h: 200 }] : [];
 
-  it("never overlap, wherever the missions are; the first ones in the list win", () => {
-    for (let seed = 1; seed <= 200; seed++) {
-      const at = (n: number) => ((Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
-      const wanted = Array.from({ length: 8 }, (_, i) => label(`m${i}`, at(i) * scene.w, at(i + 20) * scene.h));
-      const boxes = [...placeLabels(wanted, scene).values()];
-      for (const [i, a] of boxes.entries()) {
-        expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= scene.w && a.y + a.h <= scene.h).toBe(true);
-        for (const b of boxes.slice(i + 1)) expect(overlaps(a, b)).toBe(false);
-      }
+  for (const [device, w, name] of sizes) it.each(crowds)(`all eight show at once, clear of each other and of every mission, on a ${device}: %s`, (_, rings, first) => {
+    const scene = { w, h: w * SCENE_HEIGHT };
+    // Wherever the scene was turned to, not only where it starts.
+    for (const turn of [0, 0.9, 2.2, 3.6, 5.1]) {
+      const list = crowd(rings, first, name);
+      const seats = arrange(list, scene, turn, card(scene));
+      const all = list.map(s => drawn(s, seats.get(s.id)!, scene, turn));
+      expect(readable(all.map((d, i) => [`m${i}`, d.name] as const), scene, card(scene)).size).toBe(8);
+      for (const [i, a] of all.entries()) for (const [j, b] of all.entries()) if (i !== j) expect(overlaps(a.name, b.bead), `name ${i} over mission ${j} at ${turn}`).toBe(false);
+      // Making way never sends what needs you behind the globe.
+      for (const d of all.slice(0, first)) expect(d.front).toBe(true);
     }
-    const crowded = placeLabels(["first", "second", "third", "fourth", "fifth", "sixth"].map(id => label(id, 450, 260)), scene);
-    expect(crowded.has("first")).toBe(true);
-    expect(crowded.has("sixth")).toBe(false);
   });
 
-  it("stay clear of the card, and of other missions where there is room", () => {
-    const card = { x: 480, y: 0, w: 420, h: 520 };
-    expect(placeLabels([label("a", 440, 260)], scene, [], [card]).get("a")!.side).toBe("left");
-    const bead = { x: 330, y: 240, w: 40, h: 40 };
-    expect(placeLabels([label("a", 300, 260)], scene, [bead]).get("a")!.side).toBe("left");
+  it.each(sizes)("stay readable while missions travel, on a %s", (_, w, name) => {
+    const scene = { w, h: w * SCENE_HEIGHT };
+    for (const [label, rings, first] of crowds) {
+      if (!rings.some(ring => ring === 0)) continue;
+      let seats = new Map<string, Seat>();
+      const shifts = new Map<string, number>();
+      let missing = 0;
+      const frames = 600; // a minute, ten a second, as board/Orbit.tsx walks and looks ahead
+      for (let f = 0; f < frames; f++) {
+        const list = crowd(rings, first, name, (f / 10) * TRAVEL).map(s => ({ ...s, seat: seats.get(s.id) }));
+        if (f % 8 === 0) seats = arrange(list, scene, 0, card(scene), [0, 0.8, 1.6, 2.4]);
+        const names = list.map(s => {
+          const to = seats.get(s.id)!;
+          const now = shifts.get(s.id) ?? to.shift;
+          const shift = now + shortest(to.shift - now) * (1 - Math.exp(-0.5));
+          shifts.set(s.id, shift);
+          return [s.id, drawn(s, { ...to, shift }, scene).name] as const;
+        });
+        missing += 8 - readable(names, scene, card(scene)).size;
+      }
+      expect(missing / (frames * 8), label).toBeLessThan(0.02);
+    }
   });
 
-  it("keep their side while it still fits, so a moving name does not jump", () => {
-    expect(placeLabels([label("a", 400, 260, { side: "below" })], scene).get("a")!.side).toBe("below");
-    expect(placeLabels([label("a", 400, 496, { side: "below" })], scene).get("a")!.side).toBe("right");
+  it("keep their seats while nothing is in the way, so nothing moves without a reason", () => {
+    const scene = { w: 1070, h: 1070 * SCENE_HEIGHT };
+    const list = crowd([1, 1, 2, 2], 1, 170);
+    const seats = arrange(list, scene);
+    const again = arrange(list.map(s => ({ ...s, seat: seats.get(s.id) })), scene);
+    expect([...again]).toEqual([...seats]);
+    // The one under the pointer keeps its place whatever the others do.
+    const held = { ...list[0]!, held: true, seat: { shift: 0.3, side: "left" as const } };
+    expect(arrange([held, ...list.slice(1)], scene).get("m0")!.shift).toBe(0.3);
+  });
+
+  it("never draw over each other: with no room at all the most important one stays", () => {
+    const same = (id: string): [string, Box] => [id, { x: 100, y: 100, w: 80, h: 20 }];
+    expect([...readable([same("first"), same("second")], { w: 400, h: 300 })]).toEqual(["first"]);
+    expect(readable([["out", { x: 390, y: 100, w: 80, h: 20 }]], { w: 400, h: 300 }).size).toBe(0);
   });
 });

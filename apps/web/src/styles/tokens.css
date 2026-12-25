@@ -41,6 +41,7 @@
   --status-running: #5fd18e; /* green: running, routing, handing off */
   --status-waiting: #f3b565; /* amber: needs you, scheduler wait, limit */
   --status-failed: #f07c7c; /* red: failed */
+  --status-scheduled: #6fa8f5; /* blue: the scheduler will wake it (Orbit) */
   --status-idle: #8a97ab; /* grey: completed, cancelled, ready, unknown */
 
   /* Overlays and inputs */

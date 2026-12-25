@@ -44,11 +44,12 @@ test("the default Overview is calm: the scene, one current mission, one next act
   const chips = page.getByRole("group", { name: "Filter missions" });
   await expect(chips.getByRole("button", { name: "1 needs you" })).toBeVisible();
   await expect(chips.getByRole("button", { name: "1 running" })).toBeVisible();
-  // Every mission is a button that says its goal and state; only the one that needs you shows its name.
+  // Every mission is a button that says its goal and state; every one shows its name.
   const scene = page.getByRole("region", { name: "Task orbital map" });
   await expect(scene.getByRole("button", { name: "Select task: Push the release branch [FAKE:APPROVAL] · Approval required" })).toHaveAttribute("aria-pressed", "true");
   await expect(scene.getByRole("button", { name: /^Select task: / })).toHaveCount(3);
-  await expect(page.locator(".body-label:visible")).toHaveText(["Push the release branch [FAKE:APPROVAL]"]);
+  await expect(page.locator(".body-label:visible")).toHaveCount(3);
+  await expect(page.locator(".body-label.group-attention")).toHaveText("Push the release branch [FAKE:APPROVAL]");
   // Writing happens on Missions: the Overview has no composer, only the way there.
   await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Mission shell" })).toHaveCount(0);
@@ -168,6 +169,32 @@ test("a chip shows one state at a time, and pressing it again brings every missi
   await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Refactor the billing reconciliation" })).toBeVisible();
   await running.click();
   await expect(beads).toHaveCount(3);
+});
+
+test("eight missions show eight names, and none covers another name or mission, on a desktop and a phone", async ({ context }, info) => {
+  await seeded();
+  const api = await h.privileged();
+  for (const goal of ["לבדוק את תוכנית השחרור לפני ההקפאה של יום חמישי", "Audit stale feature flags across every service we still run", "Draft the onboarding checklist", "לסדר את הדוח החודשי", "Compare two pricing pages"]) await api.post("/api/tasks", { data: { goal } });
+  await api.dispose();
+  const page = await h.openApp(context);
+  const covered = () => page.evaluate(() => {
+    const box = (el: Element) => el.getBoundingClientRect();
+    const hits = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const names = [...document.querySelectorAll(".body-label:not(.no-room)")];
+    const beads = [...document.querySelectorAll(".orbital-body .bead")];
+    const pairs = names.flatMap((a, i) => names.slice(i + 1).filter(b => hits(box(a), box(b))).map(b => `${a.textContent} / ${b.textContent}`));
+    return { names: names.length, pairs, onBeads: names.flatMap(n => beads.filter(b => hits(box(n), box(b))).map(() => n.textContent)) };
+  });
+  for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(covered, { timeout: 10_000 }).toEqual({ names: 8, pairs: [], onBeads: [] });
+    // Turning the scene moves everything; the names find room again by themselves.
+    await page.locator(".orbit-scene").focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+    await expect.poll(covered, { timeout: 10_000 }).toEqual({ names: 8, pairs: [], onBeads: [] });
+    expect(await overflow(page), name).toBe(false);
+    await page.screenshot({ path: info.outputPath(`eight-${name}.png`) });
+  }
 });
 
 test("only running work moves, the globe draws itself, and Ambient leaves the scene alone until Escape", async ({ context }, info) => {

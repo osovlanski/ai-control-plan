@@ -1,16 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import beadDone from "../assets/orbit/bead-done.webp";
-import beadFailed from "../assets/orbit/bead-failed.webp";
-import beadNeeds from "../assets/orbit/bead-needs.webp";
-import beadQuiet from "../assets/orbit/bead-quiet.webp";
-import beadRunning from "../assets/orbit/bead-running.webp";
-import beadWaiting from "../assets/orbit/bead-waiting.webp";
 import still from "../assets/orbit/still.webp";
 import turnLarge0 from "../assets/orbit/turn-large-0.webp";
 import turnLarge1 from "../assets/orbit/turn-large-1.webp";
 import turnSmall0 from "../assets/orbit/turn-small-0.webp";
-import { describeState, isMoving, pulseGroup, ringOf } from "../orbital.js";
-import { arcPath, GLOBE_TOP, GLOBE_WIDTH, globeFrame, placeLabels, ringAngles, ringPoint, SCENE_HEIGHT, VIEW, type Ring, type Side } from "../orbit-scene.js";
+import { describeState, isMoving, pulseGroup, ringOf, type PulseGroup } from "../orbital.js";
+import { arcPath, arrange, GLOBE_TOP, GLOBE_WIDTH, globeFrame, nameBox, readable, ringAngles, ringPoint, SCENE_HEIGHT, shortest, VIEW, type Ring, type Seat } from "../orbit-scene.js";
+import { Bead } from "./Bead.js";
 import { missionState, type Mission } from "./execution.js";
 
 /** The globe's full turn, as sheets of frames. Phones get the small one. */
@@ -24,28 +19,30 @@ const SPIN = 0.055;
 const KEY_TURN = 0.17;
 /** Bead radius in scene units. The bead needs 44 px to press, whatever it draws. */
 const BEAD = 0.21;
+const NEEDS_YOU = 1.4;
+/** How fast missions make way for each other's names, and how often the way ahead is checked (seconds). */
+const EASE = 5;
+const PLAN_EVERY = 0.8;
+const AHEAD = [0, 0.8, 1.6, 2.4];
 const TRAIL = [0.55, 0.42, 0.3, 0.2, 0.11];
 const RING_INDEXES: readonly Ring[] = [0, 1, 2];
 
-function beadOf(state: string) {
-  const group = pulseGroup(state);
-  return group === "running" ? beadRunning : group === "attention" ? beadNeeds : group === "waiting" ? beadWaiting
-    : state === "COMPLETED" ? beadDone : state === "FAILED" ? beadFailed : beadQuiet;
-}
 const media = (query: string) => typeof matchMedia === "function" && matchMedia(query).matches;
 const reduced = () => media("(prefers-reduced-motion: reduce)");
 const savesData = () => (globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection?.saveData === true;
 const cqw = (n: number) => `${(n * 100).toFixed(3)}cqw`;
 
-interface Body { task: Mission; state: string; ring: Ring; angle: number; moving: boolean }
+interface Body { task: Mission; state: string; group: PulseGroup; bead: number; ring: Ring; angle: number; moving: boolean }
+/** Where a mission is now: how far it stepped along its ring, and its name's offset from it in pixels. */
+interface Place { shift: number; x: number; y: number }
 
 /**
  * Orbit: a glass globe with this workspace's missions on three rings around it. Inner ring in motion,
  * middle held, outer settled. Drag it, or use the arrow keys, to turn it. The maths is in
  * orbit-scene.ts and matches the camera the globe was rendered with (apps/web/orbit).
  *
- * Only work in progress moves by itself, and nothing moves on a failed read. A mission shows its name
- * when it needs you, is selected, or is under the pointer or the keyboard.
+ * Every mission shows its name. Missions step aside along their own ring, and names change side, so
+ * that no name covers another one (`arrange`). Apart from that only work in progress moves by itself.
  */
 export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
   tasks: Mission[];
@@ -65,28 +62,79 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
   const states = tasks.map(missionState);
   const rings = states.map(ringOf);
   const angles = ringAngles(rings);
-  const bodies: Body[] = tasks.map((task, i) => ({ task, state: states[i]!, ring: rings[i]!, angle: angles[i]!, moving: readAvailable && isMoving(states[i]!) }));
+  const bodies: Body[] = tasks.map((task, i) => {
+    const group = pulseGroup(states[i]!);
+    return { task, state: states[i]!, group, bead: group === "attention" ? BEAD * NEEDS_YOU : BEAD, ring: rings[i]!, angle: angles[i]!, moving: readAvailable && isMoving(states[i]!) };
+  });
   const running = bodies.some(b => b.moving);
-  // Most important first: a label that finds no room is the one that is left out.
-  const named = [...bodies].filter(b => b.task.id === pointed || b.task.id === selectedId || pulseGroup(b.state) === "attention")
-    .sort((a, b) => Number(b.task.id === pointed) - Number(a.task.id === pointed) || Number(b.task.id === selectedId) - Number(a.task.id === selectedId));
 
   /** Everything that changes between two frames. React renders the missions; `paint` only moves them. */
   const engine = useRef({
     turn: 0, travel: 0, spin: 0, push: 0, drag: null as number | null,
     width: 0, height: 0, blocked: null as { x: number; y: number; w: number; h: number } | null,
-    ringsAt: NaN, globe: "", sides: new Map<string, Side>(), sizes: new Map<string, { w: number; h: number }>(),
+    ringsAt: NaN, globe: "", seats: new Map<string, Seat>(), places: new Map<string, Place>(), was: new Map<string, number>(), sizes: new Map<string, { w: number; h: number }>(),
     sheets: [] as HTMLImageElement[], turnKind: null as keyof typeof TURNS | null, rest: null as HTMLImageElement | null,
+    /** Time to the next look ahead, and whether missions are still on their way to their seats. */
+    plan: 0, settling: false,
   });
-  const latest = useRef({ bodies, named, held: false });
+  const latest = useRef({ bodies, pointed, selectedId });
+  latest.current = { bodies, pointed, selectedId };
   // A mission you point at or reach with the keyboard holds still, so you can press it.
-  latest.current = { bodies, named, held: pointed !== null };
+  const travelling = (body: Body) => body.moving && latest.current.pointed === null;
 
-  const place = (body: Body) => ringPoint(body.ring, body.angle + (body.moving ? engine.current.travel : 0), engine.current.turn);
+  const own = (body: Body) => body.angle + (body.moving ? engine.current.travel : 0);
+  const angleOf = (body: Body) => own(body) + (engine.current.places.get(body.task.id)?.shift ?? 0);
+  const place = (body: Body) => ringPoint(body.ring, angleOf(body), engine.current.turn);
   const styleOf = (body: Body): CSSProperties => {
     const p = place(body);
-    const size = 2 * BEAD * p.unit * (pulseGroup(body.state) === "attention" ? 1.4 : 1);
-    return { transform: `translate(${cqw(p.x)}, ${cqw(p.y)}) translate(-50%, -50%)`, zIndex: p.front ? 4 : 1, "--bead": cqw(size) } as CSSProperties;
+    return { transform: `translate(${cqw(p.x)}, ${cqw(p.y)}) translate(-50%, -50%)`, zIndex: p.front ? 4 : 1, "--bead": cqw(2 * body.bead * p.unit) } as CSSProperties;
+  };
+  /** Most important first: what you point at, what is selected, then the list's own order. */
+  const ordered = () => {
+    const { bodies: list, pointed: at, selectedId: chosen } = latest.current;
+    const score = (b: Body) => (b.task.id === at ? 2 : 0) + (b.task.id === chosen ? 1 : 0);
+    return [...list].sort((a, b) => score(b) - score(a));
+  };
+
+  /** Gives every mission its seat. `ease` lets them walk there; without it they are there at once. */
+  const plan = (ahead: readonly number[], ease: boolean) => {
+    const e = engine.current;
+    if (!e.width) return;
+    const list = ordered().flatMap(body => {
+      const el = labels.current.get(body.task.id);
+      if (!el) return [];
+      let size = e.sizes.get(body.task.id);
+      if (!size) { size = { w: el.offsetWidth, h: el.offsetHeight }; e.sizes.set(body.task.id, size); }
+      const held = body.task.id === latest.current.pointed;
+      const at = e.places.get(body.task.id);
+      const seat = e.seats.get(body.task.id);
+      return [{ id: body.task.id, ring: body.ring, angle: own(body), speed: travelling(body) ? TRAVEL : 0, bead: body.bead, ...size,
+        first: body.group === "attention", held: held && !!at, seat: held && at ? { shift: at.shift, side: seat?.side ?? "right" } : seat }];
+    });
+    e.seats = arrange(list, { w: e.width, h: e.height }, e.turn, e.blocked ? [e.blocked] : [], ahead);
+    e.plan = PLAN_EVERY;
+    e.settling = true;
+    walk(ease ? 0 : Infinity);
+  };
+
+  /** Moves every mission and its name towards its seat. */
+  const walk = (dt: number) => {
+    const e = engine.current;
+    const k = 1 - Math.exp(-EASE * dt);
+    let far = 0;
+    for (const body of latest.current.bodies) {
+      const seat = e.seats.get(body.task.id);
+      const size = e.sizes.get(body.task.id);
+      if (!seat || !size) continue;
+      const old = e.places.get(body.task.id);
+      const dShift = shortest(seat.shift - (old?.shift ?? 0));
+      const shift = old ? old.shift + dShift * k : seat.shift;
+      const p = ringPoint(body.ring, own(body) + shift, e.turn);
+      const to = nameBox(seat.side, body.bead * p.unit * e.width, size.w, size.h);
+      e.places.set(body.task.id, old ? { shift, x: old.x + (to.x - old.x) * k, y: old.y + (to.y - old.y) * k } : { shift, x: to.x, y: to.y });
+      if (old && k < 1) far = Math.max(far, Math.abs(dShift) * 200, Math.abs(to.x - old.x), Math.abs(to.y - old.y));
+    }
+    e.settling = far > 0.4;
   };
 
   const paint = useRef(() => {});
@@ -97,6 +145,7 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
     for (const body of latest.current.bodies) {
       const el = buttons.current.get(body.task.id);
       if (!el) continue;
+      e.was.set(body.task.id, angleOf(body));
       const s = styleOf(body) as Record<string, string | number>;
       el.style.transform = String(s["transform"]);
       el.style.zIndex = String(s["zIndex"]);
@@ -121,7 +170,7 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
   const trailPaths = (list: Body[]) => TRAIL.map((length, i) => {
     const out = { back: "", front: "" };
     for (const body of list) if (body.moving) {
-      const head = body.angle + engine.current.travel;
+      const head = angleOf(body);
       const d = arcPath(body.ring, head - length, head - (TRAIL[i + 1] ?? 0), engine.current.turn, 10);
       out.back += d.back; out.front += d.front;
     }
@@ -161,33 +210,46 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
   const drawLabels = () => {
     const e = engine.current;
     if (!e.width) return;
-    const beads = latest.current.bodies.map(b => {
-      const p = place(b);
-      const r = BEAD * p.unit * e.width * (pulseGroup(b.state) === "attention" ? 1.4 : 1);
-      return { id: b.task.id, cx: p.x * e.width, cy: p.y * e.width, r };
+    const names = ordered().flatMap(body => {
+      const at = e.places.get(body.task.id);
+      const size = e.sizes.get(body.task.id);
+      if (!at || !size) return [];
+      const p = place(body);
+      return [[body.task.id, { x: p.x * e.width + at.x, y: p.y * e.width + at.y, ...size }]] as const;
     });
-    const requests = latest.current.named.flatMap(({ task }) => {
-      const el = labels.current.get(task.id);
-      const bead = beads.find(b => b.id === task.id);
-      if (!el || !bead) return [];
-      let size = e.sizes.get(task.id);
-      if (!size) { size = { w: el.offsetWidth, h: el.offsetHeight }; e.sizes.set(task.id, size); }
-      return [{ id: task.id, x: bead.cx, y: bead.cy, r: bead.r, ...size, side: e.sides.get(task.id) }];
-    });
-    const placed = placeLabels(requests, { w: e.width, h: e.height },
-      beads.map(b => ({ x: b.cx - b.r, y: b.cy - b.r, w: 2 * b.r, h: 2 * b.r })), e.blocked ? [e.blocked] : []);
-    for (const { id } of requests) {
-      const el = labels.current.get(id)!;
-      const box = placed.get(id);
-      el.classList.toggle("no-room", !box);
-      if (!box) continue;
-      e.sides.set(id, box.side);
+    // While two of them pass each other, the less important name waits.
+    const shown = readable(names, { w: e.width, h: e.height }, e.blocked ? [e.blocked] : []);
+    for (const [id, box] of names) {
+      const el = labels.current.get(id);
+      if (!el) continue;
+      el.classList.toggle("no-room", !shown.has(id));
       el.style.transform = `translate(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px)`;
     }
   };
 
-  // After every render: the missions, their names or the selection may be new.
-  useLayoutEffect(() => { engine.current.sizes.clear(); paint.current(); });
+  const wake = useRef(() => {});
+  /** The missions, their names, the selection or the size of the scene may be new: seat them again. */
+  const seat = useRef(() => {});
+  seat.current = () => {
+    const e = engine.current;
+    e.sizes.clear();
+    // One whose own place changed starts from where it was, and walks from there.
+    for (const body of bodies) {
+      const was = e.was.get(body.task.id);
+      const at = e.places.get(body.task.id);
+      if (was === undefined || !at) continue;
+      const shift = shortest(was - own(body));
+      if (Math.abs(shortest(shift - at.shift)) < 1e-6) continue;
+      e.places.set(body.task.id, { ...at, shift });
+      e.seats.delete(body.task.id);
+    }
+    for (const id of [...e.places.keys()]) if (!bodies.some(b => b.task.id === id)) { e.places.delete(id); e.seats.delete(id); e.was.delete(id); }
+    plan(running && !reduced() ? AHEAD : [0], !reduced());
+    paint.current();
+    wake.current();
+  };
+  const layout = `${pointed} ${selectedId} ${bodies.map(b => `${b.task.id} ${b.state} ${b.angle} ${b.moving} ${b.task.goal}`).join("|")}`;
+  useLayoutEffect(() => { seat.current(); }, [layout]);
 
   /** Fetches the turn once, when it is first of use. Data saver keeps the still picture. */
   const loadTurn = useRef(() => {});
@@ -210,10 +272,10 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
       const over = avoid?.current?.getBoundingClientRect();
       e.blocked = over && over.left < box.right && over.top < box.bottom && over.bottom > box.top
         ? { x: over.left - box.left, y: over.top - box.top, w: over.width, h: over.height } : null;
-      e.sizes.clear();
       const side = Math.min(640, Math.round(box.width * GLOBE_WIDTH * Math.min(devicePixelRatio || 1, 2)));
       if (canvas.current && side && canvas.current.width !== side) canvas.current.width = canvas.current.height = side;
-      paint.current();
+      e.places.clear();
+      seat.current();
     };
     const sizes = new ResizeObserver(measure);
     sizes.observe(root);
@@ -236,28 +298,42 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
       const dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
       last = now;
       if (e.drag === null) {
-        if (running) { e.spin += dt * SPIN; if (!latest.current.held) e.travel += dt * TRAVEL; }
+        if (running) { e.spin += dt * SPIN; if (latest.current.pointed === null) e.travel += dt * TRAVEL; }
         e.turn += e.push;
         e.push = Math.abs(e.push) > 0.0004 ? e.push * Math.exp(-3.6 * dt) : 0;
       } else e.push *= 0.8; // held still before letting go: no throw
+      e.plan -= dt * (turning || e.push ? 6 : 1);
+      if (e.plan <= 0 && (running || turning || e.push)) plan(running && !turning && !e.push ? AHEAD : [0], true);
+      walk(dt);
       paint.current();
-      raf = running || turning || e.push ? requestAnimationFrame(tick) : 0;
+      raf = busy() ? requestAnimationFrame(tick) : 0;
     };
+    const busy = () => running || turning || e.settling || e.push !== 0;
     const start = () => {
       cancelAnimationFrame(raf);
       raf = 0;
       last = 0;
-      if (visible && !reduced() && (running || turning || e.push)) raf = requestAnimationFrame(tick);
+      if (visible && !reduced() && busy()) raf = requestAnimationFrame(tick);
     };
+    wake.current = () => { if (!raf) start(); };
     const seen = new IntersectionObserver(([entry]) => { visible = entry!.isIntersecting; start(); });
     seen.observe(scene.current!);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    motion.addEventListener("change", start);
+    // Turned on halfway through a move: everyone is at their seat at once.
+    const changed = () => { seat.current(); start(); };
+    motion.addEventListener("change", changed);
     start();
-    return () => { cancelAnimationFrame(raf); seen.disconnect(); motion.removeEventListener("change", start); };
+    return () => { cancelAnimationFrame(raf); seen.disconnect(); motion.removeEventListener("change", changed); };
   }, [running, turning]);
 
-  const turnBy = (amount: number) => { loadTurn.current(); engine.current.turn += amount; paint.current(); };
+  const turnBy = (amount: number) => {
+    loadTurn.current();
+    engine.current.turn += amount;
+    // Dragging draws every frame by itself; a key press, or reduced motion, seats them here.
+    if (!turning || reduced()) plan([0], !reduced());
+    paint.current();
+    wake.current();
+  };
   const release = () => { engine.current.drag = null; setTurning(false); };
   const point = (id: string | null) => () => setPointed(id);
 
@@ -296,17 +372,17 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
       style={{ left: `${(50 - GLOBE_WIDTH * 50).toFixed(2)}%`, top: cqw(GLOBE_TOP), width: `${(GLOBE_WIDTH * 100).toFixed(2)}%` }} />
     {strokes("front")}
     {bodies.map(body => {
-      const { task, state, moving } = body;
+      const { task, state, group, moving } = body;
       const s = describeState(state);
       return <button key={task.id} type="button" ref={el => { if (el) buttons.current.set(task.id, el); else buttons.current.delete(task.id); }}
-        className={`orbital-body tone-${s.tone} state-${state}${moving ? " moving" : ""}${selectedId === task.id ? " selected" : ""}`}
+        className={`orbital-body group-${group} state-${state}${moving ? " moving" : ""}${selectedId === task.id ? " selected" : ""}`}
         style={styleOf(body)} aria-label={`Select task: ${task.goal} · ${s.label}`} aria-pressed={selectedId === task.id}
         onClick={() => onSelect(task.id)} onPointerEnter={point(task.id)} onPointerLeave={point(null)} onFocus={point(task.id)} onBlur={point(null)}>
-        <img src={beadOf(state)} alt="" draggable={false} />
+        <Bead group={group} />
       </button>;
     })}
-    {named.map(({ task, state }) => <span key={task.id} aria-hidden="true" dir="auto"
+    {bodies.map(({ task, group }) => <span key={task.id} aria-hidden="true" dir="auto"
       ref={el => { if (el) labels.current.set(task.id, el); else labels.current.delete(task.id); }}
-      className={`body-label no-room tone-${describeState(state).tone}${selectedId === task.id ? " selected" : ""}`}>{task.goal}</span>)}
+      className={`body-label no-room group-${group}${selectedId === task.id ? " selected" : ""}`}>{task.goal}</span>)}
   </div>;
 }

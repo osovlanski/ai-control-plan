@@ -205,8 +205,7 @@ test("runtime geometry and selection remain readable across eight active mission
     await page.setViewportSize({ width, height: 1000 });
     await expect(page.locator(".orbital-body.moving").first()).toBeVisible();
     await page.emulateMedia({ reducedMotion: "reduce" });
-    // Work in motion shows its name when it is selected or pointed at: ask for a second one.
-    await page.locator('.orbital-body[aria-pressed="false"]').last().focus();
+    await expect(page.locator(".body-label:not(.no-room)")).toHaveCount(8);
     const readOverlaps = () => page.locator(".body-label:not(.no-room)").evaluateAll(labels => {
       const boxes = labels.map(label => { const r = label.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom }; });
       return boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom).map(b => ({ a, b })));

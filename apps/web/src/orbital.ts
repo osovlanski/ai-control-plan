@@ -186,7 +186,9 @@ export interface FieldPulse {
   waiting: number;
   ready: number;
   unknown: number;
-  settled: number;
+  done: number;
+  failed: number;
+  cancelled: number;
   total: number;
 }
 export type PulseGroup = Exclude<keyof FieldPulse, "total">;
@@ -196,11 +198,12 @@ export function pulseGroup(state: string): PulseGroup {
   if (state === "WAITING_INPUT" || state === "LIMIT_PAUSED" || state === "AWAITING_APPROVAL") return "attention";
   if (state === "WAITING_RESOURCE") return "waiting";
   if (state === "CREATED") return "ready";
-  return state === "RUNTIME_UNKNOWN" ? "unknown" : "settled";
+  if (state === "COMPLETED") return "done";
+  return state === "FAILED" ? "failed" : state === "CANCELLED" ? "cancelled" : "unknown";
 }
 /** Workload summary behind Orbit's filter chips. */
 export function fieldPulse(tasks: Array<{ state: string; execution?: ExecutionRead }>): FieldPulse {
-  const pulse = { running: 0, attention: 0, waiting: 0, ready: 0, unknown: 0, settled: 0, total: tasks.length };
+  const pulse = { running: 0, attention: 0, waiting: 0, ready: 0, unknown: 0, done: 0, failed: 0, cancelled: 0, total: tasks.length };
   for (const task of tasks) pulse[pulseGroup(missionState(task))]++;
   return pulse;
 }

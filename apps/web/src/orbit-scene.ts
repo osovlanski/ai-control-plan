@@ -98,41 +98,140 @@ export function ringAngles(rings: readonly Ring[]): number[] {
   });
 }
 
-export type Side = "right" | "left" | "below" | "above";
+/** Where a name stands beside its mission. "below-right" hangs below, starting at the bead and going right. */
+export type Side = "right" | "left" | "below" | "above" | "below-right" | "below-left" | "above-right" | "above-left";
 export interface Box { x: number; y: number; w: number; h: number }
-export interface LabelRequest {
+/** How far along its ring a mission stepped aside, in radians, and where its name stands. */
+export interface Seat { shift: number; side: Side }
+export interface Sitter {
   id: string;
-  /** Middle of the mission's bead, in pixels, and the bead's radius. */
-  x: number; y: number; r: number;
-  /** Size of the label itself. */
+  ring: Ring;
+  /** Its own place on the ring, and how fast it travels from there (radians a second). */
+  angle: number;
+  speed: number;
+  /** Radius of the bead in scene units, and size of the name in pixels. */
+  bead: number;
   w: number; h: number;
-  /** Where it was before; kept while it still fits, so a moving label does not jump. */
-  side?: Side | undefined;
+  /** Must stay in front of the globe. */
+  first?: boolean;
+  /** Under the pointer or the keyboard: only its name may change side. */
+  held?: boolean;
+  /** Where it sits now. */
+  seat?: Seat | undefined;
 }
-const SIDES: readonly Side[] = ["right", "left", "below", "above"];
-const GAP = 6;
+const SIDES: readonly Side[] = ["right", "left", "below", "above", "below-right", "below-left", "above-right", "above-left"];
+const GAP = 5;
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-function labelBox(l: LabelRequest, side: Side): Box {
-  if (side === "right") return { x: l.x + l.r + GAP, y: l.y - l.h / 2, w: l.w, h: l.h };
-  if (side === "left") return { x: l.x - l.r - GAP - l.w, y: l.y - l.h / 2, w: l.w, h: l.h };
-  return { x: l.x - l.w / 2, y: side === "below" ? l.y + l.r + GAP : l.y - l.r - GAP - l.h, w: l.w, h: l.h };
+/** The name's box for a bead with its middle at 0,0 and radius `r`. */
+export function nameBox(side: Side, r: number, w: number, h: number): Box {
+  if (side === "right") return { x: r + GAP, y: -h / 2, w, h };
+  if (side === "left") return { x: -r - GAP - w, y: -h / 2, w, h };
+  const x = side.endsWith("-right") ? -r : side.endsWith("-left") ? r - w : -w / 2;
+  return { x, y: side.startsWith("below") ? r + GAP : -r - GAP - h, w, h };
 }
 
+const TURN = 2 * Math.PI;
+/** An angle as the shortest way round, -PI..PI. */
+export const shortest = (a: number) => a - TURN * Math.round(a / TURN);
+const SHIFTS = Array.from({ length: 49 }, (_, i) => ((i - 24) * Math.PI) / 24);
+/** Room kept between two names, in pixels. */
+const ROOM = 4;
+const covered = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const outside = (a: Box, scene: { w: number; h: number }) => { const out = a.w * a.h - covered(a, { x: 0, y: 0, ...scene }); return out < 0.5 ? 0 : out; };
+
 /**
- * Places labels in the order given (most important first). A label stays inside the scene and never
- * covers another label or a `blocked` box; it avoids the beads where it can. One with no room left is
- * not drawn: the mission itself stays, with its full name for the keyboard and a screen reader.
+ * Seats every mission so that no name covers another name, a mission or the card. A mission moves
+ * along its own ring only, as little as it can, and stays where it is while that still works. Names
+ * of missions on the move are checked ahead at `times` (seconds), so others make way in time.
+ * The first in the list matter most. Cost first, then distance: with no perfect answer it returns the
+ * least covered one.
  */
-export function placeLabels(labels: readonly LabelRequest[], scene: { w: number; h: number }, beads: readonly Box[] = [], blocked: readonly Box[] = []): Map<string, Box & { side: Side }> {
-  const placed = new Map<string, Box & { side: Side }>();
-  for (const label of labels) {
-    const order = label.side ? [label.side, ...SIDES.filter(s => s !== label.side)] : SIDES;
-    const free = order.map(side => ({ side, ...labelBox(label, side) })).filter(b =>
-      b.x >= 0 && b.y >= 0 && b.x + b.w <= scene.w && b.y + b.h <= scene.h &&
-      ![...placed.values(), ...blocked].some(other => overlaps(b, other)));
-    const best = free.find(b => !beads.some(bead => overlaps(b, bead))) ?? free[0];
-    if (best) placed.set(label.id, best);
+export function arrange(sitters: readonly Sitter[], scene: { w: number; h: number }, turn = 0, blocked: readonly Box[] = [], times: readonly number[] = [0]): Map<string, Seat> {
+  type Spot = { bead: Box; name: Box; own: number };
+  type Option = Seat & { spots: Spot[]; base: number; hidden: number };
+  const optionsOf = (s: Sitter, stay = false): Option[] => {
+    const from = s.seat?.shift ?? 0;
+    const shifts = s.held || stay ? [from] : [from, ...SHIFTS.filter(x => Math.abs(shortest(x - from)) > 0.02)];
+    return shifts.flatMap(shift => {
+      const at = times.map(t => ringPoint(s.ring, s.angle + shift + s.speed * t, turn));
+      const hidden = s.speed ? 0 : at[0]!.front ? 0 : s.first ? 4000 : 6;
+      const beads = at.map(p => { const r = s.bead * p.unit * scene.w; return { x: p.x * scene.w - r, y: p.y * scene.w - r, w: 2 * r, h: 2 * r }; });
+      const under = beads.reduce((n, b) => n + blocked.reduce((m, box) => m + covered(b, box), 0), 0);
+      return SIDES.filter(side => !stay || side === s.seat?.side).map((side): Option => {
+        const spots = beads.map(bead => {
+          const box = nameBox(side, bead.w / 2, s.w, s.h);
+          const name = { ...box, x: bead.x + bead.w / 2 + box.x, y: bead.y + bead.h / 2 + box.y };
+          const own = 200 * Math.min(1, outside(name, scene)) + outside(name, scene) + blocked.reduce((n, b) => n + (overlaps(name, b) ? 200 + covered(name, b) : 0), 0);
+          return { bead, name, own };
+        });
+        return {
+          shift, side, spots, hidden: hidden + under,
+          base: hidden + under + SIDES.indexOf(side) * 0.4 + 5 * Math.abs(shift) + (s.seat ? 6 * Math.abs(shortest(shift - from)) + (side === s.seat.side ? 0 : 4) : 0),
+        };
+      });
+    });
+  };
+  const between = (a: Spot, b: Spot) => {
+    const wide = { x: a.name.x - ROOM, y: a.name.y - ROOM, w: a.name.w + 2 * ROOM, h: a.name.h + 2 * ROOM };
+    return (overlaps(wide, b.name) ? 300 + covered(wide, b.name) : 0) + (overlaps(a.name, b.bead) ? 150 + covered(a.name, b.bead) : 0)
+      + (overlaps(b.name, a.bead) ? 150 + covered(b.name, a.bead) : 0) + (overlaps(a.bead, b.bead) ? 80 + covered(a.bead, b.bead) : 0);
+  };
+  // Nothing in the way of anything: everyone keeps their seat, and there is nothing to work out.
+  if (sitters.every(s => s.seat)) {
+    const now = sitters.map(s => optionsOf(s, true)[0]!);
+    const clear = now.every((a, i) => a.hidden < 100 && a.spots.every((spot, t) => spot.own === 0 && now.every((b, j) => j <= i || between(spot, b.spots[t]!) === 0)));
+    if (clear) return new Map(sitters.map(s => [s.id, s.seat!]));
   }
-  return placed;
+  const all = sitters.map(s => optionsOf(s));
+  const chosen: Array<Option | undefined> = sitters.map((seated, i) => seated.seat && all[i]!.find(o => o.shift === seated.seat!.shift && o.side === seated.seat!.side));
+  const costOf = (option: Option, i: number, limit: number) => {
+    let cost = option.base;
+    for (let t = 0; t < times.length && cost < limit; t++) {
+      cost += option.spots[t]!.own;
+      for (let j = 0; j < chosen.length && cost < limit; j++) if (j !== i && chosen[j]) cost += between(option.spots[t]!, chosen[j]!.spots[t]!);
+    }
+    return cost;
+  };
+  /** Moves one at a time to its best seat until nobody gains. */
+  const settle = (backwards: boolean) => {
+    for (let pass = 0; pass < 8; pass++) {
+      let changed = false;
+      for (let n = 0; n < sitters.length; n++) {
+        const i = backwards ? sitters.length - 1 - n : n;
+        let best = chosen[i];
+        let least = best ? costOf(best, i, Infinity) : Infinity;
+        for (const option of all[i]!) {
+          const cost = costOf(option, i, least);
+          if (cost < least - 0.01) { best = option; least = cost; }
+        }
+        if (best !== chosen[i]) { chosen[i] = best; changed = true; }
+      }
+      if (!changed) return;
+      backwards = true; // from now on what matters least makes way first
+    }
+  };
+  settle(sitters.every(one => one.seat));
+  const crowded = () => chosen.reduce((n, option, i) => n + costOf(option!, i, Infinity), 0);
+  const least = crowded();
+  // Still in each other's way: that was a corner. Seat them once more from an empty scene, the other way round.
+  if (least > 150 && times.length === 1) {
+    const before = [...chosen];
+    chosen.fill(undefined);
+    settle(true);
+    if (crowded() >= least) before.forEach((option, i) => { chosen[i] = option; });
+  }
+  return new Map(sitters.map((one, i) => [one.id, { shift: chosen[i]!.shift, side: chosen[i]!.side }]));
+}
+
+/** The names, most important first, that cover none before them and stay inside the scene. */
+export function readable(names: ReadonlyArray<readonly [string, Box]>, scene: { w: number; h: number }, blocked: readonly Box[] = []): Set<string> {
+  const shown: Box[] = [];
+  const ids = new Set<string>();
+  for (const [id, box] of names) {
+    if (outside(box, scene) > box.w * 0.5 || [...shown, ...blocked].some(other => overlaps(box, other))) continue;
+    shown.push(box);
+    ids.add(id);
+  }
+  return ids;
 }

@@ -4,6 +4,7 @@ import { CalmOverview } from "./board/CalmOverview.js";
 import { useMissionSnapshot } from "./board/useMissionSnapshot.js";
 import { fieldPulse, pulseGroup, type PulseGroup } from "./orbital.js";
 import { Inspector, type Snapshot } from "./board/Inspector.js";
+import { Bead } from "./board/Bead.js";
 import { Orbit } from "./board/Orbit.js";
 import { useOverviewPanels } from "./board/overviewMode.js";
 import { TaskRegister } from "./board/TaskRegister.js";
@@ -12,10 +13,9 @@ import { missionState, overviewGroup, type Mission } from "./board/execution.js"
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const rank = (t: Mission) => { const group = overviewGroup(t); return group === "needs-you" ? 0 : group === "running" ? 1 : terminal.has(t.state) ? 3 : 2; };
 const MAX_BODIES = 8;
-const CHIPS: ReadonlyArray<readonly [PulseGroup, (n: number) => string, string]> = [
-  ["attention", n => n === 1 ? "needs you" : "need you", "tone-human"], ["running", () => "running", "status-running"],
-  ["waiting", () => "waiting", "tone-resource"], ["ready", () => "not started", "tone-neutral"],
-  ["unknown", () => "status unknown", "tone-neutral"], ["settled", () => "done", "tone-neutral"],
+const CHIPS: ReadonlyArray<readonly [PulseGroup, (n: number) => string]> = [
+  ["attention", n => n === 1 ? "needs you" : "need you"], ["running", () => "running"], ["waiting", () => "waiting"], ["ready", () => "not started"],
+  ["unknown", () => "status unknown"], ["done", () => "done"], ["failed", () => "failed"], ["cancelled", () => "cancelled"],
 ];
 
 /**
@@ -79,8 +79,8 @@ export function OrbitalBoard({ onOpen, onNewMission, active = true }: {
       {!!unavailable.length && <p role="status" className="error">Unavailable reads: {unavailable.join(", ")}. Provider and approval visibility may be incomplete.</p>}
       <div className={`orbit-stage${ambient ? " is-ambient" : ""}`}>
         <div className="orbit-chips" role="group" aria-label="Filter missions">
-          {chips.map(([group, label, tone]) => <button key={group} type="button" className={`orbit-chip ${tone}`} aria-pressed={filter === group}
-            onClick={() => setFilter(filter === group ? null : group)}><i aria-hidden="true" /><b>{pulse[group]}</b> {label(pulse[group])}</button>)}
+          {chips.map(([group, label]) => <button key={group} type="button" className="orbit-chip" aria-pressed={filter === group}
+            onClick={() => setFilter(filter === group ? null : group)}><Bead group={group} /><b>{pulse[group]}</b> {label(pulse[group])}</button>)}
         </div>
         <section className="orbital-map" aria-label="Task orbital map">
           {active && <Orbit tasks={bodies} selectedId={current?.id ?? null} onSelect={setSelected} readAvailable={!loading && !error} avoid={card} />}

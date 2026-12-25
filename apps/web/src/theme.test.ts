@@ -40,7 +40,7 @@ describe("colour themes", () => {
       const badges = [paint(v["bg-0"]!), paint(v["surface-solid"]!)].map(g => mix(g, paint(v[key]!), 0.12));
       expect(worst(key, [...grounds, ...badges]), key).toBeGreaterThanOrEqual(4.5);
     }
-    for (const key of ["status-running", "status-waiting", "status-failed"]) expect(worst(key, grounds), key).toBeGreaterThanOrEqual(4.5);
+    for (const key of ["status-running", "status-waiting", "status-failed", "status-scheduled"]) expect(worst(key, grounds), key).toBeGreaterThanOrEqual(4.5);
     expect(worst("status-idle", grounds)).toBeGreaterThanOrEqual(3); // only ever a dot
     expect(contrast(paint(v["accent-ink"]!), paint(v["accent"]!))).toBeGreaterThanOrEqual(4.5);
   });

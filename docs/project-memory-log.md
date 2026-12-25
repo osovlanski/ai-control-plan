@@ -1780,6 +1780,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The globe is 48 Blender frames drawn on a canvas, not live 3D: no WebGL, no new package, and it looks the same on a phone. Rings and missions use the camera the frames were rendered with, so change `apps/web/orbit/globe.py` and `src/orbit-scene.ts` together.
 - Agents and recommended models left the scene. A model drawn beside a running mission reads as if it runs. ACTUAL and SHADOW are words in the inspector.
 - Kept from the old map and tested: only work in progress moves, a mission that waits for approval never does, an unknown runtime never does, a failed read stops everything and claims no counts, and names never cover each other.
+- After the first pictures itay asked for a colour per status and a name on every mission, with missions moving by themselves so that names never hide each other. That is layout, not state: a mission stepping aside is not running. Done, failed and cancelled were one chip with three beads; each has its own chip now, with the same bead.
 - A bead on the move cannot be pressed reliably, so it holds still while the pointer or the keyboard is on it.
 
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)

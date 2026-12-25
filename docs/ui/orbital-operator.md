@@ -27,8 +27,9 @@ next. It replaced both the Summary and the flat map. Nothing on it is decoration
 | Part | Where |
 |---|---|
 | The scene: globe, rings, missions, names | `apps/web/src/board/Orbit.tsx` |
-| Its maths: camera, ring points, frames, name placement | `apps/web/src/orbit-scene.ts` |
+| Its maths: camera, ring points, frames, seats for the names | `apps/web/src/orbit-scene.ts` |
 | States: ring, movement, chip groups | `apps/web/src/orbital.ts` (`ringOf`, `isMoving`, `pulseGroup`) |
+| A mission's bead, in the scene and on its chip | `apps/web/src/board/Bead.tsx` |
 | The page around it: chips, card, tools | `apps/web/src/OrbitalBoard.tsx` |
 | The pictures and how they are made | `apps/web/src/assets/orbit/`, `apps/web/orbit/` |
 
@@ -50,18 +51,24 @@ Each mission is a real button, named `Select task: <goal> · <state>`.
 | Truth | On Orbit |
 |---|---|
 | Running, routing, handing off | Green bead that travels its ring with a tail of light; the globe turns slowly |
-| Needs a person | Larger amber bead with a slow beacon and its name, always. It never moves |
+| Needs a person | Larger amber bead with a slow beacon. It never travels |
 | Stopped at a limit | Amber bead with a broken outline |
 | Held by the scheduler | Blue bead with a thin outline |
-| Runtime unknown, cancelled | Dim clear bead, never moving |
-| Completed / failed | Grey / red bead on the outer ring |
+| Not started | Clear bead |
+| Runtime unknown | Clear bead with a question mark, never travelling |
+| Completed / failed / cancelled | Grey with a check / red with a cross / clear with a dash, on the outer ring |
 | Failed or missing read | Nothing moves, no counts are claimed, and the card says the snapshot is the last good one |
 
-Names show only for a mission that needs you, the selected one, and the one under the pointer or the
-keyboard. They never cover each other (`placeLabels`, asserted in `orbit-scene.test.ts`); a name with
-no room is left out, and the button still carries it.
+Every mission shows its name, outlined in its status colour. **Missions make way for names.** `arrange`
+gives each one a seat: a place on its own ring, as near its own place as it can be, and a side for its
+name, so that no name covers another name, a mission or the card. While work travels it looks 2.4
+seconds ahead, and the others step aside in time. What needs you never ends up behind the globe. This
+is layout, not state: a mission that steps aside has not started to run, and has no tail of light.
+`orbit-scene.test.ts` holds it to eight missions, four widths, five turns and a minute of travel. If two
+names still meet for a moment, the less important one waits. Long names end in "…"; the card has the
+whole one.
 
-- **Chips** count each state from the same groups and filter the scene. A state with no missions has no chip.
+- **Chips** count each status, filter the scene, and are its legend: each carries the same bead. A status with no missions has no chip.
 - **The card** is the selected mission: its state, one next step, one action.
 - **All missions** opens the full list with its search under the scene, and **Details** the inspector.
   Both are remembered in this browser.

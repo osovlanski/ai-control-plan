@@ -126,8 +126,8 @@ describe("missions on Orbit", () => {
   });
 
   it("counts each state in one group, the one its filter chip shows", () => {
-    expect(["RUNNING", "AWAITING_APPROVAL", "LIMIT_PAUSED", "WAITING_RESOURCE", "CREATED", "RUNTIME_UNKNOWN", "FAILED"].map(pulseGroup))
-      .toEqual(["running", "attention", "attention", "waiting", "ready", "unknown", "settled"]);
+    expect(["RUNNING", "AWAITING_APPROVAL", "LIMIT_PAUSED", "WAITING_RESOURCE", "CREATED", "RUNTIME_UNKNOWN", "COMPLETED", "FAILED", "CANCELLED"].map(pulseGroup))
+      .toEqual(["running", "attention", "attention", "waiting", "ready", "unknown", "done", "failed", "cancelled"]);
   });
 
   it("summarises the workload the way the filter chips show it", () => {
@@ -141,7 +141,7 @@ describe("missions on Orbit", () => {
         { state: "COMPLETED" },
         { state: "CANCELLED" },
       ]),
-    ).toEqual({ running: 2, attention: 2, waiting: 1, ready: 0, unknown: 0, settled: 2, total: 7 });
+    ).toEqual({ running: 2, attention: 2, waiting: 1, ready: 0, unknown: 0, done: 1, failed: 0, cancelled: 1, total: 7 });
   });
 
   it("derives 'what happens next' only from persisted K1-K3 truth", () => {
@@ -196,7 +196,7 @@ describe("execution evidence", () => {
       { id: "approval", state: "RUNNING", execution: { awaitingApproval: true, assistants: [] } },
       { id: "draft", state: "CREATED" },
     ];
-    expect(fieldPulse(tasks)).toEqual({ running: 0, attention: 1, waiting: 0, ready: 1, unknown: 0, settled: 0, total: 2 });
+    expect(fieldPulse(tasks)).toEqual({ running: 0, attention: 1, waiting: 0, ready: 1, unknown: 0, done: 0, failed: 0, cancelled: 0, total: 2 });
     // Both are held: neither is on the ring of work in motion.
     expect(["AWAITING_APPROVAL", "CREATED"].map(ringOf)).toEqual([1, 1]);
     expect(nextStep({ state: "LIMIT_PAUSED" })).not.toMatch(/budget exhausted/i);
