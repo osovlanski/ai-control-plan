@@ -10,13 +10,14 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionSessionState, NormalizedEvent, ProvisioningVerifiedPayload } from "@agent-plane/core";
 import { PROFILE_MARKER } from "@agent-plane/adapters";
 import type { HarnessRecovery } from "../src/modules/harness/recovery.js";
 import { sweepProfiles } from "../src/modules/harness/profile-sweep.js";
 import { processAlive } from "../src/modules/harness/provider-processes.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 let scratch: string | undefined;
@@ -137,14 +138,14 @@ describe("boot sweep", () => {
     expect((await rig.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig.auth(), payload: {} })).statusCode).toBe(200);
     const [run] = runsOf(id);
     expect(run!.composition_revision_id).toBeTruthy();
-    await vi.waitFor(() => expect(rig!.db.prepare("SELECT session_state FROM runs WHERE id = ?").get(run!.id)).toEqual({ session_state: "AWAITING_APPROVAL" }));
+    await eventually(() => expect(rig!.db.prepare("SELECT session_state FROM runs WHERE id = ?").get(run!.id)).toEqual({ session_state: "AWAITING_APPROVAL" }));
     const beforeCrash = rig.db.prepare("SELECT * FROM runs WHERE id = ?").get(run!.id) as Record<string, unknown>;
     expect(beforeCrash.session_state).toBe("AWAITING_APPROVAL");
     expect(beforeCrash.provider_session_ref).toBeTruthy();
     // Drain the in-process runner, then restore its pre-crash durable session row and profile.
     // This models a dead runner without leaving a real runner racing recovery in the test.
     await rig.built.orchestrator.shutdown();
-    await vi.waitFor(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
+    await eventually(() => expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed"));
     rig.db.prepare("DELETE FROM execution_results WHERE session_id = ?").run(run!.id);
     rig.db.prepare(`UPDATE runs SET ${Object.keys(beforeCrash).map((key) => `${key} = ?`).join(", ")} WHERE id = ?`).run(...Object.values(beforeCrash), run!.id);
     profile(profilesDir(), run!.id);
@@ -169,7 +170,7 @@ describe("boot sweep", () => {
     expect((await rig.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig.auth(), payload: {} })).statusCode).toBe(200);
     const [run] = runsOf(id);
     const state = () => rig!.db.prepare("SELECT session_state, lease_token FROM runs WHERE id = ?").get(run!.id) as { session_state: string; lease_token: string };
-    await vi.waitFor(() => expect(state().session_state).toBe("RUNNING"), { interval: 1 });
+    await eventually(() => expect(state().session_state).toBe("RUNNING"), { interval: 1 });
     const lease = state().lease_token;
     expect(lease).toBeTruthy();
     expect(verifiedOf(run!.id)).toBeDefined();
@@ -251,7 +252,7 @@ describe("boot sweep", () => {
       const [run] = runsOf(id);
       const row = () => rig!.db.prepare("SELECT session_state, lease_token FROM runs WHERE id = ?").get(run!.id) as { session_state: string; lease_token: string | null };
       // The teardown window: terminal state written, provider still exiting, lease still held.
-      await vi.waitFor(() => expect(row().session_state).toBe("COMPLETED"), { interval: 5, timeout: 5_000 });
+      await eventually(() => expect(row().session_state).toBe("COMPLETED"), { interval: 5 });
       expect(alive()).toBe(true);
       expect(row().lease_token).toBeTruthy();
       expect(readdirSync(profilesDir())).toContain(run!.id);
@@ -263,7 +264,7 @@ describe("boot sweep", () => {
       expect(row().lease_token).toBeTruthy();
 
       child.stdin!.end(); // let the provider finish exiting
-      await vi.waitFor(() => expect(row().lease_token).toBeNull(), { interval: 25, timeout: 10_000 });
+      await eventually(() => expect(row().lease_token).toBeNull(), { interval: 25 });
       expect(alive()).toBe(false);
       expect(eventsOf(run!.id).at(-1)?.type).toBe("provisioning.disposed");
       expect(readdirSync(profilesDir())).not.toContain(run!.id);

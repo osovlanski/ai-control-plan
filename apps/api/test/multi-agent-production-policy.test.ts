@@ -10,10 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, ReviewLoop, RunSpec, TaskReviews } from "@agent-plane/core";
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const WORKER = "impl" as AssistantId, REVIEWER = "reviewer" as AssistantId;
 let rig: Rig, reports: object[], runs: Array<{ assistant: string; run: RunSpec }>, ops = 0;
-vi.setConfig({ testTimeout: 60_000 });
 function move(action: "close" | "settle" | "reopen") {
   recordAdmission(rig.db, { workspace: rig.config.workspace, operation: `op-${++ops}`, actor: "operator", reason: "fixture", action, expected: readAdmission(rig.db, rig.config.workspace) });
 }
@@ -51,11 +51,11 @@ const read = async (id: string) => (await get(`/api/tasks/${id}/reviews`)) as Ta
 const runRows = (id: string) => rig.db.prepare("SELECT composition_revision_id FROM runs WHERE task_id=? ORDER BY started_at,rowid").all(id) as Array<{ composition_revision_id: string }>;
 const spec = (rev: string) => rig.db.prepare("SELECT * FROM agent_specs WHERE composition_revision_id=?").get(rev) as Record<string, unknown>;
 const signals = (rev: string) => [...JSON.stringify([spec(rev), rig.db.prepare("SELECT * FROM composition_decisions WHERE composition_revision_id=?").all(rev)]).matchAll(/domains [^"\\]*?repository signals at [0-9a-f]{40}/g)].map((m) => m[0]);
-const ended = (id: string) => vi.waitFor(async () => { const l = (await read(id)).loop; expect(l?.state).not.toBe("running"); return l!; }, { timeout: 40_000, interval: 50 });
+const ended = (id: string) => eventually(async () => { const l = (await read(id)).loop; expect(l?.state).not.toBe("running"); return l!; }, { interval: 50 });
 async function finished(goal = "Add the feature [FAKE:WRITE:feature.txt]") {
   const id = (await make({ goal, repoPath: rig.repo }));
   const s = await post(`/api/tasks/${id}/start`, { assistantId: WORKER }); expect(s.statusCode, s.body).toBe(200);
-  await vi.waitFor(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"), { timeout: 20_000 });
+  await eventually(() => expect(rig.built.tasks.get(id)!.state).toBe("COMPLETED"));
   await rig.built.orchestrator.settled(id);
   return id;
 }

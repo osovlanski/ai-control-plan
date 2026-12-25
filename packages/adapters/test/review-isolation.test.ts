@@ -153,5 +153,5 @@ describe("Codex", () => {
     expect(marks.filter((m) => bodies.at(-1)!.includes(m))).toEqual(marks);
     expect(offered(bodies.at(-1)!)).toContain("list_mcp_resources");
     expect(readdirSync(started).sort()).toEqual(["repo-mcp", "user-mcp"]);
-  }, 60_000);
+  });
 });

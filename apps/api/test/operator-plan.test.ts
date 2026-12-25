@@ -11,6 +11,7 @@ import { operatorPreview } from "../src/modules/operator-preview.js";
 import { standingCandidates, type PreviewRecommender } from "../src/modules/operator-preview-models.js";
 import type { SubtaskService } from "../src/modules/subtasks.js";
 import { bootRig, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
+import { eventually } from "./helpers/wait.js";
 
 const GOAL = "Implement the quota helper, add regression tests, review the diff";
 const A = "fake-a" as AssistantId;
@@ -99,10 +100,10 @@ describe("POST /api/tasks/:id/plan", () => {
     const id = parent();
     const { parts } = (await approve(id, (await plan(id)).planDigest)).body as { parts: Array<{ taskId: string }> };
     expect((await call("POST", `/api/tasks/${parts[0]!.taskId}/start`, {})).status).toBe(200);
-    await vi.waitFor(() => expect(rig!.built.tasks.get(parts[1]!.taskId)!.state).toBe("COMPLETED"), { timeout: 15_000, interval: 25 });
+    await eventually(() => expect(rig!.built.tasks.get(parts[1]!.taskId)!.state).toBe("COMPLETED"), { interval: 25 });
     const models = rig!.db.prepare("SELECT model_requested AS m, model_requested_source AS s FROM runs").all();
     expect(models).toEqual(Array(2).fill({ m: "fake-1", s: "task-override" }));
-  }, 30_000);
+  });
 
   it("a second approval creates nothing and names the parts that exist", async () => {
     await boot();
@@ -160,13 +161,13 @@ describe("the plan's review, through the real routes", () => {
     expect(p.review).toMatchObject({ status: "expected", reviewers: [B] });
     const [code, tests] = (await approve(id, p.planDigest)).body.parts as Array<{ taskId: string }>;
     expect((await call("POST", `/api/tasks/${code!.taskId}/start`, {})).status).toBe(200);
-    await vi.waitFor(() => expect(rig!.built.tasks.get(tests!.taskId)!.state).toBe("COMPLETED"), { timeout: 15_000, interval: 25 });
+    await eventually(() => expect(rig!.built.tasks.get(tests!.taskId)!.state).toBe("COMPLETED"), { interval: 25 });
     // Nothing asked for a review, so there is none.
     expect(count("task_reviews")).toBe(0);
     const asked = await call("POST", `/api/tasks/${code!.taskId}/reviews`, {});
     expect(asked, JSON.stringify(asked.body)).toMatchObject({ status: 201, body: { assistantId: B } });
-    await vi.waitFor(() => expect(rig!.built.tasks.get(asked.body.reviewTaskId)!.state).toBe("COMPLETED"), { timeout: 15_000, interval: 25 });
-  }, 40_000);
+    await eventually(() => expect(rig!.built.tasks.get(asked.body.reviewTaskId)!.state).toBe("COMPLETED"), { interval: 25 });
+  });
 });
 
 describe("the plan names only an assistant that routing accepts", () => {

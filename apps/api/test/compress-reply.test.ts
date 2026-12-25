@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { acceptsGzip } from "../src/compress-reply.js";
 import { loadConfig } from "../src/config.js";
@@ -10,7 +10,6 @@ import { openDb } from "../src/db/index.js";
 import { buildServer } from "../src/server.js";
 import { ownerSession, sameOrigin, startRemoteRig, viaProxy, type RemoteRig } from "./helpers/remote-rig.js";
 
-vi.setConfig({ testTimeout: 30_000 });
 const cleanup: Array<() => Promise<unknown> | void> = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 

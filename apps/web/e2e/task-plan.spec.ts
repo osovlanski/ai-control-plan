@@ -18,10 +18,14 @@ const scores = (clock: Clock, modelId: string, normalized: number): CatalogSourc
       normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" }] }] }) };
 };
 let h: Harness;
+let applyEffort: () => void;
 let errors: string[];
 test.beforeEach(async ({ context }) => {
   const clock = new Clock();
-  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { config.models.selection.baseConfigAttestedAt = dayBefore(clock); }, undefined, [scores(clock, "fake-1", 0.8)]);
+  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { 
+    config.models.selection.baseConfigAttestedAt = dayBefore(clock);
+    applyEffort = () => { config.models.selection.applyEffort = true; config.execution.harnessModes.single = true; };
+  }, undefined, [scores(clock, "fake-1", 0.8)]);
   await h.built.modelCatalog.refresh();
   errors = [];
   context.on("page", page => {
@@ -42,7 +46,8 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await expect(plan.getByRole("listitem").nth(1)).toContainText("fake-1 on fake-a");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("Independent review");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("no repository");
-  expect(h.built.tasks.list()).toHaveLength(1);
+  // Reading the plan creates nothing; approving it creates the mission and its parts.
+  expect(h.built.tasks.list()).toHaveLength(0);
   // The whole plan and its button are on screen as they arrive, with no scrolling (Playwright's default 1280x720).
   await expect(plan.getByRole("listitem").nth(2)).toBeInViewport({ ratio: 1 });
   await expect(plan.getByRole("button", { name: "Create these 2 parts" })).toBeInViewport({ ratio: 1 });
@@ -73,6 +78,19 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await parts.getByRole("link").first().click();
   await expect(page.locator(".task-detail-id")).not.toHaveText("");
   await expect(page.getByRole("region", { name: "Mission parts" })).toHaveCount(0);
+});
+
+test("a part's effort is a suggestion until the plane applies it", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  const { taskId } = h.built.tasks.create({ goal: GOAL });
+  const parts = page.getByRole("region", { name: "Suggested split" }).getByRole("listitem");
+  await page.goto(`${new URL(page.url()).origin}/#/missions/${taskId}`);
+  await expect(parts.first()).toContainText("suggested effort high (not applied)");
+  applyEffort();
+  await page.reload();
+  await expect(parts.first()).toContainText("First · high effort");
+  await expect(parts.nth(1)).toContainText("After Code · medium effort");
+  await page.screenshot({ path: info.outputPath("effort.png") });
 });
 
 test("a plan that moved creates nothing and shows the new one; a request with one job shows no plan", async ({ context }, info) => {

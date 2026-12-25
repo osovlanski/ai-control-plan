@@ -16,19 +16,6 @@ export interface Workspace {
   routing?: { appliesEffort: boolean };
 }
 
-/**
- * The route the plane proposes when a create sends `propose: true` (API 2.14, `buildProposal`). A start that
- * sends `confirm` with this assistant and digest runs exactly this route or refuses with `route_changed`.
- */
-export interface TaskProposal {
-  eligible: boolean;
-  assistantId: string | null;
-  ruleFired: string;
-  summary: string;
-  candidates: Array<{ assistantId: string; passedFilters: boolean; filterFailures: string[] }>;
-  compositionDigest: string | null;
-}
-
 /** What `POST /api/tasks/:id/start` may additionally confirm (API 2.14): the plane refuses `route_changed` on a mismatch. */
 export interface StartGuard {
   confirm?: { assistantId?: string; compositionDigest?: string | null };
@@ -638,6 +625,22 @@ export interface CompositionPreview {
   resynced: boolean;
 }
 
+/** A composition nobody recorded: it belongs to a preview, so there is no attempt and no routing row to name. */
+export type DraftComposition = Omit<CompositionPreview, "attemptId" | "routingDecisionId">;
+
+/** `POST /api/tasks/preview` (API 2.57): what a mission would be. Nothing is stored until a create sends `draftId` back. */
+export interface MissionPreview {
+  draftId: string;
+  explanation: RoutingExplanation;
+  /** Null when the composer is off for this workspace. */
+  composition: DraftComposition | null;
+  estimate: TaskEstimate;
+  plan: OperatorPlan;
+}
+
+/** The mission itself, as both a preview and a create take it. */
+export interface MissionRequest { goal: string; constraints?: string[]; repoPath?: string; profile?: string; runAs?: "agent"; overrides?: { assistantId?: string }; conversationId?: string }
+
 export interface CompositionAttempt {
   id: string;
   origin: string;
@@ -777,8 +780,10 @@ export const api = {
     req<TaskWait>(`/api/tasks/${id}/wait`, { method: "POST", body: JSON.stringify(wait) }),
   tasks: () => req<TaskSummary[]>("/api/tasks"),
   task: (id: string) => req<TaskDetail>(`/api/tasks/${id}`),
-  createTask: (body: { goal: string; constraints?: string[]; repoPath?: string; profile?: string; wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; propose?: boolean; runAs?: "agent"; overrides?: { assistantId?: string }; conversationId?: string }) =>
-    req<{ taskId: string; proposal?: TaskProposal; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  createTask: (body: MissionRequest & { wait?: { kind: "time"; notBefore: string }; sourceIdea?: MissionIdeaSource; idempotencyKey?: string; draftId?: string }) =>
+    req<{ taskId: string; replayed?: boolean; conversationId?: string }>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  /** `on` asks what the mission would be on another agent. */
+  previewTask: (body: MissionRequest & { on?: string }) => req<MissionPreview>("/api/tasks/preview", { method: "POST", body: JSON.stringify(body) }),
   /** conversation-v1 (API 2.42): the chat a mission belongs to, root first. Any mission id answers for its chat. */
   conversation: (id: string) => req<Conversation>(`/api/conversations/${encodeURIComponent(id)}`),
   route: (id: string, assistantId?: string) =>

@@ -10,6 +10,7 @@ import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modul
 import { SessionStore } from "../src/modules/harness/session-store.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 const pendingCandidateLaunches = new Set<Promise<void>>();
@@ -89,10 +90,6 @@ const liveClaims = () => rig!.db.prepare("SELECT task_id, attempt_id FROM resour
 const runsOf = (taskId: string) => rig!.db.prepare("SELECT id, assistant_id, outcome FROM runs WHERE task_id = ? ORDER BY assistant_id").all(taskId) as { id: string; assistant_id: string; outcome: string | null }[];
 const pendingApproval = (runId: string) => rig!.db.prepare("SELECT provider_request_id AS id FROM approvals WHERE session_id = ? AND state = 'pending'").get(runId) as { id: string } | undefined;
 const eventTypes = (taskId: string) => (rig!.db.prepare("SELECT type FROM scheduler_events WHERE task_id = ? ORDER BY id").all(taskId) as { type: string }[]).map((e) => e.type);
-async function until(what: () => boolean, label: string, ms = 5000) {
-  const t0 = Date.now();
-  while (!what()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${label}`); await new Promise((r) => setTimeout(r, 5)); }
-}
 const parallel = (taskId: string, assistants: string[], mode: "compare" | "race") =>
   rig!.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/parallel`, headers: rig!.auth(), payload: { assistants, mode } });
 const state = (taskId: string) => rig!.built.tasks.get(taskId)!;

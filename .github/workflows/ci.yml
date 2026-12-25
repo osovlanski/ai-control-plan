@@ -6,6 +6,8 @@ on:
     # No paths filter: aos-deploy needs a `check` run on every merge commit, a web or docs one too
     # (docs/autopilot/deploy-pipeline-design.md, 11.4 gate 4).
   pull_request:
+  # A merge made by merge-lane.yml starts no push run, so that workflow starts this one on main itself.
+  workflow_dispatch:
 
 jobs:
   static:
@@ -34,8 +36,15 @@ jobs:
       - name: Build
         run: pnpm build
 
-  test:
+  # The api suite is most of the test time, so it runs in equal parts, one runner each. The part number
+  # and the number of parts both come from this list, so together the parts always hold every test file.
+  api-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # a failure in one part must not hide a failure in another
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +61,29 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test
-        run: pnpm test:deterministic
+        run: pnpm --filter @agent-plane/api test --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+  # `pnpm test` without the api: a new package is picked up here by itself.
+  other-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        run: pnpm -r --filter '!agent-plane' --filter '!@agent-plane/eval' --filter '!@agent-plane/api' --if-present test
 
   integration:
     runs-on: ubuntu-latest
@@ -82,14 +113,16 @@ jobs:
       - name: Recovery chaos
         run: pnpm test:recovery-chaos
 
-  # Single required-check name kept stable for branch protection.
+  # The one result branch protection and aos-deploy read; its name must stay `check`. A part that failed,
+  # was cancelled or never ran is not `success`, and neither is the matrix it belongs to.
   check:
     runs-on: ubuntu-latest
-    needs: [static, test, integration]
+    needs: [static, api-tests, other-tests, integration]
     if: always()
     steps:
       - name: All CI jobs passed
         run: |
           test "${{ needs.static.result }}" = success
-          test "${{ needs.test.result }}" = success
+          test "${{ needs.api-tests.result }}" = success
+          test "${{ needs.other-tests.result }}" = success
           test "${{ needs.integration.result }}" = success

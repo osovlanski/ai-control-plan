@@ -71,5 +71,5 @@ describe("probeCodexProfile against the pinned Codex binary", () => {
     const drifted: ProvisionedProfile = { ...profile, plan: { ...profile.plan, launch: { harness: "codex", config: { developer_instructions: "# Not the bundle\n" } } } };
     const checks = await probeCodexProfile(drifted, { codexPath: realCodex });
     expect(byName(checks)).toMatchObject({ prompt_input_exit: true, prompt_input_instructions: true, prompt_input_bundle_text: false });
-  }, 30_000);
+  });
 });

@@ -33,7 +33,7 @@ describe("F1: the bin prints only the command's output", () => {
     expect(JSON.parse(tasks.stdout)).toEqual([id]);
     const status = await run(`node ${JSON.stringify(BIN)} status --json | ${parse}`, { env });
     expect(JSON.parse(status.stdout)).toContain("/api/health");
-  }, 30_000);
+  });
 
   it("reads a comparison from the real bin without changing the task or decision", async () => {
     plane = await bootPlane();
@@ -70,7 +70,7 @@ describe("F1: the bin prints only the command's output", () => {
     expect(resolved.statusCode, resolved.body).toBe(200);
     expect((await bin(id)).stdout).toContain(`Winner: ${winnerRunId}`);
     await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
-  }, 30_000);
+  });
 
   it("reads empty and recorded composition history and budget through the real bin", async () => {
     plane = await bootPlane(TWO_FAKES + "composer:\n  enabled: true\n  policy:\n    budget: { maxTokens: 12000 }\n");
@@ -100,7 +100,7 @@ describe("F1: the bin prints only the command's output", () => {
     expect(await reads()).toEqual([history, budget]);
     expect(plane.built.tasks.get(id)?.state).toBe("CREATED");
     await expect(bin("missing")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("no task missing") });
-  }, 30_000);
+  });
 
   it("reads catalog identity and evidence through the real models CLI", async () => {
     plane = await bootPlane();
@@ -138,7 +138,7 @@ describe("F1: the bin prints only the command's output", () => {
     await expect(bin("show", "no-such-model")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("HTTP 404") });
     await expect(bin("show")).rejects.toMatchObject({ code: 2 });
     expect(await read("/api/models")).toEqual(list);
-  }, 30_000);
+  });
 
   it("lists waiting prices and approves only the ones named", async () => {
     plane = await bootPlane();
@@ -157,14 +157,14 @@ describe("F1: the bin prints only the command's output", () => {
     expect((await bin("approve", digest)).stdout).toContain("Approved: anthropic:claude-test-8");
     expect(JSON.parse((await bin("prices", "--json")).stdout).priceProposals).toMatchObject([{ modelId: "claude-test-9" }]);
     expect((await bin("refresh")).stdout).toContain("price-seed · ok");
-  }, 30_000);
+  });
 
   it("the bin returns the command's exit code", async () => {
     const home = mkdtempSync(join(tmpdir(), "aos-bin-"));
     try {
       await expect(run(`node ${JSON.stringify(BIN)} nope`, { env: { ...process.env, AGENT_PLANE_HOME: home } })).rejects.toMatchObject({ code: 2 });
     } finally { rmSync(home, { recursive: true, force: true }); }
-  }, 30_000);
+  });
 });
 
 describe("F2: a missing credential", () => {

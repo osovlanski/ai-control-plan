@@ -163,8 +163,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
  * ledger rather than remembered by this browser — so a reload, a second tab and
  * a scheduler-owned redelivery all show the same truth.
  *
- * With the capability off (the default) nothing is read and nothing is rendered
- * but the disabled composer that shipped with Shell mode.
+ * With the capability off (the default) nothing is read, and one line says when
+ * the person can write again.
  */
 function SessionInputs({ enabled, sessionId }: { enabled: boolean; sessionId?: string }) {
   const [inputs, setInputs] = useState<SessionInput[]>([]);
@@ -197,16 +197,15 @@ function SessionInputTranscript({ inputs, error, onChanged }: {
   inputs: SessionInput[]; error: string | null; onChanged: () => void;
 }) {
   const { busy, error: commandError, run } = useDeliveryCommand(onChanged);
-  if (error) return <p className="error" role="alert">Delivery state unavailable: {error}. Any follow-up you sent is still recorded.</p>;
+  if (error) return <p className="error" role="alert">Can't load your replies: {error}. Anything you sent is still recorded.</p>;
   if (!inputs.length) return null;
-  return <section className="shell-inputs" aria-label="Your follow-up messages">
-    {inputs.map(input => <article key={input.id} className="shell-input">
-      <strong>You · <time dateTime={input.createdAt}>{new Date(input.createdAt).toLocaleTimeString()}</time>
-        {(input.generation ?? 1) > 1 && ` · retry ${input.generation}`}</strong>
-      <p dir="auto">{input.text}</p>
+  return <section className="shell-inputs" aria-label="Your replies">
+    {inputs.map(input => <article key={input.id} className="chat-turn chat-turn-user shell-input">
+      <strong className="sr-only">You · {new Date(input.createdAt).toLocaleTimeString()}{(input.generation ?? 1) > 1 && ` · retry ${input.generation}`}</strong>
+      <div className="chat-request"><p dir="auto">{input.text}</p></div>
       <DeliveryStatus input={input} />
       <div className="shell-input-actions"><DeliveryCommands input={input} busy={busy} run={run} /></div>
     </article>)}
-    {commandError && <p className="error" role="alert">Command refused: {commandError}. The record is unchanged.</p>}
+    {commandError && <p className="error" role="alert">Refused: {commandError}. Nothing changed.</p>}
   </section>;
 }

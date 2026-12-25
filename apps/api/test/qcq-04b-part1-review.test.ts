@@ -34,6 +34,7 @@ import { SessionRunner, type RunnerDeps } from "../src/modules/harness/session-r
 import { SessionStore } from "../src/modules/harness/session-store.js";
 import { Scheduler } from "../src/modules/scheduler.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let dir: string; let db: Db; let store: SessionStore; let ev: FakeExitEvidence;
 const dbs: Db[] = [];
@@ -82,13 +83,6 @@ type Attempt = { attempt_id: string; state: string; exit_proof: string | null; p
 const attempt = (d: Db = db): Attempt => d.prepare("SELECT * FROM execution_attempts WHERE task_id = 'AG-1' ORDER BY created_at DESC LIMIT 1").get() as Attempt;
 const row = (d: Db, id: string) => d.prepare("SELECT * FROM execution_attempts WHERE attempt_id = ?").get(id) as Attempt;
 const liveClaims = (d: Db, id: string) => (d.prepare("SELECT COUNT(*) n FROM resource_claims WHERE attempt_id = ? AND released_at IS NULL").get(id) as { n: number }).n;
-async function until(what: () => boolean, label: string, ms = 3000) {
-  const start = Date.now();
-  while (!what()) {
-    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sweep = (d: Db, mode: "runtime" | "boot") => d.transaction(() => new AttemptStore(d).settleIdle("AG-1", mode, mode))();
 

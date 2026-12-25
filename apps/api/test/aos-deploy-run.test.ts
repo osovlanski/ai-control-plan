@@ -1,11 +1,10 @@
 // setup/aos-deploy --adopt, --run and --from-main (design section 12), up to and including a good deploy.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { lines, liveBox, rules, runs } from "./helpers/aos-deploy-box.js";
 
 // Each run is a whole deploy: a dozen processes, and a plane that has to be waited for.
-vi.setConfig({ testTimeout: 60_000 });
 
 describe("aos-deploy --adopt", () => {
   it("moves the checkout behind a link without a restart, and keeps its worktrees working", async () => {
@@ -108,7 +107,7 @@ describe("aos-deploy --from-main: unattended", () => {
     const first = await b.deploy(["--from-main"], "");
     expect(lines(first.out, "WAIT")).toEqual([expect.stringMatching(/^announcement: sent now/)]);
     expect(first.code).toBe(4);
-    expect(b.messages).toEqual([expect.stringMatching(new RegExp(`^/FAKE-topic-not-real main is at ${target.slice(0, 7)}\\. .*touch .*deploy-freeze$`))]);
+    expect(b.messages).toEqual([expect.stringMatching(new RegExp(`^/FAKE-topic-not-real PR \\d+: אין כרטיס\n\nmain is at ${target.slice(0, 7)}\\. .*touch .*deploy-freeze$`))]);
     const early = await b.deploy(["--from-main"], "", { NOW: "2026-12-23T12:10:00Z" });
     expect(early.code).toBe(4);
     expect(b.messages).toHaveLength(1);

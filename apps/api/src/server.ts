@@ -32,9 +32,8 @@ import {
   type ComposerOverrides,
   type DecisionProvider,
   type DecisionSite,
-  type RoutingProfile,
+  type MissionIdeaSource,
   type ScheduleInput,
-  type TaskIntent,
   type TaskEnvelope,
   type WaitInput,
   type WindowBound,
@@ -95,10 +94,12 @@ import { ADMISSION_REFUSAL, configureWindowRechecks } from "./modules/attempts.j
 import { readTaskContext } from "./modules/context.js";
 import { SubtaskError, SubtaskService } from "./modules/subtasks.js";
 import { ConversationError, ConversationService } from "./modules/conversations.js";
+import { assertMissionFields, IntakeError, readIntake, type CreateBody } from "./modules/task-intake.js";
+import { previewMission } from "./modules/task-preview.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
-import { TaskStore } from "./modules/tasks.js";
+import { TaskStore, type TaskRow } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
   SessionInputConflictError,
@@ -121,7 +122,7 @@ import { CodexAdapter } from "@agent-plane/adapters";
 import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
-import { isMissionIdeaSource, registerMissionIdeas } from "./modules/mission-ideas.js";
+import { registerMissionIdeas } from "./modules/mission-ideas.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
 import { MemoryProposals, parseMemoryFeedQuery, readMemoryProposalPage } from "./modules/memory-proposals.js";
@@ -1088,61 +1089,31 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // second names a parent, takes commands.write only, and links the new task to it.
   const subtasks = new SubtaskService(db, config.subtasks?.maxChildren);
   const conversations = new ConversationService(db);
-  type CreateBody = { goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput; overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean; sourceIdea?: unknown; conversationId?: unknown };
+  /** The create body as this credential may send it (`task-intake.ts`), or the refusal already sent. */
+  const intakeOf = (req: FastifyRequest, reply: FastifyReply, options: { parentTaskId?: string; preview?: boolean }) => {
+    try {
+      return { ok: true as const, ...readIntake((req.body ?? {}) as CreateBody, {
+        config, conversations, repoAllowed, narrow: isNarrow(req), remote: req.cred?.kind === "remote", ...options,
+      }) };
+    } catch (err) {
+      if (!(err instanceof IntakeError)) throw err;
+      return { ok: false as const, refused: reply.status(err.status).send({ error: err.message, ...(err.reason ? { reason: err.reason } : {}) }) };
+    }
+  };
   const createTask = async (req: FastifyRequest<{ Body: CreateBody }>, reply: FastifyReply) => {
     const ticket = tickets.get(req);
     const blocked = () => admissionRefused(reply);
     const parentTaskId = (req.params as { id?: string } | undefined)?.id;
     if (parentTaskId !== undefined && !tasks.get(parentTaskId)) return reply.status(404).send({ error: "not found" });
     const body = req.body ?? {};
-    const { goal, constraints, profile, wait, overrides, mode, idempotencyKey, propose, sourceIdea, conversationId } = body;
-    let { repoPath, runAs } = body;
-    const narrow = isNarrow(req);
-    const remote = req.cred?.kind === "remote";
-    // The remote workspace projection exposes aliases, never host paths. Resolve a Web-supplied
-    // alias only on the remote listener; local callers keep the existing absolute-path contract.
-    if (remote && body.repo === undefined && repoPath !== undefined) {
-      const resolved = typeof repoPath === "string" ? config.mcp.repos[repoPath] : undefined;
-      if (!resolved || !repoAllowed(resolved)) return refuse(reply, 403, "repo_not_allowed", "repository alias is not exposed remotely");
-      repoPath = resolved;
-    }
-    if (narrow) {
-      const extra = Object.keys(body).filter((k) => !["goal", "constraints", "repo", "profile", "idempotencyKey", "propose", ...(remote ? ["repoPath", "conversationId"] : [])].includes(k));
-      if (extra.length > 0) return refuse(reply, 403, "narrow_credential", `this credential may not send ${extra.join(", ")}`);
-      if (idempotencyKey === undefined) return refuse(reply, 400, "invalid_input", "idempotencyKey is required for this credential");
-      if (body.repo === undefined && !(remote && repoPath !== undefined)) return refuse(reply, 400, "invalid_input", "repo (an mcp.repos alias) is required for this credential");
-    }
-    if (sourceIdea !== undefined && !isMissionIdeaSource(sourceIdea)) {
-      return refuse(reply, 400, "invalid_input", "sourceIdea must contain an ideaId and positive integer revision");
-    }
-    if (typeof goal !== "string" || !goal.trim()) return reply.status(400).send({ error: "goal is required" });
-    if (badKey(idempotencyKey)) return refuse(reply, 400, "invalid_input", "idempotencyKey must match ^[A-Za-z0-9._:-]{16,128}$");
-    // conversation-v1 (2.42): a follow-up joins the thread of the mission it names. Never on a subtask create.
-    if (conversationId !== undefined && parentTaskId !== undefined) {
-      return refuse(reply, 400, "invalid_input", "a subtask cannot join a conversation");
-    }
-    let conversationRoot: string | undefined;
-    if (conversationId !== undefined) {
-      try { conversationRoot = conversations.resolve(conversationId); }
-      catch (err) { if (err instanceof ConversationError) return refuse(reply, err.status, err.reason, err.message); throw err; }
-    }
-    if (propose !== undefined && typeof propose !== "boolean") return refuse(reply, 400, "invalid_input", "propose must be a boolean");
-    if (body.repo !== undefined) {
-      if (repoPath !== undefined) return refuse(reply, 400, "invalid_input", "send repo or repoPath, not both");
-      if (typeof body.repo !== "string" || !Object.hasOwn(config.mcp.repos, body.repo)) {
-        return refuse(reply, 403, "repo_not_allowed", "repo is not an exposed repository alias");
-      }
-      repoPath = config.mcp.repos[body.repo];
-    }
-    if (repoPath !== undefined && typeof repoPath !== "string") return reply.status(400).send({ error: "repoPath must be a string" });
-    if (repoPath && !repoAllowed(repoPath)) {
-      return reply.status(403).send({ error: `Repository ${repoPath} is not in this workspace's allowlist` });
-    }
-    // Owner question Q1 (ADR): unset keeps today's behaviour; `mcp.runAs: agent` runs narrow creates as the agent user.
-    if (narrow && config.mcp.runAs) runAs = config.mcp.runAs;
+    const { constraints, profile, wait, overrides, mode, idempotencyKey, propose } = body;
+    const intake = intakeOf(req, reply, parentTaskId !== undefined ? { parentTaskId } : {});
+    if (!intake.ok) return intake.refused;
+    const { goal, repoPath, runAs, conversationRoot, draftId } = intake;
+    const sourceIdea = body.sourceIdea as MissionIdeaSource | undefined;
     const extras = () => ({ ...(aliasFor(repoPath) ? { repo: aliasFor(repoPath) } : {}), ...(idempotencyKey !== undefined ? { replayed: false } : {}) });
     const kid = req.cred?.kid ?? "anonymous";
-    const print = fingerprint({ goal: goal.trim(), constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(parentTaskId !== undefined ? { parentTaskId } : {}), ...(conversationRoot !== undefined ? { conversationId: conversationRoot } : {}) });
+    const print = fingerprint({ goal, constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(draftId !== undefined ? { draftId } : {}), ...(parentTaskId !== undefined ? { parentTaskId } : {}), ...(conversationRoot !== undefined ? { conversationId: conversationRoot } : {}) });
     const conversationField = conversationRoot !== undefined ? { conversationId: conversationRoot } : {};
     const parentField = parentTaskId !== undefined ? { parentTaskId } : {};
     const release = idempotencyKey !== undefined ? idempotency.claim(kid, "task.create", idempotencyKey) : () => {};
@@ -1165,25 +1136,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
       }
       if (admission && !ticket) return blocked();
+      if (draftId !== undefined && tasks.get(draftId)) return refuse(reply, 409, "draft_used", "this preview was already created as a mission; read a new preview");
       let envelope: TaskEnvelope;
       try {
-        if (wait && mode && mode !== 'single') throw new Error('K1 waits require single mode');
-        // K7 widens overrides by exactly one field: `model`, the requested
-        // SELECTOR. It is recorded as intent and never resolved here.
-        if (overrides && (typeof overrides !== 'object' || Object.keys(overrides).some(k => k !== 'assistantId' && k !== 'model') ||
-            (overrides.assistantId !== undefined && typeof overrides.assistantId !== 'string') ||
-            (overrides.model !== undefined && (typeof overrides.model !== 'string' || !overrides.model.trim())))) throw new Error('overrides accept only assistantId and model');
-        if (constraints && (!Array.isArray(constraints) || constraints.some(c => typeof c !== 'string'))) throw new Error('constraints must be strings');
-        if (profile && !['auto','preserve-quota','fastest','best-quality','lowest-tokens'].includes(profile)) throw new Error('Invalid routing profile');
+        assertMissionFields(body, { repoPath, runAs }, config);
         if (wait) scheduler.validate(wait);
-        // P0-A2: an agent task is refused here, not at launch, when the host cannot keep its code
-        // away from the plane user. It needs a repository: the agent cannot reach the workspace dir.
-        if (runAs !== undefined) {
-          if (runAs !== 'agent') throw new Error('runAs accepts only "agent"');
-          if (!config.execution.agentUser) throw new Error('runAs "agent" needs execution.agentUser, which this workspace does not configure');
-          if (!repoPath) throw new Error('runAs "agent" needs a repository');
-          if (mode && mode !== 'single') throw new Error('runAs "agent" requires single mode');
-        }
         // The key record and the task row commit together: never a key without its task, or a task without its key.
         const insert = db.transaction(() => {
           if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
@@ -1191,7 +1148,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           // The digest is read inside the same transaction as the insert, so it describes exactly the
           // missions that existed when this follow-up was created.
           const conversation = conversationRoot !== undefined ? { id: conversationRoot, digest: conversations.digest(conversationRoot) } : undefined;
-          const task = tasks.create(redactValue({ goal: goal.trim(), constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket);
+          const task = tasks.create(redactValue({ goal, constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket, draftId);
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait, ticket);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
@@ -1240,12 +1197,14 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   };
   const readPlan = (taskId: string): { parent: PlanParent; plan: TaskPlan } | undefined => {
     const row = tasks.get(taskId);
-    if (!row) return undefined;
-    const parent: PlanParent = { ...row, constraints: tasks.envelope(taskId).constraints };
+    return row ? planOf(row) : undefined;
+  };
+  const planOf = (row: TaskRow): { parent: PlanParent; plan: TaskPlan } => {
+    const parent: PlanParent = { ...row, constraints: (JSON.parse(row.envelope) as TaskEnvelope).constraints };
     // A goal longer than the preview reads is one task, like any other goal it cannot split.
     const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
     const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview);
-    return { parent, plan: planFor(parent, preview, subtasks.childIds(taskId), planReviewers()) };
+    return { parent, plan: planFor(parent, preview, subtasks.childIds(row.id), planReviewers()) };
   };
   app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>
     readPlan(req.params.id)?.plan ?? reply.status(404).send({ error: "not found" }));
@@ -2111,6 +2070,32 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     });
     if (!estimate) return reply.status(404).send({ error: "not found" });
     return estimate;
+  });
+  // 2.57: what a create, its composition, its estimate and its plan would answer, with nothing stored (task-preview.ts).
+  // The body is a create's, checked by the same code, plus `on` for another agent.
+  app.post<{ Body: CreateBody & { on?: unknown } }>("/api/tasks/preview", taskCreate, async (req, reply) => {
+    // Its answer holds what the routing, composition and estimate reads answer, so it takes what they take.
+    if (!req.cred || !(["tasks.read", "routing.read"] as const).every((c) => req.cred!.capabilities.includes(c))) {
+      return refuse(reply, 403, "narrow_credential", "a preview also needs tasks.read and routing.read");
+    }
+    const { on, ...body } = req.body ?? {};
+    const extra = ["wait", "mode", "idempotencyKey", "propose", "draftId"].filter((k) => Object.hasOwn(body, k));
+    if (extra.length > 0) return refuse(reply, 400, "invalid_input", `a preview does not take ${extra.join(", ")}`);
+    if (on !== undefined && (typeof on !== "string" || !registry.get(on))) return refuse(reply, 400, "invalid_input", "on must be a configured assistant");
+    req.body = body;
+    const intake = intakeOf(req, reply, { preview: true });
+    if (!intake.ok) return intake.refused;
+    const { goal, repoPath, runAs, conversationRoot } = intake;
+    try { assertMissionFields(body, { repoPath, runAs }, config); }
+    catch (err) { return reply.status(400).send({ error: message(err) }); }
+    const routing = { db, config, registry, cooldowns, now, ...(modelCatalog ? { catalog: modelCatalog } : {}) };
+    const result = await previewMission({
+      route: routing, estimate: routing, composer, plan: (row) => planOf(row).plan, unbindable: (repository) => orchestrator.newTaskUnbindable(repository),
+    }, {
+      goal, constraints: body.constraints, repoPath, profile: body.profile, overrides: body.overrides, ...(runAs === "agent" ? { runAs } : {}),
+      ...(conversationRoot !== undefined ? { conversation: { id: conversationRoot, digest: conversations.digest(conversationRoot) } } : {}),
+    }, on);
+    return result.ok ? result.preview : reply.status(result.status).send({ error: result.error, ...(result.reason ? { reason: result.reason } : {}) });
   });
   // qcq-06 S3 (API 2.30): ADVISORY parent estimate: one part per subtask (its own run estimate, unchanged)
   // plus handoff, retry and verification overhead measured from history. Read-only; no dispatch,

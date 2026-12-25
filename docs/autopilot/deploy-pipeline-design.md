@@ -2,7 +2,7 @@
 
 Status: **PROPOSED, design only (2026-12-15), revised 2026-12-23 (section 11: the merge into `main`
 as the approval, under live workspace admission).** Where section 11 differs from sections 5 to 8, section 11
-wins, and section 12 describes what is built. Nothing here is installed or enabled on the box. No OCI host was
+wins, section 12 describes what is built, and section 13 the merge that needs no click. Nothing here is installed or enabled on the box. No OCI host was
 read for this document; it was written in a cloud container from the repository and the project's
 notes. Every claim about the live box is marked **unverified** unless a repo doc states it, and the
 repo doc is named. Manual deploys continue unchanged until the owner moves a phase forward
@@ -182,7 +182,7 @@ conditions the box reads. It never holds a box credential.
 Every phase also requires, checked on the box:
 
 - the commit is reachable from a freshly fetched `origin/main` (`git merge-base --is-ancestor`), so
-  only merged code deploys and the D-10 rule (no auto-merge, itay merges) carries over;
+  only merged code deploys, and the D-10 rule on who merges carries over (section 13);
 - the `check` check run for that exact SHA concluded `success` (public REST API, anonymous);
 - the commit is newer than what is deployed (no silent downgrade; a rollback is its own command).
 
@@ -423,7 +423,7 @@ Actions only itay can do:
 
 ## 9. Out of scope
 
-- Auto-merge. D-10 stays: off and not on the roadmap. The pipeline deploys only what itay merged.
+- Merging. The pipeline deploys what was merged. Who may merge is D-10 (changed 2026-12-24, section 13).
 - Cockpit (`cockpit-dashboard.service`), the notifier in `/opt/aos-notifier`, the `aos` CLI install,
   and anything under `setup/` that lands outside the checkout. They keep their manual paths.
 - Migration deploys before phase 3, and any automatic database restore.
@@ -495,8 +495,8 @@ live within about one timer interval after its CI finishes.
 The D-3 token is a fine-grained token of itay's own account with `contents:write` and
 `pull_requests:write`. GitHub cannot grant push without merge, and a merge made with that token shows
 `merged_by: osovlanski`. Under M the plane could therefore approve its own deploy. Today the plane has no
-merge code (no call to a merge endpoint in `apps/api/src` or `packages/` on 2026-12-23), D-10 forbids
-auto-merge, and the agent boundary keeps `aos-agent` away from the token, so it would take a plane bug
+merge code (no call to a merge endpoint in `apps/api/src` or `packages/` on 2026-12-23), D-10 keeps
+the Autopilot from merging, and the agent boundary keeps `aos-agent` away from the token, so it would take a plane bug
 together with a hostile model output reaching the plane user. That is unlikely, but nothing on the box can
 tell such a merge from itay's. What shrinks it:
 
@@ -550,7 +550,7 @@ All must hold, in this order. Every refusal leaves the running plane untouched a
 |---|---|---|
 | `migration` | refuses, notifies with the paths | `first-upgrade-procedure.md`, "Later upgrades" (hold, close, reopen) |
 | `deps`, `host`, `guard`, `ci`, `contract-major` | refuses, notifies | the manual upgrade; for `host` and `guard`, a reinstall with `aos-setup` first |
-| an `os/*` PR, or a merge not made by `osovlanski` | refuses, notifies | manual |
+| an `os/*` PR, or a merge made neither by `osovlanski` nor by the ordinary lane (section 13) | refuses, notifies | manual |
 | the new build answers 404 on `/api/admission` | rolls back | a deliberate unguard is a manual change |
 | workspace not `open`, a window, active work | waits silently and tries again at the next tick | none |
 | a rollback happened | freezes automatic deploys | itay reads the record and removes the freeze |
@@ -636,6 +636,10 @@ unit and `systemctl --user` all run as the plane user. Each of these is its own 
 - **No announcement, no unattended deploy.** The timer mode refuses without a topic file, and a message that
   cannot be sent stops the run. The deploy waits 15 minutes from the announcement of that exact commit.
   A merge made at night is announced at 08:00 and goes live from about 08:20.
+- **The announcement starts with the cards.** Every pull request carries one PNG and three Hebrew sentences for itay
+  (`scripts/pr-card.mjs`). The message holds the sentences of each pull request in the range, newest first, and the
+  newest card's picture by its public URL. A missing or outdated card is said in a line and does not stop the deploy
+  of what itay merged: there a card is information, not a gate. A merge without a click needs one (section 13). If the cards cannot be read or that message is refused, the plain one is sent.
 - **GitHub is asked only when the answer matters.** Anonymous reads are limited to 60 an hour, and a range
   costs two per merge. Merged pull requests are remembered in `~/.cache/aos-deploy/merged.jsonl`, so a range of
   30 merges or more is read over two or more hours, and `--run` can then decide it too.
@@ -670,7 +674,7 @@ The manual upgrade that brings this file to the box comes next. From the upgrade
 ```bash
 cd ~/workspace/personal/ai-control-plan-operator
 sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
-sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
+sudo install -o root -g root -m 0644 scripts/{deploy-gate,deploy-classify,pr-card,merge-lane}.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
 /usr/local/lib/aos/aos-deploy --dry-run     # exit 0 or 4
 /usr/local/lib/aos/aos-deploy --adopt       # no restart
 /usr/local/lib/aos/aos-deploy --run         # after the next ordinary merge; three times, on different merges
@@ -699,6 +703,80 @@ timer would not. Its last lines must be `UP TO DATE`, `WAIT` or a refusal you ex
   the link, move the directory back and run `git worktree repair` in it.
 - **Manual upgrades** work as before. `$OP` is then the live release directory, and its name no longer says
   which commit it holds. `git -C $OP rev-parse HEAD` does.
+
+## 13. Two merge lanes (2026-12-24)
+
+itay decided on 2026-12-24 that an ordinary change merges and installs by itself, and that the sensitive kinds wait
+for his click. This replaces D-10's "auto-merge off".
+
+### 13.1 Which lane
+
+`scripts/merge-lane.mjs` answers from git alone. Any one of these makes it **click**:
+
+| Reason | What the script looks at |
+| --- | --- |
+| database | `apps/api/src/db/**` |
+| dependencies | the `deps` class of 6.3 |
+| server settings | `setup/**`, `apps/api/src/config.ts`, `.env*` |
+| deploy tools | every script: `scripts/**`, `apps/*/scripts/**`, `*.sh` |
+| CI | `.github/**`, `*.config.*`, `tsconfig*`, the code of `eval/`, and any file in the root except the README and the plans, because tools find their files there by name |
+| sign-in, permissions, approvals, admission | all server code, whole, except four modules (below); and in those every added or removed **line** that speaks of one of them. In the web: every file that takes part in sign-in, or shows or sends an approval, whole. It is found by what it contains, before or after the change |
+| tests | a test that is removed or switched off, and any edit of a test of the four areas or of the deploy, except the API version it names |
+| (D-10) agent instructions | `AGENTS.md`, `CLAUDE.md`, `.claude/**` and the like, `docs/PROJECT_MEMORY.md` |
+| (11.3) the Autopilot | an `os/*` branch, and `docs/progress/backlog.yaml`, which it runs |
+| (6.3) a major API version | the `contract-major` class |
+
+**What is not known to be harmless waits.** Only the web's `src/` and its pictures, the docs, the plans, the tests and the four server modules of
+`PLAIN_SERVER` in the script may be ordinary; the rows above still take their part out of those. The four read and
+advise, and no dispatch, budget, sign-in or approval depends on them. Three reviews showed why it is this way round. Words are not
+enough: `if (repoPath && !repoAllowed(repoPath))` can become `if (false)` without any word of the four areas. A list of
+the files that hold guards is not enough either: it missed six. Now a forgotten file costs a click and opens nothing.
+The catalog with the prices waits as well, because budgets are counted with them. The web has the same trap: in the
+function that sends the answer, `approved` can become `approved: true`.
+
+The rules err toward a click. Judged so, 7 of the 85 merges from 2026-12-10 to 2026-12-24 would have been ordinary
+(cards left out, there were none): docs, tests and a web page. Six more touched `api.ts`, the mission page or another
+file that also handles approvals. Moving that part of them to small files of its own would win such changes back.
+
+A click is about the merge only. What itay merged installs by itself exactly as before when its class is `auto`: a
+change to sign-in does, a migration does not.
+
+### 13.2 The ordinary lane
+
+`.github/workflows/merge-lane.yml` runs `scripts/merge-lane-run.mjs` when CI or deploy-readiness ends, and every 15
+minutes. It merges the oldest open pull request that is not a draft, is into `main`, is opened by `osovlanski` from a
+branch of this repository, has a green `check` from GitHub Actions on its head commit, has a card that fits, and is
+ordinary. The `check` must come from a run for this pull request into `main`: a stacked one that was retargeted needs a
+new commit, so that CI runs again. A branch that ever had a pull request into another base does not qualify. Then it stops until `main` is green again.
+
+- **One at a time.** `check` and `readiness` must be green on `main`'s head first. Each merge is tested on its own,
+  two changes that only break together stop at the first red `main`, and a red `main` stops the lane. The
+  fix then needs a click.
+- **Bound to the commit.** The merge names the head SHA that was judged, and GitHub refuses it if the branch moved.
+- **No pull request code runs with write access.** The workflow runs from `main`, with `main`'s scripts, and reads a pull
+  request's commits as data. It uses the token of its own run: no secret is stored, and no repository setting changes.
+- **It starts the checks on `main` itself.** GitHub starts no push workflow for a merge made with that token, so the
+  script starts CI and deploy-readiness by `workflow_dispatch`. If that fails, a later run finds a `main` without checks
+  and starts them.
+- **To hold one pull request:** make it a draft. **To stop the lane:** GitHub, Actions, merge-lane, "Disable workflow".
+  To stop the installs too: the freeze file (12.3).
+
+### 13.3 The box judges again
+
+Such a merge shows `merged_by: github-actions[bot]`, so it can be told from itay's. `deploy-gate.mjs` accepts that name
+only when the installed `merge-lane.mjs`, run on what the merge commit really changed on `main`, also says ordinary with
+a fitting card. Otherwise it refuses and tells him, as for any refusal. So a workflow that was tampered with on GitHub
+still cannot install a sensitive change without his click. What it can do is what 11.3.1 already accepts.
+
+`deploy-gate.mjs` now needs `merge-lane.mjs`, `deploy-classify.mjs` and `pr-card.mjs` beside it, so the box needs the
+install command of 12.3 again. Until then the installed copy refuses every merge that itay did not make.
+
+### 13.4 What remains
+
+- **A risky change in plain words.** The script knows places and words, not meaning. An ordinary module that uses a guard wrongly in new words passes it. The tests, the cooling-off with the
+  card, the health check and the rollback are what is left for that. The author must keep such a change in draft.
+- **Anyone who can push a branch here can open an ordinary pull request.** That is itay, his agents and the D-3 token.
+  11.3.1 accepts that for merges already; the lane adds no new holder of that power.
 
 ## Verdict
 

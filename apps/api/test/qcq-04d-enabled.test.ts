@@ -14,6 +14,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { AttemptStore, configureExitProofs, stopExitWatches } from "../src/modules/attempts.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 const A = "fake-a" as AssistantId; const B = "fake-b" as AssistantId;
@@ -75,10 +76,6 @@ const attemptsOf = (taskId: string) => db.prepare("SELECT * FROM execution_attem
 const allAttempts = () => db.prepare("SELECT * FROM execution_attempts").all() as Attempt[];
 const live = () => db.prepare("SELECT task_id FROM resource_claims WHERE resource = 'account:acct' AND released_at IS NULL").all() as { task_id: string }[];
 const pendingApproval = (taskId: string) => db.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ? AND a.state = 'pending'").get(taskId) as { id: string } | undefined;
-async function until(what: () => boolean, label: string, ms = 4000) {
-  const t0 = Date.now();
-  while (!what()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${label}`); await new Promise((r) => setTimeout(r, 5)); }
-}
 
 describe("account enforcement enabled by config, limit 1", () => {
   it("a second start queues behind the first and runs when the account frees; every attempt was written by R", async () => {

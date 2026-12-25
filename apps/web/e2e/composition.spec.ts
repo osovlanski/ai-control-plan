@@ -128,12 +128,8 @@ test.describe("Composer on", () => {
     // M3 predicts the profile during preview; this harness prepares a full isolated profile.
     await expect(spec.locator("div", { has: page.locator("dt", { hasText: /^Provisioning$/ }) }).first()).toContainText("full (requested isolated)");
     await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true })).toBeVisible();
-    // A preview wrote an attempt, never a revision.
-    const api = await h.privileged();
-    const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
-    const history = await (await api.get(`/api/tasks/${task.id}/composition`)).json();
-    expect(history.revisions).toEqual([]);
-    expect(history.attempts.map((a: { outcome: string }) => a.outcome)).toEqual(["previewed"]);
+    // A preview writes nothing: no mission, so no attempt and no revision either.
+    expect(h.built.tasks.list()).toEqual([]);
     await page.screenshot({ path: info.outputPath("new-task-composition.png"), fullPage: true });
   });
 
@@ -146,6 +142,7 @@ test.describe("Composer on", () => {
     const shown = await proposal.locator(".comp-outcome .digest").getAttribute("title");
     expect(shown).toMatch(/^sha256:[0-9a-f]{64}$/);
     await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
     const api = await h.privileged();
@@ -153,7 +150,7 @@ test.describe("Composer on", () => {
     // The plane persisted the revision the operator confirmed and bound the run to it.
     const history = await (await api.get(`/api/tasks/${task.id}/composition`)).json();
     expect(history.revisions).toHaveLength(1);
-    expect(history.attempts.map((a: { outcome: string }) => a.outcome)).toEqual(["previewed", "persisted"]);
+    expect(history.attempts.map((a: { outcome: string }) => a.outcome)).toEqual(["persisted"]);
     expect(history.attempts[0].compositionDigest).toBe(shown);
     const revisionId = history.revisions[0].compositionRevisionId as string;
     const detail = await (await api.get(`/api/tasks/${task.id}`)).json();
@@ -168,10 +165,9 @@ test.describe("Composer on", () => {
     await expect(bound.locator(".comp-stage")).toHaveCount(6);
     await expect(bound.locator('[data-stage="confirm"]')).toContainText("operator confirmed");
     await expect(bound.locator('[data-stage="assets"]')).toContainText(SKILL);
-    // Attempts: the preview and the persisted start, side by side.
+    // One attempt: the start that persisted it. The preview before it left nothing behind.
     const attempts = panel.getByRole("table", { name: "Composition attempts" });
-    await expect(attempts.locator("tbody tr")).toHaveCount(2);
-    await expect(attempts).toContainText("previewed");
+    await expect(attempts.locator("tbody tr")).toHaveCount(1);
     await expect(attempts).toContainText("persisted");
     // Budget: the cap, what the fake run consumed (with its method) and an explicit remainder.
     const budget = panel.getByRole("table", { name: "Task budget" });
@@ -272,6 +268,7 @@ test.describe("Composer on", () => {
     await expect(harness.locator(".comp-chosen code").first()).toContainText(B);
     await expect(harness).toContainText("overridden by operator");
     await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
     const api = await h.privileged();
@@ -393,6 +390,7 @@ test.describe("Composer off", () => {
     await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
     await expect(proposal.locator(".shell-parallel")).toContainText("start on routing only");
     await proposal.getByRole("button", { name: "Run recommended", exact: true }).click();
+    await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();

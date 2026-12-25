@@ -23,6 +23,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { AttemptStore } from "../src/modules/attempts.js";
 import { Scheduler, type SchedulerDeps } from "../src/modules/scheduler.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+import { until } from "./helpers/wait.js";
 
 let home: string; let db: Db; let config: ResolvedConfig; let built: BuiltServer;
 let errors: unknown[] = [];
@@ -46,10 +47,6 @@ type Row = { attempt_id: string; kind: string; state: string; exit_proof: string
 const attempts = (taskId: string) => db.prepare("SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY candidate_slot, created_at").all(taskId) as Row[];
 const liveClaims = (taskId: string) => db.prepare("SELECT * FROM resource_claims WHERE task_id = ? AND released_at IS NULL").all(taskId);
 async function drain() { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); }
-async function until(what: () => boolean, label: string) {
-  for (let i = 0; i < 400; i++) { if (what()) return; await new Promise((r) => setImmediate(r)); }
-  throw new Error(`timed out waiting for ${label}`);
-}
 const both = () => [built.registry.adapter(A), built.registry.adapter(B)];
 
 afterEach(async () => {

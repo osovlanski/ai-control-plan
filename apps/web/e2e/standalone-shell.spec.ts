@@ -39,12 +39,12 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await capture(page, "new-mission-desktop");
   await goal.press("Control+Enter");
   await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
-  const task = h.built.tasks.list()[0]!;
-  expect(h.built.tasks.list()).toHaveLength(1);
-  const api = await h.privileged();
-  expect((await (await api.get(`/api/tasks/${task.id}`)).json()).runs).toHaveLength(0);
+  expect(h.built.tasks.list()).toEqual([]);
   await capture(page, "routing-preview");
   await page.getByRole("button", { name: "Run recommended", exact: true }).click();
+  await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
+  expect(h.built.tasks.list()).toHaveLength(1);
+  const task = h.built.tasks.list()[0]!;
   await expect(page).toHaveURL(new RegExp(`#/shell/${task.id}$`));
   await h.waitForState(task.id, "COMPLETED");
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();
@@ -58,7 +58,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   // A finished mission offers the chat composer; the session follow-up line is for one that still runs.
   await expect(workspace.getByRole("form", { name: "Continue this chat" })).toBeVisible();
   await expect(workspace.locator(".shell-followup-off")).toHaveCount(0);
-  await expect(workspace.getByRole("textbox", { name: "Follow-up to this mission" })).toHaveCount(0);
+  await expect(workspace.getByRole("textbox", { name: "Reply to the agent" })).toHaveCount(0);
   // The run's own records are one press away, not in the conversation.
   const panel = page.getByRole("complementary", { name: "How it got here" });
   await expect(page.getByLabel("Mission transcript")).not.toContainText("run · ended");
@@ -82,7 +82,6 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await page.goBack();
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();
   expect(errors).toEqual([]);
-  await api.dispose();
 });
 
 test("Shell prioritizes phone approvals and discloses execution details on request", async ({ context }) => {

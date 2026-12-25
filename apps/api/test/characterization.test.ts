@@ -25,6 +25,7 @@ import type { Orchestrator } from "../src/modules/orchestrator.js";
 import { Registry } from "../src/modules/registry.js";
 import { TaskEventBus } from "../src/modules/sse.js";
 import { TaskStore } from "../src/modules/tasks.js";
+import { poll } from "./helpers/wait.js";
 
 let home: string;
 let db: Db;
@@ -233,18 +234,14 @@ describe("Orchestrator characterization", () => {
 });
 
 /** Poll the event stream for the pending approval request id. */
-async function waitForApproval(taskId: string, timeoutMs = 5_000): Promise<string> {
-  const start = Date.now();
-  for (;;) {
+async function waitForApproval(taskId: string): Promise<string> {
+  return (await poll(() => {
     const row = db
       .prepare(
         `SELECT e.payload FROM events e JOIN runs r ON r.id = e.run_id
          WHERE r.task_id = ? AND e.type = 'approval.requested' ORDER BY e.seq DESC LIMIT 1`,
       )
       .get(taskId) as { payload: string | null } | undefined;
-    const requestId = row?.payload ? (JSON.parse(row.payload) as { requestId?: string }).requestId : undefined;
-    if (requestId) return requestId;
-    if (Date.now() - start > timeoutMs) throw new Error(`no approval surfaced for ${taskId}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+    return row?.payload ? (JSON.parse(row.payload) as { requestId?: string }).requestId : undefined;
+  }, (id) => !!id, `an approval of ${taskId}`))!;
 }

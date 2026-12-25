@@ -44,9 +44,7 @@ test("composer options and help are keyboard usable, responsive and preview only
     expect(h.built.tasks.list()).toHaveLength(0);
     await goal.press("Control+Enter");
     await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
-    const [task] = h.built.tasks.list();
-    expect(task?.goal).toBe("Inspect the parser");
-    expect(task?.state).toBe("CREATED");
+    expect(h.built.tasks.list()).toHaveLength(0);
   } finally { await h.close(); }
 });
 

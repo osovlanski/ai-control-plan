@@ -2931,9 +2931,14 @@ export class Orchestrator {
    * Harness path (single mode on, bridge wired), a repository and its worktree identity. Read
    * before the task's mode is set, since `compositionUnbindable` treats compare/race as legacy.
    */
-  private parallelUnbindable(taskId: string): string | undefined {
+  private parallelUnbindable(taskId: string): UnbindableReason | undefined {
+    return this.newTaskUnbindable(!!this.tasks.envelope(taskId).repository);
+  }
+
+  /** `compositionUnbindable` for a task that has no stored row yet: a preview's draft, or a new parallel group. */
+  newTaskUnbindable(hasRepository: boolean): UnbindableReason | undefined {
     if (!this.config.execution?.harnessModes?.single || !this.harnessBridge) return "legacy_execution_path";
-    if (!this.tasks.envelope(taskId).repository) return "no_repository";
+    if (!hasRepository) return "no_repository";
     if (!this.repositoryIdentities) return "no_worktree_identity";
     return undefined;
   }

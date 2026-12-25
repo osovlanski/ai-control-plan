@@ -17,6 +17,12 @@ What is missing is product work, not plumbing. The plane already has almost ever
 Send needs (§2). This plan puts them behind one button, with guards that keep the approval,
 billing and isolation boundaries where they are.
 
+Update 2026-12-24 (API 2.57). A preview creates nothing: `POST /api/tasks/preview` answers the route, the
+composition, the estimate and the plan for a mission that does not exist, and Send or Run creates it. A
+question needs no repository choice: where the workspace has a repository named `chat`, the composer uses it
+by itself and does not list it. The terminal-style view (`apps/web/src/shell-view/`) and `aos` still create
+the mission first.
+
 ## 1. Goal and non-goals
 
 **Goal.** Missions becomes itay's main chat. He types, presses Enter, and the plane picks the agent,
@@ -156,6 +162,11 @@ chat needs a container above missions.
   additive). Model: Opus 5.5.
 
 ### Phase 2. Live follow-ups into a running session
+
+Status 2026-12-24: built, waiting for `sessionInput.enabled: true` on the box (itay). The probe question
+below is answered without host work: the CLI confirms each message on its own stdout, so the plane never
+needs to read the agent user's files (`docs/contracts/session-input.md`, "A receipt that needs no access
+to the CLI's files"). Only Claude Code takes messages mid-run.
 
 - Prerequisite probe (box, read-only, itay present): does `ClaudeCodeSessionInputAdapter` deliver to
   a run launched through the agent-user wrapper? The adapter reads the transcript under the running

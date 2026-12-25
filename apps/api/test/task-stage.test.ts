@@ -15,6 +15,7 @@ import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { TaskEventBus } from "../src/modules/sse.js";
 import { reaches } from "./helpers/composer-cockpit.js";
+import { poll } from "./helpers/wait.js";
 
 const CONTRACT = join(import.meta.dirname, "../../../contracts/task-stage/v1");
 
@@ -73,15 +74,6 @@ async function listStage(b: BuiltServer, headers: { authorization: string }, tas
   return (res.json() as Array<Record<string, unknown>>).find((t) => t.id === taskId)!;
 }
 
-async function until<T>(read: () => Promise<T> | T, ok: (v: T) => boolean, ms = 5_000): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const v = await read();
-    if (ok(v)) return v;
-    if (Date.now() - start > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
 
 describe("task stage v1 contract", () => {
   it("its fixtures pass and fail the schema as named, one valid fixture per rule", () => {
@@ -108,7 +100,7 @@ describe("stage on the task list and the SSE state frame", () => {
     const done = reaches(b, taskId, ["COMPLETED", "FAILED", "WAITING_INPUT"]);
     expect((await b.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers, payload: { assistantId: "fake-a" } })).statusCode).toBe(200);
     expect(await done).toBe("COMPLETED");
-    await until(() => seen.at(-1), (s) => s === "done/terminal");
+    await poll(() => seen.at(-1), (s) => s === "done/terminal");
     expect(seen).toContain("working/live-run");
     expect(seen).toContain("verifying/verification-running");
     expect(seen.indexOf("working/live-run")).toBeLessThan(seen.indexOf("verifying/verification-running"));
@@ -120,17 +112,17 @@ describe("stage on the task list and the SSE state frame", () => {
     const taskId = b.tasks.create({ goal: "needs sign-off [FAKE:APPROVAL]" }).taskId;
     const seen = stagesOn(b, taskId);
     expect((await b.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers, payload: { assistantId: "fake-a" } })).statusCode).toBe(200);
-    const row = await until(() => listStage(b, headers, taskId), (t) => key(t.stage as TaskStage) === "needs-you/awaiting-approval");
+    const row = await poll(() => listStage(b, headers, taskId), (t) => key(t.stage as TaskStage) === "needs-you/awaiting-approval");
     expect(row.state).toBe("RUNNING"); // the task state is unchanged; only the stage says why it waits
     expect(seen).toContain("needs-you/awaiting-approval");
-    const requestId = await until(
+    const requestId = await poll(
       () => (db!.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ?").get(taskId) as { id?: string } | undefined)?.id,
       (id) => !!id,
     );
     const done = reaches(b, taskId, ["COMPLETED", "FAILED"]);
     await b.orchestrator.respondApproval(taskId, requestId!, true);
     expect(await done).toBe("COMPLETED");
-    await until(() => seen.at(-1), (s) => s === "done/terminal");
+    await poll(() => seen.at(-1), (s) => s === "done/terminal");
     expect(seen.indexOf("needs-you/awaiting-approval")).toBeLessThan(seen.lastIndexOf("working/live-run"));
   });
 
@@ -139,18 +131,18 @@ describe("stage on the task list and the SSE state frame", () => {
     const taskId = b.tasks.create({ goal: "legacy sign-off [FAKE:APPROVAL]" }).taskId;
     const seen = stagesOn(b, taskId);
     expect((await b.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers, payload: { assistantId: "fake-a" } })).statusCode).toBe(200);
-    const row = await until(() => listStage(b, headers, taskId), (t) => key(t.stage as TaskStage) === "needs-you/awaiting-approval");
+    const row = await poll(() => listStage(b, headers, taskId), (t) => key(t.stage as TaskStage) === "needs-you/awaiting-approval");
     expect(row.state).toBe("RUNNING");
     // The legacy path writes no approval row and no session_state: the stage comes from the run's newest event.
     const run = db!.prepare("SELECT id, execution_request_id AS er FROM runs WHERE task_id = ?").get(taskId) as { id: string; er: string | null };
     expect(run.er).toBeNull();
     expect(db!.prepare("SELECT COUNT(*) AS n FROM approvals WHERE session_id = ?").get(run.id)).toEqual({ n: 0 });
-    await until(() => seen.at(-1), (s) => s === "needs-you/awaiting-approval"); // announced on the bus, not only on a re-read
+    await poll(() => seen.at(-1), (s) => s === "needs-you/awaiting-approval"); // announced on the bus, not only on a re-read
     const requestId = (JSON.parse((db!.prepare("SELECT payload FROM events WHERE run_id = ? AND type = 'approval.requested'").get(run.id) as { payload: string }).payload) as { requestId: string }).requestId;
     const done = reaches(b, taskId, ["COMPLETED", "FAILED"]);
     await b.orchestrator.respondApproval(taskId, requestId, true);
     expect(await done).toBe("COMPLETED");
-    await until(() => seen.at(-1), (s) => s === "done/terminal");
+    await poll(() => seen.at(-1), (s) => s === "done/terminal");
     const approvalAt = seen.indexOf("needs-you/awaiting-approval");
     expect(seen.slice(approvalAt + 1)).toContain("working/live-run"); // left needs-you once answered, before settling
     expect((await listStage(b, headers, taskId)).stage).toEqual({ value: "done", rule: "terminal" });

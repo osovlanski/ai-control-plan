@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { INFERENCE_RULES, runUsage, type TaskProvenance } from "../src/modules/provenance.js";
 import { bootRig, reaches, type Rig } from "./helpers/composer-cockpit.js";
+import { poll } from "./helpers/wait.js";
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -35,15 +36,6 @@ async function start(taskId: string, assistantId?: string) {
   const res = await rig!.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: rig!.auth(), payload: assistantId ? { assistantId } : {} });
   expect(res.statusCode, res.body).toBe(200);
   return res.json() as { runId: string };
-}
-async function until<T>(read: () => T, ok: (v: T) => boolean, ms = 5_000): Promise<T> {
-  const t0 = Date.now();
-  for (;;) {
-    const v = read();
-    if (ok(v)) return v;
-    if (Date.now() - t0 > ms) throw new Error(`timed out; last ${JSON.stringify(v)}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
 }
 const decisions = (taskId: string) => rig!.db.prepare("SELECT id, chosen_assistant_id FROM routing_decisions WHERE task_id = ? ORDER BY id").all(taskId) as Array<{ id: number; chosen_assistant_id: string }>;
 
@@ -279,7 +271,7 @@ describe("provenance evidence edges (API 2.25)", () => {
       { attempt_id: string; kind: string; state: string; exit_proof: string | null };
     expect((await provenance(id)).runs[0]!.executionAttempt).toEqual({ attemptId: attempt.attempt_id, kind: attempt.kind, state: attempt.state, exitProof: attempt.exit_proof });
     // The session's verification, with the commit its pre-verification checkpoint tested.
-    const vr = await until(() => rig!.db.prepare("SELECT id, state FROM verification_runs WHERE session_id = ?").get(runId) as { id: string; state: string } | undefined, (v) => v?.state === "completed");
+    const vr = await poll(() => rig!.db.prepare("SELECT id, state FROM verification_runs WHERE session_id = ?").get(runId) as { id: string; state: string } | undefined, (v) => v?.state === "completed");
     const A = "a".repeat(40), B = "b".repeat(40);
     expect(rig!.db.prepare("UPDATE checkpoints SET git_ref = ? WHERE session_id = ? AND reason = 'pre_verification'").run(A, runId).changes).toBe(1);
     // The run's own later checkpoints committed the same tree in this fixture.

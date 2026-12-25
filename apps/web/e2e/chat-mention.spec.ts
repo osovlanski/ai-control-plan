@@ -112,10 +112,9 @@ test("@fake-c, which fails a filter, stops at a preview with the plane's reason 
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText(`You asked for ${C}, and it can't take this mission: disabled in workspace config`);
   await expect(proposal.getByRole("alert")).toContainText("no other agent was used in its place");
-  const [task] = tasksWith("Refactor the scheduler");
-  expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
-  expect(writes.start).toBe(0);
-  expect(h.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE task_id = ?").get(task!.id)).toEqual({ n: 0 });
+  // Refused at the preview, so not even a mission is left behind.
+  expect(writes).toEqual({ create: 0, start: 0 });
+  expect(tasksWith("Refactor the scheduler")).toEqual([]);
   await page.screenshot({ path: info.outputPath("chat-mention-refused.png"), fullPage: true });
 });
 

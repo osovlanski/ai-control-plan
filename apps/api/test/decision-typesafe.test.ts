@@ -18,6 +18,7 @@ import { TypeSafeDecisionProvider } from "../src/modules/decision-typesafe.js";
 import { discoverFloorCandidates } from "../src/modules/floor-discovery.js";
 import { buildServer } from "../src/server.js";
 import { expectCancelledSession } from "./helpers/cancelled-session.js";
+import { eventually, until } from "./helpers/wait.js";
 
 const KEY = "ts-test-key-0001";
 
@@ -181,7 +182,8 @@ describe("TypeSafeDecisionProvider — every failure degrades to prompt and name
     const { fetch, sent } = stub(CLEAR, () => new Response(null, { status: 529, headers: { "retry-after": "0" } }));
     const out = await service(fetch).decide(req());
     expect(out.degraded?.reason).toMatch(/^typesafe provider 529 overloaded \(3 attempts\)/);
-    await new Promise((r) => setTimeout(r, 20)); // the sibling group finishes its own retries
+    await until(() => sent.length >= 6, "the sibling group's own retries");
+    await new Promise((r) => setTimeout(r, 20)); // and no seventh
     expect(sent).toHaveLength(6);
     expect(gate(out)).toBe("prompt");
   });
@@ -210,8 +212,7 @@ describe("TypeSafeDecisionProvider — every failure degrades to prompt and name
       )) as typeof globalThis.fetch;
     const out = await service(hang).decide(req({ budgetMs: 50 }));
     expect(out.degraded?.from).toBe("typesafe");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(aborted).toBe(true);
+    await until(() => aborted, "the abort");
   });
 
   it("a NAME= key (the K19i key-file mistake) is refused before anything is sent", async () => {
@@ -311,7 +312,7 @@ describe("Jev serves the offline roles only (K19i)", () => {
    * own `decisionProviders()` with the global transport stubbed.
    */
   for (const wiring of ["injected", "production"] as const) {
-    it(`the tool gate never sends to or reads from TypeSafe (${wiring} providers, provider: typesafe, applied requested)`, { timeout: 20_000 }, async () => {
+    it(`the tool gate never sends to or reads from TypeSafe (${wiring} providers, provider: typesafe, applied requested)`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "jev-gate-"));
       const { fetch, sent } = stub();
       vi.stubEnv("TYPESAFE_API_KEY", KEY);
@@ -333,7 +334,7 @@ describe("Jev serves the offline roles only (K19i)", () => {
         built.tasks.transition(taskId, "ROUTING");
         await built.orchestrator.startTask(taskId, A);
         // The run pauses on the pre-exec approval (the gate's prompt), so wait for that row, not a terminal state.
-        await vi.waitFor(() => expect(db.prepare("SELECT 1 FROM decision_records WHERE gate_hook = 'pre-exec'").get()).toBeDefined(), { timeout: 10_000 });
+        await eventually(() => expect(db.prepare("SELECT 1 FROM decision_records WHERE gate_hook = 'pre-exec'").get()).toBeDefined());
 
         const rows = db
           .prepare("SELECT provider, answers_json, gate_hook, gate_outcome, gate_reason, mode FROM decision_records WHERE site = 'tool-gate' ORDER BY id")

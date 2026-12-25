@@ -18,6 +18,7 @@ import {
 import { QuotaProjection } from "../src/modules/quota.js";
 import { RUNTIME_CATALOG } from "../src/modules/runtime-catalog.js";
 import { deriveLifecycle, REQUEST_DEPENDENT_CONSTRAINTS, runtimeCatalogProjection } from "../src/modules/runtime-lifecycle.js";
+import { poll } from "./helpers/wait.js";
 
 const A = "fake-a" as AssistantId;
 const B = "fake-b" as AssistantId;
@@ -386,15 +387,11 @@ describe("credential redaction", () => {
   });
 });
 
-async function waitForApproval(taskId: string, timeoutMs = 5_000): Promise<string> {
-  const start = Date.now();
-  for (;;) {
+async function waitForApproval(taskId: string): Promise<string> {
+  return (await poll(() => {
     const row = db!
       .prepare(`SELECT e.payload FROM events e JOIN runs r ON r.id = e.run_id WHERE r.task_id = ? AND e.type = 'approval.requested' ORDER BY e.seq DESC LIMIT 1`)
       .get(taskId) as { payload: string | null } | undefined;
-    const requestId = row?.payload ? (JSON.parse(row.payload) as { requestId?: string }).requestId : undefined;
-    if (requestId) return requestId;
-    if (Date.now() - start > timeoutMs) throw new Error(`no approval surfaced for ${taskId}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+    return row?.payload ? (JSON.parse(row.payload) as { requestId?: string }).requestId : undefined;
+  }, (id) => !!id, `an approval of ${taskId}`))!;
 }

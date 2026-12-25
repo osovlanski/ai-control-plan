@@ -52,7 +52,7 @@ it("runs only the permitted fixture across concurrent CLI processes and a restar
   expect(pair.map(r => r.reason).sort()).toEqual(["already-claimed", "passed"]);
   expect(pair.reduce((n, r) => n + r.reservedMicros, 0)).toBe(holdMicros);
   expect(await drive()).toMatchObject({ reason: "already-claimed", reservedMicros: 0 });
-}, 15000);
+});
 
 it("rejects malformed batches and missing limits before making any reservation", () => {
   const db = open();

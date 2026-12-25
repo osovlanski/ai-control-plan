@@ -25,6 +25,11 @@ const UNRANKED: Record<Exclude<OperatorPlanPart["modelStatus"], "ranked">, strin
   "withheld-classification": "The kind of work is unclear, so no model was scored",
 };
 
+/** Pure: the part's planned effort. It is a promise only while the plane hands it over at start (API 2.54). */
+export function partEffort(effort: string | null, appliesEffort: boolean): string {
+  return !effort ? "" : appliesEffort ? ` · ${effort} effort` : ` · suggested effort ${effort} (not applied)`;
+}
+
 /** Pure: which model runs a part, or why none is named yet. */
 export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal">): string {
   if (p.proposal) return `${p.proposal.model} on ${p.proposal.assistantId}`;
@@ -97,21 +102,34 @@ function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => v
   </div>;
 }
 
+/** A mission that is only previewed: the plan the preview answered, and the create that has to come before any approval. */
+export interface PlanDraft { plan: OperatorPlan; create: () => Promise<unknown> }
+
 /** `onSplit` runs once the parts exist; without it the created parts are listed in place. */
-export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string; refreshKey?: string; onSplit?: () => void }) {
+export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: string; refreshKey?: string; onSplit?: () => void; draft?: PlanDraft }) {
   const [plan, setPlan] = useState<OperatorPlan | null>(null);
   const [children, setChildren] = useState<TaskSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [declined, setDeclined] = useState(false);
+  const [appliesEffort, setAppliesEffort] = useState(false);
   const [revision, setRevision] = useState(0);
   const reread = useCallback(() => setRevision(r => r + 1), []);
+
+  const drafted = draft?.plan;
+  useEffect(() => {
+    let active = true;
+    // Unread keeps the cautious wording: the level is then only a suggestion.
+    void api.workspace().then(w => { if (active) setAppliesEffort(w.routing?.appliesEffort === true); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      const next = await api.taskPlan(taskId);
+      // Until something is approved there is no stored mission to ask about.
+      const next = drafted && revision === 0 ? drafted : await api.taskPlan(taskId);
       const made = next.subtaskIds.length ? await partsOf(next) : [];
       if (!active) return;
       setChildren(made);
@@ -122,7 +140,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
       if (active) setError(e instanceof ApiError && e.status === 404 ? null : message(e));
     });
     return () => { active = false; };
-  }, [taskId, refreshKey, revision]);
+  }, [taskId, refreshKey, revision, drafted]);
 
   // Only while started parts are still moving; the mission itself stays CREATED, so nothing else re-reads them.
   const moving = children.some(c => !FINISHED_STATES.has(c.state)) && children.find(c => c.id === plan?.subtaskIds[0])?.state !== "CREATED";
@@ -138,6 +156,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
     setBusy(true);
     setNotice(null);
     try {
+      await draft?.create();
       await api.approveTaskPlan(taskId, plan.planDigest, proposesLoop(plan.team) && !declined);
       if (onSplit) onSplit(); else reread();
     } catch (e) {
@@ -178,7 +197,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
     <p className="fine-print">{team.loop.taskId
       ? `It starts when the work is done, and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews.`
       : `Suggested because ${team.because.map(b => BECAUSE[b]).join(" and ")}. ${planReviewer(team.review)}`}</p>
-    {!team.loop.taskId && <StartRound label="Add the review" confirm="Confirm" onStarted={reread} run={() => api.startReviewLoop(taskId)}
+    {!team.loop.taskId && <StartRound label="Add the review" confirm="Confirm" onStarted={reread} run={async () => { await draft?.create(); return api.startReviewLoop(taskId); }}
       note={`Nothing starts now. When the work is done, another vendor's agent reviews it and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews. It uses both agents' quota and merges nothing.`} />}
   </section>;
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
@@ -194,7 +213,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit }: { taskId: string;
       <span className="fine-print">
         {p.dependsOn.length ? `After ${p.dependsOn.map(d => PART_NAMES[d]).join(" and ")}` : "First"}
         {p.readOnly ? " · read only" : ""}
-        {p.effort ? ` · suggested effort ${p.effort} (not applied)` : ""}
+        {partEffort(p.effort, appliesEffort)}
       </span>
     </li>)}
       {review && <li>

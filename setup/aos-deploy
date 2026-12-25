@@ -18,7 +18,7 @@
 # itay installs it root-owned beside copies of its helpers, so neither the plane nor a deployed commit
 # can rewrite it:
 #   sudo install -o root -g root -m 0755 setup/aos-deploy /usr/local/lib/aos/aos-deploy
-#   sudo install -o root -g root -m 0644 scripts/deploy-gate.mjs scripts/deploy-classify.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
+#   sudo install -o root -g root -m 0644 scripts/{deploy-gate,deploy-classify,pr-card,merge-lane}.mjs scripts/verify-deploy.sh /usr/local/lib/aos/
 #
 # Needs git, node (22 or newer), python3 and df; a real run also pnpm, curl, flock and systemctl --user.
 # Settings (defaults are the box's paths, from docs/autopilot/daily-readiness.md):
@@ -106,14 +106,16 @@ LOG=""
 say() { echo "$*"; [ -z "$LOG" ] || echo "$*" >> "$LOG"; }
 info() { say "INFO    $*"; }
 
-notify() {  # best effort for the caller to judge; the topic goes to curl on stdin, never in its arguments
-  local topic
+notify() {  # $1 text, $2 optional picture URL. Best effort for the caller to judge; the topic goes to curl on
+  # stdin, never in its arguments
+  local topic attach=""
+  [ -z "${2:-}" ] || attach=$(printf 'header = "Attach: %s"' "$2")
   [ -f "$TOPIC_FILE" ] || return 1
   [ "$(stat -c '%a %u' "$TOPIC_FILE")" = "600 $(id -u)" ] || { info "notification: $TOPIC_FILE must be mode 600 and yours"; return 1; }
   topic=$(tr -d '[:space:]' < "$TOPIC_FILE")
   [[ "$topic" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { info "notification: $TOPIC_FILE must hold one bare topic name"; return 1; }
-  printf 'url = "%s/%s"\nheader = "Title: Oracle deploy"\n' "${NTFY_SERVER%/}" "$topic" \
-    | curl -q -sf -o /dev/null --max-time 15 -K - --data-binary "$1" \
+  printf 'url = "%s/%s"\nheader = "Title: Oracle deploy"\n%s\n' "${NTFY_SERVER%/}" "$topic" "$attach" \
+    | curl -q -sf -o /dev/null --max-time 15 -K - --data-raw "$1" \
     || { info "notification: could not send"; return 1; }
 }
 
@@ -135,7 +137,7 @@ for tool in $tools; do
   command -v "$tool" >/dev/null 2>&1 || blocked "$tool is not installed, or not on PATH ($PATH)"
 done
 gate_js=$(lib deploy-gate.mjs); classify_js=$(lib deploy-classify.mjs); verify_sh=$(lib verify-deploy.sh)
-for f in "$gate_js" "$classify_js" "$verify_sh"; do [ -f "$f" ] || blocked "$f is missing: install it beside aos-deploy"; done
+for f in "$gate_js" "$classify_js" "$verify_sh" "$(lib merge-lane.mjs)" "$(lib pr-card.mjs)"; do [ -f "$f" ] || blocked "$f is missing: install it beside aos-deploy"; done
 
 deployments="$PLANE_DIR/deployments"
 index="$deployments/index.jsonl"
@@ -218,6 +220,22 @@ announced() {  # when this target was announced (epoch seconds), or nothing
   [ -f "$CACHE/announced" ] && awk -v t="$target" '$1 == t {print $2}' "$CACHE/announced"
 }
 
+# The cards of the pull requests that this deploy brings (scripts/pr-card.mjs) go first in the announcement, with
+# the newest one's picture. A card never decides anything here: without one, the plain message goes out.
+announce() {
+  local plain cards="" url="" card_js
+  plain="main is at ${target:0:7}. It goes live on Oracle in $MIN_AGE_MIN minutes or more, once its checks pass and nothing runs. To stop it: touch $FREEZE"
+  card_js=$(lib pr-card.mjs)
+  if cards=$(node --no-warnings "$card_js" announce --repo "$mirror" --deployed "$deployed" --target "$target" --github "$GITHUB" 2>/dev/null) && [ -n "$cards" ]; then
+    url=$(head -n 1 <<< "$cards"); cards=$(tail -n +2 <<< "$cards")
+    [[ "$url" =~ ^https://raw\.githubusercontent\.com/[A-Za-z0-9._/-]+\.png$ ]] || url=""
+    if notify "$cards"$'\n\n'"$plain" "$url"; then return 0; fi
+  else
+    info "cards: could not be read ($card_js)"
+  fi
+  notify "$plain"
+}
+
 # Unattended only: nothing goes live before a message about it has had time to reach itay.
 unattended_gate() {
   local at age
@@ -225,7 +243,7 @@ unattended_gate() {
   [ "$refused" -eq 0 ] && [ "$broken" -eq 0 ] || return
   at=$(announced)
   if [ -z "$at" ]; then
-    if notify "main is at ${target:0:7}. It goes live on Oracle in $MIN_AGE_MIN minutes or more, once its checks pass and nothing runs. To stop it: touch $FREEZE"; then
+    if announce; then
       echo "$target $(date -d "$(now)" +%s)" > "$CACHE/announced"
       wait_ "announcement: sent now; waiting $MIN_AGE_MIN min"
     else

@@ -26,11 +26,11 @@ import type { ModelCatalogService } from "./model-catalog.js";
 import { controllingRetry } from "./quota.js";
 import type { Registry } from "./registry.js";
 import { explainRoute, route, routeInputs } from "./router.js";
-import type { TaskStore } from "./tasks.js";
+import type { TaskReader } from "./tasks.js";
 import { taskKindOf } from "./telemetry.js";
 
 export interface RunEstimateDeps {
-  db: Db; config: ResolvedConfig; tasks: TaskStore; registry: Registry; cooldowns: CooldownStore;
+  db: Db; config: ResolvedConfig; tasks: TaskReader; registry: Registry; cooldowns: CooldownStore;
   now: () => Date; catalog?: ModelCatalogService;
 }
 
