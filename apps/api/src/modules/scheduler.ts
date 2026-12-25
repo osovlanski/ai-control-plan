@@ -861,7 +861,7 @@ export class Scheduler {
       // no longer satisfy. It must be a RESOURCE wait — the repair is the new
       // request — and `resourceRepairable` demands the durable evidence that this
       // specific pause came from `resource.unsatisfiable`.
-      if (row.state === 'WAITING_INPUT' && !repair && !['limit','provider_unavailable','no_candidate','harness_error','window_replan'].includes(row.pause_kind ?? '')) throw new Error('Pause requires an operator decision');
+      if (row.state === 'WAITING_INPUT' && !repair && !['limit','provider_unavailable','no_candidate','harness_error','window_replan','dependency_unchanged'].includes(row.pause_kind ?? '')) throw new Error('Pause requires an operator decision');
       const cp = this.d.db.prepare('SELECT id FROM checkpoints WHERE task_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(taskId) as { id: string } | undefined;
       if (this.d.db.prepare('SELECT 1 FROM runs WHERE task_id = ?').get(taskId) && !cp) throw new Error('Continuation requires a checkpoint');
       // A start refused by the admission gate leaves a session of its own (or a checkpoint of none) behind the
@@ -1311,6 +1311,12 @@ export class Scheduler {
     // it is never started, also after a reopen: the next tick or boot parks it (`parkStale`).
     const ticket = this.d.admission?.issued('dispatch', id);
     if (this.blocked(ticket)) return;
+    // Only the dependency's own wake asks: the owner's run-now, or a wait the owner gave the task since, is their decision.
+    if (dispatch.origin === 'wake' && this.conditionAt(taskId, dispatch.condition_generation)?.kind === 'dependency') {
+      const unchanged = await this.d.orchestrator.unchangedDependency(taskId);
+      if (this.blocked(ticket)) return;
+      if (unchanged) { this.block(dispatch, `${unchanged} completed without changing any file, so there is nothing to build on`, 'dependency_unchanged'); return; }
+    }
     // A continuation that had to defer for a slot: the operator's target and the
     // assistant it is moving away from steer THIS routing decision, and the
     // reason is what the receiving agent is shown. Routing itself still runs now.

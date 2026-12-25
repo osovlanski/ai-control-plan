@@ -1745,8 +1745,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Failed to fetch" on a first press is not only Send: a mission start was answered 200 and the browser lost the answer. Every web command now carries an `Idempotency-Key` and is repeated by itself; the plane repeats the answer, not the work (`lost-answer.ts`, in memory, five minutes). Why the connection drops is still NOT known.
 - The chat's status line names the model and effort the run reported ("Claude · Opus 5.6 · high effort") and nothing before it reports them. "Waiting: …" is gone from a mission that already runs: the wait record outlives the wait.
 
-## 2026-12-25: a card follows the pull request's own changes, not whole files (PROPOSED)
+## 2026-12-25: a part that changed nothing no longer starts the next one (API 2.60, SHIPPED)
 
-- #644 reached the phone without its card: after #643 was merged, "Update branch" combined the two sections that both had added to this log, and the card counted that as a change. Nearly every pull request adds here, so it would have happened again and again.
-- `content` in a card is now a hash of the paths, modes and added or removed lines. Merging `main` keeps a card unless it changes those. Line numbers and empty lines do not count.
-- Cards written before this are out of date, so an open pull request needs its card written again once.
+- Seen live in the first real split: the code part asked a question nobody could answer, ended "BLOCKED" with no change, and was COMPLETED like any other run. The tests part then started on code that did not exist.
+- The plane does not read the agent's words. The code and tests parts of an approved plan carry `expectsChanges` in their intent; when one completes with the same tree it started from, the dependent's wake holds it as WAITING_INPUT `dependency_unchanged`. The finished part stays COMPLETED: reviews, sibling bases and schedules read that state.
+- Only the dependency's own wake checks. "Start it anyway" is the owner's ordinary wait plus run-now. Not held: ordinary subtasks (they may only read), a docs part, a mission without a repository.
+- Limit: a part that changed something and then stopped short is still taken as done.
