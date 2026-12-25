@@ -13,11 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { side: after, part: 'chromium 1/4' }
-          - { side: after, part: 'chromium 2/4' }
-          - { side: after, part: 'chromium 3/4' }
-          - { side: after, part: 'chromium 4/4' }
-          - { side: after, part: 'visual 1/1' }
+          - { side: after, part: 'demo-a 1/1' }
+          - { side: after, part: 'demo-a5 1/1' }
+          - { side: after, part: 'demo-b 1/1' }
+          - { side: after, part: 'demo-journey 1/1' }
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
