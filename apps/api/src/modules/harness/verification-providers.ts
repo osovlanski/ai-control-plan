@@ -137,6 +137,7 @@ export class CommandVerifier implements VerificationProvider {
         command: spec.command,
         worktreePath: context.worktreePath,
         timeoutMs: context.remainingMs(),
+        signal: context.signal,
       });
       const passed = command.exitCode === 0 && !command.timedOut;
       return outcome(

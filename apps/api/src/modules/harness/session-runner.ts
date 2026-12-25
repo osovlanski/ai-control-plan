@@ -1056,6 +1056,7 @@ class RunContext {
         this.validatePrepared(prepared);
         specs = prepared.checks;
       } catch (error) {
+        if (error instanceof SessionFencedError) throw error;
         const check = {
           checkId: "preflight:coordinator",
           name: "verification coordination",
@@ -1098,6 +1099,7 @@ class RunContext {
         );
         verificationRun = { evaluation: stored.evaluation!, artifacts: stored.artifacts };
       } catch (error) {
+        if (error instanceof SessionFencedError) throw error; // whoever took the session settles its verification too
         if (claimed) this.interruptVerification(prepared, claimToken, "verification lifecycle failure");
         verificationRun = { evaluation: preflightEvaluation({
           checkId: "preflight:lifecycle",
@@ -1255,20 +1257,27 @@ class RunContext {
         resolve(result);
       };
       const deadline = setTimeout(() => finish({ kind: "deadline" }), remaining);
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        clearInterval(cancelPoll);
+        controller.abort("failed");
+        reject(error);
+      };
       const cancelPoll = setInterval(() => {
+        if (!this.d.store.open) return;
+        // The heartbeat ended with the provider's stream, and checks can run for many minutes: without a renewal
+        // the sweeper takes the session after one lease, throws the result away and leaves the checks running.
+        if (!this.d.store.renewLease(this.sessionId, this.lease)) {
+          this.fencedReason ??= "lease lost during verification";
+          return fail(new SessionFencedError(this.sessionId, this.fencedReason));
+        }
         if (this.d.store.get(this.sessionId)?.cancelRequested) finish({ kind: "cancelled" });
       }, this.runner.pollMs);
-      void run.then(finish, (error) => {
-        // Provider registry normally contains provider errors; infrastructure
-        // failures are converted by the lifecycle catch above.
-        if (!settled) {
-          clearTimeout(deadline);
-          clearInterval(cancelPoll);
-          settled = true;
-          controller.abort("failed");
-          reject(error);
-        }
-      });
+      // Provider registry normally contains provider errors; infrastructure
+      // failures are converted by the lifecycle catch above.
+      void run.then(finish, fail);
     });
   }
 
