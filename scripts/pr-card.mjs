@@ -12,9 +12,9 @@
 //        of the cards that the deploy brings, newest first.  Exit 0, or 2 when git could not answer.
 //
 // A card is docs/pr-cards/NAME.json and NAME.png, committed on the pull request's branch. A file cannot name the
-// commit that holds it, so the card names what it describes: `content`, a hash of every file that the pull
-// request leaves changed (path, mode and blob), without the cards. Any later change to one of them makes the
-// card out of date. Merging main does not, unless main changed one of the same files.
+// commit that holds it, so the card names what it describes: `content`, a hash of the pull request's own changes
+// (paths, modes, added and removed lines), without the cards. Any later change to them makes the card out of date.
+// Merging main does not, also when main changed other lines of the same files. Line numbers and empty lines do not count.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import process from "node:process";
@@ -61,15 +61,22 @@ export function sentenceProblem(value) {
 export function contentOf(repo, base, head) {
   const from = git(repo, ["merge-base", base, head]);
   const parts = gitRaw(repo, ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", from, head]).toString("utf8").split("\0");
+  // Every option that a user's git config or a .gitattributes could change is fixed here: the author's machine, CI
+  // and the box have to get the same hash.
+  const patch = gitRaw(repo, ["diff-tree", "-r", "-p", "-U0", "--text", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+    "--diff-algorithm=myers", "--no-indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "-O/dev/null", from, head, "--", ".", `:(exclude)${CARDS_DIR}`]);
+  // `index` and `@@` lines name whole files and line numbers; a line of a file always starts with + or -.
+  // Empty lines are left out: which one of two git calls the added one depends on what is around it.
+  const lines = patch.toString("latin1").split("\n").filter((l) => !/^(index |@@ |[+-]$)/.test(l)).join("\n");
   const files = [];
   const cards = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [, mode, , blob] = parts[i].split(" ");
+    const [, mode] = parts[i].split(" ");
     const file = parts[i + 1];
-    if (!file.startsWith(CARDS_DIR)) files.push(`${mode} ${blob} ${file}\0`);
+    if (!file.startsWith(CARDS_DIR)) files.push(`${mode} ${file}\0`);
     else if (CARD_PATH.test(file) && mode === "100644") cards.push(file);
   }
-  return { content: sha256(files.sort().join("")), files: files.length, cards };
+  return { content: sha256(files.sort().join("") + lines), files: files.length, cards };
 }
 
 /** The card of the pull request base..head: { state: "ok" | "missing" | "stale" | "invalid", detail, card, image }. */
