@@ -98,6 +98,24 @@ export async function isDirty(repoPath: string): Promise<boolean> {
   return (await git(repoPath, ["status", "--porcelain"])) !== "";
 }
 
+/** HEAD and `origin`'s last fetched commit of the checked-out branch, or undefined when there is no such pair. */
+export async function branchUpstream(repoPath: string): Promise<{ branch: string; head: string; upstream: string } | undefined> {
+  try {
+    const branch = await git(repoPath, ["symbolic-ref", "--short", "HEAD"]);
+    const [head, upstream] = await Promise.all(["HEAD", `refs/remotes/origin/${branch}`]
+      .map((ref) => git(repoPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])));
+    return { branch, head: head!, upstream: upstream! };
+  } catch {
+    return undefined; // no branch, no commit, never fetched, or no repository: the caller's own steps say which
+  }
+}
+
+/** Updates `origin/<branch>` only: no local branch, tag or file moves. Never prompts, and gives up after 10 s. */
+export async function fetchBranch(repoPath: string, branch: string): Promise<void> {
+  await run("git", ["-c", "core.hooksPath=/dev/null", "-C", repoPath, "fetch", "--no-tags", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    { timeout: 10_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } });
+}
+
 export interface TaskWorktree {
   /** The agent's isolated working directory. */
   path: string;
@@ -240,13 +258,13 @@ export async function createAssistantWorktree(
  * Idempotent: a task row carries its branch NAME from creation time, but the
  * git ref only exists once something creates it.
  */
-export async function createTaskBranch(repoPath: string, taskId: string): Promise<{ branch: string; baseRef: string }> {
+export async function createTaskBranch(repoPath: string, taskId: string, baseCommit = "HEAD"): Promise<{ branch: string; baseRef: string }> {
   if (!(await isGitRepo(repoPath))) throw new Error(`${repoPath} is not a git repository`);
   const branch = `task/${taskId}`;
   const existing = await git(repoPath, ["rev-parse", "--verify", "--quiet", branch]).catch(() => "");
   if (existing) return { branch, baseRef: existing };
-  const baseRef = await git(repoPath, ["rev-parse", "HEAD"]);
-  await git(repoPath, ["branch", branch, "HEAD"]);
+  const baseRef = await git(repoPath, ["rev-parse", "--verify", `${baseCommit}^{commit}`]);
+  await git(repoPath, ["branch", branch, baseRef]);
   return { branch, baseRef };
 }
 

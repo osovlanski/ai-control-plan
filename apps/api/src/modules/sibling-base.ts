@@ -1,5 +1,5 @@
 /**
- * Where a subtask that waits on a sibling starts. A task branch is cut at the repository's HEAD, so
+ * Where a subtask that waits on a sibling starts. A task branch is cut at the repository's current commit, so
  * without this the "tests" part of a split task runs after the "code" part but never sees its work.
  *
  * A COMPLETED sibling in the same repository contributes the commit holding its work. A sibling that
