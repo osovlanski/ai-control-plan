@@ -5,12 +5,12 @@
  * Each look is a git tree written through an index and an object directory of our own in a temporary folder: the
  * task's index, branch and repository are only read, and ignored files (dependencies, build output, `.env`) are left out.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keptText } from "@agent-plane/adapters";
 import type { FileChangedPayload } from "@agent-plane/core";
-import { commonGitDir, confinedGit } from "./git.js";
+import { commonGitDir, confinedGit, trustedWorktreeGitDir } from "./git.js";
 
 /** More files than this in one command is a checkout or a generator, not something to read step by step. */
 const MAX_FILES = 50;
@@ -24,13 +24,14 @@ export class CommandChanges {
 
   /** The worktree as it is now. Throws when it is not a worktree the plane registered. */
   static async watch(repoPath: string, worktreePath: string): Promise<CommandChanges> {
-    const objects = join(await commonGitDir(repoPath), "objects");
+    const common = await commonGitDir(repoPath), own = join(trustedWorktreeGitDir(common, worktreePath), "index");
     const dir = mkdtempSync(join(tmpdir(), "aos-steps-"));
     mkdirSync(join(dir, "objects"));
-    const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_OBJECT_DIRECTORY: join(dir, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
+    const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_OBJECT_DIRECTORY: join(dir, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: join(common, "objects") };
     const watch = new CommandChanges(dir, (...args) => confinedGit(repoPath, realpathSync(worktreePath), args, { env, timeout: TIMEOUT_MS }));
     try {
-      await watch.git("read-tree", "HEAD");
+      // A copy of the task's index knows which files are unchanged, so the first look does not read all of them.
+      copyFileSync(own, env.GIT_INDEX_FILE);
       await watch.settle();
     } catch (error) { watch.close(); throw error; }
     return watch;
