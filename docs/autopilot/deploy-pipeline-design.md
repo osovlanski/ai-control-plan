@@ -758,6 +758,8 @@ new commit, so that CI runs again. A branch that ever had a pull request into an
 - **It starts the checks on `main` itself.** GitHub starts no push workflow for a merge made with that token, so the
   script starts CI and deploy-readiness by `workflow_dispatch`. If that fails, a later run finds a `main` without checks
   and starts them.
+- **The schedule is only a safety net.** GitHub starts it late or skips it: one run in the first six hours. A pull
+  request that leaves draft after its CI ended may wait for hours. Actions, merge-lane, "Run workflow" looks at once.
 - **To hold one pull request:** make it a draft. **To stop the lane:** GitHub, Actions, merge-lane, "Disable workflow".
   To stop the installs too: the freeze file (12.3).
 

@@ -1703,19 +1703,20 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A test that needs a port before it listens takes it from `vitest.ports.ts`. A closed port from the system's own range can go to a parallel test first.
 - `ci.yml` runs the api suite in four parts and the other packages in a fifth job. `check` is still the one result that branch protection and `aos-deploy` read; `deploy-gate.test.ts` fails when a job is missing from it or the parts do not add up.
 - To look for load failures, run the api suite with `--maxWorkers=10` on 4 cores: 48 tests failed before this change (5 of them because the container had no `setfacl`) and none after. `apt-get install acl` first.
-## 2026-12-24: every pull request carries a card in plain Hebrew (PROPOSED)
+## 2026-12-24: every pull request carries a card in plain Hebrew (SHIPPED)
 
 - Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.
 - A file cannot name the commit that holds it, so a card names a hash of the files that the pull request leaves changed. A change to one of them makes the card out of date. Merging `main` does not, unless it changed one of the same files.
 - A card is never a gate for `aos-deploy`. The ordinary merge lane requires one (next section).
 - The PNG stays in git history for good, hence the limit of 400 KB. A card without a screenshot is about 70 KB.
 
-## 2026-12-24: two merge lanes, and D-10 changes (PROPOSED)
+## 2026-12-24: two merge lanes, and D-10 changes (SHIPPED)
 
-- Decided by itay: an ordinary change with green checks and a card merges and installs by itself. Database, dependencies, server settings, deploy tools, CI, sign-in, permissions, approvals and admission wait for his click. Agent instructions and `os/*` branches do too, from D-10's own conditions. In effect once he merges the pull request that carries this.
+- Decided by itay: an ordinary change with green checks and a card merges and installs by itself. Database, dependencies, server settings, deploy tools, CI, sign-in, permissions, approvals and admission wait for his click. Agent instructions and `os/*` branches do too, from D-10's own conditions. In effect since he merged #639 on 2026-12-25, and on the box since its manual upgrade to `fa95271` that morning.
 - Leaving draft now means "ready to go live". A finished pull request that must wait has to stay a draft.
 - The merge is made by a workflow with its own run token, not by an agent and not with a token of itay's. Two results: `merged_by` tells it from his click, so the box can judge it again, and GitHub starts no push run for it, so the workflow starts CI and deploy-readiness on `main` itself.
 - The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
+- GitHub starts the 15-minute schedule far less often than that: one run in the first six hours. The lane normally wakes when a CI run ends. A pull request that leaves draft after its CI ended may wait for hours; Actions, merge-lane, "Run workflow" looks at once.
 
 ## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
 
