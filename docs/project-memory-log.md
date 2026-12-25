@@ -1792,6 +1792,16 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
 - A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.
 
+## 2026-12-25: small, low-risk tasks run on Sonnet, the rest on the default (API 2.62) (SHIPPED)
+
+- Everything ran on Opus, because the plane picks an account and the model was the first one that account lists. itay's decision: small, low-risk work on Sonnet, the rest on Opus.
+- `readTaskSize` (`task-size-v1`, core) reads the request's text, English and Hebrew. A task must say it is small: a mechanical edit, text only, a plain question, "a small helper", or one named file. Risk, a sensitive area, wide or hard work, several jobs, a long request or the `best-quality` profile keep the default. Unsure keeps the default. The line follows Anthropic's guidance: Sonnet for "lighter, well-scoped tasks", a larger model for subtle bugs, unfamiliar ground and architecture.
+- It is a source of its own in `pickModel` (`task-size`), under every pin and under an applied K13 choice. It is NOT K13: no score, price or activation gate is involved, and K13 stays in shadow.
+- Work that failed the plane's checks or filled its context goes back to the default. Left out: reviews, fix rounds of a review, the agent user's work, cost routing.
+- On by default, because the owner asked for the behaviour. `models.smallTaskRule: false` turns it off.
+- Codex has no entry in `SMALL_TASK_MODELS`: its accounts list no models here. Effort is unchanged, so a small fix can still be planned at high effort.
+- Cockpit's vendored `run-estimate` schema is older than `modelSelection` itself, so it already flags the plane's estimates as unknown shape. It needs a new pin after this merges.
+
 ## 2026-12-25: missions start from origin's current code (SHIPPED)
 
 - The box works from a clone nobody pulls. Its local `main` stood at 747e8e7 (2026-11-14) while `origin/main` moved on, and every task branch was cut at HEAD, so missions silently built on six-week-old code.

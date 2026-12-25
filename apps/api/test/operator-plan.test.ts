@@ -101,12 +101,12 @@ describe("GET /api/tasks/:id/plan", () => {
     await boot({ enabled: true, configure: (c) => { cfg = c; } });
     expect((await plan(parent())).parts.map((x) => x.expected)).toEqual([null, null]);
     const deps = { db: rig!.db, config: cfg, registry: rig!.built.registry, now: () => new Date() };
-    expect(standingDefault(deps, "auto")).toEqual({ assistantId: A, model: "fake-1" });
+    expect(standingDefault(deps, { goal: "Add a dark mode", constraints: [], profile: "auto" })).toEqual({ assistantId: A, model: "fake-1" });
     deps.config.models.selection.enabled = true;
-    expect(standingDefault(deps, "auto")).toBeNull();
+    expect(standingDefault(deps, { goal: "Add a dark mode", constraints: [], profile: "auto" })).toBeNull();
     deps.config.models.selection.enabled = false;
     deps.config.models.costRouting = { preferLowerCost: true };
-    expect(standingDefault(deps, "auto")).toBeNull();
+    expect(standingDefault(deps, { goal: "Add a dark mode", constraints: [], profile: "auto" })).toBeNull();
   });
 
   it("says why a plan cannot be applied", async () => {

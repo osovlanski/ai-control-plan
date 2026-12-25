@@ -277,7 +277,11 @@
 // that would cover (`rememberable`: `command` = the exact same command, `edits` = file edits inside the worktree, null = it
 // can only be answered once) and whether it holds now (`remembered`). `kind: "approval.forget"` with the `requestId` takes it
 // back. A call that hits a tool-gate floor always asks. Session approvals also carry `answers`. Harness sessions only.
-export const CONTROL_PLANE_API_VERSION = "2.61";
+// 2.62 (additive, no migration): small, low-risk work that nobody pinned runs on a lighter model of the chosen assistant (Claude
+// Code: `sonnet`). The routing explanation says so in `taskSize` (`task-size-v1`: small or not, and the rule), and a model's
+// `source` may be `task-size` in every readout and in `runs.model_requested_source`. A plan part's `expected` may carry
+// `because: "task-size"`. Off with `models.smallTaskRule: false`.
+export const CONTROL_PLANE_API_VERSION = "2.62";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

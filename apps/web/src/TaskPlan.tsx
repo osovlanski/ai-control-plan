@@ -42,7 +42,7 @@ export function partEffort(effort: string | null, appliesEffort: boolean): strin
 /** Pure: which model runs a part, or why none is named yet. */
 export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal" | "expected">): string {
   if (p.proposal) return `${modelName(p.proposal.model)} on ${p.proposal.assistantId}`;
-  if (p.expected && p.modelStatus !== "ranked") return `${modelName(p.expected.model)} on ${p.expected.assistantId} (${DEFAULTED[p.modelStatus]})`;
+  if (p.expected && p.modelStatus !== "ranked") return `${modelName(p.expected.model)} on ${p.expected.assistantId} (${p.expected.because === "task-size" ? "small, low-risk part" : DEFAULTED[p.modelStatus]})`;
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
