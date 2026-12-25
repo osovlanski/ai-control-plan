@@ -1,7 +1,7 @@
 import type { TaskDetail, TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
 import { modelIdentityView, verificationCheckView, verificationVerdict } from "../orbital.js";
 import { modelName } from "./model-catalog.js";
-import { isReasoning, isReply, messageText, replyText } from "./ProjectPlan.js";
+import { isReply, messageText, replyText } from "./ProjectPlan.js";
 
 /** What the chat says about one mission, read from the plane's own records. Nothing here is a second state. */
 
@@ -134,18 +134,6 @@ export function stepLabel(e: Pick<TaskEvent, "type" | "payload">): string {
   if (e.type.startsWith("approval.")) return "Approval answered";
   if (e.type === "error") return "Hit an error";
   return e.type.replaceAll(".", " · ").replaceAll("_", " ");
-}
-
-const LIVE: Record<string, string> = {
-  "Read files": "Reading files", "Edited files": "Editing files", "Changed a file": "Editing files",
-  "Ran a command": "Running a command", "Ran tests": "Running tests", "Used a tool": "Using a tool",
-};
-
-/** What a running agent is doing now, from its newest step; null when no step says so. */
-export function liveStep(steps: readonly TaskEvent[]): string | null {
-  const last = steps.at(-1);
-  if (!last) return null;
-  return isReasoning(last) ? "Thinking" : last.type === "message" ? null : LIVE[stepLabel(last)] ?? null;
 }
 
 /** A run that ended well: the session state, and the older run vocabulary. */

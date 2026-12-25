@@ -211,9 +211,16 @@ export async function boot(
   };
 }
 
+/** The full record behind an answer: show the steps, then "All details". */
+export async function openAllDetails(page: Page) {
+  const steps = page.getByRole("button", { name: /(Show|Hide) steps/ });
+  if ((await steps.getAttribute("aria-expanded")) !== "true") await steps.click();
+  await page.getByRole("button", { name: "All details", exact: true }).click();
+}
+
 /** Everything behind the answer lives in one panel; open it on a tab. */
 export async function openPanel(page: Page, tab: "Steps" | "Checks" | "Agent" | "Usage") {
-  await page.getByRole("button", { name: /How it got here/ }).click();
+  await openAllDetails(page);
   await page.getByRole("group", { name: "Details to show" }).getByRole("button", { name: tab }).click();
 }
 

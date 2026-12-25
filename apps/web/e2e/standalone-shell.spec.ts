@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { boot, A, type Harness, openPanel, showDiagnostics } from "./harness.js";
+import { boot, A, type Harness, openAllDetails, openPanel, showDiagnostics } from "./harness.js";
 
 let h: Harness;
 const captures = fileURLToPath(new URL("../../../docs/ui/assets/standalone-shell/", import.meta.url));
@@ -62,12 +62,12 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   // The run's own records are one press away, not in the conversation.
   const panel = page.getByRole("complementary", { name: "How it got here" });
   await expect(page.getByLabel("Mission transcript")).not.toContainText("run · ended");
-  await result.getByRole("button", { name: /How it got here/ }).click();
+  await openAllDetails(page);
   await panel.getByText(/^Run log/).click();
   await expect(panel).toContainText("run · ended");
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await expect(result.getByRole("button", { name: /How it got here/ })).toBeFocused();
+  await expect(result.getByRole("button", { name: "All details", exact: true })).toBeFocused();
   const count = await page.getByLabel("Mission transcript").locator("p").count();
   await page.reload();
   await expect(page.getByLabel("Mission transcript").locator("p")).toHaveCount(count);

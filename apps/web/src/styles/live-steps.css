@@ -1,0 +1,62 @@
+/* The agent's steps in the Missions chat: one line, and under it the steps with their code when asked for.
+   Tokens only (tokens.css); loaded after chat.css. The line being worked on is the only thing that moves. */
+
+.live { display: grid; min-width: 0; }
+.live button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.live button:focus-visible, .live pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.live-toggle { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; margin: 0 -10px; padding: 4px 10px; border-radius: 12px; }
+.live-toggle:hover, button.live-row:hover { background: var(--surface); }
+.live-line { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.live-now { min-width: 0; font-size: 16px; color: var(--text); overflow-wrap: anywhere; }
+.live-now.is-running { background: linear-gradient(90deg, var(--text-2) 35%, var(--text) 50%, var(--text-2) 65%) 0 0 / 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: live-sweep 2.2s linear infinite; }
+@keyframes live-sweep { from { background-position: 120% 0; } to { background-position: -60% 0; } }
+.live-facts { font-size: 14px; color: var(--text-2); }
+.live-clock, .live-agent { font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.live-label { flex: none; font-size: 13px; color: var(--accent); }
+.live-toggle .live-chevron { color: var(--accent); }
+.live-chevron { flex: none; width: 16px; height: 16px; margin-left: auto; color: var(--text-3); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform var(--t-fast) var(--ease); }
+.live-toggle .live-chevron { margin-left: 0; }
+[aria-expanded="true"] > .live-chevron { transform: rotate(180deg); }
+
+.live-steps { display: grid; min-width: 0; padding: 4px 0 6px; }
+.live-steps ol { list-style: none; margin: 0; padding: 0; }
+.live-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; position: relative; animation: live-in .28s var(--ease); }
+@keyframes live-in { from { opacity: 0; transform: translateY(5px); } }
+.live-icon { width: 18px; height: 18px; margin: 13px auto 0; fill: none; stroke: var(--text-3); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.live-step.is-working > .live-icon { stroke: var(--accent); }
+.live-step.is-failed > .live-icon { stroke: var(--tone-failed); }
+.live-step:not(:last-child)::before { content: ""; position: absolute; left: 12px; top: 37px; bottom: -7px; width: 1px; background: var(--line-strong); }
+.live-row { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 8px; border-radius: var(--r-2); font-size: 14px; color: var(--text); }
+.live-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-step:is(.is-thought, .is-note) .live-title { color: var(--text-2); }
+.live-added, .live-removed { flex: none; font-family: var(--font-mono); font-size: 13px; color: var(--tone-complete); }
+.live-removed, .live-failed, .live-error { color: var(--tone-failed); }
+.live-failed { flex: none; font-size: 13px; }
+.live-body { display: grid; gap: 8px; padding: 0 8px 10px; min-width: 0; }
+.live-body .rich-text, .live-body .rich-text :is(p, li) { font-size: 14px; color: var(--text-2); }
+.live-error, .live-note { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-note { padding: 8px 0; color: var(--text-2); }
+
+.live-code { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-rail); overflow: hidden; text-align: left; }
+.live-code-head { max-height: 8.5em; overflow-y: auto; padding: 8px 14px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-code pre { margin: 0; padding: 8px 0; max-height: 340px; overflow: auto; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 13px; line-height: 1.65;
+  color: var(--text-2); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.live-code code { display: block; width: max-content; min-width: 100%; font: inherit; background: none; padding: 0; }
+.live-code code > span { display: block; padding: 0 14px; white-space: pre; }
+.live-code i { display: inline-block; width: 16px; font-style: normal; user-select: none; }
+.live-code .is-added { color: var(--text); background: color-mix(in srgb, var(--tone-complete) 11%, transparent); }
+.live-code .is-added i { color: var(--tone-complete); }
+.live-code .is-removed { color: var(--text); background: color-mix(in srgb, var(--tone-failed) 12%, transparent); }
+.live-code .is-removed i { color: var(--tone-failed); }
+.live-code > p { margin: 0; padding: 6px 14px 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); }
+.live-details { justify-self: start; min-height: 44px; margin-left: 34px; padding: 0 8px; border-radius: var(--r-2); }
+.live .live-details { color: var(--accent); font-size: 13px; }
+.live-details:hover { text-decoration: underline; }
+
+@media (prefers-reduced-motion: reduce) {
+  .live-step { animation: none; }
+  .live-now.is-running { animation: none; background: none; color: var(--text); }
+  .live-chevron { transition: none; }
+}

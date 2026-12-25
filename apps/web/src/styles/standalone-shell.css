@@ -101,7 +101,7 @@
   .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }
   /* An open mission owns the phone: its history slides over it from a button in the header. */
   .shell-mission-bar .shell-history-open { display: grid; }
-  /* No room beside the title and the state; "Open all details" under How it got here is the same link. */
+  /* No room beside the title and the state; "Open all details" in the All details panel is the same link. */
   .shell-mission-bar nav { display: none; }
   .has-mission .shell-history { display: none; }
   .has-mission.is-history-open .shell-history { display: block; position: fixed; inset: 0 auto 0 0; z-index: 30; box-sizing: border-box; width: min(88vw, 360px);

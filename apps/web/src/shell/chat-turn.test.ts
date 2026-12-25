@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { askedQuestions, approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
+import { askedQuestions, approvalAsk, agentName, chatTurn, checksLabel, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown> | null = null, summary = type): TaskEvent =>
@@ -21,12 +21,7 @@ describe("a mission as a chat turn", () => {
     expect(chatTurn([thought], true).reply).toBeUndefined();
   });
   it("a direct answer has no steps", () => expect(chatTurn([answer, ended], true).steps).toEqual([]));
-  it("says what the agent does now from its newest step, and nothing it cannot tell", () => {
-    expect(liveStep([read])).toBe("Reading files");
-    expect(liveStep([read, ev("tool.started", { tool: "Bash" })])).toBe("Running a command");
-    expect(liveStep([thought])).toBe("Thinking");
-    expect(liveStep([note])).toBeNull();
-    expect(liveStep([])).toBeNull();
+  it("names a tool it does not know plainly", () => {
     expect(stepLabel(ev("tool.started", { tool: "mcp__x__y" }))).toBe("Used a tool");
   });
 });

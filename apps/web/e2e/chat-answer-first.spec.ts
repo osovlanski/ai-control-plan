@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { FakeAdapter, type FakeScript } from "@agent-plane/adapters";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, type Harness } from "./harness.js";
+import { boot, openAllDetails, type Harness } from "./harness.js";
 
 const CLAUDE = "personal-claude", CODEX = "personal-codex";
 const say = (text: string) => ({ type: "message" as const, summary: text.slice(0, 200), payload: { text } });
@@ -59,7 +59,6 @@ async function open(context: BrowserContext, id: string, width: number, height: 
   return page;
 }
 const composer = (page: Page) => page.getByRole("form", { name: "Continue this chat" });
-const how = (page: Page) => page.getByRole("button", { name: /How it got here/ });
 const panel = (page: Page) => page.getByRole("complementary", { name: "How it got here" });
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
 
@@ -73,23 +72,24 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     await expect(reply).toHaveText("1 + 1 = 2.");
     await page.screenshot({ path: info.outputPath("answer.png") });
     await expect(reply).toBeInViewport({ ratio: 1 });
-    const answer = await box(page, ".chat-reply"), dock = await box(page, ".shell-thread-dock"), line = await box(page, ".chat-how");
+    const answer = await box(page, ".chat-reply"), dock = await box(page, ".shell-thread-dock"), line = await box(page, ".live-toggle");
     expect(answer.y).toBeGreaterThanOrEqual(0);
-    expect(line.y + line.height).toBeLessThanOrEqual(dock.y);
+    expect(line.y + line.height).toBeLessThanOrEqual(answer.y);
     expect(dock.y - (answer.y + answer.height)).toBeLessThan(140);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (name === "phone") expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), "nothing to scroll").toBeLessThanOrEqual(0);
     // The conversation is the question, the answer and one line; the evidence is not in it.
     await expect(page.locator(".mission-conversation")).not.toContainText(/verification|execution|session|0 steps/i);
-    await expect(page.locator(".chat-how-facts")).toHaveText(/^Done · Claude · fake-1 · (under a second|\d+ seconds?)$/);
+    await expect(page.locator(".live-facts")).toHaveText(/^Done · (under a second|\d+ seconds?)$/);
+    await expect(page.locator(".live-agent")).toHaveText("Claude · fake-1");
 
-    await how(page).click();
+    await openAllDetails(page);
     await expect(panel(page)).toContainText("It answered directly. No tools were used and no files changed.");
     await expect(panel(page).getByRole("button", { name: "Close details" })).toBeFocused();
     await page.screenshot({ path: info.outputPath("details.png") });
     await page.keyboard.press("Escape");
     await expect(panel(page)).toHaveCount(0);
-    await expect(how(page)).toBeFocused();
+    await expect(page.getByRole("button", { name: "All details", exact: true })).toBeFocused();
   });
 }
 
@@ -122,7 +122,7 @@ test("while it works, one line says what it is doing", async ({ context }, info)
   await start("working");
   const id = await mission("Look around", null);
   const page = await open(context, id, 1440, 900);
-  await expect(page.locator(".chat-waiting")).toHaveText("Reading files…");
+  await expect(page.locator(".live-now")).toHaveText("Reading files…");
   await page.screenshot({ path: info.outputPath("working.png") });
   await h.waitForState(id, "COMPLETED");
   await expect(page.locator(".chat-reply")).toHaveText("last", { timeout: 20_000 });
@@ -132,7 +132,7 @@ test("when one agent fails and another finishes, the chat says so", async ({ con
   await start(null);
   const page = await open(context, await mission("Migrate the settings page [FAKE:FAIL]"), 1440, 900);
   await expect(page.locator(".chat-takeover")).toHaveText("Claude stopped before finishing, so Codex took over.");
-  await how(page).click();
+  await openAllDetails(page);
   await expect(panel(page).getByRole("list", { name: "Steps" })).toContainText("Changed a file");
   await page.screenshot({ path: info.outputPath("takeover.png") });
 });

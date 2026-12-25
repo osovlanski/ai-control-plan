@@ -1760,6 +1760,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
 - Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
 
+## 2026-12-25: the chat shows the agent's steps with their code (SHIPPED)
+
+- itay asked for more detailed thinking in the chat, with code, shown and hidden at will. One line over the answer replaces "How it got here" there; the steps open in place, and the old panel stays behind "All details".
+- The adapters used to drop what a tool returned. Claude command output and the reason a tool failed are now kept, up to 4,000 characters, and so is Codex's diff on the app-server path. They go through the same redaction before they are saved. What a Read or a search returned is still never kept: the person has the file, and the database should not.
+- Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
+- The Codex SDK path gives no diff, only the path and kind of a change.
+- Event payload fields are additive, so there is no API version step.
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
