@@ -1,5 +1,6 @@
 import type { TaskDetail, TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { verificationCheckView, verificationVerdict } from "../orbital.js";
+import { modelIdentityView, verificationCheckView, verificationVerdict } from "../orbital.js";
+import { modelName } from "./model-catalog.js";
 import { isReasoning, isReply, messageText, replyText } from "./ProjectPlan.js";
 
 /** What the chat says about one mission, read from the plane's own records. Nothing here is a second state. */
@@ -30,6 +31,15 @@ export function agentName(assistantId: string | null | undefined): string {
   if (id.includes("codex")) return "Codex";
   if (id.includes("cursor")) return "Cursor";
   return assistantId || "Agent";
+}
+
+/** The model and effort a run really has, such as ["Opus 5.6", "high effort"]. What nobody reported is left out, never guessed from the plan. */
+export function runModel(identity: TaskDetail["runs"][number]["modelIdentity"], observed: string): string[] {
+  const view = modelIdentityView(identity, observed);
+  return [
+    ...(view.servedKnown ? [modelName({ modelId: view.served, provider: "" }).replace(/^Claude /, "").replace(/ \(.*\)$/, "")] : []),
+    ...(identity?.reportedEffort ? [`${identity.reportedEffort} effort`] : []),
+  ];
 }
 
 /** What an approval asks for, in plain words. `subject` is the exact command or file, so nothing is approved unseen. */

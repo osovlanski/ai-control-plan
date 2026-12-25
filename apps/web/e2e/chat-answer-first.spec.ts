@@ -81,7 +81,7 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     if (name === "phone") expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), "nothing to scroll").toBeLessThanOrEqual(0);
     // The conversation is the question, the answer and one line; the evidence is not in it.
     await expect(page.locator(".mission-conversation")).not.toContainText(/verification|execution|session|0 steps/i);
-    await expect(page.locator(".chat-how-facts")).toHaveText(/^Done · Claude · (under a second|\d+ seconds?)$/);
+    await expect(page.locator(".chat-how-facts")).toHaveText(/^Done · Claude · fake-1 · (under a second|\d+ seconds?)$/);
 
     await how(page).click();
     await expect(panel(page)).toContainText("It answered directly. No tools were used and no files changed.");
