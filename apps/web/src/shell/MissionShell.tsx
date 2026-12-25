@@ -3,7 +3,7 @@ import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration
 import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
 import { LiveSteps } from "./LiveSteps.js";
 import { filesChanged } from "./live-steps.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
@@ -50,6 +50,17 @@ export function StatusLine({ state, assistantId, at, href, label, extra }: {
 }
 
 /**
+ * Shows the end of a turn above the composer, or its start when it is longer than the screen. What waits for
+ * your answer is the last thing in the turn, so it is what must be on screen.
+ */
+export function showTurn(turn: HTMLElement) {
+  const el = turn.querySelector<HTMLElement>(".shell-approval") ?? turn;
+  el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.6 ? "start" : "end" });
+}
+/** You are reading the end of the chat. `added` is the height of what was just put there. */
+export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - added - 240;
+
+/**
  * One mission as a chat turn: what you asked, one line that says what the agent does or did (LiveSteps), then
  * its answer. The steps and their code are one press away, so a one-line answer reads as one line.
  */
@@ -62,6 +73,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  // Said while nothing waits for you: beside a new ask it would read as if that one was answered.
+  const [sent, setSent] = useState("");
   useEffect(() => {
     let disposed = false;
     const load = async () => {
@@ -99,15 +112,28 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     finally { setBusy(false); }
   };
   const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
-    setBusy(true); setNotice("");
+    setBusy(true); setNotice(""); setSent("");
     try {
       await api.approve(task.id, requestId, approved, reply);
       setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setNotice(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
+      setSent(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
       setRevision(r => r + 1); onChanged();
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
   };
+  // A new ask comes into view, unless you scrolled away to read. What was said about the previous one is over.
+  const turn = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  const asking = snapshot ? pending[0]?.id : undefined;
+  useEffect(() => {
+    if (loading || !snapshot) return;
+    const card = turn.current?.querySelector<HTMLElement>(".shell-approval");
+    if (asking !== undefined && turn.current && card) {
+      setNotice("");
+      if (!opened.current || atChatEnd(card.offsetHeight)) showTurn(turn.current);
+    }
+    opened.current = true;
+  }, [asking, loading, !snapshot]);
   const route = snapshot?.routing.at(-1);
   const noAssistant = route?.explanation.ruleFired === "no-eligible-candidate";
   const attachedApps = snapshot?.detail.attachedApps ?? [];
@@ -139,8 +165,6 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     </div>}
     {loading && <p role="status" className="sr-only">Checking for approvals…</p>}
     {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
-    {approvals}
-    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     <div className="chat-turn chat-turn-user shell-user-goal">
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
@@ -160,7 +184,9 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         {snapshot && <ProjectPlan events={snapshot.events} />}
       </div>
     </div>
-    <p className="shell-notice" role="status">{finished ? "" : notice}</p>
+    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
+    {approvals}
+    <p className="shell-notice" role="status">{finished ? "" : notice || (pending.length ? "" : sent)}</p>
   </div>;
 }
 

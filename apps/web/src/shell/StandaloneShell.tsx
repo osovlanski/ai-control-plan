@@ -7,7 +7,7 @@ import { executionRead, missionState, type Mission } from "../board/execution.js
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
 import { OrbitalField } from "../board/OrbitalField.js";
 import { actualLifecycle, contextPercent, describeState, fieldPulse, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
-import { MissionConversation } from "./MissionShell.js";
+import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED } from "./chat-turn.js";
 import { MissionHistory } from "./MissionHistory.js";
@@ -84,12 +84,9 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
   useEffect(() => {
     const el = turn.current;
     if (finished === null || !el) return;
-    const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 240;
-    if (seen.current && !atEnd) return;
+    if (seen.current && !atChatEnd()) return;
     seen.current = true;
-    // A pending approval leads the turn and must stay on screen, so nothing scrolls past it.
-    if (el.querySelector(".shell-approval")) return;
-    el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.6 ? "start" : "end" });
+    showTurn(el);
   }, [finished, chatRead]);
   const controls = `#/missions/${encodeURIComponent(taskId)}`;
   if (error) return <div className="shell-mission-unavailable"><h1>Mission unavailable</h1><p role="alert">{error}. Execution and delivery state cannot be confirmed.</p>

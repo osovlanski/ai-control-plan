@@ -1785,3 +1785,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The rollback is code only, on purpose. Restoring the database would drop the work since the backup, needs a stopped plane and stops the Autopilot. The new table stays, unused.
 - So a fix after a rollback must not edit that migration: it already ran on the box and would not run again. The deploy compares and refuses. Write a new migration.
 - A new table that points at an existing one needs that table in `KEPT_TABLES` (`deploy-classify.mjs`), else the range is manual.
+
+## 2026-12-25: what waits for an answer stands at the end of the chat (SHIPPED)
+
+- itay's first real question on the box was answered and reached Claude (mission AG-my383fhn1). The card stood above his own message, though, as if it came first. It is now the last thing in the turn, above the composer; a new one scrolls into view unless you scrolled away to read.
+- "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
+- A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.

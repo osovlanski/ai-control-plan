@@ -3,14 +3,16 @@
 .shell-history { padding: 24px 18px; border-right: 1px solid var(--line); min-width: 0; }
 .shell-history-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 20px; }
 .shell-history-heading h2 { font-size: 16px; font-weight: 500; }
-.shell-history nav { display: grid; gap: 6px; max-height: 70dvh; overflow: auto; padding: 4px; }
-.shell-history nav a { display: grid; gap: 6px; text-decoration: none; padding: 12px; border-left: 2px solid transparent; border-radius: 4px; color: var(--text-2); overflow-wrap: anywhere; }
+.shell-history nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 70dvh; overflow: auto; padding: 4px; }
+.shell-history nav a { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; text-decoration: none; padding: 12px; border-left: 2px solid transparent; border-radius: 4px; color: var(--text-2); overflow-wrap: anywhere; }
 .shell-history nav a[aria-current] { background: var(--surface-2); color: var(--text); }
-.shell-history nav strong { font-weight: 500; font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; }
+.shell-history nav strong { font-weight: 500; font-size: 14px; display: flex; align-items: center; min-width: 0; }
+/* One line, cut at its end and not at a word: a long second word must not leave only "Use…". */
+.shell-history nav strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-history nav .mission-status { display: flex; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .shell-history nav .mission-status-label, .shell-history-id { white-space: nowrap; }
 .shell-history-id { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text-3); }
-.shell-history-group { display: grid; gap: 6px; }
+.shell-history-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .shell-history-group + .shell-history-group { margin-top: 8px; }
 .shell-history-group h3 { margin: 0; padding: 4px 12px 0; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
 .shell-history-needs-you h3 { color: var(--status-waiting); }
@@ -130,7 +132,7 @@
 }
 
 /* Finished, not opened yet: deliberately quieter than the needs-you badge (no accent fill, no motion). */
-.shell-history-unseen { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--text-3); vertical-align: middle; }
+.shell-history-unseen { flex: none; width: 7px; height: 7px; margin-inline-start: 7px; border-radius: 50%; background: var(--text-3); }
 .os-nav { position: relative; }
 .os-nav-unseen { margin-left: auto; min-width: 20px; padding: 1px 6px; border: 1px solid var(--text-3); border-radius: 999px; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; line-height: 16px; text-align: center; }
 @media (max-width: 760px) {
