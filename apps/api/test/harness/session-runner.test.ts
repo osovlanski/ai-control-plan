@@ -534,7 +534,7 @@ describe("provider failure normalization", () => {
 });
 
 describe("RunSpec gate + idempotency key (§6)", () => {
-  it("passes toolPolicy and runControl.executionRequestId to the adapter", async () => {
+  it("passes toolPolicy, the idempotency key and the plane's session id to the adapter", async () => {
     let seen: unknown;
     const fake = new FakeAdapter("a1" as AssistantId);
     const realStart = fake.start.bind(fake);
@@ -547,7 +547,7 @@ describe("RunSpec gate + idempotency key (§6)", () => {
     );
     expect(seen).toMatchObject({
       toolPolicy: { mode: "audit", deny: ["rm"] },
-      runControl: { executionRequestId: "erq_1" },
+      runControl: { executionRequestId: "erq_1", sessionId: expect.any(String) },
     });
   });
 });
@@ -723,7 +723,7 @@ describe("isolation tiers (§3)", () => {
     // The probe gets the EFFECTIVE launch spec, not the bare request runSpec.
     expect(probedSpec).toMatchObject({
       prompt: "do the thing",
-      runControl: { executionRequestId: "erq_1" },
+      runControl: { executionRequestId: "erq_1", sessionId: expect.any(String) },
     });
   });
 

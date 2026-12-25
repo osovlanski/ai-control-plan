@@ -1333,7 +1333,7 @@ class RunContext {
         p.tools.allow || p.tools.deny || p.tools.mode === "preventive"
           ? { allow: p.tools.allow, deny: p.tools.deny, mode: p.tools.mode }
           : undefined,
-      runControl: { executionRequestId: this.request.executionRequestId },
+      runControl: { executionRequestId: this.request.executionRequestId, sessionId: this.sessionId },
       ...(this.verifiedProfile ? { profile: this.verifiedProfile } : {}),
       // The scope is named after the attempt (qcq-04b, packet 2.6.1), so a stop, a crash reap and the
       // exit proof can address it; a session with no attempt keeps the session's name.

@@ -41,6 +41,8 @@ interface ClaudeRunState {
   advertisedMaxTokens?: number;
   /** Present only in live-input mode (see `ClaudeAdapterOptions.liveInput`). */
   live?: LiveInputChannel;
+  /** The plane's id for this run, when the Harness launched it: not the run id this adapter minted. */
+  sessionId?: string;
   /** Bind client telemetry to the requested session or the first init on a fresh query. */
   effortSessionRef?: string;
   /** The CLI process this adapter spawned for the run (kernel liveness, F1/F2). */
@@ -229,6 +231,7 @@ export class ClaudeAdapter implements AgentAdapter {
       pendingTools: new Map(),
       ...(run.profile ? { profile: run.profile } : {}),
       ...(agent ? { agent } : {}),
+      ...(run.runControl?.sessionId ? { sessionId: run.runControl.sessionId } : {}),
       ...(run.scope ? { scope: run.scope.unit } : {}),
     };
     this.runs.set(runId, state);
@@ -405,16 +408,19 @@ export class ClaudeAdapter implements AgentAdapter {
    * run that is not in live-input mode or has already settled — which is what
    * makes the session-input capability manifest able to answer truthfully
    * instead of assuming a process is there.
+   *
+   * `sessionId` is the plane's id. For a run the Harness launched it is the one in `runControl`; without
+   * the Harness the plane uses the run id this adapter returned.
    */
-  liveSession(runId: string): ClaudeLiveSession | undefined {
-    const live = this.runs.get(runId)?.live;
+  liveSession(sessionId: string): ClaudeLiveSession | undefined {
+    const live = (this.runs.get(sessionId) ?? [...this.runs.values()].find((run) => run.sessionId === sessionId && run.live))?.live;
     if (!live) return undefined;
     return {
       providerSessionRef: live.providerSessionRef,
       cwd: live.cwd,
       alive: () => !live.closed,
       push: (uuid, text) => {
-        if (live.closed) throw new NotSupportedError(`live input pushed to settled run ${runId}`);
+        if (live.closed) throw new NotSupportedError(`live input pushed to settled run ${sessionId}`);
         live.pending.push(userMessage(uuid, text, live.providerSessionRef));
         live.wake?.();
       },

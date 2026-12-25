@@ -125,6 +125,7 @@ import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
 import { registerMissionIdeas } from "./modules/mission-ideas.js";
+import { registerLostAnswers } from "./modules/lost-answer.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
 import { MemoryProposals, parseMemoryFeedQuery, readMemoryProposalPage } from "./modules/memory-proposals.js";
@@ -386,6 +387,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     });
   }
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
+  registerLostAnswers(app);
   const missionIdeas = registerMissionIdeas(app, db, now);
   for (const warning of config.warnings ?? []) app.log.warn(warning);
   const read = {
