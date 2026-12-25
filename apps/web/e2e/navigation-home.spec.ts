@@ -122,7 +122,7 @@ test("a colour theme changes the screen at once, on every page, and survives a r
     const key = name.toLowerCase();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await go("#/settings");
-    await themes.getByText(name, { exact: true }).click();
+    await themes.locator("label", { hasText: name }).click();
     await expect(body).toHaveCSS("background-color", background);
     await shot(`${key}-settings-1440`);
     await page.reload();
