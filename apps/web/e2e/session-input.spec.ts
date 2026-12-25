@@ -48,18 +48,18 @@ test("records one durable input per client key and never claims unproven deliver
   ).toBe(0);
 });
 
-test("a send whose answer is lost keeps the text, and pressing Send again leaves one message", async ({ context }) => {
+test("a lost send is repeated by itself; when that fails too the text stays, and Send again leaves one message", async ({ context }) => {
   const api = await h.privileged();
   const id = (await (await api.post("/api/tasks", { data: { goal: "Review the migration [FAKE:APPROVAL]" } })).json()).taskId;
   await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
   const page = await h.openApp(context);
   await page.goto(`${h.origin}/#/shell/${id}`);
   await page.reload();
-  // The first request never reaches the plane, so only the browser can say what happened.
-  let lose = true;
+  // A press sends up to three times. None of these reaches the plane, so only the browser can say what happened.
+  let lose = 3;
   await page.route("**/api/sessions/*/inputs", (route, request) => {
-    if (request.method() !== "POST" || !lose) return route.fallback();
-    lose = false;
+    if (request.method() !== "POST" || lose === 0) return route.fallback();
+    lose -= 1;
     return route.abort();
   });
   const composer = page.getByRole("textbox", { name: "Reply to the agent" });
@@ -72,4 +72,13 @@ test("a send whose answer is lost keeps the text, and pressing Send again leaves
   await expect(composer).toHaveValue("");
   await expect(page.getByRole("region", { name: "Your replies" }).getByText("use port 8080")).toHaveCount(1);
   expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(1);
+
+  // One lost request is not the person's problem: the same press gets the message through.
+  lose = 1;
+  await composer.fill("and keep the logs");
+  await composer.press("Enter");
+  await expect(composer).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Your replies" }).getByText("and keep the logs")).toHaveCount(1);
+  expect(lose).toBe(0);
+  expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(2);
 });
