@@ -6,7 +6,7 @@
  * a minute and a freshly mounted view had no last-good data to show.
  *
  * This drives the real remote rig at the DEFAULT limit: owner sign-in, then a walk over Missions,
- * Overview Summary, Processes, Map and back, for longer than one rate window. It asserts no read is
+ * Overview Orbit, Processes, Orbit with both panels open and back, for longer than one rate window. It asserts no read is
  * refused, the board reads stay inside one shared cycle, the missions list stays populated, and a
  * hidden tab stops polling. Loopback only; no provider or account is involved.
  */
@@ -57,7 +57,7 @@ async function signIn(page: Page) {
 
 const historyRows = (page: Page) => page.getByRole("main").getByText(/^Budget mission \d{3}$/);
 
-async function overview(page: Page, view: "Summary" | "Processes" | "Map") {
+async function overview(page: Page, view: "Orbit" | "Processes") {
   await page.evaluate(() => { window.location.hash = "#/overview"; });
   const button = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: view, exact: true });
   await button.click();
@@ -77,11 +77,16 @@ test("navigation across Missions and the Overview views stays inside the default
     await page.evaluate(() => { window.location.hash = "#/shell"; });
     await expect.soft(historyRows(page).first()).toBeVisible({ timeout: 1000 });
     await page.waitForTimeout(5000);
-    await overview(page, "Summary");
+    await overview(page, "Orbit");
     await page.waitForTimeout(5000);
     await overview(page, "Processes");
     await page.waitForTimeout(5000);
-    await overview(page, "Map");
+    // Orbit again, with the full list and the evidence open under it: the most the view ever reads.
+    await overview(page, "Orbit");
+    for (const name of [/^All missions/, "Details"]) {
+      const toggle = page.locator(".orbit-tools").getByRole("button", { name });
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    }
     await page.waitForTimeout(5000);
     await page.evaluate(() => { window.location.hash = "#/shell"; });
     // A remount reads the shared last-good board at once: the list is never empty after a navigation.

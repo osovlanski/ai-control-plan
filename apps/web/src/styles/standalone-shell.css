@@ -62,10 +62,6 @@
 .shell-user-goal strong { color: var(--accent); font-size: 12px; font-weight: 500; }
 .shell-user-goal p { margin: 10px 0; white-space: pre-wrap; font-size: 16px; }
 .shell-user-goal small { color: var(--text-2); }
-.shell-orbit > summary { cursor: pointer; }
-/* The field heading is absolute inside the Overview column; in this panel it stays in flow. */
-.shell-orbit .map-heading { position: static; margin-top: 24px; }
-.shell-orbit .sphere-scene { margin-top: 0; }
 .shell-followup-off > p { margin: 0 auto 0 0; }
 .shell-followup-off { display: flex; align-items: center; gap: 8px; margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text-3); }
 /* The replies you sent while the agent worked, read back from the ledger. Absent while the

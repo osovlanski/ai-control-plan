@@ -96,14 +96,6 @@
 .shell-notice { font-size: 13px; color: var(--accent); }
 .shell-conversation-actions { display: flex; gap: 18px; align-items: center; margin-top: 14px; }
 .shell-conversation-actions .fine-print { max-width: 62ch; }
-/* Keep the spatial composition at laptop widths; stack only when labels need it. */
-@media (min-width: 1050px) and (max-width: 1200px) {
-  .orbital-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); }
-  .orbital-map { grid-column: 2; grid-row: 1/4; }
-  .inspector-summary, .inspector.empty { grid-row: 2; }
-  .overview-feeds { grid-row: 3; grid-template-columns: 1fr; }
-  .inspector-detail { grid-row: 4; }
-}
 @media (max-width: 760px) {
   .mission-conversation, .shell-proposal { padding: 14px 16px; }
   .shell-context-fields { grid-template-columns: 1fr; }

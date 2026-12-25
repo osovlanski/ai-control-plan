@@ -125,7 +125,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await showDiagnostics(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: /Select task: Unstarted draft/ }).click();
-  await expect(page.locator(".workspace-status .tone-human")).toContainText("1 need you");
+  await expect(page.getByRole("group", { name: "Filter missions" }).getByRole("button", { name: "1 needs you" })).toBeVisible();
   const body = page.getByRole("button", { name: /Select task: Review deployment/ });
   await expect(body).not.toHaveClass(/moving/);
   await body.focus();
@@ -133,7 +133,6 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   await expect(inspector.locator(".badge")).toHaveText("Approval required");
   await expect(inspector.locator(".decision-strip")).toContainText("Waits for your approval");
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("approval.png"), fullPage: true });
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await openTile(page, "Checks", /^Runs/);
@@ -148,11 +147,10 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await page.reload();
   await expect(page.locator(".task-detail-id")).toHaveText(id);
   await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await expect(page.locator(".workspace-status .tone-human")).toContainText("1 need you");
+  await expect(page.getByRole("group", { name: "Filter missions" }).getByRole("button", { name: "1 needs you" })).toBeVisible();
   await page.getByRole("button", { name: /Select task: Review deployment/ }).click();
   await expect(inspector.locator(".badge")).toHaveText("Approval required");
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
@@ -207,7 +205,9 @@ test("runtime geometry and selection remain readable across eight active mission
     await page.setViewportSize({ width, height: 1000 });
     await expect(page.locator(".orbital-body.moving").first()).toBeVisible();
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const readOverlaps = () => page.locator(".body-label").evaluateAll(labels => {
+    // Work in motion shows its name when it is selected or pointed at: ask for a second one.
+    await page.locator('.orbital-body[aria-pressed="false"]').last().focus();
+    const readOverlaps = () => page.locator(".body-label:not(.no-room)").evaluateAll(labels => {
       const boxes = labels.map(label => { const r = label.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom }; });
       return boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom).map(b => ({ a, b })));
     });
@@ -230,7 +230,7 @@ test("legacy execution without durable sessions reports unknown instead of claim
   await h.built.orchestrator.startTask(id, A);
   const page = await h.openApp(context);
   await showDiagnostics(page);
-  await expect(page.locator(".workspace-status")).toContainText("1 status unknown");
+  await expect(page.getByRole("group", { name: "Filter missions" })).toContainText("1 status unknown");
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   await expect(page.locator(".inspector .badge")).toHaveText("Runtime unknown");
 });
@@ -253,7 +253,7 @@ test("limit, handoff, and terminal states keep distinct shapes and truthful next
     await expect(page.locator(".orbital-body")).toHaveClass(new RegExp(`state-${state}`));
     await expect(page.locator(".inspector .task-id")).toHaveText(ids[state]!);
     if (state === "LIMIT_PAUSED") {
-      await expect(page.locator(".arc-blocker")).toHaveCount(1);
+      expect(await page.locator(".orbital-body").evaluate(el => getComputedStyle(el, "::after").borderTopStyle)).toBe("dashed");
       await expect(page.locator(".decision-strip")).not.toContainText("budget exhausted");
     }
     if (["COMPLETED", "FAILED", "CANCELLED"].includes(state)) await expect(page.locator(".orbital-body")).not.toHaveClass(/moving/);
@@ -261,7 +261,7 @@ test("limit, handoff, and terminal states keep distinct shapes and truthful next
   }
 });
 
-test("partial and failed reads are explicit; loading and disabled providers remain honest", async ({ context }, info) => {
+test("partial and failed reads are explicit; loading remains honest", async ({ context }, info) => {
   expectedReadFailures = true;
   h.built.tasks.create({ goal: "Read availability check" });
   let release!: () => void;
@@ -270,20 +270,17 @@ test("partial and failed reads are explicit; loading and disabled providers rema
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByRole("region", { name: "Selected task inspector" }).getByRole("heading", { name: "Reading your workspace…" })).toBeVisible();
-  await expect(page.locator(".system-overview .stat b")).toHaveText(["—", "—", "—"]);
+  await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Reading your workspace…" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Filter missions" }).getByRole("button")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("loading.png") });
   release();
   await expect(page.locator(".task-row")).toHaveCount(1);
   await context.unroute("**/api/tasks");
-  await expect(page.locator(".satellite.unavailable")).toContainText("disabled");
-  await page.screenshot({ path: info.outputPath("disabled-provider.png") });
   await context.route(/\/api\/(assistants|cooldowns|scheduler\/status)$/, route => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"Review read outage"}' }));
   await expect(page.getByText(/Unavailable reads: Provider discovery, Cooldowns/)).toBeVisible({ timeout: 10000 });
-  await expect(page.locator(".satellite")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("partial-reads.png") });
   await context.route("**/api/tasks", route => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"Review task outage"}' }));
   await expect(page.getByRole("alert").filter({ hasText: "Task refresh failed" })).toContainText("last successful snapshot", { timeout: 10000 });
-  await expect(page.getByRole("region", { name: "System overview" })).toContainText("Last successful task snapshot");
+  await expect(page.getByRole("region", { name: "Current mission" })).toContainText("Last successful snapshot");
   await page.screenshot({ path: info.outputPath("stale-tasks.png") });
 });

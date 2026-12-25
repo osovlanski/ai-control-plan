@@ -74,9 +74,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveAttribute("aria-current", "page");
   await capture(page, "completed-mission");
   await openPanel(page, "Agent");
-  await page.getByText("Orbit · this mission", { exact: true }).click();
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
-  await capture(page, "orbit");
+  await capture(page, "agent-panel");
   await page.getByRole("link", { name: "Mission details", exact: true }).first().click();
   await expect(page).toHaveURL(new RegExp(`#/missions/${task.id}$`));
   await page.goBack();
@@ -126,8 +124,6 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openPanel(page, "Agent");
-  await page.getByText("Orbit · this mission", { exact: true }).click();
-  await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
   await capture(page, "reduced-motion");
   await panel.getByRole("button", { name: "Usage", exact: true }).click();

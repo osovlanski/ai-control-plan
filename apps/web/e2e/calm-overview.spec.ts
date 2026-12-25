@@ -1,8 +1,7 @@
 /**
- * Calm Overview (ux-01, N2): the default Overview (Summary) shows one current mission and one next action; the
- * execution field, scheduler counts, routing inspector and the full register are the Map, one click (or one key
- * press) away on the header switch Summary | Processes | Map. Writing a mission happens on Missions.
- * Driven against the real in-process API.
+ * Overview, Orbit view: the globe with the missions, chips that count and filter them, one card with one
+ * next action. The full list and the recorded evidence open under it on request; Processes is the other
+ * view. Writing a mission happens on Missions. Driven against the real in-process API.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { FakeAdapter } from "@agent-plane/adapters";
@@ -32,7 +31,7 @@ async function seeded() {
   await api.dispose();
 }
 
-test("the default Overview is calm: one current mission, one next action, Summary selected and no composer", async ({ context }, info) => {
+test("the default Overview is calm: the scene, one current mission, one next action and no composer", async ({ context }, info) => {
   await seeded();
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -42,21 +41,24 @@ test("the default Overview is calm: one current mission, one next action, Summar
   await expect(current.getByText("Approval required")).toBeVisible();
   await expect(current.getByText("Needs you", { exact: true })).toBeVisible();
   await expect(current.getByRole("button", { name: "Review and decide" })).toBeVisible();
-  await expect(current.getByLabel("Mission counts")).toContainText("1 need you");
-  await expect(current.getByLabel("Mission counts")).toContainText("1 running");
+  const chips = page.getByRole("group", { name: "Filter missions" });
+  await expect(chips.getByRole("button", { name: "1 needs you" })).toBeVisible();
+  await expect(chips.getByRole("button", { name: "1 running" })).toBeVisible();
+  // Every mission is a button that says its goal and state; only the one that needs you shows its name.
+  const scene = page.getByRole("region", { name: "Task orbital map" });
+  await expect(scene.getByRole("button", { name: "Select task: Push the release branch [FAKE:APPROVAL] · Approval required" })).toHaveAttribute("aria-pressed", "true");
+  await expect(scene.getByRole("button", { name: /^Select task: / })).toHaveCount(3);
+  await expect(page.locator(".body-label:visible")).toHaveText(["Push the release branch [FAKE:APPROVAL]"]);
   // Writing happens on Missions: the Overview has no composer, only the way there.
   await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Mission shell" })).toHaveCount(0);
   const views = page.getByRole("group", { name: "Overview view" });
-  for (const [label, pressed] of [["Summary", "true"], ["Processes", "false"], ["Map", "false"]] as const) {
+  for (const [label, pressed] of [["Orbit", "true"], ["Processes", "false"]] as const) {
     await expect(views.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-pressed", pressed);
   }
   await expect(page.locator(".os-topbar").getByRole("group", { name: "Overview view" })).toHaveCount(0);
-  // Summary: no field, inspector, register or legend until the Map is asked for.
-  for (const name of ["Task orbital map", "Selected task inspector", "System overview", "Task register"]) {
-    await expect(page.getByRole("region", { name })).toHaveCount(0);
-  }
-  await expect(page.locator(".orbital-map, .map-legend")).toHaveCount(0);
+  // The evidence and the full list wait until they are asked for.
+  for (const name of ["Selected task inspector", "Task register"]) await expect(page.getByRole("region", { name })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("calm-desktop.png") });
   await page.screenshot({ path: info.outputPath("calm-desktop-full.png"), fullPage: true });
 });
@@ -97,16 +99,15 @@ test("the next action opens the mission; other missions that need you are one cl
   await h.waitForState(verify, "WAITING_INPUT");
   const page = await h.openApp(context);
   const current = page.getByRole("region", { name: "Current mission" });
-  await expect(current.getByLabel("Mission counts")).toContainText("2 need you");
+  await expect(page.getByRole("group", { name: "Filter missions" }).getByRole("button", { name: "2 need you" })).toBeVisible();
   // More than one: the badge opens the grouped Overview rather than picking one for you.
   await expect(page.locator(".os-topbar").getByRole("link", { name: "2 need you · 1 running" })).toHaveAttribute("href", "#/overview");
   const first = await current.getByRole("heading").first().textContent();
   await current.getByRole("button", { name: "1 more mission needs you" }).click();
   await expect(current.getByRole("heading").first()).not.toHaveText(first!);
   await expect(current.getByRole("button", { name: "Review and decide" })).toBeVisible();
-  // Picking a mission from the short list changes the current mission and nothing else.
-  const list = page.getByRole("region", { name: "Missions" });
-  await list.getByRole("button", { name: /Refactor the billing reconciliation/ }).click();
+  // Picking a mission on the scene changes the current mission and nothing else.
+  await page.getByRole("button", { name: /^Select task: Refactor the billing reconciliation/ }).click();
   await expect(current.getByRole("heading", { name: "Refactor the billing reconciliation" })).toBeVisible();
   await expect(current.getByRole("button", { name: "Watch this mission" })).toBeVisible();
   await current.getByRole("button", { name: "Watch this mission" }).click();
@@ -114,40 +115,78 @@ test("the next action opens the mission; other missions that need you are one cl
   await api.dispose();
 });
 
-test("the Map opens on demand by mouse or keyboard, remembers the choice, and Summary comes back", async ({ context }, info) => {
+test("the full list and the evidence open on request by mouse or keyboard, and the choice is remembered", async ({ context }, info) => {
   await seeded();
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const views = page.getByRole("group", { name: "Overview view" });
-  const map = views.getByRole("button", { name: "Map", exact: true });
-  await map.focus();
+  const all = page.getByRole("button", { name: "All missions 3" });
+  await all.focus();
   await page.keyboard.press("Enter");
-  await expect(map).toHaveAttribute("aria-pressed", "true");
-  await expect(views.getByRole("button", { name: "Summary", exact: true })).toHaveAttribute("aria-pressed", "false");
-  // The switch stays where it was, so focus stays on it.
-  await expect(map).toBeFocused();
-  await expect(page.getByRole("region", { name: "System overview" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await expect(all).toBeFocused();
   await expect(page.getByRole("region", { name: "Task register" })).toBeVisible();
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
-  // The Map replaces the calm summary: the inspector already carries the selected mission.
-  await expect(page.getByRole("region", { name: "Current mission" })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath("diagnostics-open-full.png"), fullPage: true });
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
+  // They open under the scene, which stays, with its card.
+  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("panels-open-full.png"), fullPage: true });
   // The preference is per-browser and survives a reload.
   await page.reload();
-  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
-  await expect(map).toHaveAttribute("aria-pressed", "true");
-  await views.getByRole("button", { name: "Summary", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Task orbital map" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
-  // A browser that last chose the old Shell view or open diagnostics keeps that view under its new name.
-  for (const [key, value, expected] of [["agentic-os.overview-view", "shell", "Processes"], ["agentic-os.overview-diagnostics", "open", "Map"]] as const) {
-    await page.evaluate(([k, v]) => { localStorage.clear(); localStorage.setItem(k!, v!); }, [key, value]);
+  await expect(page.getByRole("region", { name: "Task register" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
+  await all.click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Task register" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Selected task inspector" })).toHaveCount(0);
+  // A browser that last chose one of the old views opens the view that replaced it.
+  for (const [value, expected] of [["shell", "Processes"], ["summary", "Orbit"], ["map", "Orbit"]] as const) {
+    await page.evaluate(v => { localStorage.clear(); localStorage.setItem("agentic-os.overview-view", v); }, value);
     await page.reload();
     await expect(views.getByRole("button", { name: expected, exact: true })).toHaveAttribute("aria-pressed", "true");
   }
   await page.evaluate(() => localStorage.clear());
+});
+
+test("a chip shows one state at a time, and pressing it again brings every mission back", async ({ context }) => {
+  await seeded();
+  const page = await h.openApp(context);
+  const beads = page.getByRole("button", { name: /^Select task: / });
+  const running = page.getByRole("group", { name: "Filter missions" }).getByRole("button", { name: "1 running" });
+  await expect(beads).toHaveCount(3);
+  await running.click();
+  await expect(running).toHaveAttribute("aria-pressed", "true");
+  await expect(beads).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Refactor the billing reconciliation" })).toBeVisible();
+  await running.click();
+  await expect(beads).toHaveCount(3);
+});
+
+test("only running work moves, the globe draws itself, and Ambient leaves the scene alone until Escape", async ({ context }, info) => {
+  await seeded();
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".orbital-body.moving")).toHaveCount(1);
+  await expect(page.locator(".orbital-body.moving")).toHaveClass(/state-RUNNING/);
+  // The turn is drawn on a canvas: something is on it, and it changes while a mission runs.
+  const ink = () => page.locator("canvas.orbit-globe").evaluate((el: HTMLCanvasElement) => {
+    const { data } = el.getContext("2d")!.getImageData(0, 0, el.width, el.height);
+    let sum = 0; for (let i = 0; i < data.length; i += 64) sum = (sum * 31 + data[i]! + data[i + 3]!) % 1_000_003;
+    return sum;
+  });
+  await expect.poll(ink).toBeGreaterThan(0);
+  const first = await ink();
+  await expect.poll(ink, { timeout: 15_000 }).not.toBe(first);
+  await page.getByRole("button", { name: "Ambient" }).click();
+  await expect(page.getByRole("navigation", { name: "System" })).toBeHidden();
+  await expect(page.getByRole("region", { name: "Current mission" })).toBeHidden();
+  await expect(page.locator(".orbital-body")).toHaveCount(3);
+  expect(await overflow(page)).toBe(false);
+  await page.screenshot({ path: info.outputPath("ambient.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ambient" })).toBeFocused();
 });
 
 test("with nothing to do, the Overview opens on the latest answer instead of a mission nobody started", async ({ context }) => {
@@ -165,47 +204,34 @@ test("with nothing to do, the Overview opens on the latest answer instead of a m
   await expect(current.getByText("Latest result")).toBeVisible();
   await expect(current.getByText("The answer is 2.")).toBeVisible();
   // Picking another mission still wins over the default.
-  await page.getByRole("region", { name: "Missions" }).getByRole("button", { name: /Never started/ }).click();
+  await page.getByRole("button", { name: /^Select task: Never started/ }).click();
   await expect(current.getByRole("heading", { name: "Never started" })).toBeVisible();
   await expect(current.getByText("The answer is 2.")).toHaveCount(0);
 });
 
-test("the Overview orders what needs you, then what is running, then the rest, under one header switch", async ({ context }, info) => {
+test("the Overview orders what needs you, then what is running, then the rest", async ({ context }, info) => {
   await seeded();
   const api = await h.privileged();
   // Ready missions created last would otherwise sit wherever the task read puts them.
   for (const goal of ["Draft the onboarding checklist", "Audit stale feature flags"]) await api.post("/api/tasks", { data: { goal } });
   await api.dispose();
   const page = await h.openApp(context);
+  await page.getByRole("button", { name: "All missions 5" }).click();
   for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1440, 900]] as const) {
     await page.setViewportSize({ width, height });
-    const list = page.getByRole("region", { name: "Missions" });
-    await expect(list.getByRole("heading", { name: /Needs you/ })).toHaveText("Needs you 1");
-    await expect(list.getByRole("heading", { name: /Running/ })).toHaveText("Running 1");
-    await expect(list.getByRole("heading", { name: /Everything else/ })).toHaveText("Everything else 3");
-    const goals = await list.locator("li strong").allTextContents();
+    // The tab order around the scene and the full list tell the same order.
+    const beads = await page.locator(".orbital-body").evaluateAll(all => all.map(el => el.getAttribute("aria-label")!));
+    expect(beads.slice(0, 2), name).toEqual(["Select task: Push the release branch [FAKE:APPROVAL] · Approval required", "Select task: Refactor the billing reconciliation · Running"]);
+    const goals = await page.locator(".task-row strong").allTextContents();
     expect(goals.slice(0, 2), name).toEqual(["Push the release branch [FAKE:APPROVAL]", "Refactor the billing reconciliation"]);
     expect(goals.slice(2).sort(), name).toEqual(["Audit stale feature flags", "Draft the onboarding checklist", "Publish the nightly digest"]);
-    for (const [group, goal] of [["Needs you", goals[0]], ["Running", goals[1]], ["Everything else", goals[2]]] as const) {
-      await expect(list.getByRole("region", { name: new RegExp(`^${group}`) }).getByRole("button", { name: new RegExp(goal!.replace(/[[\]]/g, "\\$&")) })).toBeVisible();
-    }
-    // The view switch sits in the page header, above the decisions and the running work.
+    // The view switch sits in the page header, above the scene.
     const views = page.getByRole("group", { name: "Overview view" });
     await expect(views).toBeInViewport();
-    const listBox = (await list.boundingBox())!;
     const viewsBox = (await views.boundingBox())!;
-    expect(viewsBox.y + viewsBox.height, name).toBeLessThanOrEqual(listBox.y);
+    expect(viewsBox.y + viewsBox.height, name).toBeLessThanOrEqual((await page.locator(".orbit-scene").boundingBox())!.y);
     await page.screenshot({ path: info.outputPath(`order-${name}.png`), fullPage: true });
   }
-  const views = page.getByRole("group", { name: "Overview view" });
-  const before = (await views.boundingBox())!;
-  await views.getByRole("button", { name: "Map", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
-  // On the Map the switch has not moved: it is still in the page header.
-  const head = (await page.locator(".overview-head").boundingBox())!;
-  const after = (await views.boundingBox())!;
-  expect(after.y).toBe(before.y);
-  expect(after.y + after.height).toBeLessThanOrEqual(head.y + head.height);
 });
 
 test("an empty workspace offers one action that opens Missions with the cursor in the composer", async ({ context }) => {
@@ -225,7 +251,7 @@ test("an empty workspace offers one action that opens Missions with the cursor i
   await page.evaluate(() => localStorage.clear());
 });
 
-test("Summary and Map layouts do not overflow at laptop, tablet and phone widths", async ({ context }, info) => {
+test("the Orbit layout does not overflow at laptop, tablet and phone widths", async ({ context }, info) => {
   await seeded();
   const page = await h.openApp(context);
   for (const [name, width, height] of [["laptop", 1100, 800], ["tablet", 900, 1000], ["phone", 390, 844]] as const) {
@@ -235,11 +261,12 @@ test("Summary and Map layouts do not overflow at laptop, tablet and phone widths
     await expect(page.getByRole("button", { name: "Review and decide" })).toBeInViewport({ ratio: 0.9 });
     await page.screenshot({ path: info.outputPath(`calm-${name}.png`) });
   }
-  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map", exact: true }).click();
+  await page.getByRole("button", { name: /^All missions/ }).click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   for (const [name, width, height] of [["laptop", 1100, 800], ["phone", 390, 844]] as const) {
     await page.setViewportSize({ width, height });
-    await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
-    expect(await overflow(page), `${name} map`).toBe(false);
+    await expect(page.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
+    expect(await overflow(page), `${name} with both panels`).toBe(false);
   }
 });
 

@@ -1,7 +1,7 @@
 /* Agentic OS design tokens. Components reference tokens, never raw values.
-   These colours are the fallback, and the Execution field's own: the field is drawn for them, so it
-   keeps them in every theme (.orbit-field). What the app shows comes from themes.css. */
-:root, .orbit-field {
+   These colours are only the fallback for a page with no theme set. What the app shows comes from
+   themes.css. */
+:root {
   color-scheme: dark;
 
   /* Environment — warm near-black. Quiet on purpose: structure is felt, not seen,
@@ -69,7 +69,6 @@
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --t-fast: 140ms;
   --t-med: 320ms;
-  --orbit-period: 48s;
 }
 
 .tone-active {

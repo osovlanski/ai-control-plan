@@ -25,9 +25,9 @@ are reached from Settings and Spotlight; Sign out (remote mode) is on Settings. 
 is no separate Shell/Operator mode switch. Shell keeps its mission evidence links. Mode selection is presentation,
 never a second workspace or API origin.
 Since N2 (2026-12-15) Missions is the only place a mission is written: the Overview has no
-composer, and its header switch **Summary | Processes | Map** replaces the old topbar
-Orbit|Shell toggle and the Show diagnostics disclosure (one per-browser preference,
-`agentic-os.overview-mode`; the two old keys are still read and mapped, never deleted).
+composer, and its header switch **Orbit | Processes** (one per-browser preference,
+`agentic-os.overview-mode`) replaces the old topbar Orbit|Shell toggle. A browser that saved the
+earlier Summary or Map view opens on Orbit.
 Above the Missions composer one **Needs you** line names the first mission waiting on
 you, with Review and "+N more" (to Overview). It sorts the read Missions already holds
 by the plane's task stage, like the top-bar badge, and shows nothing while the read is
@@ -46,7 +46,7 @@ pending or failed. The bar over the conversation holds the goal, the state (noth
 | Commands | Link to existing mission controls, which gate stop/continue/retry/reroute/schedule/context actions by real state | No new unsupported command handlers |
 | Identity | Assistant from run, requested selector separate from observed model evidence | Never infer model from assistant brand |
 | Pressure | Existing context observation and quota/wait evidence | No invented context percentages or quota balance |
-| Orbit | Reuse execution field and effective-state semantics, optionally disclosed | Only participating execution is highlighted |
+| Orbit | On the Overview only. A mission here says its own state in words | See [orbital-operator.md](orbital-operator.md) |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
 **Answer first.** The conversation is the request, one line and the answer. The line says what

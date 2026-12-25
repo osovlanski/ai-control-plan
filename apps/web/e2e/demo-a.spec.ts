@@ -123,9 +123,10 @@ async function openApp(context: BrowserContext) {
   await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
   await page.evaluate(() => { window.location.hash = "#/overview"; });
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  // The Overview opens on Summary; this walkthrough reads the field, inspector and register: the Map.
-  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map", exact: true }).click();
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  // The Overview opens on Orbit; this walkthrough reads the inspector and the register, so open both.
+  await page.locator(".orbit-tools").getByRole("button", { name: /^All missions/ }).click();
+  await page.locator(".orbit-tools").getByRole("button", { name: "Details" }).click();
+  await expect(page.locator("#overview-missions")).toBeVisible();
   return page;
 }
 

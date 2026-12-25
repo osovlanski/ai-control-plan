@@ -84,8 +84,8 @@ export function App() {
     {route.screen === "overview" && <OverviewHeader mode={mode} onMode={setMode} onNewMission={newMission} />}
     {/* Keep the board mounted so its selection survives a trip to another view. */}
     <div hidden={route.screen !== "overview" || mode === "processes"}>
-      <OrbitalBoard active={route.screen === "overview" && mode !== "processes"} map={mode === "map"}
-        onOpen={openMission} onNewMission={newMission} onShowAll={() => setMode("map")} />
+      <OrbitalBoard active={route.screen === "overview" && mode !== "processes"}
+        onOpen={openMission} onNewMission={newMission} />
     </div>
     {route.screen === "overview" && mode === "processes" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
       onOpen={openMission} />}

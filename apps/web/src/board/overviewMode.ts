@@ -1,33 +1,27 @@
 import { useState } from "react";
 
-/** The Overview's one view switch: Summary (calm list), Processes (the shell table) or Map (orbit diagnostics). */
-export type OverviewMode = "summary" | "processes" | "map";
+/** The Overview's one view switch: Orbit (the globe and one mission) or Processes (the shell table). */
+export type OverviewMode = "orbit" | "processes";
 export const OVERVIEW_MODES: ReadonlyArray<readonly [OverviewMode, string, string]> = [
-  ["summary", "Summary", "What needs you, what is running, and the latest missions"],
+  ["orbit", "Orbit", "What needs you, what is running, and one mission at a time"],
   ["processes", "Processes", "Every mission as a process table with a command line"],
-  ["map", "Map", "Execution field, routing decision, quota, waits and the full mission register"],
 ];
 export const MODE_KEY = "agentic-os.overview-mode";
-/** The two preferences this one replaced. Still read, so a returning browser keeps its view; never deleted. */
+/** The preference this one replaced. Still read, so a returning browser keeps its view; never deleted. */
 export const LEGACY_VIEW_KEY = "agentic-os.overview-view";
-export const LEGACY_DIAGNOSTICS_KEY = "agentic-os.overview-diagnostics";
-
-const isMode = (v: string | null): v is OverviewMode => v === "summary" || v === "processes" || v === "map";
 
 /**
  * Per-browser preference only. Storage can be absent or throw (private mode, blocked site data).
- * Without a saved mode, the old toggles map across: Shell view -> Processes, open diagnostics -> Map.
+ * Orbit took the place of Summary and Map, so a browser that saved one of those opens Orbit.
  */
 export function readOverviewMode(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): OverviewMode {
   try {
     const saved = storage?.getItem(MODE_KEY) ?? null;
-    if (isMode(saved)) return saved;
-    if (storage?.getItem(LEGACY_VIEW_KEY) === "shell") return "processes";
-    if (storage?.getItem(LEGACY_DIAGNOSTICS_KEY) === "open") return "map";
+    if (saved ? saved === "processes" : storage?.getItem(LEGACY_VIEW_KEY) === "shell") return "processes";
   } catch {
-    /* fall through to the calm default */
+    /* fall through to the default */
   }
-  return "summary";
+  return "orbit";
 }
 
 export function writeOverviewMode(mode: OverviewMode, storage: Pick<Storage, "setItem"> | undefined = globalThis.localStorage) {
@@ -41,4 +35,23 @@ export function writeOverviewMode(mode: OverviewMode, storage: Pick<Storage, "se
 export function useOverviewMode() {
   const [mode, setMode] = useState<OverviewMode>(() => readOverviewMode());
   return [mode, (next: OverviewMode) => { writeOverviewMode(next); setMode(next); }] as const;
+}
+
+/** What Orbit has open under it, per browser: the full mission list, the selected mission's evidence. */
+export type OverviewPanel = "missions" | "details";
+export const PANELS_KEY = "agentic-os.overview-panels";
+export function readOverviewPanels(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): OverviewPanel[] {
+  try {
+    return (storage?.getItem(PANELS_KEY) ?? "").split(",").filter((p): p is OverviewPanel => p === "missions" || p === "details");
+  } catch {
+    return [];
+  }
+}
+export function useOverviewPanels() {
+  const [panels, setPanels] = useState<OverviewPanel[]>(() => readOverviewPanels());
+  return [panels, (panel: OverviewPanel) => {
+    const next = panels.includes(panel) ? panels.filter(p => p !== panel) : [...panels, panel];
+    try { localStorage.setItem(PANELS_KEY, next.join(",")); } catch { /* the panel still opens on this page */ }
+    setPanels(next);
+  }] as const;
 }

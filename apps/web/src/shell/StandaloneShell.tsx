@@ -5,8 +5,7 @@ import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
-import { OrbitalField } from "../board/OrbitalField.js";
-import { actualLifecycle, contextPercent, describeState, fieldPulse, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
+import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
 import { MissionConversation } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED } from "./chat-turn.js";
@@ -68,7 +67,6 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
   const { snapshot, error } = useMissionSnapshot(taskId, revision, true);
   // Re-read when this mission changes state, so the chat around it never lags the badge below.
   const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
-  const [orbit, setOrbit] = useState(false);
   const [details, setDetails] = useState(false);
   const turn = useRef<HTMLDivElement>(null);
   const closeDetails = () => {
@@ -119,13 +117,6 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
     }) : <p>No execution session recorded.</p>}
     <dl><div><dt>Mission</dt><dd>{detail.id}</dd></div></dl>
     <p className="fine-print">Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
-    <details className="shell-orbit" onToggle={e => setOrbit(e.currentTarget.open)}><summary>Orbit · this mission</summary>
-      {orbit && <div className="orbit-field"><OrbitalField tasks={[task]} totalTasks={1} selectedId={task.id} onSelect={() => undefined}
-        pulse={fieldPulse([task])} satellites={snapshot.assistants.filter(a => execution.assistants.includes(a.id)).map(assistant => ({ assistant, executing: true, cooling: false }))}
-        models={[]} actual={{ assistantId: execution.assistants[0] ?? route?.chosen ?? null, modelSelector: null,
-          running: execution.assistants.length > 0, lifecycle: actualLifecycle(missionState(task)) }}
-        readAvailable={!snapshot.unavailable.includes("Sessions")} registerHref={controls} registerLabel="Mission details" /></div>}
-    </details>
   </div>;
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">

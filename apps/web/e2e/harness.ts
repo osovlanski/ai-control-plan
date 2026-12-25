@@ -29,12 +29,16 @@ import { mintBootstrapToken } from "../../api/src/auth/bootstrap-token.js";
 export const composerProbe = (m: ConsoleMessage) =>
   /status of 404/.test(m.text()) && /\/api\/tasks\/[^/]+\/(compose|composition(\/budget)?)$/.test(m.location().url);
 
-/** The Overview opens on Summary. Specs that read the field, inspector or register switch it to Map first. */
+/** The Overview opens on Orbit. Specs that read the inspector or the register open both under it first. */
 export async function showDiagnostics(page: Page) {
-  const map = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map", exact: true });
-  if (await map.getAttribute("aria-pressed") !== "true") await map.click();
-  await expect(map).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  const orbit = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Orbit", exact: true });
+  if (await orbit.getAttribute("aria-pressed") !== "true") await orbit.click();
+  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
+  for (const name of [/^All missions/, "Details"]) {
+    const toggle = page.locator(".orbit-tools").getByRole("button", { name });
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  }
 }
 
 /** Missions is the one place a mission is written. Specs that compose from the Overview go there in place. */

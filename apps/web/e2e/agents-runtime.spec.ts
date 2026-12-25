@@ -36,7 +36,7 @@ test("disable reaches routing with its reason, re-enable clears only the overlay
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();
   await page.getByRole("button", { name: "Run recommended", exact: true }).click();
   await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
-  // The Map's inspector shows the router's decision for the mission.
+  // Orbit's Details show the router's decision for the mission.
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await page.getByRole("button", { name: /Select task: Check the disabled runtime is skipped/ }).click();
   const inspector = page.getByRole("region", { name: "Selected task inspector" });

@@ -114,7 +114,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
   await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
 });
 
-test("inline preview never executes, starts a real mission in its conversation, and the Map shows it", async ({ context }, info) => {
+test("inline preview never executes, starts a real mission in its conversation, and Orbit shows it", async ({ context }, info) => {
   const page = await h.openApp(context);
   await openMissions(page);
   const composer = page.getByRole("region", { name: "Mission workspace" });
@@ -140,7 +140,7 @@ test("inline preview never executes, starts a real mission in its conversation, 
   await expect(evidence.getByRole("link")).toHaveCount(1);
   await expect(evidence.getByRole("link", { name: "Mission details", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
-  // The Map selects the same mission in the field and the inspector.
+  // Orbit selects the same mission, on its ring and in the inspector.
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await showDiagnostics(page);
   await expect(page.locator('.orbital-body[aria-pressed="true"]')).toHaveAttribute("aria-label", new RegExp("Inspect retry behavior"));
@@ -178,11 +178,11 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.getByRole("region", { name: "Selected task inspector" }).getByRole("heading", { name: "Your first mission starts here." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Your first mission starts here." })).toBeVisible();
   const views = page.getByRole("group", { name: "Overview view" });
   for (const width of [1440, 1280, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const label of ["Summary", "Processes", "Map"]) await expect(views.getByRole("button", { name: label, exact: true })).toBeInViewport();
+    for (const label of ["Orbit", "Processes"]) await expect(views.getByRole("button", { name: label, exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System" });
     // Five destinations at every width, all on screen; no More menu.
@@ -195,7 +195,9 @@ test("responsive empty shell and failed reads stay truthful with reduced motion"
   await context.route("**/api/tasks", route => route.fulfill({ status: 503, json: { error: "Test outage" } }));
   await page.reload();
   await expect(page.getByRole("alert")).toContainText("Task refresh failed");
-  await expect(page.locator(".workspace-status")).not.toContainText("0 running");
+  // No counts are claimed, and nothing on the scene moves.
+  await expect(page.getByRole("group", { name: "Filter missions" }).getByRole("button")).toHaveCount(0);
+  await expect(page.locator(".orbital-body")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Mission register", exact: true })).toContainText("Mission register unavailable");
   await page.screenshot({ path: info.outputPath("review-task-failure.png"), fullPage: true });
 });
@@ -208,11 +210,11 @@ test("loading and unavailable discovery are explicit", async ({ context }, info)
   await context.route("**/api/tasks", async route => { await gate; await route.continue(); });
   await page.reload({ waitUntil: "domcontentloaded" });
   try {
-    await expect(page.getByRole("region", { name: "Selected task inspector" }).getByRole("heading", { name: "Reading your workspace…" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Reading your workspace…" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Mission register", exact: true })).toContainText("Reading mission register…");
     await page.screenshot({ path: info.outputPath("review-loading.png"), fullPage: true });
   } finally { release(); }
-  await expect(page.getByRole("region", { name: "Selected task inspector" }).getByRole("heading", { name: "Your first mission starts here." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Current mission" }).getByRole("heading", { name: "Your first mission starts here." })).toBeVisible();
   await context.route("**/api/assistants", route => route.fulfill({ status: 503, json: { error: "Discovery unavailable" } }));
   await page.reload();
   await expect(page.getByText(/Unavailable reads: Provider discovery/)).toBeVisible();
@@ -246,7 +248,7 @@ test("unavailable task snapshots stop motion and returning to Overview refetches
   await context.route("**/api/tasks", route => route.fulfill({ status: 503, json: { error: "Snapshot unavailable" } }));
   await expect(page.getByRole("alert")).toContainText("Task refresh failed", { timeout: 10000 });
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
-  await expect(page.locator(".core-eyebrow")).toHaveText("Awaiting data");
+  await expect(page.locator(".orbit-scene")).not.toHaveClass(/is-running/);
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
   h.built.tasks.transition(mission.taskId, "FAILED");
   await context.unroute("**/api/tasks");

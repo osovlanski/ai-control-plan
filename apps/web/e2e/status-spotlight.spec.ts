@@ -81,9 +81,11 @@ test("one status dot: green running, amber waiting, red failed, and no dot for a
   expect(new Set(colours).size, `three distinct dot colours: ${colours.join(", ")}`).toBe(3);
 
   await page.goto(`${h.origin}/#/overview`);
-  const missions = page.getByRole("region", { name: "Missions" });
-  await expect(missions.locator(".calm-group-needs-you .mission-status")).toHaveAttribute("data-status", "waiting");
-  await expect(missions.locator(".calm-group-running .mission-status")).toHaveAttribute("data-status", "running");
+  // On Orbit the bead says it; on the card and in the full list the same dot does.
+  await expect(page.locator(".orbital-body.state-AWAITING_APPROVAL")).toHaveCount(1);
+  await expect(page.locator(".orbital-body.state-RUNNING.moving")).toHaveCount(1);
+  await page.getByRole("button", { name: /^All missions/ }).click();
+  await expect(page.locator(".task-row").filter({ hasText: ids.running }).locator(".status-dot")).toBeVisible();
   await expect(page.getByRole("region", { name: "Current mission" }).locator(".badge .status-dot")).toBeVisible();
 });
 

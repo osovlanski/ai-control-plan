@@ -218,36 +218,24 @@ function routeFresh(
   return { taskId: task.taskId, explanation: explanation as RoutingExplanation };
 }
 
-/** Computed-style read of the two relationship strokes. ACTUAL must be solid
- *  (dash array none / all-zero), SHADOW must be dashed (non-empty) — asserted
- *  against getComputedStyle, never class presence (P1-3, §9-E). */
-async function relationshipStrokes(page: Page) {
+/** The two truths, as drawn: ACTUAL has a solid edge and SHADOW a dashed one. Read from computed
+ *  style, never class presence (P1-3, §9-E). */
+async function truthEdges(page: Page) {
   return page.evaluate(() => {
-    const solid = (v: string | null) => !v || v === "none" || /^(0px\s*)+$/.test(v.trim());
-    const a = document.querySelector("path.rel-actual");
-    const s = document.querySelector("path.rel-shadow");
-    const da = a && getComputedStyle(a).strokeDasharray;
-    const ds = s && getComputedStyle(s).strokeDasharray;
-    return {
-      hasActual: !!a,
-      hasShadow: !!s,
-      actualDash: da ?? null,
-      shadowDash: ds ?? null,
-      actualSolid: !!a && solid(da),
-      shadowDashed: !!s && !solid(ds),
-      pathActual: a?.getAttribute("d") ?? null,
-      pathShadow: s?.getAttribute("d") ?? null,
+    const edge = (selector: string) => {
+      const el = document.querySelector(`.mission-decision ${selector}`);
+      return el && getComputedStyle(el).borderTopStyle;
     };
+    return { actual: edge(".truth-actual"), shadow: edge(".truth-shadow") };
   });
 }
 
-/** Force / clear the executing visual state deterministically (no wall-clock
- *  wait on a real run) so the running relationship styling can be verified and
- *  captured. */
-const forceExecuting = (page: Page) =>
-  page.evaluate(() => document.querySelector(".sphere-scene")!.classList.add("is-executing"));
-const clearExecuting = (page: Page) =>
-  page.evaluate(() => document.querySelector(".sphere-scene")!.classList.remove("is-executing"));
+/** Orbit shows missions only: a recommended model is never drawn there as something that runs. */
+async function assertSceneShowsMissionsOnly(page: Page) {
+  const scene = page.getByRole("region", { name: "Task orbital map" });
+  await expect(scene).not.toContainText(/SHADOW|ACTUAL|EXCLUDED/);
+  for (const model of [PREMIUM, SWIFT, ALIAS]) await expect(scene).not.toContainText(model);
+}
 
 async function selectAndOpenDecision(page: Page, taskId: string) {
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
@@ -255,18 +243,18 @@ async function selectAndOpenDecision(page: Page, taskId: string) {
   await page.getByRole("button", { name: new RegExp(taskId) }).first().click();
   await expect(inspector.getByRole("code")).toContainText(taskId);
   // The decision must be readable on the default Execution tab, before debug evidence.
-  await page.evaluate(() => window.scrollTo(0, 0));
   await assertDecisionViewport(page);
   await inspector.getByRole("button", { name: "Decision", exact: true }).click();
   await inspector.locator(".decision-evidence > summary").click();
   return inspector;
 }
 
-/** Layout contracts use viewport bounds, never sphere-artwork pixels. */
+/** What ran, what the router would choose and why fit one screen together, once you go to them. */
 async function assertDecisionViewport(page: Page) {
   const summary = page.getByRole("region", { name: "Decision summary", exact: true });
   await expect(summary).toBeVisible();
-  for (const selector of [".truth-actual", ".truth-shadow", ".decision-why", ".relationship-key"]) {
+  await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+  for (const selector of [".truth-actual", ".truth-shadow", ".decision-why"]) {
     const element = summary.locator(selector);
     await expect(element).toBeInViewport({ ratio: 1 });
     const box = await element.boundingBox();
@@ -284,7 +272,7 @@ async function decisionOverview(page: Page) {
 async function recordViewport(page: Page, testInfo: TestInfo, name: string) {
   const bounds = await page.evaluate(() => {
     const result: Record<string, { x: number; y: number; width: number; height: number; bottom: number }> = {};
-    for (const selector of [".truth-actual", ".truth-shadow", ".decision-why", ".relationship-key", ".overview-switch", ".orbital-map", ".os-main"]) {
+    for (const selector of [".truth-actual", ".truth-shadow", ".decision-why", ".overview-switch", ".orbital-map", ".os-main"]) {
       const b = document.querySelector(selector)!.getBoundingClientRect();
       result[selector] = { x: b.x, y: b.y, width: b.width, height: b.height, bottom: b.bottom };
     }
@@ -296,27 +284,24 @@ async function recordViewport(page: Page, testInfo: TestInfo, name: string) {
 }
 
 /**
- * Structural / perceptual convergence with `Agentic_OS_View.png`, asserted at
- * whatever viewport the caller has already set. Deliberately layout-level, not
- * pixel-level: the reference is design language, the Control Plane is truth.
+ * The Overview's composition at whatever viewport the caller has already set: layout-level, never
+ * pixel-level.
  */
 async function assertReferenceComposition(page: Page) {
   await decisionOverview(page);
   if (await page.locator(".mission-decision").count()) await assertDecisionViewport(page);
-  // 1 + 18. The Overview's view switch (Summary | Processes | Map) is above the fold. Since N2 the
+  await page.evaluate(() => window.scrollTo(0, 0));
+  // 1 + 18. The Overview's view switch (Orbit | Processes) is above the fold. Since N2 the
   // composer lives on Missions only, so the Overview has none to hold above the fold.
   const views = page.getByRole("group", { name: "Overview view" });
-  await expect(views.getByRole("button", { name: "Map", exact: true })).toBeInViewport();
-  await expect(views.getByRole("button", { name: "Map", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(views.getByRole("button", { name: "Orbit", exact: true })).toBeInViewport();
+  await expect(views.getByRole("button", { name: "Orbit", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("textbox", { name: "What should Agentic OS do?" })).toHaveCount(0);
 
   const main = await page.locator(".os-main").boundingBox();
-  const map = await page.locator(".orbital-map").boundingBox();
-  const scene = await page.locator(".sphere-scene").boundingBox();
-  // 2. The Orbital region owns ~44%+ of the usable workspace width.
-  expect(map!.width).toBeGreaterThan(main!.width * 0.44);
-  // 3. The sphere dominates that region — not a small inset widget.
-  expect(scene!.width).toBeGreaterThan(map!.width * 0.8);
+  const scene = await page.locator(".orbit-scene").boundingBox();
+  // 2 + 3. The scene leads the page: more than half of the workspace, not a small inset widget.
+  expect(scene!.width).toBeGreaterThan(main!.width * 0.55);
 
   // 14. No horizontal overflow at this width.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -333,7 +318,7 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // 1a. Initial Overview / Map state: the view switch is the header's entry.
+  // 1a. Initial Overview / Orbit state: the view switch is the header's entry.
   await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
   await assertReferenceComposition(page);
   await page.screenshot({ path: testInfo.outputPath("demo-b-0-overview.png") });
@@ -378,52 +363,20 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
   await expect(split.locator(".truth-shadow")).toContainText(`${A}/${PREMIUM}`);
   await expect(inspector.getByText("APPLIED", { exact: true })).toHaveCount(0);
 
-  // --- the Orbital: model-level ACTUAL vs SHADOW, shown together -----------
-  const shadowNode = page.locator(".model-node.is-shadow");
-  // 5 + 6. SHADOW state is explicit and carries the MODEL selector, not just the assistant.
-  await expect(shadowNode).toHaveCount(1);
-  await expect(shadowNode).toContainText(`${A}/${PREMIUM}`);
-  await expect(shadowNode).toContainText(PREMIUM);
-  await expect(shadowNode).toContainText("SHADOW");
-  // 11. The sibling model under the SAME assistant does NOT inherit the shadow style.
-  const swiftNode = page.locator(".model-node", { hasText: `${A}/${SWIFT}` });
-  await expect(swiftNode).toHaveCount(1);
-  await expect(swiftNode).not.toHaveClass(/is-shadow/);
-  // 4 + 7. ACTUAL execution state is explicitly present and uses a distinct class.
-  const actualChip = page.locator(".model-node.model-actual-chip.is-actual");
-  await expect(actualChip).toBeVisible();
-  await expect(actualChip).toContainText(A);
-  await expect(actualChip).toContainText("Model: unspecified");
-  await expect(page.locator(".model-node.is-shadow.is-actual")).toHaveCount(0);
-  // 8 + 9 + P1-3. Two relationship PATHS; ACTUAL solid, SHADOW dashed, verified
-  // against computed style — pre-execution first.
-  await expect(page.locator("path.rel-actual")).toHaveCount(1);
-  await expect(page.locator("path.rel-shadow")).toHaveCount(1);
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
-  {
-    const pre = await relationshipStrokes(page);
-    expect(pre.hasActual && pre.hasShadow, "both relationships present pre-exec").toBe(true);
-    expect(pre.actualSolid, `pre-exec ACTUAL stroke-dasharray="${pre.actualDash}" must be solid`).toBe(true);
-    expect(pre.shadowDashed, `pre-exec SHADOW stroke-dasharray="${pre.shadowDash}" must be dashed`).toBe(true);
-  }
-  // …then while executing: ACTUAL must NOT convert to dashed (the P1-3 bug).
-  await decisionOverview(page);
-  await forceExecuting(page);
-  {
-    const run = await relationshipStrokes(page);
-    expect(run.hasActual, "RUNNING: ACTUAL relationship still present").toBe(true);
-    expect(run.actualSolid, `RUNNING ACTUAL stroke-dasharray="${run.actualDash}" must stay solid`).toBe(true);
-    expect(run.shadowDashed, `RUNNING SHADOW stroke-dasharray="${run.shadowDash}" must stay dashed`).toBe(true);
-  }
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: testInfo.outputPath("demo-b-running-unspecified.png") });
-  await clearExecuting(page);
+  // 4–9 + P1-3. ACTUAL and SHADOW are separate boxes, one of each, solid against dashed.
+  await expect(page.locator(".mission-decision .truth-actual")).toHaveCount(1);
+  await expect(page.locator(".mission-decision .truth-shadow")).toHaveCount(1);
+  await expect(split.locator(".truth-actual")).toContainText(A);
+  await expect(split.locator(".truth-actual")).not.toContainText(PREMIUM);
+  expect(await truthEdges(page)).toEqual({ actual: "solid", shadow: "dashed" });
+  // 11. The recommendation never moves the mission: nothing runs, so nothing on Orbit moves.
+  await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
+  await assertSceneShowsMissionsOnly(page);
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await assertReferenceComposition(page);
   await page.screenshot({ path: testInfo.outputPath("demo-b-1-viewport-1440x900.png") });
-  // Hero: the product at 1440×900 telling the Demo B story — ACTUAL vs SHADOW,
-  // model-level, on a dominant Orbital. No test/debug chrome.
+  // Hero: the product at 1440×900 with the mission on Orbit. No test/debug chrome.
   await page.screenshot({ path: testInfo.outputPath("demo-b-hero.png") });
   await recordViewport(page, testInfo, "layout-1440x900");
   await page.screenshot({ path: testInfo.outputPath("demo-b-1-shadow-vs-actual.png"), fullPage: true });
@@ -436,27 +389,27 @@ test("Demo B/1: deterministic SHADOW recommendation, and the provider request pr
   await page.screenshot({ path: testInfo.outputPath("demo-b-hero-1280x800.png") });
   await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await expect(page.locator(".model-node.is-shadow")).toHaveCount(1);
+  await expect(page.locator(".mission-decision .truth-shadow")).toHaveCount(1);
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // 17. Reduced motion still renders coherently: view switch above the fold,
   // both truths still legible, no overflow.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await assertReferenceComposition(page);
-  const animations = await page.locator(".sphere-scene").evaluate((el) =>
+  const animations = await page.locator(".orbit-scene").evaluate((el) =>
     el.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length);
-  expect(animations, "reduced motion stops sphere and relationship animations").toBe(0);
+  expect(animations, "reduced motion stops every animation on Orbit").toBe(0);
   await page.screenshot({ path: testInfo.outputPath("demo-b-reduced-motion.png") });
   await expect(page.getByRole("group", { name: "Overview view" })).toBeInViewport();
-  await expect(page.locator(".model-node.is-shadow")).toContainText("SHADOW");
-  await expect(page.locator(".model-node.model-actual-chip")).toBeVisible();
+  await expect(page.locator(".mission-decision .truth-shadow")).toContainText("SHADOW");
+  await expect(page.locator(".mission-decision .truth-actual")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.emulateMedia({ reducedMotion: null });
 
-  // Mobile retains its existing single-column fallback (orbital labels are P2).
+  // Mobile keeps one column.
   await page.setViewportSize({ width: 390, height: 844 });
-  // ResizeObserver updates the orbit's pixel path after the viewport changes.
-  // Wait for that layout to settle rather than measuring the old desktop path.
+  // ResizeObserver places the scene's labels after the viewport changes.
+  // Wait for that layout to settle rather than measuring the desktop one.
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const mobileLayout = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
   await writeFile(testInfo.outputPath("mobile-layout.json"), JSON.stringify(mobileLayout, null, 2));
@@ -533,27 +486,17 @@ test("Demo B/2: an excellent-scoring candidate that fails a hard filter cannot b
     await expect(inspector.getByText(/never resurrects an excluded candidate/)).toBeVisible();
     await expect(inspector.getByText(`${B}/${SWIFT}`).first()).toBeVisible();
 
-    // --- the Orbital reads the exclusion without opening a debug table -------
-    // 10. The hard-filtered candidate has its own distinct style.
-    const excluded = page.locator(".model-node.is-excluded", { hasText: `${A}/${PREMIUM}` });
+    // 10–12 + P1-4. The exclusion and its reason are words in the evidence, and the excluded
+    // candidate is never at the same time the recommendation.
+    const excluded = inspector.locator(".decision-evidence li", { hasText: `${A}/${PREMIUM}` });
     await expect(excluded).toHaveCount(1);
-    await expect(excluded).toContainText("EXCLUDED");
-    await expect(excluded).not.toHaveClass(/is-shadow/);
-    await expect(excluded).not.toHaveClass(/is-actual/);
-    // P1-4. The SHORT reason is legible in the hero itself — RENDERED text, not
-    // tooltip-only — at 1440×900.
-    await expect(excluded).toContainText("Quota exhausted");
-    const excludedText = (await excluded.innerText()).replace(/\s+/g, " ").trim();
-    expect(excludedText, `visible excluded text: "${excludedText}"`).toContain("Quota exhausted");
-    // 13. The full technical routing/filter string is still carried in the title.
-    await expect(excluded).toHaveAttribute("title", /quota/i);
-    // 12. The excluded candidate is never simultaneously the active shadow winner.
-    await expect(page.locator(".model-node.is-excluded.is-shadow")).toHaveCount(0);
-    // The lower-scoring but eligible candidate carries SHADOW instead.
-    const shadowNode = page.locator(".model-node.is-shadow");
-    await expect(shadowNode).toHaveCount(1);
-    await expect(shadowNode).toContainText(`${B}/${SWIFT}`);
-    await expect(shadowNode).toContainText(SWIFT);
+    await expect(excluded).toContainText("Excluded");
+    await expect(excluded).toContainText(/quota/i);
+    const shadow = page.locator(".mission-decision .truth-shadow");
+    await expect(shadow).toHaveCount(1);
+    await expect(shadow).toContainText(`${B}/${SWIFT}`);
+    await expect(shadow).not.toContainText(PREMIUM);
+    await assertSceneShowsMissionsOnly(page);
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await assertReferenceComposition(page);
@@ -595,13 +538,12 @@ test("Demo B/3: a runtime selector whose benchmark identity is unproven shows pr
   // The alias candidate is listed with priorMissing, not a borrowed score.
   await expect(inspector.getByText(/priorMissing:coding/).first()).toBeVisible();
 
-  // On the Orbital the alias node stays present and eligible — "prior
-  // unavailable", never an error, never a fuzzy-matched score.
-  const aliasNode = page.locator(".model-node", { hasText: `${C}/${ALIAS}` });
-  await expect(aliasNode).toHaveCount(1);
-  await expect(aliasNode).toContainText("prior unavailable");
-  await expect(aliasNode).not.toHaveClass(/is-excluded/);
-  await expect(aliasNode).not.toHaveClass(/is-shadow/);
+  // Eligible, but unproven: listed as such, never as an exclusion and never as the recommendation.
+  const unproven = inspector.locator(".decision-evidence li", { hasText: `${C}/${ALIAS}` });
+  await expect(unproven).toHaveCount(1);
+  await expect(unproven).toContainText("priorMissing");
+  await expect(unproven).not.toContainText("Excluded");
+  await expect(page.locator(".mission-decision .truth-shadow")).not.toContainText(ALIAS);
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await assertReferenceComposition(page);
@@ -642,47 +584,19 @@ test("Demo B/4: ACTUAL and SHADOW that share one model stay independently visibl
 
   await selectAndOpenDecision(page, taskId);
 
-  // ONE node for the shared destination — never duplicated into two fake nodes.
-  const shared = page.locator(".model-node", { hasText: `${A}/${PREMIUM}` });
-  await expect(shared).toHaveCount(1);
-  await expect(shared).toHaveClass(/is-actual/);
-  await expect(shared).toHaveClass(/is-shadow/);
-  await expect(shared).toContainText("ACTUAL");
-  await expect(shared).toContainText("SHADOW");
-  // The identity IS the node — no separate assistant-level ACTUAL chip.
-  await expect(page.locator(".model-node.model-actual-chip")).toHaveCount(0);
-  // The sibling selector under the same assistant inherits neither relationship.
-  const sibling = page.locator(".model-node", { hasText: `${A}/${SWIFT}` });
-  await expect(sibling).not.toHaveClass(/is-actual/);
-  await expect(sibling).not.toHaveClass(/is-shadow/);
-
-  // Two separate relationship paths to the shared node, still visually distinct.
-  await expect(page.locator("path.rel-actual")).toHaveCount(1);
-  await expect(page.locator("path.rel-shadow")).toHaveCount(1);
-  let strokes = await relationshipStrokes(page);
-  expect(strokes.pathActual).not.toEqual(strokes.pathShadow); // not one overlapping line
-  expect(strokes.actualSolid, `ACTUAL dash="${strokes.actualDash}"`).toBe(true);
-  expect(strokes.shadowDashed, `SHADOW dash="${strokes.shadowDash}"`).toBe(true);
-
   // The Inspector still carries both truths, independently inspectable.
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   await expect(inspector.locator(".truth-split .truth-actual")).toContainText(PREMIUM);
   await expect(inspector.locator(".truth-split .truth-shadow")).toContainText(`${A}/${PREMIUM}`);
+  // One model, two independent truths: neither box replaces the other, and the edges still differ.
+  await expect(inspector.locator(".truth-split .truth")).toHaveCount(2);
+  expect(await truthEdges(page)).toEqual({ actual: "solid", shadow: "dashed" });
+  await assertSceneShowsMissionsOnly(page);
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await assertReferenceComposition(page);
   await page.screenshot({ path: testInfo.outputPath("demo-b-4-same-model-viewport-1440x900.png") });
   await page.screenshot({ path: testInfo.outputPath("demo-b-4-same-model.png"), fullPage: true });
-
-  // While executing, ACTUAL must stay solid even on the shared node.
-  await decisionOverview(page);
-  await forceExecuting(page);
-  strokes = await relationshipStrokes(page);
-  expect(strokes.actualSolid, `RUNNING same-model ACTUAL dash="${strokes.actualDash}"`).toBe(true);
-  expect(strokes.shadowDashed).toBe(true);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: testInfo.outputPath("demo-b-running-same-model.png") });
-  await clearExecuting(page);
 
   expect(consoleErrors, `console errors: ${consoleErrors.join("\n")}`).toEqual([]);
 });
@@ -709,17 +623,13 @@ test("Demo B/5: a cancelled mission never shows 'will execute' for ACTUAL", asyn
 
   await selectAndOpenDecision(page, taskId);
 
-  const chip = page.locator(".model-node.model-actual-chip");
-  await expect(chip).toBeVisible();
-  await expect(chip).toContainText("Cancelled");
-  const chipText = (await chip.innerText()).replace(/\s+/g, " ").trim();
-  expect(chipText, `ACTUAL chip: "${chipText}"`).not.toMatch(/will execute/);
-  expect(chipText).toContain("Model: unspecified");
-
-  // The Inspector's ACTUAL panel agrees — terminal truth, no future-execution wording.
+  // The ACTUAL panel tells the terminal truth, with no future-execution wording.
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   const actualPanel = (await inspector.locator(".truth-split .truth-actual").innerText()).replace(/\s+/g, " ");
   expect(actualPanel, `ACTUAL panel: "${actualPanel}"`).not.toMatch(/will execute/);
+  expect(actualPanel).toMatch(/cancelled/i);
+  expect(actualPanel).toContain("Model: unspecified");
+  await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await assertReferenceComposition(page);

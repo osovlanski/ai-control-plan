@@ -99,7 +99,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
     page.on("pageerror", (e) => consoleErrors.push(e.message));
   });
   const page = await h.openApp(context);
-  // 0. The calm default (Summary): one current mission, one next action, no composer.
+  // 0. The default (Orbit): the scene, one current mission, one next action, no composer.
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
   await shot("0-calm-default", page);
@@ -109,7 +109,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await shot("0-calm-mobile-full", page, true);
   await showDiagnostics(page);
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
-  // In place, like a link: no reload, so the Map stays open and the board keeps its selection.
+  // In place, like a link: no reload, so the details stay open and the board keeps its selection.
   const go = async (hash: string) => { await page.evaluate(h => { window.location.hash = h; }, hash); };
   const select = async (id: string) => {
     await page.getByRole("button", { name: new RegExp(id) }).first().click();
@@ -121,7 +121,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   // 1. Desktop, active workspace: a running mission selected, execution tab.
   await select(running);
   await inspector.getByRole("button", { name: "Execution", exact: true }).click();
-  await expect(page.locator(".satellite.executing")).toHaveCount(1);
+  await expect(page.locator(".orbital-body.selected.moving")).toHaveCount(1);
   await shot("1-desktop-active", page);
   await shot("1-desktop-active-full", page, true);
   // The selected mission's conversation lives on Missions now, not under the Overview.
@@ -129,19 +129,21 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.locator(".shell-conversation-head")).toContainText("Refactor the billing reconciliation service");
   await shot("review-active-mission", page, true);
   await go("#/overview");
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  await expect(page.locator("#overview-missions")).toBeVisible();
   await select(running);
-  // A failed selected-task read must not keep asserting provider participation.
+  // A failed selected-task read says so instead of repeating old evidence.
   await context.route(`**/api/tasks/${running}`, route => route.fulfill({ status: 503, json: { error: "Detail unavailable" } }));
   await expect(inspector.getByRole("alert")).toBeVisible({ timeout: 10000 });
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await shot("review-detail-unavailable", page, true);
   await context.unroute(`**/api/tasks/${running}`);
-  await expect(page.locator(".satellite.executing")).toHaveCount(1, { timeout: 10000 });
+  await expect(inspector.getByRole("alert")).toHaveCount(0, { timeout: 10000 });
+  // The scene leads the page, and the card beside it stays clear of the globe.
   const mainBox = await page.locator(".os-main").boundingBox();
-  const fieldBox = await page.locator(".orbital-map").boundingBox();
-  expect(fieldBox!.width / mainBox!.width).toBeGreaterThan(.44);
-  expect(fieldBox!.width / mainBox!.width).toBeLessThan(.52);
+  const sceneBox = await page.locator(".orbit-scene").boundingBox();
+  const globeBox = await page.locator(".orbit-globe").boundingBox();
+  const cardBox = await page.locator(".orbit-card").boundingBox();
+  expect(sceneBox!.width / mainBox!.width).toBeGreaterThan(.55);
+  expect(globeBox!.x + globeBox!.width).toBeLessThan(cardBox!.x);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await shot("1b-wide-active", page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -162,13 +164,12 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await select(approval);
   await expect(inspector.locator(".badge")).toHaveText("Approval required");
   await expect(page.locator(".orbital-body.state-AWAITING_APPROVAL")).not.toHaveClass(/moving/);
-  await expect(page.locator(".satellite.executing")).toHaveCount(0);
   await shot("3b-desktop-approval", page);
   await go(`#/shell/${approval}`);
   await expect(page.getByRole("group", { name: "Mission approval" })).toBeVisible();
   await shot("review-approval-required", page, true);
   await go("#/overview");
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  await expect(page.locator("#overview-missions")).toBeVisible();
 
   // 4. Laptop and 5. mobile — asserted free of horizontal overflow.
   await select(quota);
@@ -191,9 +192,9 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect.poll(() => page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
   await select(running);
   await shot("6-desktop-reduced-motion", page);
-  // Check rendered labels, not just the geometry helper: constellation labels
-  // must clear task labels and each other in the static accessible frame.
-  const overlaps = await page.locator(".body-label, .satellite > span, .model-node > span").evaluateAll(labels => {
+  // Check rendered labels, not just the geometry helper: mission names
+  // must clear each other in the static accessible frame.
+  const overlaps = await page.locator(".body-label:not(.no-room)").evaluateAll(labels => {
     const boxes = labels.filter(el => getComputedStyle(el).opacity !== "0" && getComputedStyle(el).display !== "none")
       .map(el => ({ text: el.textContent, box: el.getBoundingClientRect() }));
     return boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => a.box.left < b.box.right && b.box.left < a.box.right && a.box.top < b.box.bottom && b.box.top < a.box.bottom).map(b => [a.text, b.text]));
