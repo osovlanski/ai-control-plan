@@ -100,6 +100,7 @@ const PAUSE_TEXT: Readonly<Record<PauseKind, string>> = {
   handoff_requested: "Handoff requested, waiting for you",
   intervention_required: "Waiting for your help",
   dependency_failed: "A mission it depends on failed, waiting for you",
+  dependency_unchanged: "The part before it changed no files, waiting for you",
   continuation_evidence_missing: "Could not continue in a fresh session, waiting for you",
   continuation_limit_reached: "Reached the continuation limit, waiting for you",
   continuation_no_progress: "Stopped making progress, waiting for you",

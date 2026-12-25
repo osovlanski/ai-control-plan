@@ -57,6 +57,7 @@ import type { SessionStore } from "./session-store.js";
 import type { ProviderProcessTracker } from "./provider-processes.js";
 import type { EventRecorder } from "./event-recorder.js";
 import type { ApprovalService } from "./approval-service.js";
+import { approvalGrantKey } from "./approval-memory.js";
 import type { HandoffService } from "./handoff.js";
 import type { Db } from "../../db/index.js";
 import type { WorkspaceAuthority } from "./workspace-authority.js";
@@ -137,6 +138,11 @@ export interface RunnerDeps {
    * run, so the session is cancelled instead of handing the denial to the provider to continue.
    */
   onApprovalRefused?: (request: ExecutionRequest, sessionId: string, kind: "denied" | "expired") => boolean;
+  /**
+   * True while the workspace admits no new permission for this session (an admission hold). A
+   * remembered approval then asks again, exactly as a person's yes is refused then.
+   */
+  approvalsHeld?: (sessionId: string) => boolean;
   /**
    * Per-session provider-process containment probe (§3) — the "equivalent
    * adapter probe" §3 allows in place of a provisioning `verify()` call. Given
@@ -1327,7 +1333,7 @@ class RunContext {
         p.tools.allow || p.tools.deny || p.tools.mode === "preventive"
           ? { allow: p.tools.allow, deny: p.tools.deny, mode: p.tools.mode }
           : undefined,
-      runControl: { executionRequestId: this.request.executionRequestId },
+      runControl: { executionRequestId: this.request.executionRequestId, sessionId: this.sessionId },
       ...(this.verifiedProfile ? { profile: this.verifiedProfile } : {}),
       // The scope is named after the attempt (qcq-04b, packet 2.6.1), so a stop, a crash reap and the
       // exit proof can address it; a session with no attempt keeps the session's name.
@@ -1803,11 +1809,30 @@ class RunContext {
       return "delivered";
     }
 
+    // "Always" (itay, 2026-12-25): a call of the same shape that a person already approved for this
+    // session. Never for a gate prompt: a floor asks every time. Recorded before it is answered.
+    const grantKey = gatePrompt ? undefined
+      : approvalGrantKey(this.lastApprovalPayload, this.request.context.worktree?.worktreePath ?? this.request.context.scratchPath);
+    if (grantKey && this.d.approvals.isRemembered(this.sessionId, grantKey) && !this.d.approvalsHeld?.(this.sessionId)) {
+      this.recordEvents([{
+        runId: this.sessionId as never, ts: this.iso(), type: "phase",
+        summary: `approved without asking: ${grantKey === "edits" ? "file edits are" : "this exact command is"} always allowed in this run`,
+        payload: { note: "approval_remembered", providerRequestId },
+      }]);
+      try {
+        await adapter.send?.(handle, { kind: "approval", requestId: providerRequestId, approved: true });
+      } catch {
+        return "delivery_unknown";
+      }
+      return "delivered";
+    }
+
     this.d.store.pauseForApproval(this.sessionId, {
       expectedVersion: this.version,
       leaseToken: this.lease,
       approvalId: `apr_${newExecutionSessionId()}`,
       providerRequestId,
+      ...(grantKey ? { grantKey } : {}),
     });
     this.version += 1; // pauseForApproval's CAS bumped the row
 
@@ -1880,6 +1905,7 @@ class RunContext {
           kind: "approval",
           requestId: providerRequestId,
           approved: answered.decision === "approved",
+          ...(answered.answers ? { answers: answered.answers } : {}),
         });
       } catch (err) {
         // At-least-once with the ambiguity NAMED (§4): the send was issued but we
@@ -1901,6 +1927,8 @@ class RunContext {
   }
 
   private lastApprovalRequestId: string | undefined;
+  /** The call that request is about, as the provider sent it (not redacted, never stored from here). */
+  private lastApprovalPayload: unknown;
 
   /**
    * K19c. Returns a verdict ONLY when it must gate this event: site `applied`
@@ -1970,6 +1998,7 @@ class RunContext {
       if (e.type === "approval.requested") {
         this.lastApprovalRequestId =
           (e.payload as { requestId?: string } | undefined)?.requestId ?? this.lastApprovalRequestId;
+        this.lastApprovalPayload = e.payload;
       }
     }
     const res = this.d.recorder.recordBatch({

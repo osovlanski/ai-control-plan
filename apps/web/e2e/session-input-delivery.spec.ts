@@ -101,6 +101,46 @@ test.describe("delivery state is visible and recoverable", () => {
     await recovery.getByRole("link", { name: "Open the conversation" }).click();
     await expect(page.getByRole("region", { name: "Your replies" })).toBeVisible();
   });
+
+  test("Stop takes Send's place while the box is empty, asks once more, and ends the mission", async ({ context }) => {
+    const api = await h.privileged();
+    const taskId = (await (await api.post("/api/tasks", { data: { goal: "Write forty files" } })).json()).taskId;
+    await api.post(`/api/tasks/${taskId}/start`, { data: { assistantId: A } });
+    await expect.poll(async () => (await (await api.get(`/api/tasks/${taskId}/sessions`)).json())[0]?.sessionState).toBe("RUNNING");
+    const state = async () => (await (await api.get(`/api/tasks/${taskId}`)).json()).state;
+
+    const page = await h.openApp(context);
+    await page.goto(`${h.origin}/#/shell/${taskId}`);
+    await page.reload();
+    const composer = page.getByRole("textbox", { name: "Reply to the agent" });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    await expect(send).toHaveCount(0);
+
+    // A double click on Send must not end the mission: the second click lands on Stop, which only asks.
+    await composer.fill("also add a summary");
+    await expect(stop).toHaveCount(0);
+    await send.dblclick();
+    await expect(page.getByRole("region", { name: "Your replies" }).getByText("also add a summary")).toBeVisible();
+    await expect(composer).toHaveValue("");
+    expect(await state()).toBe("RUNNING");
+
+    // An unconfirmed first press is forgotten.
+    await expect(stop).toBeVisible({ timeout: 8_000 });
+    await stop.click();
+    await expect(page.getByRole("button", { name: "Press again to stop" })).toBeVisible();
+    await capture(page, "shell-stop-confirm");
+    await expect(stop).toBeVisible({ timeout: 8_000 });
+    expect(await state()).toBe("RUNNING");
+
+    await stop.click();
+    await page.getByRole("button", { name: "Press again to stop" }).click();
+    await expect.poll(state).toBe("CANCELLED");
+    // The chat takes the next message as a new mission.
+    await expect(stop).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Reply to the agent" })).toHaveCount(0);
+  });
 });
 
 /** Traces left the rail: Settings lists it under More pages while delivery records exist. */
@@ -138,6 +178,7 @@ test.describe("with the capability off", () => {
     const workspace = page.getByRole("region", { name: "Mission workspace" });
     await expect(workspace.locator(".shell-followup-off")).toHaveText("You can write again when the agent finishes.");
     await expect(workspace.getByRole("textbox", { name: "Reply to the agent" })).toHaveCount(0);
+    await expect(workspace.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Your replies" })).toHaveCount(0);
     // Not merely hidden: with the capability off the plane writes no ledger row at all.
     expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(0);

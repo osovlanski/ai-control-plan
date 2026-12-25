@@ -1,12 +1,13 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, approvalAsk, chatTurn, checksLabel, liveStep, runDuration, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, liveStep, runDuration, runModel, takeover } from "./chat-turn.js";
+import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
 import { HOW_PANEL_ID } from "./HowItGotHere.js";
 import { useEffect, useState } from "react";
 import { api, isRateLimited, type SessionDetail } from "../api.js";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
-import { describeState, latestRunVerification } from "../orbital.js";
+import { describeState, latestRunVerification, observedModel } from "../orbital.js";
 import { FoldedRequest, RichText, agentInitial } from "./RichText.js";
 
 /** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
@@ -86,12 +87,22 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const state = describeState(effective);
   const asked = askedAt(task.createdAt);
   const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId, assistantId: s.assistantId })));
-  const respond = async (requestId: string, approved: boolean) => {
+  const requestOf = (requestId: string) => snapshot?.events.find(e => e.type === "approval.requested" &&
+    (e.payload as { requestId?: string } | null)?.requestId === requestId);
+  const remembered = sessions.flatMap(s => s.approvals.filter(a => a.remembered)
+    .map(a => ({ requestId: a.providerRequestId, kind: a.rememberable, event: requestOf(a.providerRequestId) })));
+  const forget = async (requestId: string) => {
+    setBusy(true); setNotice("");
+    try { await api.forgetApproval(task.id, requestId); setNotice("You will be asked again."); setRevision(r => r + 1); }
+    catch (e) { setNotice(`Nothing changed: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setBusy(false); }
+  };
+  const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
     setBusy(true); setNotice("");
     try {
-      await api.approve(task.id, requestId, approved);
+      await api.approve(task.id, requestId, approved, reply);
       setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setNotice(approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
+      setNotice(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
       setRevision(r => r + 1); onChanged();
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
@@ -100,17 +111,13 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const noAssistant = route?.explanation.ruleFired === "no-eligible-candidate";
   const attachedApps = snapshot?.detail.attachedApps ?? [];
   const matchingApps = snapshot?.detail.matchingApps ?? [];
-  const approvals = pending.map(a => {
-      const event = snapshot?.events.find(e => e.type === "approval.requested" &&
-        (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
-      const ask = approvalAsk(event, a.assistantId);
-      return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
-        <div><strong>{ask.title}</strong>{ask.subject && <pre className="shell-approval-subject" dir="ltr"><code>{ask.subject}</code></pre>}
-          {ask.note && <p className="fine-print" dir="auto">{ask.note}</p>}</div>
-        <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
-        <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
-      </div>;
-    });
+  // The card waits for the request itself: before that it could only say that something asks for something.
+  const approvals = pending.map(a => <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
+    {snapshot ? <ApprovalCard event={requestOf(a.providerRequestId)} assistantId={a.assistantId} rememberable={a.rememberable} busy={busy}
+      onAnswer={answer => void respond(a.providerRequestId, answer)} /> : <p>Reading what the agent asks…</p>}
+  </div>);
+  const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
+  const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer" : nextStep(effective, state.label);
   const finished = FINISHED.has(effective);
   const { reply, steps } = chatTurn(snapshot?.events ?? [], finished);
   const runs = snapshot?.detail.runs ?? [];
@@ -121,7 +128,8 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const checks = checksLabel(verification, summary);
   const switched = takeover(runs);
   const live = effective === "RUNNING" ? liveStep(steps) : null;
-  const facts = [nextStep(effective, state.label), assistant ? agentName(assistant) : "", finished ? runDuration(run) : "",
+  const facts = [next, assistant ? agentName(assistant) : "",
+    ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : []), finished ? runDuration(run) : "",
     checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
   return <div className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
@@ -132,6 +140,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     {loading && <p role="status" className="sr-only">Checking for approvals…</p>}
     {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
     {approvals}
+    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     <div className="chat-turn chat-turn-user shell-user-goal">
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
@@ -142,7 +151,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
             : reply ? <RichText text={reply.text} className={isShort(reply.text) ? "chat-reply is-short" : "chat-reply"} />
-            : <p className={finished ? "chat-waiting" : "chat-waiting is-live"}>{finished ? "No agent reply recorded." : `${live ?? nextStep(effective, state.label)}…`}</p>}
+            : <p className={finished ? "chat-waiting" : "chat-waiting is-live"}>{finished ? "No agent reply recorded." : `${live ?? next}…`}</p>}
         </div>
         {snapshot && <ProjectPlan events={snapshot.events} />}
         {snapshot && <section className="chat-result" aria-label="Mission result and verification">

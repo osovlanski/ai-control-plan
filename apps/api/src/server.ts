@@ -45,9 +45,10 @@ import { CheckpointService } from "./modules/checkpoint.js";
 import { CooldownStore } from "./modules/cooldown.js";
 import { listDecisions, toolGatePromptRates } from "./modules/decision.js";
 import type { HarnessBridge } from "./modules/harness/control-plane-bridge.js";
+import { grantKind } from "./modules/harness/approval-memory.js";
 import { buildHarnessComposition } from "./modules/harness/composition.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./modules/harness/state-vocab.js";
-import { DirectStartLostError, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
+import { ApprovalAnswerRefused, DirectStartLostError, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
 import type { planProjectVerification } from "./modules/project-verification.js";
 import { Registry } from "./modules/registry.js";
 import { sessionInputResolver } from "./modules/runtime-catalog.js";
@@ -124,6 +125,7 @@ import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
 import { registerMissionIdeas } from "./modules/mission-ideas.js";
+import { registerLostAnswers } from "./modules/lost-answer.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
 import { MemoryProposals, parseMemoryFeedQuery, readMemoryProposalPage } from "./modules/memory-proposals.js";
@@ -256,6 +258,9 @@ export interface BuiltServer {
 }
 
 const MAX_ASSISTANT_ID_LENGTH = 128;
+/** An agent asks at most four questions at once (`AskUserQuestion`). */
+const MAX_ANSWERS = 4;
+const MAX_ANSWER_CHARS = 4_000;
 
 /**
  * Agentic OS C2a: the requests that create, wake, reserve or schedule work. In the guarded composition each takes its
@@ -382,6 +387,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     });
   }
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
+  registerLostAnswers(app);
   const missionIdeas = registerMissionIdeas(app, db, now);
   for (const warning of config.warnings ?? []) app.log.warn(warning);
   const read = {
@@ -503,6 +509,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     tasks,
     beforeProviderStart: (request, sessionId, phase) => autopilot.beforeProviderStart(request, sessionId, phase),
     onApprovalRefused: (request, _sessionId, kind) => autopilot.approvalRefused(request.taskId, kind),
+    approvalsHeld: (sessionId) => !!orchestrator.scheduler?.blocked(orchestrator.scheduler.ticketOf(sessionId)),
     bus,
     checkpoints,
     registry,
@@ -1929,18 +1936,35 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   app.post<{
     Params: { id: string };
-    Body: { kind?: string; requestId?: string; approved?: boolean };
+    Body: { kind?: string; requestId?: string; approved?: boolean; answers?: unknown; remember?: unknown };
   }>("/api/tasks/:id/input", approvalRespond, async (req, reply) => {
-    const { kind, requestId, approved } = req.body ?? {};
+    const { kind, requestId, approved, answers, remember } = req.body ?? {};
+    if (kind === "approval.forget" && typeof requestId === "string" && requestId) {
+      try {
+        orchestrator.forgetApproval(req.params.id, requestId);
+        return { ok: true };
+      } catch (err) {
+        return reply.status(409).send({ error: message(err) });
+      }
+    }
     if (kind !== "approval" || !requestId || typeof approved !== "boolean") {
       return reply.status(400).send({ error: "Body must be {kind:'approval', requestId, approved}" });
     }
+    if (answers !== undefined && (!approved || !Array.isArray(answers) || answers.length < 1 || answers.length > MAX_ANSWERS ||
+        !answers.every((a) => typeof a === "string" && a.trim() !== "" && a.length <= MAX_ANSWER_CHARS))) {
+      return reply.status(400).send({ error: `answers goes with approved: true and holds 1 to ${MAX_ANSWERS} texts of up to ${MAX_ANSWER_CHARS} characters` });
+    }
+    if (remember !== undefined && (typeof remember !== "boolean" || (remember && (!approved || answers !== undefined)))) {
+      return reply.status(400).send({ error: "remember goes with approved: true, and never with answers" });
+    }
     try {
-      await orchestrator.respondApproval(req.params.id, requestId, approved, tickets.get(req));
+      await orchestrator.respondApproval(req.params.id, requestId, approved, tickets.get(req), {
+        ...(answers ? { answers: answers as string[] } : {}), ...(remember ? { remember: true } : {}),
+      });
       return { ok: true };
     } catch (err) {
       if (err instanceof AdmissionBlocked) return admissionRefused(reply);
-      return reply.status(409).send({ error: message(err) });
+      return reply.status(err instanceof ApprovalAnswerRefused ? 400 : 409).send({ error: message(err) });
     }
   });
 
@@ -2519,8 +2543,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       db
         .prepare(
           `SELECT id, provider_request_id, state, decision, answered_by, answered_at, delivered_at,
-                  delivery_note, settled_reason, created_at, updated_at
-             FROM approvals WHERE session_id = ? ORDER BY created_at, id`,
+                  delivery_note, settled_reason, answers, grant_key, remembered_at, revoked_at, created_at, updated_at
+             FROM approvals LEFT JOIN approval_replies ON approval_id = id WHERE session_id = ? ORDER BY created_at, id`,
         )
         .all(req.params.id) as Array<Record<string, unknown>>
     ).map((a) => ({
@@ -2533,6 +2557,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       deliveredAt: a.delivered_at,
       deliveryNote: a.delivery_note,
       settledReason: a.settled_reason,
+      answers: a.answers ? safeJson(a.answers as string) : null,
+      rememberable: grantKind(a.grant_key as string | null),
+      remembered: a.remembered_at !== null && a.revoked_at === null && run.ended_at === null,
       createdAt: a.created_at,
       updatedAt: a.updated_at,
     }));

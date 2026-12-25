@@ -76,6 +76,7 @@ export function describeState(state: string, pauseKind?: string | null) {
     verification_failed: "Verification decision",
     comparison_pending: "Comparison decision",
     handoff_requested: "Handoff decision",
+    dependency_unchanged: "Nothing to build on",
     limit: "Limit — operator decision",
     intervention_required: "Intervention required",
     no_candidate: "No eligible assistant",

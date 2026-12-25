@@ -9,8 +9,9 @@
  * review loop, and a mission that is not split gets that one choice on its own. A mission that needs neither shows nothing.
  */
 import { useCallback, useEffect, useState } from "react";
+import { HeldPartOf } from "./HeldPart.js";
 import { StartRound } from "./TaskReviews.js";
-import { api, ApiError, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
+import { api, ApiError, failureText, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
 import { modelName } from "./launch-choice.js";
@@ -91,14 +92,15 @@ function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => v
   const run = (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    void work().catch((e: unknown) => setError(message(e))).finally(() => setBusy(false));
+    void work().catch((e: unknown) => setError(failureText(e))).finally(() => setBusy(false));
   };
   const ask = () => run(async () => {
     const { estimate } = await api.estimate(task.id);
     const s = estimate.subject;
     setRoute(`${s.assistantId ?? "No eligible agent"}, model ${s.model ?? "decided at launch"}, billing: ${estimate.spend.billing}`);
   });
-  const start = () => run(async () => { await api.start(task.id); setRoute(null); onStarted(); });
+  // Also after a refusal: the mission may have started elsewhere, and then this button has to go.
+  const start = () => run(async () => { try { await api.start(task.id); setRoute(null); } finally { onStarted(); } });
   return <div className="task-plan-actions" role="group" aria-label="Start the first part">
     {route === null
       ? <Button disabled={busy} onClick={ask}>Start the first part</Button>
@@ -192,6 +194,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
         return <li key={id}>
           <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto">{child?.goal ?? id}</a>
           {child && <StateBadge state={child.state} />}
+          {child?.state === "WAITING_INPUT" && <HeldPartOf taskId={id} onStarted={reread} />}
         </li>;
       })}</ol>
       {team?.loop.taskId && <p className="fine-print">When the parts are done, another vendor's agent reviews them and the last part's agent fixes what it finds, up to {team.loop.maxRounds} reviews. <a href={`#/missions/${encodeURIComponent(team.loop.taskId)}`}>Follow or stop it on the last part</a>.</p>}

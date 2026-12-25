@@ -894,17 +894,20 @@ export class SessionStore {
    */
   pauseForApproval(
     sessionId: string,
-    input: { expectedVersion: number; leaseToken: string; approvalId: string; providerRequestId: string },
+    input: { expectedVersion: number; leaseToken: string; approvalId: string; providerRequestId: string; grantKey?: string },
   ): ExecutionSession {
     const at = this.iso();
     const tx = this.db.transaction(() => {
-      this.db
+      const asked = this.db
         .prepare(
           `INSERT INTO approvals (id, session_id, provider_request_id, state, created_at, updated_at)
            VALUES (?, ?, ?, 'pending', ?, ?)
            ON CONFLICT(session_id, provider_request_id) DO NOTHING`,
         )
         .run(input.approvalId, sessionId, input.providerRequestId, at, at);
+      if (asked.changes === 1 && input.grantKey) {
+        this.db.prepare("INSERT INTO approval_replies (approval_id, grant_key) VALUES (?, ?)").run(input.approvalId, input.grantKey);
+      }
       this.transition(sessionId, {
         expectedVersion: input.expectedVersion,
         from: "RUNNING",

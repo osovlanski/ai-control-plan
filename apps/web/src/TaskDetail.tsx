@@ -1,12 +1,14 @@
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
+import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
 import { messageText } from "./shell/ProjectPlan.js";
 import { FoldedRequest, RichText } from "./shell/RichText.js";
-import { FINISHED, chatTurn } from "./shell/chat-turn.js";
+import { FINISHED, askedQuestions, chatTurn } from "./shell/chat-turn.js";
 import { missionTiles, timeSpent, duration, usageTotals, type TileName } from "./mission-tiles.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
+import { HeldPart } from "./HeldPart.js";
 import { TaskPlan } from "./TaskPlan.js";
 import { TaskProvenance } from "./TaskProvenance.js";
 import { TaskReviews } from "./TaskReviews.js";
@@ -232,7 +234,12 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         const event = fromStream(payload.event);
         if (!event) return;
         setEvents((prev) => mergeEvents(prev, [event]));
-        const requestId = (event.payload as { requestId?: unknown } | null)?.requestId;
+        const { requestId, note, providerRequestId } = (event.payload ?? {}) as { requestId?: unknown; note?: unknown; providerRequestId?: unknown };
+        // "Always" answered this one: nobody has to.
+        if (event.type === "phase" && note === "approval_remembered" && typeof providerRequestId === "string") {
+          answeredHere.current.add(providerRequestId);
+          setApproval(current => (current?.requestId === providerRequestId ? null : current));
+        }
         if (event.type === "approval.requested" && typeof requestId === "string" && !answeredHere.current.has(requestId)) {
           streamApprovals.current += 1;
           setApproval({ requestId, summary: event.summary });
@@ -297,7 +304,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
    * nothing is ever re-sent on reconnect. An identical re-answer is a success on the plane; a 409
    * means it was already answered elsewhere, so the card takes the server's state.
    */
-  const respond = async (requestId: string, approved: boolean) => {
+  const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
     if (inFlight.current.has(requestId) || answeredHere.current.has(requestId)) return;
     inFlight.current.add(requestId);
     setAnswering(requestId);
@@ -308,8 +315,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       setApproval(current => (current?.requestId === requestId ? null : current));
     };
     try {
-      await api.approve(taskId, requestId, approved);
+      await api.approve(taskId, requestId, approved, reply);
       markAnswered();
+      if (reply.remember) setApprovalNote("Always allowed until this run ends. To be asked again, open the mission in Missions.");
     } catch (e) {
       const text = (e as Error).message;
       if (namesRestartRoute(text)) setSessionActionError(text);
@@ -328,6 +336,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
     <p role={readError ? "alert" : "status"} className={readError ? "error" : "muted"}>
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
 
+  const requestOf = (requestId: string) => events.find(e => e.type === "approval.requested" && (e.payload as { requestId?: unknown } | null)?.requestId === requestId);
   const finished = FINISHED.has(state);
   const reply = chatTurn(events, finished).reply?.text;
   const verification = latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id);
@@ -440,6 +449,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <Fold title="Full request"><FoldedRequest text={detail.goal} /></Fold>
       ) : null}
       {state === "CREATED" && <TaskPlan taskId={taskId} />}
+      <HeldPart task={detail} onStarted={refresh} />
       {detail.sourceIdea && <p>
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
         {" · Revision "}{detail.sourceIdea.revision}
@@ -469,14 +479,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {approval && (
         <Card style={{ borderColor: tokens.warn, background: tint(tokens.warn, 5), marginBottom: "1rem" }}>
           <div ref={approvalCard} tabIndex={-1} role="group" aria-label="Approval requested">
-            <strong style={{ fontSize: "0.9rem" }}>Approval requested</strong>
-            <p style={{ margin: "0.4rem 0 0.7rem", fontSize: "0.9rem" }} dir="auto">{approval.summary}</p>
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <Button disabled={answering === approval.requestId} onClick={() => void respond(approval.requestId, true)}>Approve</Button>
-              <Button variant="danger" disabled={answering === approval.requestId} onClick={() => void respond(approval.requestId, false)}>
-                Deny
-              </Button>
-            </div>
+            <ApprovalCard key={approval.requestId} event={requestOf(approval.requestId) ?? { summary: approval.summary, payload: null }}
+              assistantId={requestOf(approval.requestId)?.assistant_id} rememberable={approval.rememberable}
+              busy={answering === approval.requestId} onAnswer={answer => void respond(approval.requestId, answer)} />
           </div>
         </Card>
       )}
@@ -614,12 +619,12 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
                     {session.approvals.filter(a => a.state === "pending").map(a => (
                       <div key={a.id} role="group" aria-label="Pending session approval" style={{ margin: "12px 0" }}>
                         <p>Approval requested: <code>{a.providerRequestId}</code>. Review the recorded request below.</p>
-                        <div className="controls">
+                        {askedQuestions(requestOf(a.providerRequestId)) ? <p>This is a question. Answer it at the top of this page.</p> : <div className="controls">
                           {[true, false].map(approved => (
                             <Button key={String(approved)} disabled={busy || answering === a.providerRequestId} variant={approved ? "primary" : "danger"}
-                              onClick={() => void respond(a.providerRequestId, approved)}>{approved ? "Approve" : "Deny"}</Button>
+                              onClick={() => void respond(a.providerRequestId, { approved })}>{approved ? "Approve" : "Deny"}</Button>
                           ))}
-                        </div>
+                        </div>}
                       </div>
                     ))}
                     {session.correlation?.parentTaskId && (

@@ -28,7 +28,7 @@ async function boot(harness: boolean) {
   vi.spyOn(adapter, "start").mockImplementation(async (run, ...rest) => {
     const part = /part=(\w+)/.exec(run.prompt)![1]!;
     seen[part] = FILES.filter((f) => existsSync(join(run.workdir, `${f}.txt`)));
-    writeFileSync(join(run.workdir, `${part}.txt`), `${part}\n`);
+    if (part !== "none") writeFileSync(join(run.workdir, `${part}.txt`), `${part}\n`);
     return start(run, ...rest);
   });
 }
@@ -69,6 +69,15 @@ describe.each([false, true])("a dependent subtask's starting point (Harness=%s)"
     expect(git("diff", "--name-only", row.base_ref!, `task/${tests}`)).toBe("tests.txt");
     expect(events(tests, "dependency.base")).toEqual([{ baseCommit: row.base_ref, from: code, missing: [] }]);
     expect(git("status", "--porcelain")).toBe(""); // the owner's checkout is untouched
+  });
+
+  it("a sibling that changed nothing holds nobody, unless its job was to change files", async () => {
+    await boot(harness);
+    const p = parent();
+    const research = await part(p, "none"), code = await part(p, "code", [research]);
+    await start(research);
+    await until(code, "COMPLETED"); // an ordinary subtask may only read
+    expect(events(code, "dependency.base")).toMatchObject([{ from: research }]);
   });
 
   it("two parts waiting on one sibling both start from it", async () => {

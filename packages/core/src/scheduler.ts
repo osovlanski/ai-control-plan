@@ -16,6 +16,11 @@ export interface TaskIntent {
    * "we do not know" is not "big enough".
    */
   requirements?: { minContextTokens?: number };
+  /**
+   * API 2.60: the task exists to change files, so a completed run that changed none did not do it. Set on the
+   * code and tests parts of an approved plan. Absent means nothing is claimed, never that no change is expected.
+   */
+  expectsChanges?: true;
 }
 export type Continuation = { kind: 'fresh' } | { kind: 'checkpoint'; checkpointId: string };
 export type PauseKind = 'limit' | 'provider_unavailable' | 'no_candidate' | 'harness_error'
@@ -27,7 +32,9 @@ export type PauseKind = 'limit' | 'provider_unavailable' | 'no_candidate' | 'har
   /** M2 S6: a recomposition found no budget left under the task's cap. Only an operator continues it. */
   | 'budget_exhausted'
   /** qcq-05: a deferred start's recommended window closed and no new window could be planned. Only an operator continues it. */
-  | 'window_replan';
+  | 'window_replan'
+  /** API 2.60: the part it builds on completed without changing a file. The owner may start it anyway. */
+  | 'dependency_unchanged';
 
 /** CR-30: audit label on a dispatch and its routing decision; never changes what is routed. */
 export type DispatchOrigin = 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield';

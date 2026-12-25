@@ -318,6 +318,37 @@ describe("approval pause / resume", () => {
   });
 });
 
+describe("a remembered approval still asks", () => {
+  // Three calls of one command; the first is approved for the whole run.
+  const twice = () => request({ ...promptOnEscalation(), context: { scratchPath: dir }, runSpec: { ...request().runSpec, prompt: "[FAKE:BASH:npm test] [FAKE:BASH:npm test]" } });
+  const pendingRow = async (nth: number) => {
+    const approvals = new ApprovalService(db);
+    await waitFor(() => store.forRequest("erq_1")?.state === "AWAITING_APPROVAL" &&
+      (db.prepare("SELECT COUNT(*) c FROM approvals").get() as { c: number }).c === nth && approvals.pending(sessionOf()).length === 1);
+    return { approvals, row: approvals.pending(sessionOf())[0]! };
+  };
+
+  it("while the workspace admits no new permission", async () => {
+    const done = new SessionRunner(deps(countingFake({ ok: true, events: defaultBody() }), { approvalsHeld: () => true })).run(twice());
+    const first = await pendingRow(1);
+    first.approvals.answer(sessionOf(), first.row.providerRequestId, "approved", "user", { remember: true });
+    const second = await pendingRow(2);
+    second.approvals.answer(sessionOf(), second.row.providerRequestId, "approved", "user");
+    expect((await done).outcome).toBe("completed");
+  });
+
+  it("when the applied tool gate prompts, and such a prompt is never offered as always", async () => {
+    const toolGate = { mode: "applied", evaluate: async () => ({ outcome: "prompt", reason: "floor" }) } as unknown as RunnerDeps["toolGate"];
+    const done = new SessionRunner(deps(countingFake({ ok: true, events: defaultBody() }), { toolGate })).run(twice());
+    for (const nth of [1, 2]) {
+      const { approvals, row } = await pendingRow(nth);
+      expect(row.grantKey).toBeNull();
+      approvals.answer(sessionOf(), row.providerRequestId, "approved", "user");
+    }
+    expect((await done).outcome).toBe("completed");
+  });
+});
+
 describe("A4: approval waits pause the run clock", () => {
   // The runner's injected clock: the human wait is simulated by moving it, not by sleeping.
   let nowMs: number;
@@ -503,7 +534,7 @@ describe("provider failure normalization", () => {
 });
 
 describe("RunSpec gate + idempotency key (§6)", () => {
-  it("passes toolPolicy and runControl.executionRequestId to the adapter", async () => {
+  it("passes toolPolicy, the idempotency key and the plane's session id to the adapter", async () => {
     let seen: unknown;
     const fake = new FakeAdapter("a1" as AssistantId);
     const realStart = fake.start.bind(fake);
@@ -516,7 +547,7 @@ describe("RunSpec gate + idempotency key (§6)", () => {
     );
     expect(seen).toMatchObject({
       toolPolicy: { mode: "audit", deny: ["rm"] },
-      runControl: { executionRequestId: "erq_1" },
+      runControl: { executionRequestId: "erq_1", sessionId: expect.any(String) },
     });
   });
 });
@@ -692,7 +723,7 @@ describe("isolation tiers (§3)", () => {
     // The probe gets the EFFECTIVE launch spec, not the bare request runSpec.
     expect(probedSpec).toMatchObject({
       prompt: "do the thing",
-      runControl: { executionRequestId: "erq_1" },
+      runControl: { executionRequestId: "erq_1", sessionId: expect.any(String) },
     });
   });
 

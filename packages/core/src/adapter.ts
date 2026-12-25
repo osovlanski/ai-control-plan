@@ -126,7 +126,11 @@ export interface RunSpec {
    */
   toolPolicy?: { allow?: string[]; deny?: string[]; mode: "preventive" | "audit" };
   /** Passed to provider SDKs as an idempotency key where supported (§6, §9). */
-  runControl?: { executionRequestId: string };
+  runControl?: {
+    executionRequestId: string;
+    /** The plane's own id for this session. An adapter mints its own run id, so it needs this one to be addressed by the plane later. */
+    sessionId?: string;
+  };
   /**
    * Transient launch-env secrets resolved by the Harness SecretBroker (§3)
    * immediately before start/resume. NEVER persisted, NEVER part of the request
@@ -186,7 +190,13 @@ export interface RunHandle {
 
 export type RunInput =
   | { kind: "message"; text: string }
-  | { kind: "approval"; requestId: string; approved: boolean };
+  | {
+      kind: "approval";
+      requestId: string;
+      approved: boolean;
+      /** The reply to an agent's question (`AskUserQuestion`), one string per question in the order asked. */
+      answers?: string[];
+    };
 
 export class NotSupportedError extends Error {
   constructor(what: string) {

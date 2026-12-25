@@ -33,7 +33,7 @@ import { claudeProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecre
 interface ClaudeRunState {
   queue: EventQueue<NormalizedEvent>;
   abort: AbortController;
-  pendingApprovals: Map<string, (result: PermissionResult) => void>;
+  pendingApprovals: Map<string, { resolve: (result: PermissionResult) => void; tool: string; input: Record<string, unknown> }>;
   pendingTools: Map<string, { tool: string; input: Record<string, unknown> }>;
   /** The live SDK query — kept so `observeContext` can issue `getContextUsage`. */
   stream?: Query;
@@ -41,6 +41,8 @@ interface ClaudeRunState {
   advertisedMaxTokens?: number;
   /** Present only in live-input mode (see `ClaudeAdapterOptions.liveInput`). */
   live?: LiveInputChannel;
+  /** The plane's id for this run, when the Harness launched it: not the run id this adapter minted. */
+  sessionId?: string;
   /** Bind client telemetry to the requested session or the first init on a fresh query. */
   effortSessionRef?: string;
   /** The CLI process this adapter spawned for the run (kernel liveness, F1/F2). */
@@ -52,6 +54,15 @@ interface ClaudeRunState {
   profile?: VerifiedProfile;
   /** qcq-04b: the plane-lane cgroup scope this run launches in (`RunSpec.scope`). */
   scope?: string;
+}
+
+/**
+ * `AskUserQuestion` takes the person's reply in its own input, as `answers` keyed by the question's text. A bare
+ * allow reaches the model as "The user did not answer the questions."
+ */
+function answeredQuestions(input: Record<string, unknown>, answers: string[]): Record<string, unknown> {
+  const questions = Array.isArray(input.questions) ? (input.questions as Array<{ question?: unknown }>) : [];
+  return { ...input, answers: Object.fromEntries(questions.flatMap((q, i) => answers[i] === undefined ? [] : [[String(q?.question), answers[i]]])) };
 }
 
 /** A transient unit name the plane hands us: argv-safe, and only ever one of ours. */
@@ -220,6 +231,7 @@ export class ClaudeAdapter implements AgentAdapter {
       pendingTools: new Map(),
       ...(run.profile ? { profile: run.profile } : {}),
       ...(agent ? { agent } : {}),
+      ...(run.runControl?.sessionId ? { sessionId: run.runControl.sessionId } : {}),
       ...(run.scope ? { scope: run.scope.unit } : {}),
     };
     this.runs.set(runId, state);
@@ -396,16 +408,19 @@ export class ClaudeAdapter implements AgentAdapter {
    * run that is not in live-input mode or has already settled — which is what
    * makes the session-input capability manifest able to answer truthfully
    * instead of assuming a process is there.
+   *
+   * `sessionId` is the plane's id. For a run the Harness launched it is the one in `runControl`; without
+   * the Harness the plane uses the run id this adapter returned.
    */
-  liveSession(runId: string): ClaudeLiveSession | undefined {
-    const live = this.runs.get(runId)?.live;
+  liveSession(sessionId: string): ClaudeLiveSession | undefined {
+    const live = (this.runs.get(sessionId) ?? [...this.runs.values()].find((run) => run.sessionId === sessionId && run.live))?.live;
     if (!live) return undefined;
     return {
       providerSessionRef: live.providerSessionRef,
       cwd: live.cwd,
       alive: () => !live.closed,
       push: (uuid, text) => {
-        if (live.closed) throw new NotSupportedError(`live input pushed to settled run ${runId}`);
+        if (live.closed) throw new NotSupportedError(`live input pushed to settled run ${sessionId}`);
         live.pending.push(userMessage(uuid, text, live.providerSessionRef));
         live.wake?.();
       },
@@ -631,7 +646,7 @@ export class ClaudeAdapter implements AgentAdapter {
       payload: { requestId, tool: toolName, input, title: opts.title, ...(installedAgentReview ? {installedAgentReview:true} : {}) },
     });
     return new Promise<PermissionResult>((resolve) => {
-      state.pendingApprovals.set(requestId, resolve);
+      state.pendingApprovals.set(requestId, { resolve, tool: toolName, input });
       opts.signal.addEventListener("abort", () => {
         state.pendingApprovals.delete(requestId);
         resolve({ behavior: "deny", message: "Aborted" });
@@ -649,13 +664,14 @@ export class ClaudeAdapter implements AgentAdapter {
     const state = this.runs.get(handle.runId);
     if (!state) throw new NotSupportedError(`send for inactive run ${handle.runId}`);
     if (input.kind === "approval") {
-      const resolve = state.pendingApprovals.get(input.requestId);
-      if (!resolve) throw new NotSupportedError(`approval ${input.requestId} not pending`);
+      const pending = state.pendingApprovals.get(input.requestId);
+      if (!pending) throw new NotSupportedError(`approval ${input.requestId} not pending`);
       state.pendingApprovals.delete(input.requestId);
-      resolve(
+      const question = pending.tool === "AskUserQuestion";
+      pending.resolve(
         input.approved
-          ? { behavior: "allow" }
-          : { behavior: "deny", message: "Denied by user via control plane" },
+          ? { behavior: "allow", ...(question && input.answers ? { updatedInput: answeredQuestions(pending.input, input.answers) } : {}) }
+          : { behavior: "deny", message: question ? "The user skipped the question without answering it." : "Denied by user via control plane" },
       );
       return;
     }

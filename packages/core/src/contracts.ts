@@ -264,7 +264,20 @@
 // Not on the public listener.
 // 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
 // would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
-export const CONTROL_PLANE_API_VERSION = "2.58";
+// 2.59 (additive, no migration): any authenticated write may carry an `Idempotency-Key` header. The same key again within
+// five minutes, on the same route with the same body and credential, gets the first answer (`Idempotent-Replayed: true`) and
+// does nothing; 409 `idempotency_conflict` with another body, 409 `idempotency_unknown` when the answer cannot be repeated.
+// 2.60 (additive, no migration): the code and tests parts of an approved plan carry `expectsChanges` in their intent. When
+// such a part completes with the files it started from, the part that waits on it is not started: it moves to WAITING_INPUT
+// with the new pause kind `dependency_unchanged`, and its owner may start it anyway with an ordinary wait or cancel it.
+// 2.61 (additive, migration 077): POST /api/tasks/:id/input `kind: "approval"` with `approved: true` also takes `answers`, the
+// reply to an agent's question (`AskUserQuestion`): one string per question, in order. 409 when the request is no such
+// question or the count differs; 400 when an answer looks like a secret, and nothing is stored. It also takes
+// `remember: true`: the same action is then approved without asking until this session ends. A session's approval says what
+// that would cover (`rememberable`: `command` = the exact same command, `edits` = file edits inside the worktree, null = it
+// can only be answered once) and whether it holds now (`remembered`). `kind: "approval.forget"` with the `requestId` takes it
+// back. A call that hits a tool-gate floor always asks. Session approvals also carry `answers`. Harness sessions only.
+export const CONTROL_PLANE_API_VERSION = "2.61";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

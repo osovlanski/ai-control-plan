@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, stepLabel, takeover } from "./chat-turn.js";
+import { askedQuestions, approvalAsk, agentName, chatTurn, checksLabel, liveStep, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown> | null = null, summary = type): TaskEvent =>
@@ -73,6 +73,19 @@ describe("checks in a few words", () => {
   });
 });
 
+describe("the model and effort of a run", () => {
+  const identity = { requestedSelector: "opus", resolvedModelId: null as string | null, resolvedSource: "unknown", servingProvider: "anthropic" };
+  it("names what the agent reported, in everyday words", () => {
+    expect(runModel({ ...identity, resolvedModelId: "claude-opus-5-6", reportedEffort: "high" }, "Unknown")).toEqual(["Opus 5.6", "high effort"]);
+    expect(runModel({ ...identity, resolvedModelId: "claude-haiku-4-5-20251001" }, "Unknown")).toEqual(["Haiku 4.5"]);
+    expect(runModel(identity, "gpt-x")).toEqual(["gpt-x"]);
+  });
+  it("says nothing before the agent reports: a requested model is a plan, not a fact", () => {
+    expect(runModel(identity, "Unknown")).toEqual([]);
+    expect(runModel(undefined, "Unknown")).toEqual([]);
+  });
+});
+
 describe("what an approval asks for", () => {
   const ask = (tool: string, input: Record<string, unknown>, summary = "Allow it?") =>
     approvalAsk({ summary, payload: { requestId: "apr_1", tool, input } }, "personal-claude");
@@ -87,7 +100,19 @@ describe("what an approval asks for", () => {
   });
   it("shows what any other tool was sent, and survives a missing event", () => {
     expect(ask("WebFetch", { url: "https://example.com", callId: "c1" }, "Allow WebFetch?"))
-      .toEqual({ title: "Claude is asking for your approval", subject: "url: https://example.com", note: "Allow WebFetch?" });
+      .toEqual({ title: "Claude wants to open this web page", subject: "https://example.com", note: null });
+    expect(ask("mcp__mail__send_message", { to: ["a@example.com", "b@example.com"], body: { text: "Hi", html: false }, threadId: "t1" }))
+      .toEqual({ title: "Claude wants to use send message in mail", subject: "to: a@example.com, b@example.com\nbody:\n  text: Hi\n  html: false", note: null });
+    expect(ask("ExitPlanMode", { plan: "1. Read\n2. Write" })).toMatchObject({ title: "Claude wrote a plan and wants to start", subject: null, plan: "1. Read\n2. Write" });
     expect(approvalAsk(undefined, null)).toEqual({ title: "Agent is asking for your approval", subject: null, note: null });
+  });
+  it("reads a question as a question, and anything else as an approval", () => {
+    const event = (tool: string, input: unknown) => ({ summary: "Allow?", payload: { requestId: "apr_1", tool, input } });
+    const questions = [{ question: "Which one?", header: "Pick", multiSelect: false, options: [{ label: "A", description: "first" }, { label: "B" }] }];
+    expect(askedQuestions(event("AskUserQuestion", { questions }))).toEqual([{ question: "Which one?", multiSelect: false,
+      options: [{ label: "A", description: "first", preview: "" }, { label: "B", description: "", preview: "" }] }]);
+    expect(askedQuestions(event("Bash", { questions }))).toBeNull();
+    for (const broken of [{}, { questions: [] }, { questions: [null] }, { questions: "x" }]) expect(askedQuestions(event("AskUserQuestion", broken))).toBeNull();
+    expect(askedQuestions(undefined)).toBeNull();
   });
 });

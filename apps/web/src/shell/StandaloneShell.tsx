@@ -139,7 +139,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
           <MissionConversation task={task} snapshot={snapshot} onChanged={onChanged} detailsOpen={details}
             onToggleDetails={() => setDetails(open => !open)} />
           {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under How it got here before continuing.</p>}
-          {detail.wait && !finished && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+          {/* The wait record outlives the wait: a mission that runs is not waiting. */}
+          {detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
           {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Mission details shows when it can continue.</p>}
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
@@ -149,7 +150,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
     {FINISHED_STATES.has(detail.state) && detail.conversationId !== undefined
       ? <div className="shell-dock shell-thread-dock"><NewTask conversation={{ id: detail.conversationId ?? detail.id, repoPath: detail.repo_path }}
         onPreviewed={onChanged} onStarted={id => { onChanged(); window.location.hash = destination(id); }} /></div>
-      : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} />}
+      : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
+        stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
     {details && <HowItGotHere events={snapshot.events} finished={!!finished} summary={detail.verification}
       verification={latestRunVerification(snapshot.events, detail.verification ?? null, detail.runs.at(-1)?.id)}
@@ -166,7 +168,9 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
  * With the capability off (the default) nothing is read, and one line says when
  * the person can write again.
  */
-function SessionInputs({ enabled, sessionId }: { enabled: boolean; sessionId?: string }) {
+function SessionInputs({ enabled, sessionId, stopTaskId, onStopped }: {
+  enabled: boolean; sessionId?: string; stopTaskId?: string; onStopped: () => void;
+}) {
   const [inputs, setInputs] = useState<SessionInput[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -189,7 +193,8 @@ function SessionInputs({ enabled, sessionId }: { enabled: boolean; sessionId?: s
   }, [enabled, sessionId, revision]);
   return <>
     {enabled && sessionId && <SessionInputTranscript inputs={inputs} error={error} onChanged={reload} />}
-    <FollowUpComposer enabled={enabled} sessionId={sessionId} inputs={inputs} onSent={reload} />
+    <FollowUpComposer enabled={enabled} sessionId={sessionId} inputs={inputs} onSent={reload}
+      stopTaskId={stopTaskId} onStopped={onStopped} />
   </>;
 }
 
