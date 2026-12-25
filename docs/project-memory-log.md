@@ -1752,6 +1752,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Only the dependency's own wake checks. "Start it anyway" is the owner's ordinary wait plus run-now. Not held: ordinary subtasks (they may only read), a docs part, a mission without a repository.
 - Limit: a part that changed something and then stopped short is still taken as done.
 
+## 2026-12-25: a question is answered, and "always" for one run (API 2.61, migration 077) (SHIPPED)
+
+- Claude's `AskUserQuestion` arrives as a permission prompt. A bare allow reaches the model as "The user did not answer the questions", so Approve on a question never answered anything. The reply goes in the tool's own input (`updatedInput.answers`, keyed by the question's text). Checked with the real CLI against a scripted local model.
+- The web sends answers by position, not by question text: stored questions are redacted, and only the adapter holds the original words. An answer that would be redacted is refused, because the agent must get what the person wrote.
+- "Always" was decided by itay on a card: this run only. It covers the exact same command, or edits of ordinary files inside the worktree. The plane answers for him and records it; no rule is handed to the CLI, so the tool gate still sees every call. A floor hit, a dotfile, the web, MCP and an admission hold always ask.
+- A migration must not add a column to a table that holds work: `aos-hold boot` compares columns too and refuses the build (seen in the `rehearsal` check). Hence the separate table `approval_replies`.
+- Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.
+
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.

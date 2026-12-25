@@ -75,13 +75,13 @@ function defaultBinaryOk(path: string): boolean {
 }
 
 /** True when `p` is `root` or below it. Both are real paths. */
-function inside(root: string, p: string): boolean {
+export function inside(root: string, p: string): boolean {
   const rel = relative(root, p);
   return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && rel !== "..");
 }
 
 /** `realpath` of `p`, or of its nearest existing parent for a path that does not exist yet. */
-function realOrParent(p: string): string | undefined {
+export function realOrParent(p: string): string | undefined {
   let cur = p;
   for (let i = 0; i < 64; i += 1) {
     try {

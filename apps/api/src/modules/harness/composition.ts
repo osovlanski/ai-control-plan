@@ -66,6 +66,7 @@ export interface HarnessCompositionDeps {
   /** P0-2: the autopilot's final launch check and approval rule (see `RunnerDeps`). */
   beforeProviderStart?: RunnerDeps["beforeProviderStart"];
   onApprovalRefused?: RunnerDeps["onApprovalRefused"];
+  approvalsHeld?: RunnerDeps["approvalsHeld"];
   /** Replaces `decisionProviders(config.decisions)`. Test/scratch only — production registers `decisionProviders()` (K19d: the model judge). */
   decisionProviders?: DecisionProvider[];
   /** Test/drive seam: the session runner's clock. Absent = the wall clock. */
@@ -381,6 +382,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     ...(config.models.selection.applyEffort ? { plannedEffort: (request) => plannedEffortForRequest(db, request) } : {}),
     ...(deps.beforeProviderStart ? { beforeProviderStart: deps.beforeProviderStart } : {}),
     ...(deps.onApprovalRefused ? { onApprovalRefused: deps.onApprovalRefused } : {}),
+    ...(deps.approvalsHeld ? { approvalsHeld: deps.approvalsHeld } : {}),
     provisioning: {
       root: profilesRoot,
       load: (compositionRevisionId) => {

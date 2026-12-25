@@ -42,22 +42,77 @@ export function runModel(identity: TaskDetail["runs"][number]["modelIdentity"], 
   ];
 }
 
-/** What an approval asks for, in plain words. `subject` is the exact command or file, so nothing is approved unseen. */
-export function approvalAsk(event: Pick<TaskEvent, "summary" | "payload"> | undefined, assistantId: string | null | undefined): { title: string; subject: string | null; note: string | null } {
+/** One question of the agent's `AskUserQuestion` call. */
+export interface AskedQuestion {
+  question: string;
+  options: Array<{ label: string; description: string; preview: string }>;
+  multiSelect: boolean;
+}
+
+type AskEvent = Pick<TaskEvent, "summary" | "payload"> | undefined;
+const askInput = (event: AskEvent) => event?.payload as { tool?: unknown; input?: Record<string, unknown> } | null | undefined;
+const words = (value: unknown) => typeof value === "string" ? value : "";
+
+/** The questions an agent waits on, or null when it asks for permission instead (or the call has no usable question). */
+export function askedQuestions(event: AskEvent): AskedQuestion[] | null {
+  const payload = askInput(event);
+  const list = payload?.input?.questions;
+  if (payload?.tool !== "AskUserQuestion" || !Array.isArray(list) || list.length === 0) return null;
+  const questions = list.map((q: Record<string, unknown> | null) => ({
+    question: words(q?.question),
+    multiSelect: q?.multiSelect === true,
+    options: (Array.isArray(q?.options) ? q.options as Array<Record<string, unknown> | null> : [])
+      .map(o => ({ label: words(o?.label), description: words(o?.description), preview: words(o?.preview) })).filter(o => o.label),
+  }));
+  return questions.every(q => q.question) ? questions : null;
+}
+
+export interface ApprovalAsk {
+  title: string;
+  /** The exact command, file or address, so nothing is approved unseen. */
+  subject: string | null;
+  note: string | null;
+  /** A plan the agent wants to start on, as it wrote it. */
+  plan?: string;
+}
+
+/** What an approval asks for, in plain words. */
+export function approvalAsk(event: AskEvent, assistantId: string | null | undefined): ApprovalAsk {
   const who = agentName(assistantId);
-  const payload = event?.payload as { tool?: unknown; input?: Record<string, unknown> } | null | undefined;
+  const payload = askInput(event);
   const input = payload?.input ?? {};
-  const text = (key: string) => typeof input[key] === "string" && input[key].trim() ? input[key] as string : null;
+  const tool = words(payload?.tool);
+  const text = (key: string) => words(input[key]).trim() ? input[key] as string : null;
   const note = text("reason") ?? text("description");
   const command = text("command");
   if (command) return { title: `${who} wants to run this command`, subject: command, note };
-  const path = text("file_path") ?? text("path");
-  if (path && /^(write|edit|multiedit|notebookedit|filechange)$/i.test(String(payload?.tool))) return { title: `${who} wants to change this file`, subject: path, note };
-  // Any other request shows what the agent sent, minus IDs that mean nothing to a person.
-  const sent = Object.entries(input).filter(([key, value]) => !/id$/i.test(key) && key !== "reason" && key !== "description" && value != null && value !== "")
-    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
-  if (/^filechange$/i.test(String(payload?.tool))) return { title: `${who} wants to change files`, subject: sent.join("\n") || null, note };
-  return { title: `${who} is asking for your approval`, subject: sent.join("\n") || null, note: event?.summary ?? note };
+  const path = text("file_path") ?? text("notebook_path") ?? text("path");
+  if (path && /^(write|edit|multiedit|notebookedit|filechange)$/i.test(tool)) return { title: `${who} wants to change this file`, subject: path, note };
+  if (path && /^read$/i.test(tool)) return { title: `${who} wants to read this file`, subject: path, note };
+  const url = text("url");
+  if (url && tool === "WebFetch") return { title: `${who} wants to open this web page`, subject: url, note: text("prompt") ?? note };
+  const query = text("query");
+  if (query && tool === "WebSearch") return { title: `${who} wants to search the web for this`, subject: query, note };
+  const plan = text("plan");
+  if (plan && tool === "ExitPlanMode") return { title: `${who} wrote a plan and wants to start`, subject: null, note, plan };
+  // Any other request shows what the agent sent, one field a line, minus IDs that mean nothing to a person.
+  const subject = fields(input).join("\n") || null;
+  if (/^filechange$/i.test(tool)) return { title: `${who} wants to change files`, subject, note };
+  const [, server, action] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+  const named = server && action ? `${plainName(action)} in ${plainName(server)}` : tool;
+  return { title: named ? `${who} wants to use ${named}` : `${who} is asking for your approval`, subject, note: note ?? (named ? null : event?.summary ?? null) };
+}
+
+const plainName = (name: string) => name.replaceAll("_", " ");
+
+/** "to: a@example.com" a line. A nested value is indented under its name, never shown as JSON. */
+function fields(value: Record<string, unknown>, indent = ""): string[] {
+  return Object.entries(value).filter(([key, v]) => !/id$/i.test(key) && (indent || (key !== "reason" && key !== "description")) && v != null && v !== "")
+    .flatMap(([key, v]) => {
+      if (typeof v !== "object") return [`${indent}${key}: ${String(v)}`];
+      if (Array.isArray(v) && v.every(x => typeof x !== "object" || x === null)) return [`${indent}${key}: ${v.join(", ")}`];
+      return [`${indent}${key}:`, ...fields(v as Record<string, unknown>, `${indent}  `)];
+    });
 }
 
 const READS = /^(read|grep|glob|ls|notebookread)$/i;

@@ -22,7 +22,7 @@ import type {
 import { DEFAULT_REDACTION_RULES } from "@agent-plane/core";
 import type { ApprovalMode } from "../../config.js";
 import type { Db } from "../../db/index.js";
-import type { ApprovalService } from "./approval-service.js";
+import type { ApprovalReply, ApprovalService } from "./approval-service.js";
 import type { SessionRunner } from "./session-runner.js";
 import type { SessionStore } from "./session-store.js";
 
@@ -277,8 +277,13 @@ export class HarnessBridge {
     return this.store.get(sessionId)?.state;
   }
 
-  answerApproval(sessionId: string, providerRequestId: string, approved: boolean): void {
-    this.approvals.answer(sessionId, providerRequestId, approved ? "approved" : "denied", "user");
+  answerApproval(sessionId: string, providerRequestId: string, approved: boolean, reply?: ApprovalReply): void {
+    this.approvals.answer(sessionId, providerRequestId, approved ? "approved" : "denied", "user", reply);
+  }
+
+  /** Take "always" back for this session; false when it was never given. */
+  forgetApproval(sessionId: string, providerRequestId: string): boolean {
+    return this.approvals.forget(sessionId, providerRequestId);
   }
 
   /** Newest harness session for the task that is still live (no `ended_at`). */
