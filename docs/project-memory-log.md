@@ -1791,3 +1791,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - itay's first real question on the box was answered and reached Claude (mission AG-my383fhn1). The card stood above his own message, though, as if it came first. It is now the last thing in the turn, above the composer; a new one scrolls into view unless you scrolled away to read.
 - "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
 - A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.
+
+## 2026-12-25: missions start from origin's current code (SHIPPED)
+
+- The box works from a clone nobody pulls. Its local `main` stood at 747e8e7 (2026-11-14) while `origin/main` moved on, and every task branch was cut at HEAD, so missions silently built on six-week-old code.
+- New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
+- Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.

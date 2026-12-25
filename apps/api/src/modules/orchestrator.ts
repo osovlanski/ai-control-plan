@@ -70,6 +70,7 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
+import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
@@ -320,6 +321,7 @@ export class Orchestrator {
   /** Legacy settlements still running. A task is COMPLETED here before its completion checkpoint is committed. */
   private readonly settling = new Map<string, Promise<void>>();
   private readonly siblingBase: SiblingBaseResolver;
+  private readonly repositoryBase = new RepositoryBase();
   /** Tasks with a manual handoff in flight (`handoff` is single-flight per task). */
   private readonly handoffsInFlight = new Set<string>();
   /** How long a manual handoff waits for its source's cancel acknowledgment and drain; injectable for tests. */
@@ -945,7 +947,7 @@ export class Orchestrator {
     let workdir = options.worktree?.worktreePath ?? row.worktree_path ?? scratchPath ?? this.config.dir;
     if (envelope.repository && !options.worktree && !row.worktree_path) {
       // P0-6 (§C.2.2 lineage): an autopilot task starts at its reservation commit, never at the
-      // composer's base or the clone's HEAD, so the publication is a fast-forward of `os/<item>`.
+      // composer's base or the clone's branch, so the publication is a fast-forward of `os/<item>`.
       const autopilotBase = this.autopilot?.baseCommitOf(taskId);
       if (this.autopilot?.owns(taskId) && !autopilotBase) throw new Error(`Task ${taskId} is an autopilot task with no reservation commit`);
       // A subtask that waited on a sibling builds on that sibling's work, not on the composer's base or HEAD.
@@ -955,12 +957,13 @@ export class Orchestrator {
       const fixBase = fixBaseCommit(this.db, taskId);
       const planned = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit;
       const composedAt = options.composition?.baseCommit;
-      const baseCommit = planned ?? composedAt;
       const continued = await this.parallelContinuationWorktree(taskId, envelope.repository.path);
       // The revision's evidence names the commit it was composed from, so the run must start there.
       if (!continued && planned && composedAt && planned !== composedAt) {
         throw new SiblingBaseError(`the profile was composed at ${composedAt}, but the work now starts at ${planned}; start the task again`);
       }
+      const start = continued || planned ? undefined : await this.startOf(taskId, envelope.repository.path);
+      const baseCommit = planned ?? composedAt ?? start?.commit;
       const worktree = continued ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
@@ -1250,6 +1253,18 @@ export class Orchestrator {
     return attempt.attempt_id;
   }
 
+  /** Where new work in this repository starts, with a word to the owner when origin could not be asked. */
+  private async startOf(taskId: string, repoPath: string): Promise<RepositoryStart> {
+    const start = await this.repositoryBase.resolve(repoPath);
+    if (start.stale) this.notice(taskId, "warn", "Could not reach the repository's origin, so this starts from the code of its last fetch.");
+    return start;
+  }
+
+  /** Where work that builds on nobody starts in this repository: a comparison, or a mission not created yet. Undefined ⇒ HEAD. */
+  async newWorkBase(repoPath: string): Promise<string | undefined> {
+    return (await this.repositoryBase.resolve(repoPath)).commit;
+  }
+
   /**
    * The commit a task's first worktree starts at when it is not the repository's HEAD, in `startTask`'s
    * order, so the Composer reads the same tree the run will see. Undefined ⇒ HEAD.
@@ -1258,7 +1273,8 @@ export class Orchestrator {
     const fixed = reviewRules(this.db, taskId)?.reviewedSha ?? fixBaseCommit(this.db, taskId) ?? this.autopilot?.baseCommitOf(taskId);
     if (fixed) return fixed;
     const repository = this.tasks.envelope(taskId).repository;
-    return repository ? (await this.siblingBase.resolve(taskId, repository.path)).baseCommit : undefined;
+    if (!repository) return undefined;
+    return (await this.siblingBase.resolve(taskId, repository.path)).baseCommit ?? await this.newWorkBase(repository.path);
   }
 
   /**
@@ -2875,7 +2891,7 @@ export class Orchestrator {
     // so the diffs are directly comparable and the winner merges cleanly.
     const worktrees = new Map<string, { worktreePath: string; branch: string; baseRef: string }>();
     if (envelope.repository) {
-      const { branch: base, baseRef } = await createTaskBranch(envelope.repository.path, taskId);
+      const { branch: base, baseRef } = await createTaskBranch(envelope.repository.path, taskId, (await this.startOf(taskId, envelope.repository.path)).commit);
       this.tasks.setWorktree(taskId, row.worktree_path ?? "", base, baseRef);
       for (const assistantId of assistantIds) {
         const wt = await createAssistantWorktree(
