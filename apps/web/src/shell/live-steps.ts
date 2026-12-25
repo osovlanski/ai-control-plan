@@ -117,6 +117,7 @@ function toolStep(id: string, started: TaskEvent, result: TaskEvent | undefined,
     return { ...base, kind: "run", title: about || "Ran a command", live: "Running a command",
       ...(command ? { block: block(`$ ${command}`, linesOf(str(end.output)).map(text => ({ sign: " ", text }))) } : {}) };
   }
+  if (tool === "AskUserQuestion") return { ...base, kind: "asked", title: "Asked you a question", live: "Asking you a question" };
   const [, server, action] = /^mcp(?:__|:)(.+?)(?:__|\.)(.+)$/.exec(tool) ?? [];
   const name = server && action ? `${action.replaceAll("_", " ")} in ${server.replaceAll("_", " ")}` : tool;
   return { ...base, kind: "tool", title: name ? `Used ${name}` : "Used a tool", live: name ? `Using ${name}` : "Using a tool" };

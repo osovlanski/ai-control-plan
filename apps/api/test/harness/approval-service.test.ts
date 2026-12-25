@@ -60,6 +60,24 @@ describe("answer", () => {
     expect(() => approvals.answer(S, "prq-1", "denied", "user:bob")).toThrow(ApprovalConflictError);
   });
 
+  it("keeps the first reply: the same one again is a no-op, another one conflicts", () => {
+    approvals.answer(S, "prq-1", "approved", "user", { answers: ["Blue"] });
+    expect(approvals.answer(S, "prq-1", "approved", "user", { answers: ["Blue"] }).status).toBe("idempotent");
+    expect(() => approvals.answer(S, "prq-1", "approved", "user", { answers: ["Red"] })).toThrow(/different reply/);
+    expect(() => approvals.answer(S, "prq-1", "approved", "user")).toThrow(/different reply/);
+    expect(approvals.get(S, "prq-1")!.answers).toEqual(["Blue"]);
+  });
+
+  it("never remembers a request without a key, nor a no", () => {
+    expect(() => approvals.answer(S, "prq-1", "approved", "user", { remember: true })).toThrow(/only be answered once/);
+    db.prepare("INSERT INTO approval_replies (approval_id, grant_key) SELECT id, 'edits' FROM approvals").run();
+    expect(() => approvals.answer(S, "prq-1", "denied", "user", { remember: true })).toThrow(/only an approval/);
+    expect(approvals.isRemembered(S, "edits")).toBe(false);
+    approvals.answer(S, "prq-1", "approved", "user", { remember: true });
+    expect([approvals.isRemembered(S, "edits"), approvals.isRemembered("es_2", "edits")]).toEqual([true, false]);
+    expect([approvals.forget(S, "prq-1"), approvals.isRemembered(S, "edits")]).toEqual([true, false]);
+  });
+
   it("refuses to answer an expired approval", () => {
     approvals.expire(S, "prq-1");
     expect(() => approvals.answer(S, "prq-1", "approved", "user")).toThrow(/expired/);

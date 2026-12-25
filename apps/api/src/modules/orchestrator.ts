@@ -43,6 +43,7 @@ import {
   type ModelPrecedenceSource,
 } from "@agent-plane/core";
 import { PausableRunTimer } from "./run-timer.js";
+import type { ApprovalReply } from "./harness/approval-service.js";
 import { approvalWaitMsFor, worktreesRoot, type ApprovalMode, type ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { RepositoryIdentityRegistry } from "../repo/identity-registry.js";
@@ -304,6 +305,11 @@ const DEFAULT_MAX_RUNTIME_MS = 30 * 60 * 1000;
 const entryError = (entry: { kind: "not_owner" | "refused"; reason: string }): Error =>
   entry.reason === ADMISSION_REFUSAL ? new AdmissionBlocked()
     : new Error(`Provider entry ${entry.kind === "not_owner" ? "not owned" : "refused"}: ${entry.reason}`);
+
+/** An answer that looks like it holds a secret: nothing of it was stored or sent. */
+export class ApprovalAnswerRefused extends Error {
+  constructor() { super("Your answer looks like it contains a password or a key, so it was not sent. Remove it and send again."); }
+}
 
 export class Orchestrator {
   /**
@@ -2574,8 +2580,9 @@ export class Orchestrator {
     return this.tasks.get(taskId)?.run_as === "agent" && this.autopilot?.owns(taskId) ? this.config.autopilot.approvalMode : workspace;
   }
 
-  async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket): Promise<void> {
+  async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket, reply: ApprovalReply = {}): Promise<void> {
     this.assertNoMixedOwnership(taskId);
+    if (reply.answers) this.checkAnswers(taskId, requestId, reply.answers);
     // Under an admission hold a denial is always delivered; a grant lets the provider do more, so it needs the
     // ticket of the request that gives it (itay, 2026-12-22).
     const granted = <T>(work: () => T): T => approved && this.scheduler ? this.scheduler.admitted(ticket, work) : work();
@@ -2594,10 +2601,10 @@ export class Orchestrator {
       // exists and is answerable — loud on a mismatch. The runner's
       // AWAITING_APPROVAL poll delivers it via adapter.send. A composed
       // comparison has several live sessions; the request id names one of them.
-      if (live.length === 1) return granted(() => this.harnessBridge!.answerApproval(live[0]!, requestId, approved));
+      if (live.length === 1) return granted(() => this.harnessBridge!.answerApproval(live[0]!, requestId, approved, reply));
       for (const sid of live) {
         try {
-          return granted(() => this.harnessBridge!.answerApproval(sid, requestId, approved));
+          return granted(() => this.harnessBridge!.answerApproval(sid, requestId, approved, reply));
         } catch (err) {
           if (err instanceof AdmissionBlocked) throw err;
           // Not this candidate's pending approval; try the next one.
@@ -2605,16 +2612,19 @@ export class Orchestrator {
       }
       throw new Error(`No session of task ${taskId} is waiting on approval ${requestId}`);
     }
+    if (reply.remember) throw new Error("This run keeps no approval record, so an approval cannot be remembered for it");
     // Legacy runs keep no approval row, so the same answer sent twice (a double tap, a second
     // tab, a retry after a dropped response) reached the adapter twice and the second got a 409.
     // Remember each answer the moment it is claimed, before the first await, so the repeat is an
     // idempotent no-op and a different decision is a conflict, as on the Harness path.
     const key = `${taskId}\u0000${requestId}`;
+    const answers = JSON.stringify(reply.answers ?? null);
     const prior = this.legacyAnswers.get(key);
     if (prior) {
       if (prior.approved !== approved) {
         throw new Error(`approval ${requestId} already ${prior.approved ? "approved" : "denied"}; a ${approved ? "approved" : "denied"} answer conflicts`);
       }
+      if (prior.answers !== answers) throw new Error(`approval ${requestId} already answered with a different reply; the first one stands`);
       return prior.delivery; // the same answer: wait on the one delivery, never send a second
     }
     const runs = this.runsOfTask(taskId);
@@ -2627,7 +2637,7 @@ export class Orchestrator {
         if (!run.adapter.send) continue;
         if (approved && this.scheduler?.blocked(ticket)) throw new AdmissionBlocked(); // no row to commit with: the last look before the call
         try {
-          await run.adapter.send(run.handle, { kind: "approval", requestId, approved });
+          await run.adapter.send(run.handle, { kind: "approval", requestId, approved, ...(reply.answers ? { answers: reply.answers } : {}) });
           run.timeout.resume(); // A4: answered, so the run clock runs again
           return;
         } catch {
@@ -2636,14 +2646,35 @@ export class Orchestrator {
       }
       throw new Error(`No run of task ${taskId} is waiting on approval ${requestId}`);
     })();
-    this.legacyAnswers.set(key, { approved, delivery });
+    this.legacyAnswers.set(key, { approved, answers, delivery });
     // A failed delivery is forgotten, so the owner can answer again once the run asks again.
     delivery.catch(() => this.legacyAnswers.delete(key));
     return delivery;
   }
 
+  /** Take "always" back. Only narrows, so no admission ticket is asked for. */
+  forgetApproval(taskId: string, requestId: string): void {
+    if (!this.liveHarnessSessions(taskId).some((sid) => this.harnessBridge!.forgetApproval(sid, requestId))) {
+      throw new Error(`No running session of task ${taskId} always allows what approval ${requestId} asked for`);
+    }
+  }
+
+  /** Before anything is stored: the request is a question, every part of it is answered, and no answer holds a secret. */
+  private checkAnswers(taskId: string, requestId: string, answers: string[]): void {
+    const row = this.db.prepare(
+      `SELECT e.payload FROM events e JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ? AND e.type = 'approval.requested' AND json_extract(e.payload, '$.requestId') = ?`,
+    ).get(taskId, requestId) as { payload: string } | undefined;
+    const payload = row && (JSON.parse(row.payload) as { tool?: unknown; input?: { questions?: unknown } });
+    const questions = payload?.tool === "AskUserQuestion" && Array.isArray(payload.input?.questions) ? payload.input.questions : undefined;
+    if (!questions) throw new Error(`Approval ${requestId} is not a question of task ${taskId}, so it takes no answers`);
+    if (questions.length !== answers.length) throw new Error(`Approval ${requestId} asks ${questions.length} question(s); ${answers.length} answer(s) came`);
+    // The agent must get the words the person wrote, so an answer that would be redacted is refused, not changed.
+    if (answers.some((a) => redactText(a) !== a)) throw new ApprovalAnswerRefused();
+  }
+
   /** Answers delivered to legacy runs, by task and request id (see respondApproval). In memory, like the runs. */
-  private readonly legacyAnswers = new Map<string, { approved: boolean; delivery: Promise<void> }>();
+  private readonly legacyAnswers = new Map<string, { approved: boolean; answers: string; delivery: Promise<void> }>();
 
   async cancelTask(taskId: string): Promise<void> {
     this.recordCancel(taskId);

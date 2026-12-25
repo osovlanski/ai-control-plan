@@ -1,5 +1,6 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, approvalAsk, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
+import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
 import { LiveSteps } from "./LiveSteps.js";
 import { filesChanged } from "./live-steps.js";
 import { useEffect, useState } from "react";
@@ -87,12 +88,22 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const state = describeState(effective);
   const asked = askedAt(task.createdAt);
   const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId, assistantId: s.assistantId })));
-  const respond = async (requestId: string, approved: boolean) => {
+  const requestOf = (requestId: string) => snapshot?.events.find(e => e.type === "approval.requested" &&
+    (e.payload as { requestId?: string } | null)?.requestId === requestId);
+  const remembered = sessions.flatMap(s => s.approvals.filter(a => a.remembered)
+    .map(a => ({ requestId: a.providerRequestId, kind: a.rememberable, event: requestOf(a.providerRequestId) })));
+  const forget = async (requestId: string) => {
+    setBusy(true); setNotice("");
+    try { await api.forgetApproval(task.id, requestId); setNotice("You will be asked again."); setRevision(r => r + 1); }
+    catch (e) { setNotice(`Nothing changed: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setBusy(false); }
+  };
+  const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
     setBusy(true); setNotice("");
     try {
-      await api.approve(task.id, requestId, approved);
+      await api.approve(task.id, requestId, approved, reply);
       setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setNotice(approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
+      setNotice(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
       setRevision(r => r + 1); onChanged();
     } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setBusy(false); }
@@ -101,17 +112,13 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const noAssistant = route?.explanation.ruleFired === "no-eligible-candidate";
   const attachedApps = snapshot?.detail.attachedApps ?? [];
   const matchingApps = snapshot?.detail.matchingApps ?? [];
-  const approvals = pending.map(a => {
-      const event = snapshot?.events.find(e => e.type === "approval.requested" &&
-        (e.payload as { requestId?: string } | null)?.requestId === a.providerRequestId);
-      const ask = approvalAsk(event, a.assistantId);
-      return <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
-        <div><strong>{ask.title}</strong>{ask.subject && <pre className="shell-approval-subject" dir="ltr"><code>{ask.subject}</code></pre>}
-          {ask.note && <p className="fine-print" dir="auto">{ask.note}</p>}</div>
-        <button className="btn btn-primary" disabled={busy} onClick={() => void respond(a.providerRequestId, true)}>Approve</button>
-        <button className="btn btn-danger" disabled={busy} onClick={() => void respond(a.providerRequestId, false)}>Deny</button>
-      </div>;
-    });
+  // The card waits for the request itself: before that it could only say that something asks for something.
+  const approvals = pending.map(a => <div key={a.id} className="shell-approval" role="group" aria-label="Mission approval">
+    {snapshot ? <ApprovalCard event={requestOf(a.providerRequestId)} assistantId={a.assistantId} rememberable={a.rememberable} busy={busy}
+      onAnswer={answer => void respond(a.providerRequestId, answer)} /> : <p>Reading what the agent asks…</p>}
+  </div>);
+  const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
+  const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer" : nextStep(effective, state.label);
   const finished = FINISHED.has(effective);
   const { reply } = chatTurn(snapshot?.events ?? [], finished);
   const runs = snapshot?.detail.runs ?? [];
@@ -123,7 +130,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const switched = takeover(runs);
   // The model and effort stay beside the agent, while it works and after.
   const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : [])].filter(Boolean);
-  const facts = [nextStep(effective, state.label), runDuration(run), filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
+  const facts = [next, runDuration(run), filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
   return <div className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
     {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
@@ -133,6 +140,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
     {loading && <p role="status" className="sr-only">Checking for approvals…</p>}
     {error && <p role="alert" className="error">Couldn't check for approvals: {error}</p>}
     {approvals}
+    <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     <div className="chat-turn chat-turn-user shell-user-goal">
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
@@ -141,7 +149,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
       <div className="chat-turn-body">
         {switched && <p className="chat-takeover">{switched}</p>}
         {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
-          <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={nextStep(effective, state.label)}
+          <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
             since={run?.started_at} facts={facts} agent={agent} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
         <div className="shell-messages chat-messages" aria-label="Mission transcript">

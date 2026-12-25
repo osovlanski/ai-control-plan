@@ -100,3 +100,7 @@ it("a replacement with nothing in common is all removed, then all added", () => 
   expect(drawn(changedLines("a", "b"))).toEqual(["-a", "+b"]);
   expect(drawn(changedLines("", "b"))).toEqual(["+b"]);
 });
+
+it("a question from the agent reads as a question, not as a tool", () => {
+  expect(liveSteps([call("q", "AskUserQuestion", { questions: [] })], false)[0]).toMatchObject({ kind: "asked", title: "Asked you a question", state: "working" });
+});
