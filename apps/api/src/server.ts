@@ -35,7 +35,6 @@ import {
   type MissionIdeaSource,
   type ScheduleInput,
   type TaskEnvelope,
-  type TaskIntent,
   type WaitInput,
   type WindowBound,
 } from "@agent-plane/core";
@@ -1200,7 +1199,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return {
       assistants: registry.list().map((a) => ({ id: a.id, provider: a.provider, manifest: a.manifestParsed, eligible: passed.has(a.id) })),
       checksRun: config.execution.harnessModes.single,
-      defaultFor: (profile: TaskIntent["profile"]) => standingDefault({ db, config, registry, now }, profile),
+      defaultFor: (intent: Parameters<typeof standingDefault>[1]) => standingDefault({ db, config, registry, now }, intent),
       loopOn: (taskIds: string[]) => taskIds.find((id) => (reviewLoops.read(id)?.state ?? "stopped") !== "stopped") ?? null,
     };
   };

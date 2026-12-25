@@ -1,3 +1,4 @@
+import type { TaskSizeDecision } from "./task-size.js";
 import type { AssistantId, TaskId } from "./ids.js";
 import type { ModelRecommendation } from "./model-selection.js";
 import type { ModelReadout } from "./model-precedence.js";
@@ -134,6 +135,11 @@ export interface RoutingExplanation {
   modelRecommendation?: ModelRecommendation;
   /** First configured selector eligible in the chosen assistant’s fresh account catalog. */
   accountModel?: string;
+  /**
+   * The small-task rule's reading (`task-size-v1`, API 2.62). Present only when the chosen assistant offers a
+   * small-task model and nothing else decides the model. With a `selector`, an unpinned run requests it.
+   */
+  taskSize?: TaskSizeDecision;
   /** The selector priced by the routing decision, when it had a comparable estimate. */
   costModel?: string;
   remainingUsd?: number | null;
