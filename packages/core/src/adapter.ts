@@ -186,7 +186,13 @@ export interface RunHandle {
 
 export type RunInput =
   | { kind: "message"; text: string }
-  | { kind: "approval"; requestId: string; approved: boolean };
+  | {
+      kind: "approval";
+      requestId: string;
+      approved: boolean;
+      /** The reply to an agent's question (`AskUserQuestion`), one string per question in the order asked. */
+      answers?: string[];
+    };
 
 export class NotSupportedError extends Error {
   constructor(what: string) {

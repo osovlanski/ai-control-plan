@@ -264,7 +264,14 @@
 // Not on the public listener.
 // 2.58 (additive, no migration): a plan's part without a proposal carries `expected: { assistantId, model } | null`, what it
 // would run on as things stand. A forecast: it is not in `planDigest`, and an approval still creates the part unpinned.
-export const CONTROL_PLANE_API_VERSION = "2.58";
+// 2.59 (additive, migration 077): POST /api/tasks/:id/input `kind: "approval"` with `approved: true` also takes `answers`, the
+// reply to an agent's question (`AskUserQuestion`): one string per question, in order. 409 when the request is no such
+// question or the count differs; 400 when an answer looks like a secret, and nothing is stored. It also takes
+// `remember: true`: the same action is then approved without asking until this session ends. A session's approval says what
+// that would cover (`rememberable`: `command` = the exact same command, `edits` = file edits inside the worktree, null = it
+// can only be answered once) and whether it holds now (`remembered`). `kind: "approval.forget"` with the `requestId` takes it
+// back. A call that hits a tool-gate floor always asks. Session approvals also carry `answers`. Harness sessions only.
+export const CONTROL_PLANE_API_VERSION = "2.59";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -1736,3 +1736,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A part with no clear winner said "Routed when it starts", so itay could not tell which model it gets. It gets the assistant's default, so the plan now carries it as `expected` and the web shows "Opus on personal-claude (default, too close to call)".
 - It is a forecast from the standing router verdict and the composer's default. It stays null when something else decides the model: no composer, cost routing, an account catalog, the agent lane, or K13 switched on.
 - It is not in the digest: approving still creates the part without a pinned model.
+
+## 2026-12-25: a question is answered, and "always" for one run (API 2.59, migration 077) (SHIPPED)
+
+- Claude's `AskUserQuestion` arrives as a permission prompt. A bare allow reaches the model as "The user did not answer the questions", so Approve on a question never answered anything. The reply goes in the tool's own input (`updatedInput.answers`, keyed by the question's text). Checked with the real CLI against a scripted local model.
+- The web sends answers by position, not by question text: stored questions are redacted, and only the adapter holds the original words. An answer that would be redacted is refused, because the agent must get what the person wrote.
+- "Always" was decided by itay on a card: this run only. It covers the exact same command, or edits of ordinary files inside the worktree. The plane answers for him and records it; no rule is handed to the CLI, so the tool gate still sees every call. A floor hit, a dotfile, the web, MCP and an admission hold always ask.
+- Limit to know: `npm test` always allowed together with file edits lets the agent run what it wrote. That is the point of allowing both, inside one run.

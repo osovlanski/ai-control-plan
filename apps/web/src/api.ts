@@ -828,11 +828,15 @@ export const api = {
     req<Array<{ chosen: string | null; at: string; explanation: RoutingExplanation }>>(
       `/api/tasks/${id}/routing`,
     ),
-  approve: (id: string, requestId: string, approved: boolean) =>
+  /** `answers` replies to an agent's question; `remember` allows the same action until this run ends. */
+  approve: (id: string, requestId: string, approved: boolean, reply: { answers?: string[]; remember?: boolean } = {}) =>
     req<{ ok: true }>(`/api/tasks/${id}/input`, {
       method: "POST",
-      body: JSON.stringify({ kind: "approval", requestId, approved }),
+      body: JSON.stringify({ kind: "approval", requestId, approved, ...reply }),
     }),
+  /** Takes "always" back: the next such action asks again. */
+  forgetApproval: (id: string, requestId: string) =>
+    req<{ ok: true }>(`/api/tasks/${id}/input`, { method: "POST", body: JSON.stringify({ kind: "approval.forget", requestId }) }),
   cancel: (id: string) => req<{ ok: true }>(`/api/tasks/${id}/cancel`, { method: "POST" }),
   checkpoint: (id: string) =>
     req<{ id: string; gitRef: string | null; at: string }>(`/api/tasks/${id}/checkpoint`, {
@@ -1135,7 +1139,9 @@ export interface SessionDetail extends Omit<SessionSummary, "correlation"> {
   result: SessionResult | null;
   checkpoints: Array<{ id: string; reason: string; gitRef: string | null; diffStat: string | null; at: string }>;
   handoffEnvelopes: Array<{ id: string; state: string; checkpointId: string; reason: string }>;
-  approvals: Array<{ id: string; providerRequestId: string; state: string; decision: string | null }>;
+  approvals: Array<{ id: string; providerRequestId: string; state: string; decision: string | null;
+    /** API 2.59. What "always" would cover, and whether it holds now. */
+    rememberable?: "command" | "edits" | null; remembered?: boolean }>;
   audit: Array<{ seq: number; ts: string; type: string; summary: string; payload: unknown }>;
 }
 

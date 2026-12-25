@@ -37,6 +37,19 @@ export interface ApprovalRow {
   deliveryNote: string | null;
   /** Why a pending row was closed by its session's end; null for a deadline expiry. */
   settledReason: string | null;
+  /** The reply to an agent's question, one string per question; null for any other approval. */
+  answers: string[] | null;
+  /** What "always" would cover (`approval-memory.ts`); null = it can only be answered once. */
+  grantKey: string | null;
+  /** "Always" was chosen for this session, and taken back. */
+  rememberedAt: string | null;
+  revokedAt: string | null;
+}
+
+/** What an approval carries besides the decision. */
+export interface ApprovalReply {
+  answers?: string[];
+  remember?: boolean;
 }
 
 export class ApprovalConflictError extends Error {
@@ -71,6 +84,10 @@ interface RawRow {
   delivered_at: string | null;
   delivery_note: string | null;
   settled_reason: string | null;
+  answers: string | null;
+  grant_key: string | null;
+  remembered_at: string | null;
+  revoked_at: string | null;
 }
 
 export class ApprovalService {
@@ -100,13 +117,15 @@ export class ApprovalService {
 
   /**
    * Record a decision. The decision is durable BEFORE any relay attempt.
-   * Same decision again → no-op; opposite decision → {@link ApprovalConflictError}.
+   * Same decision again → no-op; opposite decision → {@link ApprovalConflictError}. The same yes with
+   * another reply is a conflict too: the first one may already be with the agent.
    */
   answer(
     sessionId: string,
     providerRequestId: string,
     decision: ApprovalDecision,
     answeredBy: string,
+    reply: ApprovalReply = {},
   ): AnswerResult {
     const row = this.require(sessionId, providerRequestId);
     if (row.state === "expired") {
@@ -117,22 +136,47 @@ export class ApprovalService {
       if (row.decision !== decision) {
         throw new ApprovalConflictError(providerRequestId, row.decision, decision);
       }
+      requireSameReply(row, reply);
       return new AnswerResult("idempotent", row);
     }
+    if (decision !== "approved" && (reply.answers || reply.remember)) throw new Error("only an approval carries a reply");
+    if (reply.remember && !row.grantKey) throw new Error(`approval ${providerRequestId} can only be answered once; it cannot be remembered`);
     const at = this.now().toISOString();
     const info = this.db
       .prepare(
-        `UPDATE approvals SET state = 'answered', decision = ?, answered_by = ?, answered_at = ?, updated_at = ?
+        `UPDATE approvals SET state = 'answered', decision = ?, answered_by = ?, answered_at = ?, answers = ?, remembered_at = ?, updated_at = ?
          WHERE session_id = ? AND provider_request_id = ? AND state = 'pending' AND decision IS NULL`,
       )
-      .run(decision, answeredBy, at, at, sessionId, providerRequestId);
+      .run(decision, answeredBy, at, reply.answers ? JSON.stringify(reply.answers) : null, reply.remember ? at : null, at, sessionId, providerRequestId);
     if (info.changes !== 1) {
       // Lost a race to another answer — re-read and re-apply the idempotency/conflict rule.
       const now = this.require(sessionId, providerRequestId);
-      if (now.decision === decision) return new AnswerResult("idempotent", now);
+      if (now.decision === decision) {
+        requireSameReply(now, reply);
+        return new AnswerResult("idempotent", now);
+      }
       throw new ApprovalConflictError(providerRequestId, now.decision!, decision);
     }
     return new AnswerResult("answered", this.get(sessionId, providerRequestId)!);
+  }
+
+  /** Whether a person chose "always" for this key in this session, and did not take it back. */
+  isRemembered(sessionId: string, grantKey: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM approvals WHERE session_id = ? AND grant_key = ? AND remembered_at IS NOT NULL AND revoked_at IS NULL")
+      .get(sessionId, grantKey);
+  }
+
+  /** Take "always" back: the same action asks again. Idempotent; false when this session never had it. */
+  forget(sessionId: string, providerRequestId: string): boolean {
+    const row = this.get(sessionId, providerRequestId);
+    if (!row?.rememberedAt) return false;
+    const at = this.now().toISOString();
+    // By key, not by row: the same action may have been remembered twice, and one press must end it.
+    this.db
+      .prepare("UPDATE approvals SET revoked_at = ?, updated_at = ? WHERE session_id = ? AND grant_key = ? AND remembered_at IS NOT NULL AND revoked_at IS NULL")
+      .run(at, at, sessionId, row.grantKey);
+    return true;
   }
 
   markDelivering(sessionId: string, providerRequestId: string): void {
@@ -216,6 +260,11 @@ export class ApprovalService {
   }
 }
 
+function requireSameReply(row: ApprovalRow, reply: ApprovalReply): void {
+  if (JSON.stringify(row.answers) === JSON.stringify(reply.answers ?? null) && !!row.rememberedAt === !!reply.remember) return;
+  throw new Error(`approval ${row.providerRequestId} already answered with a different reply; the first one stands`);
+}
+
 function toRow(r: RawRow): ApprovalRow {
   return {
     id: r.id,
@@ -228,5 +277,9 @@ function toRow(r: RawRow): ApprovalRow {
     deliveredAt: r.delivered_at,
     deliveryNote: r.delivery_note,
     settledReason: r.settled_reason ?? null,
+    answers: r.answers ? (JSON.parse(r.answers) as string[]) : null,
+    grantKey: r.grant_key ?? null,
+    rememberedAt: r.remembered_at ?? null,
+    revokedAt: r.revoked_at ?? null,
   };
 }
