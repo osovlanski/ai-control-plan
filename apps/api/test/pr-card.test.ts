@@ -7,10 +7,8 @@ import type { AddressInfo } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { box, liveBox } from "./helpers/aos-deploy-box.js";
-
-vi.setConfig({ testTimeout: 60_000 });
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../scripts/pr-card.mjs");
 const { contentOf, sentenceProblem } = (await import(script)) as {
