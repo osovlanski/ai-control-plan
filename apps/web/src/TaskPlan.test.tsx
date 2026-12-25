@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
+import { partEffort, partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
 
 describe("TaskPlan wording", () => {
   it("names a model only when the plane proposed one", () => {
@@ -7,6 +7,11 @@ describe("TaskPlan wording", () => {
     for (const modelStatus of ["no-clear-winner", "no-evidence", "withheld-classification"] as const) {
       expect(partModel({ modelStatus, proposal: null })).toMatch(/Routed when it starts\.$/);
     }
+  });
+  it("promises an effort only when the plane applies it", () => {
+    expect(partEffort("high", true)).toBe(" · high effort");
+    expect(partEffort("high", false)).toBe(" · suggested effort high (not applied)");
+    expect(partEffort(null, true)).toBe("");
   });
   it("names reviewers only for a forecast that has them, and never offers the author's vendor instead", () => {
     const r = { goal: "review the diff", after: ["code" as const], reviewers: [] };

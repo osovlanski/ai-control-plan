@@ -38,6 +38,7 @@ export const HUMAN_CLASSES = [
         p === "pnpm-workspace.yaml" ||
         base === "package.json" ||
         base === ".npmrc" ||
+        base.startsWith(".pnpmfile.") ||
         p.startsWith("patches/")
       );
     },
@@ -50,12 +51,12 @@ export const HUMAN_CLASSES = [
   {
     name: "guard",
     reason: "deploy guard: the installed copy is what runs, so a change is a reinstall by itay",
-    match: (p) => p === "scripts/verify-deploy.sh" || p === "scripts/deploy-classify.mjs" || p === "scripts/deploy-gate.mjs" || p === "scripts/pr-card.mjs",
+    match: (p) => p === "scripts/verify-deploy.sh" || p === "scripts/deploy-classify.mjs" || p === "scripts/deploy-gate.mjs" || p === "scripts/pr-card.mjs" || p === "scripts/merge-lane.mjs",
   },
   {
     name: "ci",
     reason: "CI or readiness gate: a merge that edits the checks that judge it cannot approve its own deploy",
-    match: (p) => p.startsWith(".github/") || p === "scripts/deploy-readiness.sh",
+    match: (p) => p.startsWith(".github/") || p === "scripts/deploy-readiness.sh" || p === "scripts/merge-lane-run.mjs",
   },
 ];
 
@@ -141,7 +142,7 @@ export function classifyRange(repo, { base, head = "HEAD" } = {}) {
   const baseSha = git(repo, ["rev-parse", "--verify", `${baseRef}^{commit}`]);
   const paths = baseSha === headSha
     ? []
-    : git(repo, ["diff", "--name-only", "--no-renames", baseSha, headSha]).split("\n").filter(Boolean);
+    : git(repo, ["diff", "--name-only", "--no-renames", "-z", baseSha, headSha]).split("\0").filter(Boolean);
   const apiBefore = readApiVersion(tryGit(repo, ["show", `${baseSha}:${CONTRACTS_FILE}`]));
   const apiAfter = readApiVersion(tryGit(repo, ["show", `${headSha}:${CONTRACTS_FILE}`]));
   const result = classify(paths, { apiBefore, apiAfter });

@@ -6,6 +6,8 @@ on:
     # No paths filter: aos-deploy needs a `check` run on every merge commit, a web or docs one too
     # (docs/autopilot/deploy-pipeline-design.md, 11.4 gate 4).
   pull_request:
+  # A merge made by merge-lane.yml starts no push run, so that workflow starts this one on main itself.
+  workflow_dispatch:
 
 jobs:
   static:

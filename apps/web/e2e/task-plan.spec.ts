@@ -18,10 +18,14 @@ const scores = (clock: Clock, modelId: string, normalized: number): CatalogSourc
       normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" }] }] }) };
 };
 let h: Harness;
+let applyEffort: () => void;
 let errors: string[];
 test.beforeEach(async ({ context }) => {
   const clock = new Clock();
-  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { config.models.selection.baseConfigAttestedAt = dayBefore(clock); }, undefined, [scores(clock, "fake-1", 0.8)]);
+  h = await boot(4399, "task-plan", { [A]: { provider: "fake" } }, clock, config => { 
+    config.models.selection.baseConfigAttestedAt = dayBefore(clock);
+    applyEffort = () => { config.models.selection.applyEffort = true; config.execution.harnessModes.single = true; };
+  }, undefined, [scores(clock, "fake-1", 0.8)]);
   await h.built.modelCatalog.refresh();
   errors = [];
   context.on("page", page => {
@@ -74,6 +78,19 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await parts.getByRole("link").first().click();
   await expect(page.locator(".task-detail-id")).not.toHaveText("");
   await expect(page.getByRole("region", { name: "Mission parts" })).toHaveCount(0);
+});
+
+test("a part's effort is a suggestion until the plane applies it", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  const { taskId } = h.built.tasks.create({ goal: GOAL });
+  const parts = page.getByRole("region", { name: "Suggested split" }).getByRole("listitem");
+  await page.goto(`${new URL(page.url()).origin}/#/missions/${taskId}`);
+  await expect(parts.first()).toContainText("suggested effort high (not applied)");
+  applyEffort();
+  await page.reload();
+  await expect(parts.first()).toContainText("First · high effort");
+  await expect(parts.nth(1)).toContainText("After Code · medium effort");
+  await page.screenshot({ path: info.outputPath("effort.png") });
 });
 
 test("a plan that moved creates nothing and shows the new one; a request with one job shows no plan", async ({ context }, info) => {

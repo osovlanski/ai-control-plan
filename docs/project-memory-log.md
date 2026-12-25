@@ -1673,6 +1673,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `startTask` had no check of its own and trusted every caller to compose first. It now refuses a start with no revision before a worktree, a run or a provider exists. So does a comparison candidate launched later. Two exceptions: a review, whose fixed isolation profile stands in, and a replay whose saved request names its revision.
 - A refused dispatch waits for an operator (`revision_required`) and is not retried.
 
+## 2026-12-24: with `applyEffort` on, a model is compared at the task's planned effort (API 2.56, SHIPPED)
+
+- Benchmark scores are per effort. Until now a candidate's effort came only from its last 3 runs, so one ordinary run at another level cleared the evidence for that model. A split plan does this by itself: its parts are planned at different levels.
+- When the plane hands Claude Code the planned level at start (`models.selection.applyEffort`, Harness on), that level is what the run uses, so it decides which scores attach (`identity.effort.basis: planned-effort`). The model itself still has to be proven by its last 3 runs.
+- Otherwise nothing changes: Codex and an unset flag still read past runs. K13 stays shadow.
+- The live box has the flag on since 2026-12-24, approved by itay.
+- Same PR, itay's decision on 2026-12-24: with `accountKind: subscription` declared, the cost prior is the provider's API list price, as an estimate of quota use. Ranking only: tariffs, budgets and own-run cost still find no price there.
+
 ## 2026-12-24: a review loop says what it waits for, and outlives a refusal that passes (SHIPPED)
 
 - `loop.detail` is worked out when it is read, from the same task status the task page shows: a pending approval, `WAITING_INPUT`, a quota or a queue. Nothing is stored for it, so it clears by itself.
@@ -1699,8 +1707,15 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - Decided by itay: one PNG and at most three sentences, written by the author of the pull request, fitting its last commit, and attached to the message before a deploy. The files are in `docs/pr-cards/`, so the box reads them from its own copy of `main`, with no credential and no upload.
 - A file cannot name the commit that holds it, so a card names a hash of the files that the pull request leaves changed. A change to one of them makes the card out of date. Merging `main` does not, unless it changed one of the same files.
-- A card is never a gate for `aos-deploy`. Nothing requires one in CI yet: the two merge lanes will.
+- A card is never a gate for `aos-deploy`. The ordinary merge lane requires one (next section).
 - The PNG stays in git history for good, hence the limit of 400 KB. A card without a screenshot is about 70 KB.
+
+## 2026-12-24: two merge lanes, and D-10 changes (PROPOSED)
+
+- Decided by itay: an ordinary change with green checks and a card merges and installs by itself. Database, dependencies, server settings, deploy tools, CI, sign-in, permissions, approvals and admission wait for his click. Agent instructions and `os/*` branches do too, from D-10's own conditions. In effect once he merges the pull request that carries this.
+- Leaving draft now means "ready to go live". A finished pull request that must wait has to stay a draft.
+- The merge is made by a workflow with its own run token, not by an agent and not with a token of itay's. Two results: `merged_by` tells it from his click, so the box can judge it again, and GitHub starts no push run for it, so the workflow starts CI and deploy-readiness on `main` itself.
+- The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
 
 ## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
 

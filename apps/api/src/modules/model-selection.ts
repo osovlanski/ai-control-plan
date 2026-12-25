@@ -143,6 +143,7 @@ export function recommendModel(
   const now = deps.now ?? (() => new Date());
   const at = now();
   const classification = classifyTask(intent);
+  const effort = effortPlan(deps, intent, classification);
   const catalog = deps.catalog.list();
   const cohorts = modelCohorts(deps.db, { taskKind: classification.taskKind, harnessMajor: HARNESS_MAJOR, now });
   const baseConfig = baseConfigAttestation(deps.config.models.selection.baseConfigAttestedAt, at);
@@ -173,7 +174,7 @@ export function recommendModel(
           catalog,
           now,
         }),
-        effort: resolveCandidateEffort(deps.db, { assistantId: assistant.id, selector: model.id, now }),
+        effort: plannedCandidateEffort(deps.config, effort, assistant.id) ?? resolveCandidateEffort(deps.db, { assistantId: assistant.id, selector: model.id, now }),
       };
       const entry = identity.resolvedModelKey
         ? catalog.find((e) => e.modelKey === identity.resolvedModelKey)
@@ -216,8 +217,8 @@ export function recommendModel(
       const effortMismatched = effortTagged.filter((p) => !effortMatches(p, identity.effort)).length;
       if (identity.resolvedModelKey && effortMismatched > 0) {
         advisories.push(
-          identity.effort?.basis === 'observed-effort'
-            ? `${effortMismatched} benchmark prior(s) withheld: each scores a reasoning effort other than the ${identity.effort.value} this candidate's runs report`
+          identity.effort && identity.effort.basis !== 'unknown'
+            ? `${effortMismatched} benchmark prior(s) withheld: each scores a reasoning effort other than the ${identity.effort.value} this candidate${identity.effort.basis === 'planned-effort' ? ' would run at' : "'s runs report"}`
             : `${effortMismatched} benchmark prior(s) withheld: each scores one reasoning effort and this candidate's runs bind no effort`,
         );
       }
@@ -275,7 +276,7 @@ export function recommendModel(
     activation: activationGate(deps, candidates, cohorts, at),
     ...(intent.overrides?.model ? { requestedModelSelector: intent.overrides.model } : {}),
     ...(chosenAssistantId ? { chosenAssistantId } : {}),
-    effortPlan: effortPlan(deps, intent, classification),
+    effortPlan: effort,
   });
 }
 
@@ -330,6 +331,26 @@ export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 
     return undefined;
   }
   return plannedClaudeEffort(plan, request.assistantId);
+}
+
+/**
+ * The effort this very task would run at, when the plane itself sets it (`models.selection.applyEffort`
+ * with the Harness on). Then the level is a fact about the coming run, not something past runs have to
+ * agree on, so ordinary work at another level does not clear a model's evidence. Undefined when no
+ * planned level reaches the assistant: its own runs decide, as before.
+ */
+export function plannedCandidateEffort(
+  config: Pick<ResolvedConfig, 'models' | 'execution'>,
+  plan: EffortPlan,
+  assistantId: string,
+): CandidateEffort | undefined {
+  if (config.models.selection.applyEffort !== true || !config.execution.harnessModes.single) return undefined;
+  const value = plannedClaudeEffort(plan, assistantId);
+  return value === undefined ? undefined : {
+    basis: 'planned-effort',
+    value,
+    evidence: `the plane starts ${assistantId} at effort ${value} (${plan.rule}; models.selection.applyEffort)`,
+  };
 }
 
 /**
@@ -404,8 +425,8 @@ export function priorEffort(prior: { provenance: { benchmark?: { configuration?:
 }
 
 /**
- * Whether an effort-tagged prior describes this candidate: only when the
- * candidate's own runs bind an effort and it is the same level by name. The
+ * Whether an effort-tagged prior describes this candidate: only when its effort
+ * is bound (by the plan or by its own runs) and it is the same level by name. The
  * prior already sits on a provider-scoped catalog entry, so the comparison is
  * always within one vendor's ladder.
  */
@@ -413,7 +434,7 @@ function effortMatches(
   prior: { provenance: { benchmark?: { configuration?: string } } },
   effort: CandidateEffort | undefined,
 ): boolean {
-  return effort?.basis === 'observed-effort' && priorEffort(prior) === effort.value;
+  return effort !== undefined && effort.basis !== 'unknown' && priorEffort(prior) === effort.value;
 }
 
 // --- candidate identity -----------------------------------------------------
@@ -795,6 +816,15 @@ function applicablePrices(entry: ModelCatalogEntry, account: AccountIdentity) {
 }
 
 /**
+ * On a declared subscription a run has no price, but a dearer model uses the quota up faster. The provider's own API
+ * list price then ranks the models (itay, 2026-12-24). It is a prior only: tariffs, budgets and own-run cost still
+ * refuse it, because nobody is charged that amount. An undeclared account kind gets nothing.
+ */
+function quotaPrice(entry: ModelCatalogEntry, account: AccountIdentity): ModelPriceView | undefined {
+  return account.accountKind === 'subscription' ? applicablePrices(entry, { ...account, accountKind: 'api' })[0] : undefined;
+}
+
+/**
  * The cost PRIOR: K7 price evidence at a fixed reference mix. Artificial
  * Analysis also publishes prices; K8 deliberately does not read them and K13
  * deliberately does not accept them — a benchmark is never price authority.
@@ -802,7 +832,8 @@ function applicablePrices(entry: ModelCatalogEntry, account: AccountIdentity) {
 function priceEvidencePrior(entry: ModelCatalogEntry, account: AccountIdentity): DimensionPrior | undefined {
   // Deterministic pick: cheapest APPLICABLE non-expired row, then pricing
   // version, so two rows for the same model cannot flip the answer run to run.
-  const price = applicablePrices(entry, account)[0];
+  const applicable = applicablePrices(entry, account)[0];
+  const price = applicable ?? quotaPrice(entry, account);
   if (!price) return undefined;
   const perMtok = blendedPrice(price);
   const normalized = normalizePrice(perMtok);
@@ -818,7 +849,7 @@ function priceEvidencePrior(entry: ModelCatalogEntry, account: AccountIdentity):
     provenance,
     freshness: price.freshness,
     raw: {
-      metric: `blended price at ${COST_REFERENCE_MIX.input}/${COST_REFERENCE_MIX.output} input/output mix (${price.pricingVersion})`,
+      metric: `${applicable ? 'blended price' : 'API list price as an estimate of subscription quota use, not a charge,'} at ${COST_REFERENCE_MIX.input}/${COST_REFERENCE_MIX.output} input/output mix (${price.pricingVersion})`,
       value: perMtok,
       unit: `${price.currency}/Mtok`,
     },

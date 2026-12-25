@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { box, liveBox } from "./helpers/aos-deploy-box.js";
+import { box, liveBox, prs } from "./helpers/aos-deploy-box.js";
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../scripts/pr-card.mjs");
 const { contentOf, sentenceProblem } = (await import(script)) as {
@@ -107,7 +107,7 @@ describe("aos-deploy: the announcement carries the cards", () => {
     onTestFinished(() => { ntfy.close(); });
     /** Merges a change with its card. */
     const merge = (name: string, more: Record<string, unknown> = {}) => {
-      const files = { [`${name}.txt`]: `${name}\n` };
+      const files = { [`docs/${name}.txt`]: `${name}\n` };
       b.g(work(b), "checkout", "-q", "-b", `try-${name}`);
       for (const [f, t] of Object.entries(files)) put(b, f, t);
       commit(b, name);
@@ -128,6 +128,22 @@ describe("aos-deploy: the announcement carries the cards", () => {
     expect(got).toHaveLength(1);
     expect(got[0]!.attach).toBe(`https://raw.githubusercontent.com/o/r/${target}/docs/pr-cards/two.png`);
     expect(got[0]!.text.replace(/\d{3,}/g, "N")).toMatch(new RegExp(`^PR N\nמה השתנה: ${TEXT.changed}\nמה נרגיש: ${TEXT.feel}\nמה עלול להישבר: ${TEXT.risk}\n\nPR N: אין כרטיס\n\nPR N\nמה השתנה: השינוי הראשון נכנס\\.[\\s\\S]*\n\nmain is at `));
+  });
+
+  it("a merge without a click deploys when the box finds it ordinary, and is refused without its card", async () => {
+    const { b, got, merge, run } = await setup();
+    const byTheLane = (sha: string) => Object.assign([...prs.values()].find((p) => (p as { merge_commit_sha: string }).merge_commit_sha === sha)!, { merged_by: { login: "github-actions[bot]" } });
+    const target = merge("one");
+    byTheLane(target);
+    expect((await run()).out).toContain("announcement: sent now");
+    const later = { NOW: "2026-12-23T12:30:00Z" };
+    expect(await b.deploy(["--from-main"], "", later)).toMatchObject({ code: 0, out: expect.stringContaining("PASS: the new release is live") });
+    expect(await b.served()).toBe(target);
+    byTheLane(b.merge({ "docs/more.txt": "1\n" }));
+    const refused = await b.deploy(["--from-main"], "", later);
+    expect(refused).toMatchObject({ code: 3, out: expect.stringMatching(/REFUSE {2}lane: #\d+ was merged without a click, but needed one: card/) });
+    expect(await b.served()).toBe(target);
+    expect(got).toHaveLength(1);
   });
 
   it("an outdated card is said, without its text or picture, and stops nothing", async () => {
