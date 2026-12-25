@@ -27,22 +27,34 @@ export function needsManualRecovery(input: SessionInput): boolean {
   return input.deliveryUnknown && input.reason === "manual_recovery_required";
 }
 
+/** Why a message waits or was refused, for the reasons a person actually meets. Anything else is shown as recorded. */
+const PLAIN_REASON: Record<string, string> = {
+  approval_pending: "until you answer the approval",
+  quota_paused: "until the usage limit clears",
+  session_completed: "the agent had already finished",
+  session_failed: "the agent had already stopped",
+  session_cancelled: "the mission was cancelled",
+  provider_session_unavailable: "the agent had already finished",
+  provider_session_ended_undelivered: "the agent finished before reading it",
+  adapter_input_unsupported: "this agent can't take messages while it works",
+};
+// `session_completed:COMPLETED`: the part after the colon is the session state it was refused in.
+const plainReason = (reason: string) => PLAIN_REASON[reason.split(":")[0]!] ?? reason;
+
 /** The only truthful phrasing for each record the plane can return. */
 export function deliveryLabel(input: SessionInput): string {
   switch (input.state) {
     case "queued":
-      return `Recorded · waiting to send${input.reason ? ` (${input.reason})` : ""}`;
+      return input.reason ? `Waiting to send: ${plainReason(input.reason)}` : "Waiting to send";
     case "accepted":
-      if (needsManualRecovery(input)) return "Delivery unresolved · needs manual recovery";
-      return input.deliveryUnknown
-        ? `Sent, but delivery could not be confirmed${input.reason ? ` (${input.reason})` : ""}`
-        : "Sending · confirmation pending";
+      if (needsManualRecovery(input)) return "Can't confirm the agent got this";
+      return input.deliveryUnknown ? "Sent. The agent hasn't confirmed it yet" : "Sending…";
     case "delivered":
-      return `Provider confirmed receipt${input.providerReceipt ? ` (${input.providerReceipt.ackLevel})` : ""}`;
+      return "The agent got it";
     case "rejected":
-      return `Not delivered · ${input.reason ?? "rejected"}`;
+      return `Not delivered: ${plainReason(input.reason ?? "refused")}`;
     case "expired":
-      return "Expired · not delivered";
+      return "Not delivered: it waited too long";
   }
 }
 
@@ -51,8 +63,8 @@ export function deliveryTone(input: SessionInput): string {
   if (input.state === "delivered") return "tone-complete";
   if (input.state === "rejected" || input.state === "expired") return "tone-failed";
   if (needsManualRecovery(input)) return "tone-human";
-  if (input.deliveryUnknown) return "tone-limit";
-  return input.state === "queued" ? "tone-resource" : "tone-active";
+  // Ordinary while the agent is inside a long step: neither a success nor an alarm.
+  return input.state === "queued" || input.deliveryUnknown ? "tone-resource" : "tone-active";
 }
 
 /**
@@ -62,14 +74,7 @@ export function deliveryTone(input: SessionInput): string {
  */
 export function deliveryGuidance(input: SessionInput): string | null {
   if (!needsManualRecovery(input)) return null;
-  return "This provider can neither be asked what it received nor be safely sent the same message twice, " +
-    "so the plane will not resend: that could deliver it a second time. Retrying asks the provider again; " +
-    "the outcome may stay unresolved. Confirm in the session itself before sending anything new.";
-}
-
-/** A settled record needs no retry; an unknown outcome must not be auto-retried. */
-export function canRetry(input: SessionInput): boolean {
-  return input.state === "accepted" || input.state === "queued";
+  return "It isn't sent again on its own, because the agent could then get it twice.";
 }
 
 /**
@@ -125,7 +130,7 @@ export function DeliveryCommands({ input, busy, run }: {
 }) {
   return <>
     {canCommandRetry(input) && <button className="btn" type="button" disabled={busy}
-      onClick={() => run(() => api.retrySessionInput(input.id, input.version))}>Retry this delivery</button>}
+      onClick={() => run(() => api.retrySessionInput(input.id, input.version))}>{input.state === "rejected" ? "Send again" : "Check again"}</button>}
     {canCommandCancel(input) && <button className="btn" type="button" disabled={busy}
       onClick={() => run(() => api.cancelSessionInput(input.id, input.version))}>Cancel</button>}
   </>;

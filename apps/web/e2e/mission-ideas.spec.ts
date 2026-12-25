@@ -164,10 +164,14 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     const created = page.waitForResponse(response => response.url().endsWith("/api/tasks") &&
       response.request().method() === "POST" && response.status() === 201);
     await shell.getByRole("button", { name: "Preview routing" }).click();
+    await expect(shell.getByRole("button", { name: "Run recommended" })).toBeVisible();
+    expect(harness.built.tasks.list()).toHaveLength(0);
+    await shell.getByRole("button", { name: "Run recommended" }).click();
     const { taskId } = await (await created).json();
+    await expect(page).toHaveURL(new RegExp(`#/shell/${taskId}$`));
     const sourceIdea = { ideaId: id, revision: 1 };
     expect(await (await api.get(`/api/tasks/${taskId}`)).json()).toMatchObject({
-      goal: "Edited mission goal", sourceIdea, runs: [],
+      goal: "Edited mission goal", sourceIdea,
     });
 
     const data = { goal: "Another linked mission", sourceIdea, idempotencyKey: randomUUID() };

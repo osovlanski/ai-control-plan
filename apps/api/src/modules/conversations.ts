@@ -140,15 +140,13 @@ export class ConversationService {
    * K11-style preference for a follow-up: the assistant of the newest earlier mission in the thread
    * that ran. Undefined for a root, a non-conversation task, or a thread where nothing ran yet.
    */
-  previous(taskId: string): { conversationId: string; previousTaskId: string; previousAssistantId: string } | undefined {
-    const row = this.db.prepare("SELECT conversation_id, created_at FROM tasks WHERE id = ?")
-      .get(taskId) as { conversation_id: string | null; created_at: string } | undefined;
-    if (!row?.conversation_id) return undefined;
+  previous(row: Pick<MissionRow, "id" | "conversation_id" | "created_at">): { conversationId: string; previousTaskId: string; previousAssistantId: string } | undefined {
+    if (!row.conversation_id) return undefined;
     const prior = this.db.prepare(
       `SELECT r.task_id, r.assistant_id FROM runs r JOIN tasks t ON t.id = r.task_id
        WHERE (t.id = ? OR t.conversation_id = ?) AND t.id != ? AND t.created_at <= ?
        ORDER BY t.created_at DESC, t.rowid DESC, r.started_at DESC, r.rowid DESC LIMIT 1`,
-    ).get(row.conversation_id, row.conversation_id, taskId, row.created_at) as { task_id: string; assistant_id: string } | undefined;
+    ).get(row.conversation_id, row.conversation_id, row.id, row.created_at) as { task_id: string; assistant_id: string } | undefined;
     return prior ? { conversationId: row.conversation_id, previousTaskId: prior.task_id, previousAssistantId: prior.assistant_id } : undefined;
   }
 

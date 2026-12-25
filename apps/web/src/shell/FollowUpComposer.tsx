@@ -1,79 +1,68 @@
 /**
- * The Shell follow-up composer.
+ * Replying to the agent while it works. It looks and types like the chat composer; what differs is where the
+ * message goes: to the running session, through the plane's durable input ledger.
  *
- * Minimal on purpose: it exists to prove the durable session-input contract end
- * to end, not to be a finished conversation experience. Two rules govern it:
- *
- *  1. With the capability off — the default — or with no live session, it
- *     renders no input at all: one grey line says truthfully that nothing
- *     can be sent.
- *  2. With it on, the wording never runs ahead of the plane, and a retry reuses
- *     the SAME client message id, so retrying can never produce a second
- *     message.
- *
- * Delivery state is NOT shown here: it belongs to the transcript above, which
- * reads it from the plane rather than remembering what this browser sent. This
- * component's only view of the ledger is the row for its own client key, and
- * only to say whether pressing send would be a retry.
+ *  1. With the capability off (the default) or no session to reply to, no input is drawn. One line says when
+ *     the person can write again.
+ *  2. The box empties as soon as the plane holds the message, not when the agent confirms it, which can take
+ *     minutes. From then on the message and its delivery belong to the list above, which reads the plane.
+ *  3. Until the plane is known to hold it, the text stays and a second press sends the SAME client message
+ *     id, so a lost answer can never produce a second message.
  */
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type SessionInput } from "../api.js";
-import { canRetry } from "./delivery.js";
+import { composerKey } from "../chat-send.js";
 
 const newClientMessageId = (): string =>
   globalThis.crypto?.randomUUID?.() ?? `cmid-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+interface Draft { id: string; text: string; phase: "editing" | "sending"; error?: string }
+const empty = (): Draft => ({ id: newClientMessageId(), text: "", phase: "editing" });
+
 export function FollowUpComposer({ enabled, sessionId, inputs = [], onSent }: {
   enabled: boolean; sessionId?: string; inputs?: readonly SessionInput[]; onSent?: () => void;
 }) {
-  const [text, setText] = useState("");
-  // Generated before the first request and held until the message settles, so a
-  // retry after a network blip is the same logical input.
-  const [clientMessageId, setClientMessageId] = useState(newClientMessageId);
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState(empty);
+  const inputId = useId();
+  // The plane has this one: its answer to the send may still be minutes away, but the next message can start.
+  const recorded = inputs.some(row => row.clientMessageId === draft.id);
+  useEffect(() => { if (recorded) setDraft(empty()); }, [recorded]);
 
   if (!enabled || !sessionId) {
-    // Nothing can be sent, so no input is drawn: one quiet line says so. No text has been sent.
-    return <p className="shell-followup-off fine-print" role="note">{enabled
-      ? "This mission has no live session to reply to."
-      : "Replying to the agent isn't available yet. Mission details has the full controls."}</p>;
+    return <p className="shell-followup-off fine-print" role="note">You can write again when the agent finishes.</p>;
   }
 
-  // The plane's record for THIS draft, if one exists yet. The newest generation
-  // wins: an explicit retry of a rejection files a successor under the same key.
-  const mine = inputs.filter(row => row.clientMessageId === clientMessageId).at(-1);
-
+  const sending = draft.phase === "sending";
   const submit = async () => {
+    const { id, text } = draft;
     if (!text.trim() || sending) return;
-    setSending(true);
-    setError(null);
+    setDraft({ id, text, phase: "sending" });
+    // An answer only speaks for the message it belongs to; the box may already hold the next one.
+    const settle = (next: () => Draft) => setDraft(now => now.id === id ? next() : now);
     try {
-      const result = await api.sendSessionInput(sessionId, { clientMessageId, text });
-      // Only a settled record releases the key and clears the draft; anything
-      // else stays retryable under the identity the plane already knows.
-      if (result.state === "delivered" || result.state === "rejected" || result.state === "expired") {
-        setText("");
-        setClientMessageId(newClientMessageId());
-      }
+      await api.sendSessionInput(sessionId, { clientMessageId: id, text });
+      settle(empty);
       onSent?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
+      settle(() => ({ id, text, phase: "editing", error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
-  return <footer className="shell-dock shell-followup">
-    <label htmlFor="shell-followup">Follow-up to this mission</label>
-    <textarea dir="auto" id="shell-followup" rows={2} value={text} disabled={sending}
-      placeholder="Send a message to this session." onChange={e => setText(e.currentTarget.value)} />
-    <div className="shell-followup-actions">
-      <button className="btn" type="button" onClick={() => void submit()} disabled={sending || !text.trim()}>
-        {mine && canRetry(mine) ? "Retry this message" : "Send"}
+  return <div className="shell-dock shell-thread-dock"><form className="shell-composer shell-composer-thread" aria-label="Reply to the agent"
+    onSubmit={e => { e.preventDefault(); void submit(); }}>
+    <label className="shell-goal-label" htmlFor={inputId}>Reply to the agent</label>
+    <div className="shell-composer-pill">
+      <textarea dir="auto" id={inputId} rows={1} value={draft.text} disabled={sending} placeholder="Reply while it works…"
+        // An edit after a failed send is a different message: the plane refuses one id with two texts.
+        onChange={e => { const text = e.currentTarget.value; setDraft(now => ({ id: now.error ? newClientMessageId() : now.id, text, phase: "editing" })); }}
+        onKeyDown={e => {
+          const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
+          if (action === "send") { e.preventDefault(); void submit(); }
+        }} />
+      <button className="shell-composer-icon shell-send" type="submit" aria-label="Send" title="Send (Enter)" disabled={sending || !draft.text.trim()}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
       </button>
-      <span className="fine-print">Addressing session {sessionId}. Attachments are a future capability.</span>
     </div>
-    {error && <p className="error" role="alert">Send failed: {error}. Nothing about delivery is known; retry to resolve it.</p>}
-  </footer>;
+    {draft.error && <p className="error" role="alert">Not confirmed: {draft.error}. Press Send again; it can't arrive twice.</p>}
+  </form></div>;
 }

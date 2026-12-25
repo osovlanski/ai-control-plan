@@ -150,10 +150,12 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = Object.freeze([
     sessionInput: {
       perAssistant: true,
       // Only a live-input ClaudeAdapter can be delivered to. Anything else has no capability
-      // rather than a silently faked one. Delivery is proven from the CLI's own transcript.
+      // rather than a silently faked one. Delivery is proven by the CLI's own replay or transcript.
       resolve: (owner) => {
         const agent = owner();
-        return agent instanceof ClaudeAdapter ? new ClaudeCodeSessionInputAdapter((sessionId) => agent.liveSession(sessionId)) : undefined;
+        return agent instanceof ClaudeAdapter
+          ? new ClaudeCodeSessionInputAdapter((sessionId) => agent.liveSession(sessionId), { transcriptMayBeHidden: agent.runsAsAgentUser })
+          : undefined;
       },
     },
     create: (ctx, id, options) => new ClaudeAdapter(id, undefined, {

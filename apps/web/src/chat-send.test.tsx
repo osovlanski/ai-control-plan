@@ -1,37 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { TaskEstimate, TaskProposal } from "./api.js";
-import { composerKey, FINISHED_STATES, initialRepo, mentionDecision, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, threadRepo } from "./chat-send.js";
+import type { MissionPreview } from "./api.js";
+import { composerKey, FINISHED_STATES, initialRepo, lostRepo, mentionDecision, parseMention, questionRepo, repoChoices, repoLabel, sendDecision, startKeyFor, threadRepo } from "./chat-send.js";
 import { RouteChip } from "./shell/RouteChip.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
-const proposal = (over: Partial<TaskProposal> = {}): TaskProposal => ({
-  eligible: true, assistantId: "personal-claude", ruleFired: "auto: most headroom", summary: "",
-  candidates: [{ assistantId: "personal-claude", passedFilters: true, filterFailures: [] }], compositionDigest: DIGEST, ...over,
-});
-const estimate = (billing: string, chosen: string | null = "personal-claude") =>
-  ({ routing: { chosen, ruleFired: "auto", whatIf: false }, estimate: { spend: { billing } } }) as unknown as TaskEstimate;
+const candidates = [{ assistantId: "personal-claude", passedFilters: true, filterFailures: [] as string[] }];
+const previewed = (over: { chosen?: string | null; digest?: string | null; billing?: string; estimated?: string | null; composer?: false; candidates?: typeof candidates } = {}) => {
+  const { chosen = "personal-claude", digest = DIGEST, billing = "subscription", estimated = "personal-claude" } = over;
+  return {
+    explanation: { chosen: chosen ?? undefined, ruleFired: "auto: most headroom", candidates: over.candidates ?? candidates },
+    composition: over.composer === false ? null : { compositionDigest: digest },
+    estimate: { routing: { chosen: estimated, ruleFired: "auto", whatIf: false }, estimate: { spend: { billing } } },
+  } as unknown as MissionPreview;
+};
 
 describe("sendDecision (D2 defaults)", () => {
-  it("starts a confirmable subscription route, confirming exactly the proposed agent and digest", () => {
-    expect(sendDecision(proposal(), estimate("subscription"))).toEqual({ kind: "start", confirm: { assistantId: "personal-claude", compositionDigest: DIGEST } });
-    expect(sendDecision(proposal(), estimate("none")).kind).toBe("start");
+  it("starts a confirmable subscription route, confirming exactly the previewed agent and digest", () => {
+    expect(sendDecision(previewed())).toEqual({ kind: "start", confirm: { assistantId: "personal-claude", compositionDigest: DIGEST } });
+    expect(sendDecision(previewed({ billing: "none" })).kind).toBe("start");
   });
   it("stops at the preview for metered API spend and unknown billing", () => {
-    const paid = sendDecision(proposal(), estimate("api"));
-    expect(paid).toMatchObject({ kind: "preview" });
+    const paid = sendDecision(previewed({ billing: "api" }));
     expect(paid.kind === "preview" && paid.reason).toMatch(/billed per use/);
-    expect(sendDecision(proposal(), estimate("unknown")).kind).toBe("preview");
+    expect(sendDecision(previewed({ billing: "unknown" })).kind).toBe("preview");
   });
   it("stops at the preview when nothing can be confirmed", () => {
-    expect(sendDecision(undefined, undefined).kind).toBe("preview");
-    expect(sendDecision(proposal({ eligible: false, assistantId: null }), undefined).kind).toBe("preview");
-    expect(sendDecision(proposal({ compositionDigest: null }), estimate("subscription")).kind).toBe("preview");
+    expect(sendDecision(previewed({ chosen: null })).kind).toBe("preview");
+    expect(sendDecision(previewed({ digest: null })).kind).toBe("preview");
+    expect(sendDecision(previewed({ composer: false })).kind).toBe("preview");
   });
-  it("fails closed when the estimate is unreadable or routes elsewhere", () => {
-    expect(sendDecision(proposal(), new Error("429")).kind).toBe("preview");
-    expect(sendDecision(proposal(), undefined).kind).toBe("preview");
-    const other = sendDecision(proposal(), estimate("subscription", "personal-codex"));
+  it("stops when the estimate is for another agent", () => {
+    const other = sendDecision(previewed({ estimated: "personal-codex" }));
     expect(other.kind === "preview" && other.reason).toMatch(/personal-codex, not personal-claude/);
   });
 });
@@ -62,6 +62,15 @@ describe("repository choices", () => {
     expect(repoChoices(["/r/one"], "/r/one")).toEqual(["/r/one"]);
     expect(repoLabel("/srv/repos/ai-control-plan/")).toBe("ai-control-plan");
     expect(repoLabel("dogfood")).toBe("dogfood");
+  });
+  it("offers the place for questions as no repository, never as one more choice to understand", () => {
+    const allowlist = ["/r/one", "/var/lib/aos/repos/chat"];
+    expect(questionRepo(allowlist)).toBe("/var/lib/aos/repos/chat");
+    expect(questionRepo(["one", "chat"])).toBe("chat");
+    expect(questionRepo(["/r/one"])).toBeUndefined();
+    expect(repoChoices(allowlist, "")).toEqual(["/r/one"]);
+    expect(initialRepo(allowlist, "/var/lib/aos/repos/chat")).toBe("");
+    expect(threadRepo(["one", "chat"], "/var/lib/aos/repos/chat")).toBe("");
   });
   it("derives one start key per send", () => {
     expect(startKeyFor("0f4c1f5e-0000-4000-8000-000000000000")).toMatch(/^[A-Za-z0-9._:-]{16,128}$/);
@@ -118,13 +127,13 @@ describe("parseMention (phase 3)", () => {
 
 describe("mentionDecision (phase 3)", () => {
   it("passes a proposal that chose the requested agent on to the normal guard", () => {
-    expect(mentionDecision("personal-claude", proposal())).toBeUndefined();
+    expect(mentionDecision("personal-claude", previewed().explanation)).toBeUndefined();
   });
   it("stops at the preview with the plane's filter reason when the requested agent was not chosen", () => {
-    const refused = mentionDecision("personal-codex", proposal({ eligible: false, assistantId: null, candidates: [
+    const refused = mentionDecision("personal-codex", previewed({ chosen: null, candidates: [
       { assistantId: "personal-claude", passedFilters: true, filterFailures: [] },
       { assistantId: "personal-codex", passedFilters: false, filterFailures: ["cannot launch as the agent user"] },
-    ] }));
+    ] }).explanation);
     expect(refused).toMatchObject({ kind: "preview" });
     expect(refused?.kind === "preview" && refused.reason).toMatch(/You asked for personal-codex.*cannot launch as the agent user.*no other agent was used/);
   });
@@ -139,6 +148,12 @@ describe("threadRepo (phase 1)", () => {
     expect(threadRepo(["/w/other"], "/w/cockpit")).toBe("");
     expect(threadRepo(["/a/cockpit", "/b/cockpit"], "/c/cockpit")).toBe("");
     expect(threadRepo(["/w/cockpit"], null)).toBe("");
+  });
+  it("tells a chat that lost its repository from one that never had any", () => {
+    expect(lostRepo(["/w/other", "/w/chat"], "/w/cockpit")).toBe(true);
+    expect(lostRepo(["/w/cockpit", "/w/chat"], "/w/cockpit")).toBe(false);
+    expect(lostRepo(["one", "chat"], "/w/chat")).toBe(false);
+    expect(lostRepo(["/w/other"], null)).toBe(false);
   });
   it("treats only completed, failed and cancelled missions as finished", () => {
     expect([...FINISHED_STATES].sort()).toEqual(["CANCELLED", "COMPLETED", "FAILED"]);

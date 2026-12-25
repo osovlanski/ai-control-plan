@@ -290,6 +290,12 @@ export interface SessionInputAdapter {
   deliver(target: SessionInputTarget, message: SessionInputMessage): Promise<SessionInputReceipt>;
   /** Present only when `receiptLookup` is declared. Null means "no such delivery". */
   lookupReceipt?(target: SessionInputTarget, messageId: string): Promise<SessionInputReceipt | null>;
+  /**
+   * After `deliver` gave up waiting: resolves when the provider takes that message, however late.
+   * Sends nothing. Throws `SessionInputRejectedError` once the session is over without having taken it;
+   * null means this adapter has nothing to listen to.
+   */
+  awaitReceipt?(target: SessionInputTarget, messageId: string): Promise<SessionInputReceipt | null>;
 }
 
 /** Answer to `probeTarget`. `reason` is a stable machine code, never prose for display only. */

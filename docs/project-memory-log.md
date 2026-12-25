@@ -1716,3 +1716,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Leaving draft now means "ready to go live". A finished pull request that must wait has to stay a draft.
 - The merge is made by a workflow with its own run token, not by an agent and not with a token of itay's. Two results: `merged_by` tells it from his click, so the box can judge it again, and GitHub starts no push run for it, so the workflow starts CI and deploy-readiness on `main` itself.
 - The four sensitive areas live inside shared files, and words alone miss a guard that is switched off (`if (false)`). A list of the files that hold guards had holes too. So all server code waits, except the four advisory modules in `PLAIN_SERVER`, which are still read line by line; removing or weakening a guard's test waits too. A web file that takes part in sign-in, or shows or sends an approval, waits whole too, found by its content. In practice the ordinary lane is docs, tests and the other web files: 7 of the 85 merges before it would have been ordinary.
+
+## 2026-12-24: the chat asks less and answers sooner (API 2.57) (SHIPPED)
+
+- `POST /api/tasks/preview` answers what a mission would get (route, composition, estimate, plan) and writes nothing. It returns a `draftId`; creating with that id keeps the composition digest the person saw. A used id answers 409 `draft_used`. The terminal-style view and `aos` still create the mission first.
+- A preview used to be the only way to store a mission no agent can take. The web can't do that any more; an idea is the place for it.
+- A repository named `chat` in the allowlist is where questions run. The composer picks it alone, hides it from the list and says "Question, no repository". A chat that lost its code repository asks again and never falls back to `chat`.
+- Replying mid-run: Claude Code confirms each message on stdout (`--replay-user-messages`), so it works when the CLI runs as the agent user, with no host change. A receipt that comes minutes later is still recorded (`awaitReceipt`). Off until `sessionInput.enabled: true`; Codex cannot take messages mid-run without its app-server option.
+- The CLI's replay of our own message must never become an agent event.

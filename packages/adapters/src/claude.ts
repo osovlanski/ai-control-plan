@@ -82,6 +82,12 @@ interface LiveInputChannel {
   pending: SDKUserMessage[];
   wake?: () => void;
   closed: boolean;
+  /** The stream itself is over: the CLI can neither take nor report anything more. */
+  ended: boolean;
+  /** Our message uuid → when the CLI said, on its own stdout, that it took the message. */
+  received: Map<string, string>;
+  /** Woken on every change to `received` and once at the end. */
+  watchers: Set<() => void>;
 }
 
 /** Tools that mutate a file on disk, and where to find the path in their input. */
@@ -253,6 +259,9 @@ export class ClaudeAdapter implements AgentAdapter {
           cwd: run.workdir,
           pending: [] as SDKUserMessage[],
           closed: false,
+          ended: false,
+          received: new Map<string, string>(),
+          watchers: new Set<() => void>(),
         }
       : undefined;
     if (live) state.live = live;
@@ -269,7 +278,12 @@ export class ClaudeAdapter implements AgentAdapter {
         // Ask for the thinking SUMMARY only: `--thinking-display summarized`, never `--thinking`, so
         // whether and how much the model thinks stays the CLI's and the model's own default. Per the
         // API docs, display "doesn't change what Claude generates, what you're billed".
-        ...(this.options.thinkingSummaries === false ? {} : { extraArgs: { "thinking-display": "summarized" } }),
+        // Live input also asks for `--replay-user-messages`: the CLI then repeats each message on
+        // stdout, with our uuid, at the moment it takes it. That is the delivery receipt.
+        ...extraArgs({
+          ...(this.options.thinkingSummaries === false ? {} : { "thinking-display": "summarized" }),
+          ...(live ? { "replay-user-messages": null } : {}),
+        }),
         resume: resumeRef,
         abortController: state.abort,
         ...(Object.keys(secretEnv).length > 0 ? { env: { ...process.env, ...secretEnv } } : {}),
@@ -335,6 +349,10 @@ export class ClaudeAdapter implements AgentAdapter {
       state.queue.end();
     } finally {
       closeLive(state);
+      if (state.live) {
+        state.live.ended = true;
+        notify(state.live);
+      }
       this.runs.delete(String(runId));
       this.closed.set(String(runId), state.process ?? null);
       if (this.closed.size > CLOSED_RUNS_KEPT) this.closed.delete(this.closed.keys().next().value!);
@@ -391,7 +409,18 @@ export class ClaudeAdapter implements AgentAdapter {
         live.pending.push(userMessage(uuid, text, live.providerSessionRef));
         live.wake?.();
       },
+      ended: () => live.ended,
+      receivedAt: (uuid) => live.received.get(uuid),
+      changed: () => new Promise<void>((resolve) => {
+        const once = () => { live.watchers.delete(once); resolve(); };
+        live.watchers.add(once);
+      }),
     };
+  }
+
+  /** Runs start as another OS user, whose home (and so whose transcripts) this process cannot read. */
+  get runsAsAgentUser(): boolean {
+    return this.options.agentLauncher !== undefined;
   }
 
   private mapMessage(
@@ -473,6 +502,14 @@ export class ClaudeAdapter implements AgentAdapter {
         return;
       }
       case "user": {
+        // Our own message coming back (`--replay-user-messages`): a receipt, not something the agent did.
+        if ("isReplay" in msg && msg.isReplay) {
+          if (state.live && msg.uuid) {
+            state.live.received.set(msg.uuid, new Date().toISOString());
+            notify(state.live);
+          }
+          return;
+        }
         const content = msg.message.content;
         if (Array.isArray(content)) {
           for (const block of content) {
@@ -951,6 +988,15 @@ function userMessage(uuid: string, text: string, sessionId: string): SDKUserMess
 }
 
 /** Idempotent: a settled run may be closed by the result, the pump and cancel. */
+function notify(live: LiveInputChannel): void {
+  for (const watcher of [...live.watchers]) watcher();
+}
+
+/** No key at all when there is nothing to pass, so a plain run launches exactly as before. */
+function extraArgs(args: Record<string, string | null>): Pick<Options, "extraArgs"> {
+  return Object.keys(args).length > 0 ? { extraArgs: args } : {};
+}
+
 function closeLive(state: ClaudeRunState): void {
   const live = state.live;
   if (!live || live.closed) return;

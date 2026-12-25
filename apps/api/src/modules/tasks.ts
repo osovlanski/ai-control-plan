@@ -50,6 +50,61 @@ export interface TaskRow {
   updated_at: string;
 }
 
+/** What a reader of one task needs. A draft answers it without a stored row. */
+export type TaskReader = Pick<TaskStore, "get" | "envelope">;
+
+/** The row a create writes, built without writing it. */
+export function draftTask(input: CreateTaskInput, taskId: string = newTaskId()): { row: TaskRow; intent: TaskIntent; envelope: TaskEnvelope } {
+  input = redactValue(input);
+  const now = new Date().toISOString();
+  const envelope: TaskEnvelope = {
+    taskId: taskId as TaskId,
+    goal: input.goal,
+    constraints: input.constraints ?? [],
+    repository: input.repoPath ? { path: input.repoPath, branch: `task/${taskId}` } : undefined,
+    status: { state: "CREATED" },
+    completed: [],
+    remaining: [],
+    decisions: (input.constraints ?? []).map((c) => ({ text: c, madeBy: "user" as const, at: now })),
+    artifacts: { changedFiles: [], testResults: [] },
+  };
+  const intent = { goal: input.goal, constraints: input.constraints ?? [], repository: envelope.repository, profile: input.profile ?? "auto", overrides: input.overrides, requirements: input.requirements } satisfies TaskIntent;
+  const row: TaskRow = {
+    id: taskId,
+    goal: input.goal,
+    state: "CREATED",
+    pause_kind: null,
+    activity_phase: null,
+    profile: intent.profile,
+    mode: "single",
+    repo_path: input.repoPath ?? null,
+    branch: envelope.repository?.branch ?? null,
+    worktree_path: null,
+    base_ref: null,
+    envelope: JSON.stringify(envelope),
+    intent_json: JSON.stringify(intent),
+    // K20: v1, the label routing and K13 read. Written once; never rewritten.
+    task_kind: classifyTaskV1(input.goal),
+    classifier_version: CLASSIFIER_VERSION,
+    run_as: input.runAs ?? null,
+    parent_task_id: input.parentTaskId ?? null,
+    conversation_id: input.conversation?.id ?? null,
+    conversation_digest: input.conversation?.digest ?? null,
+    created_at: now,
+    updated_at: now,
+  };
+  return { row, intent, envelope };
+}
+
+/** Reads one draft as if it were stored. */
+export const draftReader = (row: TaskRow): TaskReader => ({
+  get: (taskId) => (taskId === row.id ? row : undefined),
+  envelope: (taskId) => {
+    if (taskId !== row.id) throw new Error(`Unknown task ${taskId}`);
+    return JSON.parse(row.envelope) as TaskEnvelope;
+  },
+});
+
 export class TaskStore {
   constructor(private db: Db, private admission?: TaskAdmission) {}
 
@@ -63,47 +118,17 @@ export class TaskStore {
 
   onCreated?: (taskId: string) => void;
 
-  create(input: CreateTaskInput, ticket?: TaskTicket): TaskEnvelope {
+  /** `taskId` is a preview's draft id: the mission is created as exactly the one that was previewed. */
+  create(input: CreateTaskInput, ticket?: TaskTicket, taskId: string = newTaskId()): TaskEnvelope {
     this.admission?.check(ticket);
-    input = redactValue(input);
-    const taskId = newTaskId();
-    const now = new Date().toISOString();
-    const envelope: TaskEnvelope = {
-      taskId,
-      goal: input.goal,
-      constraints: input.constraints ?? [],
-      repository: input.repoPath ? { path: input.repoPath, branch: `task/${taskId}` } : undefined,
-      status: { state: "CREATED" },
-      completed: [],
-      remaining: [],
-      decisions: (input.constraints ?? []).map((c) => ({ text: c, madeBy: "user" as const, at: now })),
-      artifacts: { changedFiles: [], testResults: [] },
-    };
-    const intent = { goal: input.goal, constraints: input.constraints ?? [], repository: envelope.repository, profile: input.profile ?? "auto", overrides: input.overrides, requirements: input.requirements } satisfies TaskIntent;
+    const { row, intent, envelope } = draftTask(input, taskId);
     this.db
       .prepare(
         `INSERT INTO tasks (id, goal, state, profile, repo_path, branch, envelope, intent_json, task_kind, classifier_version, run_as, parent_task_id, conversation_id, conversation_digest, created_at, updated_at)
-         VALUES (?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (@id, @goal, @state, @profile, @repo_path, @branch, @envelope, @intent_json, @task_kind, @classifier_version, @run_as, @parent_task_id, @conversation_id, @conversation_digest, @created_at, @updated_at)`,
       )
-      .run(
-        taskId,
-        input.goal,
-        input.profile ?? "auto",
-        input.repoPath ?? null,
-        envelope.repository?.branch ?? null,
-        JSON.stringify(envelope),
-        JSON.stringify(intent),
-        // K20: v1, the label routing and K13 read. Written once; never rewritten.
-        classifyTaskV1(input.goal),
-        CLASSIFIER_VERSION,
-        input.runAs ?? null,
-        input.parentTaskId ?? null,
-        input.conversation?.id ?? null,
-        input.conversation?.digest ?? null,
-        now,
-        now,
-      );
-    recordTaskClassification(this.db, taskId, intent, now);
+      .run(row);
+    recordTaskClassification(this.db, taskId, intent, row.created_at);
     this.onCreated?.(taskId);
     return envelope;
   }

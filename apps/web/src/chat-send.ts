@@ -1,33 +1,29 @@
 /**
  * The Missions Send button's decision rules (docs/agentic-os-chat-send-plan.md, phase 0b).
  *
- * Send is "create, propose, start" in one press. It starts directly only when the plane's own answers
+ * Send is "preview, create, start" in one press, and a send that stops has created nothing. It starts directly only when the plane's own answers
  * say the route can be confirmed and the run spends no metered money. Every other case stops at the
  * preview the operator already knows, with the rule that stopped it. Nothing here recomputes a route,
  * a price or a quota: each input is the plane's answer, read once.
  */
-import type { TaskEstimate, TaskProposal } from "./api.js";
+import type { MissionPreview } from "./api.js";
 
 export type SendDecision =
   | { kind: "start"; confirm: { assistantId: string; compositionDigest: string } }
   | { kind: "preview"; reason: string };
 
+type Previewed = Pick<MissionPreview, "explanation" | "composition" | "estimate">;
+
 /**
  * D2 defaults: start only on a confirmable route (an eligible assistant and a composition digest) whose
  * estimate routes to the same assistant and is billed by subscription quota or not at all. Metered API
- * spend, unknown billing, an unreadable estimate and a missing digest all stop at the preview.
+ * spend, unknown billing and a missing digest all stop at the preview.
  */
-export function sendDecision(proposal: TaskProposal | undefined, estimate: TaskEstimate | Error | undefined): SendDecision {
-  if (!proposal) return { kind: "preview", reason: "The plane did not return a route proposal, so nothing started. Review the route below." };
-  if (!proposal.eligible || !proposal.assistantId) {
-    return { kind: "preview", reason: "No agent can take this mission: every candidate failed a filter. The routing evidence below says why." };
-  }
-  const agent = proposal.assistantId;
-  if (!proposal.compositionDigest) {
+export function sendDecision({ explanation, composition, estimate }: Previewed): SendDecision {
+  const agent = explanation.chosen;
+  if (!agent) return { kind: "preview", reason: "No agent can take this mission: every candidate failed a filter. The routing evidence below says why." };
+  if (!composition?.compositionDigest) {
     return { kind: "preview", reason: `There is no composition to confirm for ${agent}, so nothing started. Review the route, then run it yourself.` };
-  }
-  if (!estimate || estimate instanceof Error) {
-    return { kind: "preview", reason: `The cost estimate could not be read, so Send will not start a run it cannot classify. Review ${agent}'s route, then run it yourself.` };
   }
   if (estimate.routing.chosen !== agent) {
     return { kind: "preview", reason: `The estimate routed to ${estimate.routing.chosen ?? "no agent"}, not ${agent}, so nothing started. Review the route.` };
@@ -37,7 +33,7 @@ export function sendDecision(proposal: TaskProposal | undefined, estimate: TaskE
   if (billing !== "subscription" && billing !== "none") {
     return { kind: "preview", reason: `${agent}'s billing is unknown, so nothing started. Review the route, then run it yourself.` };
   }
-  return { kind: "start", confirm: { assistantId: agent, compositionDigest: proposal.compositionDigest } };
+  return { kind: "start", confirm: { assistantId: agent, compositionDigest: composition.compositionDigest } };
 }
 
 /** One logical Send: the create key, and the start key derived from it, both kept until the request settles. */
@@ -63,21 +59,20 @@ export const LAST_REPO_KEY = "aos.chat.repo";
  * Never a guess: with nothing remembered the composer starts with no repository, as it always has.
  */
 export function initialRepo(allowlist: readonly string[], remembered: string | null): string {
-  return remembered && allowlist.includes(remembered) ? remembered : "";
+  return remembered && allowlist.includes(remembered) && remembered !== questionRepo(allowlist) ? remembered : "";
 }
 
-/** The empty repository some workspaces keep for questions that are not about code. */
+/** The empty repository some workspaces keep for questions that are not about code. The composer calls it "no repository". */
 export const isChatRepo = (path: string) => repoLabel(path).toLowerCase() === "chat";
 
-/** The one-press choices when a send has no repository: the one for questions first, then the plane's order. */
-export function quickRepos(allowlist: readonly string[]): string[] {
-  return [...allowlist.filter(isChatRepo), ...allowlist.filter(entry => !isChatRepo(entry))].slice(0, 6);
-}
+/** Where a message with no repository runs, when this workspace has a place for it. The person never has to pick it. */
+export const questionRepo = (allowlist: readonly string[]): string | undefined => allowlist.find(isChatRepo);
 
 /** The picker's choices: the plane's allowlist, plus a typed path so the picker never hides what will be sent. */
 export function repoChoices(allowlist: readonly string[], current: string): string[] {
   const typed = current.trim();
-  return typed && !allowlist.includes(typed) ? [...allowlist, typed] : [...allowlist];
+  const entries = allowlist.filter(entry => entry !== questionRepo(allowlist));
+  return typed && !entries.includes(typed) ? [...entries, typed] : entries;
 }
 
 /** A short name for an allowlist entry: an alias as is, a path by its last segment. */
@@ -86,14 +81,18 @@ export const repoLabel = (entry: string): string => entry.replace(/[\\/]+$/, "")
 /**
  * The repository a chat's next message uses: the earlier mission's own, when it is still an allowlist
  * entry. The remote listener lists aliases, not paths, so a path matches an alias by its last segment.
- * Anything else is "" (no repository), and Send then stops at a preview rather than guess.
+ * Anything else is "" (no repository) rather than a guess.
  */
 export function threadRepo(allowlist: readonly string[], repoPath: string | null): string {
-  if (!repoPath) return "";
+  if (!repoPath || isChatRepo(repoPath)) return "";
   if (allowlist.includes(repoPath)) return repoPath;
   const matches = allowlist.filter(entry => repoLabel(entry) === repoLabel(repoPath));
   return matches.length === 1 ? matches[0]! : "";
 }
+
+/** This chat was about code whose repository is gone or ambiguous here. Its next message must not pass for a question about nothing. */
+export const lostRepo = (allowlist: readonly string[], repoPath: string | null): boolean =>
+  !!repoPath && !isChatRepo(repoPath) && threadRepo(allowlist, repoPath) === "";
 
 /** Missions that cannot take input any more: a new message continues the chat as a new mission (D5a). */
 export const FINISHED_STATES: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -139,9 +138,9 @@ export function parseMention(text: string, assistants: readonly MentionTarget[])
  * A requested agent the plane did not choose stops at the preview with the plane's own filter reasons, e.g.
  * "cannot launch as the agent user" for Codex on the agent lane. Never a silent switch to another agent.
  */
-export function mentionDecision(requested: string, proposal: TaskProposal | undefined): SendDecision | undefined {
-  if (!proposal || proposal.assistantId === requested) return undefined;
-  const failures = proposal.candidates.find(c => c.assistantId === requested)?.filterFailures ?? [];
+export function mentionDecision(requested: string, explanation: Previewed["explanation"]): SendDecision | undefined {
+  if (explanation.chosen === requested) return undefined;
+  const failures = explanation.candidates.find(c => c.assistantId === requested)?.filterFailures ?? [];
   return {
     kind: "preview",
     reason: `You asked for ${requested}, and it can't take this mission${failures.length ? `: ${failures.join("; ")}` : ""}. Nothing started, and no other agent was used in its place.`,

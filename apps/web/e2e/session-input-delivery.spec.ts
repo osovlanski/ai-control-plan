@@ -58,22 +58,23 @@ test.describe("delivery state is visible and recoverable", () => {
     // The provider WILL receive this; only the acknowledgement is lost. The
     // plane therefore cannot claim delivery and must not claim refusal either.
     provider.failNext("lost-ack");
-    const composer = page.getByRole("textbox", { name: "Follow-up to this mission" });
+    const composer = page.getByRole("textbox", { name: "Reply to the agent" });
     await expect(composer).toBeEnabled();
     await composer.fill("also check the down migration");
     await page.getByRole("button", { name: "Send", exact: true }).click();
 
-    const transcript = page.getByRole("region", { name: "Your follow-up messages" });
+    const transcript = page.getByRole("region", { name: "Your replies" });
     await expect(transcript.getByText("also check the down migration")).toBeVisible();
-    await expect(transcript.getByText(/^Sent, but delivery could not be confirmed/)).toBeVisible();
+    await expect(transcript.getByText("Sent. The agent hasn't confirmed it yet")).toBeVisible();
     await capture(page, "shell-delivery-unknown");
 
-    // Sending again under the SAME client key is a reconcile, not a second
+    // The box is free for the next message. Checking again is a reconcile, not a second
     // message: the plane asks the adapter, cannot get an answer, and says so.
-    await page.getByRole("button", { name: "Retry this message", exact: true }).click();
-    await expect(transcript.getByText("Delivery unresolved · needs manual recovery")).toBeVisible();
-    await expect(transcript.getByText(/will not resend/)).toBeVisible();
-    await expect(transcript.getByRole("button", { name: "Retry this delivery" })).toBeVisible();
+    await expect(composer).toHaveValue("");
+    await transcript.getByRole("button", { name: "Check again", exact: true }).click();
+    await expect(transcript.getByText("Can't confirm the agent got this")).toBeVisible();
+    await expect(transcript.getByText(/isn't sent again on its own/)).toBeVisible();
+    await expect(transcript.getByRole("button", { name: "Check again" })).toBeVisible();
     await capture(page, "shell-manual-recovery");
 
     // One logical message, one delivery, one attempt — the state is visible, not invented.
@@ -87,18 +88,18 @@ test.describe("delivery state is visible and recoverable", () => {
     const recovery = page.getByRole("region", { name: "Delivery recovery" });
     await expect(recovery.getByText("1 message needs manual recovery.")).toBeVisible();
     await expect(recovery.getByText("also check the down migration")).toBeVisible();
-    await expect(recovery.getByText("Delivery unresolved · needs manual recovery")).toBeVisible();
+    await expect(recovery.getByText("Can't confirm the agent got this")).toBeVisible();
     await expect(recovery.getByText(new RegExp(`Mission ${taskId}`))).toBeVisible();
     await capture(page, "operator-delivery-recovery");
 
     // The plane's own retry, from the operator surface. It is still unresolvable,
     // and the honest outcome is that the record does not change.
-    await recovery.getByRole("button", { name: "Retry this delivery" }).click();
-    await expect(recovery.getByText("Delivery unresolved · needs manual recovery")).toBeVisible();
+    await recovery.getByRole("button", { name: "Check again" }).click();
+    await expect(recovery.getByText("Can't confirm the agent got this")).toBeVisible();
     expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(1);
 
     await recovery.getByRole("link", { name: "Open the conversation" }).click();
-    await expect(page.getByRole("region", { name: "Your follow-up messages" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Your replies" })).toBeVisible();
   });
 });
 
@@ -135,9 +136,9 @@ test.describe("with the capability off", () => {
     await page.goto(`${h.origin}/#/shell/${taskId}`);
     await page.reload();
     const workspace = page.getByRole("region", { name: "Mission workspace" });
-    await expect(workspace.locator(".shell-followup-off")).toHaveText("Replying to the agent isn't available yet. Mission details has the full controls.");
-    await expect(workspace.getByRole("textbox", { name: "Follow-up to this mission" })).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Your follow-up messages" })).toHaveCount(0);
+    await expect(workspace.locator(".shell-followup-off")).toHaveText("You can write again when the agent finishes.");
+    await expect(workspace.getByRole("textbox", { name: "Reply to the agent" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Your replies" })).toHaveCount(0);
     // Not merely hidden: with the capability off the plane writes no ledger row at all.
     expect((h.db.prepare("SELECT COUNT(*) AS n FROM session_inputs").get() as { n: number }).n).toBe(0);
   });

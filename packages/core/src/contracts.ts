@@ -257,7 +257,12 @@
 // Code its planned effort (`routing.appliesEffort`), each task or plan part is compared at its own planned level, whatever
 // levels the model's recent runs used. No `observation` comes with it.
 // On a declared subscription the cost prior is the provider's API list price; its `raw.metric` says it is an estimate, not a charge.
-export const CONTROL_PLANE_API_VERSION = "2.56";
+// 2.57 (additive, no migration): POST /api/tasks/preview (`tasks.create`) takes a create's body and answers
+// `{ draftId, explanation, composition, estimate, plan }` for a mission that does not exist: nothing is stored and no
+// provider is called. `on` asks for another assistant. POST /api/tasks takes that `draftId` as the new mission's id, so the
+// digests of the preview still hold for its start and its plan; 409 `draft_used` once it has been created.
+// Not on the public listener.
+export const CONTROL_PLANE_API_VERSION = "2.57";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

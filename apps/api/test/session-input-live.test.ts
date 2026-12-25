@@ -54,6 +54,8 @@ class LiveCli {
   alive = true;
   /** Fold on arrival (fast turn) or hold the message in the queue (long turn). */
   autoFold = true;
+  private readonly replayed = new Map<string, string>();
+  private watchers: Array<() => void> = [];
 
   constructor(readonly ref: string) {}
 
@@ -66,7 +68,21 @@ class LiveCli {
         this.received.push({ uuid, text });
         if (this.autoFold) this.fold(uuid);
       },
+      ended: () => !this.alive,
+      receivedAt: (uuid) => this.replayed.get(uuid),
+      changed: () => new Promise((resolve) => { this.watchers.push(resolve); }),
     };
+  }
+
+  /** The CLI repeats the message on its stdout as it takes it; nothing readable is written. */
+  replay(uuid: string): void {
+    this.replayed.set(uuid, "2026-09-20T10:05:00.000Z");
+    for (const wake of this.watchers.splice(0)) wake();
+  }
+
+  exit(): void {
+    this.alive = false;
+    for (const wake of this.watchers.splice(0)) wake();
   }
 
   fold(uuid: string): void {
@@ -168,6 +184,33 @@ describe("live Claude Code delivery", () => {
     expect(ws.built.sessionInputs!.events(res.body.id as string).map((e) => e.type)).toEqual([
       "input.queued", "input.accepted", "input.delivery_unknown",
     ]);
+  });
+
+  it("records the receipt that comes after the send stopped waiting, without a retry or a second copy", async () => {
+    const { ws, cli, sessionId } = liveWorkspace({ autoFold: false });
+    const res = await send(ws, sessionId, { clientMessageId: "c1", text: "behind a long tool" });
+    const messageId = res.body.id as string;
+    expect(res.body).toMatchObject({ state: "accepted", deliveryUnknown: true });
+
+    cli.replay(transcriptUuid(messageId));
+    await expect.poll(() => ws.built.sessionInputs!.get(messageId)).toMatchObject({
+      state: "delivered", deliveryUnknown: false,
+      providerReceipt: { reference: `replay:${cli.ref}#${transcriptUuid(messageId)}`, ackLevel: "provider-accepted" },
+    });
+    expect(cli.received).toHaveLength(1);
+    expect(ws.built.sessionInputs!.attempts(messageId)).toHaveLength(1);
+  });
+
+  it("says not delivered when the session ends before the agent took the message", async () => {
+    const { ws, cli, sessionId } = liveWorkspace({ autoFold: false });
+    const res = await send(ws, sessionId, { clientMessageId: "c1", text: "one more thing" });
+    const messageId = res.body.id as string;
+
+    cli.exit();
+    await expect.poll(() => ws.built.sessionInputs!.get(messageId)).toMatchObject({
+      state: "rejected", reason: "provider_session_ended_undelivered",
+    });
+    expect(cli.received).toHaveLength(1);
   });
 
   it("refuses to re-send while the CLI could still fold the first copy", async () => {

@@ -41,6 +41,7 @@ import { CompositionStore } from "../composition.js";
 import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
 import type { RouteDeps } from "../router.js";
+import { draftReader, type TaskRow } from "../tasks.js";
 import { TaskAccounting } from "./accounting.js";
 import { AdapterProvisioningPort, CockpitBundlePort, RouteHarnessModelPort, type PinnedRoute } from "./ports.js";
 import { repoSignalsForTask } from "./repo-signals.js";
@@ -99,6 +100,13 @@ export interface PreviewResponse {
 export type PreviewResult =
   | { ok: true; preview: PreviewResponse }
   | { ok: false; status: 400 | 404; error: string; reason?: string };
+
+/** A preview of a mission nobody has created. There is no attempt and no routing row to name. */
+export type DraftPreview = Omit<PreviewResponse, "attemptId" | "routingDecisionId">;
+
+export type DraftPreviewResult =
+  | { ok: true; preview: DraftPreview; explanation: Explanation | undefined }
+  | Extract<PreviewResult, { ok: false }>;
 
 export interface AttemptRow {
   id: string;
@@ -179,7 +187,8 @@ export class ComposerService implements DispatchComposer {
   /** Budget settlement over the task's runs (§5); stage 5's `consumed` input. */
   readonly accounting: TaskAccounting;
 
-  constructor(private readonly deps: ComposerServiceDeps) {
+  /** `unstored`: `deps.tasks` answers a preview's draft, which has no row (`previewDraft`). */
+  constructor(private readonly deps: ComposerServiceDeps, private readonly unstored = false) {
     this.accounting = new TaskAccounting(deps);
   }
 
@@ -202,6 +211,20 @@ export class ComposerService implements DispatchComposer {
    * and offers no digest, because start refuses any digest for such a task (`revision_unbindable`).
    */
   async preview(taskId: string, overrides?: ComposerOverrides, unbindable?: UnbindableReason): Promise<PreviewResult> {
+    const previewed = await this.previewed(taskId, overrides, unbindable);
+    return previewed.ok ? { ok: true, preview: this.recordPreview(taskId, PREVIEW_ORIGIN, previewed.composed) } : previewed;
+  }
+
+  /** `preview` for a mission nobody has created: the same pipeline over `row`, and nothing is recorded. */
+  async previewDraft(row: TaskRow, overrides?: ComposerOverrides, unbindable?: UnbindableReason): Promise<DraftPreviewResult> {
+    const { assetShadow: _asset, memoryShadow: _memory, plannedBase: _base, ...deps } = this.deps;
+    const draft = new ComposerService({ ...deps, tasks: draftReader(row) }, true);
+    const previewed = await draft.previewed(row.id, overrides, unbindable);
+    if (!previewed.ok) return previewed;
+    return { ok: true, preview: draft.answer(previewed.composed), explanation: previewed.composed.harnessModel.usedExplanation() };
+  }
+
+  private async previewed(taskId: string, overrides: ComposerOverrides | undefined, unbindable: UnbindableReason | undefined): Promise<{ ok: true; composed: Composed } | Extract<PreviewResult, { ok: false }>> {
     if (!this.deps.tasks.get(taskId)) return { ok: false, status: 404, error: "not found" };
     const refused = this.runtimeOverrideRefusal(overrides);
     if (refused) return { ok: false, status: 400, error: "override refused", reason: refused };
@@ -213,9 +236,9 @@ export class ComposerService implements DispatchComposer {
     if (unbindable && composed.result.outcome.status === "composed") {
       // Only a composed answer is rewritten: a pipeline that stopped already offers no digest, and its reason is more specific.
       const { specDraft: _specDraft, bundle: _bundle, compositionDigest: _digest, ...rest } = composed.result;
-      return { ok: true, preview: this.recordPreview(taskId, PREVIEW_ORIGIN, { ...composed, result: { ...rest, outcome: { status: "skipped", reason: unbindable } } }) };
+      return { ok: true, composed: { ...composed, result: { ...rest, outcome: { status: "skipped", reason: unbindable } } } };
     }
-    return { ok: true, preview: this.recordPreview(taskId, PREVIEW_ORIGIN, composed) };
+    return { ok: true, composed };
   }
 
   /**
@@ -411,7 +434,7 @@ export class ComposerService implements DispatchComposer {
     const harnessModel = pinned
       ? new RouteHarnessModelPort(this.deps, taskId, confirm.mode === "start" && confirm.origin !== "operator" ? confirm.origin : "intake", {}, pinned)
       : new RouteHarnessModelPort(this.deps, taskId, "intake", routeOptions);
-    const bundle = new CockpitBundlePort(this.deps.bundled);
+    const bundle = new CockpitBundlePort(this.deps.bundled, this.unstored);
     const ports = { harnessModel, bundle, provisioning: new AdapterProvisioningPort(this.deps) };
     let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);
     let result = await runComposer(inputs, ports, { sha256 });
@@ -427,7 +450,7 @@ export class ComposerService implements DispatchComposer {
 
   /** Records a preview: one routing row for the outcome stage 2 used and one attempt, in one transaction. */
   private recordPreview(taskId: string, origin: string, composed: Composed): PreviewResponse {
-    const { inputs, result, harnessModel, resynced } = composed;
+    const { inputs, result, harnessModel } = composed;
     const outcome = result.outcome;
     const attempt = this.db.transaction(() => {
       const routingDecisionId = harnessModel.persistUsed() ?? null;
@@ -437,15 +460,17 @@ export class ComposerService implements DispatchComposer {
       return { id: row.attemptId, routingDecisionId };
     })();
     this.shadow(attempt.id, taskId, shadowSource(composed));
+    return { ...this.answer(composed), attemptId: attempt.id, routingDecisionId: attempt.routingDecisionId };
+  }
+
+  private answer({ result, harnessModel, resynced }: Composed): DraftPreview {
     return {
       decision: result.decision,
       specDraft: result.specDraft ?? null,
       modelSelection: harnessModel.modelSelection(),
       ...(result.specDraft ? { maxRuntimeMs: this.deps.runtimeLimitMs(result.specDraft.policy.budget.max_runtime_ms) } : {}),
       compositionDigest: result.compositionDigest ?? null,
-      outcome,
-      attemptId: attempt.id,
-      routingDecisionId: attempt.routingDecisionId,
+      outcome: result.outcome,
       resynced,
     };
   }

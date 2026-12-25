@@ -315,7 +315,8 @@ session-input capability at all. No migration; no schema change.
 
 A successful write into the CLI's stdin proves the pipe took the bytes, not
 that the agent did — which is the gap the fake adapter was standing in for.
-The Claude Code CLI answers for itself in its own session transcript,
+Since 2026-12-24 the first answer is the CLI's stdout: see "A receipt that needs
+no access to the CLI's files" below. The CLI also answers in its own session transcript,
 `~/.claude/projects/<slug>/<provider-session-id>.jsonl`. At the moment it
 **folds** a message into a turn it appends one line stamped with the uuid the
 caller supplied:
@@ -331,12 +332,14 @@ Either line is the receipt, and nothing weaker is:
 | --- | --- |
 | `push()` returned | transport only — never `delivered` |
 | CLI's `queue-operation` enqueue record | not used: written before the fold |
+| our uuid replayed on stdout | `provider-accepted` — the receipt |
 | our uuid in the transcript | `provider-accepted` — the receipt |
 | assistant text afterwards | not claimed |
 
 The uuid is derived deterministically from the server message id, so one
 logical message has exactly one provider identity and a retry cannot mint a
-second one. The receipt reference is `transcript:<session-ref>#<uuid>`.
+second one. The receipt reference is `replay:<session-ref>#<uuid>` or
+`transcript:<session-ref>#<uuid>`.
 
 `provider-consumed` is deliberately not claimable. The CLI's assistant frames
 do not root their `parentUuid` chain at the delivered user message, and queued
@@ -373,6 +376,26 @@ cleared only on `delivered`, but the schema allows an unknown delivery only
 while `accepted`. Any terminal state means the ambiguity was resolved, so a
 definitive refusal after a failed reconciliation clears it too. No earlier
 adapter could reach that edge.
+
+### A receipt that needs no access to the CLI's files, 2026-12-24
+
+On the agent lane the CLI runs as another OS user, so the plane cannot read its
+transcript. Live-input runs therefore also pass `--replay-user-messages`: the CLI
+repeats each message on its stdout, `isReplay: true` with our uuid, at the moment
+it folds it into a turn. Checked against the real CLI (2.1.357) with a loopback
+stand-in for the API and an unreadable transcript directory.
+
+* `deliver` checks the replay first and the transcript second.
+* `awaitReceipt` (optional on `SessionInputAdapter`) covers the time after
+  `deliver` stopped waiting. A message sent behind a long tool call is taken only
+  when the tool returns, so the service listens to the stream and records the
+  receipt, or `provider_session_ended_undelivered` when the session ends first. It
+  sends nothing, runs no timer, and leaves a row someone settled meanwhile alone.
+* A replay is a receipt, not an agent event, so it never reaches the transcript
+  the person reads.
+* After a plane restart the stream is gone. If the transcript is also out of
+  reach, `lookupReceipt` answers `provider_transcript_unreadable` (unresolved),
+  never `null`.
 
 ### Live-input mode
 

@@ -1,4 +1,4 @@
-# Session-input delivery state captures — re-captured 2026-09-26 on main's Shell
+# Session-input delivery state captures — re-captured 2026-12-24
 
 Production Vite bundle, an isolated Fastify/SQLite test workspace, real kernel
 state, a scripted `FakeAdapter` for execution and a scripted
@@ -23,8 +23,8 @@ unpinned full-page capture would overlay the transcript and misrepresent the sta
 
 | Capture | Meaning |
 | --- | --- |
-| [Shell · delivery unknown](shell-delivery-unknown.png) | 1440×1000; the follow-up is in the transcript with the attempt's own diagnostic. Not "sent", not "failed" — an attempt was taken and the outcome is unknown |
-| [Shell · manual recovery](shell-manual-recovery.png) | The same message after a retry that could not reconcile it: named as unresolved, toned as needing a person, with what retrying will and will not do, and the plane's own retry command |
+| [Shell · delivery unknown](shell-delivery-unknown.png) | 1440×1000; the reply is in the chat as sent and not yet confirmed. Never "the agent got it", never "not delivered" |
+| [Shell · manual recovery](shell-manual-recovery.png) | The same message after a retry that could not reconcile it: named as something the plane can't confirm, toned as needing a person, with why it is not sent again, and the plane's own check |
 | [Operator · delivery recovery](operator-delivery-recovery.png) | Traces, `/api/inputs/unresolved`: the same record found without knowing which mission to open, with mission and session identity, the last attempt's diagnostic, and links back into the conversation and the trace |
 
 With `sessionInput.enabled` false — the default — none of this exists: no
