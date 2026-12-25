@@ -2,8 +2,8 @@
 // deploy-gate: decides whether merging into `main` approves an automatic deploy of a commit
 // (docs/autopilot/deploy-pipeline-design.md section 11.3, and gates 2 to 4 of 11.4). It reads git and
 // the public GitHub REST API without a credential. It never deploys anything. The box runs a copy
-// installed beside `aos-deploy`, so it uses only Node built-ins and git: no package from this
-// repository.
+// installed beside `aos-deploy`, so it uses only Node built-ins, git and
+// its sibling scripts: no package from this repository.
 //
 //   node scripts/deploy-gate.mjs --github OWNER/REPO --deployed SHA --target SHA
 //        [--repo DIR] [--main REF] [--owner LOGIN] [--min-age-minutes N] [--now ISO] [--format text|json]
@@ -13,7 +13,7 @@
 //   --main             the ref of main in that checkout (default origin/main)
 //   --deployed         the commit running on the box
 //   --target           the commit to deploy (normally the head of main)
-//   --owner            the only login whose merges approve (default osovlanski)
+//   --owner            the only person whose merges approve (default osovlanski)
 //   --min-age-minutes  cooling-off after the newest merge (default 15)
 //   --cache            remember merged pull requests here. GitHub allows 60 anonymous reads an hour, so a long
 //                      range is read over several runs. A merged pull request's merger and branch do not change
@@ -24,8 +24,9 @@
 // Approved means all of:
 //   - the target is on main and strictly newer than the deployed commit (a rollback is never automatic);
 //   - every first-parent commit after the deployed one up to the target is the merge commit of a pull
-//     request into main that GitHub reports as merged by the owner, from a branch that is not `os/*`
-//     (the Autopilot's publication branches);
+//     request into main that GitHub reports as merged by the owner, or by the merge-lane workflow when
+//     merge-lane.mjs agrees that it needed no click, from a branch that is not `os/*` (the Autopilot's
+//     publication branches);
 //   - the newest merge is at least the cooling-off old;
 //   - the newest run of each required check (`check`, `readiness`) on the exact target SHA succeeded.
 //     One that has not even started an hour after the merge is refused, so that a human hears of it.
@@ -38,9 +39,12 @@ import process from "node:process";
 import console from "node:console";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { laneOfMerge, PUBLICATION_PREFIX } from "./merge-lane.mjs";
+import { GitError } from "./pr-card.mjs";
 
 export const REQUIRED_CHECKS = ["check", "readiness"];
-export const PUBLICATION_PREFIX = "os/";
+/** Who the merge-lane workflow merges as. No person and no token of itay's has this name. */
+export const LANE_LOGIN = "github-actions[bot]";
 /** What the ruleset on main must hold: pull requests only, no force push, and `check` before a merge. */
 export const RULES = ["pull_request", "non_fast_forward", "required_status_checks"];
 const MISSING_AFTER_MINUTES = 60;
@@ -185,7 +189,11 @@ export async function evaluate({ repo, github, main, deployed, target, owner, mi
       reason("pr-not-merged", `#${pr.number} is not reported as merged into main at ${sha.slice(0, 7)}`);
       continue;
     }
-    if (entry.mergedBy !== owner) reason("merged-by", `#${pr.number} was merged by ${entry.mergedBy ?? "nobody"}, not ${owner}`);
+    if (entry.mergedBy === LANE_LOGIN) {
+      // Merged without a click. The workflow judged it on GitHub; here the box judges it again from git alone.
+      const click = laneOfMerge(repo, sha, entry.head ?? "");
+      if (click.length) reason("lane", `#${pr.number} was merged without a click, but needed one: ${click.map((c) => `${c.name} (${c.detail})`).join("; ")}`);
+    } else if (entry.mergedBy !== owner) reason("merged-by", `#${pr.number} was merged by ${entry.mergedBy ?? "nobody"}, not ${owner}`);
     if (typeof entry.head === "string" && entry.head.startsWith(PUBLICATION_PREFIX)) {
       reason("publication-branch", `#${pr.number} comes from ${entry.head}: Autopilot work is deployed by hand`);
     }
@@ -257,7 +265,7 @@ export async function main(argv) {
     process.stdout.write(o.format === "json" ? JSON.stringify(r, null, 2) + "\n" : text(r));
     return r.verdict === "approved" ? 0 : r.verdict === "wait" ? 4 : 3;
   } catch (err) {
-    if (err instanceof AnswerError) {
+    if (err instanceof AnswerError || err instanceof GitError) {
       console.error(`deploy-gate: could not decide, so nothing is approved: ${err.message}`);
       return 2;
     }

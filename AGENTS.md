@@ -23,7 +23,9 @@ The diff is ground truth. A doc, a PR body or a prior session summary is a claim
 ## Working rules
 
 - Each agent session works in its own git worktree, never in the shared checkout.
-- Agents never merge. itay merges. Stacked PRs merge with merge commits only, after being retargeted to `main`.
+- Agents never merge, with any token. A pull request into `main` is in one of two lanes, and `node scripts/merge-lane.mjs --branch <branch>` says which, and why. **Ordinary:** `.github/workflows/merge-lane.yml` merges it by itself once `check` is green and its card fits, and the box installs it. **Click:** itay merges. That is a change to the database, dependencies, server settings, the deploy tools, CI, sign-in, permissions, approvals, admission, their tests or agent instructions, any server code outside the script's short `PLAIN_SERVER` list, a web file that takes part in sign-in or approvals, and every `os/*` branch.
+- So leaving draft means "ready to go live". Keep a pull request in draft until its work, its verdict and its card are done, or while it must wait for another one. Say in the description which lane it is in. Do not reword or split a change to get it into the ordinary lane, and if it is risky in a way the script cannot see, keep it in draft and ask itay to merge.
+- Stacked PRs merge with merge commits only, after being retargeted to `main`.
 - A contract change lands here first. Cockpit vendors it pinned by SHA (`VENDORED.json`).
 - Every pull request carries a card for itay: one PNG and three plain Hebrew sentences (what changed, what we will feel, what may break). The author of the pull request writes it, after the last commit: `node scripts/pr-card-make.mjs --changed … --feel … --risk …` (`--picture` for a visible change). Look at the picture, commit both files, and put the line that `node scripts/pr-card.mjs check` prints at the top of the description. A later commit makes the card out of date, so write it again and check again.
 - Use `FAKE-*-not-real` values in any runtime secret test.
