@@ -245,6 +245,7 @@ const NETWORK: Record<string, Site> = {
   "modules/publications.ts": [3, "PORT", "the GitHub client"],
   "modules/quota-probe.ts": [1, "GUARDED", "`refresh` asks before each provider"],
   "modules/registry-federation.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
+  "modules/repository-base.ts": [1, "READ", "`git fetch` of one branch from the repository's own origin, before a start or a preview"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
   "server.ts": [2, "GUARDED", "the installed-agent action; the other is a type"],
 };
@@ -275,7 +276,7 @@ const PROCESSES: Record<string, Site> = {
   "packages/adapters/src/review-isolation.ts": [2, "LOCAL", "types only: builds the options a review is launched with"],
   "packages/core/src/protected-unix-listener.ts": [2, "LOCAL", "a listener"],
   "packages/oidc/src/testing.ts": [2, "OFFLINE", "a test issuer"],
-  "repo/git.ts": [1, "LOCAL", "local Git only; its one fetch is from the repository itself"],
+  "repo/git.ts": [1, "LOCAL", "local Git, and one branch fetched from origin (NETWORK, `modules/repository-base.ts`)"],
 };
 const EFFECTS: Record<string, Site> = {
   "auth/index.ts": [1, "LOCAL", "describes a sign-in session"],

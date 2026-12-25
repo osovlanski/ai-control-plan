@@ -87,6 +87,22 @@ function runsOf(taskId: string) {
 }
 
 describe("compare mode", () => {
+  it("starts every competitor from origin's current commit, not from an old checkout", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" }).toString().trim();
+    const old = git("rev-parse", "HEAD"), origin = join(repoRoot, "origin.git");
+    execFileSync("git", ["clone", "-q", "--bare", repo, origin], { stdio: "pipe" });
+    git("remote", "add", "origin", origin);
+    git("fetch", "-q", "origin");
+    const current = git("commit-tree", "HEAD^{tree}", "-p", old, "-m", "newer");
+    execFileSync("git", ["-C", repo, "push", "-q", origin, `${current}:refs/heads/main`], { stdio: "pipe" });
+
+    const envelope = tasks.create({ goal: "Implement the feature", repoPath: repo });
+    await orchestrator.startParallel(envelope.taskId, [A, B], "compare");
+    await orchestrator.waitForSettled(envelope.taskId);
+    for (const { branch } of runsOf(envelope.taskId)) expect(git("merge-base", branch!, current)).toBe(current);
+    expect(git("rev-parse", "HEAD")).toBe(old);
+  });
+
   it("runs both assistants in separate worktrees and waits for the user to pick", async () => {
     const notices: string[] = [];
     const envelope = tasks.create({ goal: "Implement the feature", repoPath: repo });

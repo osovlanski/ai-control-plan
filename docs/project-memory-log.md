@@ -1801,3 +1801,9 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - On by default, because the owner asked for the behaviour. `models.smallTaskRule: false` turns it off.
 - Codex has no entry in `SMALL_TASK_MODELS`: its accounts list no models here. Effort is unchanged, so a small fix can still be planned at high effort.
 - Cockpit's vendored `run-estimate` schema is older than `modelSelection` itself, so it already flags the plane's estimates as unknown shape. It needs a new pin after this merges.
+
+## 2026-12-25: missions start from origin's current code (SHIPPED)
+
+- The box works from a clone nobody pulls. Its local `main` stood at 747e8e7 (2026-11-14) while `origin/main` moved on, and every task branch was cut at HEAD, so missions silently built on six-week-old code.
+- New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
+- Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.
