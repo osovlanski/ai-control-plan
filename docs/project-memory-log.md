@@ -1831,6 +1831,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
 - Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
 
+## 2026-12-25: checks may outlast the session's lease (SHIPPED)
+
+- First mission on this repository whose worktree got its install (box, AG-my3kvfa51): its checks never gave a result. The heartbeat that renews the session's 60 s lease ends with the provider's stream, so during verification nobody renewed it. After 103 s the sweeper took the session, marked every check "runner interrupted", and the suite ran on for 24 minutes with nobody listening.
+- The runner now renews the lease while it verifies. If someone else holds the session, it stops and leaves the settling to them.
+- An interrupted verification (Stop, the deadline, a lost lease) now ends the command and everything it started. Before, only the timeout did.
+- Still open: the API suite takes about 24 minutes on the 2-CPU box, and the checks run it whole for any change.
 ## 2026-12-25: a message written in the middle of a mission reaches the agent that takes over (SHIPPED)
 
 - Found by the integration acceptance: the successor's prompt held the goal, the constraints and the progress, but nothing the person had written to the first agent. After a limit, a handoff or a crash the mission went on without it.

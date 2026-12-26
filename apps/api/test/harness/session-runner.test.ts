@@ -622,6 +622,37 @@ describe("successful execution + failed verification (H-I6)", () => {
   });
 });
 
+describe("checks that outlast the session's lease (box, 2026-12-25: a 24 minute suite lost its result after 103 s)", () => {
+  const verifying = (command: string) => {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir });
+    return new SessionRunner(deps(countingFake(), { authority })).run(request({
+      context: { worktree: { repoPath: dir, branch: "b", worktreePath: dir, baseRef: "r" } },
+      verification: [{ name: "unit", kind: "command", command, required: true }],
+    }));
+  };
+  const lease = () => db.prepare("SELECT lease_expires_at AS at FROM runs WHERE id = ?").get(sessionOf()) as { at: string };
+
+  it("renews the lease while they run", async () => {
+    const run = verifying(`until [ -e ${join(dir, "go")} ]; do sleep 0.02; done`);
+    await waitFor(() => store.forRequest("erq_1")?.state === "VERIFYING");
+    db.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?").run(new Date(Date.now() + 2_000).toISOString(), sessionOf());
+    await waitFor(() => Date.parse(lease().at) > Date.now() + 30_000);
+    writeFileSync(join(dir, "go"), "");
+    expect((await run).verification?.passed).toBe(true);
+  });
+
+  it("stops them, and leaves the session alone, once someone else holds it", async () => {
+    const run = verifying(`sleep 1; touch ${join(dir, "went-on")}`);
+    run.catch(() => {});
+    await waitFor(() => store.forRequest("erq_1")?.state === "VERIFYING");
+    db.prepare("UPDATE runs SET lease_token = 'recovery' WHERE id = ?").run(sessionOf());
+    await expect(run).rejects.toThrow(/lease lost during verification/);
+    await new Promise((r) => setTimeout(r, 1_300));
+    expect(existsSync(join(dir, "went-on"))).toBe(false);
+    expect(store.forRequest("erq_1")?.state).toBe("VERIFYING");
+  });
+});
+
 describe("secret broker at the launch boundary (§3)", () => {
   /**
    * A fake whose start() keeps a live reference to the spec object plus a
