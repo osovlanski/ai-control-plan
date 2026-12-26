@@ -85,7 +85,24 @@ describe("the rule on one assistant", () => {
     expect(decideTaskSize({ intent: hard, harness: "claude-code", offered, own })).not.toHaveProperty("selector");
     expect(decideTaskSize({ intent: hard, harness: "claude-code", offered: [...offered, "fable"], own })).toMatchObject({ size: "hard", small: false, selector: "fable" });
     expect(sizeRow("claude-code", "small", own)).toEqual({ model: "haiku", effort: "medium" });
-    expect(sizeRow("codex", "hard", own)).toEqual({ effort: "high" });
+    expect(sizeRow("cursor", "hard", own)).toEqual({ effort: "high" });
+  });
+  it("gives a Codex level only together with the model it belongs to", () => {
+    const codex = { harness: "codex", offered: ["default", "gpt-6-luna", "gpt-6.3-astra"], level: "medium" as const };
+    const hard = { ...intent, goal: "Investigate why the page loads slowly" };
+    expect(decideTaskSize({ intent, ...codex })).toMatchObject({ size: "small", selector: "gpt-6-luna", effort: "high" });
+    expect(decideTaskSize({ intent: hard, ...codex, level: "high" })).toMatchObject({ size: "hard", selector: "gpt-6.3-astra", effort: "low" });
+    // The model of a normal task is not offered: the default runs, at its own level.
+    const normal = decideTaskSize({ intent: { ...intent, goal: "Refactor the parser module" }, ...codex });
+    expect(normal).toMatchObject({ size: "normal" });
+    expect(normal).not.toHaveProperty("selector");
+    expect(normal).not.toHaveProperty("effort");
+    // An adapter that takes no level with the model still gets the model.
+    expect(decideTaskSize({ intent, harness: "codex", offered: codex.offered })).not.toHaveProperty("effort");
+    // Another profile, and a request for speed, say the level themselves. An operator's row comes before the table.
+    expect(decideTaskSize({ intent: { ...hard, profile: "best-quality" }, ...codex, level: "high" })).toMatchObject({ effort: "high" });
+    expect(decideTaskSize({ intent, ...codex, level: "low" })).toMatchObject({ effort: "low" });
+    expect(decideTaskSize({ intent, ...codex, own: { small: { effort: "medium" } } })).toMatchObject({ selector: "gpt-6-luna", effort: "medium" });
   });
 });
 

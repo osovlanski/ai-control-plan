@@ -4,7 +4,7 @@ import { codexTerminalError } from "./codex-terminal-error.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Codex, type CodexOptions, type Thread, type ThreadEvent, type ThreadItem, type Usage } from "@openai/codex-sdk";
+import { Codex, type CodexOptions, type ModelReasoningEffort, type Thread, type ThreadEvent, type ThreadItem, type Usage } from "@openai/codex-sdk";
 import type {
   AgentAdapter,
   ProvisionedProfile,
@@ -19,7 +19,7 @@ import type {
   RunId,
   RunSpec,
 } from "@agent-plane/core";
-import { newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
+import { isCodexEffort, newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
 import { CodexAppServerRuntime } from "./codex-app-server-runtime.js";
 import { codexProfileConfig, probeCodexProfile, type CodexProbeRun } from "./codex-probe.js";
 import { codexSdkBinary, codexSdkPath } from "./codex-sdk-binary.js";
@@ -142,7 +142,7 @@ export class CodexAdapter implements AgentAdapter {
       // turn's, so it stays uncounted. No `usageReporting` contract: a token cap stays advisory.
       harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
         processIsolation: "none", provisioning: this.options.profiledCodex ? "full" : this.appServer ? "none" : "partial",
-        ...(this.canIsolateReview() ? { reviewIsolation: true } : {}),
+        ...(this.canIsolateReview() ? { reviewIsolation: true, modelEffort: true } : {}),
         ...(this.options.profiledCodex ? { provisioningContractVersion: "codex-profile-v1", agentUser: !!this.options.agentLauncher } : {}) },
       // M14 K9: `turn.completed` token accounting is NOT established as live
       // context occupancy, and this SDK layer exposes no context-usage payload.
@@ -277,9 +277,11 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   private threadOptions(run: RunSpec) {
+    if (run.effort !== undefined && !isCodexEffort(run.effort)) throw new Error(`effort ${JSON.stringify(run.effort)} is not a Codex effort`);
     return {
       workingDirectory: run.workdir,
       model: run.model?.id === "default" ? undefined : run.model?.id,
+      ...(run.effort !== undefined ? { modelReasoningEffort: run.effort as ModelReasoningEffort } : {}),
       // Sandbox is the safety boundary; interactive approvals are not part of
       // this SDK's typed surface, so escalations are simply unavailable.
       ...codexPermissions(run.permissionPolicy),

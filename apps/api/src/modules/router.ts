@@ -7,9 +7,9 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { classifyIntentRisk, decideTaskSize, pickModel, runtimeKindFor, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
+import { classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
@@ -517,10 +517,16 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
   const own = deps.config.models.taskSizes?.[candidate.id];
+  const level = modelEffortLevel(manifest, inputs.intent, history);
   return decideTaskSize({
     intent: inputs.intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
-    ...(history ? { history } : {}), ...(own ? { own } : {}),
+    ...(history ? { history } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
   });
+}
+
+/** The level the profile rule picks, for an adapter that takes its effort with the model. Undefined for any other. */
+export function modelEffortLevel(manifest: Pick<CapabilityManifest, "harness">, intent: Pick<TaskIntent, "goal" | "constraints" | "profile" | "planPart">, history?: TaskHistory): TaskEffortLevel | undefined {
+  return manifest.harness?.modelEffort === true ? effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), sizeOf(intent, history)).level : undefined;
 }
 
 /**

@@ -6,7 +6,7 @@ import type { ModelCatalogService } from "./model-catalog.js";
 import { ownEffort, recommendModel } from "./model-selection.js";
 import { QuotaProjection } from "./quota.js";
 import type { Registry } from "./registry.js";
-import { harnessIdOf, route, runtimePolicyFailures, type RouteCandidate } from "./router.js";
+import { harnessIdOf, modelEffortLevel, route, runtimePolicyFailures, type RouteCandidate } from "./router.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { TelemetryService } from "./telemetry.js";
 
@@ -86,9 +86,10 @@ export function standingDefault(deps: Omit<PreviewModelDeps, "catalog">, intent:
   const own = config.models.taskSizes?.[chosen];
   const task = sizeOf(intent);
   const planned = effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), task).level;
-  const effort = ownEffort(config, chosen, intent.profile, task, planned);
+  const level = modelEffortLevel(manifest, intent);
   const size = config.models.smallTaskRule === false ? undefined
-    : decideTaskSize({ intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id), ...(own ? { own } : {}) });
+    : decideTaskSize({ intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id), ...(own ? { own } : {}), ...(level ? { level } : {}) });
+  const effort = size?.effort ?? ownEffort(config, chosen, intent.profile, task, planned);
   return { assistantId: String(chosen), model: size?.selector ?? model,
     ...(size?.selector ? { because: "task-size" as const, size: size.size } : {}), ...(effort !== planned ? { effort } : {}) };
 }

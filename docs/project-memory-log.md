@@ -1823,3 +1823,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
 - A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
 - Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
+
+## 2026-12-26: Codex gets a model and an effort by task size (API 2.64)
+
+- Codex has its own row in `SIZE_TABLES`: small = `gpt-6-luna`/high, normal = `gpt-6.2-sol`/medium, hard = `gpt-6.3-astra`/low. The names and levels are the ones the box's Codex CLI lists for the account.
+- A Codex level means something else on each model, so it travels with its model: `taskSize.effort` reaches a run only when that run uses `taskSize.selector`. A pinned model runs at the operator's own Codex setting.
+- Nothing changes until `assistants.<codex>.options.models` lists those models. Keep `default` first. Effort also needs `models.selection.applyEffort`.
+- Only the SDK path over the owner's own Codex takes a level (`harness.modelEffort`). The app-server, the profiled launcher and OpenRouter do not.
+- The bundled 0.154.0 binary does not know these models by name and still sends the model and the level as given (`packages/adapters/test/codex-effort.test.ts`, against a local stand-in). That says nothing about what the provider accepts from that version.

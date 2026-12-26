@@ -134,4 +134,46 @@ describe("small, low-risk tasks run on the lighter model", () => {
     for (const p of parts) await call("POST", `/api/tasks/${p}/route`, {});
     expect(parts.map((p) => effortOf(p).effort)).toEqual(shown);
   });
+
+  const CODEX = ["default", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"];
+  const codex = (options: object = { modelEffort: true }, models = CODEX) =>
+    ({ [ID]: { provider: "fake", options: { harness: "codex", models: models.map((id) => ({ id })), ...options } } }) as unknown as ResolvedConfig["assistants"];
+  const launched = (id: string) => rig!.db.prepare("SELECT model_requested AS model, effort_reported AS effort, effort_reported_source AS source FROM runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1").get(id);
+  const on = (c: ResolvedConfig) => { c.execution.harnessModes.single = true; c.models.selection.applyEffort = true; };
+
+  it("starts Codex on the model of the size, at the level of that model", async () => {
+    await boot({ assistants: codex(), configure: on });
+    for (const [goal, model, effort] of [[SMALL, "gpt-6-luna", "high"], [LARGE, "gpt-6.2-sol", "medium"], ["Investigate why the page loads slowly", "gpt-6.3-astra", "low"]] as const) {
+      const id = task(goal);
+      await run(id);
+      expect(launched(id), goal).toEqual({ model, effort, source: "applied" });
+    }
+    // A model that a person chose runs at its own level: the table's belongs to another model.
+    const pinned = task(SMALL, { overrides: { model: "gpt-6.3-astra" } });
+    await run(pinned);
+    expect(launched(pinned)).toEqual({ model: "gpt-6.3-astra", effort: null, source: null });
+  });
+
+  it.each([
+    ["the assistant lists only its default", codex(undefined, ["default"]), "default"],
+    ["its transport takes no level", codex({}), "gpt-6-luna"],
+  ])("hands Codex no level when %s", async (_why, assistants, model) => {
+    await boot({ assistants, configure: on });
+    const id = task(SMALL);
+    await run(id);
+    expect(launched(id)).toEqual({ model, effort: null, source: null });
+  });
+
+  it("shows on a Codex plan's part the model and level the part then starts at", async () => {
+    await boot({ assistants: codex(), configure: on });
+    const id = task("Implement the quota helper, add regression tests, write a short release note");
+    const plan = (await call("GET", `/api/tasks/${id}/plan`)).body;
+    const shown = plan.parts.map((p: { effort: string; expected: { model: string; effort?: string } }) => [p.expected.model, p.expected.effort ?? p.effort]);
+    expect(shown).toEqual([["gpt-6.2-sol", "high"], ["gpt-6.2-sol", "medium"], ["gpt-6-luna", "low"]]);
+    await call("POST", `/api/tasks/${id}/plan`, { planDigest: plan.planDigest });
+    const parts = (await call("GET", `/api/tasks/${id}/plan`)).body.subtaskIds as string[];
+    const routes = [];
+    for (const p of parts) routes.push((await call("POST", `/api/tasks/${p}/route`, {})).body);
+    expect(routes.map((r) => { const { selector, effort } = (r.explanation ?? r).taskSize; return [selector, effort]; })).toEqual(shown);
+  });
 });

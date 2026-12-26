@@ -223,6 +223,8 @@ export interface FakeOptions {
    * Honest for the fake: it reaches no connector, plugin or hook. Default off, and then it refuses one.
    */
   reviewIsolation?: boolean;
+  /** TEST-ONLY (API 2.64). Declare `harness.modelEffort`, as the Codex SDK path does. */
+  modelEffort?: boolean;
 }
 
 const DEFAULT_MODELS: FakeOptions["models"] = [{ id: "fake-1", displayName: "Fake model" }];
@@ -279,7 +281,8 @@ export class FakeAdapter implements AgentAdapter {
       // (files, digest, verify, dispose); only the launch is fake. Cursor and Bedrock have none.
       harness: { usageAccounting: "cumulative", toolGating: "none", approvalRelay: true, processIsolation: "none", provisioning: FAKE_PROVISIONING[this.harness],
         ...(this.options.agentUser === true ? { agentUser: true } : {}),
-        ...(this.options.reviewIsolation === true ? { reviewIsolation: true } : {}) },
+        ...(this.options.reviewIsolation === true ? { reviewIsolation: true } : {}),
+        ...(this.options.modelEffort === true ? { modelEffort: true } : {}) },
       // K9: `observeContext` returns whatever `[FAKE:CONTEXT:…]` scripted. No
       // compaction control is exposed (that is K10) — `compact: "none"`.
       context: {

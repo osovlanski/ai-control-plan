@@ -285,7 +285,10 @@
 // `task-size-v2` and also carries `size` (`small`, `normal`, `hard`); work that failed the checks, filled its context or came
 // back from a review moves up one size. A plan part's `expected` may carry `effort`, when the assistant's own table differs.
 // Rows per assistant: `models.taskSizes`.
-export const CONTROL_PLANE_API_VERSION = "2.63";
+// 2.64 (additive, no migration): Codex has a size table too. It changes nothing until the assistant offers the models the
+// table names (`options.models`). `taskSize` may carry `effort`, the level that belongs to its `selector`; it reaches the run
+// only with that model, and only when the manifest declares the new `harness.modelEffort` (the Codex SDK path).
+export const CONTROL_PLANE_API_VERSION = "2.64";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

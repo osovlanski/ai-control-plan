@@ -185,7 +185,7 @@ export interface WorkspaceConfig {
      */
     smallTaskRule?: boolean;
     /**
-     * Changes to the size table (`SIZE_TABLES`) for one Claude Code assistant, by its id:
+     * Changes to the size table (`SIZE_TABLES`) for one Claude Code or Codex assistant, by its id:
      * `{ personal-claude: { hard: { effort: high }, small: { model: haiku } } }`. Sizes: small, normal,
      * hard. Effort: low, medium or high; the levels above are chosen per task by a person.
      */
@@ -220,8 +220,8 @@ export interface WorkspaceConfig {
       /**
        * P1-5 follow-up: hand the routing decision's planned effort (`effortPlan`, `effort-choice-v1`)
        * to an assistant whose harness is Claude Code, as `--effort <level>`, and record it as the
-       * run's applied effort. Default FALSE: anything but an explicit `true` leaves every launch
-       * exactly as before. Independent of `enabled` (model selection); Codex is never handed one.
+       * run's applied effort. Codex gets one only together with the model its size table names.
+       * Default FALSE: anything but an explicit `true` leaves every launch exactly as before. Independent of `enabled` (model selection).
        */
       applyEffort?: boolean;
     };
@@ -1134,7 +1134,7 @@ function resolveTaskSizes(value: unknown, assistants: WorkspaceConfig["assistant
     if (!assistant) throw new Error(`${at}.${id}: no such assistant`);
     // A fake names its harness only in its manifest, so it is let through.
     const harness = runtimeKindFor(assistant.provider)?.harness;
-    if (assistant.provider !== "fake" && harness !== "claude-code") throw new Error(`${at}.${id}: only a Claude Code assistant has a size table`);
+    if (assistant.provider !== "fake" && harness !== "claude-code" && assistant.provider !== "openai") throw new Error(`${at}.${id}: only a Claude Code or Codex assistant has a size table`);
     if (!isRecord(rows)) throw new Error(`${at}.${id} must be a mapping`);
     for (const [size, row] of Object.entries(rows)) {
       if (!(TASK_SIZES as readonly string[]).includes(size)) throw new Error(`${at}.${id}.${size}: sizes are ${TASK_SIZES.join(", ")}`);
