@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
 import type { CheckpointService } from "../checkpoint.js";
+import { checkInstall, isFrozenInstall } from "./install-rule.js";
 import { reviewRules } from "../review-rules.js";
 import type { Registry } from "../registry.js";
 import type { TaskEventBus } from "../sse.js";
@@ -67,6 +68,8 @@ export interface HarnessCompositionDeps {
   beforeProviderStart?: RunnerDeps["beforeProviderStart"];
   onApprovalRefused?: RunnerDeps["onApprovalRefused"];
   approvalsHeld?: RunnerDeps["approvalsHeld"];
+  /** True for a task the autopilot started: no standing approval reaches it. */
+  autopilotTask?: (taskId: string) => boolean;
   /** Replaces `decisionProviders(config.decisions)`. Test/scratch only — production registers `decisionProviders()` (K19d: the model judge). */
   decisionProviders?: DecisionProvider[];
   /** Test/drive seam: the session runner's clock. Absent = the wall clock. */
@@ -383,6 +386,18 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     ...(deps.beforeProviderStart ? { beforeProviderStart: deps.beforeProviderStart } : {}),
     ...(deps.onApprovalRefused ? { onApprovalRefused: deps.onApprovalRefused } : {}),
     ...(deps.approvalsHeld ? { approvalsHeld: deps.approvalsHeld } : {}),
+    ...(config.policy.approveMainInstall === false ? {} : {
+      standingApproval: async (request, payload) => {
+        const worktree = request.context.worktree?.worktreePath;
+        const repoPath = tasks.get(request.taskId)?.repo_path;
+        if (!worktree || !repoPath || !isFrozenInstall(payload, worktree)) return undefined;
+        if (request.policy.runAs === "agent" || reviewRules(db, request.taskId) || deps.autopilotTask?.(request.taskId)) return undefined;
+        const verdict = await checkInstall(worktree, repoPath);
+        return verdict.approve
+          ? { approve: true, by: "rule:main-install", summary: `approved without asking: the package files are the same as on main (${verdict.commit.slice(0, 7)})` }
+          : { approve: false, by: "rule:main-install", summary: `the install needs your yes: ${verdict.reason}` };
+      },
+    }),
     provisioning: {
       root: profilesRoot,
       load: (compositionRevisionId) => {

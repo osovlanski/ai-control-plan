@@ -247,6 +247,7 @@ const NETWORK: Record<string, Site> = {
   "modules/quota-probe.ts": [1, "GUARDED", "`refresh` asks before each provider"],
   "modules/registry-federation.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
   "modules/repository-base.ts": [1, "READ", "`git fetch` of one branch from the repository's own origin, before a start or a preview"],
+  "modules/harness/install-rule.ts": [1, "READ", "`git fetch` of main from the repository's own origin, before the install rule compares with it"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
   "server.ts": [2, "GUARDED", "the installed-agent action; the other is a type"],
 };

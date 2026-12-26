@@ -1896,6 +1896,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A run can now hold its place in the queue for up to an hour longer while its checks run.
 - Measured on the box (2 CPUs, low priority): typecheck 134 s, lint 31 s, the API tests 29.6 min, all checks together about 36 min. One of 4,169 API tests failed only there: a model trained again on ARM differs from the stored one in the last digits, so that test now compares to nine decimals.
 
+## 2026-12-26: About is four sheets of glass (Glass PR 9)
+
+- itay said yes to it as one of the last three pages of the glass design. No plane change.
+- The page opens on one choice: How it's built (four layers, one open) or How a mission runs (five steps, one open). The long texts are behind three lines that open: the live workspace, what is ready and planned, and the architecture.
+- The live charts are read only while their line is open, so opening About no longer reads the scores and the scheduler.
+- Gone: the three pillars and the introduction's second paragraph, which the steps already say. Every caveat about skipped checks and provider completion is still there.
+- The sheets come from `apps/web/orbit/tiles.py`, which also makes the small one beside About in Settings.
+
 ## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
 
 - First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.
@@ -1921,14 +1929,16 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Settings reads agents, cooldowns, the runtime catalogue, the scheduler and the schedules once, when it opens. It still writes nothing but the theme, which stays in the browser.
 - The pictures come from `apps/web/orbit/tiles.py`.
 
-## 2026-12-26: About is four sheets of glass (Glass PR 9)
+## 2026-12-26: a mission may install main's own packages without asking
 
-- itay said yes to it as one of the last three pages of the glass design. No plane change.
-- The page opens on one choice: How it's built (four layers, one open) or How a mission runs (five steps, one open). The long texts are behind three lines that open: the live workspace, what is ready and planned, and the architecture.
-- The live charts are read only while their line is open, so opening About no longer reads the scores and the scheduler.
-- Gone: the three pillars and the introduction's second paragraph, which the steps already say. Every caveat about skipped checks and provider completion is still there.
-- The sheets come from `apps/web/orbit/tiles.py`, which also makes the small one beside About in Settings.
-
+- itay asked for one narrow standing yes (`install-rule.ts`). It covers `pnpm install --frozen-lockfile` alone, in the run's own worktree, before any `node_modules` is there, while every package file is the same as on origin's main, fetched at that moment. Everything else asks as before; the rule never says no.
+- The lockfile is not enough. `.npmrc`, a pnpmfile, `binding.gyp`, an install script in a package of the repository, a `file:` package or an unknown pnpm setting can each run a file the agent just changed, so each of them asks, even when main has it too.
+- An independent review broke the first version three ways with files no list of names had: `.pnpmfile.cjs.js` (Node adds the ending), `.prebuild-installrc` (read by better-sqlite3's install script, and its result stays in the shared store), `.corepack.env`. So the rule now asks for any file at the top, and anything with a dot in front anywhere, that is not main's. The root `.git` has to be a plain file.
+- After a cancel, nothing may be recorded from the rule: the row has moved on, the write throws, and the run hangs in AWAITING_APPROVAL.
+- The approval is recorded and waiting before the rule looks, so a person can be faster, a cancel is seen, and `answered_by` says `rule:main-install`. When the rule asks, the run says why.
+- Not for Autopilot, agent-user or review tasks, a read-only run, a gate prompt, or while the workspace is held. Off with `policy.approveMainInstall: false`.
+- Known limits: only Claude's shell tool, because Codex names a folder per call. A background process that the agent already had approved could change a file between the check and the install.
+- A new `.npmrc`, install script or pnpm setting in this repository makes the rule ask; a test says so.
 ## 2026-12-26: small-task shadow trial (task titles) — SHIPPED, off
 
 The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.

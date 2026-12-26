@@ -516,6 +516,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     tasks,
     beforeProviderStart: (request, sessionId, phase) => autopilot.beforeProviderStart(request, sessionId, phase),
     onApprovalRefused: (request, _sessionId, kind) => autopilot.approvalRefused(request.taskId, kind),
+    autopilotTask: (taskId) => autopilot.owns(taskId),
     approvalsHeld: (sessionId) => !!orchestrator.scheduler?.blocked(orchestrator.scheduler.ticketOf(sessionId)),
     bus,
     checkpoints,
