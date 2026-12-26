@@ -27,6 +27,9 @@ const onMedia = (listener: () => void) => {
   return () => query?.removeEventListener("change", listener);
 };
 
+/** At the width where the history becomes a sheet and pages become one column. */
+export const usePhone = () => useSyncExternalStore(onMedia, () => media()?.matches ?? false, () => false);
+
 /**
  * Whether the history is open. On a wide screen it stays the way you left it, for the home and for an open
  * mission apart. On a phone it is a sheet that starts closed on every page and closes when you go somewhere.
@@ -34,7 +37,7 @@ const onMedia = (listener: () => void) => {
 export function useHistoryPanel(place: HistoryPlace, routeKey: string) {
   const [kept, setKept] = useState(() => readPanel());
   const [sheet, setSheet] = useState(false);
-  const phone = useSyncExternalStore(onMedia, () => media()?.matches ?? false, () => false);
+  const phone = usePhone();
   useEffect(() => setSheet(false), [routeKey, phone]);
   const setOpen = (open: boolean) => {
     if (phone) { setSheet(open); return; }

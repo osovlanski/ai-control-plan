@@ -29,6 +29,24 @@ the missions leave their rings.
 
 The background is transparent and the light is neutral, so the same files serve every colour theme.
 
+## The Mission ideas page's drops
+
+The same `globe.py` draws the ideas: the Orbit's globe, frosted and dim at first. `DROPS` holds how frosted the
+glass is, how lit the silk, how many folds, and whether it has a heart. `../src/assets/ideas/` holds the results.
+
+```bash
+python3 globe.py drops /tmp/drops         # six pictures, a few minutes on four cores
+python3 globe.py pack-drops /tmp/drops ../src/assets/ideas
+```
+
+| File | What it is |
+|---|---|
+| `idea-a`, `idea-b` | An idea nobody has thought through yet, 200 px, and paler as `*-light` for the light themes |
+| `clarify-*` | One that needs clarification, 400 px |
+| `ready-*` | One that is ready to plan, 400 px |
+
+`a` and `b` are the same globe from two sides. The page mirrors them too, so there are four looks.
+
 ## The Agents page's vessels
 
 `vessel.py` draws the glass vessels and the liquid in them. `../src/assets/agents/` holds the results.

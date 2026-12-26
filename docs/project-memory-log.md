@@ -1903,6 +1903,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The Codex SDK does not report its model. A review's `requested` now has `model` and `effort`, what the plane asked for, and web and CLI say "asked for". `observed` stays provider evidence only.
 - Claude reviewers do not change: their `normal` and `hard` rows name no model.
 
+## 2026-12-26: Mission ideas are glass drops (Glass PR 7)
+
+- itay said yes to the last three pages (Mission ideas, Processes, About), one PR each, in the versions drawn for them. No plane change.
+- The size and the clearness of a drop say its stage. Its folds follow the idea's id, so it keeps its picture when it moves.
+- New: one press moves an idea a stage, through the same `PUT /api/mission-ideas/:id` with the revision on screen, so a stale page gets the 409 and an offer to reload.
+- Kept: search, the stage filter (now the row's name), every field, linked missions with their revision, the reference, and the draft for a ready idea. "Preview mission" is gone because the panel shows all of it.
+- The pictures come from `python3 globe.py drops` in `apps/web/orbit`: the Orbit's globe with frosted glass, fewer folds and no heart until it is ready.
+
 ## 2026-12-26: Scheduled is a 24-hour clock (Glass PR 5, API 2.66)
 
 - itay picked the clock over a board of lines from two clickable versions, with the small server read it needs.
