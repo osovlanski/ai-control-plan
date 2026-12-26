@@ -25,7 +25,7 @@ import { codexProfileConfig, probeCodexProfile, type CodexProbeRun } from "./cod
 import { codexSdkBinary, codexSdkPath } from "./codex-sdk-binary.js";
 import { codexPermissions } from "./codex-permissions.js";
 import { EventQueue } from "./event-queue.js";
-import { keptText } from "./kept-text.js";
+import { keptOutput } from "./kept-text.js";
 import { CODEX_REVIEW_CONFIG, codexReviewLauncher, requireReviewable } from "./review-isolation.js";
 import { codexProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
@@ -446,7 +446,7 @@ export class CodexAdapter implements AgentAdapter {
             tool: "shell",
             command: item.command,
             exitCode: item.exit_code,
-            output: keptText(item.aggregated_output, "end"),
+            output: keptOutput(item.aggregated_output),
           },
         });
         return;

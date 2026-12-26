@@ -198,7 +198,7 @@ export interface ToolStartedPayload {
 export interface ToolCompletedPayload {
   toolUseId?: string;
   exitCode?: number;
-  /** What a command printed, cut to its last lines. Only for commands: what a read or a search returned is not kept. */
+  /** What a command printed, cut to its first and last lines. Only for commands: what a read or a search returned is not kept. */
   output?: string;
 }
 
@@ -215,7 +215,10 @@ export interface FileChangedPayload {
   kind?: "create" | "update" | "delete";
   /** Adapters (Codex) report attempted-but-failed edits with `ok: false`. */
   ok?: boolean;
-  /** The provider's diff of this file, cut to its first lines (Codex app-server). A new file is its bare text. */
+  /**
+   * The diff of this file, cut to its first lines: the provider's (Codex app-server, where a new file is its bare
+   * text), or the plane's own for a file that a command wrote.
+   */
   diff?: string;
 }
 

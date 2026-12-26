@@ -58,6 +58,7 @@ import type { ProviderProcessTracker } from "./provider-processes.js";
 import type { EventRecorder } from "./event-recorder.js";
 import type { ApprovalService } from "./approval-service.js";
 import { approvalGrantKey } from "./approval-memory.js";
+import { CommandChanges } from "../../repo/command-changes.js";
 import type { HandoffService } from "./handoff.js";
 import type { Db } from "../../db/index.js";
 import type { WorkspaceAuthority } from "./workspace-authority.js";
@@ -394,6 +395,9 @@ class RunContext {
   private observationSeq = 0;
   /** Wall-clock ms of the last witnessed provider auto-compaction (CR-34). */
   private lastCompactionAtMs: number | undefined;
+  /** The worktree between commands; undefined without one, or once it could not be read. */
+  private commandChanges: Promise<CommandChanges | undefined> | undefined;
+  private readonly openCommands = new Set<string>();
   /** Set by the ContextGuard when a fresh critical observation authorizes a yield (K11). */
   private contextYield: { observation: ContextObservation; reason: string } | undefined;
   private evidence: RerouteRequest["evidence"] = [];
@@ -654,6 +658,8 @@ class RunContext {
           this.releaseStartSlot();
           firstEvent = false;
           this.reportFirstEvent(adapter, handle);
+          const { worktree } = this.request.context;
+          if (worktree) this.commandChanges = CommandChanges.watch(worktree.repoPath, worktree.worktreePath).catch(() => undefined);
         }
         this.observe(event);
         if (event.type === "run.ended" && !graceUp) {
@@ -694,6 +700,8 @@ class RunContext {
             break;
           }
         }
+        // After the directive: nothing may wait between an event and what the guard decided about it.
+        await this.recordCommandChanges(event);
         // K9 observation only — a turn boundary (or a provider auto-compaction we
         // just witnessed) is the cue to sample live context. No intervention.
         // ponytail: samples on every assistant message; add a min-interval
@@ -721,6 +729,7 @@ class RunContext {
     } finally {
       clearInterval(heartbeat);
       if (graceTimer) clearTimeout(graceTimer);
+      void this.commandChanges?.then((watch) => watch?.close());
       // Release a still-open iterator, and report the stream closed once it is (finding 5).
       void this.closeProviderStream();
     }
@@ -2009,6 +2018,33 @@ class RunContext {
       inTransaction,
     });
     this.version = res.newVersion;
+  }
+
+  /**
+   * After a command, one `file.changed` for each file it left different, with its diff. This only informs: a worktree
+   * that cannot be read ends the looking, never the run.
+   */
+  private async recordCommandChanges(event: NormalizedEvent): Promise<void> {
+    const { toolUseId, tool } = (event.payload ?? {}) as { toolUseId?: string; tool?: string };
+    const shell = /^(bash|shell)$/i.test(tool ?? "");
+    if (event.type === "tool.started" && shell && toolUseId) this.openCommands.add(toolUseId);
+    const ended = (event.type === "tool.completed" || event.type === "tool.failed") && (this.openCommands.delete(toolUseId ?? "") || shell);
+    if (!ended && event.type !== "file.changed") return;
+    const watch = await this.commandChanges;
+    if (!watch) return;
+    try {
+      // The provider told this change itself, so the next command must not be credited with it.
+      if (!ended) return void await watch.settle();
+      const root = this.request.context.worktree!.worktreePath;
+      const files = await watch.take();
+      if (files.length > 0) this.recordEvents(files.map(({ path, ...file }) => ({
+        runId: this.sessionId as never, ts: this.iso(), type: "file.changed" as const, summary: `${file.kind} ${path}`, payload: { path: join(root, path), ...file },
+      })));
+    } catch (error) {
+      if (error instanceof SessionFencedError) throw error;
+      watch.close();
+      this.commandChanges = undefined;
+    }
   }
 
   private guardDecisionEvent(directive: GuardDirective): NormalizedEvent {

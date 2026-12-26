@@ -14,7 +14,7 @@ import { readCodexThreadHistory } from "./codex-app-server-history.js";
 import { codexRateLimitEvent } from "./codex-rate-limits.js";
 export { codexSdkBinary } from "./codex-sdk-binary.js";
 import { EventQueue } from "./event-queue.js";
-import { keptText } from "./kept-text.js";
+import { keptOutput, keptText } from "./kept-text.js";
 
 // The 0.154.0 app-server schema allows arbitrary strings. Only retain known SDK
 // values here. This is a telemetry allowlist, independent of the routing ladder.
@@ -229,7 +229,7 @@ export class CodexAppServerRuntime {
       }
       case "commandExecution":
         this.emit(state, { type: item.status === "completed" ? "tool.completed" : "tool.failed", summary: `$ ${short(item.command, 100)} → exit ${item.exitCode ?? "?"}`, payload: {
-          toolUseId: item.id, tool: "shell", command: item.command, exitCode: item.exitCode, output: typeof item.aggregatedOutput === "string" ? keptText(item.aggregatedOutput, "end") : "",
+          toolUseId: item.id, tool: "shell", command: item.command, exitCode: item.exitCode, output: typeof item.aggregatedOutput === "string" ? keptOutput(item.aggregatedOutput) : "",
         } });
         break;
       case "fileChange":
