@@ -1868,6 +1868,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `policy.timeout.verificationMs` gives the checks 60 minutes from when the assistant finished. The assistant's own limit is unchanged. Autopilot launches and agent-user tasks do not get it: an Autopilot end is absolute, and acceptance runs an agent task's checks under its own limit.
 - The checks run typecheck, lint, then the tests, and an interruption keeps the results that were already in.
 - A run can now hold its place in the queue for up to an hour longer while its checks run.
+- Measured on the box (2 CPUs, low priority): typecheck 134 s, lint 31 s, the API tests 29.6 min, all checks together about 36 min. One of 4,169 API tests failed only there: a model trained again on ARM differs from the stored one in the last digits, so that test now compares to nine decimals.
 
 ## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
 
