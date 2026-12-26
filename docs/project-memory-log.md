@@ -1920,3 +1920,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Settings: the colour themes as globes on their own background, then workspace, agents, scheduler, account and more pages. The agents are the same glasses as on their page: `agentSeats` in `agent-room.ts` is the one place that puts them together.
 - Settings reads agents, cooldowns, the runtime catalogue, the scheduler and the schedules once, when it opens. It still writes nothing but the theme, which stays in the browser.
 - The pictures come from `apps/web/orbit/tiles.py`.
+
+## 2026-12-26: a mission may install main's own packages without asking
+
+- itay asked for one narrow standing yes (`install-rule.ts`). It covers `pnpm install --frozen-lockfile` alone, in the run's own worktree, before any `node_modules` is there, while every package file is the same as on origin's main, fetched at that moment. Everything else asks as before; the rule never says no.
+- The lockfile is not enough. `.npmrc`, a pnpmfile, `binding.gyp`, an install script in a package of the repository, a `file:` package or an unknown pnpm setting can each run a file the agent just changed, so each of them asks, even when main has it too.
+- The approval is recorded and waiting before the rule looks, so a person can be faster, a cancel is seen, and `answered_by` says `rule:main-install`. When the rule asks, the run says why.
+- Not for Autopilot, agent-user or review tasks, a read-only run, a gate prompt, or while the workspace is held. Off with `policy.approveMainInstall: false`.
+- Known limits: only Claude's shell tool, because Codex names a folder per call. A background process that the agent already had approved could change a file between the check and the install.
+- A new `.npmrc`, install script or pnpm setting in this repository makes the rule ask; a test says so.

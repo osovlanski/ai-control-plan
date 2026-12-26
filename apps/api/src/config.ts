@@ -70,6 +70,11 @@ export interface WorkspaceConfig {
      * Autopilot launches bounded by a window or budget get none: their end is absolute.
      */
     approvalWaitMs?: number;
+    /**
+     * itay, 2026-12-26: `pnpm install --frozen-lockfile` in a mission's own worktree needs no yes while its package
+     * files are the same as on main (`install-rule.ts`). On by default; `false` asks every time.
+     */
+    approveMainInstall?: boolean;
   };
   failover: {
     auto: boolean;
@@ -1537,6 +1542,9 @@ function validate(config: WorkspaceConfig, path: string): void {
   const modes: ApprovalMode[] = ["auto-approve", "prompt-on-escalation", "read-only"];
   if (!modes.includes(config.policy.approvalMode)) {
     problems.push(`policy.approvalMode must be one of ${modes.join(" | ")}, got ${config.policy.approvalMode}`);
+  }
+  if (config.policy.approveMainInstall !== undefined && typeof config.policy.approveMainInstall !== "boolean") {
+    problems.push("policy.approveMainInstall must be true or false");
   }
   const wait = config.policy.approvalWaitMs;
   if (wait !== undefined && (!Number.isInteger(wait) || wait < APPROVAL_WAIT_MIN_MS || wait > APPROVAL_WAIT_MAX_MS)) {
