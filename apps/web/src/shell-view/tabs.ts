@@ -7,10 +7,10 @@ import { contextPressure, kTok } from "./model.js";
  * serves; none writes, and none computes a value the plane owns (a stage, a verdict, a pressure).
  */
 export const TABS = [
-  { id: "log", key: "1", label: "log" },
-  { id: "verify", key: "2", label: "verify" },
-  { id: "files", key: "3", label: "files" },
-  { id: "ctx", key: "4", label: "ctx" },
+  { id: "log", key: "1", label: "Log" },
+  { id: "verify", key: "2", label: "Checks" },
+  { id: "files", key: "3", label: "Files" },
+  { id: "ctx", key: "4", label: "Context" },
 ] as const;
 export type TabId = (typeof TABS)[number]["id"];
 

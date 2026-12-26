@@ -27,7 +27,7 @@ export function stateRank(task: Mission): number {
 
 /** What a NEEDS-YOU row is waiting on, from its live sessions: pending approvals (with the tool, when the event names one) and a recovery offer. */
 export interface Attention {
-  approvals: Array<{ requestId: string; tool: string | null }>;
+  approvals: Array<{ requestId: string; tool: string | null; at?: string | null }>;
   restartOffered: boolean;
 }
 
@@ -162,6 +162,18 @@ export function contextPressure(c: TaskContext | "unavailable" | undefined): { t
 
 const CHECK_MARK = { passed: "✓", failed: "✗", blocked: "⊘" } as const;
 
+export interface CheckCounts { passed: number; failed: number; blocked: number; skipped: number }
+/** The last ended run's checks by result; null when there are none to count. */
+export function checkCounts(p: ProcessDetail | undefined): CheckCounts | null {
+  const last = p?.detail.runs.at(-1);
+  if (!last?.ended_at || !p || p.session === "unavailable") return null;
+  const checks = p.session?.result?.verification?.checks;
+  if (!checks?.length) return null;
+  const counts = { passed: 0, failed: 0, blocked: 0, skipped: 0 };
+  for (const c of checks) counts[verificationCheckView(c).label] += 1;
+  return counts;
+}
+
 /** Verification counts of the last run: `n✓` passed, `n✗` failed, `n⊘` blocked; skipped is not counted. */
 export function checksCell(p: ProcessDetail | undefined): { text: string; title: string } {
   const none = { text: "—", title: "" };
@@ -169,10 +181,8 @@ export function checksCell(p: ProcessDetail | undefined): { text: string; title:
   const last = p.detail.runs.at(-1);
   if (!last || !last.ended_at) return none;
   if (p.session === "unavailable") return { text: "unknown", title: "session read failed" };
-  const checks = p.session?.result?.verification?.checks;
-  if (!checks?.length) return none;
-  const counts = { passed: 0, failed: 0, blocked: 0, skipped: 0 };
-  for (const c of checks) counts[verificationCheckView(c).label] += 1;
+  const counts = checkCounts(p);
+  if (!counts) return none;
   const text = (["passed", "failed", "blocked"] as const).filter(k => counts[k]).map(k => `${counts[k]}${CHECK_MARK[k]}`).join(" ");
   const title = (Object.keys(counts) as Array<keyof typeof counts>).filter(k => counts[k]).map(k => `${counts[k]} ${k}`).join(", ");
   return { text: text || "—", title };
@@ -202,13 +212,13 @@ export function restartOfferedIn(taskId: string, state: string, sessions: Sessio
     e.type === "recovery.decision" && (e.payload as { action?: string } | null)?.action === "resume_offered"));
 }
 
-/** Tool names by approval request id, from the task's `approval.requested` events. */
-export function approvalTools(events: TaskEvent[]): Map<string, string | null> {
-  const tools = new Map<string, string | null>();
+/** The tool and the time of each approval request, from the task's `approval.requested` events. */
+export function approvalTools(events: TaskEvent[]): Map<string, { tool: string | null; at: string | null }> {
+  const tools = new Map<string, { tool: string | null; at: string | null }>();
   for (const e of events) {
     if (e.type !== "approval.requested") continue;
     const payload = e.payload as { requestId?: unknown; tool?: unknown } | null;
-    if (typeof payload?.requestId === "string") tools.set(payload.requestId, typeof payload.tool === "string" && payload.tool ? payload.tool : null);
+    if (typeof payload?.requestId === "string") tools.set(payload.requestId, { tool: typeof payload.tool === "string" && payload.tool ? payload.tool : null, at: e.ts ?? null });
   }
   return tools;
 }
@@ -328,7 +338,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 export const KEYMAP: ReadonlyArray<readonly [string, string]> = [
   ["j / k", "move down / up"],
-  ["1 2 3 4", "detail tab: log, verify, files, ctx"],
+  ["1 2 3 4", "detail tab: log, checks, files, context"],
   ["Enter", "open the Inspector"],
   ["/", "focus the command line"],
   ["a", "approve the focused approval"],

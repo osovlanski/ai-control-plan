@@ -118,7 +118,7 @@ describe("DetailTabs", () => {
     const html = render("files");
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
     expect(html).toMatch(/id="sv-tab-files"[^>]*aria-selected="true"/);
-    for (const t of TABS) expect(html).toContain(`<kbd>${t.key}</kbd> ${t.label}`);
+    for (const t of TABS) expect(html).toContain(`${t.label}<kbd>${t.key}</kbd>`);
   });
   it("shows the log only on the log tab, and the shared header on every tab", () => {
     for (const t of TABS) {

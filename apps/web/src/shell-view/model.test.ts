@@ -134,9 +134,9 @@ describe("row cells never invent a value", () => {
     expect(restartOfferedIn("AG-1", "RUNNING", [s({ audit: [offer] })])).toBe(false);
     expect(restartOfferedIn("AG-1", "WAITING_INPUT", [s({ audit: [offer], endedAt: "x" })])).toBe(false);
     expect(restartOfferedIn("AG-1", "WAITING_INPUT", [s({ audit: [{ ...offer, payload: { action: "orphan" } }] })])).toBe(false);
-    const e = (payload: Record<string, unknown> | null, type = "approval.requested") => ({ run_id: "r1", seq: 1, ts: "", type, phase: null, summary: "", payload, assistant_id: "a" }) as TaskEvent;
+    const e = (payload: Record<string, unknown> | null, type = "approval.requested") => ({ run_id: "r1", seq: 1, ts: "2026-09-08T08:00:00Z", type, phase: null, summary: "", payload, assistant_id: "a" }) as TaskEvent;
     const tools = approvalTools([e({ requestId: "a1", tool: "Bash" }), e({ requestId: "a2" }), e({ requestId: "a3", tool: "X" }, "message"), e(null)]);
-    expect([...tools]).toEqual([["a1", "Bash"], ["a2", null]]);
+    expect([...tools]).toEqual([["a1", { tool: "Bash", at: "2026-09-08T08:00:00Z" }], ["a2", { tool: null, at: "2026-09-08T08:00:00Z" }]]);
   });
   it("lists the part B columns in order, and keeps PID, STATE, TOKENS and GOAL at phone width", () => {
     expect(COLUMNS.map(c => c[1])).toEqual(["PID", "STATE", "STAGE", "PHASE", "ASSIST", "MODEL", "TOKENS", "COST", "CTX", "CHECKS", "AGE", "GOAL"]);

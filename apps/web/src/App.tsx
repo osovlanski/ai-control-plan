@@ -15,7 +15,7 @@ import { MissionsLead } from "./shell/MissionsLead.js";
 import { useHistoryPanel } from "./shell/historyPanel.js";
 import { readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
-import { useOverviewMode } from "./board/overviewMode.js";
+import { useOverviewMode, useProcessNumbers } from "./board/overviewMode.js";
 import { OverviewHeader } from "./board/OverviewHeader.js";
 import { About } from "./shell/About.js";
 import { Settings } from "./shell/Settings.js";
@@ -29,6 +29,7 @@ export function App() {
   const route = rawRoute.key === "mission" || rawRoute.key.startsWith("mission/")
     ? readRoute(`#/shell${rawRoute.key.slice("mission".length)}`) : rawRoute;
   const [mode, setMode] = useOverviewMode();
+  const [numbers, toggleNumbers] = useProcessNumbers();
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -36,10 +37,6 @@ export function App() {
   const focusShellDraft = useRef(false);
   const previousRoute = useRef(readRoute().key);
   const label = screenLabel(route);
-  useEffect(() => {
-    document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && mode === "processes");
-    return () => document.documentElement.classList.remove("shell-overview");
-  }, [route.screen, mode]);
   // Every Missions page shares the history: closed on the home until you open it, beside an open mission.
   const missions = route.screen === "shell" || route.screen === "ideas" || route.screen === "scheduled";
   const home = route.screen === "shell" && !route.taskId;
@@ -97,13 +94,13 @@ export function App() {
     <NeedsYouBadge />
   </>}>
     {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}
-    {route.screen === "overview" && <OverviewHeader mode={mode} onMode={setMode} onNewMission={newMission} />}
+    {route.screen === "overview" && <OverviewHeader mode={mode} onMode={setMode} numbers={numbers} onNumbers={toggleNumbers} onNewMission={newMission} />}
     {/* Keep the board mounted so its selection survives a trip to another view. */}
     <div hidden={route.screen !== "overview" || mode === "processes"}>
       <OrbitalBoard active={route.screen === "overview" && mode !== "processes"}
         onOpen={openMission} onNewMission={newMission} />
     </div>
-    {route.screen === "overview" && mode === "processes" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
+    {route.screen === "overview" && mode === "processes" && <ShellView active numbers={numbers} repositories={workspace?.repoAllowlist ?? []}
       onOpen={openMission} />}
     {missions && <MissionsHistory route={route} workspace={workspaceName} open={history.open} sheet={history.phone} listsRevision={ideas} onClose={() => showHistory(false)} />}
     {route.screen === "scheduled" && <ScheduledMissions active scheduleId={route.scheduleId} />}

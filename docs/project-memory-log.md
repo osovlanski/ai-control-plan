@@ -1912,6 +1912,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Kept: Refresh, History, every mission link, paused schedules, copies with their count, Autopilot windows, the scheduler-off banner and the once-a-minute read. Still no writes.
 - The picture comes from `apps/web/orbit/ring.py`. Its `RADIUS / SCALE` and `RING` in `day-clock.ts` are one number.
 
+## 2026-12-26: Processes is a tube of light for each mission (Glass PR 8)
+
+- itay said yes to it as one of the last three pages of the glass design. No plane change: a tube is drawn from the runs' own start and end, which Processes already reads.
+- The time shown is the shortest of 1, 2, 6, 12 or 24 hours that holds the start of everything that runs. What began earlier is cut at the left, and what ended earlier says how long ago.
+- When an approval began comes from its `approval.requested` event. For the other reasons it is the end of the last run, or the plane's `updatedAt`.
+- The table with its twelve columns and sorting is behind Show numbers, kept per browser (`agentic-os.processes-numbers`). Keys and commands did not change.
+- Approve, Deny, Run now, Stop, Hand off, Inspect and Open mission are now buttons on the chosen mission, and a confirm has Yes and No, so a phone can answer it.
+
 ## 2026-12-26: Apps are glass tiles, and Settings is glass cards (Glass PR 6)
 
 - itay said yes to both pages as one PR, in the versions drawn for them. No plane change: everything on them was already served.

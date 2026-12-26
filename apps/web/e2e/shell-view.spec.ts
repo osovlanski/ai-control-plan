@@ -61,10 +61,12 @@ test.beforeEach(async ({ context: _context }, info) => {
 });
 test.afterEach(async () => { await h.close(); await cockpit.close(); rmSync(root, { recursive: true, force: true }); });
 
-const openShell = async (page: Page) => {
+/** Opens Processes with its table of numbers, or with the tubes it shows first. */
+const openShell = async (page: Page, numbers = true) => {
   const toggle = page.getByRole("group", { name: "Overview view" });
   await toggle.getByRole("button", { name: "Processes", exact: true }).focus();
   await page.keyboard.press("Enter");
+  if (numbers) await page.getByRole("button", { name: "Show numbers" }).click();
   const shell = page.getByRole("region", { name: "Shell view" });
   await expect(shell).toBeVisible();
   return shell;
@@ -74,7 +76,8 @@ const rowOf = (page: Page, id: string) => page.getByRole("region", { name: "Proc
 test("keyboard drive: rows, log, inspector, approve, preview and run, remembered per browser", async ({ context }, info) => {
   const page = await h.openApp(context);
   const shell = await openShell(page);
-  const top = shell.getByLabel("Top panel");
+  const top = shell.getByRole("group", { name: "Repository and agents" });
+  const title = page.getByRole("heading", { level: 1 });
   await expect(top).toContainText(`${A} 62%`);
   // The quota bar is drawn by CSS, so a missing glyph cannot hide it.
   const meter = top.getByRole("meter", { name: `${A} quota used` });
@@ -82,7 +85,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   expect(await meter.locator(".sv-bar-fill").evaluate(el => el.getBoundingClientRect().width / el.parentElement!.getBoundingClientRect().width))
     .toBeCloseTo(0.62, 1);
   await expect(top).toContainText(`${B} quota unknown`);
-  await expect(top).toContainText("1 need you");
+  await expect(title).toContainText("One needs you.");
 
   const list = shell.getByRole("region", { name: "Process list" });
   await expect(list.getByRole("row")).toHaveCount(4);
@@ -147,7 +150,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await expect(cells(ids.approval).nth(2)).toHaveText("done");
   await expect(cells(ids.approval).nth(2)).toHaveAttribute("title", "terminal");
   await expect(cells(ids.approval).nth(11)).toHaveText("Push the release branch [FAKE:APPROVAL]");
-  await expect(top).toContainText("0 need you");
+  await expect(title).toContainText("One running.");
 
   // Keys do not fire from the command line; Esc leaves it.
   await page.keyboard.press("/");
@@ -174,6 +177,59 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
   await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Processes", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("tubes: one line of time for each mission, with its state, its cause and its actions", async ({ context }, info) => {
+  const page = await h.openApp(context);
+  const shell = await openShell(page, false);
+  const list = shell.getByRole("region", { name: "Process list" });
+  const mission = (id: string) => list.locator(`.sv-mission[data-pid="${id}"]`);
+  await expect(list.locator(".sv-mission")).toHaveCount(3);
+  // What needs you is first and chosen, and says what it asks for in place of its state.
+  await expect(list.locator(".sv-mission").first()).toHaveAttribute("data-pid", ids.approval);
+  await expect(mission(ids.approval)).toHaveAttribute("aria-pressed", "true");
+  await expect(mission(ids.approval)).toContainText("approve: shell");
+  await expect(mission(ids.running)).toContainText("Running");
+  await expect(mission(ids.waiting)).toContainText("Waiting");
+  await expect(mission(ids.approval).locator(".sv-track i").last()).toHaveAttribute("data-kind", "needs");
+  await expect(mission(ids.running).locator(".sv-track i").last()).toHaveAttribute("data-kind", "running");
+  await expect(mission(ids.waiting).locator(".sv-track i").last()).toHaveAttribute("data-kind", "waiting");
+  // Every tube of a mission that goes on ends at Now, inside its track.
+  for (const id of [ids.approval, ids.running, ids.waiting]) {
+    const [tube, track] = await Promise.all([mission(id).locator(".sv-track i").last(), mission(id).locator(".sv-track")].map(l => l.boundingBox()));
+    expect(Math.abs(tube!.x + tube!.width - track!.x - track!.width)).toBeLessThan(2);
+    expect(tube!.x).toBeGreaterThanOrEqual(track!.x - 1);
+  }
+  await page.screenshot({ path: info.outputPath("tubes-1280.png") });
+
+  // The same keys as in the table; Enter opens the chosen one, also from its own row.
+  const actions = shell.getByRole("group", { name: "Mission actions" });
+  await mission(ids.waiting).click();
+  await expect(actions.getByRole("button", { name: "Run now" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
+  await expect(mission(ids.approval)).toHaveAttribute("aria-pressed", "true");
+  await actions.getByRole("button", { name: "Approve" }).click();
+  await h.waitForState(ids.approval, "COMPLETED");
+  await expect(mission(ids.approval)).toContainText("Done");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("One running.");
+
+  // The table is one press away, and this browser remembers it.
+  await page.getByRole("button", { name: "Show numbers" }).click();
+  await expect(list.getByRole("row")).toHaveCount(4);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Hide numbers" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Hide numbers" }).click();
+  await expect(list.locator(".sv-mission")).toHaveCount(3);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(shell.getByRole("textbox", { name: /agentic-os/ })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("tubes-390.png"), fullPage: true });
+});
+
 test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", async ({ context }, info) => {
   const api = await h.privileged();
   // A checkpoint on the running task gives the files tab something to list.
@@ -193,14 +249,14 @@ test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", 
   await page.locator("body").click({ position: { x: 1, y: 1 } });
   const tabs = shell.getByRole("tablist", { name: "Detail tabs" });
   const selected = () => tabs.locator('[aria-selected="true"]');
-  await expect(selected()).toHaveText(/1\s*log/);
+  await expect(selected()).toHaveText(/Log\s*1/);
   await expect(shell.getByRole("region", { name: "Event log" })).toContainText("approval.requested");
 
   // Select the running task, then 2: verify. The task's run has not ended, so there is no result yet, and nothing is invented.
   await page.keyboard.press("j");
   await expect(rowOf(page, ids.running)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("2");
-  await expect(selected()).toHaveText(/2\s*verify/);
+  await expect(selected()).toHaveText(/Checks\s*2/);
   const verify = shell.getByRole("region", { name: "Verification" });
   await expect(verify).toBeVisible();
   await expect(verify).toContainText("no verification result yet");
@@ -208,7 +264,7 @@ test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", 
 
   // 3: files. Branch, changed files and the checkpoint with its git ref.
   await page.keyboard.press("3");
-  await expect(selected()).toHaveText(/3\s*files/);
+  await expect(selected()).toHaveText(/Files\s*3/);
   const files = shell.getByRole("region", { name: "Files" });
   await expect(files).toContainText("branch");
   await expect(files.getByRole("list", { name: "Checkpoints" }).getByRole("listitem")).toHaveCount(1);
@@ -216,7 +272,7 @@ test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", 
 
   // 4: ctx. The scripted 0.46 observation, shown as the plane sent it.
   await page.keyboard.press("4");
-  await expect(selected()).toHaveText(/4\s*ctx/);
+  await expect(selected()).toHaveText(/Context\s*4/);
   const ctx = shell.getByRole("region", { name: "Context" });
   await expect(ctx.getByLabel("Context observation")).toContainText("46%");
   await expect(ctx.getByLabel("Context observation")).toContainText("provider-reported");
@@ -232,7 +288,7 @@ test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", 
 
   // The tab holds while the selection moves; the other task has its own ctx read.
   await page.keyboard.press("j");
-  await expect(selected()).toHaveText(/4\s*ctx/);
+  await expect(selected()).toHaveText(/Context\s*4/);
   await page.keyboard.press("k");
 
   // Enter opens the Inspector from any tab; a number key leaves it for that tab; Esc goes back, then to the log.
@@ -244,17 +300,17 @@ test("detail tabs: keyboard 1 to 4, Enter and Esc, from the plane's own reads", 
   await page.keyboard.press("2");
   await expect(shell.getByRole("region", { name: "Verification" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(selected()).toHaveText(/1\s*log/);
+  await expect(selected()).toHaveText(/Log\s*1/);
   await expect(shell.getByRole("region", { name: "Event log" })).toBeVisible();
 
   // Keys do not fire from the command line.
   await page.keyboard.press("/");
   await page.keyboard.type("3 files");
-  await expect(selected()).toHaveText(/1\s*log/);
+  await expect(selected()).toHaveText(/Log\s*1/);
   await page.keyboard.press("Escape");
   // The help names the tab keys.
   await page.keyboard.press("?");
-  await expect(shell.getByRole("dialog", { name: "Keys" })).toContainText("detail tab: log, verify, files, ctx");
+  await expect(shell.getByRole("dialog", { name: "Keys" })).toContainText("detail tab: log, checks, files, context");
   await page.keyboard.press("Escape");
   await api.dispose();
 });
@@ -267,8 +323,8 @@ test("deny and cancel confirm inline; n backs out", async ({ context }) => {
   await expect(shell.getByRole("group", { name: "Focused approval" })).toBeVisible();
   const status = shell.locator(".sv-status");
   await page.keyboard.press("d");
-  await expect(status).toContainText(`deny`);
-  await expect(status).toContainText("[y/n]");
+  await expect(status).toContainText("deny ");
+  await expect(status.getByRole("button", { name: "Yes" })).toBeVisible();
   await page.keyboard.press("n");
   await expect(status).toContainText("deny not sent");
   expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
@@ -282,7 +338,7 @@ test("deny and cancel confirm inline; n backs out", async ({ context }) => {
   const id = target.replace(/^▸\s*/, "").trim();
   expect([ids.running, ids.waiting]).toContain(id);
   await page.keyboard.press("c");
-  await expect(status).toContainText(`cancel ${id}? [y/n]`);
+  await expect(status).toContainText(`cancel ${id}?`);
   await page.keyboard.press("Escape");
   await expect(status).toContainText("cancel not sent");
   await page.keyboard.press("c");
@@ -298,10 +354,10 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await expect(shell.getByRole("region", { name: "Process list" }).getByRole("row")).toHaveCount(4);
   const shortcuts = shell.getByRole("navigation", { name: "Shell shortcuts" });
   await expect(shortcuts.getByRole("button", { name: "New goal" })).toBeVisible();
-  for (const label of ["Tasks", "Inbox", "Approve", "Deny", "Stop", "Help"]) {
-    await expect(shortcuts.getByRole("button", { name: label })).toBeVisible();
-  }
-  const heights = await shortcuts.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
+  for (const label of ["Tasks", "Inbox", "Help"]) await expect(shortcuts.getByRole("button", { name: label })).toBeVisible();
+  const actions = shell.getByRole("group", { name: "Mission actions" });
+  for (const label of ["Approve", "Deny", "Stop", "Inspect", "Open mission"]) await expect(actions.getByRole("button", { name: label })).toBeVisible();
+  const heights = await shell.locator(".sv-shortcuts button, .sv-acts button, .sv-tab").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
   expect(heights.every(height => height >= 44)).toBe(true);
 
   const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
@@ -316,17 +372,15 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await cmd.press("Enter");
   await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
   await expect(shell.getByRole("region", { name: "Selected task inspector" })).toContainText(ids.approval);
-  await expect(shortcuts.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(actions.getByRole("button", { name: "Approve" })).toBeEnabled();
 
   await cmd.fill(":task deny");
   await cmd.press("Enter");
   await expect(shell.locator(".sv-status")).toContainText("deny ");
-  await expect(shell.locator(".sv-status")).toContainText("[y/n]");
   expect(h.built.tasks.get(ids.approval)?.state).toBe("RUNNING");
-  await shell.locator(".sv-status").click();
-  await page.keyboard.press("n");
+  await shell.locator(".sv-status").getByRole("button", { name: "No" }).click();
   await expect(shell.locator(".sv-status")).toContainText("deny not sent");
-  await shortcuts.getByRole("button", { name: "Approve" }).click();
+  await actions.getByRole("button", { name: "Approve" }).click();
   await h.waitForState(ids.approval, "COMPLETED");
 
   const countBeforeRefusal = h.built.tasks.list().length;
@@ -366,7 +420,6 @@ for (const scheme of ["light", "dark"] as const) test(`follows the ${scheme} set
   // Mist in light, Abyss in dark (styles/themes.css), for the page and the shell alike.
   const background = scheme === "light" ? "rgb(220, 235, 231)" : "rgb(6, 25, 30)";
   await expect(page.locator("body")).toHaveCSS("background-color", background);
-  await expect(shell).toHaveCSS("background-color", background);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 860 });
     await expect(shell.getByRole("textbox", { name: /agentic-os \[.*\]\$/ })).toBeInViewport();

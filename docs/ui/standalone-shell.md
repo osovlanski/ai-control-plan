@@ -28,6 +28,11 @@ Since N2 (2026-12-15) Missions is the only place a mission is written: the Overv
 composer, and its header switch **Orbit | Processes** (one per-browser preference,
 `agentic-os.overview-mode`) replaces the old topbar Orbit|Shell toggle. A browser that saved the
 earlier Summary or Map view opens on Orbit.
+Since Glass PR 8 (2026-12-26) **Processes** is one tube of light for each mission, from when it began to now:
+green while a run went on, blue while it waited, amber from the moment it needs you, with a bead for how it is or
+how it ended. The title says what needs you. A row also has the context in use and the last run's checks. The
+chosen mission is on a glass panel with its log, checks, files and context and one button for each thing you can
+do. **Show numbers** swaps the tubes for the table of twelve columns. The keys and the command line are the same.
 Since Glass PR 3 (2026-12-26) the Missions home says **one thing**: a sentence ("One thing
 needs you.", "Two new results.", "All clear.") and at most one card. A mission that waits on
 you comes first, and its request is answered on the card, through the conversation's own
@@ -36,6 +41,7 @@ answer you have not opened, with **Open mission** and **Got it** (marks it seen)
 read Missions already holds by the plane's task stage, like the top-bar badge, and reads one
 mission, the one it shows. While the read is pending or failed the sentence says that, never
 "All clear". The glass globe behind it is one still picture.
+Pictures: [Processes](assets/processes/README.md).
 
 **All missions**, at the start of the top bar, opens the history: a column between the rail and
 the page over the full height, which also holds Conversations, Ideas and Scheduled. Ideas and

@@ -72,7 +72,9 @@ function ContextPanel({ context }: { context: TaskContext | null | undefined }) 
  * handled by ShellView (one key handler for the whole shell); the buttons here are for the pointer.
  * Nothing in a tab writes. The log panel is the part A event log, passed in as `log`.
  */
-export function DetailTabs({ tab, onTab, pid, detail, hasRun, context, verify, files, before, log }: {
+export function DetailTabs({ state, tab, onTab, pid, detail, hasRun, context, verify, files, before, log }: {
+  /** What the chosen mission is doing, beside its id. */
+  state?: ReactNode;
   tab: TabId;
   onTab: (tab: TabId) => void;
   pid: string | null;
@@ -87,13 +89,13 @@ export function DetailTabs({ tab, onTab, pid, detail, hasRun, context, verify, f
   log: ReactNode;
 }) {
   return <>
+    <div className="sv-head"><p className="sv-now">{state}<span className="sv-muted">{pid ?? "—"}</span></p>
     <div className="sv-tabs" role="tablist" aria-label="Detail tabs">
       {TABS.map(t => <button key={t.id} type="button" role="tab" id={`sv-tab-${t.id}`} aria-selected={t.id === tab} aria-controls="sv-tabpanel"
         tabIndex={t.id === tab ? 0 : -1} className="sv-tab" onClick={() => onTab(t.id)}>
-        <kbd>{t.key}</kbd> {t.label}
+        {t.label}<kbd>{t.key}</kbd>
       </button>)}
-      <span className="sv-detail-head sv-tabs-id"><b>{pid ?? "—"}</b> <span className="sv-muted">· Enter opens the Inspector</span></span>
-    </div>
+    </div></div>
     {before}
     <div id="sv-tabpanel" role="tabpanel" aria-labelledby={`sv-tab-${tab}`} className="sv-panel">
       {!pid ? <p className="sv-muted">no task selected</p>

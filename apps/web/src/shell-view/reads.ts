@@ -23,9 +23,10 @@ const LIVE_ROWS_PER_PASS = 3;
  * board, this holds what the plane said and computes nothing.
  */
 const rowCache = new Map<string, { updatedAt: string; detail: ProcessDetail }>();
-// An ended run's settled session and an approval's tool never change, so each is read once.
+type Asked = Map<string, { tool: string | null; at: string | null }>;
+// An ended run's settled session and an approval's tool and time never change, so each is read once.
 const settledSessions: Record<string, SessionDetail> = {};
-const approvalToolNames = new Map<string, string | null>();
+const approvalToolNames: Asked = new Map();
 let composerOn: boolean | null = null;
 
 const cachedDetails = (): Record<string, ProcessDetail> =>
@@ -117,17 +118,17 @@ async function lastSession(detail: TaskDetail, cache: Record<string, SessionDeta
 }
 
 /** A NEEDS-YOU row's live sessions: pending approvals with their tool, and the recovery offer. */
-async function readAttention(task: Mission, tools: Map<string, string | null>): Promise<Attention> {
+async function readAttention(task: Mission, tools: Asked): Promise<Attention> {
   const live = (await api.sessions(task.id)).filter(s => !s.endedAt);
   const sessions = await Promise.all(live.slice(0, BATCH).map(s => api.session(s.sessionId)));
   const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => a.providerRequestId));
   if (pending.some(id => !tools.has(id))) {
     // The tool is named on the `approval.requested` event only; read the events once per new request.
     const named = approvalTools(await api.events(task.id).catch(() => []));
-    for (const id of pending) if (named.has(id)) tools.set(id, named.get(id) ?? null);
+    for (const id of pending) { const asked = named.get(id); if (asked) tools.set(id, asked); }
   }
   return {
-    approvals: pending.map(requestId => ({ requestId, tool: tools.get(requestId) ?? null })),
+    approvals: pending.map(requestId => ({ requestId, tool: null, at: null, ...tools.get(requestId) })),
     restartOffered: restartOfferedIn(task.id, task.state, sessions),
   };
 }
