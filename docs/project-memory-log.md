@@ -1925,6 +1925,8 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 
 - itay asked for one narrow standing yes (`install-rule.ts`). It covers `pnpm install --frozen-lockfile` alone, in the run's own worktree, before any `node_modules` is there, while every package file is the same as on origin's main, fetched at that moment. Everything else asks as before; the rule never says no.
 - The lockfile is not enough. `.npmrc`, a pnpmfile, `binding.gyp`, an install script in a package of the repository, a `file:` package or an unknown pnpm setting can each run a file the agent just changed, so each of them asks, even when main has it too.
+- An independent review broke the first version three ways with files no list of names had: `.pnpmfile.cjs.js` (Node adds the ending), `.prebuild-installrc` (read by better-sqlite3's install script, and its result stays in the shared store), `.corepack.env`. So the rule now asks for any file at the top, and anything with a dot in front anywhere, that is not main's. The root `.git` has to be a plain file.
+- After a cancel, nothing may be recorded from the rule: the row has moved on, the write throws, and the run hangs in AWAITING_APPROVAL.
 - The approval is recorded and waiting before the rule looks, so a person can be faster, a cancel is seen, and `answered_by` says `rule:main-install`. When the rule asks, the run says why.
 - Not for Autopilot, agent-user or review tasks, a read-only run, a gate prompt, or while the workspace is held. Off with `policy.approveMainInstall: false`.
 - Known limits: only Claude's shell tool, because Codex names a folder per call. A background process that the agent already had approved could change a file between the check and the install.

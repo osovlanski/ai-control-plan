@@ -23,7 +23,7 @@ beforeEach(() => {
   git(origin, "init", "-q", "-b", "main");
   merge({
     "package.json": '{"name":"root","private":true}', "pnpm-lock.yaml": "lockfileVersion: '9.0'\n", "pnpm-workspace.yaml": WORKSPACE,
-    "packages/web/package.json": PACKAGE, "packages/web/src/a.ts": "1", "patches/left-pad.patch": "patch",
+    "packages/web/package.json": PACKAGE, "packages/web/src/a.ts": "1", "patches/left-pad.patch": "patch", ".env.example": "A=1", ".github/workflows/ci.yml": "x",
   });
   git(root, "clone", "-q", origin, repo);
   git(repo, "worktree", "add", "-q", "-b", "task/1", wt);
@@ -71,9 +71,18 @@ describe("the files", () => {
     ["a new package", () => put(wt, "packages/evil/package.json", '{"scripts":{"postinstall":"id"}}'), /evil\/package.json is not the same/],
     ["a deleted package.json", () => rmSync(join(wt, "packages/web/package.json")), /missing/],
     ["a renamed one that only differs in case", () => renameSync(join(wt, "packages/web/package.json"), join(wt, "packages/web/Package.json")), /not the same/],
-    ["an ignored .npmrc", () => { put(wt, ".gitignore", ".npmrc\n"); put(wt, "packages/web/.npmrc", "script-shell=./x"); }, /\.npmrc can change/],
+    ["an ignored .npmrc", () => { put(repo, ".git/info/exclude", ".npmrc\n"); put(wt, "packages/web/.npmrc", "script-shell=./x"); }, /\.npmrc can change/],
     ["a pnpmfile", () => put(wt, ".pnpmfile.cjs", "x"), /can change/],
     ["a native build file", () => put(wt, "packages/web/binding.gyp", "{}"), /can change/],
+    ["a file Node takes for the pnpmfile", () => put(wt, ".pnpmfile.cjs.js", "x"), /\.pnpmfile\.cjs\.js can change/],
+    ["settings for a package's install script", () => put(wt, ".prebuild-installrc", "{}"), /can change/],
+    ["settings for Corepack", () => put(wt, ".corepack.env", "COREPACK_HOME=x"), /can change/],
+    ["a new file at the top", () => put(wt, "mise.toml", "x"), /mise.toml is not the same/],
+    ["a new file with a dot in front, anywhere", () => put(wt, "packages/web/.somethingrc", "x"), /\.somethingrc is not the same/],
+    ["a new file inside a folder with a dot in front", () => put(wt, ".config/deep/er/x.json", "{}"), /x.json is not the same/],
+    ["a changed file with a dot in front", () => put(wt, ".env.example", "B=2"), /\.env.example is not the same/],
+    [".git as a folder", () => { rmSync(join(wt, ".git")); put(wt, ".git/z/package.json", '{"scripts":{"preinstall":"id"}}'); }, /\.git is not the file/],
+    [".git as a link", () => { rmSync(join(wt, ".git")); symlinkSync(join(repo, ".git"), join(wt, ".git")); }, /\.git is not the file/],
     ["packages already there", () => put(wt, "packages/web/node_modules/.modules.yaml", "x"), /already installed/],
     ["node_modules as a link", () => symlinkSync(join(root, "repo"), join(wt, "node_modules")), /already installed/],
     ["a linked package folder", () => symlinkSync(join(root, "repo"), join(wt, "packages/more")), /link that main does not have/],
@@ -89,6 +98,9 @@ describe("the files", () => {
     ["an unknown package.json setting", { "package.json": '{"pnpm":{"configDependencies":{}}}' }, /does not know \(configDependencies\)/],
     ["a patch outside", { "pnpm-workspace.yaml": "patchedDependencies:\n  x@1.0.0: ../x.patch\n" }, /not a plain path/],
     ["an .npmrc", { ".npmrc": "node-options=--require ./x.js" }, /\.npmrc can change/],
+    ["a pnpmfile under another name", { ".pnpmfile.cjs.js": "x" }, /can change/],
+    ["settings for an install script", { ".prebuild-installrc": "{}" }, /can change/],
+    ["settings for Corepack", { ".corepack.env": "x" }, /can change/],
     ["text that is no JSON", { "packages/web/package.json": "{" }, /could not be read/],
   ])("ask even when main itself has %s", async (_name, files, expected) => {
     merge(files); git(wt, "fetch", "-q"); git(wt, "reset", "-q", "--hard", "origin/main");
@@ -131,6 +143,6 @@ describe("the files", () => {
     merge(Object.fromEntries(files.map((f) => [f, readFileSync(join(top, f), "utf8")])));
     git(wt, "fetch", "-q"); git(wt, "reset", "-q", "--hard", "origin/main");
     expect(await reason()).toBe("approved");
-    expect(git(top, "ls-files").split("\n").filter((f) => /(^|\/)(\.npmrc|\.pnpmfile\.c?js|binding\.gyp)$/.test(f))).toEqual([]);
+    expect(git(top, "ls-files").split("\n").filter((f) => /(^|\/)(\.npmrc|\.?pnpmfile[^/]*|\.prebuild-install[^/]*|\.corepack[^/]*|binding\.gyp)$/.test(f))).toEqual([]);
   });
 });

@@ -1971,11 +1971,12 @@ class RunContext {
   /** Answers the waiting approval when the owner's standing rule covers it; otherwise it goes on waiting for a person. */
   private async applyStandingApproval(providerRequestId: string): Promise<void> {
     const rule = await this.d.standingApproval?.(this.request, this.lastApprovalPayload).catch(() => undefined);
-    if (!rule) return;
+    // A cancel moved the row on, so nothing may be written here; the wait below ends the run. A person who was faster
+    // has answered already, and that stands.
+    if (!rule || this.d.store.get(this.sessionId)?.cancelRequested) return;
+    if (this.d.approvals.get(this.sessionId, providerRequestId)?.state !== "pending") return;
     if (rule.approve) {
-      if (this.d.store.get(this.sessionId)?.cancelRequested || this.d.approvalsHeld?.(this.sessionId)) return;
-      // A person was faster: their answer stands.
-      if (this.d.approvals.get(this.sessionId, providerRequestId)?.state !== "pending") return;
+      if (this.d.approvalsHeld?.(this.sessionId)) return;
       this.d.approvals.answer(this.sessionId, providerRequestId, "approved", rule.by);
     }
     this.recordEvents([{

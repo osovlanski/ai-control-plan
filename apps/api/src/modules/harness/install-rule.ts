@@ -6,7 +6,9 @@
  * Anything else, and anything this file cannot read, asks a person as before. It never says no.
  *
  * What an install does is decided by more than the lockfile, so these ask too:
- * - `.npmrc`, `.pnpmfile.cjs` and `binding.gyp` anywhere: they can load or build other files of the repository;
+ * - a file at the top, or anything whose name starts with a dot, that is not the same as on main: pnpm, Corepack and the
+ *   install scripts of packages look there for settings, under more names than a list can hold;
+ * - `.npmrc`, a pnpmfile, `binding.gyp` and the like anywhere, even main's own: they can load or build other files;
  * - an install script in a package of the repository, even main's own: it can run a file the agent just changed;
  * - a setting in `pnpm-workspace.yaml` or `package.json` that is not on the short list below, a path that leaves the
  *   worktree, a `file:` or `link:` package, a link or a `node_modules` folder that main does not have.
@@ -24,7 +26,8 @@ export type InstallVerdict = { approve: true; commit: string } | { approve: fals
 
 /** Files that decide what an install does. Compared by lower-case name, for a file system that ignores case. */
 const INPUTS = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
-const NEVER = new Set([".npmrc", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.js", "pnpmfile.cjs", "package.json5", "package.yaml", "binding.gyp"]);
+/** By the start of the name: Node also finds `.pnpmfile.cjs.js` when it is asked for `.pnpmfile.cjs`. */
+const NEVER = /^(\.?npmrc|\.?pnpmfile|\.?pnpm-workspace|\.?prebuild-install|\.corepack|package\.json.|package\.yaml|binding\.gyp|\.yarnrc|\.pnp\.)/;
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "pnpm:devPreinstall"];
 /** Settings that only name packages and versions. `packages`, `overrides` and `patchedDependencies` are checked further. */
 const SETTINGS = new Set(["packages", "catalog", "catalogs", "overrides", "patchedDependencies", "onlyBuiltDependencies", "ignoredBuiltDependencies", "allowBuilds", "peerDependencyRules", "minimumReleaseAge", "minimumReleaseAgeExclude"]);
@@ -70,23 +73,29 @@ function sameInputs(worktree: string, main: Map<string, CommitFile>): void {
   const root = realpathSync(worktree);
   const here = new Map<string, Buffer>();
   let entries = 0;
-  const walk = (folder: string): void => {
+  /** `strict`: every file here has to be main's. */
+  const walk = (folder: string, strict: boolean): void => {
     for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
       if (++entries > MAX_ENTRIES) throw new Ask("the worktree has too many files to check");
       const path = folder ? `${folder}/${entry.name}` : entry.name;
       const name = entry.name.toLowerCase();
-      if (path === ".git") continue;
+      if (path === ".git") {
+        // In a worktree this is a small file that names the real folder. A folder could hold packages of its own.
+        if (!entry.isFile()) throw new Ask(".git is not the file a worktree has");
+        continue;
+      }
       if (name === "node_modules") throw new Ask("packages are already installed in this worktree");
-      if (NEVER.has(name)) throw new Ask(`${path} can change what an install does`);
+      if (!INPUTS.has(name) && NEVER.test(name)) throw new Ask(`${path} can change what an install does`);
       if (entry.isSymbolicLink()) {
         if (!same(main.get(path), "120000", readlinkSync(join(root, path), { encoding: "buffer" }))) throw new Ask(`${path} is a link that main does not have`);
         if (INPUTS.has(name)) throw new Ask(`${path} is a link`);
-      } else if (entry.isDirectory()) walk(path);
+      } else if (entry.isDirectory()) walk(path, (strict && folder !== "") || name.startsWith("."));
       else if (!entry.isFile()) throw new Ask(`${path} is not an ordinary file`);
       else if (INPUTS.has(name)) here.set(path, readFileSync(join(root, path)));
+      else if ((strict || name.startsWith(".")) && !same(main.get(path), "100", readFileSync(join(root, path)))) throw new Ask(`${path} is not the same as on main`);
     }
   };
-  walk("");
+  walk("", true);
 
   for (const [path, content] of here) if (!same(main.get(path), "100", content)) throw new Ask(`${path} is not the same as on main`);
   for (const path of main.keys()) {

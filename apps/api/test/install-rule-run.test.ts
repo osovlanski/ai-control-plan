@@ -3,12 +3,20 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId } from "@agent-plane/core";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
+import type * as InstallRule from "../src/modules/harness/install-rule.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
+
+/** The real check, with a note of when it was done and what it said. */
+const rule = vi.hoisted(() => ({ verdicts: [] as boolean[] }));
+vi.mock("../src/modules/harness/install-rule.js", async (original) => {
+  const real = await original<typeof InstallRule>();
+  return { ...real, checkInstall: async (...args: Parameters<typeof real.checkInstall>) => { const v = await real.checkInstall(...args); rule.verdicts.push(v.approve); return v; } };
+});
 
 const INSTALL = "[FAKE:BASH:pnpm install --frozen-lockfile]";
 const A = "fake-a" as AssistantId;
@@ -88,6 +96,25 @@ describe("an install of main's own packages", () => {
     await approve(id, install);
     expect(await built.orchestrator.waitForSettled(id)).toBe("COMPLETED");
     expect(approvals(id)[1]!.answeredBy).not.toMatch(/^rule:/);
+  });
+
+  it.each([["would say yes", false], ["would ask", true]])("ends a run cancelled while the rule is still looking and %s", async (_name, moved) => {
+    await boot();
+    // Origin answers after three seconds, so the cancel lands in the middle of the check.
+    git(repo, "config", "remote.origin.uploadpack", "sleep 3; git-upload-pack");
+    const id = await create(INSTALL);
+    rule.verdicts.length = 0;
+    const started = post(`/api/tasks/${id}/start`, { assistantId: A });
+    await expect.poll(() => approvals(id).length, { timeout: 15_000 }).toBe(1);
+    if (moved) { writeFileSync(join(home, "origin", "pnpm-lock.yaml"), "newer"); git(join(home, "origin"), "commit", "-qam", "newer"); }
+    expect(rule.verdicts).toEqual([]);
+    await post(`/api/tasks/${id}/cancel`, {});
+    await started;
+    await expect.poll(() => rule.verdicts, { timeout: 10_000 }).toEqual([!moved]);
+    expect(await built.orchestrator.waitForSettled(id)).toBe("CANCELLED");
+    expect(db.prepare("SELECT session_state AS s FROM runs WHERE task_id = ?").all(id)).toEqual([{ s: "CANCELLED" }]);
+    expect(approvals(id)[0]!.answeredBy ?? "").not.toMatch(/^rule:/);
+    expect([...notes(id, "approval_by_rule"), ...notes(id, "approval_rule_asks")]).toEqual([]);
   });
 
   it("asks when the setting is off", async () => {
