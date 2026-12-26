@@ -13,7 +13,8 @@ test.afterEach(async () => { await h.close(); });
 
 const panel = (page: Page, id: string) => page.getByRole("region", { name: `Assistant ${id}` });
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
-const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+/** The browser runs on the harness clock, so every fixture time does too. */
+const inHours = (hours: number) => new Date(h.clock.current.getTime() + hours * 3_600_000).toISOString();
 interface Reading { scope: { bucket: string }; usedPercent: number; resetsAt?: string; observedAt: string }
 const reading = (bucket: string, usedPercent: number, resets: number, read = -0.05): Reading => ({ scope: { bucket }, usedPercent, resetsAt: inHours(resets), observedAt: inHours(read) });
 /** The plane's own answer with scripted readings: the fake runtime has none of its own. */

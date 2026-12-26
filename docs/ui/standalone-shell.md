@@ -45,6 +45,18 @@ home and open beside a mission, and each stays the way you left it in this brows
 (`agentic-os.mission-history-panel.v1`). At 760px and under it is a sheet over the page that
 Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
 
+Since Glass PR 4 (2026-12-26) **Agents** is one glass vessel for each agent and one panel for the
+chosen one. A vessel is filled by what the agent's tightest limit has left, from the plane's newest
+reading of each window (`quotaObservations` on `GET /api/assistants`); the other windows are marks on
+the glass. The panel has a bar for every window with when it fills up again and when it was read, the
+four checks (installed, signed in, tested, routing), and every action: Test, Sync, the routing switch
+and **Models and details**, which holds the lifecycle, the test table and the manifest facts. An agent
+with no reading has frosted glass with a question mark, and the panel says why nobody knows. A window
+that filled up again after its reading loses its number: a reset is not a reading. The page's sentence
+("Claude Code has the most room.") compares only ready agents with a reading from the last 15 minutes,
+and a failed read says so instead. **Models** and **Lab** are tabs beside it. Model prices that wait for
+approval show on Agents and on Models. **Add an agent** is a dialog with four steps and still writes nothing.
+
 ## Presentation and truth
 
 | Surface | First step | Later boundary |

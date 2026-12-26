@@ -84,7 +84,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
     const link = nav.getByRole("link", { name: label, exact: true });
     await link.focus(); await link.press("Enter");
     await expect(link).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
+    await expect(label === "Agents" ? agentsTitle(page) : page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
     await expect(page.locator("#main-content")).toBeFocused();
   }
   // The pages with nothing to show yet open by address, keep Settings marked, and lead back to it.

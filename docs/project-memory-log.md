@@ -1791,6 +1791,15 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `useApprovals` holds what used to live in the conversation (pending, remembered, respond), so the home and the chat answer the same way.
 - A failed or pending read must never read as "All clear". `homeHeadline` is the one place that says the sentence, and its test covers this.
 
+## 2026-12-26: Agents are glass vessels (Glass PR 4)
+
+- itay picked "glass vessels" over dials from two clickable versions, for this page only.
+- The level is `quotaObservations`, which the plane has served all along and the page never read. The page read `manifest.core.limits` instead, which no adapter fills, so it said "quota unknown" even after a good quota check.
+- A level is a reading with an age. No reading, or a window that reset after its reading, has no level: frosted glass, never empty and never full. An old reading keeps its number and says when it was read, and does not count for "has the most room".
+- An agent that rests after a failure is not out of quota, so its glass is not drawn as empty: with no reading it shows a pause sign.
+- Kept: every action, the lifecycle, the test table, price approvals and the Vals AI credit. Gone from the first view: Expand all, the count line and the "fit: decided per mission" label. The router note is with the details.
+- The pictures come from `apps/web/orbit/vessel.py`. Its camera and `levelTop` in `Vessel.tsx` are one geometry.
+
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.
