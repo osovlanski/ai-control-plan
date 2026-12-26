@@ -54,6 +54,11 @@ export interface BridgeStartInput {
    * count against `maxRuntimeMs`. On the agent lane it is cut so the scope bound fits the wrapper.
    */
   approvalWaitMs?: number;
+  /**
+   * The checks' own time (`policy.timeout.verificationMs`); absent = they count against
+   * `maxRuntimeMs`. Dropped on the agent lane, where the acceptance runner runs them under its own limit.
+   */
+  verificationMs?: number;
   routingDecisionRef: string;
   /** Trusted Control Plane plan; absent during the compatibility window. */
   verification?: VerificationSpec[];
@@ -77,6 +82,9 @@ export function stricterApproval(saved: ApprovalMode, current: ApprovalMode): Ap
 const SPEC_APPROVAL: Readonly<Record<AgentSpec["policy"]["permission"], ApprovalMode>> = {
   auto: "auto-approve", "prompt-on-escalation": "prompt-on-escalation", "read-only": "read-only",
 };
+
+/** How long the plane's own checks of one run may take: a whole project suite on a small machine, and an end for a hung one. */
+export const VERIFICATION_LIMIT_MS = 60 * 60 * 1000;
 
 /** The agent wrapper's own bound on a scope's `RuntimeMaxSec` (`setup/run-as-agent`), in ms. */
 export const AGENT_SCOPE_MAX_MS = 14_400_000;
@@ -159,7 +167,11 @@ export function buildExecutionRequest(input: BridgeStartInput): ExecutionRequest
     },
     policy: {
       budget: input.budget ?? { enforcement: "advisory" },
-      timeout: { hardMs: input.maxRuntimeMs, ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}) },
+      timeout: {
+        hardMs: input.maxRuntimeMs,
+        ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}),
+        ...(input.verificationMs && input.runAs !== "agent" ? { verificationMs: input.verificationMs } : {}),
+      },
       approval: { mode: input.approvalMode },
       tools: { mode: "audit" },
       checkpoint: { onSoftLimit: true },

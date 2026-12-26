@@ -20,6 +20,8 @@ export interface VerificationProviderContext {
    */
   repositoryCommands?: "refused";
   remainingMs(): number;
+  /** Each check as it ends, so an interruption keeps the results that were already in. */
+  onCheck?(check: VerificationCheckResult): void;
 }
 
 export interface VerificationProvider {
@@ -136,7 +138,9 @@ export class CommandVerifier implements VerificationProvider {
       const command = await context.authority.runCommand({
         command: spec.command,
         worktreePath: context.worktreePath,
-        timeoutMs: context.remainingMs(),
+        // The signal ends the command at the deadline. Its own timer is only the backstop, a second later: on the
+        // same instant, whichever fired first decided whether this check read as failed or as interrupted.
+        timeoutMs: context.remainingMs() + (context.signal ? 1_000 : 0),
         signal: context.signal,
       });
       const passed = command.exitCode === 0 && !command.timedOut;
@@ -168,6 +172,7 @@ export class VerificationProviderRegistry {
           ? await provider.run(spec, context)
           : outcome("blocked", `blocked (no verifier provider for ${spec.kind})`);
         checks.push(checkResult(spec, providerOutcome));
+        if (!context.signal?.aborted) context.onCheck?.(checks.at(-1)!);
         for (const artifact of providerOutcome.artifacts ?? []) {
           const normalized = normalizeArtifact(artifact);
           if (normalized) artifacts.push(normalized);

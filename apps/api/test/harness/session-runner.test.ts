@@ -653,6 +653,35 @@ describe("checks that outlast the session's lease (box, 2026-12-25: a 24 minute 
   });
 });
 
+describe("the checks' own time (box, 2026-12-26: a suite of about half an hour used up a run's 30 minutes, and no check had a result)", () => {
+  const checking = (timeout: ExecutionRequest["policy"]["timeout"], ...commands: string[]) => {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir });
+    return new SessionRunner(deps(countingFake(), { authority })).run(request({
+      policy: { ...request().policy, timeout },
+      context: { worktree: { repoPath: dir, branch: "b", worktreePath: dir, baseRef: "r" } },
+      verification: commands.map((command, i) => ({ checkId: `c${i}`, name: `c${i}`, kind: "command" as const, command, required: true })),
+    }));
+  };
+
+  it("lets them run past the assistant's limit", async () => {
+    const result = await checking({ hardMs: 1_000, verificationMs: 60_000 }, "sleep 1.5");
+    expect(result).toMatchObject({ terminalState: "COMPLETED", verification: { passed: true } });
+  });
+
+  it("counts them against the assistant's limit without it, as before", async () => {
+    expect((await checking({ hardMs: 1_000 }, "sleep 20")).terminalState).toBe("TIMED_OUT");
+  });
+
+  it("ends them at their own limit and keeps the results that were in", async () => {
+    const result = await checking({ hardMs: 60_000, verificationMs: 1_500 }, "true", "exit 3", "sleep 20", "true");
+    expect(result.terminalState).toBe("TIMED_OUT");
+    expect(result.verification?.passed).toBe(false);
+    expect(result.verification?.checks.map((c) => [c.checkId, c.status])).toEqual([
+      ["verification:deadline", "blocked"], ["c0", "passed"], ["c1", "failed"],
+    ]);
+  });
+});
+
 describe("secret broker at the launch boundary (§3)", () => {
   /**
    * A fake whose start() keeps a live reference to the spec object plus a

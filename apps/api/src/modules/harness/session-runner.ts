@@ -49,6 +49,7 @@ import type {
   TerminalSessionState,
   ToolGateVerdict,
   UsagePayload,
+  VerificationCheckResult,
 } from "@agent-plane/core";
 import { DEFAULT_CONTEXT_POLICY, ProvisioningError, buildContextObservation, evaluationResult, newExecutionSessionId, outcomeOf, redactValue, toolActionFromEvent } from "@agent-plane/core";
 import { verifiedProfile } from "@agent-plane/adapters";
@@ -462,8 +463,18 @@ class RunContext {
     return this.runner.d;
   }
 
-  /** A4: the hard deadline on the runner's clock, moved by the approval waits `hardMs` does not count. */
+  /** When the assistant was done and the plane's own checks took over, on the runner's clock. */
+  private checksSinceMs: number | undefined;
+  /** The checks that ended so far. */
+  private readonly endedChecks: VerificationCheckResult[] = [];
+
+  /**
+   * A4: the hard deadline on the runner's clock, moved by the approval waits `hardMs` does not count.
+   * Once the checks run, it is theirs, when the request gives them time of their own.
+   */
   private hardDeadlineMs(): number {
+    const checksMs = this.request.policy.timeout.verificationMs;
+    if (checksMs !== undefined && this.checksSinceMs !== undefined) return this.checksSinceMs + checksMs;
     return this.snapshot.startedAtMs + this.request.policy.timeout.hardMs + (this.snapshot.pausedMs ?? 0);
   }
 
@@ -1043,6 +1054,8 @@ class RunContext {
   }
 
   private async verifyThenComplete(): Promise<ExecutionResult> {
+    // An assistant that ran out its own time gets no more of it by finishing late.
+    if (this.runner.clock() < this.hardDeadlineMs()) this.checksSinceMs = this.runner.clock();
     let prepared: PreparedVerification | undefined;
     let specs = this.request.verification;
     if (this.d.verificationCoordinator) {
@@ -1161,7 +1174,7 @@ class RunContext {
     checkpoint: ExecutionResult["checkpoint"] = { attempted: false, committed: false },
     completedVerification?: VerificationRunResult,
   ): Promise<ExecutionResult> {
-    const verificationRun = completedVerification ?? interruptedVerification(kind);
+    const verificationRun = completedVerification ?? interruptedVerification(kind, this.endedChecks);
     // requestCancel is deliberately an out-of-band durable write and bumps the
     // session version so the active owner wakes up. Rebase before recording the
     // terminal verification evidence under our still-live lease.
@@ -1507,7 +1520,8 @@ class RunContext {
     const elapsedMs = this.runningMs();
     // A4: `D` is an absolute end (the window's close or the attempt budget), so no approval wait may
     // move it. The allowance is dropped: an approval wait counts against `D`, as before A4.
-    const { approvalWaitMs: _droppedPolicyWait, ...timeout } = this.request.policy.timeout;
+    // The checks count against `D` too, for the same reason.
+    const { approvalWaitMs: _droppedPolicyWait, verificationMs: _droppedChecks, ...timeout } = this.request.policy.timeout;
     const { approvalWaitMs: _droppedEnvWait, ...env } = this.request.runSpec.env;
     const { approvalWaitMs: _droppedSpecWait, ...specEnv } = spec.env;
     this.request = {
@@ -2108,6 +2122,7 @@ class RunContext {
       signal,
       ...(this.request.policy.runAs === "agent" ? { repositoryCommands: "refused" as const } : {}),
       remainingMs: () => Math.max(0, this.hardDeadlineMs() - this.runner.clock()),
+      onCheck: (check) => this.endedChecks.push(check),
     });
   }
 
@@ -2325,7 +2340,7 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function interruptedVerification(kind: "cancelled" | "deadline"): VerificationRunResult {
+function interruptedVerification(kind: "cancelled" | "deadline", ended: readonly VerificationCheckResult[]): VerificationRunResult {
   const deadline = kind === "deadline";
   return {
     evaluation: evaluationResult([{
@@ -2338,7 +2353,7 @@ function interruptedVerification(kind: "cancelled" | "deadline"): VerificationRu
       summary: deadline
         ? "verification interrupted at the session hard deadline"
         : "verification interrupted by a durable cancellation request",
-    }]),
+    }, ...ended]),
     artifacts: [],
   };
 }

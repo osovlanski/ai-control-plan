@@ -100,7 +100,7 @@ describe("VerificationCoordinator", () => {
     const prepared = await coordinator(["src/widget.ts"]).prepare(sid, req);
     expect(prepared.planRevisionId).toBe(`vpr_${sid}_2`);
     expect(prepared.checks.map((check) => check.checkId)).toEqual([
-      "request:review", "project:test", "project:typecheck", "project:lint",
+      "request:review", "project:typecheck", "project:lint", "project:test",
     ]);
     expect(prepared.checks.every((check) => check.required)).toBe(true);
   });
@@ -142,7 +142,7 @@ describe("VerificationCoordinator", () => {
     const prepared = await subject.prepare(sid, req);
     expect(prepared.checks).toEqual([]);
     expect(prepared.outcomes?.map((o) => [o.checkId, o.status, o.required])).toEqual([
-      ["project:test", "skipped", false], ["project:typecheck", "skipped", false], ["project:lint", "skipped", false],
+      ["project:typecheck", "skipped", false], ["project:lint", "skipped", false], ["project:test", "skipped", false],
     ]);
     expect(prepared.outcomes?.[0]?.summary).toContain("changed nothing relative to its base");
     // A replayed prepare (crash recovery) settles them the same way, from the stored decision.
@@ -157,7 +157,7 @@ describe("VerificationCoordinator", () => {
     const req = projectRequest();
     const sid = createSession(req);
     const prepared = await coordinator([], undefined, async () => false).prepare(sid, req);
-    expect(prepared.checks.map((check) => check.checkId)).toEqual(["project:test", "project:typecheck", "project:lint"]);
+    expect(prepared.checks.map((check) => check.checkId)).toEqual(["project:typecheck", "project:lint", "project:test"]);
     expect(prepared.outcomes).toBeUndefined();
   });
 
@@ -180,7 +180,7 @@ describe("VerificationCoordinator", () => {
     expect(prepared.checks).toEqual([]);
     expect(prepared.outcomes).toHaveLength(3);
     expect(prepared.outcomes?.[0]).toMatchObject({
-      checkId: "project:test", status: "blocked", required: true, passed: false,
+      checkId: "project:typecheck", status: "blocked", required: true, passed: false,
       summary: "blocked: dependencies not installed: pnpm-lock.yaml present, node_modules missing; " +
         "run `pnpm install --frozen-lockfile` in the worktree to install them",
     });

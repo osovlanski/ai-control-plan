@@ -27,13 +27,13 @@ describe("planProjectVerification", () => {
 
     expect(result.plan).toMatchObject({
       checks: [
-        { checkId: "project:test", name: "project test", kind: "tests", provider: "native", command: "pnpm run test", required: true },
         { checkId: "project:typecheck", name: "project typecheck", kind: "typecheck", provider: "native", command: "pnpm run typecheck", required: true },
         { checkId: "project:lint", name: "project lint", kind: "lint", provider: "native", command: "pnpm run lint", required: true },
+        { checkId: "project:test", name: "project test", kind: "tests", provider: "native", command: "pnpm run test", required: true },
       ],
     });
     expect(result.plan?.decisions.map((decision) => decision.signals)).toEqual([
-      ["explicit:tests"], ["explicit:typecheck"], ["explicit:lint"],
+      ["explicit:typecheck"], ["explicit:lint"], ["explicit:tests"],
     ]);
   });
 

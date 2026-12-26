@@ -24,6 +24,11 @@ describe("approval-wait allowance", () => {
     }
   });
 
+  it("gives the checks their own time only where the plane runs them", () => {
+    expect(buildExecutionRequest({ ...base, verificationMs: 60_000 }).policy.timeout).toEqual({ hardMs: 1_800_000, verificationMs: 60_000 });
+    expect(buildExecutionRequest({ ...base, verificationMs: 60_000, runAs: "agent" }).policy.timeout).toEqual({ hardMs: 1_800_000 });
+  });
+
   it("on the agent lane it is cut so running time plus allowance fits the wrapper's scope bound", () => {
     expect(effectiveApprovalWaitMs({ approvalWaitMs: 4 * 3_600_000, maxRuntimeMs: 1_800_000, runAs: "agent" })).toBe(AGENT_SCOPE_MAX_MS - 1_800_000);
     expect(effectiveApprovalWaitMs({ approvalWaitMs: 4 * 3_600_000, maxRuntimeMs: AGENT_SCOPE_MAX_MS, runAs: "agent" })).toBe(0);

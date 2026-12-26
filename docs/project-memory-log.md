@@ -1862,6 +1862,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - An older bug, fixed here: Codex reports each reconnect as an `error` event, and the adapter ended the run on the first one. Now only `turn.failed` or the end of the stream ends it.
 - The patch on the SDK is the same one line (it exports `findCodexPath`).
 
+## 2026-12-26: the plane's checks have time of their own (SHIPPED)
+
+- The next mission on this repository (box, AG-my46ed1t1) kept its lease and still got no result: the checks counted against the run's 30 minutes, the suite did not fit in the 29 that were left, and the run ended FAILED with nothing said about any check.
+- `policy.timeout.verificationMs` gives the checks 60 minutes from when the assistant finished. The assistant's own limit is unchanged. Autopilot launches and agent-user tasks do not get it: an Autopilot end is absolute, and acceptance runs an agent task's checks under its own limit.
+- The checks run typecheck, lint, then the tests, and an interruption keeps the results that were already in.
+- A run can now hold its place in the queue for up to an hour longer while its checks run.
+- Measured on the box (2 CPUs, low priority): typecheck 134 s, lint 31 s, the API tests 29.6 min, all checks together about 36 min. One of 4,169 API tests failed only there: a model trained again on ARM differs from the stored one in the last digits, so that test now compares to nine decimals.
+
 ## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
 
 - First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.

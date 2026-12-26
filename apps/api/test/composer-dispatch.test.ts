@@ -173,7 +173,7 @@ describe("recomposition at a scheduler dispatch", () => {
     expect(req.composition_revision_id).toBe(`CR-${id}-1`);
     expect(req.routing_decision_ref).toBe(String(dispatch.routing_decision_id));
     expect(req.policy.budget).toEqual({ maxTokens: 50_000, enforcement: "advisory" });
-    expect(req.policy.timeout).toEqual({ hardMs: 600_000, approvalWaitMs: 7_200_000 }) // A4 default allowance;
+    expect(req.policy.timeout).toEqual({ hardMs: 600_000, approvalWaitMs: 7_200_000, verificationMs: 3_600_000 }) // A4 default allowance;
   });
 
   it("run-now recomposes under its own origin", async () => {
