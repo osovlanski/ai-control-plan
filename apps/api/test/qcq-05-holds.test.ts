@@ -265,9 +265,10 @@ describe("r3 Harness provider-start slot", () => {
     const holder = plane().tasks.create({ goal: "hold the provider-start slot" }).taskId;
     const adapter = plane().registry.adapter(A);
     const events = adapter.events.bind(adapter);
-    const firstEvent = Promise.withResolvers<void>();
+    let releaseFirstEvent!: () => void;
+    const firstEvent = new Promise<void>((resolve) => { releaseFirstEvent = resolve; });
     vi.spyOn(adapter, "events").mockImplementationOnce(async function* (handle) {
-      await firstEvent.promise;
+      await firstEvent;
       yield* events(handle);
     });
 
@@ -285,7 +286,7 @@ describe("r3 Harness provider-start slot", () => {
       if (reason === "recommendation_window_closed") at(WINDOW_END, -MIN_SLICE);
       if (reason === "pending_approval") pendApproval(id);
     } finally {
-      firstEvent.resolve();
+      releaseFirstEvent();
       await waking;
     }
 
