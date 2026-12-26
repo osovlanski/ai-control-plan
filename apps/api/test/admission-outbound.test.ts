@@ -238,6 +238,7 @@ const NETWORK: Record<string, Site> = {
   "modules/decision-typesafe.ts": [3, "SESSION", "judges a tool call of a running session"],
   "modules/gemini-task-shadow.ts": [2, "GUARDED", "sends the goal; the server checks the creating request's generation first"],
   "modules/jev-task-shadow.ts": [2, "GUARDED", "sends the goal; same check as the Gemini shadow"],
+  "modules/small-task-shadow.ts": [2, "GUARDED", "sends the goal to two candidates; same check as the Gemini shadow, both sent before the first await"],
   "modules/k20-judge-replay.ts": [4, "OFFLINE", "`bin/k20-judge-replay`"],
   "modules/memory-federation.ts": [2, "READ", "the memory bundle snapshot from Cockpit on loopback"],
   "modules/model-catalog.ts": [1, "PORT", "the transport it hands its sources"],

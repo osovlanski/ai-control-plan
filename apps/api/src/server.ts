@@ -101,6 +101,7 @@ import { previewMission } from "./modules/task-preview.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
+import { createSmallTaskShadow } from "./modules/small-task-shadow.js";
 import { TaskStore, type TaskRow } from "./modules/tasks.js";
 import {
   SessionInputCommandRejectedError,
@@ -333,6 +334,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   const taskJudge = config.decisions.sites["task-classifier"];
   if (!deps.maintenance && taskJudge.mode === "shadow" && config.decisions.typesafeApiKeyRef) {
     taskShadows.push(createJevTaskShadow({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd }));
+  }
+  const titleKeyRef = config.smallTaskShadow?.openrouterApiKeyRef;
+  if (!deps.maintenance && process.env.AOS_SMALL_TASK_SHADOW === "1") {
+    if (titleKeyRef) taskShadows.push(createSmallTaskShadow({ db, log: app.log, now, keyRef: titleKeyRef }));
+    else app.log.warn({ event: "small_task_shadow", outcome: "disabled", reason: "missing_key" });
   }
   const localShadow = !deps.maintenance && process.env.AOS_LOCAL_TASK_SHADOW === "1";
   if (localShadow) {

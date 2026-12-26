@@ -1931,3 +1931,6 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Not for Autopilot, agent-user or review tasks, a read-only run, a gate prompt, or while the workspace is held. Off with `policy.approveMainInstall: false`.
 - Known limits: only Claude's shell tool, because Codex names a folder per call. A background process that the agent already had approved could change a file between the check and the install.
 - A new `.npmrc`, install script or pnpm setting in this repository makes the rule ask; a test says so.
+## 2026-12-26: small-task shadow trial (task titles) — SHIPPED, off
+
+The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.
