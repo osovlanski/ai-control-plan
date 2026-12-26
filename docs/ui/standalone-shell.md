@@ -69,6 +69,16 @@ which goes through them press by press; identical copies are one run with a coun
 week cannot be read the page says so and still lists the next runs. It reads three routes a minute and
 writes nothing.
 
+Since Glass PR 6 (2026-12-26) **Apps** is a glass tile for each app that Cockpit installed and one panel for
+the chosen one: its switch, whether missions can use it now, five rings for how far it can reach (reads,
+writes on this computer, changes things outside, sends, spends, all from its manifest's effects), its tools,
+the agents that can run it, and its version with whether it is pinned. The words under a tile name the
+furthest thing it can do. An effect the page does not know is named and never called local. The switch asks
+Cockpit through the plane as before, and the page shows what the plane reads back.
+**Settings** is glass cards: the colour themes as globes, the workspace with its repositories, the agents in
+the same glasses as on their own page, the scheduler with the next run, Sign out (remote mode) and the pages
+off the rail. It reads each of these once, when it opens, and writes only the theme, in this browser.
+
 ## Presentation and truth
 
 | Surface | First step | Later boundary |

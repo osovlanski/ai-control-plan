@@ -7,10 +7,10 @@ import { Button, Card } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
 import { AddAgent } from "./AddAgent.js";
 import { AgentPanel, type AgentAction } from "./AgentPanel.js";
-import { agentNames, agentRoom, agentsHeadline, agoText, silentText, vesselWords } from "./agent-room.js";
+import { agentSeats, agentsHeadline, agoText, silentText, type Cooldown } from "./agent-room.js";
 import { ModelCatalogCard, useModelCatalog } from "./ModelCatalog.js";
 import { PriceProposals } from "./PriceProposals.js";
-import { agentStanding, labCandidateStanding, noReadingText, probeEvidence, shownStanding, unconfiguredRuntimes } from "./runtime-registry.js";
+import { labCandidateStanding, noReadingText, probeEvidence, unconfiguredRuntimes } from "./runtime-registry.js";
 import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
 import { Vessel } from "./Vessel.js";
 
@@ -124,7 +124,7 @@ export function Catalog() {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
-  const [cooldowns, setCooldowns] = useState<Array<{ assistantId: string; reason: string; until: string }>>([]);
+  const [cooldowns, setCooldowns] = useState<Cooldown[]>([]);
   const [busy, setBusy] = useState<{ id: string; action: AgentAction } | null>(null);
   const [changes, setChanges] = useState<CapabilityChange[]>([]);
   const [catalog, setCatalog] = useState<RuntimeCatalog | null>(null);
@@ -197,13 +197,7 @@ export function Catalog() {
 
   const read = !unavailable.includes("Agents");
   const cooldownsRead = !unavailable.includes("Cooldowns");
-  const names = agentNames(assistants, new Map((catalog?.runtimes ?? []).map((r) => [r.provider, r.label])));
-  const seats = assistants.map((a) => {
-    const cooldown = cooldowns.find((c) => c.assistantId === a.id && Date.parse(c.until) > Date.now());
-    const standing = shownStanding(agentStanding(a.lifecycle, a.enabled), !!cooldown);
-    const room = agentRoom(a);
-    return { a, cooldown, standing, room, name: names.get(a.id) ?? a.id, words: vesselWords(standing, room, cooldown?.until) };
-  });
+  const seats = agentSeats(assistants, cooldowns, catalog);
   const facts = seats.map((s) => ({ name: s.name, standing: s.standing.label, room: s.room }));
   const chosen = seats.find((s) => s.a.id === picked)
     ?? seats.reduce<(typeof seats)[number] | undefined>((best, s) => (!best || (s.standing.label === "Ready" && (s.room.tightest?.left ?? 0) > (best.standing.label === "Ready" ? best.room.tightest?.left ?? 0 : -1)) ? s : best), undefined);

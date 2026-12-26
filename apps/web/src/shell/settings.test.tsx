@@ -14,8 +14,11 @@ describe("Settings", () => {
     const html = renderToStaticMarkup(<Settings workspace={workspace} error={null} />);
     expect(html).toContain("<h1>Settings</h1>");
     expect(html).toContain("personal");
-    expect(html).toContain("<code>/repos/one</code>");
+    expect(html).toContain("<b>one</b> <code>/repos/one</code>");
+    // The agents themselves come with a read; until then the workspace's own count stands.
     expect(html).toContain("2 configured");
+    expect(html).toContain('href="#/agents"');
+    expect(html).toContain('href="#/missions/board/scheduled"');
     expect(html).toContain('href="#/about"');
     // Pages that only describe a plan are not offered.
     for (const href of ["#/memory", "#/routing", "#/traces", "#/tools"]) expect(html).not.toContain(`href="${href}"`);
@@ -29,6 +32,11 @@ describe("Settings", () => {
     expect(off).not.toContain('href="#/traces"');
     expect(on).toContain('href="#/traces"');
     expect(renderToStaticMarkup(<Settings workspace={null} error="boom" />)).toContain("Unavailable");
+  });
+  it("offers every colour theme and the device's own", () => {
+    const html = renderToStaticMarkup(<Settings workspace={workspace} error={null} />);
+    expect(html.match(/type="radio"/g)).toHaveLength(5);
+    for (const label of ["Abyss", "Ember", "Dawn", "Mist", "Match device"]) expect(html).toContain(label);
   });
   it("offers Sign out in remote mode", () => {
     const html = renderToStaticMarkup(<RemoteSessionContext.Provider value={{ signOut: () => {} }}>

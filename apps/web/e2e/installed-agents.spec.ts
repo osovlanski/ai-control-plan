@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-test("Apps shows Cockpit state and Missions shows the attached app", async ({page}) => {
+test("Apps shows Cockpit state and Missions shows the attached app", async ({page}, info) => {
   const title = "plan a floating shelf for the living room";
   const card = {type:"project-plan",data:{title,steps:["Measure the wall"],currency:"USD",totalCents:4800,
     materials:[{item:"Shelf kit",quantity:1,unitCents:4800}]}};
@@ -22,6 +22,7 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
       if (registryState === "forbidden") return route.fulfill({status:403,json:{error:"registry.read required"}});
       return route.fulfill({json:registryState === "empty" ? [] : [
         {id:"diy",name:"DIY Agent",version:"1.0.0",enabled,pinned:true,runtimes:["claude-code"],toolCount:6,effects:["read","write_local"]},
+        {id:"trips",name:"Trips",version:"0.4.0",enabled:false,pinned:false,runtimes:[],toolCount:1,effects:["external_write","read","spend"]},
       ]});
     }
     if (pathname === "/api/installed-agents/diy/disable" || pathname === "/api/installed-agents/diy/enable") {
@@ -41,18 +42,39 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   await page.goto("http://localhost/#/agents");
   await expect(page.getByRole("region",{name:"Installed apps"})).toHaveCount(0);
   await page.getByRole("link",{name:"Apps",exact:true}).click();
+  const title1 = page.getByRole("main").getByRole("heading",{level:1});
   const app = page.getByRole("article",{name:"DIY Agent"});
-  await expect(app).toContainText("v1.0.0");
-  await expect(app).toContainText("Runs on: Claude Code");
-  await expect(app).toContainText("6 tools · local only");
-  await expect(app).toContainText("Enabled · Pinned");
-  await app.getByRole("button",{name:"Disable"}).click();
-  await expect(app).toContainText("Disabled · Pinned");
-  await app.getByRole("button",{name:"Enable"}).click();
-  await expect(app).toContainText("Enabled · Pinned");
+  const toggle = app.getByRole("switch",{name:"DIY Agent"});
+  await expect(title1).toHaveText("Apps. One app is on.");
+  await expect(app).toContainText("1.0.0");
+  await expect(app).toContainText("Claude Code");
+  await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*pinned\s*1\.0\.0/);
+  await expect(app).toContainText("On. Missions can use it.");
+  await expect(app.getByRole("listitem")).toHaveText(["Reads","Writes on this computer","Not: Changes things outside","Not: Sends messages","Not: Spends money"]);
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(app).toContainText("Off. No mission can use it.");
+  await expect(toggle).not.toBeChecked();
+  await expect(title1).toHaveText("Apps. All apps are off.");
+  await toggle.click();
+  await expect(app).toContainText("On. Missions can use it.");
+  // Another tile opens its own panel, and nothing is switched by looking.
+  const tiles = page.getByRole("group",{name:"Apps"});
+  await expect(tiles.getByRole("button",{name:/DIY Agent/})).toContainText("Stays here");
+  await tiles.getByRole("button",{name:/Trips/}).click();
+  const trips = page.getByRole("article",{name:"Trips"});
+  await expect(trips.getByRole("switch",{name:"Trips"})).not.toBeChecked();
+  await expect(trips).toContainText("not pinned");
+  await expect(trips.getByRole("listitem").last()).toHaveText("Spends money");
+  await expect(app).toHaveCount(0);
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`apps-${width}.png`),fullPage:true});
+  }
   registryState = "empty";
   await page.reload();
-  await expect(page.getByRole("region",{name:"Installed apps"})).toContainText("No apps installed in Cockpit");
+  await expect(page.getByRole("region",{name:"Installed apps"})).toContainText("No apps yet.");
   registryState = "forbidden";
   await page.reload();
   await expect(page.getByRole("alert")).toContainText("Can't read the registry: missing registry.read grant");
