@@ -25,6 +25,18 @@ describe("the steps of a Claude run", () => {
     expect(step).toMatchObject({ kind: "run", title: "Run the tests", block: { head: "$ pnpm test" } });
     expect(drawn(step!.block!.lines)).toEqual([" 3 passed"]);
   });
+  it("shows the start and the end of a long output, and a file the command wrote as its own step", () => {
+    const output = Array.from({ length: MAX_LINES + 30 }, (_, i) => `line ${i}`).join("\n");
+    const steps = liveSteps([call("b", "Bash", { command: "make notes" }), done("b", { output }),
+      ev("file.changed", { path: "/w/notes.md", kind: "create", diff: "@@ -0,0 +1 @@\n+hello" })], false);
+    expect(steps.map(s => s.title)).toEqual(["Ran a command", "Edited notes.md"]);
+    const lines = drawn(steps[0]!.block!.lines)!;
+    expect(lines).toHaveLength(MAX_LINES);
+    expect([lines[0], lines[40], lines.at(-1)]).toEqual([" line 0", " … 31 more lines …", ` line ${MAX_LINES + 29}`]);
+    expect(steps[0]!.block!.more).toBe(0);
+    expect(steps[1]).toMatchObject({ kind: "edit", added: 1, removed: 0 });
+    expect(drawn(steps[1]!.block!.lines)).toEqual(["+hello"]);
+  });
   it("groups files read one after another and keeps a file once", () => {
     const steps = liveSteps([call("1", "Read", { file_path: "/a.ts" }), done("1"), call("2", "Read", { file_path: "/b.ts" }), done("2"),
       call("3", "Read", { file_path: "/a.ts" }), done("3"), thought("Now the edit."), call("4", "Read", { file_path: "/c.ts" }), done("4")], false);

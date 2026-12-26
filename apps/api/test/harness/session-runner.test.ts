@@ -622,6 +622,66 @@ describe("successful execution + failed verification (H-I6)", () => {
   });
 });
 
+describe("checks that outlast the session's lease (box, 2026-12-25: a 24 minute suite lost its result after 103 s)", () => {
+  const verifying = (command: string) => {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir });
+    return new SessionRunner(deps(countingFake(), { authority })).run(request({
+      context: { worktree: { repoPath: dir, branch: "b", worktreePath: dir, baseRef: "r" } },
+      verification: [{ name: "unit", kind: "command", command, required: true }],
+    }));
+  };
+  const lease = () => db.prepare("SELECT lease_expires_at AS at FROM runs WHERE id = ?").get(sessionOf()) as { at: string };
+
+  it("renews the lease while they run", async () => {
+    const run = verifying(`until [ -e ${join(dir, "go")} ]; do sleep 0.02; done`);
+    await waitFor(() => store.forRequest("erq_1")?.state === "VERIFYING");
+    db.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?").run(new Date(Date.now() + 2_000).toISOString(), sessionOf());
+    await waitFor(() => Date.parse(lease().at) > Date.now() + 30_000);
+    writeFileSync(join(dir, "go"), "");
+    expect((await run).verification?.passed).toBe(true);
+  });
+
+  it("stops them, and leaves the session alone, once someone else holds it", async () => {
+    const run = verifying(`sleep 1; touch ${join(dir, "went-on")}`);
+    run.catch(() => {});
+    await waitFor(() => store.forRequest("erq_1")?.state === "VERIFYING");
+    db.prepare("UPDATE runs SET lease_token = 'recovery' WHERE id = ?").run(sessionOf());
+    await expect(run).rejects.toThrow(/lease lost during verification/);
+    await new Promise((r) => setTimeout(r, 1_300));
+    expect(existsSync(join(dir, "went-on"))).toBe(false);
+    expect(store.forRequest("erq_1")?.state).toBe("VERIFYING");
+  });
+});
+
+describe("the checks' own time (box, 2026-12-26: a suite of about half an hour used up a run's 30 minutes, and no check had a result)", () => {
+  const checking = (timeout: ExecutionRequest["policy"]["timeout"], ...commands: string[]) => {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir });
+    return new SessionRunner(deps(countingFake(), { authority })).run(request({
+      policy: { ...request().policy, timeout },
+      context: { worktree: { repoPath: dir, branch: "b", worktreePath: dir, baseRef: "r" } },
+      verification: commands.map((command, i) => ({ checkId: `c${i}`, name: `c${i}`, kind: "command" as const, command, required: true })),
+    }));
+  };
+
+  it("lets them run past the assistant's limit", async () => {
+    const result = await checking({ hardMs: 1_000, verificationMs: 60_000 }, "sleep 1.5");
+    expect(result).toMatchObject({ terminalState: "COMPLETED", verification: { passed: true } });
+  });
+
+  it("counts them against the assistant's limit without it, as before", async () => {
+    expect((await checking({ hardMs: 1_000 }, "sleep 20")).terminalState).toBe("TIMED_OUT");
+  });
+
+  it("ends them at their own limit and keeps the results that were in", async () => {
+    const result = await checking({ hardMs: 60_000, verificationMs: 1_500 }, "true", "exit 3", "sleep 20", "true");
+    expect(result.terminalState).toBe("TIMED_OUT");
+    expect(result.verification?.passed).toBe(false);
+    expect(result.verification?.checks.map((c) => [c.checkId, c.status])).toEqual([
+      ["verification:deadline", "blocked"], ["c0", "passed"], ["c1", "failed"],
+    ]);
+  });
+});
+
 describe("secret broker at the launch boundary (§3)", () => {
   /**
    * A fake whose start() keeps a live reference to the spec object plus a

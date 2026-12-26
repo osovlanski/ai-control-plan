@@ -101,7 +101,7 @@ describe("Codex", () => {
       chmodSync(path, 0o755);
       return path;
     };
-    const skill = (mark: string) => `---\nname: s\ndescription: ${mark}\n---\nx\n`;
+    const skill = (mark: string) => `---\nname: ${mark}\ndescription: x\n---\nx\n`; // 0.179 lists a skill by name only
     writeFileSync(join(home, "config.toml"), `developer_instructions = "MARK-user-config"\n[mcp_servers.user]\ncommand = "${touch("user-mcp")}"\n[projects."${repo}"]\ntrust_level = "trusted"\n`);
     writeFileSync(join(home, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: touch("user-hook") }] }] } }));
     writeFileSync(join(home, "skills", "s", "SKILL.md"), skill("MARK-user-skill"));
@@ -143,7 +143,8 @@ describe("Codex", () => {
     expect([...marks, "MARK-user-config"].filter((m) => sent.includes(m))).toEqual([]);
     // The tools themselves: the base prompt mentions MCP and apps in prose whether or not there are any.
     const offered = (body: string) => { const j = JSON.parse(body) as { tools?: unknown; input: Array<{ type: string }> }; return JSON.stringify([j.tools, j.input.filter((i) => i.type === "additional_tools")]); };
-    const outside = ["list_mcp_resources", "web_search", "web__run", "image_gen"];
+    // Not `list_mcp_resources`: since 0.179 a model that runs its tools as code gets it with no server to list. `started` below shows none ran.
+    const outside = ["web_search", "web__run", "image_gen"];
     expect(offered(sent)).toContain("exec_command");
     expect(outside.filter((t) => offered(sent).includes(t))).toEqual([]);
     expect(readdirSync(started)).toEqual([]); // no MCP server and no hook ran

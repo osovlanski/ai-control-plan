@@ -1129,7 +1129,7 @@ describe('P1-5 effort chosen per task by profile (shadow)', () => {
       'fake-c': { provider: 'fake', options: { harness: 'cursor' } },
     });
     const best = plan('best-quality');
-    expect(best).toMatchObject({ version: 'effort-choice-v1', mode: 'shadow', profile: 'best-quality', level: 'high' });
+    expect(best).toMatchObject({ version: 'effort-choice-v2', mode: 'shadow', profile: 'best-quality', level: 'high' });
     const byAssistant = Object.fromEntries(best.choices.map((c) => [c.assistantId, c]));
     expect(byAssistant[A]).toMatchObject({ ladder: 'claude-code', effort: 'high', basis: 'profile-rule' });
     expect(byAssistant[B]).toMatchObject({ ladder: 'codex', effort: 'high', basis: 'profile-rule' });
@@ -1141,9 +1141,11 @@ describe('P1-5 effort chosen per task by profile (shadow)', () => {
     expect(plan('preserve-quota').level).toBe('low');
   });
 
-  it('auto follows the task weights', async () => {
+  it('auto follows the size of the task, not its verb', async () => {
     await boot();
-    expect(plan('auto', 'Implement and fix the failing parser tests')).toMatchObject({ level: 'high' });
+    expect(plan('auto', 'Investigate why the page loads slowly')).toMatchObject({ level: 'high' });
+    expect(plan('auto', 'Implement and fix the failing parser tests')).toMatchObject({ level: 'medium' });
+    expect(plan('auto', 'Fix the typo in the header')).toMatchObject({ level: 'medium' });
     expect(plan('auto', 'Summarise the notes, cheap, and preserve quota')).toMatchObject({ level: 'low' });
     expect(plan('auto', 'Write the release notes')).toMatchObject({ level: 'medium' });
   });
@@ -1161,13 +1163,13 @@ describe('P1-5 effort chosen per task by profile (shadow)', () => {
     const cfg = { assistants: { or: { provider: 'openrouter', options: { reasoningEffort: 'medium' } } } };
     const p = effortPlan(
       { registry: fakeRegistry as never, config: cfg as never },
-      { profile: 'best-quality' },
+      { profile: 'best-quality', goal: 'x', constraints: [] },
       { weights: { coding: 0.8, speed: 0.1, cost: 0.1 } },
     );
     expect(p.choices[0]).toMatchObject({ assistantId: 'or', ladder: 'codex', effort: 'medium', basis: 'workspace-config' });
     const dflt = effortPlan(
       { registry: fakeRegistry as never, config: { assistants: { or: { provider: 'openrouter' } } } as never },
-      { profile: 'fastest' },
+      { profile: 'fastest', goal: 'x', constraints: [] },
       { weights: { coding: 0.25, speed: 0.6, cost: 0.15 } },
     );
     expect(dflt.choices[0]).toMatchObject({ effort: 'high', basis: 'workspace-config' });

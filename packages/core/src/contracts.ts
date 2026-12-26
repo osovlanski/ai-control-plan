@@ -277,6 +277,20 @@
 // that would cover (`rememberable`: `command` = the exact same command, `edits` = file edits inside the worktree, null = it
 // can only be answered once) and whether it holds now (`remembered`). `kind: "approval.forget"` with the `requestId` takes it
 // back. A call that hits a tool-gate floor always asks. Session approvals also carry `answers`. Harness sessions only.
+// 2.62 (additive, no migration): small, low-risk work that nobody pinned runs on a lighter model of the chosen assistant (Claude
+// Code: `sonnet`). The routing explanation says so in `taskSize` (`task-size-v1`: small or not, and the rule), and a model's
+// `source` may be `task-size` in every readout and in `runs.model_requested_source`. A plan part's `expected` may carry
+// `because: "task-size"`. Off with `models.smallTaskRule: false`.
+// 2.63 (additive, no migration): the planned effort follows the task's size, not its verb (`effort-choice-v2`). `taskSize` is
+// `task-size-v2` and also carries `size` (`small`, `normal`, `hard`); work that failed the checks, filled its context or came
+// back from a review moves up one size. A plan part's `expected` may carry `effort`, when the assistant's own table differs.
+// Rows per assistant: `models.taskSizes`.
+// 2.64 (additive, no migration): Codex has a size table too. It changes nothing until the assistant offers the models the
+// table names (`options.models`). `taskSize` may carry `effort`, the level that belongs to its `selector`; it reaches the run
+// only with that model, and only when the manifest declares the new `harness.modelEffort` (the Codex SDK path).
+// 2.65 (additive, no migration): a review runs on the model and effort of its assistant's size table: the `hard` row for hard or
+// high-stakes work, `normal` for the rest (`taskSize.rule` may be `review`). A review's `requested` also carries `model` and
+// `effort`: what the plane asked its last run for, null when it asked for nothing. `observed` stays provider evidence.
 // 2.66 (additive, no migration): `GET /api/schedules/runs?timezone=<IANA zone>` (schedules.read) answers seven calendar days
 // from today in that zone: for each schedule the instants still planned, from the same rule that fires them, and the
 // recorded occurrences, plus each schedule's last seven. At most 96 a day of one schedule, then `more`. Stores nothing.

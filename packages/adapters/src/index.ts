@@ -10,6 +10,7 @@ export { HOST_LEVEL_CLAIMS, UNIT_PROVEN_CLAIMS, classifyClaims, harnessClaims, t
 export { BedrockAdapter, parseAgentOutput, type BedrockOptions } from "./bedrock.js";
 export { FakeAdapter, parseMemoryMarker, type FakeScript, type FakeOptions, type FakeHarness } from "./fake.js";
 export { EventQueue } from "./event-queue.js";
+export { keptText } from "./kept-text.js";
 export {
   FakeSessionInputAdapter,
   type FakeInputFault,

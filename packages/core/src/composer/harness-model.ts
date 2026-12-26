@@ -46,6 +46,7 @@ const MODEL_SOURCE_WHY: Readonly<Record<HarnessModelChoice["modelSource"], strin
   "intent-override": "the task's model override",
   "stage-override": "the operator's stage-2 override",
   "k13-applied": "a selector K13 committed in applied mode",
+  "task-size": "the task-size rule",
   "manifest-first": "the manifest's first model",
 };
 

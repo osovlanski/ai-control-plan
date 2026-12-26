@@ -1,7 +1,7 @@
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
-import { buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
+import { VERIFICATION_LIMIT_MS, buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
 import type { ExecutionRequest, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
@@ -70,9 +70,11 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { persistRoutingDecision, routeTask } from "./router.js";
+import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
+import { messagesToCarry } from "./session-input.js";
 import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
@@ -237,11 +239,11 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
-  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', default: 'revision',
+  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-size': 'task-size', default: 'revision',
 };
 
 /** `composer.requireRevision` is on and a start that is not a review carries no revision. Nothing was started. */
@@ -320,6 +322,7 @@ export class Orchestrator {
   /** Legacy settlements still running. A task is COMPLETED here before its completion checkpoint is committed. */
   private readonly settling = new Map<string, Promise<void>>();
   private readonly siblingBase: SiblingBaseResolver;
+  private readonly repositoryBase = new RepositoryBase();
   /** Tasks with a manual handoff in flight (`handoff` is single-flight per task). */
   private readonly handoffsInFlight = new Set<string>();
   /** How long a manual handoff waits for its source's cancel acknowledgment and drain; injectable for tests. */
@@ -351,12 +354,13 @@ export class Orchestrator {
    *  2. an operator's stage-2 model override;
    *  3. the model an ACTIVE K13 decision committed, read back from the durable
    *     routing decision this dispatch already owns;
-   *  4. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
+   *  4. the task-size rule's model, read back from the same routing decision;
+   *  5. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
    *     failover recomposes, so its destination's own revision applies.
    *
-   * A bound revision's `model.primary` IS the composer's answer to 2–4 (stage 2 ran this order), so
-   * with a revision bound, 2 and 3 take part only as the revision recorded them: a stage-2 override
-   * its decision records, a K13 selector equal to its model. A run therefore requests the task's
+   * A bound revision's `model.primary` IS the composer's answer to 2–5 (stage 2 ran this order), so
+   * with a revision bound, 2 to 4 take part only as the revision recorded them: a stage-2 override
+   * its decision records, a K13 or small-task selector equal to its model. A run therefore requests the task's
    * override or the revision's model, never a third. When the task's override differs from the
    * revision's model (a revision reused by another task), `revisionModel` names the outranked one.
    *
@@ -380,9 +384,10 @@ export class Orchestrator {
         'task-override': taskOverride,
         'stage-override': revision.stageOverride,
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
+        'task-size': routeModels?.small !== undefined && routeModels.small === revision.model ? routeModels.small : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied, default: routeModels?.costModel ?? routeModels?.accountModel });
+      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
     this.assertRoutingCost(taskId, routeModels, picked?.id, revision?.maxCostUsd);
     if (!picked) return undefined;
     const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
@@ -466,11 +471,11 @@ export class Orchestrator {
     const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
       .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
     if (row?.chosen_assistant_id !== assistantId) return undefined;
-    const { accountModel, costModel, remainingUsd, candidates, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const { accountModel, costModel, remainingUsd, candidates, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
     const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
-    return { accountModel, applied, costModel, remainingUsd, highUsd };
+    return { accountModel, applied, small: taskSize?.selector, costModel, remainingUsd, highUsd };
   }
 
   private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {
@@ -945,7 +950,7 @@ export class Orchestrator {
     let workdir = options.worktree?.worktreePath ?? row.worktree_path ?? scratchPath ?? this.config.dir;
     if (envelope.repository && !options.worktree && !row.worktree_path) {
       // P0-6 (§C.2.2 lineage): an autopilot task starts at its reservation commit, never at the
-      // composer's base or the clone's HEAD, so the publication is a fast-forward of `os/<item>`.
+      // composer's base or the clone's branch, so the publication is a fast-forward of `os/<item>`.
       const autopilotBase = this.autopilot?.baseCommitOf(taskId);
       if (this.autopilot?.owns(taskId) && !autopilotBase) throw new Error(`Task ${taskId} is an autopilot task with no reservation commit`);
       // A subtask that waited on a sibling builds on that sibling's work, not on the composer's base or HEAD.
@@ -955,12 +960,13 @@ export class Orchestrator {
       const fixBase = fixBaseCommit(this.db, taskId);
       const planned = review?.reviewedSha ?? fixBase ?? autopilotBase ?? sibling?.baseCommit;
       const composedAt = options.composition?.baseCommit;
-      const baseCommit = planned ?? composedAt;
       const continued = await this.parallelContinuationWorktree(taskId, envelope.repository.path);
       // The revision's evidence names the commit it was composed from, so the run must start there.
       if (!continued && planned && composedAt && planned !== composedAt) {
         throw new SiblingBaseError(`the profile was composed at ${composedAt}, but the work now starts at ${planned}; start the task again`);
       }
+      const start = continued || planned ? undefined : await this.startOf(taskId, envelope.repository.path);
+      const baseCommit = planned ?? composedAt ?? start?.commit;
       const worktree = continued ?? await createTaskWorktree(
         envelope.repository.path,
         envelope.taskId,
@@ -1028,8 +1034,9 @@ export class Orchestrator {
         // P0-2: an autopilot request is never materialised with more runtime than its attempt and
         // window had left at the early check. The final check recomputes the deadline it runs under.
         maxRuntimeMs: Math.min(policy?.maxRuntimeMs ?? this.maxRuntimeMs, autopilotLaunch?.remainingMs ?? Number.POSITIVE_INFINITY),
-        // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance.
+        // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance, and no time apart for the checks.
         approvalWaitMs: autopilotLaunch ? 0 : approvalWaitMsFor(this.config),
+        ...(autopilotLaunch ? {} : { verificationMs: VERIFICATION_LIMIT_MS }),
         routingDecisionRef: options.routingDecisionRef!, verificationPlan: project?.plan, ...(runAs ? { runAs } : {}), ...isolation,
         ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}) });
       this.db.transaction(() => {
@@ -1108,6 +1115,7 @@ export class Orchestrator {
           approvalMode: this.effectiveApproval(taskId, policy?.approvalMode),
           maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
           approvalWaitMs: approvalWaitMsFor(this.config),
+          verificationMs: VERIFICATION_LIMIT_MS,
           routingDecisionRef,
           verification: agentVerification(projectVerification.plan?.checks ?? [], runAs),
           verificationPlan: projectVerification.plan,
@@ -1250,6 +1258,18 @@ export class Orchestrator {
     return attempt.attempt_id;
   }
 
+  /** Where new work in this repository starts, with a word to the owner when origin could not be asked. */
+  private async startOf(taskId: string, repoPath: string): Promise<RepositoryStart> {
+    const start = await this.repositoryBase.resolve(repoPath);
+    if (start.stale) this.notice(taskId, "warn", "Could not reach the repository's origin, so this starts from the code of its last fetch.");
+    return start;
+  }
+
+  /** Where work that builds on nobody starts in this repository: a comparison, or a mission not created yet. Undefined ⇒ HEAD. */
+  async newWorkBase(repoPath: string): Promise<string | undefined> {
+    return (await this.repositoryBase.resolve(repoPath)).commit;
+  }
+
   /**
    * The commit a task's first worktree starts at when it is not the repository's HEAD, in `startTask`'s
    * order, so the Composer reads the same tree the run will see. Undefined ⇒ HEAD.
@@ -1258,7 +1278,8 @@ export class Orchestrator {
     const fixed = reviewRules(this.db, taskId)?.reviewedSha ?? fixBaseCommit(this.db, taskId) ?? this.autopilot?.baseCommitOf(taskId);
     if (fixed) return fixed;
     const repository = this.tasks.envelope(taskId).repository;
-    return repository ? (await this.siblingBase.resolve(taskId, repository.path)).baseCommit : undefined;
+    if (!repository) return undefined;
+    return (await this.siblingBase.resolve(taskId, repository.path)).baseCommit ?? await this.newWorkBase(repository.path);
   }
 
   /**
@@ -1325,7 +1346,7 @@ export class Orchestrator {
       if (!env || env.taskId !== request.taskId) throw new Error('Missing immutable continuation envelope');
       return renderCommittedHandoff(env.envelope);
     }
-    if (options.continuation?.kind === 'checkpoint') return this.renderHandoffFor(request.taskId, { continuation: options.continuation });
+    if (options.continuation?.kind === 'checkpoint') return this.renderHandoffFor(request.taskId, { continuation: options.continuation, dispatchId: request.executionRequestId });
     const intent = JSON.parse(this.tasks.get(request.taskId)!.intent_json) as TaskIntent;
     const envelope = this.tasks.envelope(request.taskId);
     return renderTaskPrompt({ ...envelope, goal: intent.goal, constraints: intent.constraints,
@@ -1422,6 +1443,7 @@ export class Orchestrator {
       gitRef: checkpoint?.gitRef,
       diffStat: checkpoint?.diffStat,
       activitySummary: checkpoint?.activitySummary,
+      personMessages: messagesToCarry(this.db, taskId, options.dispatchId),
     }, DEFAULT_REDACTION_RULES);
   }
 
@@ -2875,7 +2897,7 @@ export class Orchestrator {
     // so the diffs are directly comparable and the winner merges cleanly.
     const worktrees = new Map<string, { worktreePath: string; branch: string; baseRef: string }>();
     if (envelope.repository) {
-      const { branch: base, baseRef } = await createTaskBranch(envelope.repository.path, taskId);
+      const { branch: base, baseRef } = await createTaskBranch(envelope.repository.path, taskId, (await this.startOf(taskId, envelope.repository.path)).commit);
       this.tasks.setWorktree(taskId, row.worktree_path ?? "", base, baseRef);
       for (const assistantId of assistantIds) {
         const wt = await createAssistantWorktree(
@@ -3067,6 +3089,7 @@ export class Orchestrator {
         approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
         maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
         approvalWaitMs: approvalWaitMsFor(this.config),
+        verificationMs: VERIFICATION_LIMIT_MS,
         routingDecisionRef: plan.routingDecisionRef,
         verification: project.plan?.checks ?? [],
         verificationPlan: project.plan,

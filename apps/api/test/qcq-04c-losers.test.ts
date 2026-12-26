@@ -15,6 +15,8 @@ let rig: Rig | undefined;
 let evidence: FakeExitEvidence;
 afterEach(async () => {
   if (rig) stopExitWatches(rig.db);
+  // The race's winner may still be verifying: let its session end before its database is closed.
+  await rig?.built.orchestrator.shutdown();
   await rig?.close();
   rig = undefined;
   vi.restoreAllMocks();

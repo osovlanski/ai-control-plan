@@ -1818,6 +1818,91 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
 - A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.
 
+## 2026-12-25: small, low-risk tasks run on Sonnet, the rest on the default (API 2.62) (SHIPPED)
+
+- Everything ran on Opus, because the plane picks an account and the model was the first one that account lists. itay's decision: small, low-risk work on Sonnet, the rest on Opus.
+- `readTaskSize` (`task-size-v1`, core) reads the request's text, English and Hebrew. A task must say it is small: a mechanical edit, text only, a plain question, "a small helper", or one named file. Risk, a sensitive area, wide or hard work, several jobs, a long request or the `best-quality` profile keep the default. Unsure keeps the default. The line follows Anthropic's guidance: Sonnet for "lighter, well-scoped tasks", a larger model for subtle bugs, unfamiliar ground and architecture.
+- It is a source of its own in `pickModel` (`task-size`), under every pin and under an applied K13 choice. It is NOT K13: no score, price or activation gate is involved, and K13 stays in shadow.
+- Work that failed the plane's checks or filled its context goes back to the default. Left out: reviews, fix rounds of a review, the agent user's work, cost routing.
+- On by default, because the owner asked for the behaviour. `models.smallTaskRule: false` turns it off.
+- Codex has no entry in `SMALL_TASK_MODELS`: its accounts list no models here. Effort is unchanged, so a small fix can still be planned at high effort.
+- Cockpit's vendored `run-estimate` schema is older than `modelSelection` itself, so it already flags the plane's estimates as unknown shape. It needs a new pin after this merges.
+
+## 2026-12-25: missions start from origin's current code (SHIPPED)
+
+- The box works from a clone nobody pulls. Its local `main` stood at 747e8e7 (2026-11-14) while `origin/main` moved on, and every task branch was cut at HEAD, so missions silently built on six-week-old code.
+- New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
+- Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.
+
+## 2026-12-25: live steps show what a command wrote (SHIPPED)
+
+- From the first live trial on the box: a file written from Bash had no step of its own, and a long output kept only its end, so a result printed before the checks was lost.
+- The Harness now looks at the worktree after each command and records a `file.changed` with the diff for every file it left different (at most 50 a command). It writes to an index and object folder of its own, so the task's index, branch and repository are only read; ignored files are left out. If the worktree cannot be read, the looking stops and the run goes on. `apps/api/src/repo/command-changes.ts`.
+- A long command output keeps its first 2,000 and last 4,000 characters, with the number of lines left out between them.
+
+## 2026-12-25: effort follows the size of the task (API 2.63) (SHIPPED)
+
+- Effort used to follow the verb: "fix a typo" ran at high and "design the backup architecture" at medium. itay chose on a card to build the size table, for Claude first.
+- `sizeOf` (`task-size-v2`) reads small, normal or hard once, without knowing a vendor. `SIZE_TABLES` turns a size into a model and an effort per harness: small = Sonnet/medium, normal = the default/medium, hard = the default/high. Levels are not comparable between vendors, hence a table each.
+- Work that failed the checks, filled its context or came back from a review moves up one size.
+- The other profiles and a request that itself asks for speed or low cost still decide the effort directly. So the code part of a split (`best-quality`) stays at high and its docs part (`lowest-tokens`) at low.
+- Nothing picks xhigh or max by itself. `models.taskSizes.<assistant>` changes a row for one Claude Code assistant; a typo there stops the start.
+- `smallTaskRule: false` turns off the model choice only. Effort reaches Claude only with `models.selection.applyEffort`, as before.
+- Codex: no table until its real model names and effort values are checked on the box.
+
+## 2026-12-25: saved text hides more kinds of secrets (SHIPPED)
+
+- Found by the integration acceptance: 18 of 23 made-up secrets came through redaction. A GitHub token, a password in a URL, a private key, a JSON or YAML password and `NAME=value` behind something else on its line were saved in events and served by the API. Saving command output (the live steps) made it matter more.
+- The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
+- A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
+- Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
+
+## 2026-12-25: checks may outlast the session's lease (SHIPPED)
+
+- First mission on this repository whose worktree got its install (box, AG-my3kvfa51): its checks never gave a result. The heartbeat that renews the session's 60 s lease ends with the provider's stream, so during verification nobody renewed it. After 103 s the sweeper took the session, marked every check "runner interrupted", and the suite ran on for 24 minutes with nobody listening.
+- The runner now renews the lease while it verifies. If someone else holds the session, it stops and leaves the settling to them.
+- An interrupted verification (Stop, the deadline, a lost lease) now ends the command and everything it started. Before, only the timeout did.
+- Still open: the API suite takes about 24 minutes on the 2-CPU box, and the checks run it whole for any change.
+## 2026-12-25: a message written in the middle of a mission reaches the agent that takes over (SHIPPED)
+
+- Found by the integration acceptance: the successor's prompt held the goal, the constraints and the progress, but nothing the person had written to the first agent. After a limit, a handoff or a crash the mission went on without it.
+- `messagesToCarry` (`session-input.ts`) reads the task's messages and `deriveEnvelope` puts them in the handoff envelope as `personMessages`, redacted, right under the goal. handoff.md shows them too. No migration, no route change, and no message row moves or is sent again.
+- Carried: `delivered` and `accepted` (the agent has it, or may have it). Not carried: refused, expired, cancelled or still queued, which the chat shows as not delivered. A later message wins over the goal and over an earlier one. The newest 32 KB are kept.
+- A message the agent had not read when it hit its limit is carried as `accepted` and can settle as "not delivered" a moment later. Sending it again is harmless.
+- Limits: a comparison's losing candidates' messages are left out. A reviewer never sees them: its prompt is its own. A follow-up mission still gets only the conversation digest.
+
+## 2026-12-26: integration acceptance tests for permissions, messages and held parts (SHIPPED)
+
+- 12 tests on a real server and Harness with fake providers: "always" stays in its own run (another mission at the same time, a cancel racing the answer, a killed plane), a question is asked again after a crash, a read-only caller can't answer, the same answer twice is one answer, a message to a stopped or handed-over run is refused, and a held part stays held across a restart.
+- No product code. They found nothing the report did not already name. Known and not fixed: an approval that loses to a cancel answers 200 and stays `answered`; nothing runs after it.
+- Report, with the GO / NO-GO table and the server check of 2026-12-26: https://claude.ai/artifact/Djc3mveoReq3z3xo2mC8P7
+
+## 2026-12-26: Codex gets a model and an effort by task size (API 2.64)
+
+- Codex has its own row in `SIZE_TABLES`: small = `gpt-6-luna`/high, normal = `gpt-6.2-sol`/medium, hard = `gpt-6.3-astra`/low. The names and levels are the ones the box's Codex CLI lists for the account.
+- A Codex level means something else on each model, so it travels with its model: `taskSize.effort` reaches a run only when that run uses `taskSize.selector`. A pinned model runs at the operator's own Codex setting.
+- Nothing changes until `assistants.<codex>.options.models` lists those models. Keep `default` first. Effort also needs `models.selection.applyEffort`.
+- Only the SDK path over the owner's own Codex takes a level (`harness.modelEffort`). The app-server, the profiled launcher and OpenRouter do not.
+- The box check on 2026-12-26 (4 short runs, approved by itay): the bundled Codex 0.154.0 was refused by the provider on all three models (`model_not_in_accessible_catalog`), and a plain Codex task probably fails the same way, because the operator's own default is one of them. The provider lists newer models only to a newer client. So the SDK moved to 0.179.0, the version the box's own CLI already runs these models with.
+- What 0.179 changed for us: `codex exec` follows an open goal over several turns (switched off for our runs: a run is one turn), `developer_instructions` may come after the model's own base instructions, MCP resource tools are listed even with no server, and `resume` takes the thread after `--`. Usage is still the thread's running total on a resume (checked with the real binary on both versions).
+- An older bug, fixed here: Codex reports each reconnect as an `error` event, and the adapter ended the run on the first one. Now only `turn.failed` or the end of the stream ends it.
+- The patch on the SDK is the same one line (it exports `findCodexPath`).
+
+## 2026-12-26: the plane's checks have time of their own (SHIPPED)
+
+- The next mission on this repository (box, AG-my46ed1t1) kept its lease and still got no result: the checks counted against the run's 30 minutes, the suite did not fit in the 29 that were left, and the run ended FAILED with nothing said about any check.
+- `policy.timeout.verificationMs` gives the checks 60 minutes from when the assistant finished. The assistant's own limit is unchanged. Autopilot launches and agent-user tasks do not get it: an Autopilot end is absolute, and acceptance runs an agent task's checks under its own limit.
+- The checks run typecheck, lint, then the tests, and an interruption keeps the results that were already in.
+- A run can now hold its place in the queue for up to an hour longer while its checks run.
+- Measured on the box (2 CPUs, low priority): typecheck 134 s, lint 31 s, the API tests 29.6 min, all checks together about 36 min. One of 4,169 API tests failed only there: a model trained again on ARM differs from the stored one in the last digits, so that test now compares to nine decimals.
+
+## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
+
+- First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.
+- A review is now sized by the work it reads, not by its own goal, which names only a commit: hard or high-stakes work takes the `hard` row, all the rest `normal`. Never `small`: the lightest model does not judge another model's work. A fix round's review is sized by the task that was first asked for, because the fix goal quotes the findings.
+- The Codex SDK does not report its model. A review's `requested` now has `model` and `effort`, what the plane asked for, and web and CLI say "asked for". `observed` stays provider evidence only.
+- Claude reviewers do not change: their `normal` and `hard` rows name no model.
+
 ## 2026-12-26: Scheduled is a 24-hour clock (Glass PR 5, API 2.66)
 
 - itay picked the clock over a board of lines from two clickable versions, with the small server read it needs.

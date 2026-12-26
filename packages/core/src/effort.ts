@@ -14,12 +14,17 @@
  */
 import type { RoutingProfile } from "./task.js";
 import type { TaskClassification } from "./model-selection.js";
+import type { SizedTask } from "./task-size.js";
 
 /** The cohort value of a run whose provider reported no effort. Never a wildcard. */
 export const EFFORT_UNKNOWN = "unknown";
 
 /** Version of the profile → effort rule below. Bump on any change to it or to a ladder. */
-export const EFFORT_CHOICE_VERSION = "effort-choice-v1";
+export const EFFORT_CHOICE_VERSION = "effort-choice-v2";
+
+/** The levels the plane picks by itself. The ones above are a person's own choice. */
+export const TASK_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+export type TaskEffortLevel = (typeof TASK_EFFORT_LEVELS)[number];
 
 /** Ladder ids, one per harness that has an effort setting. */
 export type EffortLadderId = "claude-code" | "codex";
@@ -67,23 +72,25 @@ export interface EffortPlan {
   mode: "shadow";
   profile: RoutingProfile;
   /** The level name the profile rule picked before it was placed on each ladder. */
-  level: "low" | "medium" | "high";
+  level: TaskEffortLevel;
   rule: string;
   choices: EffortChoice[];
 }
 
 /**
- * The profile → level rule, `effort-choice-v1`. Every level it can name is on
+ * The profile → level rule, `effort-choice-v2`. Every level it can name is on
  * both ladders, so placing it never needs a cross-ladder equivalence.
  *
  *  - `best-quality` → high
  *  - `fastest`, `lowest-tokens`, `preserve-quota` → low
- *  - `auto` → from the task's own weights: coding ≥ 0.55 → high; speed or cost
- *    the largest weight → low; otherwise medium.
+ *  - `auto` → from the task's size: hard → high, small and normal → medium. A request that asks for
+ *    speed or low cost itself → low, unless it is hard. Until v2 this read the coding weight, so a typo
+ *    fix ran at high and an architecture question at medium.
  */
 export function effortLevelFor(
   profile: RoutingProfile,
   classification: Pick<TaskClassification, "weights">,
+  task: SizedTask,
 ): { level: EffortPlan["level"]; rule: string } {
   switch (profile) {
     case "best-quality":
@@ -94,11 +101,11 @@ export function effortLevelFor(
       return { level: "low", rule: `profile ${profile} → low` };
     default: {
       const w = classification.weights;
-      if (w.coding >= 0.55) return { level: "high", rule: `profile auto, coding weight ${w.coding.toFixed(2)} ≥ 0.55 → high` };
+      if (task.size === "hard") return { level: "high", rule: `profile auto, hard task (${task.rule}) → high` };
       if (w.speed > w.coding || w.cost > w.coding) {
         return { level: "low", rule: `profile auto, ${w.speed >= w.cost ? "speed" : "cost"} outweighs coding → low` };
       }
-      return { level: "medium", rule: `profile auto, coding weight ${w.coding.toFixed(2)} < 0.55 and largest → medium` };
+      return { level: "medium", rule: `profile auto, ${task.size} task (${task.rule}) → medium` };
     }
   }
 }
@@ -151,13 +158,18 @@ export function chooseEffort(input: {
 /**
  * The effort a plan hands a Claude Code assistant at launch (P1-5 follow-up, opt-in). Only a
  * `profile-rule` choice on the `claude-code` ladder qualifies: a workspace pin is already applied
- * by its own adapter, a Codex ladder value is not handed to any CLI until its accepted values are
- * confirmed, and a value off the ladder is never passed on.
+ * by its own adapter, a Codex level travels only with its model (`TaskSizeDecision.effort`), and a
+ * value off the ladder is never passed on.
  */
 export function plannedClaudeEffort(plan: Pick<EffortPlan, "choices"> | undefined, assistantId: string): string | undefined {
   const choice = plan?.choices?.find((c) => c.assistantId === assistantId);
   if (!choice || choice.ladder !== "claude-code" || choice.basis !== "profile-rule") return undefined;
   return isClaudeEffort(choice.effort) ? choice.effort : undefined;
+}
+
+/** A level on the Codex ladder (`model_reasoning_effort`). */
+export function isCodexEffort(value: unknown): value is string {
+  return typeof value === "string" && EFFORT_LADDERS.codex.includes(value);
 }
 
 /** A level on the Claude Code ladder (`--effort low|medium|high|xhigh|max`). */

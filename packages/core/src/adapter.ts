@@ -164,7 +164,8 @@ export interface RunSpec {
   /**
    * P1-5 follow-up: the reasoning effort to launch at, on the adapter's own harness ladder. Set by
    * the Harness at provider entry, only when the workspace opts in (`models.selection.applyEffort`)
-   * and the routing decision planned one for a Claude Code assistant; never part of the request
+   * and the routing decision planned one for a Claude Code assistant, or one that belongs to the model
+   * it chose (`harness.modelEffort`); never part of the request
    * fingerprint. Absent ⇒ the provider's own default, exactly as before. An adapter that applies it
    * refuses a value off its ladder rather than passing it on; one that has no effort setting
    * ignores it (the Harness never hands it one).

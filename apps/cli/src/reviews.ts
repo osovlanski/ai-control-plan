@@ -2,7 +2,7 @@
  * `aos task reviews`, `review`, `fix` and `review-loop`: the CLI side of `/api/tasks/:id/reviews` (API 2.48),
  * its fix route (API 2.49) and the loop of both (API 2.52). The plane computes the verdict; this file prints it and never derives one.
  */
-import { REVIEW_LOOP_STOP_TEXT, type ReviewLoop, type TaskReview, type TaskReviews } from "@agent-plane/core";
+import { REVIEW_LOOP_STOP_TEXT, reviewModel, type ReviewLoop, type TaskReview, type TaskReviews } from "@agent-plane/core";
 import { PlaneError, type PlaneClient } from "./client.js";
 
 const VERDICTS = new Set(["pending", "pass", "changes_requested", "incomplete", "invalid"]);
@@ -73,7 +73,7 @@ function reviewLines(r: TaskReview): string[] {
   return [
     `Round ${r.round} · ${r.verdict.status.toUpperCase()} · commit ${r.reviewedSha.slice(0, 12)} (${r.freshness}) · review task ${r.reviewTaskId}`,
     ...r.verdict.reasons.map((why) => `  because: ${why}`),
-    `  work by ${r.implementers.join(", ") || "-"} · reviewed by ${r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`} · model ${r.observed.model ?? "not reported"} · ${r.independent ? "independent" : "NOT shown to be independent"}`,
+    `  work by ${r.implementers.join(", ") || "-"} · reviewed by ${r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`} · ${reviewModel(r)} · ${r.independent ? "independent" : "NOT shown to be independent"}`,
     `  plane checks at this commit: ${r.checks}`,
     ...r.criteria.map((c) => `  ${c.id} ${r.report ? answers.get(c.id)?.status ?? "not_checked" : "no answer"}: ${c.text}`),
     ...(r.report ? [
