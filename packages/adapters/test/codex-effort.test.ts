@@ -17,7 +17,7 @@ let root: string | undefined;
 let server: Server | undefined;
 afterEach(() => {
   server?.closeAllConnections(); server?.close(); server = undefined;
-  if (root) rmSync(root, { recursive: true, force: true }); root = undefined;
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); root = undefined;
 });
 
 const spec = (over: Partial<RunSpec> = {}): RunSpec =>
@@ -28,7 +28,8 @@ async function standIn(): Promise<{ adapter: CodexAdapter; bodies: string[] }> {
   root = mkdtempSync(join(tmpdir(), "codex-effort-"));
   const home = join(root, "home");
   mkdirSync(home);
-  writeFileSync(join(home, "config.toml"), 'model = "gpt-6-astra"\nmodel_reasoning_effort = "medium"\n');
+  // Plugins off: Codex otherwise clones its plugin list from the network, and still writes it while the test cleans up.
+  writeFileSync(join(home, "config.toml"), 'model = "gpt-6-astra"\nmodel_reasoning_effort = "medium"\n[features]\nplugins = false\n');
   execFileSync("git", ["-C", root, "init", "-q"]);
   const bodies: string[] = [];
   server = createServer((req, res) => {
