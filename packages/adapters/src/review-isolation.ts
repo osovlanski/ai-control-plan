@@ -33,12 +33,15 @@ export const CLAUDE_REVIEW_OPTIONS = {
  * `read-only` alone leaves MCP servers and apps on. `skills.include_instructions` keeps the reviewed
  * repository's own skills out of the prompt, `project_doc_max_bytes` its AGENTS.md. The owner's
  * `$CODEX_HOME/AGENTS.md` has no switch and is still read: it is the owner's text and adds no tool.
+ * `agents.enabled` is what keeps sub-agents out. The model's catalog entry picks the second version of
+ * those tools, and neither `features.multi_agent` nor `features.multi_agent_v2` turns that off.
  */
 export const CODEX_REVIEW_CONFIG: NonNullable<CodexOptions["config"]> = {
   features: {
     apps: false, plugins: false, remote_plugin: false, hooks: false, browser_use: false, browser_use_external: false, in_app_browser: false,
     computer_use: false, image_generation: false, multi_agent: false, goals: false, memories: false, tool_suggest: false, skill_mcp_dependency_install: false, skill_search: false,
   },
+  agents: { enabled: false },
   skills: { include_instructions: false },
   web_search: "disabled",
   project_doc_max_bytes: 0,
