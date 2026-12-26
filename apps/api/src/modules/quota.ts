@@ -14,23 +14,31 @@ export class QuotaProjection {
       usedPercent: q.usedPercent, resetsAt: q.resetsAt, source: q.source, observedAt: q.observedAt,
     }));
     const rows = this.db.prepare('SELECT * FROM quota_snapshots WHERE assistant_id = ? ORDER BY observed_at, id').all(assistantId) as Array<{
-      window: string; account: string | null; used_percent: number; resets_at: string | null; source: QuotaObservation['source']; observed_at: string;
+      window: string; account: string | null; used_percent: number | null; resets_at: string | null; source: QuotaObservation['source']; observed_at: string;
     }>;
     for (const q of rows) observations.push({ assistantId: assistantId as AssistantId,
-      scope: { account: q.account ?? undefined, bucket: q.window }, usedPercent: q.used_percent,
+      scope: { account: q.account ?? undefined, bucket: q.window }, usedPercent: q.used_percent ?? undefined,
       resetsAt: q.resets_at ?? undefined, source: q.source, observedAt: q.observed_at });
     const buckets = new Map<string, QuotaObservation>();
+    // Keep the latest observation for diagnostics, even if it carries only a reset time.
+    // Only measurements can rank headroom or replace evidence of exhaustion.
+    type Measurement = QuotaObservation & { usedPercent: number };
+    const measured = new Map<string, Measurement>();
+    const newer = (q: QuotaObservation, old?: QuotaObservation) => !old ||
+      Date.parse(q.observedAt) > Date.parse(old.observedAt) ||
+      (q.observedAt === old.observedAt && EVIDENCE_PRIORITY[q.source] >= EVIDENCE_PRIORITY[old.source]);
     for (const q of observations) {
       if (!Number.isFinite(Date.parse(q.observedAt))) continue;
       const key = JSON.stringify([q.scope.account ?? null, q.scope.bucket ?? null]);
-      const old = buckets.get(key);
-      if (!old || Date.parse(q.observedAt) > Date.parse(old.observedAt) ||
-          (q.observedAt === old.observedAt && EVIDENCE_PRIORITY[q.source] >= EVIDENCE_PRIORITY[old.source])) buckets.set(key, q);
+      if (newer(q, buckets.get(key))) buckets.set(key, q);
+      if (q.usedPercent !== undefined && Number.isFinite(q.usedPercent) && newer(q, measured.get(key))) {
+        measured.set(key, { ...q, usedPercent: q.usedPercent });
+      }
     }
     const now = this.now().getTime();
-    const fresh = [...buckets.values()].filter(q => now - Date.parse(q.observedAt) <= FRESH_MS &&
+    const fresh = [...measured.values()].filter(q => now - Date.parse(q.observedAt) <= FRESH_MS &&
       (!q.resetsAt || Date.parse(q.resetsAt) > now));
-    const blockers: QuotaBlocker[] = fresh.filter(q => (q.usedPercent ?? 0) >= 100).map(q => ({
+    const blockers: QuotaBlocker[] = fresh.filter(q => q.usedPercent >= 100).map(q => ({
       assistantId: assistantId as AssistantId, scope: q.scope, observedAt: q.observedAt, source: q.source,
       kind: q.resetsAt ? 'provider-reset' : 'inferred-backoff',
       retryAt: q.resetsAt ?? new Date(now + retryDelay(attempt)).toISOString(),
@@ -39,13 +47,13 @@ export class QuotaProjection {
     const cooldown = this.db.prepare('SELECT * FROM cooldowns WHERE assistant_id = ?').get(assistantId) as {
       account: string | null; bucket: string | null; until: string; created_at: string; reason: string; kind: QuotaBlocker['kind']; source: QuotaBlocker['source']; reset_provenance: QuotaBlocker['resetProvenance'];
     } | undefined;
-    if (cooldown && Date.parse(cooldown.until) > now && !fresh.some(q => q.scope.account === (cooldown.account ?? undefined) && q.scope.bucket === (cooldown.bucket ?? undefined) && Date.parse(q.observedAt) > Date.parse(cooldown.created_at) && (q.usedPercent ?? 100) < 100)) {
+    if (cooldown && Date.parse(cooldown.until) > now && !fresh.some(q => q.scope.account === (cooldown.account ?? undefined) && q.scope.bucket === (cooldown.bucket ?? undefined) && Date.parse(q.observedAt) > Date.parse(cooldown.created_at) && q.usedPercent < 100)) {
       blockers.push({ assistantId: assistantId as AssistantId, scope: { account: cooldown.account ?? undefined, bucket: cooldown.bucket ?? undefined }, kind: cooldown.kind,
         source: cooldown.source, observedAt: cooldown.created_at, retryAt: cooldown.until,
         resetProvenance: cooldown.reset_provenance, reason: cooldown.reason });
     }
     return { observations: [...buckets.values()], blockers,
-      quota: fresh.length ? [...fresh].sort((a,b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0)).map(q => ({ usedPercent: q.usedPercent ?? 0, resetsAt: q.resetsAt }))[0] : undefined };
+      quota: fresh.length ? [...fresh].sort((a,b) => b.usedPercent - a.usedPercent).map(q => ({ usedPercent: q.usedPercent, resetsAt: q.resetsAt }))[0] : undefined };
   }
 }
 

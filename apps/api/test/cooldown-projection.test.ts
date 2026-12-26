@@ -44,7 +44,7 @@ afterEach(async () => {
 });
 
 /** One quota observation as the Harness quota-snapshot writer records it. */
-function snapshot(id: string, window: string, usedPercent: number, observedAt: string, resetsAt: string | null = null, account: string | null = "fake") {
+function snapshot(id: string, window: string, usedPercent: number | null, observedAt: string, resetsAt: string | null = null, account: string | null = "fake") {
   db.prepare("INSERT INTO quota_snapshots (assistant_id, window, used_percent, resets_at, source, observed_at, account) VALUES (?, ?, ?, ?, 'runtime-probe', ?, ?)")
     .run(id, window, usedPercent, resetsAt, observedAt, account);
 }
@@ -64,6 +64,29 @@ function route(override?: AssistantId) {
 const failuresOf = (explanation: ReturnType<typeof route>, id: string) => explanation.candidates.find((c) => c.assistantId === id)!.filterFailures;
 
 describe("cooldown enforcement through QuotaProjection", () => {
+  it("does not rank a missing percentage as more headroom than a measured quota", async () => {
+    await boot();
+    snapshot(A, "5h", null, at(0));
+    snapshot(B, "5h", 40, at(0));
+    const decision = route();
+    expect(decision.chosen).toBe(B);
+    expect(decision.candidates.find(c => c.assistantId === A)?.quota).toBeUndefined();
+
+    clock = new Date(clock.getTime() + 1);
+    snapshot(A, "5h", 0, at(0));
+    expect(route().chosen).toBe(A);
+  });
+
+  it("does not erase fresh exhaustion with an empty observation, even without a cooldown", async () => {
+    await boot();
+    snapshot(A, "5h", 100, at(-1), at(60_000));
+    snapshot(A, "5h", null, at(0));
+    expect(failuresOf(route(), A)).toContain("quota exhausted");
+    clock = new Date(clock.getTime() + 60_000);
+    expect(failuresOf(route(), A)).toEqual([]);
+    expect(route().candidates.find(c => c.assistantId === A)?.quota).toBeUndefined();
+  });
+
   it("routes past an active cooldown although route() is given no cooldown map", async () => {
     await boot();
     const resetsAt = limitA();
