@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { boot, A, type Harness, openMissions, showDiagnostics } from "./harness.js";
+import { A, agentsTitle, boot, openMissions, showDiagnostics, type Harness } from "./harness.js";
 
 let h: Harness;
 test.beforeEach(async () => {
@@ -32,10 +32,10 @@ test("phone shows all five destinations in one row and opens Agents without a Mo
 
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
-  await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+  await expect(agentsTitle(page)).toBeVisible();
   await expect(nav.getByRole("link", { name: "Agents", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goto(`${h.origin}/#/agents`);
-  await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+  await expect(agentsTitle(page)).toBeVisible();
 });
 
 
@@ -50,7 +50,7 @@ test("keyboard route changes show a visible workspace focus cue on desktop and p
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await expect(main).toBeFocused();
   // The page title carries the ring; a frame around the whole workspace read as an error.
-  const title = main.getByRole("heading", { name: "Agents", level: 1 });
+  const title = agentsTitle(page);
   await expect(title).toHaveCSS("outline-style", "solid");
   await expect(title).toHaveCSS("outline-width", "2px");
   await expect(main).toHaveCSS("outline-style", "none");
@@ -84,7 +84,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
     const link = nav.getByRole("link", { name: label, exact: true });
     await link.focus(); await link.press("Enter");
     await expect(link).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
+    await expect(label === "Agents" ? agentsTitle(page) : page.getByRole("heading", { name: label, exact: true, level: 1 })).toBeVisible();
     await expect(page.locator("#main-content")).toBeFocused();
   }
   // The pages with nothing to show yet open by address, keep Settings marked, and lead back to it.

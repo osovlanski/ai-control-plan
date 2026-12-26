@@ -1,4 +1,4 @@
-# The Orbit's pictures
+# The app's glass pictures
 
 The glass globe on the Overview and the beads that stand for missions are rendered here with
 [Blender](https://www.blender.org). The app only loads the results in `../src/assets/orbit/`;
@@ -28,3 +28,22 @@ same numbers as in `../src/orbit-scene.ts`, which places the rings and the missi
 the missions leave their rings.
 
 The background is transparent and the light is neutral, so the same files serve every colour theme.
+
+## The Agents page's vessels
+
+`vessel.py` draws the glass vessels and the liquid in them. `../src/assets/agents/` holds the results.
+
+```bash
+python3 vessel.py draw /tmp/vessels       # four pictures, a few minutes on four cores
+python3 vessel.py pack /tmp/vessels ../src/assets/agents
+```
+
+| File | What it is |
+|---|---|
+| `vessel-clear.webp`, `vessel-fog.webp` | The empty glass, and the frosted one for an agent with no reading, 480 by 640 |
+| `vessel-*-light.webp` | The same two for the light themes, thinner and paler |
+| `liquid-ok.webp`, `liquid-low.webp` | A full vessel's liquid. The page cuts it at the level, and `low` is for 20% left or less |
+| `surface-*.webp` | The liquid's round top, laid where the cut is |
+
+**The level is shared too.** `CAMERA`, `SCALE` and the vessel's size decide where a level sits in the picture, and
+`levelTop` in `../src/shell/Vessel.tsx` holds the same line. Change both.

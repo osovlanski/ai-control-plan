@@ -36,7 +36,7 @@ test("catalog exposes each price's provenance and benchmark dates without granti
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog", { exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
   const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
   // One line per model first; the evidence opens from it.
   await expect(card.getByRole("row", { name: /recorded-model/ })).toContainText("$3 / $15");
@@ -64,7 +64,7 @@ test("catalog retains a model with unknown context, capabilities and price", asy
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog", { exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
   const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
   await expect(card.getByRole("row", { name: /recorded-model/ })).toContainText("no price");
   await card.getByRole("button", { name: "recorded-model" }).click();
@@ -84,7 +84,7 @@ test("catalog distinguishes pending, empty and failed reads", async ({ context }
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog", { exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
   const card = page.locator(".card").filter({ has: page.locator(".model-catalog") });
   await expect(card).toContainText("Reading model catalog");
   await expect(card).not.toContainText("No models yet");
@@ -93,7 +93,7 @@ test("catalog distinguishes pending, empty and failed reads", async ({ context }
   failed = true;
   await page.reload();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog", { exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
   await expect(card).toContainText("Catalog unavailable");
   await expect(card).toContainText("Routing is unaffected");
   await expect(card).not.toContainText("No models yet");

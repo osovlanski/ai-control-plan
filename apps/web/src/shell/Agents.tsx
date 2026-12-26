@@ -1,188 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type ConformanceResult,
-  type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus, type RuntimeCatalogEntry,
+  type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus,
 } from "../api.js";
-import { Button, Card, QuotaBar, tint, tokens } from "../ui.jsx";
-import { ModelCatalogCard } from "./ModelCatalog.js";
+import { Button, Card } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
-import {
-  agentStanding, agentTally, shownStanding, authText, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, configEntry, configSnippet, conformanceText, enablementText, installedText, lifecycleDigest, statusTone, unconfiguredRuntimes,
-} from "./runtime-registry.js";
+import { AddAgent } from "./AddAgent.js";
+import { AgentPanel, type AgentAction } from "./AgentPanel.js";
+import { agentNames, agentRoom, agentsHeadline, agoText, silentText, vesselWords } from "./agent-room.js";
+import { ModelCatalogCard, useModelCatalog } from "./ModelCatalog.js";
+import { PriceProposals } from "./PriceProposals.js";
+import { agentStanding, labCandidateStanding, noReadingText, probeEvidence, shownStanding, unconfiguredRuntimes } from "./runtime-registry.js";
 import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
-
-function Lifecycle({ lifecycle }: { lifecycle: AssistantLifecycle }) {
-  const { readiness } = lifecycle;
-  return (
-    <>
-      <dl className="runtime-lifecycle">
-        <dt>Installed</dt>
-        <dd>{installedText(lifecycle.installed)}{lifecycle.installed.observedAt ? ` · probed ${new Date(lifecycle.installed.observedAt).toLocaleString()}` : ""}</dd>
-        <dt>Sign-in</dt>
-        <dd style={{ color: lifecycle.auth.state === "ok" ? tokens.ok : tokens.warn }}>{authText(lifecycle.auth)}</dd>
-        <dt>Conformance</dt>
-        <dd>
-          {conformanceText(lifecycle.conformance)}{lifecycle.conformance.checkedAt ? ` · tested ${new Date(lifecycle.conformance.checkedAt).toLocaleString()}` : ""}
-          {lifecycle.conformance.state === "stale" && lifecycle.installed.state === "unknown" && (
-            <div style={{ color: tokens.muted }}>No capability probe has observed a version yet, so a stored result cannot be matched to one.</div>
-          )}
-        </dd>
-        <dt>Enablement</dt>
-        <dd>{enablementText(lifecycle.enablement)}{lifecycle.enablement.operatorChangedAt ? ` · changed ${new Date(lifecycle.enablement.operatorChangedAt).toLocaleString()}` : ""}</dd>
-        <dt>Ready</dt>
-        <dd>
-          <strong style={{ color: readiness.ready ? tokens.ok : tokens.danger }}>{readiness.ready ? "Yes" : "No"}</strong>
-          {readiness.reasons.length > 0 && <ul className="runtime-reasons" aria-label="Why not ready">{readiness.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
-        </dd>
-      </dl>
-      <p className="fine-print">Ready covers only checks that do not depend on a task. The router still decides each task against {lifecycle.requestDependent.join(", ")}.</p>
-    </>
-  );
-}
-
-function TestReport({ result }: { result: ConformanceResult }) {
-  const tone = statusTone(result.status);
-  return (
-    <section className="runtime-test" aria-label={`Test result for ${result.assistantId}`}>
-      <p style={{ margin: 0 }}>
-        <strong style={{ color: tokens[tone] }}>Test {result.status}</strong>
-        <span style={{ color: tokens.muted }}>
-          {` · CLI ${result.cliVersion ?? "version not repeated"} · descriptor v${result.descriptorVersion} · ${new Date(result.checkedAt).toLocaleString()} · ${result.recorded ? "recorded" : "not recorded"}`}
-        </span>
-      </p>
-      {result.reasons.length > 0 && <p style={{ margin: "0.3rem 0 0", color: tokens.muted }}>Reasons: {result.reasons.join(", ")}</p>}
-      <div className="runtime-checks">
-        <table>
-          <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Evidence</th><th scope="col">Reason</th></tr></thead>
-          <tbody>
-            {result.checks.map((c) => (
-              <tr key={c.name}>
-                <td>{c.name}</td>
-                <td style={{ color: tokens[statusTone(c.status)] }}>{c.status}</td>
-                <td>{c.level}</td>
-                <td>{c.reason}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="fine-print">A pass covers only the checks listed as pass. The test makes no model call and spends no quota.</p>
-    </section>
-  );
-}
-
-type CopyKind = "snippet" | "entry";
-
-/**
- * Guided Add a runtime (ux-03). Pick one runtime, follow four steps; the YAML stays hidden until
- * asked for. Nothing here writes configuration: the plane never installs, signs in or edits config.
- */
-function AddRuntime({ entries, takenIds, onRecheck }: { entries: RuntimeCatalogEntry[]; takenIds: string[]; onRecheck: () => void }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [showYaml, setShowYaml] = useState(false);
-  const [copied, setCopied] = useState<{ provider: string; kind: CopyKind; ok: boolean } | null>(null);
-  const choose = (provider: string) => {
-    setSelected((s) => (s === provider ? null : provider));
-    setShowYaml(false);
-    setCopied(null);
-  };
-  const copy = async (provider: string, kind: CopyKind, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied({ provider, kind, ok: true });
-    } catch {
-      setCopied({ provider, kind, ok: false });
-    }
-  };
-  return (
-    <details className="catalog-disclosure">
-      <summary>Add a runtime</summary>
-      <p className="fine-print">
-        The plane never installs a runtime, signs in or writes config. Pick a runtime for the steps; you stay in control of every change.
-      </p>
-      {entries.length === 0 && <Card>Every runtime in this build’s catalogue is already configured.</Card>}
-      <ul className="add-runtime-list">
-        {entries.map((r) => {
-          const open = selected === r.provider;
-          const panelId = `add-runtime-${r.provider}`;
-          const snippet = configSnippet(r.provider, takenIds);
-          const entry = configEntry(r.provider, takenIds);
-          const status = copied?.provider === r.provider ? copied : null;
-          return (
-            <li key={r.provider} className="add-runtime-item">
-              <button type="button" className="agent-toggle add-runtime-choice" aria-expanded={open} aria-controls={panelId} onClick={() => choose(r.provider)}>
-                <span className="agent-chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
-                <strong>{r.label}</strong>
-                <span className="agent-sub">{r.provider} · {r.transport}</span>
-                {r.maturity === "scaffold" && <span className="agent-chip" data-tone="warn">scaffold</span>}
-              </button>
-              <div id={panelId} hidden={!open} className="add-runtime-panel">
-                {open && (
-                  <section aria-label={`Add ${r.label}`}>
-                    <p className="fine-print" style={{ marginTop: 0 }}>
-                      {r.maturity === "scaffold" ? "Scaffold: event mapping not proven. " : ""}
-                      {r.approvalModes.length ? `Enforces: ${r.approvalModes.join(", ")}` : "Enforces no approval mode"}
-                      {` · conformance ${r.conformanceRequired ? "required before routing" : "not required"}`}
-                    </p>
-                    <ol className="add-steps">
-                      <li>
-                        <strong>Install {r.label}</strong>
-                        <p>
-                          {r.docs?.install
-                            ? <a href={r.docs.install} target="_blank" rel="noreferrer">Official install guide</a>
-                            : "This build lists no official install link; use the provider’s own instructions."}
-                        </p>
-                      </li>
-                      <li>
-                        <strong>Sign in</strong>
-                        <p>
-                          {r.docs?.auth
-                            ? <a href={r.docs.auth} target="_blank" rel="noreferrer">Official sign-in guide</a>
-                            : "This build lists no official sign-in link; use the provider’s own tools."}
-                        </p>
-                      </li>
-                      <li>
-                        <strong>Add it to <code>config.yaml</code></strong>
-                        <p>
-                          Copy the entry and paste it under the existing <code>assistants:</code> key in this workspace’s <code>config.yaml</code>,
-                          matching its indentation. If the file has no <code>assistants:</code> key, copy the full snippet instead.
-                          Set any options the runtime needs.
-                        </p>
-                        <div className="runtime-actions">
-                          <Button variant="secondary" onClick={() => void copy(r.provider, "entry", entry)}>Copy entry</Button>
-                          <Button variant="secondary" onClick={() => void copy(r.provider, "snippet", snippet)}>Copy snippet</Button>
-                          <button type="button" className="agent-link add-runtime-yaml" aria-expanded={showYaml} aria-controls={`${panelId}-yaml`} onClick={() => setShowYaml((v) => !v)}>
-                            {showYaml ? "Hide YAML" : "Show YAML"}
-                          </button>
-                        </div>
-                        <p role="status" className="fine-print" style={{ margin: "0.3rem 0 0", color: status && !status.ok ? tokens.danger : undefined }}>
-                          {status ? (status.ok ? `Copied ${status.kind === "entry" ? "entry" : "snippet"}.` : "Copy failed: show the YAML, select the text and copy it.") : ""}
-                        </p>
-                        <div id={`${panelId}-yaml`} hidden={!showYaml}>
-                          {showYaml && <pre className="runtime-snippet" aria-label={`Config snippet for ${r.label}`}><code>{snippet}</code></pre>}
-                        </div>
-                      </li>
-                      <li>
-                        <strong>Restart the plane, then check</strong>
-                        <p>
-                          The plane reads <code>config.yaml</code> at start. Once restarted, {r.label} appears in the list above, where you can Test it.
-                          This page rereads every minute.
-                        </p>
-                        <div className="runtime-actions">
-                          <Button variant="secondary" onClick={onRecheck}>Check now</Button>
-                        </div>
-                      </li>
-                    </ol>
-                  </section>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </details>
-  );
-}
+import { Vessel } from "./Vessel.js";
 
 function labStatusChip(status: ProviderLabStatus["decisions"][number]["status"]) {
   return <span className="agent-chip" data-tone={status === "recommend" ? "ok" : status === "concluded" ? "muted" : "warn"}>
@@ -282,16 +112,20 @@ function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<
   );
 }
 
-type Action = "sync" | "test" | "disable" | "enable";
-const BUSY_TEXT: Record<Action, string> = { sync: "Syncing…", test: "Testing…", disable: "Disabling…", enable: "Enabling…" };
+const TABS = [["agents", "Agents"], ["models", "Models"], ["lab", "Lab"]] as const;
+type Tab = (typeof TABS)[number][0];
+/** With no agent there is no level to know: the page shows a plain empty glass. */
+const EMPTY = { id: "none", name: "", left: 0 };
+const NOTHING = { windows: [EMPTY], tightest: EMPTY, old: false };
 
+/** The Agents page: a glass vessel for each agent, filled by what it reports as left, and one panel for the chosen one. */
 export function Catalog() {
-  const [activeTab, setActiveTab] = useState<"runtimes" | "provider-lab">("runtimes");
+  const [activeTab, setActiveTab] = useState<Tab>("agents");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [cooldowns, setCooldowns] = useState<Array<{ assistantId: string; reason: string; until: string }>>([]);
-  const [busy, setBusy] = useState<{ id: string; action: Action } | null>(null);
+  const [busy, setBusy] = useState<{ id: string; action: AgentAction } | null>(null);
   const [changes, setChanges] = useState<CapabilityChange[]>([]);
   const [catalog, setCatalog] = useState<RuntimeCatalog | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
@@ -299,9 +133,10 @@ export function Catalog() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [tests, setTests] = useState<Record<string, ConformanceResult>>({});
-  // Rows are collapsed by default; a row opens on request, or when its own Test result arrives.
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (id: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(id)) next.add(id); return next; });
+  const [picked, setPicked] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const models = useModelCatalog();
 
   const load = async () => {
     const [agents, limits, updates, runtimes, sched] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog(), api.schedulerStatus()]);
@@ -313,10 +148,10 @@ export function Catalog() {
     if (!kept(sched)) setScheduler(sched.status === "fulfilled" ? sched.value : null);
     if (!kept(runtimes)) setCatalog(runtimes.status === "fulfilled" ? runtimes.value : null);
     setUnavailable([
-      agents.status === "rejected" ? "Assistant discovery" : "",
+      agents.status === "rejected" ? "Agents" : "",
       limits.status === "rejected" ? "Cooldowns" : "",
       updates.status === "rejected" ? "Capability changes" : "",
-      runtimes.status === "rejected" ? "Runtime catalogue" : "",
+      runtimes.status === "rejected" ? "The list of agents you can add" : "",
     ].filter(Boolean));
     setLoaded(true);
   };
@@ -327,8 +162,9 @@ export function Catalog() {
   const applyLifecycle = (id: string, lifecycle: AssistantLifecycle) =>
     setAssistants((list) => list.map((x) => (x.id === id ? { ...x, lifecycle } : x)));
 
-  const act = async (a: Assistant, action: Action) => {
+  const act = async (a: Assistant, action: AgentAction) => {
     setBusy({ id: a.id, action });
+    setPicked(a.id);
     setActionError(null);
     setNotice(null);
     try {
@@ -336,9 +172,9 @@ export function Catalog() {
       if (action === "test") {
         const result = await api.testAssistant(a.id);
         setTests((t) => ({ ...t, [a.id]: result }));
-        setOpen((o) => new Set(o).add(a.id));
         applyLifecycle(a.id, result.lifecycle);
-        setNotice(`${a.id}: test ${result.status}.`);
+        // What did not pass is never left behind a closed fold.
+        if (result.status !== "pass") setDetails(true);
       }
       if (action === "disable") {
         const r = await api.disableAssistant(a.id);
@@ -359,155 +195,77 @@ export function Catalog() {
     }
   };
 
-  const coolingDown = (id: string) => cooldowns.some((c) => c.assistantId === id && Date.parse(c.until) > Date.now());
-  const configuredModels = loaded && !unavailable.includes("Assistant discovery")
-    ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? []))
-    : null;
-  const labels = new Map((catalog?.runtimes ?? []).map((r) => [r.provider, r.label]));
+  const read = !unavailable.includes("Agents");
+  const cooldownsRead = !unavailable.includes("Cooldowns");
+  const names = agentNames(assistants, new Map((catalog?.runtimes ?? []).map((r) => [r.provider, r.label])));
+  const seats = assistants.map((a) => {
+    const cooldown = cooldowns.find((c) => c.assistantId === a.id && Date.parse(c.until) > Date.now());
+    const standing = shownStanding(agentStanding(a.lifecycle, a.enabled), !!cooldown);
+    const room = agentRoom(a);
+    return { a, cooldown, standing, room, name: names.get(a.id) ?? a.id, words: vesselWords(standing, room, cooldown?.until) };
+  });
+  const facts = seats.map((s) => ({ name: s.name, standing: s.standing.label, room: s.room }));
+  const chosen = seats.find((s) => s.a.id === picked)
+    ?? seats.reduce<(typeof seats)[number] | undefined>((best, s) => (!best || (s.standing.label === "Ready" && (s.room.tightest?.left ?? 0) > (best.standing.label === "Ready" ? best.room.tightest?.left ?? 0 : -1)) ? s : best), undefined);
+  // The page opens on the agent with the most room, then stays on it: a later read must not swap the panel under a finger.
+  const first = loaded && !picked ? chosen?.a.id : undefined;
+  useEffect(() => { if (first) setPicked(first); }, [first]);
+  const configuredModels = loaded && read ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? [])) : null;
   const today = changes.filter((c) => Date.now() - Date.parse(c.observed_at) < 86400000);
+  const addable = loaded && catalog && read ? unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider)) : null;
+  const line = { agents: loaded && read && silentText(facts), models: "Published prices and public test scores.", lab: "A study never changes routing by itself." }[activeTab];
+  const add = addable && <button type="button" className="agent-pill agent-add-open" aria-label="Add an agent" onClick={() => setAdding(true)}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>Add<i> an agent</i></span></button>;
 
   return (
     <div className="agents-workspace">
-      <div className="agents-tabs" role="tablist" aria-label="Agents workspace" onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-        event.preventDefault();
-        const next = activeTab === "runtimes" ? "provider-lab" : "runtimes";
-        setActiveTab(next);
-        tabRefs.current[next === "runtimes" ? 0 : 1]?.focus();
-      }}>
-        <button ref={(node) => { tabRefs.current[0] = node; }} type="button" role="tab" id="agents-runtimes-tab"
-          aria-selected={activeTab === "runtimes"} aria-controls="agents-runtimes-panel" tabIndex={activeTab === "runtimes" ? 0 : -1}
-          onClick={() => setActiveTab("runtimes")}>Runtimes</button>
-        <button ref={(node) => { tabRefs.current[1] = node; }} type="button" role="tab" id="agents-provider-lab-tab"
-          aria-selected={activeTab === "provider-lab"} aria-controls="agents-provider-lab-panel" tabIndex={activeTab === "provider-lab" ? 0 : -1}
-          onClick={() => setActiveTab("provider-lab")}>Provider Lab</button>
-      </div>
-      <div id="agents-runtimes-panel" role="tabpanel" aria-labelledby="agents-runtimes-tab" hidden={activeTab !== "runtimes"}>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.8rem" }}>
-      {!loaded && <p role="status">Reading configured environments…</p>}
-      {!!unavailable.length && <p role="status" className="error">Unavailable: {unavailable.join(", ")}. Missing reads are not evidence of availability.</p>}
-      {actionError && <p role="alert" className="error">{actionError}</p>}
-      <p role="status" className="fine-print" style={{ margin: 0 }}>{notice ?? ""}</p>
-      {loaded && !unavailable.includes("Assistant discovery") && assistants.length === 0 && <Card>No assistant environments configured.</Card>}
-      {loaded && !unavailable.includes("Capability changes") && <details className="catalog-disclosure"><summary>What changed today</summary><Card>{today.length === 0 ? <p style={{ color: tokens.muted }}>No capability changes observed today.</p> : today.map((c, i) => <p key={i} style={{ fontSize: "0.83rem" }}><strong>{c.assistant_id}</strong>: {c.field} — {c.old_value || "(none)"} → {c.new_value || "(none)"}</p>)}</Card></details>}
-      {assistants.length > 0 && (
-        <div className="agent-toolbar">
-          <span className="agent-tally">{agentTally(assistants.map((a) => shownStanding(agentStanding(a.lifecycle, a.enabled), coolingDown(a.id)).label))}</span>
-          <button type="button" className="agent-link" onClick={() => setOpen(open.size === assistants.length ? new Set() : new Set(assistants.map((a) => a.id)))}>
-            {open.size === assistants.length ? "Collapse all" : "Expand all"}
-          </button>
+      <header className="agents-head">
+        <div>
+          <h1>{activeTab === "agents" ? agentsHeadline({ loaded, read, cooldownsRead, seats: facts }) : activeTab === "models" ? "What models cost and score." : "Models under study."}</h1>
+          {line && <p>{line}</p>}
         </div>
-      )}
-      {assistants.length > 0 && <p className="fine-print" style={{ margin: 0 }}>Ready covers only checks that do not depend on a task. The router still decides each task.</p>}
-      <div className="agent-list">
-        {assistants.map((a) => {
-          const core = a.manifest?.core;
-          const lifecycle = a.lifecycle;
-          const cooldown = cooldowns.find(
-            (c) => c.assistantId === a.id && Date.parse(c.until) > Date.now(),
-          );
-          const mine = busy?.id === a.id;
-          const operatorDisabled = lifecycle?.enablement.operator === "disabled";
-          const borderColor = cooldown ? tint(tokens.warn, 40) : lifecycle && !lifecycle.enablement.effective ? tint(tokens.danger, 33) : undefined;
-          const standing = shownStanding(agentStanding(lifecycle, a.enabled), !!cooldown);
-          const connection = connectionChip(lifecycle?.auth, core?.auth);
-          const quota = quotaChip({ cooldown, cooldownsRead: loaded && !unavailable.includes("Cooldowns"), reportsLimits: !!core?.reportsLimits, limits: core?.limits, probe: probeEvidence(scheduler, a.id) });
-          const expanded = open.has(a.id);
-          const panelId = `agent-details-${a.id}`;
-          return (
-            <Card key={a.id} style={borderColor ? { borderColor } : undefined}>
-              <section aria-label={`Assistant ${a.id}`} className="agent-row">
-                <div className="agent-summary">
-                  <button type="button" className="agent-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => toggle(a.id)}>
-                    <span className="agent-chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-                    <strong>{a.id}</strong>
-                    <span className="agent-sub">{labels.get(a.provider) ? `${labels.get(a.provider)} (${a.provider})` : a.provider}</span>
-                  </button>
-                  <span className="agent-signals" role="group" aria-label={`Standing of ${a.id}`}>
-                    {[
-                      { key: "standing", ...standing, title: "Request-independent checks only." },
-                      { key: "connection", ...connection },
-                      { key: "quota", ...quota },
-                      { key: "fit", ...FIT_CHIP },
-                    ].map((chip) => (
-                      <span key={chip.key} className="agent-chip" data-signal={chip.key} data-tone={chip.tone} title={chip.title}>{chip.label}</span>
-                    ))}
-                  </span>
-                  <span className="runtime-actions agent-actions">
-                    {lifecycle && (
-                      <>
-                        <Button variant="secondary" onClick={() => void act(a, "test")} disabled={!!busy}>
-                          {mine && busy?.action === "test" ? BUSY_TEXT.test : "Test"}
-                        </Button>
-                        <Button variant={operatorDisabled ? "secondary" : "danger"} onClick={() => void act(a, operatorDisabled ? "enable" : "disable")} disabled={!!busy}>
-                          {mine && (busy?.action === "disable" || busy?.action === "enable") ? BUSY_TEXT[busy.action] : operatorDisabled ? "Re-enable routing" : "Disable routing"}
-                        </Button>
-                      </>
-                    )}
-                    <Button variant="secondary" onClick={() => void act(a, "sync")} disabled={!!busy}>
-                      {mine && busy?.action === "sync" ? BUSY_TEXT.sync : "Sync"}
-                    </Button>
-                  </span>
-                </div>
-                {lifecycle && !expanded && (
-                  <p className="agent-digest">
-                    {lifecycle.readiness.ready ? lifecycleDigest(lifecycle) : `${lifecycle.readiness.reasons.join(" · ")} · ${lifecycleDigest(lifecycle)}`}
-                  </p>
-                )}
-                {cooldown && (
-                  <p className="agent-cooldown">
-                    Cooling down: {cooldown.reason} — routing will skip it until{" "}
-                    {new Date(cooldown.until).toLocaleTimeString()}.
-                  </p>
-                )}
-                <div id={panelId} hidden={!expanded} className="agent-details">
-                  {lifecycle ? <Lifecycle lifecycle={lifecycle} /> : (
-                    <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>
-                      This plane serves no runtime lifecycle (API 2.10 or later), so Test and Disable are not offered.
-                    </p>
-                  )}
-                  {tests[a.id] && <TestReport result={tests[a.id]!} />}
-                  {!core && (
-                    <p style={{ margin: "0.6rem 0 0", fontSize: "0.85rem", color: tokens.muted }}>
-                      No manifest yet — run a sync to discover capabilities.
-                    </p>
-                  )}
-                  {core && (
-                    <details className="catalog-disclosure"><summary>Models & capabilities</summary>
-                      <div style={{ marginTop: "0.6rem", fontSize: "0.83rem", color: tokens.muted }}>
-                        {core.auth.account ? `account: ${core.auth.account} · ` : ""}models: {core.models.map((m) => m.id).join(", ") || "—"} · resume:{" "}
-                        {String(core.canResume)} · mcp: {String(core.canMcp)} · reports limits:{" "}
-                        <strong style={{ color: core.reportsLimits ? tokens.ok : tokens.warn }}>
-                          {String(core.reportsLimits)}
-                        </strong>{" "}
-                        · adapter input flag: {String(core.supportsMidRunInput)}
-                      </div>
-                      <p className="fine-print">The input flag can cover approval replies. Free-text session delivery is not available through the task API.</p>
-                      {core.limits?.map((l) => (
-                        <div key={l.window} style={{ marginTop: "0.4rem" }}>
-                          <QuotaBar usedPercent={l.usedPercent} resetsAt={l.resetsAt} />
-                        </div>
-                      ))}
-                      {a.manifestUpdatedAt && (
-                        <div style={{ marginTop: "0.5rem", fontSize: "0.78rem", color: tokens.muted }}>
-                          last sync {new Date(a.manifestUpdatedAt).toLocaleString()}
-                        </div>
-                      )}
-                    </details>
-                  )}
-                </div>
-              </section>
-            </Card>
-          );
-        })}
+        <div className="agents-tools">
+          <div className="agents-tabs" role="tablist" aria-label="Agents workspace" onKeyDown={(event) => {
+            const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            const next = (TABS.findIndex(([key]) => key === activeTab) + step + TABS.length) % TABS.length;
+            setActiveTab(TABS[next]![0]);
+            tabRefs.current[next]?.focus();
+          }}>
+            {TABS.map(([key, label], i) => <button key={key} ref={(node) => { tabRefs.current[i] = node; }} type="button" role="tab" id={`agents-${key}-tab`}
+              aria-selected={activeTab === key} aria-controls={`agents-${key}-panel`} tabIndex={activeTab === key ? 0 : -1} onClick={() => setActiveTab(key)}>{label}</button>)}
+          </div>
+          {activeTab === "agents" && add}
+        </div>
+      </header>
+      <div id="agents-agents-panel" className="agents-page" role="tabpanel" aria-labelledby="agents-agents-tab" hidden={activeTab !== "agents"}>
+        {!!unavailable.length && <p role="status" className="error">Can’t be read: {unavailable.join(", ")}. What is missing here is not a sign that an agent is free.</p>}
+        {assistants.length > 0 && <div className="agent-row" role="group" aria-label="Agents">
+          {seats.map((s) => <button key={s.a.id} type="button" className="agent-seat" aria-pressed={s === chosen} aria-controls="agent-panel" data-agent={s.a.id} onClick={() => setPicked(s.a.id)}>
+            <Vessel room={s.room} resting={!!s.cooldown} off={s.standing.label === "Disabled"} />
+            <strong>{s.name}</strong>
+            <span className="agent-word" data-tone={s.words.tone}>{s.words.label}</span>
+            {s.room.old && s.room.tightest?.readAt && s.words.label.endsWith("left") && <small>read {agoText(s.room.tightest.readAt)}</small>}
+          </button>)}
+        </div>}
+        {loaded && read && assistants.length === 0 && <div className="agents-none"><Vessel room={NOTHING} />
+          <p>Pick one and follow four steps. Nothing is installed for you.</p></div>}
+        {chosen && <AgentPanel assistant={chosen.a} name={chosen.name} room={chosen.room} standing={chosen.standing.label} cooldown={chosen.cooldown}
+          silence={noReadingText(!!chosen.a.manifest?.core.reportsLimits, probeEvidence(scheduler, chosen.a.id))} test={tests[chosen.a.id]}
+          busy={busy?.id === chosen.a.id ? busy.action : undefined} anyBusy={!!busy} details={details} onDetails={() => setDetails((d) => !d)} onAct={(action) => void act(chosen.a, action)} />}
+        {actionError && <p role="alert" className="error">{actionError}</p>}
+        <p role="status" className="agents-notice">{notice ?? ""}</p>
+        <PriceProposals proposals={models.proposals} onChange={models.approved} />
+        {loaded && !unavailable.includes("Capability changes") && <details className="catalog-disclosure"><summary>What changed today</summary>
+          {today.length === 0 ? <p>No capability changes observed today.</p> : <ul className="agent-changes">{today.map((c, i) => <li key={i}><strong>{c.assistant_id}</strong>: {c.field}, {c.old_value || "(none)"} → {c.new_value || "(none)"}</li>)}</ul>}</details>}
       </div>
-      {loaded && catalog && !unavailable.includes("Assistant discovery") && (
-        <AddRuntime entries={unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider))} takenIds={assistants.map((a) => a.id)} onRecheck={() => void load()} />
-      )}
-      <ModelCatalogCard />
-      </div>
-      </div>
-      {activeTab === "provider-lab" && <div id="agents-provider-lab-panel" role="tabpanel" aria-labelledby="agents-provider-lab-tab"><ProviderLabPanel configuredModels={configuredModels} /></div>}
+      {activeTab === "models" && <div id="agents-models-panel" className="agents-page" role="tabpanel" aria-labelledby="agents-models-tab">
+        <PriceProposals proposals={models.proposals} onChange={models.approved} />
+        <ModelCatalogCard catalog={models} />
+      </div>}
+      {activeTab === "lab" && <div id="agents-lab-panel" role="tabpanel" aria-labelledby="agents-lab-tab"><ProviderLabPanel configuredModels={configuredModels} /></div>}
+      {adding && addable && <AddAgent entries={addable} takenIds={assistants.map((a) => a.id)} onRecheck={() => void load()} onClose={() => setAdding(false)} />}
     </div>
   );
 }

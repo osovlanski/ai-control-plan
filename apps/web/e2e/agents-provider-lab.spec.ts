@@ -24,15 +24,17 @@ test("Provider Lab is a read-only Agents tab with explicit approval status", asy
   await page.goto(`${h.origin}/#/agents`);
 
   const tabs = page.getByRole("tablist", { name: "Agents workspace" });
-  const runtimes = tabs.getByRole("tab", { name: "Runtimes" });
-  const providerLab = tabs.getByRole("tab", { name: "Provider Lab" });
-  await expect(runtimes).toHaveAttribute("aria-selected", "true");
-  await runtimes.focus();
+  const agents = tabs.getByRole("tab", { name: "Agents" });
+  const providerLab = tabs.getByRole("tab", { name: "Lab" });
+  await expect(agents).toHaveAttribute("aria-selected", "true");
+  await agents.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.getByRole("tab", { name: "Models" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(providerLab).toBeFocused();
   await expect(providerLab).toHaveAttribute("aria-selected", "true");
 
-  const panel = page.getByRole("tabpanel", { name: "Provider Lab" });
+  const panel = page.getByRole("tabpanel", { name: "Lab" });
   await expect(panel.getByRole("heading", { name: "Scheduled study", exact: true })).toBeVisible();
   await expect(panel).toContainText("Recommendation · operator approval required");
   await expect(panel).toContainText("This recommendation does not enable a model or alter routing.");
@@ -65,8 +67,8 @@ test("Provider Lab distinguishes no saved status from a passing study", async ({
     schemaVersion: "1", state: "not-configured", updatedAt: null, decisions: [],
   } }));
   await page.goto(`${h.origin}/#/agents`);
-  await page.getByRole("tab", { name: "Provider Lab" }).click();
-  const panel = page.getByRole("tabpanel", { name: "Provider Lab" });
+  await page.getByRole("tab", { name: "Lab" }).click();
+  const panel = page.getByRole("tabpanel", { name: "Lab" });
   await expect(panel).toContainText("No scheduled study report is available on this Plane.");
   await expect(panel).not.toContainText("Study concluded");
   await expect(panel).not.toContainText("Recommendation");

@@ -120,8 +120,7 @@ export function App() {
     {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId} focusApproval={route.focus === "approval"}
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "apps" && <Apps />}
-    {route.screen === "agents" && <><div className="application-heading"><h1>Agents</h1>
-      <p>The AI agents that do the work. Agentic OS picks one for each mission.</p></div><Catalog /></>}
+    {route.screen === "agents" && <Catalog />}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
     {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&

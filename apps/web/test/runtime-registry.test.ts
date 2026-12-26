@@ -7,7 +7,7 @@ import { loadConfig } from "../../api/src/config.js";
 import { runtimeCatalogProjection } from "../../api/src/modules/runtime-lifecycle.js";
 import { api, type AssistantLifecycle, type RuntimeCatalog } from "../src/api.js";
 import {
-  agentStanding, agentTally, connectionChip, FIT_CHIP, labCandidateStanding, quotaChip, probeEvidence, lifecycleDigest, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
+  agentStanding, labCandidateStanding, noReadingText, probeEvidence, shownStanding, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
 } from "../src/shell/runtime-registry.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -38,7 +38,7 @@ describe("runtime registry client routes", () => {
   });
 });
 
-describe("Add a runtime", () => {
+describe("Add an agent", () => {
   const catalog = fixture<RuntimeCatalog>("catalog-minimal.json");
 
   it("lists only catalogue providers that no assistant is configured for, in catalogue order", () => {
@@ -123,14 +123,13 @@ describe("lifecycle text", () => {
   });
 });
 
-describe("compact Agents row", () => {
+describe("Agents standing", () => {
   const lifecycles = readdirSync(FIXTURES).filter((f) => f.startsWith("lifecycle-")).map((f) => [f, fixture<AssistantLifecycle>(f)] as const);
 
-  it.each(lifecycles)("%s: standing and digest follow the served lifecycle", (_f, l) => {
+  it.each(lifecycles)("%s: standing follows the served lifecycle", (_f, l) => {
     const standing = agentStanding(l, l.enablement.config);
     if (!l.enablement.effective) expect(standing.label).toBe("Disabled");
     else expect(standing.label).toBe(l.readiness.ready ? "Ready" : "Not ready");
-    expect(lifecycleDigest(l)).not.toMatch(/undefined|null|NaN/);
   });
 
   it("never calls an effectively disabled or not-ready runtime ready", () => {
@@ -144,69 +143,28 @@ describe("compact Agents row", () => {
     expect(agentStanding(undefined, false).label).toBe("Disabled");
   });
 
-  it("digest keeps a stale or failed test apart from a pass", () => {
-    const base = fixture<AssistantLifecycle>("lifecycle-ready.json");
-    expect(lifecycleDigest({ ...base, conformance: { ...base.conformance, state: "stale" } })).toContain("test stale");
-    expect(lifecycleDigest({ ...base, conformance: { ...base.conformance, state: "fail" } })).toContain("test failed");
-    expect(lifecycleDigest({ ...base, conformance: { ...base.conformance, state: "not-run" } })).toContain("not tested");
-  });
-
-  it("tally counts the standings shown", () => {
-    expect(agentTally(["Ready", "Ready", "Not ready", "Disabled"])).toBe("4 agents · 2 ready · 1 not ready · 1 disabled");
-    expect(agentTally(["Ready"])).toBe("1 agent · 1 ready");
+  it("an active cooldown wins over Ready, and never hides that an agent is off", () => {
+    expect(shownStanding({ label: "Ready", tone: "ok" }, true).label).toBe("Cooling down");
+    expect(shownStanding({ label: "Disabled", tone: "warn" }, true).label).toBe("Disabled");
   });
 });
 
-describe("Agents row signals", () => {
-  it("connection is ok, failed or unknown, and never green without evidence", () => {
-    expect(connectionChip(undefined, { state: "ok" })).toMatchObject({ label: "auth: ok", tone: "ok" });
-    expect(connectionChip({ state: "expired" }, { state: "ok" })).toMatchObject({ label: "auth: failed", tone: "danger" });
-    expect(connectionChip({ state: "missing" }, undefined)).toMatchObject({ label: "auth: failed", tone: "danger" });
-    expect(connectionChip({ state: "unknown" }, undefined)).toMatchObject({ label: "auth: unknown", tone: "muted" });
-    expect(connectionChip(undefined, undefined)).toMatchObject({ label: "auth: unknown", tone: "muted" });
-  });
-
-  it("quota comes from an active cooldown first, then reported limits, else unknown", () => {
-    const limits = [{ window: "5h", usedPercent: 42.4 }, { window: "weekly", usedPercent: 85 }];
-    expect(quotaChip({ cooldown: { reason: "limit", until: "2030-01-01T00:00:00Z" }, cooldownsRead: true, reportsLimits: true, limits }))
-      .toMatchObject({ label: "quota: cooling down", tone: "warn" });
-    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits })).toMatchObject({ label: "quota: 85% used", tone: "warn" });
-    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [limits[0]!] })).toMatchObject({ label: "quota: 42% used", tone: "ok" });
-    expect(quotaChip({ cooldownsRead: true, reportsLimits: true, limits: [{ window: "5h", usedPercent: 100 }] })).toMatchObject({ label: "quota: exhausted", tone: "danger" });
-    expect(quotaChip({ cooldownsRead: false, reportsLimits: true, limits })).toMatchObject({ label: "quota unknown", tone: "muted" });
-  });
-
-  it("quota unknown says why: no probe, probe off, or on without a reading", () => {
-    const base = { cooldownsRead: true } as const;
-    // (a) the runtime reports no limits at all
-    expect(quotaChip({ ...base, reportsLimits: false, limits: [{ window: "5h", usedPercent: 10 }] })).toMatchObject({ label: "quota unknown: no probe", tone: "muted" });
-    expect(quotaChip({ ...base, reportsLimits: false, probe: { read: true, probesEnabled: true, probe: { outcome: "unsupported", ageMs: 1000 } } }).label).toBe("quota unknown: no probe");
-    // scheduler status unreadable: the reason is unknown too
-    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: false, probesEnabled: false } }).label).toBe("quota unknown");
-    expect(quotaChip({ ...base, reportsLimits: true }).label).toBe("quota unknown");
-    // (b) probe exists but scheduler.quotaProbe is off
-    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: false } })).toMatchObject({ label: "quota unknown: probe off", tone: "muted" });
-    // (c) on, no attempt yet
-    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true } })).toMatchObject({ label: "quota unknown: no reading yet", tone: "muted" });
-    // (c) on, last attempt failed: classified outcome and age
-    const failed = quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true, probe: { outcome: "unauthorized", ageMs: 7 * 60_000, detail: "token rejected" } } });
-    expect(failed).toMatchObject({ label: "quota unknown: probe unauthorized", tone: "muted" });
-    expect(failed.title).toContain("7 min ago");
-    expect(failed.title).toContain("token rejected");
-    // (c) on, last attempt ok but nothing usable: still not green
-    expect(quotaChip({ ...base, reportsLimits: true, probe: { read: true, probesEnabled: true, probe: { outcome: "ok", ageMs: 1000 } } })).toMatchObject({ label: "quota unknown: no reading yet", tone: "muted" });
-    // a real reading beats all of it
-    expect(quotaChip({ ...base, reportsLimits: true, limits: [{ window: "5h", usedPercent: 30 }], probe: { read: true, probesEnabled: false } })).toMatchObject({ label: "quota: 30% used", tone: "ok" });
+describe("why there is no reading", () => {
+  it("says why nobody knows what is left, and never that there is room", () => {
+    const on = { read: true, probesEnabled: true };
+    expect(noReadingText(false, undefined)).toContain("does not report its limits");
+    expect(noReadingText(true, { ...on, probe: { outcome: "unsupported", ageMs: 1000 } })).toContain("does not report its limits");
+    expect(noReadingText(true, undefined)).toContain("could not be read");
+    expect(noReadingText(true, { read: true, probesEnabled: false })).toContain("scheduler.quotaProbe");
+    expect(noReadingText(true, on)).toContain("has not tried this agent yet");
+    expect(noReadingText(true, { ...on, probe: { outcome: "unauthorized", ageMs: 7 * 60_000, detail: "token rejected" } })).toBe("The last quota check, 7 min ago, ended unauthorized (token rejected).");
+    expect(noReadingText(true, { ...on, probe: { outcome: "ok", ageMs: 1000 } })).toContain("returned no limits");
   });
 
   it("probeEvidence reads one assistant's row from the scheduler status; null is a failed read", () => {
     expect(probeEvidence(null, "a")).toEqual({ read: false, probesEnabled: false });
     expect(probeEvidence({ probesEnabled: true, probes: [{ assistantId: "a", outcome: "unavailable", ageMs: 5 }] }, "a")).toEqual({ read: true, probesEnabled: true, probe: { outcome: "unavailable", ageMs: 5 } });
     expect(probeEvidence({ probesEnabled: true, probes: [] }, "a")).toEqual({ read: true, probesEnabled: true });
-  });
-
-  it("fit is always left to the router", () => {
-    expect(FIT_CHIP).toMatchObject({ label: "fit: decided per mission", tone: "muted" });
   });
 
   it("a Lab candidate is configured only when a configured runtime serves that model", () => {

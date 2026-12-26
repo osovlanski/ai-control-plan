@@ -70,6 +70,8 @@ export interface Assistant {
     providerDetail: Record<string, unknown>;
     evidence?: { source: string; observedAt: string };
   } | null;
+  /** The newest reading of each limit window, by the plane. A reading, not a promise: `observedAt` says how old it is. */
+  quotaObservations?: { scope: { account?: string; bucket?: string }; usedPercent?: number; resetsAt?: string; observedAt: string }[];
   /** Agent runtime v1 (API 2.10+). Absent on an older plane: show nothing rather than guess. */
   lifecycle?: AssistantLifecycle;
 }
