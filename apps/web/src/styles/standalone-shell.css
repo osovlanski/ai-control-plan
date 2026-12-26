@@ -1,26 +1,39 @@
 .os-rail-foot .btn { display: block; margin-bottom: 18px; }
-.standalone-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); max-width: 1500px; margin: 0 auto; min-height: calc(100dvh - 120px); }
-.shell-history { padding: 24px 18px; border-right: 1px solid var(--line); min-width: 0; }
-.shell-history-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 20px; }
-.shell-history-heading h2 { font-size: 16px; font-weight: 500; }
-.shell-history nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 70dvh; overflow: auto; padding: 4px; }
-.shell-history nav a { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; text-decoration: none; padding: 12px; border-left: 2px solid transparent; border-radius: 4px; color: var(--text-2); overflow-wrap: anywhere; }
-.shell-history nav a[aria-current] { background: var(--surface-2); color: var(--text); }
-.shell-history nav strong { font-weight: 500; font-size: 14px; display: flex; align-items: center; min-width: 0; }
+.standalone-shell { max-width: 1500px; margin: 0 auto; min-height: calc(100dvh - 106px); }
+/* The history: a column between the rail and the page, over the full height. The page starts after it. */
+.shell-history { position: fixed; z-index: 6; top: 0; bottom: 0; left: var(--rail-w); width: 300px; box-sizing: border-box; min-width: 0;
+  display: flex; flex-direction: column; padding: 18px 12px 12px; background: var(--bg-rail); border-inline: 1px solid var(--line); }
+.shell-history[hidden] { display: none; }
+@media (min-width: 761px) { .os-shell.has-aside .os-main { padding-left: 326px; } }
+/* The home globe runs off the right edge of the screen. */
+.has-lead .os-main { overflow-x: clip; }
+.shell-history-heading { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
+.shell-history-heading .btn { min-height: 40px; border-radius: 14px; }
+.shell-history > :is(p, .shell-history-tools) { flex: none; }
+.shell-history .mission-views { display: flex; flex: none; gap: 4px; margin: 0 0 8px; border: 0; padding: 0; overflow: visible; }
+.shell-history .mission-views a { display: block; padding: 8px 10px; border: 0; border-radius: 11px; font-size: 14px; }
+.shell-history .mission-views a[aria-current="page"] { background: var(--surface-2); }
+.shell-history-empty { margin: 0; padding: 10px; font-size: 14px; color: var(--text-2); }
+.shell-history-sub { font-size: 13px; color: var(--text-2); }
+.shell-history nav:not(.mission-views) { flex: 1; min-height: 0; display: block; overflow: auto; padding: 2px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.shell-history nav:not(.mission-views) a { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; text-decoration: none; padding: 9px 10px; border-radius: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.shell-history nav:not(.mission-views) a:hover { background: var(--surface); }
+.shell-history nav:not(.mission-views) a[aria-current] { background: var(--surface-2); color: var(--text); }
+.shell-history nav strong { font-weight: 500; font-size: 15px; color: var(--text); display: flex; align-items: center; min-width: 0; }
 /* One line, cut at its end and not at a word: a long second word must not leave only "Use…". */
 .shell-history nav strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shell-history nav .mission-status { display: flex; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
+.shell-history nav .mission-status { display: flex; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .shell-history nav .mission-status-label, .shell-history-id { white-space: nowrap; }
 .shell-history-id { overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text-3); }
-.shell-history-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.shell-history-group + .shell-history-group { margin-top: 8px; }
-.shell-history-group h3 { margin: 0; padding: 4px 12px 0; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.shell-history-group { display: grid; grid-template-columns: minmax(0, 1fr); }
+.shell-history-group + .shell-history-group { margin-top: 12px; }
+.shell-history-group h3 { margin: 0; padding: 4px 10px 2px; font-size: 13px; font-weight: 500; color: var(--text-3); }
 .shell-history-needs-you h3 { color: var(--status-waiting); }
 .shell-history-count { margin-left: 4px; font-family: var(--font-mono); color: var(--text-3); }
 /* Pin and archive: a quiet menu button per row, shown on hover or focus on a wide screen with a mouse, always on touch or a phone width. */
 .shell-history-row { position: relative; }
 .shell-history-row strong { padding-right: 32px; }
-.shell-history-menu { position: absolute; top: 6px; right: 4px; }
+.shell-history-menu { position: absolute; top: 4px; right: 4px; }
 .shell-history-more { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); fill: currentColor; cursor: pointer; }
 .shell-history-more:hover, .shell-history-more[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .shell-history-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
@@ -41,12 +54,49 @@
 .shell-history-notice:empty { display: none; }
 .shell-history-undo { color: var(--accent); }
 .shell-history-hint { margin: 8px 12px 0; font-size: 11px; color: var(--text-3); }
-.shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 24px 40px; margin: 0 auto; }
-.shell-new-mission { display: flex; flex-direction: column; min-height: calc(100dvh - 180px); }
+.shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 0; margin: 0 auto; }
+
+/* ---- the Missions home: one sentence, one card, the box to write in; the globe stands behind them ---- */
+.standalone-shell:not(.has-mission) { max-width: none; }
+.standalone-shell:not(.has-mission) .shell-workspace { max-width: none; }
+.shell-new-mission { --home-w: 560px; position: relative; display: flex; flex-direction: column; justify-content: center; min-height: calc(100dvh - 106px);
+  padding: 0 0 0 max(0px, min(5vw, 64px)); }
 .shell-new-mission[hidden] { display: none; }
-.shell-welcome { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 48px 8px; }
-.shell-welcome h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 500; letter-spacing: -.035em; margin: 12px 0; }
-.shell-welcome p { color: var(--text-2); font-size: 16px; }
+.shell-home { display: flex; flex-direction: column; align-items: flex-start; width: 100%; max-width: var(--home-w); min-width: 0; }
+.shell-home > :not(.shell-home-globe) { position: relative; z-index: 1; }
+.shell-home h1 { margin: 0 0 22px; max-width: 9ch; font-size: clamp(44px, 5vw, 68px); font-weight: 600; line-height: 1.04; letter-spacing: -.025em; }
+.shell-home h1.is-unread { max-width: none; font-size: 28px; color: var(--text-2); letter-spacing: -.01em; }
+.shell-home h1:focus { outline: none; }
+.shell-home-line { margin: 0; font-size: 17px; color: var(--text-2); }
+.shell-home-globe { position: absolute; z-index: 0; top: 50%; right: max(-120px, -8vw); width: clamp(420px, 50vw, 700px); height: auto; aspect-ratio: 1; transform: translateY(-50%); pointer-events: none; user-select: none; }
+.shell-home-card { width: 100%; box-sizing: border-box; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: 26px;
+  background: color-mix(in srgb, var(--surface-solid) 88%, transparent); backdrop-filter: blur(22px); box-shadow: 0 24px 60px var(--shadow); }
+.shell-home-state { display: flex; align-items: center; gap: 9px; margin: 0 0 8px; font-size: 14px; color: var(--text-2); }
+.shell-home-card h2 { margin: 0 0 12px; font-size: 23px; font-weight: 600; line-height: 1.28; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* The request sits on the home card itself: a card inside a card would say the same thing twice. */
+.shell-home-card .shell-approval { margin: 0; padding: 0; border: 0; }
+.shell-home-card .ask-title { font-size: 15px; font-weight: 500; color: var(--text-2); }
+.shell-home-card .shell-approval-subject { max-height: 150px; }
+.shell-home-card .shell-notice { margin: 0; font-size: 14px; color: var(--text-2); }
+.shell-home-card .shell-notice:not(:empty) { margin-top: 10px; }
+.shell-home-open { display: inline-flex; align-items: center; min-height: 40px; margin-top: 4px; color: var(--text-2); font-size: 14px; }
+.shell-home-open:hover { color: var(--text); }
+.shell-home-answer { max-height: 9.6em; overflow: hidden; font-size: 15px; }
+.shell-home-answer.is-cut { mask-image: linear-gradient(#000 62%, transparent); -webkit-mask-image: linear-gradient(#000 62%, transparent); }
+.shell-home-then { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 42px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-solid) 88%, transparent); color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
+.shell-home-then:hover { color: var(--text); background: var(--surface-2); }
+.shell-home-then strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.shell-home :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shell-new-mission .shell-dock { width: 100%; max-width: var(--home-w); box-sizing: border-box; }
+/* Nothing waits: the globe is the picture, with the sentence under it. */
+.shell-new-mission:has(> .shell-home:not(.has-card)) { --home-w: 700px; align-items: center; padding: 0; }
+.shell-home:not(.has-card) { align-items: center; text-align: center; }
+.shell-home:not(.has-card) .shell-home-globe { position: static; transform: none; width: clamp(220px, 42dvh, 420px); margin-bottom: 10px; }
+.shell-home:not(.has-card) h1 { max-width: none; margin-bottom: 12px; font-size: clamp(40px, 5.4vw, 72px); }
+.shell-home:not(.has-card) h1.is-unread { font-size: 28px; }
+
 .shell-dock { position: sticky; bottom: 12px; z-index: 2; max-height: 65dvh; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface-solid); margin-top: 24px; }
 .shell-mission-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .shell-mission-bar nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; }
@@ -77,58 +127,59 @@
 .shell-input-actions:empty { display: none; }
 .shell-workspace :is(a, button, summary, textarea) { scroll-margin-block: 24px; }
 .shell-mission-unavailable { display: grid; gap: 20px; padding-block: 40px; }
-@media (max-width: 1050px) {
-  .standalone-shell { grid-template-columns: 210px minmax(0, 1fr); }
-  .shell-workspace { padding: 24px; }
+@media (max-width: 1200px) and (min-width: 761px) {
+  .shell-history { width: 250px; }
+  .shell-history .mission-views { gap: 0; }
+  .shell-history .mission-views a { padding-inline: 8px; font-size: 13px; }
+  .os-shell.has-aside .os-main { padding-left: 270px; }
 }
+/* A column beside the home leaves the globe behind the card, not beside it. */
+@media (max-width: 1080px) and (min-width: 761px) { .shell-home.has-card .shell-home-globe { opacity: .55; } }
 @media (max-width: 760px) {
-  .standalone-shell { grid-template-columns: minmax(0, 1fr); }
-  .shell-history { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 16px; }
-  .shell-history-heading { margin-bottom: 4px; }
-  .shell-history nav { max-height: 248px; }
-  .shell-history nav a { padding: 8px 12px; gap: 2px; }
-  .shell-history-menu { top: 2px; }
-  .shell-history-tools { margin-top: 6px; padding-top: 6px; }
-  .shell-history-hint { display: none; }
-  .shell-history-group { gap: 2px; }
-  .shell-workspace { padding: 12px 16px; }
-    .shell-workspace .mission-conversation { padding: 16px 0; }
-  /* Straight under the history, so the sentence that explains the page clears the composer. */
-  .shell-welcome { padding: 12px 0; justify-content: flex-start; }
-  .shell-new-mission { min-height: calc(100dvh - 320px); }
-  .is-shell-mode .os-topbar { flex-wrap: wrap; gap: 12px; }
-  /* An open mission owns the phone: its history slides over it from a button in the header. */
-  .shell-mission-bar .shell-history-open { display: grid; }
+  .shell-workspace .mission-conversation { padding: 16px 0; }
+  .is-shell-mode .os-topbar { flex-wrap: nowrap; }
   /* No room beside the title and the state; "Open all details" in the All details panel is the same link. */
   .shell-mission-bar nav { display: none; }
-  .has-mission .shell-history { display: none; }
-  .has-mission.is-history-open .shell-history { display: block; position: fixed; inset: 0 auto 0 0; z-index: 30; box-sizing: border-box; width: min(88vw, 360px);
-    padding: 16px; overflow-y: auto; border: 0; background: var(--bg-1); box-shadow: 0 0 0 100vmax var(--scrim); }
-  .has-mission.is-history-open .shell-history nav { max-height: none; }
+  /* On a phone the history is a sheet over the page, above the bottom row. */
+  .shell-history { z-index: 30; left: 0; width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border: 0; background: var(--bg-1); }
+  .shell-history-hint { display: none; }
+  .shell-history nav:not(.mission-views) a { padding-block: 10px; }
+  .shell-new-mission { justify-content: flex-start; min-height: calc(100dvh - 176px); padding: 0; }
+  .shell-new-mission .shell-dock { margin-top: auto; }
+  .shell-home { flex: 1; }
+  .shell-home h1 { font-size: 40px; margin: 6px 0 16px; max-width: 6em; }
+  .shell-home-globe { top: -14px; right: -190px; width: 340px; transform: none; opacity: .8; }
+  .shell-home:not(.has-card) .shell-home-globe { width: min(300px, 38dvh); opacity: 1; }
+  .shell-home-card { padding: 16px 18px; border-radius: 22px; }
+  .shell-home-card h2 { font-size: 19px; }
 }
 
 .is-shell-mode .os-main { padding-bottom: 24px; }
-/* Needs you: one line at the top of the composer dock, only while a mission waits on you. */
-.shell-needs-you {
-  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px 8px 20px;
-  border-bottom: 1px solid var(--line-strong); box-shadow: inset 3px 0 0 var(--status-waiting);
-  background: color-mix(in srgb, var(--tone-human) 7%, transparent); font-size: 14px;
-}
-.shell-needs-you .status-dot { flex-shrink: 0; }
-.shell-needs-you-state { flex-shrink: 0; color: var(--status-waiting); }
-.shell-needs-you-sep { color: var(--text-3); }
-.shell-needs-you strong { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.shell-needs-you-open { flex-shrink: 0; min-height: 32px; }
-.shell-needs-you-more { flex-shrink: 0; color: var(--accent); font-size: 13px; white-space: nowrap; }
-/* Phones keep it one line: the goal and its way in; what it waits for is on the mission. */
+
+/* The start of the top bar on a Missions page. */
+.missions-lead { display: flex; gap: 8px; min-width: 0; }
+.missions-pill, .has-lead .os-spotlight-trigger { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 0 15px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--surface-solid); color: var(--text); font: inherit; font-size: 14px; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.missions-pill:hover { border-color: var(--line-strong); }
+.missions-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.missions-pill svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.missions-home-link { padding-left: 7px; }
+.missions-home-link img { display: block; }
+.has-lead .os-topbar { position: relative; z-index: 3; }
+.missions-pill .shell-history-unseen { background: var(--accent); }
 @media (max-width: 760px) {
-  .shell-needs-you { gap: 8px; padding-left: 16px; }
-  .shell-needs-you-state, .shell-needs-you-sep { display: none; }
-  .shell-needs-you-open { min-height: 44px; }
+  .missions-lead { gap: 6px; }
+  .has-lead .os-spotlight-trigger, .missions-home-link, .missions-history-open:not(.is-home) { position: relative; width: 40px; padding: 0; justify-content: center; }
+  :is(.has-lead .os-spotlight-trigger, .missions-home-link, .missions-history-open:not(.is-home)) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .missions-history-open:not(.is-home) .shell-history-unseen { position: absolute; top: 1px; right: 1px; }
+  .missions-history-open.is-home { padding: 0 13px; }
+  .missions-history-open.is-home svg { display: none; }
+  .has-lead .os-topbar .os-health { flex: 0 1 auto; margin-left: auto; }
 }
 
 /* Finished, not opened yet: deliberately quieter than the needs-you badge (no accent fill, no motion). */
-.shell-history-unseen { flex: none; width: 7px; height: 7px; margin-inline-start: 7px; border-radius: 50%; background: var(--text-3); }
+.shell-history-unseen { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.shell-history .shell-history-unseen { margin-inline-start: 8px; }
 .os-nav { position: relative; }
 .os-nav-unseen { margin-left: auto; min-width: 20px; padding: 1px 6px; border: 1px solid var(--text-3); border-radius: 999px; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; line-height: 16px; text-align: center; }
 @media (max-width: 760px) {

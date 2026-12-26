@@ -10,6 +10,7 @@
  * refused, the board reads stay inside one shared cycle, the missions list stays populated, and a
  * hidden tab stops polling. Loopback only; no provider or account is involved.
  */
+import { openHistory } from "./harness.js";
 import { expect, test, type Page } from "@playwright/test";
 import { CANONICAL_HOST, startRemoteRig, type RemoteRig } from "../../api/test/helpers/remote-rig.js";
 
@@ -69,6 +70,7 @@ test("navigation across Missions and the Overview views stays inside the default
   await seed(MISSIONS);
   const rec = recorder(page);
   await signIn(page);
+  await openHistory(page);
   await expect(historyRows(page).first()).toBeVisible();
   const start = Date.now();
 
@@ -112,6 +114,7 @@ test("a hidden tab stops polling the board and resumes on return", async ({ page
   await seed(3);
   const rec = recorder(page);
   await signIn(page);
+  await openHistory(page);
   await expect(historyRows(page).first()).toBeVisible();
   const hide = (hidden: boolean) => page.evaluate(h => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => h });

@@ -50,7 +50,7 @@ jobs:
       - name: Verify installed apps and mission labels
         run: pnpm --filter @agent-plane/web exec playwright test e2e/installed-agents.spec.ts --project=chromium
       - name: Verify Missions home and Settings
-        run: pnpm --filter @agent-plane/web exec playwright test e2e/navigation-home.spec.ts --project=chromium
+        run: pnpm --filter @agent-plane/web exec playwright test e2e/navigation-home.spec.ts e2e/missions-home.spec.ts --project=chromium
       - name: Verify visible route focus
         run: pnpm --filter @agent-plane/web exec playwright test e2e/shell.spec.ts --project=chromium --grep "keyboard route changes show a visible workspace focus cue"
       - name: Verify Spotlight navigation

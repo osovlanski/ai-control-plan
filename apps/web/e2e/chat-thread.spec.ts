@@ -100,7 +100,7 @@ test("a message to a finished mission continues its chat as a new mission on the
   await reply.getByRole("button", { name: "Composer options" }).click();
   await expect(reply.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
   await reply.getByRole("button", { name: "Keyboard shortcuts and send behavior" }).click();
-  await expect(reply).toContainText("A follow-up is a new mission in this chat");
+  await expect(reply.getByText("A follow-up is a new mission in this chat")).toBeVisible();
   await reply.getByRole("textbox", { name: "Continue this chat" }).fill("Now add a test for it");
   await reply.getByRole("textbox", { name: "Continue this chat" }).press("Enter");
 

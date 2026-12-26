@@ -46,14 +46,14 @@
 .os-spotlight-empty { padding: 16px 12px; color: var(--text-2); font-size: 13px; }
 .os-spotlight-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; }
 /* A route change by keyboard focuses the workspace. The page's title carries the cue: a ring around the
-   whole page read as an error frame. */
+   whole page read as an error frame. The cue never changes how the title wraps: the first press on the page
+   takes the focus away, and a title that re-wraps then moves the pressed button from under the finger. */
 #main-content:focus-visible { outline: none; }
 #main-content:focus-visible :is(h1, .shell-conversation-head h2, .shell-conversation-head strong, .task-detail-title) {
   outline: 2px solid var(--accent);
   outline-offset: 6px;
   border-radius: 6px;
   width: fit-content;
-  max-width: 100%;
 }
 
 @media (max-width: 760px) {

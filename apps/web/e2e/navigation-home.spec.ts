@@ -9,11 +9,14 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await h.close(); });
 
-const missionsHome = async (page: Page) => {
+const isHome = async (page: Page) => {
   const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "All clear.", level: 1 })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Conversations", exact: true })).toHaveAttribute("aria-current", "page");
+  // The home shows no list until you ask for it, and no way home either: you are there.
+  await expect(page.getByRole("complementary", { name: "Mission history" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "All missions", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Missions home" })).toHaveCount(0);
   await expect(page).toHaveTitle("Missions · Agentic OS");
 };
 
@@ -23,7 +26,7 @@ test("Missions is home: a bare URL, #/ and #/missions open it; saved mission lin
   for (const path of ["/", "/#/", "/#/missions", "/#/shell"]) {
     await page.goto(`${h.origin}${path}`);
     await page.reload();
-    await missionsHome(page);
+    await isHome(page);
   }
   // The MCP and the notifier send #/missions/<id>: it is still the mission's detail page.
   await page.goto(`${h.origin}/#/missions/${mission}`);
@@ -129,7 +132,7 @@ test("a colour theme changes the screen at once, on every page, and survives a r
     await expect(html).toHaveAttribute("data-theme", key);
     await expect(themes.getByRole("radio", { name })).toBeChecked();
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", /^#[0-9a-f]{6}$/);
-    for (const [hash, ready] of [["#/shell", "What are we working on?"], ["#/overview", "Overview"], ["#/agents", "Agents"], ["#/about", "About Agentic OS"]] as const) {
+    for (const [hash, ready] of [["#/shell", "All clear."], ["#/overview", "Overview"], ["#/agents", "Agents"], ["#/about", "About Agentic OS"]] as const) {
       await go(hash);
       await expect(page.getByRole("main").getByRole("heading", { name: ready, level: 1, exact: true })).toBeVisible();
       await expect(body).toHaveCSS("background-color", background);

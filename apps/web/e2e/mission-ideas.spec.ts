@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { A, boot } from "./harness.js";
+import { A, boot, openHistory } from "./harness.js";
 
 test("Mission Ideas save, edit and move durable drafts without creating tasks", async ({ context, request }) => {
   const harness = await boot(4298, "mission-ideas", { [A]: { provider: "fake" } });
@@ -16,6 +16,7 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
     const system = page.getByRole("navigation", { name: "System" });
     const main = page.getByRole("main");
     await system.getByRole("link", { name: "Missions", exact: true }).click();
+    await openHistory(page);
     const goal = main.getByRole("region", { name: "Mission workspace" })
       .getByRole("textbox", { name: "What should Agentic OS do?" });
     await goal.fill("Keep my unsent shell goal");
@@ -120,6 +121,7 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
 
     const page = await harness.openApp(context);
     await page.goto(`${page.url().split("#")[0]}#/shell`);
+    await openHistory(page);
     const main = page.getByRole("main");
     const shell = main.getByRole("region", { name: "Mission workspace" });
     const views = main.getByRole("navigation", { name: "Mission views" });

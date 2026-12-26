@@ -1783,6 +1783,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - After the first pictures itay asked for a colour per status and a name on every mission, with missions moving by themselves so that names never hide each other. That is layout, not state: a mission stepping aside is not running. Done, failed and cancelled were one chip with three beads; each has its own chip now, with the same bead.
 - A bead on the move cannot be pressed reliably, so it holds still while the pointer or the keyboard is on it.
 
+## 2026-12-26: The Missions home shows one thing at a time (Glass PR 3)
+
+- itay picked "One thing" from three clickable versions and said to build it, with today's side rail. The dock is not decided.
+- The home is a sentence and at most one card: what needs you, answered in place; else the newest answer not opened yet; else "All clear". It reads one mission, the one on the card. The history is closed there until you open it, and stays as you left it.
+- One history for Conversations, Ideas and Scheduled, rendered by `App` for every Missions page. It stays mounted when closed, because opening a mission marks it seen there. Do not add a second one inside a page.
+- `useApprovals` holds what used to live in the conversation (pending, remembered, respond), so the home and the chat answer the same way.
+- A failed or pending read must never read as "All clear". `homeHeadline` is the one place that says the sentence, and its test covers this.
+
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.

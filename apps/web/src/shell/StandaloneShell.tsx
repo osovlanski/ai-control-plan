@@ -9,8 +9,7 @@ import { contextPercent, describeState, latestRunVerification, modelIdentityView
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED } from "./chat-turn.js";
-import { MissionHistory } from "./MissionHistory.js";
-import { NeedsYouRow } from "./NeedsYouRow.js";
+import { MissionsHome } from "./MissionsHome.js";
 import { RouteChip } from "./RouteChip.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
@@ -21,8 +20,10 @@ import { api, type SessionInput } from "../api.js";
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
 /** A second presentation of kernel records, not a second conversation store. */
-export function StandaloneShell({ active, taskId, draftHandle }: {
+export function StandaloneShell({ active, taskId, workspace, draftHandle }: {
   active: boolean;
+  /** Keys what this browser has already seen; null while the name is read. */
+  workspace: string | null;
   taskId?: string;
   draftHandle?: Ref<NewTaskDraftHandle>;
 }) {
@@ -32,37 +33,27 @@ export function StandaloneShell({ active, taskId, draftHandle }: {
   // Capability discovery, not a guess: a plane with the session-input contract
   // disabled (the default) leaves the composer exactly as it shipped.
   const [sessionInput, setSessionInput] = useState(false);
-  // The same read names the workspace that keys the history's per-browser pins ("" if it failed).
-  const [workspace, setWorkspace] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
     let disposed = false;
     void api.workspace()
-      .then(w => { if (!disposed) { setSessionInput(w.sessionInput?.enabled === true); setWorkspace(w.workspace ?? ""); } })
-      .catch(() => { if (!disposed) { setSessionInput(false); setWorkspace(current => current ?? ""); } });
+      .then(w => { if (!disposed) setSessionInput(w.sessionInput?.enabled === true); })
+      .catch(() => { if (!disposed) setSessionInput(false); });
     return () => { disposed = true; };
   }, [active]);
-  // On a phone an open mission owns the screen: the history waits behind a button in its header.
-  const [historyOpen, setHistoryOpen] = useState(false);
-  useEffect(() => setHistoryOpen(false), [taskId]);
-  return <div className={`standalone-shell${taskId ? " has-mission" : ""}${historyOpen ? " is-history-open" : ""}`}>
-    <MissionHistory tasks={tasks} loading={loading} error={error} taskId={taskId} workspace={workspace}
-      onClose={historyOpen ? () => setHistoryOpen(false) : undefined} />
+  return <div className={`standalone-shell${taskId ? " has-mission" : ""}`}>
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
-        <div className="shell-welcome"><h1>What are we working on?</h1>
-          <p>Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p></div>
-        {/* The needs-you line rides in the dock, so it stays on screen with the composer at every width. */}
-        <div className="shell-dock"><NeedsYouRow tasks={tasks} loading={loading} error={error} /><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
+        <MissionsHome tasks={tasks} loading={loading} error={error} active={active && !taskId} workspace={workspace} onChanged={refresh} />
+        <div className="shell-dock"><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
-      {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput}
-        historyOpen={historyOpen} onHistory={() => setHistoryOpen(true)} />}
+      {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}
     </section>
   </div>;
 }
 
-function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, onHistory }: {
-  taskId: string; revision: number; onChanged: () => void; sessionInput: boolean; historyOpen: boolean; onHistory: () => void;
+function ShellMission({ taskId, revision, onChanged, sessionInput }: {
+  taskId: string; revision: number; onChanged: () => void; sessionInput: boolean;
 }) {
   const { snapshot, error } = useMissionSnapshot(taskId, revision, true);
   // Re-read when this mission changes state, so the chat around it never lags the badge below.
@@ -118,8 +109,6 @@ function ShellMission({ taskId, revision, onChanged, sessionInput, historyOpen, 
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">
       <header className="shell-mission-bar shell-conversation-head">
-        <button type="button" className="shell-history-open" aria-label="Past missions" aria-expanded={historyOpen} onClick={onHistory}>
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" /></svg></button>
         <h1 dir="auto" title={detail.goal}>{detail.goal}</h1>
         {/* A finished answer speaks for itself; any other state is said here too, in view while you scroll. */}
         {detail.state !== "COMPLETED" && <span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span>}

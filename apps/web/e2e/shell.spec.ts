@@ -158,11 +158,12 @@ for (const decision of ["Approve", "Deny"] as const) test(`shell ${decision} use
   await api.post(`/api/tasks/${id}/start`, { data: { assistantId: A } });
   await expect.poll(async () => (await (await api.get(`/api/tasks/${id}/sessions`)).json())[0]?.sessionState).toBe("AWAITING_APPROVAL");
   const page = await h.openApp(context);
-  // Missions home names the waiting mission in one line, and Review opens its conversation.
+  // The Missions home names the waiting mission and shows the request itself; its link opens the conversation.
   await openMissions(page);
   const row = page.getByRole("region", { name: "Needs you" });
   await expect(row).toContainText("Waiting for your approval");
-  await row.getByRole("link", { name: "Review: Review migration [FAKE:APPROVAL]" }).click();
+  await expect(row.getByRole("group", { name: "Mission approval" }).getByRole("button", { name: decision, exact: true })).toBeVisible();
+  await row.getByRole("link", { name: "Open mission: Review migration [FAKE:APPROVAL]" }).click();
   await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
   await page.reload();
   const approval = page.getByRole("group", { name: "Mission approval" });

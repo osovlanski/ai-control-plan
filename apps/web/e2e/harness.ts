@@ -41,10 +41,22 @@ export async function showDiagnostics(page: Page) {
   }
 }
 
+/** The Missions home says one sentence: what needs you, what finished, or that all is clear. */
+export const missionsHome = (page: Page) => page.getByRole("main").locator(".shell-home").getByRole("heading", { level: 1 });
+
+/** The history is closed on the home until it is opened. On a wide screen it then stays open. */
+export async function openHistory(page: Page) {
+  await expect(page.locator(".missions-lead")).toBeAttached();
+  const history = page.getByRole("complementary", { name: "Mission history" });
+  if (!await history.isVisible()) await page.getByRole("button", { name: /^All missions/ }).click();
+  await expect(history).toBeVisible();
+  return history;
+}
+
 /** Missions is the one place a mission is written. Specs that compose from the Overview go there in place. */
 export async function openMissions(page: Page) {
   await page.evaluate(() => { window.location.hash = "#/shell"; });
-  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(missionsHome(page)).toBeVisible();
 }
 
 /**
@@ -52,7 +64,7 @@ export async function openMissions(page: Page) {
  * changing the hash in place: no reload, so in-memory state and the session cookie are untouched.
  */
 export async function openOverview(page: Page) {
-  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(missionsHome(page)).toBeVisible();
   await page.evaluate(() => { window.location.hash = "#/overview"; });
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
 }

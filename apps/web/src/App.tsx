@@ -10,7 +10,10 @@ import { ScheduledMissions } from "./shell/ScheduledMissions.js";
 import { Apps } from "./shell/Apps.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
-import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
+import { MissionsHistory } from "./shell/MissionsHistory.js";
+import { MissionsLead } from "./shell/MissionsLead.js";
+import { useHistoryPanel } from "./shell/historyPanel.js";
+import { readRoute, screenLabel, useShellRoute } from "./shell/routes.js";
 import { ShellView } from "./shell-view/ShellView.js";
 import { useOverviewMode } from "./board/overviewMode.js";
 import { OverviewHeader } from "./board/OverviewHeader.js";
@@ -37,6 +40,18 @@ export function App() {
     document.documentElement.classList.toggle("shell-overview", route.screen === "overview" && mode === "processes");
     return () => document.documentElement.classList.remove("shell-overview");
   }, [route.screen, mode]);
+  // Every Missions page shares the history: closed on the home until you open it, beside an open mission.
+  const missions = route.screen === "shell" || route.screen === "ideas" || route.screen === "scheduled";
+  const home = route.screen === "shell" && !route.taskId;
+  const history = useHistoryPanel(home ? "home" : "work", route.key);
+  const [ideas, setIdeas] = useState(0);
+  // The name keys this browser's pins; "" when it could not be read, null while it is.
+  const workspaceName = workspace ? workspace.workspace ?? "" : error ? "" : null;
+  const showHistory = (open: boolean) => {
+    history.setOpen(open);
+    // The button you pressed is gone: its pair takes the focus.
+    window.setTimeout(() => document.querySelector<HTMLElement>(open ? ".shell-history-close" : ".missions-history-open")?.focus());
+  };
   // Missions is where a mission is written: the Overview sends you there with the caret in the goal.
   const newMission = () => {
     focusShellDraft.current = true;
@@ -77,7 +92,8 @@ export function App() {
   if (expired) return <div className="os-expired">
     <h1>Session expired — re-open with <code>pnpm --filter @agent-plane/api open</code></h1>
   </div>;
-  return <WorkspaceFrame route={route} label={label} main={main} workspace={workspace?.workspace ?? null} topbar={<>
+  return <WorkspaceFrame route={route} label={label} main={main} workspace={workspace?.workspace ?? null} aside={missions && history.open && !history.phone}
+    lead={missions ? <MissionsLead home={home} workspace={workspaceName} historyOpen={history.open} onHistory={() => showHistory(true)} /> : undefined} topbar={<>
     <NeedsYouBadge />
   </>}>
     {error && <p className="error" role="alert">Workspace unavailable: {error}</p>}
@@ -89,14 +105,9 @@ export function App() {
     </div>
     {route.screen === "overview" && mode === "processes" && <ShellView active workspace={workspace?.workspace ?? null} repositories={workspace?.repoAllowlist ?? []}
       onOpen={openMission} />}
-    {((route.screen === "shell" && !route.taskId) || route.screen === "ideas" || route.screen === "scheduled") &&
-      <nav className="mission-views" aria-label="Mission views">
-        <a href="#/shell" aria-current={route.screen === "shell" ? "page" : undefined}>Conversations</a>
-        <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={route.screen === "ideas" ? "page" : undefined}>Ideas</a>
-        <a href={`#/${MISSION_SCHEDULED_PATH}`} aria-current={route.screen === "scheduled" ? "page" : undefined}>Scheduled</a>
-      </nav>}
-    {route.screen === "scheduled" && <ScheduledMissions active />}
-    {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onOpenInShell={(goal, constraints, sourceIdea) => {
+    {missions && <MissionsHistory route={route} workspace={workspaceName} open={history.open} sheet={history.phone} listsRevision={ideas} onClose={() => showHistory(false)} />}
+    {route.screen === "scheduled" && <ScheduledMissions active scheduleId={route.scheduleId} />}
+    {route.screen === "ideas" && <MissionIdeas key={route.key} ideaId={route.ideaId} onSaved={() => setIdeas(n => n + 1)} onOpenInShell={(goal, constraints, sourceIdea) => {
       const result = shellDraft.current?.loadDraft(goal, constraints, sourceIdea) ?? "busy";
       if (result === "opened") {
         focusShellDraft.current = true;
@@ -105,7 +116,7 @@ export function App() {
       return result;
     }} />}
     <div hidden={route.screen !== "shell"}><StandaloneShell draftHandle={shellDraft} active={route.screen === "shell"}
-      taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
+      workspace={workspaceName} taskId={route.screen === "shell" ? route.taskId : undefined} /></div>
     {route.screen === "mission" && <TaskDetail key={route.taskId} taskId={route.taskId} focusApproval={route.focus === "approval"}
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "apps" && <Apps />}

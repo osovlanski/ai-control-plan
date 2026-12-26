@@ -32,7 +32,7 @@ export const MISSION_IDEAS_PATH = "missions/board/ideas";
 export const MISSION_SCHEDULED_PATH = "missions/board/scheduled";
 
 export type NavScreen = Application | "shell";
-export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "scheduled"; key: string } | { screen: "mission"; taskId: string; focus?: "approval"; key: string };
+export type Route = { screen: "shell"; taskId?: string; key: string } | { screen: Application | "unavailable"; key: string } | { screen: "ideas"; ideaId?: string; key: string } | { screen: "scheduled"; scheduleId?: string; key: string } | { screen: "mission"; taskId: string; focus?: "approval"; key: string };
 
 /**
  * Missions is home: a bare URL, `#/` and `#/missions` all open it. `#/missions/<id>` stays the
@@ -48,6 +48,12 @@ export function readRoute(hash = window.location.hash): Route {
   if (path === "shell" || path === "" || path === "missions") return { screen: "shell", key: "shell" };
   if (path === MISSION_IDEAS_PATH) return { screen: "ideas", key: path };
   if (path === MISSION_SCHEDULED_PATH) return { screen: "scheduled", key: path };
+  if (path.startsWith(`${MISSION_SCHEDULED_PATH}/`)) {
+    try {
+      const scheduleId = decodeURIComponent(path.slice(MISSION_SCHEDULED_PATH.length + 1));
+      if (/^[\w-]+$/.test(scheduleId)) return { screen: "scheduled", scheduleId, key: path };
+    } catch { /* malformed route */ }
+  }
   if (path.startsWith(`${MISSION_IDEAS_PATH}/`)) {
     const ideaId = path.slice(MISSION_IDEAS_PATH.length + 1);
     if (/^[a-f0-9-]{36}$/.test(ideaId)) return { screen: "ideas", ideaId, key: path };

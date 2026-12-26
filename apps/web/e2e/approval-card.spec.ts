@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, A, type Harness, openHistory } from "./harness.js";
 
 let root: string;
 let repo: string;
@@ -138,6 +138,7 @@ test("the history shows as much of a mission's name as fits, also when its secon
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   const name = page.locator(".shell-history nav strong > span").first();
   await expect(name).toHaveText(/^Use AskUser/);
   const drawn = await name.evaluate(el => ({ lines: el.getClientRects().length, height: el.clientHeight, cut: el.scrollWidth > el.clientWidth,

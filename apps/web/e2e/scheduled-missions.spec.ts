@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { A, boot } from "./harness.js";
+import { A, boot, openHistory } from "./harness.js";
 
 test("Scheduled missions: upcoming runs, last mission, duplicates and paused schedules, read-only", async ({ context }) => {
   const harness = await boot(4392, "scheduled-missions", { [A]: { provider: "fake" } });
@@ -30,6 +30,7 @@ test("Scheduled missions: upcoming runs, last mission, duplicates and paused sch
     const main = page.getByRole("main");
     const system = page.getByRole("navigation", { name: "System" });
     await system.getByRole("link", { name: "Missions", exact: true }).click();
+    await openHistory(page);
     const views = main.getByRole("navigation", { name: "Mission views" });
     await views.getByRole("link", { name: "Scheduled", exact: true }).click();
     await expect(page).toHaveURL(/#\/missions\/board\/scheduled$/);
@@ -59,7 +60,14 @@ test("Scheduled missions: upcoming runs, last mission, duplicates and paused sch
     await expect(paused.getByRole("listitem")).toContainText("nightly retro");
     await expect(paused.getByRole("listitem")).toContainText("3 copies");
 
-    // One list read on arrival, no per-schedule reads until a history is opened.
+    // The history column lists them too; picking one marks its card.
+    const list = main.getByRole("navigation", { name: "Schedules list" });
+    await expect(list.getByRole("link")).toHaveCount(3);
+    await list.getByRole("link", { name: /^Weekly dependency audit/ }).click();
+    await expect(main.locator(".schedule-card.is-linked")).toContainText("Weekly dependency audit");
+    await expect(list.getByRole("link", { name: /^Weekly dependency audit/ })).toHaveAttribute("aria-current", "page");
+
+    // List reads only, no per-schedule reads until a history is opened.
     expect(reads.filter(p => p !== "/api/schedules")).toEqual([]);
     await nightly.locator("summary", { hasText: "History" }).click();
     const history = nightly.locator("details.schedule-history");

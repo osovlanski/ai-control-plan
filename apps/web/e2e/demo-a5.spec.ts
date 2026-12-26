@@ -99,7 +99,7 @@ async function openApp(context: BrowserContext) {
   await page.goto(l.url);
   await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
   // The app opens on Missions (home); this walkthrough starts on the Overview, so change the hash in place.
-  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").locator(".shell-home").getByRole("heading", { level: 1 })).toBeVisible();
   await page.evaluate(() => { window.location.hash = "#/overview"; });
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   // The Overview opens on Orbit; this walkthrough reads the inspector and the register, so open both.
