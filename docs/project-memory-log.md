@@ -1928,3 +1928,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The live charts are read only while their line is open, so opening About no longer reads the scores and the scheduler.
 - Gone: the three pillars and the introduction's second paragraph, which the steps already say. Every caveat about skipped checks and provider completion is still there.
 - The sheets come from `apps/web/orbit/tiles.py`, which also makes the small one beside About in Settings.
+
+## 2026-12-26: small-task shadow trial (task titles) — SHIPPED, off
+
+The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.
