@@ -288,7 +288,10 @@
 // 2.64 (additive, no migration): Codex has a size table too. It changes nothing until the assistant offers the models the
 // table names (`options.models`). `taskSize` may carry `effort`, the level that belongs to its `selector`; it reaches the run
 // only with that model, and only when the manifest declares the new `harness.modelEffort` (the Codex SDK path).
-export const CONTROL_PLANE_API_VERSION = "2.64";
+// 2.65 (additive, no migration): a review runs on the model and effort of its assistant's size table: the `hard` row for hard or
+// high-stakes work, `normal` for the rest (`taskSize.rule` may be `review`). A review's `requested` also carries `model` and
+// `effort`: what the plane asked its last run for, null when it asked for nothing. `observed` stays provider evidence.
+export const CONTROL_PLANE_API_VERSION = "2.65";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

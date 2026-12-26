@@ -4,7 +4,7 @@
  * what it is, a trend that decides nothing. A reviewer's text is untrusted and is only ever text.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { REVIEW_LOOP_MAX_ROUNDS, REVIEW_LOOP_STOP_TEXT, type ReviewFinding, type ReviewLoop, type ReviewVerdictStatus, type TaskReview, type TaskReviews as Reviews } from "@agent-plane/core";
+import { REVIEW_LOOP_MAX_ROUNDS, REVIEW_LOOP_STOP_TEXT, reviewModel, type ReviewFinding, type ReviewLoop, type ReviewVerdictStatus, type TaskReview, type TaskReviews as Reviews } from "@agent-plane/core";
 import { api, ApiError } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
@@ -103,7 +103,7 @@ function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void })
       {r.verdict.reasons.length > 0 && <ul className="fine-print" aria-label="Verdict reasons">{r.verdict.reasons.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul>}
       <dl className="identity-grid">
         <div><dt>Work by</dt><dd>{r.implementers.join(", ") || "not recorded"}</dd></div>
-        <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{r.observed.model ? ` · ${r.observed.model}` : " · model not reported"}</dd></div>
+        <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{` · ${reviewModel(r)}`}</dd></div>
         <div><dt>Independent</dt><dd>{r.independent ? "Yes, another vendor's model" : "Not shown to be"}</dd></div>
         <div><dt>Plane checks</dt><dd>{CHECKS[r.checks]}</dd></div>
         <div><dt>Review mission</dt><dd><Mission id={r.reviewTaskId} /></dd></div>
