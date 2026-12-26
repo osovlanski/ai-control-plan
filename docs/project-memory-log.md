@@ -1813,3 +1813,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - From the first live trial on the box: a file written from Bash had no step of its own, and a long output kept only its end, so a result printed before the checks was lost.
 - The Harness now looks at the worktree after each command and records a `file.changed` with the diff for every file it left different (at most 50 a command). It writes to an index and object folder of its own, so the task's index, branch and repository are only read; ignored files are left out. If the worktree cannot be read, the looking stops and the run goes on. `apps/api/src/repo/command-changes.ts`.
 - A long command output keeps its first 2,000 and last 4,000 characters, with the number of lines left out between them.
+
+## 2026-12-25: saved text hides more kinds of secrets (SHIPPED)
+
+- Found by the integration acceptance: 18 of 23 made-up secrets came through redaction. A GitHub token, a password in a URL, a private key, a JSON or YAML password and `NAME=value` behind something else on its line were saved in events and served by the API. Saving command output (the live steps) made it matter more.
+- The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
+- A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
+- Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
