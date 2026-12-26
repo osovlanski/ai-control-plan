@@ -77,6 +77,34 @@ describe("Claude Code", () => {
   });
 });
 
+/** The real bundled Codex with a local server as its model: `answer` gets each request and returns the one item the model "says". */
+async function codexWith(root: string, home: string, answer: (body: string, subagent: boolean) => object): Promise<CodexAdapter> {
+  const model = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      if (req.headers.upgrade) { res.writeHead(426).end(); return; } // no WebSocket here: Codex goes on to HTTP at once
+      if (req.method !== "POST" || !req.url!.endsWith("/responses")) { res.writeHead(404).end("{}"); return; }
+      const item = answer(Buffer.concat(chunks).toString("utf8"), req.headers["x-openai-subagent"] !== undefined);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const send = (type: string, body: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`);
+      send("response.created", { response: { id: "r" } });
+      send("response.output_item.done", { output_index: 0, item });
+      send("response.completed", { response: { id: "r", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
+      res.end();
+    });
+  });
+  servers.push(model);
+  await new Promise<void>((r) => model.listen(0, "127.0.0.1", r));
+  return new CodexAdapter(id, { codex: {
+    apiKey: "FAKE-openai-key-not-real", baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+    env: { PATH: process.env.PATH!, HOME: root, CODEX_HOME: home, NO_PROXY: "127.0.0.1" },
+  } });
+}
+const says = (text: string) => ({ type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text }] });
+/** The tools themselves: the base prompt mentions MCP, apps and sub-agents in prose whether or not there are any. */
+const offered = (body: string) => { const j = JSON.parse(body) as { tools?: unknown; input: Array<{ type: string }> }; return JSON.stringify([j.tools, j.input.filter((i) => i.type === "additional_tools")]); };
+
 describe("Codex", () => {
   it("the launcher only ever becomes `codex exec` with the two flags, and quotes the binary's path", () => {
     const dir = join(scratch(), "it's here");
@@ -111,26 +139,7 @@ describe("Codex", () => {
     execFileSync("git", ["-C", repo, "init", "-q"]);
 
     const bodies: string[] = [];
-    const model = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
-      req.on("end", () => {
-        if (req.method !== "POST" || !req.url!.endsWith("/responses")) { res.writeHead(404).end("{}"); return; }
-        bodies.push(Buffer.concat(chunks).toString("utf8"));
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        const send = (type: string, body: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`);
-        send("response.created", { response: { id: "r" } });
-        send("response.output_item.done", { output_index: 0, item: { type: "message", role: "assistant", id: "m", content: [{ type: "output_text", text: "reviewed" }] } });
-        send("response.completed", { response: { id: "r", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
-        res.end();
-      });
-    });
-    servers.push(model);
-    await new Promise<void>((r) => model.listen(0, "127.0.0.1", r));
-    const codex = new CodexAdapter(id, { codex: {
-      apiKey: "FAKE-openai-key-not-real", baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
-      env: { PATH: process.env.PATH!, HOME: root, CODEX_HOME: home, NO_PROXY: "127.0.0.1" },
-    } });
+    const codex = await codexWith(root, home, (body) => { bodies.push(body); return says("reviewed"); });
     const before = readdirSync(tmpdir()).filter((f) => f.startsWith("aos-codex-review-"));
     const events = await drain(codex, await codex.start(spec({ workdir: repo })));
     expect(events.at(-1), JSON.stringify(events)).toMatchObject({ type: "run.ended", payload: { ok: true } });
@@ -141,8 +150,6 @@ describe("Codex", () => {
     expect(sent).toContain("`sandbox_mode` is `read-only`");
     const marks = ["MARK-repo-config", "MARK-user-skill", "MARK-repo-skill", "MARK-repo-agents"];
     expect([...marks, "MARK-user-config"].filter((m) => sent.includes(m))).toEqual([]);
-    // The tools themselves: the base prompt mentions MCP and apps in prose whether or not there are any.
-    const offered = (body: string) => { const j = JSON.parse(body) as { tools?: unknown; input: Array<{ type: string }> }; return JSON.stringify([j.tools, j.input.filter((i) => i.type === "additional_tools")]); };
     // Not `list_mcp_resources`: since 0.179 a model that runs its tools as code gets it with no server to list. `started` below shows none ran.
     const outside = ["web_search", "web__run", "image_gen"];
     expect(offered(sent)).toContain("exec_command");
@@ -154,5 +161,35 @@ describe("Codex", () => {
     expect(marks.filter((m) => bodies.at(-1)!.includes(m))).toEqual(marks);
     expect(offered(bodies.at(-1)!)).toContain("list_mcp_resources");
     expect(readdirSync(started).sort()).toEqual(["repo-mcp", "user-mcp"]);
+  });
+
+  // Which version of the sub-agent tools a model gets is in its catalog entry, so every model a review can run on is tried.
+  it.each(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"])("%s gets no sub-agent tool in a review, and a sub-agent it asks for anyway does not start", async (model) => {
+    const launch = async (isolation: RunSpec["isolation"]) => {
+      const root = scratch(), home = join(root, "home"), repo = join(root, "repo");
+      for (const d of [home, repo]) mkdirSync(d);
+      execFileSync("git", ["-C", repo, "init", "-q"]);
+      const own: string[] = [];
+      let subagentRequests = 0;
+      const call = (name: string, args: object) => ({ type: "function_call", id: `f-${name}`, call_id: `c-${name}`, namespace: "collaboration", name, arguments: JSON.stringify(args) });
+      const codex = await codexWith(root, home, (body, subagent) => {
+        if (subagent) { subagentRequests++; return says("helped"); }
+        own.push(body);
+        if (own.length === 1) return call("spawn_agent", { task_name: "helper", message: "help", fork_turns: "none" });
+        return own.length === 2 ? call("wait_agent", { timeout_ms: 10_000 }) : says("reviewed");
+      });
+      const events = await drain(codex, await codex.start(spec({ workdir: repo, model: { id: model }, isolation })));
+      expect(events.at(-1), JSON.stringify(events)).toMatchObject({ type: "run.ended", payload: { ok: true } });
+      return { tools: offered(own[0]!), model: (JSON.parse(own[0]!) as { model: string }).model, subagentRequests };
+    };
+    const [review, ordinary] = await Promise.all([launch("review"), launch(undefined)]);
+    expect([review.model, ordinary.model]).toEqual([model, model]);
+    const agentTools = ["collaboration", "spawn_agent", "followup_task", "wait_agent", "interrupt_agent", "list_agents", "list_agent_models"];
+    expect(review.tools).toContain("exec_command");
+    expect(agentTools.filter((t) => review.tools.includes(t))).toEqual([]);
+    expect(review.subagentRequests).toBe(0);
+    // The control: without the isolation all of them are there, and the sub-agent runs.
+    expect(agentTools.filter((t) => ordinary.tools.includes(t))).toEqual(agentTools);
+    expect(ordinary.subagentRequests).toBeGreaterThan(0);
   });
 });
