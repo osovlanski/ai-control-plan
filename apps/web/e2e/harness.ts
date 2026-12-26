@@ -46,7 +46,7 @@ export const missionsHome = (page: Page) => page.getByRole("main").locator(".she
 
 /** The history is closed on the home until it is opened. On a wide screen it then stays open. */
 export async function openHistory(page: Page) {
-  await expect(page.locator(".missions-lead")).toBeVisible();
+  await expect(page.locator(".missions-lead")).toBeAttached();
   const history = page.getByRole("complementary", { name: "Mission history" });
   if (!await history.isVisible()) await page.getByRole("button", { name: /^All missions/ }).click();
   await expect(history).toBeVisible();

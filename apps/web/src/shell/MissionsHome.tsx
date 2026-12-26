@@ -88,7 +88,7 @@ function HomeAsk({ task, onChanged, onAnswered }: { task: Mission; onChanged: ()
 
 /** Something finished while you were away: its answer, cut to a few lines. Opening it or "Got it" marks it seen. */
 function HomeResult({ task, onSeen }: { task: Mission; onSeen: () => void }) {
-  const { snapshot } = useMissionSnapshot(task.id);
+  const { snapshot, error } = useMissionSnapshot(task.id);
   const text = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
   const { reply } = chatTurn(snapshot?.events ?? [], true);
@@ -100,9 +100,10 @@ function HomeResult({ task, onSeen }: { task: Mission; onSeen: () => void }) {
       {[nextStep(state, describeState(state).label), who ? agentName(who) : "", askedAt(task.updatedAt)].filter(Boolean).join(" · ")}</p>
     <h2 dir="auto" title={task.goal}>{task.goal}</h2>
     {reply && <div ref={text} className={cut ? "shell-home-answer is-cut" : "shell-home-answer"}><RichText text={reply.text} /></div>}
-    <div className="ask-actions">
+    {/* The buttons come with the answer, so they never move from under a finger. */}
+    {(snapshot || error) && <div className="ask-actions">
       <a className="btn btn-primary" href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
       <button type="button" className="btn" onClick={onSeen}>Got it</button>
-    </div>
+    </div>}
   </section>;
 }

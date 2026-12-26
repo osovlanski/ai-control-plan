@@ -12,7 +12,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page, type Response } from "@playwright/test";
-import { A, boot, openMissions, type Harness, missionsHome } from "./harness.js";
+import { A, boot, openMissions, type Harness, missionsHome, openHistory } from "./harness.js";
 import { CANONICAL_HOST, startRemoteRig, type RemoteRig } from "../../api/test/helpers/remote-rig.js";
 
 // One browser setup for the file (launch options cannot vary per group). The private-link rig's
@@ -103,6 +103,7 @@ test.describe("local plane", () => {
       await fetch("/api/tasks", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ goal: "Offline screen must not show me" }) });
     });
     await workerControls(page);
+    await openHistory(page);
     await expect(page.getByText("Offline screen must not show me").first()).toBeVisible();
     await context.setOffline(true);
     await page.reload();

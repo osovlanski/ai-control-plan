@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { boot, A, B, missionsHome, openHistory, type Harness } from "./harness.js";
+import { boot, A, B, missionsHome, openHistory, openMissions, type Harness } from "./harness.js";
 
 const ANSWER = "The trial ends on Friday.\n\n1. Two of the three pilot teams want to stay.\n2. The third one waits for single sign-on.\n3. Nobody hit the usage limit.\n\nThe next step is a price for the two teams.\n\nThe notes from the three calls are in the release folder, one file for each team, with the open questions at the top.\n\nNothing in them changes the plan.";
 let h: Harness;
@@ -42,6 +42,7 @@ test("the home shows one thing at a time: a request is answered on its card, the
   const second = await ask("Publish the nightly digest");
   const first = await ask("Clean the build folder before the release");
   const page = await h.openApp(context);
+  await openMissions(page);
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   for (const [name, width, height] of sizes) {
@@ -85,6 +86,7 @@ test("the home shows one thing at a time: a request is answered on its card, the
 test("a finished answer waits on the home, cut to a few lines, and all clear is a quiet page at every width", async ({ context }, info) => {
   await finish("Collect the open questions");
   const page = await h.openApp(context);
+  await openMissions(page);
   await openHistory(page);
   await expect(history(page).getByRole("link", { name: /^Collect the open questions/ })).toBeVisible();
   await page.getByRole("button", { name: "Close history" }).click();
@@ -117,6 +119,7 @@ test("the history opens beside the page, stays until it is closed, and brings Id
   await finish("Compare the two hosting offers");
   await ask("Clean the build folder before the release");
   const page = await h.openApp(context);
+  await openMissions(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(history(page)).toBeHidden();
   await allMissions(page).click();
@@ -171,6 +174,7 @@ test("on a phone the history is a sheet over the page, and picking a mission or 
   const id = await finish("Summarize the pilot calls");
   await ask("Clean the build folder before the release");
   const page = await h.openApp(context);
+  await openMissions(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await allMissions(page).click();
   await expect(history(page).getByRole("link", { name: /^Summarize the pilot calls/ })).toBeInViewport();
@@ -192,6 +196,7 @@ test("the box asks nothing until you write, and Hebrew missions read right to le
   await ask("לנקות את תיקיית הבנייה לפני השחרור");
   await ask("לפרסם את הסיכום הלילי של הצוות");
   const page = await h.openApp(context);
+  await openMissions(page);
   const form = page.getByRole("form", { name: "Command" });
   const box = form.getByRole("textbox", { name: "What should Agentic OS do?" });
   for (const [name, width, height] of sizes) {
