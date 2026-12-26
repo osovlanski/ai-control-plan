@@ -42,7 +42,7 @@ export function partEffort(effort: string | null, appliesEffort: boolean): strin
 /** Pure: which model runs a part, or why none is named yet. */
 export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal" | "expected">): string {
   if (p.proposal) return `${modelName(p.proposal.model)} on ${p.proposal.assistantId}`;
-  if (p.expected && p.modelStatus !== "ranked") return `${modelName(p.expected.model)} on ${p.expected.assistantId} (${DEFAULTED[p.modelStatus]})`;
+  if (p.expected && p.modelStatus !== "ranked") return `${modelName(p.expected.model)} on ${p.expected.assistantId} (${p.expected.because === "task-size" ? (p.expected.size ?? "small") === "small" ? "small, low-risk part" : `${p.expected.size} part` : DEFAULTED[p.modelStatus]})`;
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
@@ -225,7 +225,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
       <span className="fine-print">
         {p.dependsOn.length ? `After ${p.dependsOn.map(d => PART_NAMES[d]).join(" and ")}` : "First"}
         {p.readOnly ? " · read only" : ""}
-        {partEffort(p.effort, appliesEffort)}
+        {partEffort(p.proposal?.effort ?? p.expected?.effort ?? p.effort, appliesEffort)}
       </span>
     </li>)}
       {review && <li>

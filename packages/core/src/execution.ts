@@ -79,9 +79,14 @@ export interface ExecutionPolicy {
    * `approvalWaitMs` (A4, owner decision 2026-12-12): the total time this run may spend awaiting
    * approval answers. That time does not count against `hardMs`; once it is used up, a pending
    * approval expires and the run is cancelled (never approved). Absent = approval waits count
-   * against `hardMs`, as before. So the run's wall-clock ceiling is `hardMs + approvalWaitMs`.
+   * against `hardMs`, as before.
+   *
+   * `verificationMs`: the plane's own checks have this much time of their own, counted from when
+   * the assistant finished; they cost no quota, and `hardMs` bounds the assistant. Absent = the
+   * checks count against `hardMs`, as before. So the run's wall-clock ceiling is
+   * `hardMs + approvalWaitMs + verificationMs`.
    */
-  timeout: { idleMs?: number; hardMs: number; approvalWaitMs?: number };
+  timeout: { idleMs?: number; hardMs: number; approvalWaitMs?: number; verificationMs?: number };
   /** Existing type. The Harness enforces; the Control Plane defines. */
   approval: PermissionPolicy;
   tools: ToolPolicy;
@@ -392,6 +397,11 @@ export interface HandoffEnvelope {
    */
   checkpointId: string;
   objective: string;
+  /**
+   * What the person wrote to the earlier sessions of this task, oldest first. Instructions, like
+   * the objective. Absent when there is none, and on envelopes written before the field existed.
+   */
+  personMessages?: string[];
   currentSubtask?: string;
   completedActions: string[];
   outstanding: string[];

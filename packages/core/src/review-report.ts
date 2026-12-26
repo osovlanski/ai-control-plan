@@ -219,7 +219,8 @@ export interface TaskReview {
   completedAt: string | null;
   /** The assistants whose work was reviewed: everyone who ran on the target before the review began. */
   implementers: string[];
-  requested: { assistantId: string };
+  /** What the plane asked for. The model and effort of the last run; null when it named none, or has not run. */
+  requested: { assistantId: string; model: string | null; effort: string | null };
   /** What really ran. The model is provider evidence only; null when the provider did not report one. */
   observed: { assistantIds: string[]; model: string | null };
   /** True only when every model that reviewed is known to come from another vendor than every implementer. */
@@ -247,4 +248,11 @@ export interface TaskReviews {
   /** API 2.52: the newest review loop over this work. */
   loop: ReviewLoop | null;
   reviews: TaskReview[];
+}
+
+/** The reviewer's model as a person reads it: what the provider reported, else what the plane asked for, said as such. */
+export function reviewModel(r: Pick<TaskReview, "requested" | "observed">): string {
+  const effort = r.requested.effort ? `, ${r.requested.effort} effort` : "";
+  if (r.observed.model) return `${r.observed.model}${effort}`;
+  return r.requested.model ? `asked for ${r.requested.model}${effort}` : "model not reported";
 }

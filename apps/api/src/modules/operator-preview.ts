@@ -1,4 +1,4 @@
-import { classifyTask, effortLevelFor, redactSecrets, winnerClarity, type TaskIntent } from "@agent-plane/core";
+import { classifyTask, effortLevelFor, redactSecrets, sizeOf, winnerClarity, type SizedTask, type TaskEffortLevel, type TaskIntent } from "@agent-plane/core";
 import type { PreviewRecommender } from "./operator-preview-models.js";
 import { PHASE_PROFILES, decomposePrompt, phaseIntent } from "./operator-decomposition.js";
 import { previewPromptPlan } from "./operator-planner.js";
@@ -6,7 +6,9 @@ import { previewPromptPlan } from "./operator-planner.js";
 /** Longest goal the preview reads. Same bound as the CLI `/plan` and `decomposePrompt`. */
 export const OPERATOR_PREVIEW_MAX_GOAL = 4096;
 
-type Effort = "low" | "medium" | "high";
+type Effort = TaskEffortLevel;
+/** The level one assistant's own size table gives (`ownEffort`), where it differs from the plan's. */
+export type AssistantEffort = (assistantId: string, profile: TaskIntent["profile"], task: SizedTask, level: Effort) => Effort;
 type Phase = {
   /** The whole request, scored as one task. */
   id: "single" | "code" | "tests" | "review" | "docs";
@@ -29,12 +31,12 @@ type Phase = {
  * `none / no-baseline-route`. Nothing here reads a task, calls a provider or writes. Goal text is
  * data: it is matched, never executed.
  */
-export function operatorPreview(goal: string, nowMs: number, recommend?: PreviewRecommender) {
+export function operatorPreview(goal: string, nowMs: number, recommend?: PreviewRecommender, effortOn: AssistantEffort = (_id, _profile, _task, level) => level) {
   if (!goal.trim() || goal.length > OPERATOR_PREVIEW_MAX_GOAL) throw new Error("Invalid goal");
   const { summary, steps, reason: decomposition } = decomposePrompt(goal);
   // The legacy classifier can label a whole request "review" only because it ends in a review. Never
   // let that approve an edit: a model is withheld for any edit whose classification is not coding.
-  const hint = (id: Phase["id"], text: string, edit: boolean): Phase => {
+  const hint = (id: Phase["id"], text: string, edit: boolean, own = text): Phase => {
     // Each phase is scored under its own profile (PHASE_PROFILES); the whole request keeps `auto`.
     const intent: TaskIntent = { goal: text, profile: id === "single" ? "auto" : PHASE_PROFILES[id], constraints: [] };
     const classification = classifyTask(intent);
@@ -42,7 +44,9 @@ export function operatorPreview(goal: string, nowMs: number, recommend?: Preview
     // allowed to cover an edit.
     const allowed = id === "docs" ? classification.taskKind !== "review" : classification.taskKind === "coding";
     if (edit && !allowed) return { id, effort: null, modelStatus: "withheld-classification", proposal: null };
-    const effort = effortLevelFor(intent.profile, classification).level;
+    // The size is read from the part's own words, as at launch, not from the verb added for the classifier.
+    const task = sizeOf({ ...intent, goal: own });
+    const effort = effortLevelFor(intent.profile, classification, task).level;
     const rec = recommend?.(intent);
     if (!rec) return { id, effort, modelStatus: "no-evidence", proposal: null };
     // Speed and price say nothing about whether a model can do the work, so a coding or review part
@@ -54,13 +58,13 @@ export function operatorPreview(goal: string, nowMs: number, recommend?: Preview
     const seen = winner.dimensions.map(d => d.prior?.observedAt).filter((t): t is string => !!t).sort();
     return {
       id, effort, modelStatus: "ranked",
-      proposal: { assistantId: String(winner.assistantId), model: winner.selector, effort },
+      proposal: { assistantId: String(winner.assistantId), model: winner.selector, effort: effortOn(String(winner.assistantId), intent.profile, task, effort) },
       ...(seen.length ? { evidenceAt: seen[seen.length - 1] } : {}),
     };
   };
   const hasEdit = steps.some(s => !s.readOnly);
   const single = hint("single", summary, hasEdit);
-  const children = steps.map(s => ({ step: s, ...hint(s.id, phaseIntent(s.id, s.goal), !s.readOnly) }));
+  const children = steps.map(s => ({ step: s, ...hint(s.id, phaseIntent(s.id, s.goal), !s.readOnly, s.goal) }));
 
   // No scoped snapshot: previewPromptPlan sees no observations and no shadow choices, so it can only
   // answer `none`. Using it keeps the recommendation vocabulary in one place.

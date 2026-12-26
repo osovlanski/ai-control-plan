@@ -143,6 +143,7 @@ describe("one attempt end to end", () => {
     const policy = policyOf(run!.execution_request_id);
     expect(policy.runAs).toBe("agent");
     expect(policy.timeout.hardMs).toBe(30 * MIN);
+    expect(policy.timeout).not.toHaveProperty("verificationMs");
     expect(sessionNotes(run!.id)).toEqual([expect.objectContaining({ note: "launch_admitted", admittedMs: 90 * MIN })]);
     expect(sessionNotes(run!.id)[0]!.remainingMs).toBeLessThanOrEqual(30 * MIN);
     expect(attempt(attemptId)).toMatchObject({ state: "settled", deadlineBound: "budget", deadlineAt: at(instant + 90 * MIN) });

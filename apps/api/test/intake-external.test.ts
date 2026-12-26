@@ -9,7 +9,9 @@ it("matches the pinned model on synthetic text", () => {
   const pinned = fitLocalModel();
   expect(frozen.grams).toBe(pinned.grams);
   for (const goal of [one.goal, "בדוק את התיקון", "unknown", "חקור את שגיאת API"]) {
-    expect(frozen.score(goal)).toEqual(pinned.score(goal));
+    const { margin, ...rest } = pinned.score(goal);
+    // The stored model was trained on x86; training again on ARM (the box) differs in the last digits.
+    expect(frozen.score(goal)).toEqual({ ...rest, margin: expect.closeTo(margin, 9) });
   }
 });
 

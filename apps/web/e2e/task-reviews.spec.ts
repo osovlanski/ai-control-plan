@@ -20,8 +20,8 @@ test.beforeEach(async ({ context }) => {
   git("add", ".");
   git("commit", "-qm", "base");
   h = await boot(4207, "task-reviews", {
-    [A]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [B]: { provider: "fake", options: { harness: "codex", reviewIsolation: true } },
-  }, undefined, (c) => { c.repoAllowlist = [repo]; c.execution.harnessModes.single = true; });
+    [A]: { provider: "fake", options: { harness: "claude-code", reviewIsolation: true } }, [B]: { provider: "fake", options: { harness: "codex", reviewIsolation: true, modelEffort: true, models: [{ id: "default" }, { id: "gpt-6.2-sol" }] } },
+  }, undefined, (c) => { c.repoAllowlist = [repo]; c.execution.harnessModes.single = true; c.models.selection.applyEffort = true; });
   errors = [];
   context.on("page", page => {
     page.on("pageerror", error => errors.push(error.message));
@@ -59,6 +59,7 @@ test("shows the plane's verdict over the reviewer's score, and leads the review 
   await expect(item).toContainText("10 of 10 (trend only, not part of the verdict)");
   await expect(item.locator("[data-severity]").first()).toContainText("Wrong name.");
   await expect(item).toContainText("Yes, another vendor's model");
+  await expect(item).toContainText("gpt-6.2-sol, medium effort");
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

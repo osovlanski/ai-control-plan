@@ -36,6 +36,13 @@ function block(head: string, lines: CodeLine[]): CodeBlock {
   return { head, lines: lines.slice(0, MAX_LINES), more: Math.max(0, lines.length - MAX_LINES) };
 }
 
+/** A command's output opens with what it did and ends with how it went, so a long one gives up its middle. */
+function outputLines(output: string): CodeLine[] {
+  const lines = linesOf(output), start = MAX_LINES / 3, left = lines.length - MAX_LINES;
+  const shown = left <= 0 ? lines : [...lines.slice(0, start), `… ${left + 1} more lines …`, ...lines.slice(start + left + 1)];
+  return shown.map(text => ({ sign: " ", text }));
+}
+
 /** The lines one replacement changed: what is the same at both ends stays as context, up to three lines a side. */
 export function changedLines(before: string, after: string): CodeLine[] {
   const a = linesOf(before), b = linesOf(after);
@@ -115,7 +122,7 @@ function toolStep(id: string, started: TaskEvent, result: TaskEvent | undefined,
   if (RUN.test(tool)) {
     const command = str(payload.command) || str(input.command), about = str(input.description);
     return { ...base, kind: "run", title: about || "Ran a command", live: "Running a command",
-      ...(command ? { block: block(`$ ${command}`, linesOf(str(end.output)).map(text => ({ sign: " ", text }))) } : {}) };
+      ...(command ? { block: block(`$ ${command}`, outputLines(str(end.output))) } : {}) };
   }
   if (tool === "AskUserQuestion") return { ...base, kind: "asked", title: "Asked you a question", live: "Asking you a question" };
   const [, server, action] = /^mcp(?:__|:)(.+?)(?:__|\.)(.+)$/.exec(tool) ?? [];

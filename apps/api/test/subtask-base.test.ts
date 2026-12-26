@@ -140,6 +140,25 @@ describe.each([false, true])("a dependent subtask's starting point (Harness=%s)"
     expect(events(tests, "dependency.base")).toEqual([{ missing: [code] }]);
   });
 
+  it("a task that waits on nobody starts from origin's current commit", async () => {
+    await boot(harness);
+    const old = git("rev-parse", "HEAD"), origin = join(rig.repo, ".git", "origin.git");
+    execFileSync("git", ["clone", "-q", "--bare", rig.repo, origin], { stdio: "pipe" });
+    git("remote", "add", "origin", origin);
+    git("commit", "-q", "--allow-empty", "-m", "newer");
+    const current = git("rev-parse", "HEAD");
+    git("push", "-q", "origin", "HEAD");
+    git("update-ref", `refs/remotes/origin/${git("branch", "--show-current")}`, old); // as after an old clone
+    git("reset", "-q", "--hard", old);
+
+    const plain = rig.built.tasks.create({ goal: "part=code", repoPath: rig.repo }).taskId;
+    expect(await rig.built.orchestrator.plannedBase(plain)).toBe(current);
+    await start(plain);
+    await until(plain, "COMPLETED");
+    expect(rig.built.tasks.get(plain)!.base_ref).toBe(current);
+    expect(git("rev-parse", "HEAD")).toBe(old); // the owner's checkout never moves
+  });
+
   it("leaves a task that is not a subtask where it was: a dependency wait only orders it", async () => {
     await boot(harness);
     const code = rig.built.tasks.create({ goal: "part=code", repoPath: rig.repo }).taskId;

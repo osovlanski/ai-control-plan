@@ -411,7 +411,8 @@ export class ReviewService {
     const criteria = JSON.parse(r.criteria_json) as ReviewCriterion[];
     const report = reportOf(r);
     const reviewers = this.implementersOf(r.review_task_id); // same question about the review task: who really ran
-    const model = this.d.db.prepare("SELECT model_resolved FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(r.review_task_id) as { model_resolved: string | null } | undefined;
+    const run = this.d.db.prepare("SELECT model_resolved, model_requested, effort_reported, effort_reported_source FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(r.review_task_id) as
+      { model_resolved: string | null; model_requested: string | null; effort_reported: string | null; effort_reported_source: string | null } | undefined;
     const vendors = new Set(implementers.map((i) => i.vendor));
     const independent = reviewers.length > 0 && implementers.length > 0 && !vendors.has(null) && reviewers.every((v) => v.vendor !== null && !vendors.has(v.vendor));
     const checks = this.checksAt(r.target_task_id, r.reviewed_sha);
@@ -419,8 +420,8 @@ export class ReviewService {
       id: r.id, targetTaskId: r.target_task_id, reviewTaskId: r.review_task_id, baseSha: r.base_sha, reviewedSha: r.reviewed_sha, round: r.round,
       state: r.state, reason: r.reason, createdAt: r.created_at, completedAt: r.completed_at,
       implementers: [...new Set(implementers.map((i) => i.assistantId))],
-      requested: { assistantId: r.requested_assistant_id },
-      observed: { assistantIds: [...new Set(reviewers.map((v) => v.assistantId))], model: model?.model_resolved ?? null },
+      requested: { assistantId: r.requested_assistant_id, model: run?.model_requested ?? null, effort: run?.effort_reported_source === "applied" ? run.effort_reported : null },
+      observed: { assistantIds: [...new Set(reviewers.map((v) => v.assistantId))], model: run?.model_resolved ?? null },
       independent, freshness: latestSha === null ? "unknown" : latestSha === r.reviewed_sha ? "current" : "stale",
       diffTruncated: r.diff_truncated === 1, criteria, checks, report,
       verdict: reviewVerdict({ state: r.state, reason: r.reason, report, criteria, checks }),

@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  classifyTask, effortLevelFor, isOperatorProposal, type OperatorProposal, type TaskIntent,
+  classifyTask, effortLevelFor, isOperatorProposal, sizeOf, type OperatorProposal, type TaskIntent,
 } from "@agent-plane/core";
 import { decomposePrompt, phaseIntent } from "../../api/src/modules/operator-decomposition.js";
 import { replayJointRoute, type JointRouteInput } from "../../api/src/modules/operator-joint-routing.js";
@@ -62,7 +62,7 @@ export function shellPlan(prompt: string, context: Context, now = Date.now()) {
     const intent: TaskIntent = { goal, profile: "auto", constraints: [],
       ...(context.repo ? { repository: { path: context.repo } } : {}) };
     const classification = classifyTask(intent);
-    const level = effortLevelFor(intent.profile, classification).level;
+    const level = effortLevelFor(intent.profile, classification, sizeOf(intent)).level;
     let hint = "model unavailable, suggested effort " + level;
     // The legacy classifier can label the whole request "review" solely
     // because it ends in a review. Never apply that approval to an edit.

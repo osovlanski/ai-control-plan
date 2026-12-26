@@ -651,13 +651,15 @@ function requestVerification(
   const specs = safeObjectJson(row.verification);
   const policy = safeObjectJson(row.policy);
   const timeout = !Array.isArray(policy) && policy && typeof policy === "object"
-    ? (policy as { timeout?: { hardMs?: unknown; approvalWaitMs?: unknown } }).timeout
+    ? (policy as { timeout?: { hardMs?: unknown; approvalWaitMs?: unknown; verificationMs?: unknown } }).timeout
     : undefined;
-  const hardMs = timeout?.hardMs;
+  // The checks' own time starts when the assistant finished, which no row says exactly; the end of both is certain.
+  const checksMs = typeof timeout?.verificationMs === "number" && timeout.verificationMs > 0 ? timeout.verificationMs : 0;
+  const hardMs = typeof timeout?.hardMs === "number" ? timeout.hardMs + checksMs : undefined;
   const approvalWaitMs = timeout?.approvalWaitMs;
   return {
     specs: Array.isArray(specs) ? specs.filter(isVerificationSpec) : [],
-    ...(typeof hardMs === "number" && Number.isFinite(hardMs) && hardMs >= 0 ? { hardMs } : {}),
+    ...(hardMs !== undefined && Number.isFinite(hardMs) && hardMs >= 0 ? { hardMs } : {}),
     ...(typeof approvalWaitMs === "number" && Number.isFinite(approvalWaitMs) && approvalWaitMs > 0 ? { approvalWaitMs } : {}),
     ...(row.started_at ? { startedAt: row.started_at } : {}),
   };

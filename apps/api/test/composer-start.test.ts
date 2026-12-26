@@ -287,7 +287,7 @@ describe("POST /api/tasks/:id/start with composer.enabled false", () => {
     const request = executionRequest(id);
     expect(request.composition_revision_id).toBeNull();
     expect(request.policy).toEqual({
-      budget: { enforcement: "advisory" }, timeout: { hardMs: 30 * 60 * 1000, approvalWaitMs: 2 * 3_600_000 }, approval: { mode: "auto-approve" },
+      budget: { enforcement: "advisory" }, timeout: { hardMs: 30 * 60 * 1000, approvalWaitMs: 2 * 3_600_000, verificationMs: 3_600_000 }, approval: { mode: "auto-approve" },
       tools: { mode: "audit" }, checkpoint: { onSoftLimit: true }, isolation: { required: "ambient" },
     });
     // The serialized body is the pre-S5 shape (route explanation, chosen assistant, run) plus the
@@ -520,7 +520,7 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect(request.policy.approval).toEqual({ mode: "prompt-on-escalation" });
     // Fake declares no usageReporting, and a cost cap is never bounded: both caps are advisory.
     expect(request.policy.budget).toEqual({ maxTokens: 5000, maxCostUsd: 2.5, enforcement: "advisory" });
-    expect(request.policy.timeout).toEqual({ hardMs: 60_000, approvalWaitMs: 2 * 3_600_000 });
+    expect(request.policy.timeout).toEqual({ hardMs: 60_000, approvalWaitMs: 2 * 3_600_000, verificationMs: 3_600_000 });
     const stored = db.prepare("SELECT canonical_projection FROM execution_requests WHERE task_id = ?").get(id) as { canonical_projection: string };
     expect(stored.canonical_projection).toContain(`CR-${id}-1`);
     await built!.orchestrator.waitForSettled(id);

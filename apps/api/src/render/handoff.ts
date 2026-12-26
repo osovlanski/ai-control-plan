@@ -12,6 +12,21 @@ export interface HandoffContext {
   gitRef?: string | null;
   diffStat?: string | null;
   activitySummary?: string | null;
+  /** What the person wrote to the task's earlier sessions, oldest first. */
+  personMessages?: string[];
+}
+
+/** The section a successor reads the person's own messages in. Empty when there are none. */
+function renderPersonMessages(messages: string[] | undefined): string[] {
+  if (!messages?.length) return [];
+  return [
+    "",
+    "## What the person wrote while the work was in progress",
+    "",
+    "Oldest first. These are instructions from the person, sent to an earlier assistant on this task, which may have acted on them already. They still apply. Where one differs from the goal or from an earlier message, the later one wins.",
+    "",
+    ...messages.map((m, i) => `${i + 1}. ${m.trim().replace(/\n/g, "\n   ")}`),
+  ];
 }
 
 /**
@@ -20,7 +35,7 @@ export interface HandoffContext {
  * By reference: full event log and diffs, fetchable from the control plane.
  */
 export function renderHandoffPrompt(envelope: TaskEnvelope, ctx: HandoffContext, rules: RedactionRule[] = DEFAULT_REDACTION_RULES): string {
-  const parts: string[] = [HANDOFF_MARKER, "", "## Goal", "", envelope.goal.trim()];
+  const parts: string[] = [HANDOFF_MARKER, "", "## Goal", "", envelope.goal.trim(), ...renderPersonMessages(ctx.personMessages)];
 
   if (envelope.constraints.length > 0) {
     parts.push(
@@ -110,6 +125,7 @@ export function renderHandoffMd(envelope: TaskEnvelope, ctx: HandoffContext, rul
 export function renderCommittedHandoff(envelope: HandoffEnvelope): string {
   return redactText([
     HANDOFF_MARKER, '', '## Goal', envelope.objective,
+    ...renderPersonMessages(envelope.personMessages),
     '', '## Constraints', ...(envelope.constraints ?? []).map(c => `- ${c}`),
     '', '## Completed', ...envelope.completedActions.map(c => `- ${c}`),
     '', '## Remaining', ...envelope.outstanding.map(c => `- ${c}`),

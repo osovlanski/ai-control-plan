@@ -68,7 +68,7 @@ describe("Codex honours the workspace approval mode", () => {
     for await (const _ of adapter.events(handle)) void _;
     const argv = JSON.parse(readFileSync(argvFile, "utf8")) as string[];
     expect(flag(argv, "--sandbox")).toBe("read-only");
-    expect(argv.slice(-2)).toEqual(["resume", "t"]);
+    expect(argv.slice(-3)).toEqual(["resume", "--", "t"]);
   });
 
   it("refuses prompt-on-escalation before launching anything (SDK, resume, app-server)", async () => {

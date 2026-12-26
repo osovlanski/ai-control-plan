@@ -5,8 +5,8 @@
  * runs it only with `probePromptInput`. It does not make Codex `full`: `~/.codex` is still
  * visible to the real run.
  *
- * Probe facts (codex 0.154.0):
- * - With `-c developer_instructions="X"` the first developer message's first `input_text` is X.
+ * Probe facts (codex 0.179.0):
+ * - With `-c developer_instructions="X"` one `input_text` of a developer message is exactly X.
  * - It reads CODEX_HOME and the cwd's AGENTS.md, so it runs with a scratch CODEX_HOME, HOME and
  *   cwd and an environment holding only PATH, HOME and CODEX_HOME. No secret value reaches it.
  * - It starts every configured MCP server. The probe therefore omits `mcp_servers`: verify must
@@ -41,7 +41,7 @@ export function codexProfileConfig(base: CodexConfig | undefined, launch: CodexL
 }
 
 /**
- * `--config key=value` arguments for a config object, rendered the way @openai/codex-sdk 0.154
+ * `--config key=value` arguments for a config object, rendered the way @openai/codex-sdk 0.179
  * renders its `config` option (dotted paths, TOML values via JSON strings). The SDK does not
  * export its serializer; a test pins this against the argv the SDK actually spawns.
  */
@@ -129,10 +129,11 @@ export async function probeCodexProfile(profile: ProvisionedProfile, options: Co
   if (!messages) return checks;
 
   const instructions = launch.config.developer_instructions;
-  const firstDeveloper = messages.find((m) => m.role === "developer")?.texts[0];
+  // Not the first one: since 0.179 a model's own base instructions may come before it as a developer input too.
+  const given = messages.some((m) => m.role === "developer" && m.texts.some((t) => t === instructions));
   if (instructions !== undefined) {
-    checks.push({ name: "prompt_input_instructions", ok: firstDeveloper === instructions,
-      detail: firstDeveloper === instructions ? "developer_instructions are the first developer input, verbatim" : "the first developer input is not the profile's developer_instructions" });
+    checks.push({ name: "prompt_input_instructions", ok: given,
+      detail: given ? "developer_instructions are a developer input, verbatim" : "no developer input is the profile's developer_instructions" });
   }
   // Bundle text appears once, where the profile put it, and nowhere else.
   const texts = messages.flatMap((m) => m.texts);

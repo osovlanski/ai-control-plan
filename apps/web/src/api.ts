@@ -285,6 +285,8 @@ export interface TaskSummary {
   updatedAt: string;
 }
 
+export type TaskSizeName = "small" | "normal" | "hard";
+
 export interface RoutingExplanation {
   origin?: string;
   candidates: Array<{
@@ -299,6 +301,8 @@ export interface RoutingExplanation {
   userOverride?: string;
   /** K13 model recommendation, recorded on the decision (§4.4.3). */
   modelRecommendation?: ModelRecommendation;
+  /** The task's size (API 2.62; `size` since 2.63, `effort` since 2.64). With a selector, an unpinned run uses that model. */
+  taskSize?: { small: boolean; size?: TaskSizeName; rule: string; selector?: string; effort?: string };
 }
 
 export interface TaskEvent {
@@ -511,9 +515,9 @@ export interface OperatorPlanPart {
   dependsOn: OperatorPlanPart["id"][];
   effort: "low" | "medium" | "high" | null;
   modelStatus: "ranked" | "no-clear-winner" | "no-evidence" | "withheld-classification";
-  proposal: { assistantId: string; model: string } | null;
+  proposal: { assistantId: string; model: string; effort?: string | null } | null;
   /** API 2.58: what a part without a proposal would run on, as things stand. */
-  expected?: { assistantId: string; model: string } | null;
+  expected?: { assistantId: string; model: string; because?: "task-size"; size?: TaskSizeName; effort?: string } | null;
 }
 export interface OperatorPlan {
   taskId: string;

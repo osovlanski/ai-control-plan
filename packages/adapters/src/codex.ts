@@ -4,7 +4,7 @@ import { codexTerminalError } from "./codex-terminal-error.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Codex, type CodexOptions, type Thread, type ThreadEvent, type ThreadItem, type Usage } from "@openai/codex-sdk";
+import { Codex, type CodexOptions, type ModelReasoningEffort, type Thread, type ThreadEvent, type ThreadItem, type Usage } from "@openai/codex-sdk";
 import type {
   AgentAdapter,
   ProvisionedProfile,
@@ -19,13 +19,13 @@ import type {
   RunId,
   RunSpec,
 } from "@agent-plane/core";
-import { newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
+import { isCodexEffort, newRunId, NotSupportedError, ProvisioningError } from "@agent-plane/core";
 import { CodexAppServerRuntime } from "./codex-app-server-runtime.js";
 import { codexProfileConfig, probeCodexProfile, type CodexProbeRun } from "./codex-probe.js";
 import { codexSdkBinary, codexSdkPath } from "./codex-sdk-binary.js";
 import { codexPermissions } from "./codex-permissions.js";
 import { EventQueue } from "./event-queue.js";
-import { keptText } from "./kept-text.js";
+import { keptOutput } from "./kept-text.js";
 import { CODEX_REVIEW_CONFIG, codexReviewLauncher, requireReviewable } from "./review-isolation.js";
 import { codexProvisioningPlan, disposeProfileDir, materializeProfile, mcpSecretEnv, requireProfileHarness, verifyProfileOnDisk } from "./provisioning.js";
 
@@ -34,11 +34,13 @@ interface CodexRunState {
   abort: AbortController;
   /** The thread this run continues, when it is a resume. */
   resumedThread?: string;
+  /** The last `error` event. Codex also sends one for each reconnect, so only the end of the stream says it was final. */
+  lastError?: string;
   /** Removes what the launch wrote for this run alone (a review's launcher). */
   cleanup?: () => void;
 }
 
-/** A `turn.completed` usage figure: at SDK 0.154 the thread's running total, not the turn's. */
+/** A `turn.completed` usage figure: for one `codex exec`, the thread's running total, not the turn's (SDK 0.179). */
 interface ThreadTotals { input: number; cached: number; cacheWrite: number; output: number; reasoning: number }
 
 const ZERO_TOTALS: ThreadTotals = { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 };
@@ -68,11 +70,11 @@ export interface CodexAdapterOptions {
  * OpenAI Codex adapter over @openai/codex-sdk (JSONL event stream) by default.
  * The opt-in app-server path owns execution and the separate input contract.
  *
- * Honesty notes (verified against SDK 0.149 type declarations):
+ * Honesty notes (verified against SDK 0.179 type declarations):
  * - Usage arrives once per run via turn.completed — mapped to usage.updated. Despite the SDK's
- *   "during the turn" doc, codex exec fills it from the thread's running total
- *   (`usage_from_last_total`, rust-v0.154.0), and a resumed thread is seeded with its earlier
- *   total from the rollout. So the adapter counts the run's share: the total minus the total it
+ *   "during the turn" doc, codex exec counts from zero in each process, and a resumed thread starts
+ *   at its earlier total from the rollout, so the figure is the thread's running total (checked on
+ *   0.154.0 and 0.179.0). So the adapter counts the run's share: the total minus the total it
  *   last saw for that thread, or nothing when a resumed thread has no baseline in this process.
  * - The SDK layer exposes NO rate_limits/quota-percent payload, so the SDK
  *   path reports reportsLimits: false; limit *hits* are still detected by
@@ -142,7 +144,7 @@ export class CodexAdapter implements AgentAdapter {
       // turn's, so it stays uncounted. No `usageReporting` contract: a token cap stays advisory.
       harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
         processIsolation: "none", provisioning: this.options.profiledCodex ? "full" : this.appServer ? "none" : "partial",
-        ...(this.canIsolateReview() ? { reviewIsolation: true } : {}),
+        ...(this.canIsolateReview() ? { reviewIsolation: true, modelEffort: true } : {}),
         ...(this.options.profiledCodex ? { provisioningContractVersion: "codex-profile-v1", agentUser: !!this.options.agentLauncher } : {}) },
       // M14 K9: `turn.completed` token accounting is NOT established as live
       // context occupancy, and this SDK layer exposes no context-usage payload.
@@ -259,17 +261,17 @@ export class CodexAdapter implements AgentAdapter {
       if (launch?.harness === "codex" && Object.keys(mcpSecretEnv(run.profile!, run.secretEnv)).length) {
         throw new NotSupportedError("MCP secret environment in isolated Codex home");
       }
-      return new Codex({ ...this.options.codex, env, config: {
+      return oneTurnCodex({ ...this.options.codex, env, config: {
         ...config, forced_login_method: "chatgpt", cli_auth_credentials_store: "file",
       } });
     }
     if (!launch || launch.harness !== "codex") {
       // OpenRouter's lifecycle checks the current package layout. Its next launch must resolve it again.
-      if (this.options.provider === "openrouter") return new Codex(this.options.codex);
-      return this.codex ??= new Codex(this.options.codex);
+      if (this.options.provider === "openrouter") return oneTurnCodex(this.options.codex);
+      return this.codex ??= oneTurnCodex(this.options.codex);
     }
     const secretEnv = mcpSecretEnv(run.profile, run.secretEnv);
-    return new Codex({
+    return oneTurnCodex({
       ...this.options.codex,
       config: codexProfileConfig(this.options.codex?.config, launch, run.profile?.root),
       ...(Object.keys(secretEnv).length > 0 ? { env: { ...(this.options.codex?.env ?? inheritedEnv()), ...secretEnv } } : {}),
@@ -277,9 +279,11 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   private threadOptions(run: RunSpec) {
+    if (run.effort !== undefined && !isCodexEffort(run.effort)) throw new Error(`effort ${JSON.stringify(run.effort)} is not a Codex effort`);
     return {
       workingDirectory: run.workdir,
       model: run.model?.id === "default" ? undefined : run.model?.id,
+      ...(run.effort !== undefined ? { modelReasoningEffort: run.effort as ModelReasoningEffort } : {}),
       // Sandbox is the safety boundary; interactive approvals are not part of
       // this SDK's typed surface, so escalations are simply unavailable.
       ...codexPermissions(run.permissionPolicy),
@@ -313,23 +317,26 @@ export class CodexAdapter implements AgentAdapter {
       }
       // A stream that closes without `turn.completed` or `turn.failed` has no outcome to report.
       // It is never a success (Agent Runtime Registry PR 4, conformance check: completion).
-      if (!ended) {
+      if (!ended && state.lastError !== undefined) this.endWithError(state.lastError, emit);
+      else if (!ended) {
         emit({ type: "error", summary: "Codex stream closed without a terminal turn event" });
         emit({ type: "run.ended", summary: "Stream closed without a result", payload: { ok: false, reason: "no_terminal_event" } });
       }
       state.queue.end();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (classifyLimit(message)) {
-        emit({ type: "limit.hit", summary: `Provider limit: ${truncate(message)}`, raw: { message } });
-      }
-      emit(codexTerminalError(message, { message }));
-      emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
+      // The process says only that it exited. What it reported last says why.
+      this.endWithError((!ended && state.lastError) || (err instanceof Error ? err.message : String(err)), emit);
       state.queue.end();
     } finally {
       state.cleanup?.();
       this.runs.delete(String(runId));
     }
+  }
+
+  private endWithError(message: string, emit: (e: Omit<NormalizedEvent, "runId" | "ts">) => void): void {
+    if (classifyLimit(message)) emit({ type: "limit.hit", summary: `Provider limit: ${truncate(message)}`, raw: { message } });
+    emit(codexTerminalError(message, { message }));
+    emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
   }
 
   /** Returns true when the event terminated the run. */
@@ -378,14 +385,11 @@ export class CodexAdapter implements AgentAdapter {
         emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
         return true;
       }
-      case "error": {
-        if (classifyLimit(event.message)) {
-          emit({ type: "limit.hit", summary: `Provider limit: ${truncate(event.message)}`, raw: event });
-        }
-        emit(codexTerminalError(event.message, event));
-        emit({ type: "run.ended", summary: "Run ended with error", payload: { ok: false } });
-        return true;
-      }
+      case "error":
+        // Not the end: Codex reconnects and goes on. A turn that really failed says `turn.failed`.
+        state.lastError = event.message;
+        emit({ type: "error", summary: truncate(event.message), payload: { fatal: false }, raw: event });
+        return false;
       default:
         return false;
     }
@@ -446,7 +450,7 @@ export class CodexAdapter implements AgentAdapter {
             tool: "shell",
             command: item.command,
             exitCode: item.exit_code,
-            output: keptText(item.aggregated_output, "end"),
+            output: keptOutput(item.aggregated_output),
           },
         });
         return;
@@ -486,6 +490,12 @@ export class CodexAdapter implements AgentAdapter {
     if (this.appServer) return this.appServer.cancel(handle);
     this.runs.get(handle.runId)?.abort.abort();
   }
+}
+
+/** A run is one turn. Since 0.179 `codex exec` goes on by itself, turn after turn, while the thread has an open goal. */
+function oneTurnCodex(options: CodexOptions = {}): Codex {
+  const features = options.config?.features;
+  return new Codex({ ...options, config: { ...options.config, features: { ...(typeof features === "object" && !Array.isArray(features) ? features : {}), goals: false } } });
 }
 
 function detectAuth(authEnvVars?: string[]): CapabilityManifest["core"]["auth"] {

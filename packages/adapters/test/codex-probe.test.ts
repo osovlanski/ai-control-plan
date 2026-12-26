@@ -70,7 +70,7 @@ afterEach(() => {
   else process.env.EXAMPLE_TOKEN = savedToken;
 });
 describe("probeCodexProfile with an injected run", () => {
-  it("passes when developer_instructions are the first developer input and nowhere else", async () => {
+  it("passes when developer_instructions are a developer input and nowhere else", async () => {
     const { run, calls } = recorder({ code: 0, stdout: rendered(INSTRUCTIONS) });
     const adapter = new CodexAdapter("codex" as AssistantId, { probePromptInput: true, probeRun: run, codex: { codexPathOverride: "/opt/codex" } });
     const verification = await adapter.verify(await provisioned(adapter, input(INSTRUCTIONS)));
@@ -87,7 +87,7 @@ describe("probeCodexProfile with an injected run", () => {
     expect(existsSync(call!.cwd)).toBe(false); // the scratch home is removed
   });
 
-  it("fails when the first developer input is not the instructions", async () => {
+  it("fails when no developer input is the instructions", async () => {
     const { run } = recorder({ code: 0, stdout: rendered("something else") });
     const adapter = new CodexAdapter("codex" as AssistantId, { probePromptInput: true, probeRun: run, codex: { codexPathOverride: "codex" } });
     const verification = await adapter.verify(await provisioned(adapter, input(INSTRUCTIONS)));

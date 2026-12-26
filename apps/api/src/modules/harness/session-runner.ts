@@ -49,6 +49,7 @@ import type {
   TerminalSessionState,
   ToolGateVerdict,
   UsagePayload,
+  VerificationCheckResult,
 } from "@agent-plane/core";
 import { DEFAULT_CONTEXT_POLICY, ProvisioningError, buildContextObservation, evaluationResult, newExecutionSessionId, outcomeOf, redactValue, toolActionFromEvent } from "@agent-plane/core";
 import { verifiedProfile } from "@agent-plane/adapters";
@@ -58,6 +59,7 @@ import type { ProviderProcessTracker } from "./provider-processes.js";
 import type { EventRecorder } from "./event-recorder.js";
 import type { ApprovalService } from "./approval-service.js";
 import { approvalGrantKey } from "./approval-memory.js";
+import { CommandChanges } from "../../repo/command-changes.js";
 import type { HandoffService } from "./handoff.js";
 import type { Db } from "../../db/index.js";
 import type { WorkspaceAuthority } from "./workspace-authority.js";
@@ -394,6 +396,9 @@ class RunContext {
   private observationSeq = 0;
   /** Wall-clock ms of the last witnessed provider auto-compaction (CR-34). */
   private lastCompactionAtMs: number | undefined;
+  /** The worktree between commands; undefined without one, or once it could not be read. */
+  private commandChanges: Promise<CommandChanges | undefined> | undefined;
+  private readonly openCommands = new Set<string>();
   /** Set by the ContextGuard when a fresh critical observation authorizes a yield (K11). */
   private contextYield: { observation: ContextObservation; reason: string } | undefined;
   private evidence: RerouteRequest["evidence"] = [];
@@ -458,8 +463,18 @@ class RunContext {
     return this.runner.d;
   }
 
-  /** A4: the hard deadline on the runner's clock, moved by the approval waits `hardMs` does not count. */
+  /** When the assistant was done and the plane's own checks took over, on the runner's clock. */
+  private checksSinceMs: number | undefined;
+  /** The checks that ended so far. */
+  private readonly endedChecks: VerificationCheckResult[] = [];
+
+  /**
+   * A4: the hard deadline on the runner's clock, moved by the approval waits `hardMs` does not count.
+   * Once the checks run, it is theirs, when the request gives them time of their own.
+   */
   private hardDeadlineMs(): number {
+    const checksMs = this.request.policy.timeout.verificationMs;
+    if (checksMs !== undefined && this.checksSinceMs !== undefined) return this.checksSinceMs + checksMs;
     return this.snapshot.startedAtMs + this.request.policy.timeout.hardMs + (this.snapshot.pausedMs ?? 0);
   }
 
@@ -654,6 +669,8 @@ class RunContext {
           this.releaseStartSlot();
           firstEvent = false;
           this.reportFirstEvent(adapter, handle);
+          const { worktree } = this.request.context;
+          if (worktree) this.commandChanges = CommandChanges.watch(worktree.repoPath, worktree.worktreePath).catch(() => undefined);
         }
         this.observe(event);
         if (event.type === "run.ended" && !graceUp) {
@@ -694,6 +711,8 @@ class RunContext {
             break;
           }
         }
+        // After the directive: nothing may wait between an event and what the guard decided about it.
+        await this.recordCommandChanges(event);
         // K9 observation only — a turn boundary (or a provider auto-compaction we
         // just witnessed) is the cue to sample live context. No intervention.
         // ponytail: samples on every assistant message; add a min-interval
@@ -721,6 +740,7 @@ class RunContext {
     } finally {
       clearInterval(heartbeat);
       if (graceTimer) clearTimeout(graceTimer);
+      void this.commandChanges?.then((watch) => watch?.close());
       // Release a still-open iterator, and report the stream closed once it is (finding 5).
       void this.closeProviderStream();
     }
@@ -1034,6 +1054,8 @@ class RunContext {
   }
 
   private async verifyThenComplete(): Promise<ExecutionResult> {
+    // An assistant that ran out its own time gets no more of it by finishing late.
+    if (this.runner.clock() < this.hardDeadlineMs()) this.checksSinceMs = this.runner.clock();
     let prepared: PreparedVerification | undefined;
     let specs = this.request.verification;
     if (this.d.verificationCoordinator) {
@@ -1047,6 +1069,7 @@ class RunContext {
         this.validatePrepared(prepared);
         specs = prepared.checks;
       } catch (error) {
+        if (error instanceof SessionFencedError) throw error;
         const check = {
           checkId: "preflight:coordinator",
           name: "verification coordination",
@@ -1089,6 +1112,7 @@ class RunContext {
         );
         verificationRun = { evaluation: stored.evaluation!, artifacts: stored.artifacts };
       } catch (error) {
+        if (error instanceof SessionFencedError) throw error; // whoever took the session settles its verification too
         if (claimed) this.interruptVerification(prepared, claimToken, "verification lifecycle failure");
         verificationRun = { evaluation: preflightEvaluation({
           checkId: "preflight:lifecycle",
@@ -1150,7 +1174,7 @@ class RunContext {
     checkpoint: ExecutionResult["checkpoint"] = { attempted: false, committed: false },
     completedVerification?: VerificationRunResult,
   ): Promise<ExecutionResult> {
-    const verificationRun = completedVerification ?? interruptedVerification(kind);
+    const verificationRun = completedVerification ?? interruptedVerification(kind, this.endedChecks);
     // requestCancel is deliberately an out-of-band durable write and bumps the
     // session version so the active owner wakes up. Rebase before recording the
     // terminal verification evidence under our still-live lease.
@@ -1246,20 +1270,27 @@ class RunContext {
         resolve(result);
       };
       const deadline = setTimeout(() => finish({ kind: "deadline" }), remaining);
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        clearInterval(cancelPoll);
+        controller.abort("failed");
+        reject(error);
+      };
       const cancelPoll = setInterval(() => {
+        if (!this.d.store.open) return;
+        // The heartbeat ended with the provider's stream, and checks can run for many minutes: without a renewal
+        // the sweeper takes the session after one lease, throws the result away and leaves the checks running.
+        if (!this.d.store.renewLease(this.sessionId, this.lease)) {
+          this.fencedReason ??= "lease lost during verification";
+          return fail(new SessionFencedError(this.sessionId, this.fencedReason));
+        }
         if (this.d.store.get(this.sessionId)?.cancelRequested) finish({ kind: "cancelled" });
       }, this.runner.pollMs);
-      void run.then(finish, (error) => {
-        // Provider registry normally contains provider errors; infrastructure
-        // failures are converted by the lifecycle catch above.
-        if (!settled) {
-          clearTimeout(deadline);
-          clearInterval(cancelPoll);
-          settled = true;
-          controller.abort("failed");
-          reject(error);
-        }
-      });
+      // Provider registry normally contains provider errors; infrastructure
+      // failures are converted by the lifecycle catch above.
+      void run.then(finish, fail);
     });
   }
 
@@ -1489,7 +1520,8 @@ class RunContext {
     const elapsedMs = this.runningMs();
     // A4: `D` is an absolute end (the window's close or the attempt budget), so no approval wait may
     // move it. The allowance is dropped: an approval wait counts against `D`, as before A4.
-    const { approvalWaitMs: _droppedPolicyWait, ...timeout } = this.request.policy.timeout;
+    // The checks count against `D` too, for the same reason.
+    const { approvalWaitMs: _droppedPolicyWait, verificationMs: _droppedChecks, ...timeout } = this.request.policy.timeout;
     const { approvalWaitMs: _droppedEnvWait, ...env } = this.request.runSpec.env;
     const { approvalWaitMs: _droppedSpecWait, ...specEnv } = spec.env;
     this.request = {
@@ -2011,6 +2043,33 @@ class RunContext {
     this.version = res.newVersion;
   }
 
+  /**
+   * After a command, one `file.changed` for each file it left different, with its diff. This only informs: a worktree
+   * that cannot be read ends the looking, never the run.
+   */
+  private async recordCommandChanges(event: NormalizedEvent): Promise<void> {
+    const { toolUseId, tool } = (event.payload ?? {}) as { toolUseId?: string; tool?: string };
+    const shell = /^(bash|shell)$/i.test(tool ?? "");
+    if (event.type === "tool.started" && shell && toolUseId) this.openCommands.add(toolUseId);
+    const ended = (event.type === "tool.completed" || event.type === "tool.failed") && (this.openCommands.delete(toolUseId ?? "") || shell);
+    if (!ended && event.type !== "file.changed") return;
+    const watch = await this.commandChanges;
+    if (!watch) return;
+    try {
+      // The provider told this change itself, so the next command must not be credited with it.
+      if (!ended) return void await watch.settle();
+      const root = this.request.context.worktree!.worktreePath;
+      const files = await watch.take();
+      if (files.length > 0) this.recordEvents(files.map(({ path, ...file }) => ({
+        runId: this.sessionId as never, ts: this.iso(), type: "file.changed" as const, summary: `${file.kind} ${path}`, payload: { path: join(root, path), ...file },
+      })));
+    } catch (error) {
+      if (error instanceof SessionFencedError) throw error;
+      watch.close();
+      this.commandChanges = undefined;
+    }
+  }
+
   private guardDecisionEvent(directive: GuardDirective): NormalizedEvent {
     return {
       runId: this.sessionId as never,
@@ -2063,6 +2122,7 @@ class RunContext {
       signal,
       ...(this.request.policy.runAs === "agent" ? { repositoryCommands: "refused" as const } : {}),
       remainingMs: () => Math.max(0, this.hardDeadlineMs() - this.runner.clock()),
+      onCheck: (check) => this.endedChecks.push(check),
     });
   }
 
@@ -2280,7 +2340,7 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function interruptedVerification(kind: "cancelled" | "deadline"): VerificationRunResult {
+function interruptedVerification(kind: "cancelled" | "deadline", ended: readonly VerificationCheckResult[]): VerificationRunResult {
   const deadline = kind === "deadline";
   return {
     evaluation: evaluationResult([{
@@ -2293,7 +2353,7 @@ function interruptedVerification(kind: "cancelled" | "deadline"): VerificationRu
       summary: deadline
         ? "verification interrupted at the session hard deadline"
         : "verification interrupted by a durable cancellation request",
-    }]),
+    }, ...ended]),
     artifacts: [],
   };
 }

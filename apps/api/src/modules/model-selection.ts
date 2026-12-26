@@ -11,6 +11,7 @@ import {
   chooseEffort,
   classifyTask,
   effortLevelFor,
+  sizeOf,
   plannedClaudeEffort,
   qualityBenchmark,
   evaluateActivationGate,
@@ -20,6 +21,10 @@ import {
   selectModel,
 } from '@agent-plane/core';
 import type {
+  RoutingProfile,
+  SizedTask,
+  TaskEffortLevel,
+  TaskHistory,
   AssistantId,
   BenchmarkPrior,
   CandidateEffort,
@@ -41,6 +46,7 @@ import type {
   SelectionEvidenceSource,
   TaskDimension,
   TaskIntent,
+  TaskSizeDecision,
 } from '@agent-plane/core';
 import type { ResolvedConfig } from '../config.js';
 import type { Db } from '../db/index.js';
@@ -139,11 +145,13 @@ export function recommendModel(
   assistantFilters: RoutingExplanation['candidates'],
   /** The assistant this same routing decision chose, if any — see `SelectModelInput`. */
   chosenAssistantId?: AssistantId,
+  /** What the task's own work already showed, which moves it up a size. */
+  history?: TaskHistory,
 ): ModelRecommendation {
   const now = deps.now ?? (() => new Date());
   const at = now();
   const classification = classifyTask(intent);
-  const effort = effortPlan(deps, intent, classification);
+  const effort = effortPlan(deps, intent, classification, history);
   const catalog = deps.catalog.list();
   const cohorts = modelCohorts(deps.db, { taskKind: classification.taskKind, harnessMajor: HARNESS_MAJOR, now });
   const baseConfig = baseConfigAttestation(deps.config.models.selection.baseConfigAttestedAt, at);
@@ -291,23 +299,33 @@ function effortLadderOf(provider: string, manifest: { providerDetail?: Record<st
 }
 
 /**
+ * The level the operator gave this size on this assistant (`models.taskSizes`), or `level`. Only the `auto`
+ * profile asks the table: any other one, and a request that asks for speed or low cost, says it directly.
+ */
+export function ownEffort(config: Pick<ResolvedConfig, 'models'>, assistantId: string, profile: RoutingProfile, task: SizedTask, level: TaskEffortLevel): TaskEffortLevel {
+  return profile === 'auto' && level !== 'low' ? config.models?.taskSizes?.[assistantId]?.[task.size]?.effort ?? level : level;
+}
+
+/**
  * P1-5: the effort the task's routing profile would choose on each assistant
- * (`effort-choice-v1`). SHADOW: recorded on the recommendation, handed to no
+ * (`effort-choice-v2`). SHADOW: recorded on the recommendation, handed to no
  * adapter. OpenRouter is reported as pinned, because its adapter already passes
  * the workspace's `reasoningEffort` (default `high`) on every run.
  */
 export function effortPlan(
   deps: Pick<RecommendModelDeps, 'config' | 'registry'>,
-  intent: Pick<TaskIntent, 'profile'>,
+  intent: Pick<TaskIntent, 'profile' | 'goal' | 'constraints' | 'planPart'>,
   classification: Parameters<typeof effortLevelFor>[1],
+  history?: TaskHistory,
 ): EffortPlan {
-  const { level, rule } = effortLevelFor(intent.profile, classification);
+  const task = sizeOf(intent, history);
+  const { level, rule } = effortLevelFor(intent.profile, classification, task);
   const choices = deps.registry.list().map((assistant) => {
     const ladder = effortLadderOf(assistant.provider, assistant.manifestParsed ?? undefined);
     const configured = deps.config.assistants[assistant.id]?.options?.reasoningEffort;
     const pinned =
       assistant.provider === 'openrouter' ? (typeof configured === 'string' ? configured : 'high') : undefined;
-    return chooseEffort({ assistantId: assistant.id, ...(ladder ? { ladder } : {}), level, ...(pinned ? { pinned } : {}) });
+    return chooseEffort({ assistantId: assistant.id, ...(ladder ? { ladder } : {}), level: ownEffort(deps.config, assistant.id, intent.profile, task, level), ...(pinned ? { pinned } : {}) });
   });
   return { version: EFFORT_CHOICE_VERSION, mode: 'shadow', profile: intent.profile, level, rule, choices };
 }
@@ -317,20 +335,23 @@ export function effortPlan(
  * planned for the assistant it runs on, when that assistant's harness is Claude Code. Read from
  * the durable decision (`modelRecommendation.effortPlan`), never recomputed at launch, so a run
  * applies exactly what the audit shows was planned. Undefined for any other harness, a decision
- * with no plan, or a value off the Claude ladder.
+ * with no plan, or a value off the Claude ladder. One exception: a decision by task size may carry the
+ * level that belongs to the model it chose, and that level goes only with that model.
  */
-export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 'assistantId' | 'routingDecisionRef'>): string | undefined {
+export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 'assistantId' | 'routingDecisionRef' | 'model'>): string | undefined {
   const id = Number(request.routingDecisionRef);
   if (!Number.isInteger(id)) return undefined;
   const row = db.prepare('SELECT explanation FROM routing_decisions WHERE id = ?').get(id) as { explanation: string } | undefined;
   if (!row) return undefined;
-  let plan: EffortPlan | undefined;
+  let explained: { chosen?: string; taskSize?: TaskSizeDecision; modelRecommendation?: { effortPlan?: EffortPlan } };
   try {
-    plan = (JSON.parse(row.explanation) as { modelRecommendation?: { effortPlan?: EffortPlan } }).modelRecommendation?.effortPlan;
+    explained = JSON.parse(row.explanation) as typeof explained;
   } catch {
     return undefined;
   }
-  return plannedClaudeEffort(plan, request.assistantId);
+  const { chosen, taskSize, modelRecommendation } = explained;
+  if (taskSize?.effort) return chosen === request.assistantId && taskSize.selector === request.model?.id ? taskSize.effort : undefined;
+  return plannedClaudeEffort(modelRecommendation?.effortPlan, request.assistantId);
 }
 
 /**

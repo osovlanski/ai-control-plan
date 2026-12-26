@@ -5,7 +5,8 @@ import {
 } from "@agent-plane/core";
 import type { WorkspaceAuthority } from "./harness/workspace-authority.js";
 
-const SCRIPT_KINDS = ["test", "typecheck", "lint"] as const;
+/** The quick ones first: a run that ends during the tests still has their results. */
+const SCRIPT_KINDS = ["typecheck", "lint", "test"] as const;
 type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
 const PACKAGE_MANAGER = /^(npm|pnpm|yarn|bun)@[0-9A-Za-z][0-9A-Za-z.+_-]*$/;

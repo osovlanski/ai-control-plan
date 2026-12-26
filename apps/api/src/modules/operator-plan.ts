@@ -22,6 +22,7 @@ import { classifyTaskV2, REVIEW_LOOP_MAX_ROUNDS, type CapabilityManifest, type T
 import { canonicalJson } from "../registry-contract.js";
 import { PHASE_PROFILES, decomposePrompt } from "./operator-decomposition.js";
 import type { operatorPreview } from "./operator-preview.js";
+import type { StandingDefault } from "./operator-preview-models.js";
 import { modelVendor, reviewFilterFailures } from "./review-rules.js";
 import type { SubtaskService } from "./subtasks.js";
 
@@ -78,7 +79,7 @@ export interface TaskPlan {
   parts: Array<Phase & {
     profile: string;
     /** API 2.58: what a part without a proposal would run on, as things stand; null when that is not known. Not part of the approval. */
-    expected: { assistantId: string; model: string } | null;
+    expected: StandingDefault | null;
   }>;
   /** The independent review of the parts' work, when the goal asks for one. An approval does not create it. */
   review: PlanReview | null;
@@ -96,8 +97,8 @@ export interface ReviewContext {
   checksRun: boolean;
   /** The first of these tasks whose review loop runs or has passed. A stopped one may be asked for again. */
   loopOn(taskIds: string[]): string | null;
-  /** What unpinned work under this profile would run on (`standingDefault`). */
-  defaultFor?(profile: TaskIntent["profile"]): { assistantId: string; model: string } | null;
+  /** What this work would run on unpinned (`standingDefault`). */
+  defaultFor?(intent: Pick<TaskIntent, "goal" | "constraints" | "profile" | "planPart">): StandingDefault | null;
 }
 
 function forecastReview(parent: PlanParent, writers: ReadonlyArray<Pick<Phase, "proposal">>, ctx: ReviewContext): Pick<PlanReview, "status" | "reviewers"> {
@@ -159,14 +160,26 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
     : phases.length < 2 ? "not_splittable" : null;
   const team = blockedBy === "parent_is_subtask" || blockedBy === "parent_started" ? null : teamFor(parent, parts, asked !== undefined, subtaskIds, ctx);
   // The agent lane has its own assistants, so nothing is forecast for it.
-  const expected = (p: (typeof parts)[number]) => p.proposal || parent.run_as === "agent" ? null : ctx.defaultFor?.(p.profile) ?? null;
-  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts: parts.map((p) => ({ ...p, expected: expected(p) })), review, team, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
+  const expected = (p: (typeof parts)[number], i: number) => p.proposal || parent.run_as === "agent" ? null
+    : ctx.defaultFor?.({ goal: p.goal, constraints: partConstraints(parent, parts, i), profile: p.profile, planPart: true }) ?? null;
+  return { taskId: parent.id, planDigest, blockedBy, subtaskIds, parts: parts.map((p, i) => ({ ...p, expected: expected(p, i) })), review, team, decomposition: preview.decomposition, evidenceAsOf: preview.evidenceAsOf };
 }
 
 export interface PlanWriter {
   subtasks: SubtaskService;
   create(input: { goal: string; constraints: string[]; repoPath?: string; profile: TaskIntent["profile"]; overrides?: TaskIntent["overrides"]; runAs?: "agent"; parentTaskId: string; expectsChanges?: true; planPart: true }): string;
   attach(taskId: string, wait: WaitInput): void;
+}
+
+/** What a part is told besides its goal. The forecast reads the same lines, so it cannot differ from the start. */
+function partConstraints(parent: PlanParent, parts: ReadonlyArray<Pick<Phase, "dependsOn" | "readOnly" | "check">>, i: number): string[] {
+  const part = parts[i]!;
+  return [
+    ...parent.constraints,
+    `This is part ${i + 1} of ${parts.length} of a larger request: "${parent.goal}". Do only this part.${parent.repo_path && part.dependsOn.length ? " The earlier parts are already in this working tree." : ""}`,
+    ...(part.readOnly ? ["Do not edit any files."] : []),
+    `Done when: ${part.check}.`,
+  ];
 }
 
 /** Creates every part. Call inside one transaction: all of the plan exists afterwards, or none of it. */
@@ -178,12 +191,7 @@ export function createParts(parent: PlanParent, plan: TaskPlan, writer: PlanWrit
     writer.subtasks.assertCanAdopt(parent.id, { ...(wait ? { wait } : {}) });
     const taskId = writer.create({
       goal: part.goal,
-      constraints: [
-        ...parent.constraints,
-        `This is part ${i + 1} of ${plan.parts.length} of a larger request: "${parent.goal}". Do only this part.${parent.repo_path && dependsOn.length ? " The earlier parts are already in this working tree." : ""}`,
-        ...(part.readOnly ? ["Do not edit any files."] : []),
-        `Done when: ${part.check}.`,
-      ],
+      constraints: partConstraints(parent, plan.parts, i),
       ...(parent.repo_path ? { repoPath: parent.repo_path } : {}),
       profile: part.profile as TaskIntent["profile"],
       ...(part.proposal ? { overrides: { assistantId: part.proposal.assistantId, model: part.proposal.model } as TaskIntent["overrides"] } : {}),

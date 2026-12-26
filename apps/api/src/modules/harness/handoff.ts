@@ -27,6 +27,7 @@ import type {
 import { continuationNextAction, newHandoffId, redactValue } from "@agent-plane/core";
 import type { Db } from "../../db/index.js";
 import { renderCommittedHandoff } from "../../render/handoff.js";
+import { messagesToCarry } from "../session-input.js";
 
 interface CheckpointRow {
   id: string;
@@ -63,8 +64,9 @@ export class HandoffService {
   ) {}
 
   /**
-   * Derive a HandoffEnvelope from a checkpoint's immutable snapshot (H-I5). Pure
-   * — no writes. Redacted before it can be persisted (H-I9).
+   * Derive a HandoffEnvelope from a checkpoint's immutable snapshot (H-I5), plus the messages
+   * the person sent the task's sessions, which no snapshot holds. Pure — no
+   * writes. Redacted before it can be persisted (H-I9).
    */
   deriveEnvelope(
     checkpointId: string,
@@ -90,12 +92,15 @@ export class HandoffService {
     if (!cp) throw new Error(`no checkpoint ${checkpointId} to derive an envelope from`);
     const snap = JSON.parse(cp.envelope_snapshot) as TaskEnvelope;
 
+    const personMessages = messagesToCarry(this.db, cp.task_id);
+
     const raw: HandoffEnvelope = {
       schemaVersion: 1,
       envelopeId: newHandoffId(),
       taskId: cp.task_id as TaskId,
       checkpointId: cp.id,
       objective: snap.goal,
+      ...(personMessages.length > 0 ? { personMessages } : {}),
       constraints: snap.constraints,
       currentSubtask: opts.deriveNextAction ? continuationNextAction(snap) : snap.nextAction,
       completedActions: snap.completed ?? [],

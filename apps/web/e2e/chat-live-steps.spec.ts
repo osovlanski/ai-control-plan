@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { FakeAdapter, type FakeScript } from "@agent-plane/adapters";
-import type { AssistantId } from "@agent-plane/core";
+import type { AssistantId, NormalizedEvent, RunHandle, RunSpec } from "@agent-plane/core";
 import { boot, type Harness } from "./harness.js";
 
 const CLAUDE = "personal-claude";
@@ -22,10 +22,21 @@ const SCRIPT: FakeScript = { ok: true, delayMs: 1_500, events: [
     old_string: 'describe("chatTurn", () => {', new_string: 'describe("chatTurn", () => {\n  it("never shows a thinking summary as the answer", () => {\n    const events = [ev("message", { text: "2" }), ev("message", { text: "Hm", kind: "reasoning" })];\n    expect(chatTurn(events, true).reply?.text).toBe("2");\n  });' } } },
   { type: "tool.completed", summary: "Tool completed", payload: { toolUseId: "e" } },
   { type: "file.changed", summary: `update ${FILE}`, payload: { path: FILE, kind: "update", tool: "Edit" } },
-  { type: "tool.started", summary: "Bash", payload: { toolUseId: "b", tool: "Bash", input: { command: "pnpm vitest run chat-turn.test.ts", description: "Run the chat tests" } } },
+  { type: "tool.started", summary: "Bash", payload: { toolUseId: "b", tool: "Bash", input: { command: "pnpm vitest run chat-turn.test.ts > test-notes.md", description: "Run the chat tests" } } },
   { type: "tool.completed", summary: "Tool completed", payload: { toolUseId: "b", output: "✓ chat-turn.test.ts (12 tests)\n\nTest Files  1 passed" } },
   { type: "message", summary: "x", payload: { text: "הוספתי בדיקה שסיכום חשיבה לא מוצג כתשובה. כל הבדיקות עוברות." } },
 ] };
+/** The fake writes no files. A real command does, and the plane then finds the file by itself. */
+class WritingAdapter extends FakeAdapter {
+  private workdir = "";
+  override start(run: RunSpec) { this.workdir = run.workdir; return super.start(run); }
+  override async *events(handle: RunHandle): AsyncIterable<NormalizedEvent> {
+    for await (const event of super.events(handle)) {
+      if (event.type === "tool.completed" && event.payload?.toolUseId === "b") writeFileSync(join(this.workdir, "test-notes.md"), "# Test notes\n\n12 tests passed.\n");
+      yield event;
+    }
+  }
+}
 let root: string, h: Harness;
 
 test.beforeEach(async () => {
@@ -39,7 +50,7 @@ test.beforeEach(async () => {
     c.repoAllowlist = [repo];
     c.policy.approvalMode = "auto-approve";
     c.execution = { harnessModes: { single: true } };
-  }, new Map([[CLAUDE, new FakeAdapter(CLAUDE as AssistantId, SCRIPT)]]));
+  }, new Map([[CLAUDE, new WritingAdapter(CLAUDE as AssistantId, SCRIPT)]]));
 });
 test.afterEach(async () => {
   await h.close();
@@ -78,16 +89,22 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     await h.waitForState(id, "COMPLETED");
     await expect(page.locator(".chat-reply")).toContainText("כל הבדיקות עוברות", { timeout: 20_000 });
     await expect(steps).toHaveCount(0);
-    await expect(page.locator(".live-facts")).toHaveText(/^Done · \d+ seconds · 1 file changed/);
+    await expect(page.locator(".live-facts")).toHaveText(/^Done · \d+ seconds · 2 files changed/);
     await expect(page.locator(".chat-reply")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("3-done.png") });
 
     // Every step opens on its own, and the full record is one press further.
     await toggle.click();
-    await expect(steps.getByRole("listitem")).toHaveCount(4);
+    await expect(steps.getByRole("listitem")).toHaveCount(5);
     await expect(steps.locator(".live-code")).toHaveCount(0);
+    // What the command wrote is a step of its own, with its lines.
+    await steps.getByRole("button", { name: /Edited test-notes\.md/ }).click();
+    await expect(steps.locator(".live-code .is-added")).toHaveCount(3);
+    await expect(steps.locator(".live-code")).toContainText("12 tests passed.");
+    await page.screenshot({ path: info.outputPath("5-command-file.png") });
+    await steps.getByRole("button", { name: /Edited test-notes\.md/ }).click();
     await steps.getByRole("button", { name: /Run the chat tests/ }).click();
-    await expect(steps.locator(".live-code")).toContainText("$ pnpm vitest run chat-turn.test.ts");
+    await expect(steps.locator(".live-code")).toContainText("$ pnpm vitest run chat-turn.test.ts > test-notes.md");
     await expect(steps.locator(".live-code")).toContainText("Test Files  1 passed");
     await steps.getByRole("button", { name: /I'll look for where/ }).click();
     await expect(steps).toContainText("could be picked");

@@ -7,16 +7,16 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskIntent } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { classifyIntentRisk, pickModel, runtimeKindFor, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
+import { classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
 import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
-import { reviewFilterFailures, reviewRules } from "./review-rules.js";
+import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -275,9 +275,10 @@ function modelRecommendation(
   intent: TaskIntent,
   candidates: RoutingExplanation['candidates'],
   chosenAssistantId: AssistantId | undefined,
+  history?: TaskHistory,
 ): ModelRecommendation | undefined {
   try {
-    return recommendModel({ db: deps.db, config: deps.config, registry: deps.registry, catalog, ...(deps.now ? { now: deps.now } : {}) }, intent, candidates, chosenAssistantId);
+    return recommendModel({ db: deps.db, config: deps.config, registry: deps.registry, catalog, ...(deps.now ? { now: deps.now } : {}) }, intent, candidates, chosenAssistantId, history);
   } catch {
     return undefined;
   }
@@ -485,6 +486,51 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   return { request, candidates, intent, remainingUsd, ...(dispatch ? { dispatch } : {}), ...(continuation ? { continuation } : {}), ...(conversation ? { conversation } : {}) };
 }
 
+/** The harness an assistant runs on. A fake stands in for the one it declares; a real provider's is fixed by the catalogue. */
+export function harnessIdOf(provider: string, manifest: Pick<CapabilityManifest, "providerDetail"> | null | undefined): string | undefined {
+  const declared = provider === "fake" ? manifest?.providerDetail?.harness : undefined;
+  return runtimeKindFor(provider)?.harness ?? (typeof declared === "string" ? declared : undefined);
+}
+
+/**
+ * What this task's own work already showed: it failed the plane's checks, filled its context, or is a fix
+ * round that a review asked for. Each one moves the task up one size.
+ */
+function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): TaskHistory | undefined {
+  if (origin === "context-yield") return "context-full";
+  if (fixBaseCommit(deps.db, taskId)) return "review-asked";
+  return deps.db.prepare(
+    `SELECT 1 FROM verification_runs v JOIN runs r ON r.id = v.session_id
+     WHERE r.task_id = ? AND v.state = 'completed' AND json_extract(v.evaluation, '$.passed') = 0 LIMIT 1`,
+  ).get(taskId) !== undefined ? "checks-failed" : undefined;
+}
+
+/**
+ * The model the task's size names on the assistant this decision chose. It stays out where another rule
+ * owns the model or the text says too little: cost routing, a fix round of a review, and the agent user's
+ * unattended work. A review is sized by the work it reads.
+ */
+function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskSizeDecision | undefined {
+  const { taskId, needsAgentUser } = inputs.request;
+  if (deps.config.models.smallTaskRule === false || deps.config.models.costRouting || needsAgentUser) return undefined;
+  if (inputs.intent.overrides?.model || fixBaseCommit(deps.db, taskId)) return undefined;
+  const manifest = candidate.manifest;
+  if (!manifest) return undefined;
+  const own = deps.config.models.taskSizes?.[candidate.id];
+  const reviewed = reviewedIntent(deps.db, taskId);
+  // A review's own goal names only a commit, so no profile rule can read a level from it.
+  const level = !reviewed ? modelEffortLevel(manifest, inputs.intent, history) : manifest.harness?.modelEffort === true ? "medium" : undefined;
+  return decideTaskSize({
+    intent: inputs.intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
+    ...(history ? { history } : {}), ...(reviewed ? { reviewed } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
+  });
+}
+
+/** The level the profile rule picks, for an adapter that takes its effort with the model. Undefined for any other. */
+export function modelEffortLevel(manifest: Pick<CapabilityManifest, "harness">, intent: Pick<TaskIntent, "goal" | "constraints" | "profile" | "planPart">, history?: TaskHistory): TaskEffortLevel | undefined {
+  return manifest.harness?.modelEffort === true ? effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), sizeOf(intent, history)).level : undefined;
+}
+
 /**
  * The explanation `routeTask` persists for one `route()` outcome: the outcome, its origin, the
  * K13 recommendation and the dispatch/continuation provenance. Writes nothing. Shared so a
@@ -509,15 +555,18 @@ export function explainRoute(
   // of `RunSpec.model` (CR-33).
   const chosenCost = base.candidates.find(c => c.assistantId === base.chosen)?.cost;
   const costModel = chosenCost?.estimate ? chosenCost.selector : undefined;
+  const history = taskHistory(deps, inputs.request.taskId, origin);
   const recommendation = deps.catalog
-    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen)
+    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen, history)
     : undefined;
   const candidate = inputs.candidates.find(c => c.id === base.chosen);
   const accountModel = candidate?.accountModel;
+  const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, history) : undefined;
   const picked = pickModel({
     "task-override": intent.overrides?.model,
     "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen
       ? recommendation.applied?.selector : undefined,
+    "task-size": taskSize?.selector,
     default: costModel ?? accountModel ?? candidate?.manifest?.core.models[0]?.id,
   });
   const modelSelection: ModelReadout = {
@@ -531,6 +580,7 @@ export function explainRoute(
     ...(costModel ? { costModel } : {}),
     ...(inputs.remainingUsd !== undefined ? { remainingUsd: inputs.remainingUsd } : {}),
     ...(accountModel ? { accountModel } : {}),
+    ...(taskSize ? { taskSize } : {}),
     ...(recommendation ? { modelRecommendation: recommendation } : {}),
     ...(dispatch ? { dispatchId: options.dispatchId, continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' } } : {}),
     ...(continuation ? { contextContinuation: {
