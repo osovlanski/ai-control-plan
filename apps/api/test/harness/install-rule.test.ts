@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { checkInstall, isFrozenInstall } from "../../src/modules/harness/install-rule.js";
 
 let root: string, origin: string, repo: string, wt: string;
@@ -144,5 +145,8 @@ describe("the files", () => {
     git(wt, "fetch", "-q"); git(wt, "reset", "-q", "--hard", "origin/main");
     expect(await reason()).toBe("approved");
     expect(git(top, "ls-files").split("\n").filter((f) => /(^|\/)(\.npmrc|\.?pnpmfile[^/]*|\.prebuild-install[^/]*|\.corepack[^/]*|binding\.gyp)$/.test(f))).toEqual([]);
+    // A package that may build on install runs its own script, which may look for settings in our folders. For these two
+    // that was traced (PR #680): nothing the rule does not compare. Trace a new one the same way before adding it here.
+    expect((parse(readFileSync(join(top, "pnpm-workspace.yaml"), "utf8")) as { onlyBuiltDependencies: string[] }).onlyBuiltDependencies).toEqual(["better-sqlite3", "esbuild"]);
   });
 });
