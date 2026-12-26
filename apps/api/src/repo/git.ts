@@ -120,6 +120,19 @@ export async function fetchBranch(repoPath: string, branch: string): Promise<voi
     { timeout: 10_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } });
 }
 
+export interface CommitFile { mode: string; id: string }
+
+/** Every file of a commit, by path. A replacement object (`git replace`) is not followed: the id means what it says. */
+export async function commitFiles(repoPath: string, commit: string): Promise<Map<string, CommitFile>> {
+  const { stdout } = await run("git", ["-C", repoPath, "ls-tree", "-r", "-z", "--full-tree", commit],
+    { maxBuffer: 50 * 1024 * 1024, env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1" } });
+  return new Map(stdout.split("\0").filter(Boolean).map((line) => {
+    const tab = line.indexOf("\t");
+    const [mode, , id] = line.slice(0, tab).split(" ");
+    return [line.slice(tab + 1), { mode: mode!, id: id! }];
+  }));
+}
+
 export interface TaskWorktree {
   /** The agent's isolated working directory. */
   path: string;

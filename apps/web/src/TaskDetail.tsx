@@ -235,8 +235,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         if (!event) return;
         setEvents((prev) => mergeEvents(prev, [event]));
         const { requestId, note, providerRequestId } = (event.payload ?? {}) as { requestId?: unknown; note?: unknown; providerRequestId?: unknown };
-        // "Always" answered this one: nobody has to.
-        if (event.type === "phase" && note === "approval_remembered" && typeof providerRequestId === "string") {
+        // "Always", or the rule for main's own packages, answered this one: nobody has to.
+        if (event.type === "phase" && (note === "approval_remembered" || note === "approval_by_rule") && typeof providerRequestId === "string") {
           answeredHere.current.add(providerRequestId);
           setApproval(current => (current?.requestId === providerRequestId ? null : current));
         }

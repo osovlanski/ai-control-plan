@@ -146,6 +146,11 @@ export interface RunnerDeps {
    */
   approvalsHeld?: (sessionId: string) => boolean;
   /**
+   * A standing yes the owner gave (`install-rule.ts`). Asked once the approval is recorded and waiting, so a person can
+   * answer first and a cancel is seen. Undefined = the rule says nothing about this call. Never for a gate prompt.
+   */
+  standingApproval?: (request: ExecutionRequest, payload: unknown) => Promise<{ approve: boolean; by: string; summary: string } | undefined>;
+  /**
    * Per-session provider-process containment probe (§3) — the "equivalent
    * adapter probe" §3 allows in place of a provisioning `verify()` call. Given
    * the exact launch config (spec + provider ref), returns true when the
@@ -1867,6 +1872,7 @@ class RunContext {
       ...(grantKey ? { grantKey } : {}),
     });
     this.version += 1; // pauseForApproval's CAS bumped the row
+    if (!gatePrompt) await this.applyStandingApproval(providerRequestId);
 
     // Budget/idle clocks are paused while awaiting (§5); poll for the answer,
     // renewing the lease so a long human wait does not cost us the session.
@@ -1961,6 +1967,23 @@ class RunContext {
   private lastApprovalRequestId: string | undefined;
   /** The call that request is about, as the provider sent it (not redacted, never stored from here). */
   private lastApprovalPayload: unknown;
+
+  /** Answers the waiting approval when the owner's standing rule covers it; otherwise it goes on waiting for a person. */
+  private async applyStandingApproval(providerRequestId: string): Promise<void> {
+    const rule = await this.d.standingApproval?.(this.request, this.lastApprovalPayload).catch(() => undefined);
+    // A cancel moved the row on, so nothing may be written here; the wait below ends the run. A person who was faster
+    // has answered already, and that stands.
+    if (!rule || this.d.store.get(this.sessionId)?.cancelRequested) return;
+    if (this.d.approvals.get(this.sessionId, providerRequestId)?.state !== "pending") return;
+    if (rule.approve) {
+      if (this.d.approvalsHeld?.(this.sessionId)) return;
+      this.d.approvals.answer(this.sessionId, providerRequestId, "approved", rule.by);
+    }
+    this.recordEvents([{
+      runId: this.sessionId as never, ts: this.iso(), type: "phase", summary: rule.summary,
+      payload: { note: rule.approve ? "approval_by_rule" : "approval_rule_asks", providerRequestId },
+    }]);
+  }
 
   /**
    * K19c. Returns a verdict ONLY when it must gate this event: site `applied`
