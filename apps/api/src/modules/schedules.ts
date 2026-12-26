@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
-import { redactValue, TERMINAL_STATES, type Schedule, type ScheduleInput, type ScheduleOccurrence, type ScheduleOutcome, type ScheduleOverlap, type TaskIntent } from '@agent-plane/core';
+import { redactValue, TERMINAL_STATES, type Schedule, type ScheduleDay, type ScheduleInput, type ScheduleOccurrence, type ScheduleOutcome, type ScheduleOverlap, type ScheduleWeek, type TaskIntent } from '@agent-plane/core';
 import type { Db } from '../db/index.js';
 import { admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
 import type { TaskStore } from './tasks.js';
@@ -216,6 +216,11 @@ type Row = {
   created_at: string; updated_at: string;
 };
 
+type OccurrenceRow = {
+  schedule_id: string; occurrence_at: string; fired_at: string; outcome: ScheduleOutcome;
+  task_id: string | null; queued_at: string | null; promoted_at: string | null;
+};
+
 export interface ScheduleDeps {
   db: Db;
   tasks: TaskStore;
@@ -255,6 +260,26 @@ function calendarDay(ms: number, timezone: string): string {
   return f.format(new Date(ms));
 }
 
+/** How many days `week` reads, how many runs of one schedule it lists on one day, and how many recent ones it adds. */
+const WEEK_DAYS = 7;
+const DAY_RUNS = 96;
+const RECENT_RUNS = 7;
+type DayPlan = { planned: string[]; more: boolean };
+/** The days one zone is looking at. They change at its midnight, and a cron's instants in them do not change at all. */
+type WeekPlan = { timezone: string; today: string; days: Array<{ day: string; from: string; to: string }>; walked: Map<string, DayPlan[]> };
+
+/** The instant `day` begins in `timezone`: its first one, whatever the clock does that night. */
+function dayStart(day: string, timezone: string): number {
+  // Calendar dates never go back, so the first instant that reads `day` or later is found by halving.
+  let before = Date.parse(`${day}T00:00:00Z`) - MAX_ZONE_OFFSET_MS;
+  let from = before + 2 * MAX_ZONE_OFFSET_MS;
+  while (from - before > 1) {
+    const middle = Math.floor((before + from) / 2);
+    if (calendarDay(middle, timezone) >= day) from = middle; else before = middle;
+  }
+  return from;
+}
+
 /** Placeholders for the terminal task states, for the "is this schedule busy" read. */
 const TERMINAL_PLACEHOLDERS = TERMINAL_STATES.map(() => '?').join(',');
 
@@ -265,6 +290,8 @@ const TERMINAL_PLACEHOLDERS = TERMINAL_STATES.map(() => '?').join(',');
  */
 export class ScheduleService {
   constructor(private d: ScheduleDeps) {}
+  /** `week`'s last answer to "which instants": a page asks once a minute, and walking a week of crons takes a while. */
+  private weekPlan?: WeekPlan;
   private iso(): string { return this.d.now().toISOString(); }
 
   /** Default stays `skip`, so an existing or unaware caller is unchanged. */
@@ -482,13 +509,15 @@ export class ScheduleService {
     return r ? this.hydrate(r) : undefined;
   }
   occurrences(scheduleId: string, limit = 50): ScheduleOccurrence[] {
+    return this.hydrateOccurrences(scheduleId, this.d.db.prepare('SELECT * FROM schedule_occurrences WHERE schedule_id = ? ORDER BY occurrence_at DESC LIMIT ?')
+      .all(scheduleId, limit) as OccurrenceRow[]);
+  }
+  private hydrateOccurrences(scheduleId: string, rows: OccurrenceRow[]): ScheduleOccurrence[] {
     // Queue order is the plane's to decide, so the rank ships with the row
     // rather than being re-derived from a truncated page in a browser.
-    const queued = (this.d.db.prepare("SELECT occurrence_at FROM schedule_occurrences WHERE schedule_id = ? AND outcome = 'queued' ORDER BY occurrence_at")
+    const queued = !rows.some(r => r.outcome === 'queued') ? [] : (this.d.db.prepare("SELECT occurrence_at FROM schedule_occurrences WHERE schedule_id = ? AND outcome = 'queued' ORDER BY occurrence_at")
       .all(scheduleId) as { occurrence_at: string }[]).map(r => r.occurrence_at);
-    return (this.d.db.prepare('SELECT * FROM schedule_occurrences WHERE schedule_id = ? ORDER BY occurrence_at DESC LIMIT ?')
-      .all(scheduleId, limit) as Array<{ schedule_id: string; occurrence_at: string; fired_at: string; outcome: ScheduleOutcome; task_id: string | null; queued_at: string | null; promoted_at: string | null }>)
-      .map(r => ({ scheduleId: r.schedule_id, occurrenceAt: r.occurrence_at, firedAt: r.fired_at, outcome: r.outcome,
+    return rows.map(r => ({ scheduleId: r.schedule_id, occurrenceAt: r.occurrence_at, firedAt: r.fired_at, outcome: r.outcome,
         taskId: r.task_id ?? undefined, queuedAt: r.queued_at ?? undefined, promotedAt: r.promoted_at ?? undefined,
         queuePosition: r.outcome === 'queued' ? queued.indexOf(r.occurrence_at) + 1 : undefined }));
   }
@@ -504,6 +533,74 @@ export class ScheduleService {
       .all(scheduleId, limit) as Array<{ schedule_id: string; occurrence_at: string; fired_at: string; queued_at: string | null }>)
       .map((r, i) => ({ scheduleId: r.schedule_id, occurrenceAt: r.occurrence_at, firedAt: r.fired_at, outcome: 'queued' as const,
         queuedAt: r.queued_at ?? undefined, queuePosition: i + 1 }));
+  }
+
+  /**
+   * Seven calendar days from today in `timezone`: what every enabled schedule will start, and what was recorded.
+   * Read-only, for a page that draws a day. Planned instants come from `canonicalOccurrences`, the same truth that
+   * fires them, so a clock change means the same thing here. A fire that is due and not
+   * recorded yet (`next_fire_at` has passed) is still planned. Identical copies are walked once, and a schedule that runs all
+   * day is listed up to DAY_RUNS and marked `more`.
+   */
+  week(requested: string = this.d.capTimezone?.() ?? 'UTC'): ScheduleWeek {
+    const nowMs = this.d.now().getTime();
+    const nowIso = new Date(nowMs).toISOString();
+    let timezone: string;
+    // One spelling per zone, so the formatter cache stays as small as the list of zones.
+    try { timezone = new Intl.DateTimeFormat('en-US', { timeZone: requested }).resolvedOptions().timeZone; } catch { throw new Error(`Unknown time zone '${requested}'`); }
+    const today = calendarDay(nowMs, timezone);
+    let plan = this.weekPlan;
+    if (plan?.timezone !== timezone || plan.today !== today) {
+      const dates = Array.from({ length: WEEK_DAYS + 1 }, (_, i) => new Date(Date.parse(`${today}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+      const starts = dates.map(date => new Date(dayStart(date, timezone)).toISOString());
+      plan = this.weekPlan = { timezone, today, days: dates.slice(0, WEEK_DAYS).map((day, i) => ({ day, from: starts[i]!, to: starts[i + 1]! })), walked: new Map() };
+    }
+    const days: ScheduleDay[] = plan.days.map(day => ({ ...day, schedules: [] }));
+    const recent: ScheduleOccurrence[] = [];
+    const walked = new Map<string, DayPlan[]>();
+    const recordedToday = this.d.db.prepare('SELECT * FROM schedule_occurrences WHERE schedule_id = ? AND occurrence_at >= ? AND occurrence_at < ? ORDER BY occurrence_at DESC LIMIT ?');
+    for (const row of this.d.db.prepare('SELECT * FROM schedules ORDER BY created_at, schedule_id').all() as Row[]) {
+      const key = `${row.cron}\u0000${row.timezone}`;
+      const ahead = row.enabled ? plan.walked.get(key) ?? this.plannedByDay(row.cron, row.timezone, plan.days) : [];
+      if (row.enabled) walked.set(key, ahead);
+      for (const [i, day] of days.entries()) {
+        // An occurrence is recorded once its instant has passed, so only today can hold one.
+        const rows = i ? [] : recordedToday.all(row.schedule_id, day.from, day.to, DAY_RUNS + 1) as OccurrenceRow[];
+        const recorded = this.hydrateOccurrences(row.schedule_id, rows.slice(0, DAY_RUNS).reverse());
+        const next = row.enabled && !i ? row.next_fire_at : null;
+        const due = next && next >= day.from && next <= nowIso && !recorded.some(o => o.occurrenceAt === next) ? [next] : [];
+        const later = (ahead[i]?.planned ?? []).filter(at => at > nowIso);
+        const planned = [...due, ...later.slice(0, DAY_RUNS)];
+        if (planned.length || recorded.length) day.schedules.push({ scheduleId: row.schedule_id, planned, recorded, more: rows.length > DAY_RUNS || later.length > DAY_RUNS || !!ahead[i]?.more });
+      }
+      recent.push(...this.occurrences(row.schedule_id, RECENT_RUNS));
+    }
+    plan.walked = walked;
+    return { schemaVersion: 1, timezone, observedAt: nowIso, days, recent };
+  }
+
+  /**
+   * One pattern's canonical occurrences on each of `days`. The first day is whole, since what is left of it depends on
+   * the hour. Every later one stops at DAY_RUNS, so a dense pattern costs no more than that.
+   */
+  private plannedByDay(pattern: string, timezone: string, days: WeekPlan['days']): DayPlan[] {
+    const plans: DayPlan[] = days.map(() => ({ planned: [], more: false }));
+    const end = Date.parse(days.at(-1)!.to);
+    let after = Date.parse(days[0]!.from) - 1;
+    for (let i = 0; i < days.length;) {
+      const ceiling = Math.ceil((end - after + MAX_ZONE_OFFSET_MS) / 60_000) + DISCONTINUITY_SLACK;
+      let cut = false;
+      for (const occurrence of canonicalOccurrences(pattern, timezone, new Date(after), ceiling)) {
+        const at = occurrence.toISOString();
+        while (i < days.length && at >= days[i]!.to) i++;
+        if (i === days.length) return plans;
+        if (i && plans[i]!.planned.length === DAY_RUNS) { plans[i]!.more = cut = true; break; }
+        plans[i]!.planned.push(at);
+      }
+      if (!cut) return plans;
+      after = Date.parse(days[i++]!.to) - 1;
+    }
+    return plans;
   }
 
   create(input: ScheduleInput): Schedule {

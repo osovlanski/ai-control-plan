@@ -143,6 +143,7 @@ Columns:
 | Follow-up message (`FollowUpComposer.tsx:57`) | `POST /api/sessions/:id/inputs` | — | `aos session say <id> "<text>"` | P1 |
 | Delivery recovery (`DeliveryRecovery`, `delivery.tsx`) | `GET /api/inputs/unresolved`, `POST /api/inputs/:id/{retry,cancel}` | **`aos inbox`** lists delivery issues | `aos inputs retry\|cancel` | P1 |
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |
+| Scheduled page: the week's runs (`ScheduledMissions.tsx`) | `GET /api/schedules/runs` | — | — | P1 |
 | *(no web caller)* | `POST /api/schedules`, `DELETE /api/schedules/:id` | — | `aos schedule new\|rm` | C |
 | Agents app (`shell/Agents.tsx`) | `/api/assistants*`, `/api/runtimes/catalog`, `/api/cooldowns` | **`aos runtimes …` (9 commands)** | keep; fix F1–F3 | done |
 | Model catalog (`ModelCatalog.tsx`) | `GET /api/models[/:id]` | **`aos models ls\|show [--json]`** (`models.read`). Use `show <id>` with a qualified key, bare ID, or alias. | — | P1 |

@@ -956,6 +956,7 @@ POST   /api/tasks                       body gains `wait?: WaitConditionInput` (
 POST   /api/tasks/:id/wait              attach/replace a condition (new generation)              commands.write
 POST   /api/tasks/:id/run-now           wake(currentGeneration, "operator"); stale → 409 with reason  commands.write
 GET    /api/tasks/:id/wait              active condition + history + open dispatch                tasks.read
+GET    /api/schedules/runs?timezone=    seven days of planned and recorded runs, cut in that zone (API 2.66)  schedules.read
 GET    /api/scheduler/status            armed timer, due conditions, open dispatches, probe freshness  schedules.read
 GET    /api/schedules · POST · PATCH /:id · DELETE /:id        (K5)                                schedules.read / commands.write
 SSE    task.state (existing) carries WAITING_RESOURCE + the condition summary

@@ -47,3 +47,19 @@ python3 vessel.py pack /tmp/vessels ../src/assets/agents
 
 **The level is shared too.** `CAMERA`, `SCALE` and the vessel's size decide where a level sits in the picture, and
 `levelTop` in `../src/shell/Vessel.tsx` holds the same line. Change both.
+
+## The Scheduled page's day
+
+`ring.py` draws the glass ring of 24 hours. `../src/assets/schedule/` holds the results.
+
+```bash
+python3 ring.py draw /tmp/ring            # about two minutes on four cores
+python3 ring.py pack /tmp/ring ../src/assets/schedule
+```
+
+| File | What it is |
+|---|---|
+| `day-ring.webp` | The ring at 1120 px, noon on top and midnight below, clockwise |
+| `day-ring-small.webp` | The same at 680 px, for phones |
+
+**The place of an hour is shared.** `RADIUS / SCALE` in `ring.py` is `RING` in `../src/shell/day-clock.ts`. Change both.

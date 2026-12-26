@@ -291,7 +291,10 @@
 // 2.65 (additive, no migration): a review runs on the model and effort of its assistant's size table: the `hard` row for hard or
 // high-stakes work, `normal` for the rest (`taskSize.rule` may be `review`). A review's `requested` also carries `model` and
 // `effort`: what the plane asked its last run for, null when it asked for nothing. `observed` stays provider evidence.
-export const CONTROL_PLANE_API_VERSION = "2.65";
+// 2.66 (additive, no migration): `GET /api/schedules/runs?timezone=<IANA zone>` (schedules.read) answers seven calendar days
+// from today in that zone: for each schedule the instants still planned, from the same rule that fires them, and the
+// recorded occurrences, plus each schedule's last seven. At most 96 a day of one schedule, then `more`. Stores nothing.
+export const CONTROL_PLANE_API_VERSION = "2.66";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

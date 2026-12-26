@@ -267,6 +267,34 @@ export interface ScheduleOccurrence {
   /** 1-based FIFO rank, on queued occurrences only. Ordered by the plane. */
   queuePosition?: number;
 }
+/** What one schedule does on one calendar day: what is still planned, and what was recorded. */
+export interface ScheduleDayRuns {
+  scheduleId: string;
+  /** Instants that are still to come, oldest first. A fire that is due and not recorded yet is one of them. */
+  planned: string[];
+  /** Recorded occurrences of the day, oldest first. */
+  recorded: ScheduleOccurrence[];
+  /** The day holds more runs than this read lists. */
+  more: boolean;
+}
+export interface ScheduleDay {
+  /** The calendar date (YYYY-MM-DD) in the zone that was asked for. */
+  day: string;
+  /** The day's first instant and the next day's: 23 to 25 hours apart when the clock changes. */
+  from: string;
+  to: string;
+  /** Only schedules with something on this day. */
+  schedules: ScheduleDayRuns[];
+}
+/** GET /api/schedules/runs: seven days from today, in the zone of whoever is looking. */
+export interface ScheduleWeek {
+  schemaVersion: 1;
+  timezone: string;
+  observedAt: string;
+  days: ScheduleDay[];
+  /** The newest recorded occurrences of each schedule, newest first, at most seven each. */
+  recent: ScheduleOccurrence[];
+}
 export interface ScheduleInput {
   goal: string;
   cron: string;

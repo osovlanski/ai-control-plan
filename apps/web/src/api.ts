@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -803,6 +803,8 @@ export const api = {
   // K5. Queue order, backlog count and the active occurrence task all come from
   // the plane — the browser renders the order it is given and computes none.
   schedules: () => req<Schedule[]>("/api/schedules"),
+  /** API 2.66: seven days of planned and recorded runs, cut at midnight in `timezone`. */
+  scheduleWeek: (timezone?: string) => req<ScheduleWeek>(`/api/schedules/runs${timezone ? `?${new URLSearchParams({ timezone })}` : ""}`),
   /** Autopilot state v1 (read-only contract): booked windows, the next opening, status. */
   autopilotState: () => req<AutopilotStateV1>("/api/autopilot/state"),
   schedule: (id: string) => req<Schedule & { occurrences: ScheduleOccurrence[]; queuedOccurrences: ScheduleOccurrence[] }>(`/api/schedules/${id}`),

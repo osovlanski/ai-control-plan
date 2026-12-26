@@ -1902,3 +1902,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - A review is now sized by the work it reads, not by its own goal, which names only a commit: hard or high-stakes work takes the `hard` row, all the rest `normal`. Never `small`: the lightest model does not judge another model's work. A fix round's review is sized by the task that was first asked for, because the fix goal quotes the findings.
 - The Codex SDK does not report its model. A review's `requested` now has `model` and `effort`, what the plane asked for, and web and CLI say "asked for". `observed` stays provider evidence only.
 - Claude reviewers do not change: their `normal` and `hard` rows name no model.
+
+## 2026-12-26: Scheduled is a 24-hour clock (Glass PR 5, API 2.66)
+
+- itay picked the clock over a board of lines from two clickable versions, with the small server read it needs.
+- `GET /api/schedules/runs?timezone=` answers seven days: what each enabled schedule will start, from `canonicalOccurrences`, the rule that fires it, and what was recorded today, plus the last seven of each. The browser computes no cron.
+- A day starts at its first instant in the reader's zone, so it has 23 or 25 hours when the clock changes, and a fold fires once.
+- Walking a week of crons takes about 5 ms a schedule, and half a second for one that runs every minute. The answer is kept until the reader's midnight, so the page's read each minute takes a millisecond or two.
+- Kept: Refresh, History, every mission link, paused schedules, copies with their count, Autopilot windows, the scheduler-off banner and the once-a-minute read. Still no writes.
+- The picture comes from `apps/web/orbit/ring.py`. Its `RADIUS / SCALE` and `RING` in `day-clock.ts` are one number.
