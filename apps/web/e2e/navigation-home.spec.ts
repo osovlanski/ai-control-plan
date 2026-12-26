@@ -46,8 +46,13 @@ test("Settings reads the workspace and links every page that left the rail, at 1
     const settings = page.getByRole("main").getByRole("region", { name: "Settings" });
     const workspace = settings.getByRole("region", { name: "Workspace" });
     await expect(workspace.getByText("/srv/repos/agentic-os", { exact: true })).toBeVisible();
-    await expect(workspace.getByText("1 configured")).toBeVisible();
-    await expect(workspace.getByText(/^Scheduler (armed|idle|disabled) · \d+ due · \d+ open$/)).toBeVisible();
+    // Each configured agent stands in its glass, as on its own page.
+    const agents = settings.getByRole("region", { name: "Agents" });
+    await expect(agents.getByRole("listitem")).toHaveCount(1);
+    await expect(agents.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "#/agents");
+    const scheduler = settings.getByRole("region", { name: "Scheduler" });
+    await expect(scheduler.getByText(/^(On|Idle|Off)$/)).toBeVisible();
+    await expect(scheduler.getByText(/^\d+ due · \d+ open$/)).toBeVisible();
     await expect(settings.getByRole("heading", { name: "Planned integration" })).toHaveCount(0);
     // Local mode: there is no session to sign out of.
     await expect(settings.getByRole("button", { name: "Sign out" })).toHaveCount(0);

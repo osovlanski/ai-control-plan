@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
+import layer from "../assets/apps/layer.webp";
+import globe from "../assets/orbit/still.webp";
+import ring from "../assets/schedule/day-ring-small.webp";
 import { api, type SchedulerStatus, type Workspace } from "../api.js";
 import { useRemoteSession } from "../auth/remote-session.js";
 import { setTheme, THEMES, useTheme } from "../theme.js";
-import { schedulerSummary } from "./NeedsYouBadge.js";
+import { agentSeats } from "./agent-room.js";
+import { whenWords } from "./day-clock.js";
+import { MISSION_SCHEDULED_PATH } from "./routes.js";
+import { partitionSchedules } from "./schedule-view.js";
+import { Vessel } from "./Vessel.js";
 
 /**
  * Pages that are off the rail. Their URLs keep working; this list and Spotlight reach them.
@@ -12,81 +19,112 @@ import { schedulerSummary } from "./NeedsYouBadge.js";
 function morePages(workspace: Workspace | null) {
   const delivery = !!workspace?.sessionInput?.enabled;
   return [
-    ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
     { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result." },
+    ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
   ];
 }
 
-/** Read once when Settings opens. The same summary sits in the needs-you badge tooltip. */
-function useScheduler() {
-  const [status, setStatus] = useState<SchedulerStatus | null | "unavailable">(null);
+/** One read when Settings opens: undefined while it is read, null when it could not be. */
+function useOnce<T>(read: () => Promise<T>): T | null | undefined {
+  const [value, setValue] = useState<T | null>();
   useEffect(() => {
     let disposed = false;
-    api.schedulerStatus().then(s => { if (!disposed) setStatus(s); })
-      .catch(() => { if (!disposed) setStatus("unavailable"); });
+    read().then(v => { if (!disposed) setValue(v); }).catch(() => { if (!disposed) setValue(null); });
     return () => { disposed = true; };
   }, []);
-  return status;
+  return value;
 }
 
-/** One press changes the whole screen. The swatches take their colours from the themes themselves. */
+/** One press changes the whole screen. Each globe stands on its theme's own background, taken from the theme itself. */
 function ThemePicker() {
   const choice = useTheme();
   return <fieldset className="theme-picker">
     <legend className="sr-only">Colour theme</legend>
-    {([{ key: "device", label: "Match device" }, ...THEMES] as const).map(({ key, label }) => <label key={key}>
+    {([...THEMES, { key: "device", label: "Match device" }] as const).map(({ key, label }) => <label key={key}>
       <input type="radio" name="theme" value={key} checked={choice === key} onChange={() => setTheme(key)} />
-      <span className="theme-swatch" aria-hidden="true">
-        {(key === "device" ? ["abyss", "mist"] : [key]).map(theme => <span key={theme} data-theme={theme}>Aa<i /></span>)}
+      <span className="theme-world" aria-hidden="true">
+        {(key === "device" ? ["abyss", "mist"] : [key]).map(theme => <i key={theme} data-theme={theme} />)}
+        {key !== "device" && <img src={globe} alt="" draggable={false} />}
       </span>
       {label}
     </label>)}
   </fieldset>;
 }
 
-/** Settings: what this workspace is, where its limits are, and the pages off the rail that have something to show. */
+/** The agents as they stand on their own page, small. One that can't be read leaves the count the workspace gives. */
+function AgentsCard({ workspace, pending }: { workspace: Workspace | null; pending: string }) {
+  const seats = useOnce(async () => {
+    const [agents, cooldowns, catalog] = await Promise.all([api.assistants(), api.cooldowns().catch(() => []), api.runtimeCatalog().catch(() => null)]);
+    return agentSeats(agents, cooldowns, catalog);
+  });
+  return <section className="settings-card settings-agents" aria-labelledby="settings-agents">
+    <h2 id="settings-agents">Agents</h2>
+    {seats?.length ? <ul className="settings-vessels">{seats.map(s => <li key={s.a.id}>
+      <Vessel room={s.room} resting={!!s.cooldown} off={s.standing.label === "Disabled"} /><span>{s.name}<span className="sr-only">, {s.words.label}</span></span></li>)}</ul>
+      : <p>{workspace ? workspace.assistants.length ? `${workspace.assistants.length} configured` : "None yet." : pending}</p>}
+    <a href="#/agents">Open Agents</a>
+  </section>;
+}
+
+function SchedulerCard() {
+  const status = useOnce<SchedulerStatus>(api.schedulerStatus);
+  const schedules = useOnce(api.schedules);
+  const next = schedules && partitionSchedules(schedules).active[0]?.nextFireAt;
+  return <section className="settings-card settings-scheduler" aria-labelledby="settings-scheduler">
+    <h2 id="settings-scheduler">Scheduler</h2>
+    <div>
+      <img src={ring} alt="" className={status && !status.enabled ? "is-off" : undefined} draggable={false} />
+      <div>
+        <p className="settings-big">{status === undefined ? "Reading…" : !status ? "Unavailable" : status.armed ? "On" : status.enabled ? "Idle" : "Off"}</p>
+        {schedules && status?.enabled && <p>{next ? `Next ${whenWords(next, Date.now())}` : "Nothing planned"}</p>}
+        {status && <p className="settings-fine">{status.dueConditions} due · {status.openDispatches} open</p>}
+      </div>
+    </div>
+    <a href={`#/${MISSION_SCHEDULED_PATH}`}>Open Scheduled</a>
+  </section>;
+}
+
+/** Settings: how this workspace looks, what it holds, where its limits are, and the pages off the rail. */
 export function Settings({ workspace, error }: { workspace: Workspace | null; error: string | null }) {
-  const scheduler = useScheduler();
   const remote = useRemoteSession();
   const pending = error ? "Unavailable" : "Reading…";
   const repositories = workspace?.repoAllowlist ?? [];
-  return <section className="application-workspace settings-page" aria-label="Settings">
-    <div className="application-heading"><h1>Settings</h1><p>Your workspace and its limits.</p></div>
+  return <section className="settings-page" aria-label="Settings">
+    <h1>Settings</h1>
+    <div className="settings-grid">
+      <section className="settings-card settings-colour" aria-labelledby="settings-appearance">
+        <h2 id="settings-appearance">Colour</h2>
+        <ThemePicker />
+      </section>
 
-    <section className="settings-section" aria-labelledby="settings-workspace">
-      <h2 id="settings-workspace">Workspace</h2>
-      <dl className="settings-facts">
-        <dt>Name</dt><dd>{workspace?.workspace ?? pending}</dd>
-        <dt>Repositories</dt>
-        <dd>{!workspace ? pending : repositories.length
-          ? <ul className="settings-repos">{repositories.map(r => <li key={r}><code>{r}</code></li>)}</ul>
-          : "None. Missions run without a repository."}</dd>
-        <dt>Agents</dt>
-        <dd>{workspace ? <>{workspace.assistants.length} configured · <a href="#/agents">Open Agents</a></> : pending}</dd>
-        <dt>Scheduler</dt><dd>{schedulerSummary(scheduler)}</dd>
-      </dl>
-      <p className="settings-note">Provider sign-in, models and machine-wide assistant settings are managed in Cockpit.</p>
-    </section>
+      <section className="settings-card" aria-labelledby="settings-workspace">
+        <h2 id="settings-workspace">Workspace</h2>
+        <p className="settings-big">{workspace?.workspace ?? pending}</p>
+        {workspace && (repositories.length
+          ? <ul className="settings-repos" aria-label="Repositories">{repositories.map(r => <li key={r}><b>{r.split("/").filter(Boolean).at(-1) ?? r}</b> <code>{r}</code></li>)}</ul>
+          : <p>No repositories. Missions run without one.</p>)}
+      </section>
 
-    <section className="settings-section" aria-labelledby="settings-appearance">
-      <h2 id="settings-appearance">Appearance</h2>
-      <ThemePicker />
-    </section>
+      <AgentsCard workspace={workspace} pending={pending} />
+      <SchedulerCard />
 
-    {remote && <section className="settings-section" aria-labelledby="settings-account">
-      <h2 id="settings-account">Account</h2>
-      <p>You are signed in through the private link.</p>
-      <button type="button" className="btn settings-signout" onClick={remote.signOut}>Sign out</button>
-    </section>}
+      {remote && <section className="settings-card" aria-labelledby="settings-account">
+        <h2 id="settings-account">Account</h2>
+        <p>You are signed in through the private link.</p>
+        <button type="button" className="btn settings-signout" onClick={remote.signOut}>Sign out</button>
+      </section>}
 
-    <section className="settings-section" aria-labelledby="settings-more">
-      <h2 id="settings-more">More pages</h2>
-      <ul className="settings-pages">
-        {morePages(workspace).map(page => <li key={page.href}>
-          <a href={page.href}>{page.label}</a>
-          <p>{page.text}</p>
-        </li>)}
-      </ul>
-    </section>
+      <section className="settings-card settings-more" aria-labelledby="settings-more">
+        <h2 id="settings-more">More pages</h2>
+        <div>
+          <img src={layer} alt="" draggable={false} />
+          <ul>{morePages(workspace).map(page => <li key={page.href}>
+            <a href={page.href}>{page.label}</a>
+            <p>{page.text}</p>
+          </li>)}</ul>
+        </div>
+      </section>
+    </div>
+    <p className="settings-fine">Provider sign-in, models and machine-wide assistant settings are managed in Cockpit.</p>
   </section>;
 }

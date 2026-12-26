@@ -186,14 +186,15 @@ test("a private mission renders the paired DIY server's project plan after reloa
     await page.goto(rig.canonicalOrigin + "/#/apps");
     await page.getByRole("button", { name: "Sign in with Google" }).click();
     const app = page.getByRole("article", { name: "DIY Agent" });
-    await expect(app).toContainText("6 tools · local only");
-    await expect(app).toContainText("Runs on: Claude Code");
-    await expect(app).toContainText("Enabled · Pinned");
+    const toggle = app.getByRole("switch", { name: "DIY Agent" });
+    await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*Claude Code\s*1.*pinned/);
+    await expect(page.getByRole("button", { name: /DIY Agent/ })).toContainText("Stays here");
+    await expect(app).toContainText("On. Missions can use it.");
     // Keep the rig clock frozen. Re-enabling returns to the first snapshot digest.
-    await app.getByRole("button", { name: "Disable" }).click();
-    await expect(app).toContainText("Disabled · Pinned");
-    await app.getByRole("button", { name: "Enable" }).click();
-    await expect(app).toContainText("Enabled · Pinned");
+    await toggle.click();
+    await expect(app).toContainText("Off. No mission can use it.");
+    await toggle.click();
+    await expect(app).toContainText("On. Missions can use it.");
     await page.goto(rig.canonicalOrigin + "/#/shell");
     const shell = page.getByRole("form", { name: "Command" });
     await shell.getByRole("button", { name: "Composer options" }).click();

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Assistant, AssistantLifecycle } from "../api.js";
-import { agentChain, agentNames, agentRoom, agentsHeadline, silentText, vesselWords, windowName, type Seat } from "./agent-room.js";
+import type { Assistant, AssistantLifecycle, RuntimeCatalog } from "../api.js";
+import { agentChain, agentNames, agentRoom, agentSeats, agentsHeadline, silentText, vesselWords, windowName, type Seat } from "./agent-room.js";
 import { levelTop, Vessel } from "./Vessel.js";
 
 const NOW = Date.parse("2026-12-26T09:00:00Z");
@@ -144,5 +144,16 @@ describe("the checks", () => {
     const off = (config: boolean, operator: "none" | "disabled") => agentChain({ ...base, enablement: { config, operator, effective: false } }, NOW)[3]!.note;
     expect(off(true, "disabled")).toBe("by you");
     expect(off(false, "none")).toBe("in config");
+  });
+});
+
+describe("the seats the Agents page and Settings share", () => {
+  const made = (id: string) => ({ id, provider: "codex", enabled: true, ...agent([reading("codex.primary", 30, 2)]) }) as unknown as Assistant;
+  it("carry the catalogue's name and what is left, and only a cooldown that still holds", () => {
+    const catalog = { runtimes: [{ provider: "codex", label: "Codex" }] } as unknown as RuntimeCatalog;
+    const rest = (until: string) => agentSeats([made("codex")], [{ assistantId: "codex", reason: "limit", until }], catalog, NOW)[0]!;
+    expect(rest(at(-1))).toMatchObject({ name: "Codex", cooldown: undefined, words: { label: "70% left" } });
+    expect(rest(at(1)).cooldown?.reason).toBe("limit");
+    expect(agentSeats([made("codex")], [], null, NOW)[0]!.name).toBe("codex");
   });
 });

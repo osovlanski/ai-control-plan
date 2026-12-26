@@ -3,8 +3,8 @@
  * (`quotaObservations`), shown with its age. The plane alone decides who can take a mission. A window with no
  * reading, or one that filled up again after its reading, has no level: it is never drawn as empty or as full.
  */
-import type { Assistant, AssistantLifecycle } from "../api.js";
-import type { Chip } from "./runtime-registry.js";
+import type { Assistant, AssistantLifecycle, RuntimeCatalog } from "../api.js";
+import { agentStanding, shownStanding, type Chip } from "./runtime-registry.js";
 
 /** `left` is null once the window filled up again: the old number is over and nobody read the new one. */
 export interface QuotaWindow { id: string; name: string; left: number | null; resetsAt?: string; readAt?: string }
@@ -120,6 +120,18 @@ export function agentNames(assistants: ReadonlyArray<Pick<Assistant, "id" | "pro
     const twin = assistants.some((b) => b.id !== a.id && b.provider === a.provider);
     return [a.id, !label ? a.id : twin && a.id.toLowerCase() !== label.toLowerCase() ? `${label}, ${a.id}` : label];
   }));
+}
+
+export interface Cooldown { assistantId: string; reason: string; until: string }
+/** Every agent as it is drawn: its glass, its name, its standing and the words under it. The Agents page and Settings share it. */
+export function agentSeats(assistants: readonly Assistant[], cooldowns: readonly Cooldown[], catalog: RuntimeCatalog | null, now = Date.now()) {
+  const names = agentNames(assistants, new Map((catalog?.runtimes ?? []).map((r) => [r.provider, r.label])));
+  return assistants.map((a) => {
+    const cooldown = cooldowns.find((c) => c.assistantId === a.id && Date.parse(c.until) > now);
+    const standing = shownStanding(agentStanding(a.lifecycle, a.enabled), !!cooldown);
+    const room = agentRoom(a, now);
+    return { a, cooldown, standing, room, name: names.get(a.id) ?? a.id, words: vesselWords(standing, room, cooldown?.until) };
+  });
 }
 
 export type LinkState = "ok" | "bad" | "wait" | "none";

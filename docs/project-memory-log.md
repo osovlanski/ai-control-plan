@@ -1911,3 +1911,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Walking a week of crons takes about 5 ms a schedule, and half a second for one that runs every minute. The answer is kept until the reader's midnight, so the page's read each minute takes a millisecond or two.
 - Kept: Refresh, History, every mission link, paused schedules, copies with their count, Autopilot windows, the scheduler-off banner and the once-a-minute read. Still no writes.
 - The picture comes from `apps/web/orbit/ring.py`. Its `RADIUS / SCALE` and `RING` in `day-clock.ts` are one number.
+
+## 2026-12-26: Apps are glass tiles, and Settings is glass cards (Glass PR 6)
+
+- itay said yes to both pages as one PR, in the versions drawn for them. No plane change: everything on them was already served.
+- Apps: a tile for each app and one panel with a switch. Five rings say how far it can reach, from the effects in its manifest: reads, writes here, changes things outside, sends, spends. The colour of a tile says nothing.
+- "Missions can use it" is said only for an app that is on, pinned and has an agent to run it. An effect the page does not know is named, and never called local.
+- Settings: the colour themes as globes on their own background, then workspace, agents, scheduler, account and more pages. The agents are the same glasses as on their page: `agentSeats` in `agent-room.ts` is the one place that puts them together.
+- Settings reads agents, cooldowns, the runtime catalogue, the scheduler and the schedules once, when it opens. It still writes nothing but the theme, which stays in the browser.
+- The pictures come from `apps/web/orbit/tiles.py`.
