@@ -108,6 +108,7 @@ import {
   SessionInputInvalidError,
   SessionInputService,
   SessionInputUnknownSessionError,
+  messagesToCarry,
   type SessionInputAdapterResolver,
   type SessionInputRow,
 } from "./modules/session-input.js";
@@ -2332,6 +2333,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       gitRef: cp.gitRef,
       diffStat: cp.diffStat,
       activitySummary: cp.activitySummary,
+      personMessages: messagesToCarry(db, req.params.id),
     });
   });
 

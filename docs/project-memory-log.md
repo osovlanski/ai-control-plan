@@ -1830,3 +1830,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
 - A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
 - Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
+
+## 2026-12-25: a message written in the middle of a mission reaches the agent that takes over (SHIPPED)
+
+- Found by the integration acceptance: the successor's prompt held the goal, the constraints and the progress, but nothing the person had written to the first agent. After a limit, a handoff or a crash the mission went on without it.
+- `messagesToCarry` (`session-input.ts`) reads the task's messages and `deriveEnvelope` puts them in the handoff envelope as `personMessages`, redacted, right under the goal. handoff.md shows them too. No migration, no route change, and no message row moves or is sent again.
+- Carried: `delivered` and `accepted` (the agent has it, or may have it). Not carried: refused, expired, cancelled or still queued, which the chat shows as not delivered. A later message wins over the goal and over an earlier one. The newest 32 KB are kept.
+- A message the agent had not read when it hit its limit is carried as `accepted` and can settle as "not delivered" a moment later. Sending it again is harmless.
+- Limits: a comparison's losing candidates' messages are left out. A reviewer never sees them: its prompt is its own. A follow-up mission still gets only the conversation digest.
