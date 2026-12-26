@@ -83,3 +83,25 @@ curl -s -X POST -H "Authorization: Bearer $OP" localhost:<port>/api/autopilot/st
 
 The start clears the restore. Add a new window (`POST /api/autopilot/windows`) if the only open
 one is exhausted by the restore.
+
+## 6. Cleaning old secrets
+
+Rows saved before 2026-12-26 may hold secrets in formats the redaction rules did not know yet. This
+command puts those rows through today's rules. It prints counts and file names, never a value.
+
+```sh
+cd apps/api
+node --import tsx src/bin/clean-secrets.ts                      # dry run: read-only, the plane keeps running
+node --import tsx src/bin/clean-secrets.ts --db <restored.db>   # the same, on another copy
+node --import tsx src/bin/clean-secrets.ts --apply              # the real run: stop the plane first
+```
+
+- Run `--apply` only after a restore from a recent backup was proven. It takes its own local backup
+  first, changes all rows in one transaction and rewrites the file. The only way back is that backup.
+- `cleaned` is what it hides. `inUse` belongs to missions that have not ended: run it again later.
+  `left` is in settings, keys and locked records, which it never changes: decide about those by hand.
+- `copiesWithOldValues` lists the copies on this machine that still hold the old values. Local
+  backups go after `keepDays`; a `.pre-restore-` file stays until someone deletes it. Off-host
+  copies, logs and handoff files in worktrees are not listed. **Restoring an older backup brings the
+  secrets back**: run the cleanup again after it.
+- A secret that was saved was exposed. Replace it at its provider; cleaning does not make it safe.
