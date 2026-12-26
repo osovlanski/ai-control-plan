@@ -77,7 +77,7 @@ interface Payload {
   model?: unknown;
   provider?: unknown;
   error?: { code?: unknown };
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{ message?: { content?: unknown }; error?: { code?: unknown }; finish_reason?: unknown }>;
   usage?: { cost?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown };
 }
 
@@ -127,16 +127,20 @@ export function createSmallTaskShadow(opts: SmallTaskShadowOptions) {
       });
       const text = await res.text();
       try { payload = JSON.parse(text) as Payload; } catch { payload = undefined; }
-      const content = payload?.choices?.[0]?.message?.content;
+      const choice = payload?.choices?.[0];
+      const content = choice?.message?.content;
       if (!res.ok) reason = `http-${res.status}`;
       else if (!payload) reason = "bad-json";
       else if (payload.error) reason = "error-body";
+      // A host can fail, or be cut off, inside a 200: what text came with it is not the model's answer.
+      else if (choice?.error || choice?.finish_reason === "error") reason = "choice-error";
+      else if (choice?.finish_reason === "length") reason = "truncated";
       else if (typeof content !== "string" || content.trim() === "") reason = "no-title";
       else {
         outcome = "answered";
         title = redactText(content.trim()).replaceAll(apiKey, "[REDACTED]").slice(0, TITLE_STORE_LIMIT);
       }
-      if (res.status === 429 || payload?.error?.code === 429) outcome = "throttled";
+      if (res.status === 429 || payload?.error?.code === 429 || payload?.choices?.[0]?.error?.code === 429) outcome = "throttled";
     } catch (err) {
       reason = shutdown.signal.aborted ? "shutdown" : err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
     }

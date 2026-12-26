@@ -92,6 +92,10 @@ describe("failures", () => {
     ["an error body", () => Response.json({ error: { code: 502, message: HEBREW } }), "failed", "error-body"],
     ["a throttled error body", () => Response.json({ error: { code: 429 } }), "throttled", "error-body"],
     ["an empty answer", () => reply("  "), "failed", "no-title"],
+    ["a choice that carries an error", () => Response.json({ choices: [{ error: { code: 502 }, message: { content: "half a tit" } }] }), "failed", "choice-error"],
+    ["a choice that finished in error", () => Response.json({ choices: [{ finish_reason: "error", message: { content: "half a tit" } }] }), "failed", "choice-error"],
+    ["a throttled choice", () => Response.json({ choices: [{ error: { code: 429 }, message: { content: "half a tit" } }] }), "throttled", "choice-error"],
+    ["a cut answer", () => Response.json({ choices: [{ finish_reason: "length", message: { content: "half a tit" } }] }), "failed", "truncated"],
   ] as const)("records %s as a fixed reason, keeps what it cannot price and does not retry", async (_name, answer, outcome, reason) => {
     const sent = fake(answer);
     await run(sent);
