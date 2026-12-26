@@ -128,10 +128,14 @@ describe.each([true, false])("a review (Harness=%s)", (harness) => {
 });
 
 describe("the verdict over HTTP", () => {
-  it("passes on no blocker, met criteria and the plane's own checks at the same commit", async () => {
+  it.each([[CLAUDE, CODEX], [CODEX, CLAUDE]])("passes independent review of %s by %s with met criteria and checks at the same commit", async (author, reviewer) => {
     await boot({ checks: "node -e 0" });
-    const r = await reviewed(await finished());
-    expect(r).toMatchObject({ checks: "passed", verdict: { status: "pass", reasons: [] } });
+    const target = await finished(goal(), author);
+    const r = await reviewed(target);
+    expect(r).toMatchObject({
+      reviewedSha: git("rev-parse", `task/${target}`), independent: true, implementers: [author],
+      observed: { assistantIds: [reviewer] }, checks: "passed", verdict: { status: "pass", reasons: [] },
+    });
   });
 
   it("checks that ran at another commit do not count", async () => {

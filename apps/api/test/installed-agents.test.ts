@@ -1,12 +1,14 @@
-import { expect, it } from "vitest";
-import type { RegistryAsset, Schedule } from "@agent-plane/core";
+import { computeAssetDigest } from "../src/registry-contract.js";
+import { bootRig, SKILL_BODY } from "./helpers/composer-cockpit.js";
+import { expect, it, vi } from "vitest";
+import type { AssistantId, RegistryAsset, Schedule } from "@agent-plane/core";
 import { AdmissionBlocked } from "../src/modules/task-admission.js";
 import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
-function fixture(effect: string) {
+function fixture(effect: string, packageDigest = digest) {
   const pair = {
-    packageDigest: digest, skillId:"installed.skill:diy", serverId:"installed.diy.server",
+    packageDigest, skillId:"installed.skill:diy", serverId:"installed.diy.server",
     manifest: {id:"diy",name:"DIY",version:"1.0.0",intentTags:["floating shelf"],
       tools:[{name:"diy.plan",effect,description:"Plan",examples:[],params:{type:"object",properties:{}}}],
       settings:{},secretRefs:[],storage:{engine:"sqlite",migrations:[]},askFirst:[],
@@ -16,7 +18,7 @@ function fixture(effect: string) {
     id, digest, kind:i ? "mcp_server" : "skill",nativeKind:"installed-agent",installedAgent:pair,
     enabled:true,installedAt:"2026-12-18T10:00:00Z",name:"DIY",description:"Plan",tags:[],targets:[],
     compatibility:{assistants:["claude"]},requirements:{secretRefs:[]},conflicts:[],lineage:{origin:"library"},
-    ...(i ? {mcp:{transport:"stdio",command:"node",args:[digest],env:{}}} : {}),
+    ...(i ? {mcp:{transport:"stdio",command:"node",args:[packageDigest],env:{}}} : {}),
   }));
 }
 it.each(["spend","external_write","send"])("retains the approval floor for %s with empty askFirst", effect => {
@@ -80,4 +82,42 @@ it("projects one card per complete pair with support and both exact pins", () =>
   expect(installedAppCards(disabled, assets.slice(0, 1), harnesses))
     .toMatchObject([{ enabled: false, pinned: false }]);
   expect(installedAppCards(assets.slice(0, 1), assets, harnesses)).toEqual([]);
+});
+
+it("composes both pinned DIY assets on a strict profiled Codex route without launching a provider", async () => {
+  const reviewed = "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2";
+  const skillDigest = computeAssetDigest([{ path: "SKILL.md", bytes: Buffer.from(SKILL_BODY) }]);
+  const assets = fixture("read", reviewed).sort((a, b) => a.id.localeCompare(b.id)).map(asset => ({
+    ...asset, digest: asset.kind === "skill" ? skillDigest : asset.digest, compatibility: { assistants: ["codex"] },
+  }));
+  const id = "fixture-codex" as AssistantId;
+  const rig = await bootRig({
+    assistants: { [id]: { provider: "openai", options: { profiledCodex: true } } },
+    extraAssets: assets,
+    configure: c => {
+      c.policy.approvalMode = "prompt-on-escalation";
+      c.composer.policy.permitAmbient = false;
+      c.composer.policy.permitPartial = false;
+      c.composer.assets.allowlist = assets.map(({ id, digest }) => ({ id, digest }));
+    },
+  });
+  try {
+    const adapter = rig.built.registry.adapter(id);
+    const manifest = await adapter.describe();
+    // Supply only the fake login observation. Provisioning and relay come from the real descriptor.
+    vi.spyOn(adapter, "describe").mockResolvedValue({ ...manifest, core: { ...manifest.core, auth: { state: "ok", account: "fixture" } } });
+    await rig.built.registry.sync(id);
+    const { taskId } = rig.built.tasks.create({ goal: "Plan a floating shelf", repoPath: rig.repo });
+    expect(rig.built.orchestrator.routeTask(taskId, "intake").explanation.chosen).toBe(id);
+    const preview = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${taskId}/compose`, headers: rig.auth(), payload: {} });
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect(preview.json()).toMatchObject({ outcome: { status: "composed" }, specDraft: {
+      harness: "codex",
+      assets: { skills: [{ id: "installed.skill:diy", digest: skillDigest }], mcp_servers: [{ id: "installed.diy.server", digest }] },
+    } });
+  } finally {
+    vi.restoreAllMocks();
+    await rig.built.orchestrator.shutdown();
+    await rig.close();
+  }
 });
