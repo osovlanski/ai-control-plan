@@ -1920,3 +1920,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Settings: the colour themes as globes on their own background, then workspace, agents, scheduler, account and more pages. The agents are the same glasses as on their page: `agentSeats` in `agent-room.ts` is the one place that puts them together.
 - Settings reads agents, cooldowns, the runtime catalogue, the scheduler and the schedules once, when it opens. It still writes nothing but the theme, which stays in the browser.
 - The pictures come from `apps/web/orbit/tiles.py`.
+
+## 2026-12-26: About is four sheets of glass (Glass PR 9)
+
+- itay said yes to it as one of the last three pages of the glass design. No plane change.
+- The page opens on one choice: How it's built (four layers, one open) or How a mission runs (five steps, one open). The long texts are behind three lines that open: the live workspace, what is ready and planned, and the architecture.
+- The live charts are read only while their line is open, so opening About no longer reads the scores and the scheduler.
+- Gone: the three pillars and the introduction's second paragraph, which the steps already say. Every caveat about skipped checks and provider completion is still there.
+- The sheets come from `apps/web/orbit/tiles.py`, which also makes the small one beside About in Settings.

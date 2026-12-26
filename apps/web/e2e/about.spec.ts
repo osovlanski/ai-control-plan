@@ -18,21 +18,30 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(settings).toHaveAttribute("aria-current", "page");
   const main = page.getByRole("main");
   await expect(main).toBeFocused();
-  await expect(main.getByRole("heading", { level: 1 })).toHaveText("About Agentic OS");
+  const title = main.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("About Agentic OS. Four layers.");
   await expect(main.getByText("One workspace to coordinate work across AI assistants, stay in control as it runs, and inspect the evidence behind the result.")).toBeVisible();
-  const pillars = main.locator(".about-pillars");
-  await expect(pillars.getByRole("heading", { level: 3 })).toHaveText(["Choose where work runs", "Stay in control", "Inspect the result"]);
-  const architecture = main.locator("details.about-architecture");
-  await expect(architecture).not.toHaveAttribute("open");
-  const architectureToggle = architecture.locator("summary");
-  await expect(architectureToggle).toContainText("Show architecture");
-  await architectureToggle.click();
-  // The live charts add their own data table once the shared board read lands, so name the one meant.
-  await expect(main.getByRole("table", { name: "Linux concepts and their Agentic OS counterparts" })).toBeVisible();
-  await expect(architectureToggle).toContainText("Hide architecture");
-  await expect(main.locator("ol.about-lifecycle").getByRole("heading", { level: 3 })).toHaveText(["Prompt", "Routing", "Execution", "Verification", "Result"]);
+  // Each sheet of glass is a button, also where the sheets lie over one another.
+  const stack = main.getByRole("list", { name: "Agentic OS layers, top to bottom" });
+  await expect(stack.getByRole("button")).toHaveText(["Shell", "Kernel", "Drivers", "Services"]);
+  for (const layer of ["Services", "Drivers", "Shell"]) {
+    await stack.getByRole("button", { name: layer }).locator("span").click();
+    await expect(main.getByRole("region", { name: layer, exact: true })).toBeVisible();
+  }
+  const architecture = main.getByRole("button", { name: "Architecture", exact: true });
+  const table = main.getByRole("table", { name: "Linux concepts and their Agentic OS counterparts" });
+  await expect(table).toHaveCount(0);
+  await architecture.press("Enter");
+  await expect(architecture).toHaveAttribute("aria-expanded", "true");
+  await expect(table).toBeVisible();
+  await main.getByRole("button", { name: "How a mission runs" }).click();
+  await expect(title).toHaveText("About Agentic OS. From goal to proof.");
+  const path = main.getByRole("list", { name: "From prompt to result" });
+  await expect(path.getByRole("button")).toHaveText(["Prompt", "Routing", "Execution", "Verification", "Result"]);
+  await path.getByRole("button", { name: "Result" }).click();
+  await expect(main.getByRole("region", { name: /^Result: / })).toContainText("skipped checks are not passing checks");
   await page.reload();
-  await expect(main.getByRole("heading", { name: "About Agentic OS", exact: true })).toBeVisible();
+  await expect(title).toHaveText("About Agentic OS. Four layers.");
   await main.getByRole("navigation", { name: "Explore Agentic OS" }).getByRole("link", { name: "Inspect agents", exact: true }).click();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await page.goBack();
@@ -40,7 +49,7 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(settings).toHaveAttribute("aria-current", "page");
   // Browser history restores its saved focus state; route focus is asserted
   // above on keyboard navigation, while this checks the history destination.
-  await expect(main.getByRole("heading", { name: "About Agentic OS", exact: true })).toBeVisible();
+  await expect(title).toHaveText("About Agentic OS. Four layers.");
   await page.goForward();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   expect(h.built.tasks.list()).toHaveLength(0);
@@ -55,7 +64,8 @@ test("About keeps capability limits readable across desktop and mobile", async (
   const page = await h.openApp(context);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${h.origin}/#/about`);
-  const article = page.getByRole("article", { name: "About Agentic OS" });
+  const article = page.getByRole("article", { name: /^About Agentic OS/ });
+  await article.getByRole("button", { name: "What is ready and what is planned" }).click();
   for (const [name, status] of [
     ["Automatic model selection", "Shadow by default · activation gated"],
     ["Automatic subtasks", "Planned"],
@@ -70,6 +80,7 @@ test("About keeps capability limits readable across desktop and mobile", async (
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System", exact: true });
     // About lives behind Settings: the rail marks Settings, on screen at every width.
+    await page.evaluate(() => scrollTo(0, 0)); // opening a line scrolled down, and the phone menu is above the page
     await expect(nav.getByRole("link", { name: "About", exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
@@ -93,8 +104,9 @@ test("About V2 charts the live workspace from the board read, with text alternat
   }
   const page = await h.openApp(context);
   await page.evaluate(() => { window.location.hash = "#/about"; });
-  const article = page.getByRole("article", { name: "About Agentic OS" });
-  const live = article.getByRole("region", { name: "What is happening in this workspace" });
+  const article = page.getByRole("article", { name: /^About Agentic OS/ });
+  await article.getByRole("button", { name: "This workspace, live" }).click();
+  const live = article.getByRole("region", { name: "This workspace, live" });
   const states = live.getByRole("region", { name: "Missions by state" });
   await expect(states.getByRole("img")).toHaveAccessibleName("5 missions: 1 needs you, 1 not started, 2 completed, 1 failed");
   await expect(states.getByRole("listitem").filter({ hasText: "Completed" })).toContainText("2");
@@ -108,9 +120,8 @@ test("About V2 charts the live workspace from the board read, with text alternat
   await expect(live.getByRole("region", { name: "Routing outcomes" })).toContainText("No finished runs in the last 30 days.");
   await expect(live.getByRole("region", { name: "Scheduler" })).toContainText(/State\s*On · (not )?armed/);
   await expect(live.getByRole("region", { name: "Not charted yet" })).toContainText("Cost and tokens across missions.");
-  const map = article.getByRole("list", { name: "Agentic OS layers, top to bottom" });
-  await expect(map.getByRole("heading", { level: 3 })).toHaveText(["Shell", "Kernel", "Drivers", "Services"]);
-  const scope = article.getByRole("region", { name: "Implemented, gated and planned" });
+  await article.getByRole("button", { name: "What is ready and what is planned" }).click();
+  const scope = article.getByRole("region", { name: "What is ready and what is planned" });
   await expect(scope.getByRole("img")).toHaveAccessibleName(/^16 areas: /);
   expect(h.built.tasks.list()).toHaveLength(5);
 });
