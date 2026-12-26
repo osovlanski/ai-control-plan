@@ -1,0 +1,54 @@
+# Temporary: the whole browser suite on this branch. Removed before review.
+name: tmp-full-browser
+on:
+  push:
+    branches: [claude/glass-schedule]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: after, part: 'chromium 1/6' }
+          - { side: after, part: 'chromium 2/6' }
+          - { side: after, part: 'chromium 3/6' }
+          - { side: after, part: 'chromium 4/6' }
+          - { side: after, part: 'chromium 5/6' }
+          - { side: after, part: 'chromium 6/6' }
+          - { side: after, part: 'demo-a 1/1' }
+          - { side: after, part: 'demo-a5 1/1' }
+          - { side: after, part: 'demo-b 1/1' }
+          - { side: after, part: 'demo-journey 1/1' }
+          - { side: after, part: 'visual 1/1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agent-plane/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @agent-plane/web build
+      - name: Browser tests
+        run: |
+          set -o pipefail
+          read -r project shard <<< "${{ matrix.part }}"
+          pnpm --filter @agent-plane/web exec playwright test --project=$project --shard=$shard --reporter=list,github 2>&1 | tee result.txt
+      - run: echo "name=$(echo '${{ matrix.side }} ${{ matrix.part }}' | tr ' /' '--')" >> "$GITHUB_OUTPUT"
+        id: n
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.n.outputs.name }}
+          path: |
+            result.txt
+            apps/web/test-results/**/*.png
+          retention-days: 3
