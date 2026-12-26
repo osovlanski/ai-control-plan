@@ -57,6 +57,18 @@ that filled up again after its reading loses its number: a reset is not a readin
 and a failed read says so instead. **Models** and **Lab** are tabs beside it. Model prices that wait for
 approval show on Agents and on Models. **Add an agent** is a dialog with four steps and still writes nothing.
 
+Since Glass PR 5 (2026-12-26) **Scheduled** is one day as a glass clock: noon on top, midnight below,
+clockwise, with a line for now. Each bead is a run, in the colour of what its mission did, and a clear
+one is still planned. The plane names every instant (`GET /api/schedules/runs`, API 2.66, seven days cut
+at midnight in the reader's zone), so the page holds no schedule rule. Pressing a bead picks its schedule
+for the panel: cadence, zone when it is not the reader's, the last seven runs, **Open last run**, and
+**History** with the overlap rule and the cron text. Runs within 45 minutes share one bead with a number,
+which goes through them press by press; identical copies are one run with a count. A schedule with more than
+12 runs on a day is drawn as dots and has one row in the list. The week's strip picks the day. **Autopilot**
+(its windows are arcs inside the ring), **Recent runs** and **Paused** open in the panel's place. If the
+week cannot be read the page says so and still lists the next runs. It reads three routes a minute and
+writes nothing.
+
 ## Presentation and truth
 
 | Surface | First step | Later boundary |

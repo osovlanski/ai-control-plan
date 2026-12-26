@@ -1817,3 +1817,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - itay's first real question on the box was answered and reached Claude (mission AG-my383fhn1). The card stood above his own message, though, as if it came first. It is now the last thing in the turn, above the composer; a new one scrolls into view unless you scrolled away to read.
 - "Answer sent. Checking…" goes away when the next ask appears. Before, it stayed on screen beside an approval that waited.
 - A history row cut its name at a word, so a long second word left only "Use…". It is cut at the end of the line now.
+
+## 2026-12-26: Scheduled is a 24-hour clock (Glass PR 5, API 2.66)
+
+- itay picked the clock over a board of lines from two clickable versions, with the small server read it needs.
+- `GET /api/schedules/runs?timezone=` answers seven days: what each enabled schedule will start, from `canonicalOccurrences`, the rule that fires it, and what was recorded today, plus the last seven of each. The browser computes no cron.
+- A day starts at its first instant in the reader's zone, so it has 23 or 25 hours when the clock changes, and a fold fires once.
+- Walking a week of crons takes about 5 ms a schedule, and half a second for one that runs every minute. The answer is kept until the reader's midnight, so the page's read each minute takes a millisecond or two.
+- Kept: Refresh, History, every mission link, paused schedules, copies with their count, Autopilot windows, the scheduler-off banner and the once-a-minute read. Still no writes.
+- The picture comes from `apps/web/orbit/ring.py`. Its `RADIUS / SCALE` and `RING` in `day-clock.ts` are one number.

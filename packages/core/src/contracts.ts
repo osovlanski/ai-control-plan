@@ -277,7 +277,10 @@
 // that would cover (`rememberable`: `command` = the exact same command, `edits` = file edits inside the worktree, null = it
 // can only be answered once) and whether it holds now (`remembered`). `kind: "approval.forget"` with the `requestId` takes it
 // back. A call that hits a tool-gate floor always asks. Session approvals also carry `answers`. Harness sessions only.
-export const CONTROL_PLANE_API_VERSION = "2.61";
+// 2.66 (additive, no migration): `GET /api/schedules/runs?timezone=<IANA zone>` (schedules.read) answers seven calendar days
+// from today in that zone: for each schedule the instants still planned, from the same rule that fires them, and the
+// recorded occurrences, plus each schedule's last seven. At most 96 a day of one schedule, then `more`. Stores nothing.
+export const CONTROL_PLANE_API_VERSION = "2.66";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -1482,6 +1482,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
   // K5 recurring schedules. Reads need `schedules.read`; every mutation is a command.
   app.get('/api/schedules', schedulerRead, () => scheduler.schedules.list());
+  // Seven days of planned and recorded runs, cut at midnight in the reader's zone. Computes, stores nothing.
+  app.get<{ Querystring: { timezone?: string } }>('/api/schedules/runs', schedulerRead, (req, reply) => {
+    const { timezone } = req.query;
+    if (timezone !== undefined && typeof timezone !== 'string') return reply.status(400).send({ error: 'timezone must be one IANA zone' });
+    try { return scheduler.schedules.week(timezone || undefined); }
+    catch (err) { return reply.status(400).send({ error: message(err) }); }
+  });
   app.get<{ Params: { id: string } }>('/api/schedules/:id', schedulerRead, (req, reply) => {
     const schedule = scheduler.schedules.get(req.params.id);
     if (!schedule) return reply.status(404).send({ error: 'not found' });

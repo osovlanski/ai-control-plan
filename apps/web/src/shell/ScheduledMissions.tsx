@@ -1,141 +1,47 @@
 import { useEffect, useRef, useState } from "react";
-import type { AutopilotStateV1, Schedule, ScheduleOccurrence } from "@agent-plane/core";
+import type { AutopilotStateV1, Schedule, ScheduleWeek } from "@agent-plane/core";
 import { api, isRateLimited, type SchedulerStatus } from "../api.js";
-import { missionState, type Mission } from "../board/execution.js";
+import { Bead } from "../board/Bead.js";
 import { startPolling, type Poller } from "../board/poll.js";
 import { useBoard } from "../board/useBoard.js";
-import { MissionStatus } from "../ui.js";
-import {
-  describeCron, localTime, occurrenceText, partitionSchedules, recentRuns, relativeTime, type ScheduleGroup,
-} from "./schedule-view.js";
+import { DayClock, DayRing } from "./DayClock.js";
+import { dayRuns, scheduleHeadline, timeText, untilText, whenWords, type Run } from "./day-clock.js";
+import { describeCron, partitionSchedules, type ScheduleGroup } from "./schedule-view.js";
+import { AutopilotWindows, PausedSchedules, RecentRuns, SchedulePanel, viewerZone } from "./SchedulePanel.js";
 import "../styles/scheduled-missions.css";
 
 /**
- * Schedules change rarely and fire on the plane's clock, so this page reads the list and the
- * Autopilot state once a minute: two reads a minute, against the plane's 120. Mission states come
+ * Schedules change rarely and fire on the plane's clock, so this page reads the list, the week's runs
+ * and the Autopilot state once a minute: three reads a minute, against the plane's 120. Mission states come
  * from the shared board read (no extra reads); a schedule's history is read only when opened.
  */
 const SCHEDULES_POLL_MS = 60_000;
-const missionHref = (id: string) => `#/shell/${encodeURIComponent(id)}`;
-const viewerZone = () => {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; }
-};
+/** Rows of a day before "Show all". */
+const ROWS = 8;
+type Side = "schedule" | "autopilot" | "recent" | "paused";
+const text = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-function MissionLink({ taskId, tasks }: { taskId: string; tasks: Mission[] }) {
-  const task = tasks.find(t => t.id === taskId);
-  return <a className="schedule-mission" href={missionHref(taskId)}>
-    {task ? <MissionStatus state={missionState(task)} /> : <span className="schedule-mission-id">{taskId}</span>}
-    <span>Open mission</span>
-  </a>;
-}
-
-function Cadence({ cron, timezone }: { cron: string; timezone: string }) {
-  const sentence = describeCron(cron);
-  return <p className="schedule-cadence">
-    <span>{sentence ?? "Custom schedule"}</span>
-    <span className="schedule-zone">{timezone}</span>
-    <code title="Cron expression, in the schedule's time zone">{cron}</code>
-  </p>;
-}
-
-/** Recorded occurrences, read when the row is opened and not polled. */
-function History({ group, tasks }: { group: ScheduleGroup; tasks: Mission[] }) {
-  const [rows, setRows] = useState<ScheduleOccurrence[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  // The list is re-read every minute; key the history on the schedule IDs, not the array.
-  const ids = group.members.map(m => m.scheduleId).join(",");
-  useEffect(() => {
-    if (!open) return;
-    let disposed = false;
-    setRows(null);
-    setError(null);
-    Promise.all(ids.split(",").map(id => api.schedule(id))).then(details => {
-      if (disposed) return;
-      const all = details.flatMap(d => [...d.queuedOccurrences, ...d.occurrences.filter(o => o.outcome !== "queued")]);
-      setRows(all.sort((a, b) => b.occurrenceAt.localeCompare(a.occurrenceAt)).slice(0, 8));
-    }).catch((e: unknown) => { if (!disposed) setError(e instanceof Error ? e.message : String(e)); });
-    return () => { disposed = true; };
-  }, [open, ids]);
-  return <details className="schedule-history" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>History</summary>
-    {error ? <p role="alert">History unavailable: {error}</p>
-      : !rows ? <p role="status">Reading history…</p>
-      : !rows.length ? <p>Nothing has fired yet.</p>
-      : <ol>{rows.map(o => <li key={`${o.scheduleId}:${o.occurrenceAt}`}>
-        <time dateTime={o.occurrenceAt}>{localTime(o.occurrenceAt)}</time>
-        <span>{occurrenceText(o)}</span>
-        {o.taskId && <MissionLink taskId={o.taskId} tasks={tasks} />}
-      </li>)}</ol>}
-    <p className="schedule-fine">
-      If a run is still going when the next one is due, this schedule {group.members[0]!.overlap === "queue" ? "queues the new run" : "skips the new run"}.
-    </p>
-  </details>;
-}
-
-function ScheduleCard({ group, tasks, now, linked }: { group: ScheduleGroup; tasks: Mission[]; now: number; linked: boolean }) {
-  const copies = group.members.length;
-  const card = useRef<HTMLLIElement>(null);
-  useEffect(() => { if (linked) card.current?.scrollIntoView({ block: "nearest" }); }, [linked]);
-  return <li ref={card} className={linked ? "schedule-card is-linked" : "schedule-card"}>
-    <div className="schedule-main">
-      <h3 dir="auto" title={group.goal}>{group.goal}</h3>
-      <Cadence cron={group.cron} timezone={group.timezone} />
-      <div className="schedule-chips">
-        {group.activeTaskIds.length > 0 && <span className="schedule-chip chip-running">Running now</span>}
-        {group.queued > 0 && <span className="schedule-chip chip-queued">{group.queued} queued</span>}
-        {copies > 1 && <span className="schedule-chip chip-warn" title="Identical schedules: each copy starts its own mission">{copies} active copies: runs {copies} times</span>}
-        {group.system && <span className="schedule-chip">System</span>}
-      </div>
-      <p className="schedule-last">
-        <span className="schedule-label">Last run</span>
-        {group.last?.lastFiredAt ? <>
-          <time dateTime={group.last.lastFiredAt}>{localTime(group.last.lastFiredAt)}</time>
-          {group.last.lastTaskId && <MissionLink taskId={group.last.lastTaskId} tasks={tasks} />}
-        </> : <span>Not run yet</span>}
-      </p>
-      {group.activeTaskIds.length > 0 && <p className="schedule-last">
-        <span className="schedule-label">Running</span>
-        {group.activeTaskIds.map(id => <MissionLink key={id} taskId={id} tasks={tasks} />)}
-      </p>}
-      <History group={group} tasks={tasks} />
-    </div>
-    <div className="schedule-next">
-      <span className="schedule-label">Next run</span>
-      {group.nextFireAt ? <>
-        <time dateTime={group.nextFireAt}>{localTime(group.nextFireAt)}</time>
-        <span className="schedule-relative">{relativeTime(group.nextFireAt, now)}</span>
-      </> : <span>Not planned</span>}
-    </div>
-  </li>;
-}
-
-function AutopilotWindows({ state, error }: { state: AutopilotStateV1 | null; error: string | null }) {
-  if (error) return <p className="schedule-fine">Autopilot windows unavailable: {error}</p>;
-  if (!state) return <p role="status" className="schedule-fine">Reading Autopilot windows…</p>;
-  const windows = state.windows;
-  return <>
-    <p className="schedule-fine">
-      Autopilot is <strong>{state.status}</strong>. During a booked window it works through the backlog, one item at a time; these are not recurring schedules.
-    </p>
-    {!windows.length ? <p>No windows booked.</p>
-      : <ul className="autopilot-windows">{windows.map(w => <li key={w.id}>
-        <time dateTime={w.opensAt}>{localTime(w.opensAt)}</time>
-        <span>until {new Date(w.closesAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-        <span>{w.charged} of {w.maxItems} {w.maxItems === 1 ? "item" : "items"} used</span>
-        {state.window?.id === w.id && <span className="schedule-chip chip-running">Open now</span>}
-        {w.exhaustedByRestore && <span className="schedule-chip chip-warn">Closed by a restore</span>}
-      </li>)}</ul>}
-  </>;
+function RunRow({ run, picked, when, onPick }: { run: Run; picked: boolean; when?: string; onPick: (key: string) => void }) {
+  return <li><button type="button" aria-pressed={picked} onClick={() => onPick(run.group.key)} aria-label={`${when ?? timeText(run.at)}, ${run.group.goal}, ${run.words}${run.copies > 1 ? `, ${run.copies} copies` : ""}`}>
+    <time dateTime={run.at}>{when ?? timeText(run.at)}</time><Bead group={run.bead} /><span dir="auto" title={run.group.goal}>{run.group.goal}</span>{run.copies > 1 && <em>×{run.copies}</em>}
+  </button></li>;
 }
 
 export function ScheduledMissions({ active, scheduleId }: { active: boolean; /** The schedule picked in the list beside the page. */ scheduleId?: string }) {
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [week, setWeek] = useState<ScheduleWeek | null>(null);
+  const [weekError, setWeekError] = useState<string | null>(null);
   const [autopilot, setAutopilot] = useState<AutopilotStateV1 | null>(null);
   const [autopilotError, setAutopilotError] = useState<string | null>(null);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  /** The chosen day's date, not its place in the week: tomorrow it is one place earlier. */
+  const [date, setDate] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [side, setSide] = useState<Side>("schedule");
+  const [history, setHistory] = useState(false);
+  const [all, setAll] = useState(false);
   const poller = useRef<Poller | null>(null);
   const { tasks } = useBoard(0, active);
 
@@ -143,14 +49,16 @@ export function ScheduledMissions({ active, scheduleId }: { active: boolean; /**
     if (!active) return;
     let disposed = false;
     const load = async () => {
-      const [s, a] = await Promise.allSettled([api.schedules(), api.autopilotState()]);
+      const [s, w, a] = await Promise.allSettled([api.schedules(), api.scheduleWeek(viewerZone()), api.autopilotState()]);
       if (disposed) return;
       setNow(Date.now());
-      // A refused read (429) keeps the last good list; any other failure says so.
+      // A refused read (429) keeps the last good answer; any other failure says so.
       if (s.status === "fulfilled") { setSchedules(s.value); setError(null); }
-      else if (!isRateLimited(s.reason)) setError(s.reason instanceof Error ? s.reason.message : String(s.reason));
+      else if (!isRateLimited(s.reason)) setError(text(s.reason));
+      if (w.status === "fulfilled") { setWeek(w.value); setWeekError(null); }
+      else if (!isRateLimited(w.reason)) { setWeek(null); setWeekError(text(w.reason)); }
       if (a.status === "fulfilled") { setAutopilot(a.value); setAutopilotError(null); }
-      else if (!isRateLimited(a.reason)) setAutopilotError(a.reason instanceof Error ? a.reason.message : String(a.reason));
+      else if (!isRateLimited(a.reason)) setAutopilotError(text(a.reason));
     };
     poller.current = startPolling(load, SCHEDULES_POLL_MS);
     // One read: the top-bar badge already polls the scheduler; this only needs its on/off switch.
@@ -159,56 +67,78 @@ export function ScheduledMissions({ active, scheduleId }: { active: boolean; /**
   }, [active]);
 
   const { active: upcoming, paused } = partitionSchedules(schedules ?? []);
-  const runs = recentRuns(schedules ?? []);
+  const groups = [...upcoming, ...paused];
+  // A schedule picked in the list beside the page is a pick like any other.
+  const linked = groups.find(g => g.members.some(m => m.scheduleId === scheduleId))?.key;
+  useEffect(() => { if (linked) { setPicked(linked); setSide("schedule"); setHistory(false); } }, [linked, scheduleId]);
+
+  const index = Math.max(0, week?.days.findIndex(d => d.day === date) ?? 0);
+  const today = index === 0;
+  const days = week?.days.map(d => ({ ...d, ...dayRuns(d, groups, tasks, now) }));
+  const day = days?.[index];
+  const next = upcoming[0]?.nextFireAt;
+  const onDay = [...day?.runs ?? [], ...day?.often.flatMap(o => o.runs) ?? []].sort((a, b) => a.at.localeCompare(b.at));
+  // The page opens on what runs next. On another day it opens on that day's first run.
+  const chosen: ScheduleGroup | undefined = groups.find(g => g.key === picked) ?? (today ? upcoming[0] : onDay[0]?.group) ?? onDay[0]?.group ?? upcoming[0];
+  const mine = onDay.filter(r => r.group === chosen);
+  const middle = mine.find(r => r.planned) ?? mine.at(-1);
+  const dayName = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: "long" });
+  const pick = (key: string) => { setPicked(key); setSide("schedule"); if (key !== chosen?.key) setHistory(false); };
+  const open = (to: Side) => setSide(now => now === to ? "schedule" : to);
+
+  const title = error ? "Schedules can’t be read." : !schedules ? "Reading schedules…"
+    : scheduleHeadline({ groups: groups.length, enabled: upcoming.length, next, now, ...(day && !today ? { day: { name: dayName(day.from), count: day.count, more: day.more } } : {}) });
   const pausedCount = paused.reduce((n, g) => n + g.members.length, 0);
+  const booked = autopilot?.windows.find(w => Date.parse(w.closesAt) > now);
+  const ahead = day?.runs.filter(r => r.planned) ?? [], earlier = day?.runs.filter(r => !r.planned) ?? [];
   const zone = viewerZone();
+  const rows = (runs: Run[]) => <ol className="schedule-runs">{runs.map(r => <RunRow key={r.key} run={r} picked={r.group === chosen} onPick={pick} />)}</ol>;
 
   return <div className="scheduled-missions">
-    <header className="application-heading scheduled-heading">
-      <div>
-        <h1>Scheduled missions</h1>
-        <p>Missions the Control Plane starts on its own, on a repeating schedule. Times are in your time zone{zone ? ` (${zone})` : ""}.</p>
+    <header className="schedule-head">
+      <h1><span className="sr-only">Scheduled missions. </span>{title}</h1>
+      <div className="schedule-tools">
+        <button type="button" className="schedule-pill" aria-pressed={side === "autopilot"} onClick={() => open("autopilot")}><i aria-hidden="true" />
+          <span>Autopilot{booked && <span className="is-extra"> {whenWords(booked.opensAt, now).replace(/^today at /, "")}</span>}</span></button>
+        <button type="button" className="schedule-pill" aria-pressed={side === "recent"} onClick={() => open("recent")}><span>Recent<span className="is-extra"> runs</span></span></button>
+        {paused.length > 0 && <button type="button" className="schedule-pill" aria-pressed={side === "paused"} onClick={() => open("paused")}>{pausedCount} paused</button>}
+        <button type="button" className="schedule-pill is-round" aria-label="Refresh" title="Refresh" onClick={() => poller.current?.now()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4" /></svg></button>
       </div>
-      <button type="button" className="btn" onClick={() => poller.current?.now()}>Refresh</button>
     </header>
     {scheduler && !scheduler.enabled && <p className="schedule-banner" role="status">
       The scheduler is off, so none of these will start until it is turned on in the plane's config.
     </p>}
-    {error ? <p role="alert">Schedules unavailable: {error}</p>
-      : !schedules ? <p role="status">Reading schedules…</p>
-      : <>
-        <section className="schedule-section" aria-labelledby="schedules-upcoming">
-          <h2 id="schedules-upcoming">Coming up <span className="schedule-count">{upcoming.length}</span></h2>
-          {!upcoming.length ? <p className="schedule-empty">
-            {schedules.length ? "Every schedule is paused." : "No scheduled missions yet. Create one from Cockpit's Schedule tab."}
-          </p> : <ul className="schedule-list">{upcoming.map(g => <ScheduleCard key={g.key} group={g} tasks={tasks} now={now} linked={g.members.some(m => m.scheduleId === scheduleId)} />)}</ul>}
-        </section>
-        <section className="schedule-section" aria-labelledby="schedules-recent">
-          <h2 id="schedules-recent">Recent runs</h2>
-          {!runs.length ? <p className="schedule-empty">No schedule has run yet.</p>
-            : <ol className="schedule-runs">{runs.map(r => <li key={r.schedule.scheduleId}>
-              <time dateTime={r.at}>{localTime(r.at)}</time>
-              <span className="schedule-run-goal" dir="auto" title={r.schedule.intent.goal}>{r.schedule.intent.goal}</span>
-              {r.taskId ? <MissionLink taskId={r.taskId} tasks={tasks} /> : <span className="schedule-fine">No mission started</span>}
-            </li>)}</ol>}
-        </section>
-        {paused.length > 0 && <details className="schedule-section schedule-paused">
-          <summary><h2>Paused <span className="schedule-count">{pausedCount}</span></h2></summary>
-          <p className="schedule-fine">Paused schedules start nothing. Identical copies are shown as one row.</p>
-          <ul className="schedule-paused-list">{paused.map(g => <li key={g.key}>
-            <strong dir="auto" title={g.goal}>{g.goal}</strong>
-            {g.members.length > 1 && <span className="schedule-chip">{g.members.length} copies</span>}
-            <Cadence cron={g.cron} timezone={g.timezone} />
-            {g.last?.lastFiredAt && <span className="schedule-fine">Last ran {localTime(g.last.lastFiredAt)}</span>}
-          </li>)}</ul>
-        </details>}
-      </>}
-    <section className="schedule-section" aria-labelledby="schedules-autopilot">
-      <h2 id="schedules-autopilot">Autopilot windows</h2>
-      <AutopilotWindows state={autopilot} error={autopilotError} />
-    </section>
-    <p className="schedule-fine schedule-source">
-      Stored by the Control Plane: recurring schedules and their runs in its database, Autopilot windows alongside. This page is read-only.
-    </p>
+    {error && <p role="alert">Schedules unavailable: {error}</p>}
+    {weekError && <p role="status" className="schedule-banner">The day can’t be drawn: {weekError}. The next runs are still listed.</p>}
+    <div className={weekError || error ? "schedule-body" : "schedule-body has-clock"}>
+      {days && groups.length > 0 && <div className="schedule-week" role="group" aria-label="Day">{days.map((d, i) => <button key={d.day} type="button" aria-pressed={i === index}
+        aria-label={`${i ? dayName(d.from) : "Today"}, ${d.more ? "more than " : ""}${d.count} ${d.count === 1 ? "run" : "runs"}`}
+        onClick={() => { setDate(i ? d.day : null); setPicked(null); setSide("schedule"); setHistory(false); setAll(false); }}>
+        <small>{i ? new Date(d.from).toLocaleDateString([], { weekday: "short" }) : "Today"}</small><b>{new Date(d.from).getDate()}</b>
+        <i style={{ width: d.count ? 6 + Math.min(d.count, 12) * 2 : 0 }} /></button>)}</div>}
+      {day && groups.length > 0 && !error ? <DayClock day={day} today={today} now={now} picked={chosen?.key} windows={autopilot?.windows ?? []} onPick={pick}
+        big={middle ? timeText(middle.at) : "None"}
+        small={!middle ? today ? "today" : dayName(day.from) : !today ? dayName(day.from) : middle.planned ? untilText(middle.at, now) : middle.words} />
+        : !error && !weekError && <div className="day-clock"><DayRing /></div>}
+      <div className="schedule-side">
+        {side === "autopilot" ? <AutopilotWindows state={autopilot} error={autopilotError} />
+          : side === "recent" ? <RecentRuns schedules={schedules ?? []} tasks={tasks} />
+          : paused.length && (side === "paused" || !chosen) ? <PausedSchedules paused={paused} onPick={pick} />
+          : chosen ? <SchedulePanel key={chosen.key} group={chosen} recent={week?.recent ?? []} tasks={tasks} now={now} linked={chosen.key === linked} history={history} onHistory={() => { setPicked(chosen.key); setHistory(h => !h); }} />
+          : schedules && !error && <p className="schedule-none">Schedules are made in Cockpit, in its Schedule tab.</p>}
+        {day && groups.length > 0 && <section aria-label={today ? "Still to come today" : `Runs on ${dayName(day.from)}`}>
+          {rows(all ? ahead : ahead.slice(0, ROWS))}
+          {ahead.length > ROWS && <button type="button" className="schedule-more" aria-expanded={all} onClick={() => setAll(a => !a)}>{all ? "Show fewer" : `Show all ${ahead.length}`}</button>}
+          {day.often.length > 0 && <ol className="schedule-runs">{day.often.map(o => <li key={o.group.key}><button type="button" aria-pressed={o.group === chosen} onClick={() => pick(o.group.key)}>
+            <time>Often</time><Bead group={o.runs.some(r => r.bead === "failed") ? "failed" : "waiting"} /><span dir="auto" title={o.group.goal}>{o.group.goal}</span><em>{describeCron(o.group.cron) ?? "Many times"}</em></button></li>)}</ol>}
+          {!ahead.length && !day.often.length && upcoming.length > 0 && <p className="schedule-none">{today ? "Nothing more today." : "Nothing is planned on this day."}</p>}
+          {earlier.length > 0 && <details className="schedule-earlier"><summary>Earlier today, {earlier.length}</summary>{rows(earlier)}</details>}
+        </section>}
+        {!day && weekError && <section aria-label="Next runs"><ol className="schedule-runs">{upcoming.filter(g => g.nextFireAt).map(g => <RunRow key={g.key} picked={g === chosen} onPick={pick}
+          when={whenWords(g.nextFireAt!, now)} run={{ key: g.key, group: g, at: g.nextFireAt!, bead: "waiting", words: "Planned", planned: true, copies: g.members.length }} />)}</ol></section>}
+      </div>
+    </div>
+    <p className="schedule-fine schedule-source">Times are in your time zone{zone ? ` (${zone})` : ""}. The plane starts these missions by itself. This page only reads.</p>
   </div>;
 }

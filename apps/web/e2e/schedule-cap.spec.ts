@@ -56,10 +56,12 @@ test("Scheduled missions: a run past the daily cap is recorded and shown as skip
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
     await openHistory(page);
     await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Scheduled", exact: true }).click();
-    const card = main.getByRole("region", { name: /Coming up/ }).getByRole("listitem")
-      .filter({ has: page.getByRole("heading", { level: 3, name: "Hourly retro A" }) });
-    await card.locator("summary", { hasText: "History" }).click();
-    const rows = card.locator("details.schedule-history").getByRole("listitem");
+    // Hourly is too often to press each run, so the schedule is one row under the clock.
+    await main.getByRole("listitem").getByRole("button", { name: /Hourly retro A/ }).first().click();
+    const panel = main.locator(".schedule-panel");
+    await expect(panel.getByRole("heading", { name: "Hourly retro A" })).toBeVisible();
+    await panel.getByRole("button", { name: "History" }).click();
+    const rows = panel.locator("#schedule-history").getByRole("listitem");
     await expect(rows).toHaveCount(3);
     await expect(rows.filter({ hasText: "Skipped: daily cap reached" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Started a mission" })).toHaveCount(2);
