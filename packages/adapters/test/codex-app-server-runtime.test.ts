@@ -109,6 +109,21 @@ describe("opt-in Codex execution owner", () => {
     expect(events.at(-1)?.payload).toEqual({ ok: false });
   });
 
+  it("cannot complete successfully after cancellation has sent an interrupt", async () => {
+    const owner = agent();
+    const { handle, events, pump } = await started(owner);
+    // Interrupt acknowledgment is queued in a microtask. Completion can arrive first.
+    const cancelling = owner.cancel(handle);
+    expect(requests.at(-1)?.method).toBe("turn/interrupt");
+    notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await cancelling;
+    await pump;
+    expect(events.filter(e => e.type === "run.ended")).toMatchObject([
+      { summary: "Run cancelled", payload: { ok: false } },
+    ]);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+
   it("reports disconnect as failure once and preserves unavailable capability", async () => {
     const owner = agent(); const { handle, events, pump } = await started(owner);
     child.emit("exit", 1); await pump;
