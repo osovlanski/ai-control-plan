@@ -1861,3 +1861,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - What 0.179 changed for us: `codex exec` follows an open goal over several turns (switched off for our runs: a run is one turn), `developer_instructions` may come after the model's own base instructions, MCP resource tools are listed even with no server, and `resume` takes the thread after `--`. Usage is still the thread's running total on a resume (checked with the real binary on both versions).
 - An older bug, fixed here: Codex reports each reconnect as an `error` event, and the adapter ended the run on the first one. Now only `turn.failed` or the end of the stream ends it.
 - The patch on the SDK is the same one line (it exports `findCodexPath`).
+
+## 2026-12-26: the plane's checks have time of their own (SHIPPED)
+
+- The next mission on this repository (box, AG-my46ed1t1) kept its lease and still got no result: the checks counted against the run's 30 minutes, the suite did not fit in the 29 that were left, and the run ended FAILED with nothing said about any check.
+- `policy.timeout.verificationMs` gives the checks 60 minutes from when the assistant finished. The assistant's own limit is unchanged. Autopilot launches and agent-user tasks do not get it: an Autopilot end is absolute, and acceptance runs an agent task's checks under its own limit.
+- The checks run typecheck, lint, then the tests, and an interruption keeps the results that were already in.
+- A run can now hold its place in the queue for up to an hour longer while its checks run.

@@ -1,7 +1,7 @@
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
-import { buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
+import { VERIFICATION_LIMIT_MS, buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
 import type { ExecutionRequest, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
@@ -1034,8 +1034,9 @@ export class Orchestrator {
         // P0-2: an autopilot request is never materialised with more runtime than its attempt and
         // window had left at the early check. The final check recomputes the deadline it runs under.
         maxRuntimeMs: Math.min(policy?.maxRuntimeMs ?? this.maxRuntimeMs, autopilotLaunch?.remainingMs ?? Number.POSITIVE_INFINITY),
-        // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance.
+        // A4: an autopilot launch's end is absolute (attempt budget, window close): no approval allowance, and no time apart for the checks.
         approvalWaitMs: autopilotLaunch ? 0 : approvalWaitMsFor(this.config),
+        ...(autopilotLaunch ? {} : { verificationMs: VERIFICATION_LIMIT_MS }),
         routingDecisionRef: options.routingDecisionRef!, verificationPlan: project?.plan, ...(runAs ? { runAs } : {}), ...isolation,
         ...(composed && policy ? { compositionRevisionId: composed.compositionRevisionId, budget: policy.budget } : {}) });
       this.db.transaction(() => {
@@ -1114,6 +1115,7 @@ export class Orchestrator {
           approvalMode: this.effectiveApproval(taskId, policy?.approvalMode),
           maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
           approvalWaitMs: approvalWaitMsFor(this.config),
+          verificationMs: VERIFICATION_LIMIT_MS,
           routingDecisionRef,
           verification: agentVerification(projectVerification.plan?.checks ?? [], runAs),
           verificationPlan: projectVerification.plan,
@@ -3087,6 +3089,7 @@ export class Orchestrator {
         approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
         maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
         approvalWaitMs: approvalWaitMsFor(this.config),
+        verificationMs: VERIFICATION_LIMIT_MS,
         routingDecisionRef: plan.routingDecisionRef,
         verification: project.plan?.checks ?? [],
         verificationPlan: project.plan,
