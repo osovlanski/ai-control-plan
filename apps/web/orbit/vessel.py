@@ -168,10 +168,10 @@ def pack(raw, assets):
 
     for name in ("vessel-clear", "vessel-fog", "liquid-ok", "liquid-low"):
         save(join(*pixels(name)), name)
-    # On a light page the glass, drawn for a dark one, reads as soot. Its colour goes half way to white, and it is thinner.
-    for name, tint, keep, shade in (("vessel-clear", (.93, .985, 1), .42, .5), ("vessel-fog", (.97, .99, 1), .5, .5)):
+    # On a light page the glass, drawn for a dark one, reads as soot. Its colour goes most of the way to white, and it is thinner.
+    for name, tint, white, keep, shade in (("vessel-clear", (.93, .985, 1), .5, .42, .5), ("vessel-fog", (.95, .97, 1), .72, .42, .5)):
         rgb, alpha = pixels(name)
-        save(join((1 - (1 - rgb) * .5) * np.array(tint), alpha * (keep + shade * rgb.mean(2, keepdims=True))), f"{name}-light")
+        save(join((1 - (1 - rgb) * (1 - white)) * np.array(tint), alpha * (keep + shade * rgb.mean(2, keepdims=True))), f"{name}-light")
     # The liquid's top: the vessel's inside, .9 wide, seen from the camera's angle.
     w, h = 340, 71
     for look, stops in SURFACE.items():
