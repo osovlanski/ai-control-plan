@@ -44,6 +44,12 @@ export async function showDiagnostics(page: Page) {
 /** The Missions home says one sentence: what needs you, what finished, or that all is clear. */
 export const missionsHome = (page: Page) => page.getByRole("main").locator(".shell-home").getByRole("heading", { level: 1 });
 
+/** The Agents page's title says who has the most room, so it is found by its place, not by its words. */
+export const agentsTitle = (page: Page) => page.getByRole("main").locator(".agents-head").getByRole("heading", { level: 1 });
+
+/** One agent's vessel on the Agents page. The panel under the vessels follows the chosen one. */
+export const agentVessel = (page: Page, id: string) => page.getByRole("group", { name: "Agents", exact: true }).locator(`[data-agent="${id}"]`);
+
 /** The history is closed on the home until it is opened. On a wide screen it then stays open. */
 export async function openHistory(page: Page) {
   await expect(page.locator(".missions-lead")).toBeAttached();

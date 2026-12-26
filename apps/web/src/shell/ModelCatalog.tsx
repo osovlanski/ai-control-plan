@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, type CatalogModel, type ModelPriceProposal } from "../api.js";
 import { Button, Card } from "../ui.jsx";
-import { PriceProposals } from "./PriceProposals.js";
 import { currentScores, latestPrice, modelName, priceText, scoreCredits, scoresByEffort, scoreText, splitCatalog } from "./model-catalog.js";
 
 const day = (iso: string) => iso.slice(0, 10);
@@ -137,11 +136,8 @@ function ModelTable({ models, label }: { models: CatalogModel[]; label: string }
   );
 }
 
-/**
- * K7 model catalog: evidence, never a ranking. One line per model; the scores by effort and every stored record with
- * its provenance open from that line. Provider discovery remains the authority for which assistant can serve a model.
- */
-export function ModelCatalogCard() {
+/** The one read of the model catalog. The page holds it, so prices that wait for a person show on every visit. */
+export function useModelCatalog() {
   const [proposals, setProposals] = useState<ModelPriceProposal[]>([]);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,39 +155,41 @@ export function ModelCatalogCard() {
     catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   };
-
   const approved = (next: ModelPriceProposal[]) => { setProposals(next); load(); };
+  return { models, proposals, error, busy, refresh, approved };
+}
+
+/**
+ * K7 model catalog: evidence, never a ranking. One line per model; the scores by effort and every stored record with
+ * its provenance open from that line. Provider discovery remains the authority for which assistant can serve a model.
+ */
+export function ModelCatalogCard({ catalog: { models, error, busy, refresh } }: { catalog: ReturnType<typeof useModelCatalog> }) {
   const { current, earlier } = splitCatalog(models ?? []);
   const credits = scoreCredits(models ?? []);
 
   return (
-    <>
-      <PriceProposals proposals={proposals} onChange={approved} />
-      <details className="catalog-disclosure"><summary>Model catalog</summary>
-        <Card>
-          <div className="model-catalog">
-            <div className="model-catalog-head">
-              <p>Published prices and public test scores. A model listed here is not always one your agents can use.</p>
-              <Button variant="secondary" onClick={() => void refresh()} disabled={busy}>{busy ? "Refreshing…" : "Refresh"}</Button>
-            </div>
-            {error && <p>Catalog unavailable: {error}. Routing is unaffected.</p>}
-            {!error && models === null && <p role="status">Reading model catalog…</p>}
-            {!error && models?.length === 0 && <p>No models yet. Refresh to collect them from your agents and this workspace’s own runs.</p>}
-            {current.length > 0 && <ModelTable models={current} label="Models" />}
-            {earlier.length > 0 && (
-              <details className="catalog-disclosure">
-                <summary>{earlier.length === 1 ? "1 earlier model" : `${earlier.length} earlier models`}</summary>
-                <ModelTable models={earlier} label="Earlier models" />
-              </details>
-            )}
-            {credits.length > 0 && (
-              <p className="fine-print">
-                A range covers the effort levels tested. Scores: {credits.map((text, i) => <Fragment key={text}>{i > 0 && " · "}<Credit text={text} /></Fragment>)}
-              </p>
-            )}
-          </div>
-        </Card>
-      </details>
-    </>
+    <Card>
+      <div className="model-catalog">
+        <div className="model-catalog-head">
+          <p>A model listed here is not always one your agents can use.</p>
+          <Button variant="secondary" onClick={() => void refresh()} disabled={busy}>{busy ? "Refreshing…" : "Refresh"}</Button>
+        </div>
+        {error && <p>Catalog unavailable: {error}. Routing is unaffected.</p>}
+        {!error && models === null && <p role="status">Reading model catalog…</p>}
+        {!error && models?.length === 0 && <p>No models yet. Refresh to collect them from your agents and this workspace’s own runs.</p>}
+        {current.length > 0 && <ModelTable models={current} label="Models" />}
+        {earlier.length > 0 && (
+          <details className="catalog-disclosure">
+            <summary>{earlier.length === 1 ? "1 earlier model" : `${earlier.length} earlier models`}</summary>
+            <ModelTable models={earlier} label="Earlier models" />
+          </details>
+        )}
+        {credits.length > 0 && (
+          <p className="fine-print">
+            A range covers the effort levels tested. Scores: {credits.map((text, i) => <Fragment key={text}>{i > 0 && " · "}<Credit text={text} /></Fragment>)}
+          </p>
+        )}
+      </div>
+    </Card>
   );
 }

@@ -30,7 +30,8 @@ test("Refresh proposes the page's prices, and one is saved only when a person ap
   await showDiagnostics(tab);
   await tab.getByRole("link", { name: "Agents", exact: true }).click();
   const list = tab.getByRole("region", { name: /model prices? to approve/ });
-  const catalog = tab.getByText("Model catalog", { exact: true });
+  const agents = tab.getByRole("tab", { name: "Agents", exact: true });
+  const catalog = tab.getByRole("tab", { name: "Models", exact: true });
   await expect(catalog).toBeVisible();
   await expect(list).toHaveCount(0);
 
@@ -41,7 +42,9 @@ test("Refresh proposes the page's prices, and one is saved only when a person ap
     .toContainText("Changed: input $2 → $3 · output $10 → $15 · cache read $0.1 · cache write $2.5");
   await expect(list.getByRole("listitem").filter({ hasText: "claude-fable-5" })).toContainText("New price: input $10 · output $50");
   await expect(tab.getByRole("table", { name: "Models", exact: true }).getByRole("row", { name: /Claude Sonnet 5\.6/ })).toContainText("$2 / $10");
-  await catalog.click();
+  // Prices that wait for a person are on the first tab too, not only beside the catalog.
+  await agents.click();
+  await expect(list).toContainText("2 model prices to approve");
   await tab.screenshot({ path: info.outputPath("proposals.png"), fullPage: true });
   await tab.setViewportSize({ width: 390, height: 844 });
   expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

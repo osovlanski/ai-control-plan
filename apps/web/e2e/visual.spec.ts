@@ -9,7 +9,7 @@
 import { test, expect } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { boot, A, B, composerProbe, openMissions, showDiagnostics, type Harness } from "./harness.js";
+import { agentsTitle, boot, A, B, composerProbe, openMissions, showDiagnostics, type Harness } from "./harness.js";
 
 const SLOW = "fake-slow" as AssistantId;
 let h: Harness;
@@ -219,7 +219,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.getByRole("heading", { name: quota })).toBeVisible();
   await shot("8-task-detail", page);
   await page.getByRole("link", { name: "Agents" }).click();
-  await expect(page.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+  await expect(agentsTitle(page)).not.toHaveText("Reading agents…");
   await shot("9-agents", page);
   // Settings is on the rail; Memory, Routing, Traces and Tools open by address.
   for (const name of ["Settings", "Memory", "Routing", "Traces", "Tools"]) {

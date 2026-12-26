@@ -26,7 +26,7 @@ test("one line per model, with effort scores, sources and earlier models on dema
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await page.getByText("Model catalog", { exact: true }).click();
+  await page.getByRole("tab", { name: "Models", exact: true }).click();
   const catalog = page.locator(".model-catalog");
   const models = catalog.getByRole("table", { name: "Models", exact: true });
   const opus = models.getByRole("row", { name: /Claude Opus 5\.6/ }).first();

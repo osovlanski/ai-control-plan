@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { boot, A, B, type Harness } from "./harness.js";
+import { agentVessel, boot, A, B, type Harness } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 import { GitHubRestClient } from "../../api/src/modules/publications.js";
 import { credentialPath, readCredential } from "../../api/src/auth/credential-file.js";
@@ -270,8 +270,8 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
 
   // 1 · REAL — the Agents app next to `aos runtimes ls`.
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
-  await expect(page.getByRole("region", { name: `Assistant ${A}` })).toBeVisible();
-  await expect(page.getByRole("region", { name: `Assistant ${B}` })).toBeVisible();
+  await expect(agentVessel(page, A)).toBeVisible();
+  await expect(agentVessel(page, B)).toBeVisible();
   const { transcript: ls } = await aos("1-runtimes-ls", "runtimes", "ls");
   expect(ls).toContain(A);
   expect(ls).toContain(B);

@@ -89,48 +89,12 @@ export function agentStanding(lifecycle: AssistantLifecycle | undefined, configE
   return lifecycle.readiness.ready ? { label: "Ready", tone: "ok" } : { label: "Not ready", tone: "danger" };
 }
 
-const CONFORMANCE_SHORT: Record<AssistantLifecycle["conformance"]["state"], string> = {
-  pass: "test passed",
-  fail: "test failed",
-  stale: "test stale",
-  "not-run": "not tested",
-};
-
-/** The lifecycle facts the full list shows below it, in the same words. Enablement is the chip and the served reasons. */
-export function lifecycleDigest(lifecycle: AssistantLifecycle): string {
-  return [
-    installedText(lifecycle.installed),
-    CONFORMANCE_SHORT[lifecycle.conformance.state] ?? lifecycle.conformance.state,
-  ].join(" · ");
-}
-
 /** An active cooldown wins over Ready: routing skips that runtime, so a green "Ready" would mislead. */
 export function shownStanding(standing: ReturnType<typeof agentStanding>, coolingDown: boolean): ReturnType<typeof agentStanding> {
   return coolingDown && standing.label === "Ready" ? { label: "Cooling down", tone: "warn" } : standing;
 }
 
-/** The header count, e.g. "3 agents · 2 ready · 1 cooling down". Counts the standings the rows show. */
-export function agentTally(standings: readonly string[]): string {
-  const count = (label: string) => standings.filter((s) => s === label).length;
-  const parts = [`${standings.length} ${standings.length === 1 ? "agent" : "agents"}`];
-  for (const [label, text] of [["Ready", "ready"], ["Cooling down", "cooling down"], ["Not ready", "not ready"], ["Disabled", "disabled"], ["Enabled", "enabled"]] as const) {
-    if (count(label)) parts.push(`${count(label)} ${text}`);
-  }
-  return parts.join(" · ");
-}
-
 export type Chip = { label: string; tone: "ok" | "warn" | "danger" | "muted"; title?: string };
-
-/**
- * Connection only: whether the runtime's sign-in was seen working. The served lifecycle wins over the
- * manifest; with neither, the chip says unknown rather than guessing green.
- */
-export function connectionChip(lifecycleAuth: AssistantLifecycle["auth"] | undefined, manifestAuth: { state: string } | undefined): Chip {
-  const state = lifecycleAuth?.state ?? manifestAuth?.state;
-  if (state === "ok") return { label: "auth: ok", tone: "ok" };
-  if (!state || state === "unknown") return { label: "auth: unknown", tone: "muted", title: "No sign-in evidence has been recorded yet." };
-  return { label: "auth: failed", tone: "danger", title: `Sign-in state: ${state}` };
-}
 
 /** What `/api/scheduler/status` says about the idle quota probe, for one runtime. `read: false` means the read failed. */
 export type QuotaProbeEvidence = {
@@ -157,48 +121,22 @@ function ageText(ageMs: number): string {
 }
 
 /**
- * Quota only, from the reads the Agents view already makes: an active cooldown, then the limits the
- * runtime's manifest reports. Otherwise the chip is "quota unknown" and says why: the runtime has no
- * probe, the probe is switched off, or it is on but has no usable reading yet. Never green without evidence.
+ * Why nobody knows what an agent has left: it has no probe, the probe is switched off, or it is on but has no usable
+ * reading yet. Said in words beside the frosted vessel, so that a missing level is never read as an empty one.
  */
-export function quotaChip(input: {
-  cooldown?: { reason: string; until: string };
-  cooldownsRead: boolean;
-  reportsLimits: boolean;
-  limits?: ReadonlyArray<{ window: string; usedPercent: number; resetsAt?: string }>;
-  probe?: QuotaProbeEvidence;
-}): Chip {
-  if (input.cooldown) {
-    return { label: "quota: cooling down", tone: "warn", title: `${input.cooldown.reason}; routing skips it until ${new Date(input.cooldown.until).toLocaleTimeString()}` };
-  }
-  if (!input.cooldownsRead) return { label: "quota unknown", tone: "muted", title: "Cooldowns could not be read." };
-  const limits = input.reportsLimits ? (input.limits ?? []).filter((l) => Number.isFinite(l.usedPercent)) : [];
-  if (limits.length === 0) return unknownQuotaChip(input.reportsLimits, input.probe);
-  const worst = limits.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-  const used = Math.round(worst.usedPercent);
-  const title = `${worst.window} window${worst.resetsAt ? `, resets ${new Date(worst.resetsAt).toLocaleString()}` : ""}`;
-  if (used >= 100) return { label: "quota: exhausted", tone: "danger", title };
-  return { label: `quota: ${used}% used`, tone: used >= 80 ? "warn" : "ok", title };
-}
-
-function unknownQuotaChip(reportsLimits: boolean, probe: QuotaProbeEvidence | undefined): Chip {
-  const noProbe: Chip = { label: "quota unknown: no probe", tone: "muted", title: "This runtime reports no quota limits and has no quota probe. Quota is learned only when a run hits a limit." };
+export function noReadingText(reportsLimits: boolean, probe: QuotaProbeEvidence | undefined): string {
+  const noProbe = "It does not report its limits. You find out only when a mission stops on one.";
   if (!reportsLimits) return noProbe;
-  if (!probe?.read) return { label: "quota unknown", tone: "muted", title: "Scheduler status could not be read, so the probe state is unknown." };
-  if (!probe.probesEnabled) {
-    return { label: "quota unknown: probe off", tone: "muted", title: "The idle quota probe is switched off (scheduler.quotaProbe is false). Turn it on in the plane config to read quota." };
-  }
+  if (!probe?.read) return "The scheduler could not be read, so nobody knows whether its limits are checked.";
+  if (!probe.probesEnabled) return "The quota check is switched off. Set scheduler.quotaProbe to true in config to read its limits.";
   const row = probe.probe;
-  if (!row) return { label: "quota unknown: no reading yet", tone: "muted", title: "The idle quota probe is on, but it has not recorded an attempt for this runtime yet." };
+  if (!row) return "The quota check is on, but it has not tried this agent yet.";
   if (row.outcome === "unsupported") return noProbe;
   const when = ageText(row.ageMs);
-  const detail = row.detail ? ` ${row.detail}` : "";
-  if (row.outcome === "ok") return { label: "quota unknown: no reading yet", tone: "muted", title: `The last probe succeeded ${when} but returned no usable limits.${detail}` };
-  return { label: `quota unknown: probe ${row.outcome}`, tone: "muted", title: `The last probe attempt ${when} ended ${row.outcome}.${detail}` };
+  const detail = row.detail ? ` (${row.detail})` : "";
+  if (row.outcome === "ok") return `The last quota check worked ${when} but returned no limits${detail}.`;
+  return `The last quota check, ${when}, ended ${row.outcome}${detail}.`;
 }
-
-/** Fit to a task is never decided on this page: the router decides it per mission. */
-export const FIT_CHIP: Chip = { label: "fit: decided per mission", tone: "muted", title: "Ready covers only checks that do not depend on a task. The router decides each mission." };
 
 /**
  * Whether a Provider Lab candidate model is one a configured runtime serves. `null` models means the
