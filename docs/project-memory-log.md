@@ -1920,3 +1920,7 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Settings: the colour themes as globes on their own background, then workspace, agents, scheduler, account and more pages. The agents are the same glasses as on their page: `agentSeats` in `agent-room.ts` is the one place that puts them together.
 - Settings reads agents, cooldowns, the runtime catalogue, the scheduler and the schedules once, when it opens. It still writes nothing but the theme, which stays in the browser.
 - The pictures come from `apps/web/orbit/tiles.py`.
+
+## 2026-12-26: small-task shadow trial (task titles) — SHIPPED, off
+
+The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.

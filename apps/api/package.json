@@ -15,6 +15,7 @@
     "provider:lab": "node --import tsx src/bin/provider-lab.ts",
     "model:shadow-report": "tsx src/bin/model-shadow-report.ts",
     "jev:task-report": "tsx src/bin/jev-task-report.ts",
+    "small-task:report": "tsx src/bin/small-task-report.ts",
     "asset:shadow-report": "tsx src/bin/asset-shadow-report.ts",
     "decision:injection-frequency": "tsx src/bin/decision-injection-frequency.ts",
     "decision:floor-discovery": "tsx src/bin/decision-floor-discovery.ts",
