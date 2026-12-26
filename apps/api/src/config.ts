@@ -287,6 +287,12 @@ export interface WorkspaceConfig {
     readOnlyPass?: { mode?: "off" | "shadow" | "applied" };
   };
   /**
+   * The task-title shadow trial (modules/small-task-shadow.ts). `openrouterApiKeyRef` is a reference
+   * NAME only, never the key. Naming it is this workspace's opt-in to send task goals to OpenRouter
+   * (I-D7), and only the `personal` workspace may. Nothing is sent unless `AOS_SMALL_TASK_SHADOW=1` too.
+   */
+  smallTaskShadow?: { openrouterApiKeyRef?: string };
+  /**
    * Durable session-addressed conversational input (docs/contracts/session-input.md).
    * Default FALSE. While it is off the routes are not registered at all, so the
    * capability is indistinguishable from absent and the Shell composer stays
@@ -913,6 +919,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   const subtasks = resolveSubtasks(file.subtasks, configPath);
   validateModels(models, configPath);
   validateDecisions(decisions, configPath, workspace);
+  const smallTaskShadow = resolveSmallTaskShadow(file.smallTaskShadow, configPath, workspace);
+  if (smallTaskShadow) config.smallTaskShadow = smallTaskShadow;
 
   if (opts.checkOnly) return { ...config, execution, models, decisions, sessionInput, registry, composer, autopilot, mcp, subtasks, scheduling, accounts, windowing, dir, dbPath: join(dir, "agent-plane.db"), warnings };
 
@@ -1235,6 +1243,20 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
     ...(file?.typesafeApiKeyRef !== undefined ? { typesafeApiKeyRef: file.typesafeApiKeyRef } : {}),
     ...(route !== undefined ? { typesafeRoute: route } : {}),
   };
+}
+
+/** I-D7 again, for the task-title shadow: fail closed at load on anything but a key reference in `personal`. */
+function resolveSmallTaskShadow(file: unknown, path: string, workspace: string): WorkspaceConfig["smallTaskShadow"] {
+  if (file === undefined || file === null) return undefined;
+  const fail = (problem: string) => new Error(`Invalid config at ${path}:\n  - smallTaskShadow${problem}`);
+  if (typeof file !== "object" || Array.isArray(file)) throw fail(" must be a mapping");
+  const unknown = Object.keys(file).filter((k) => k !== "openrouterApiKeyRef");
+  if (unknown.length > 0) throw fail(` has unknown key(s): ${unknown.join(", ")}`);
+  const ref = (file as { openrouterApiKeyRef?: unknown }).openrouterApiKeyRef;
+  if (ref === undefined) return undefined;
+  if (typeof ref !== "string" || ref.trim() === "") throw fail(".openrouterApiKeyRef must be a non-empty string");
+  if (workspace !== "personal") throw fail(`.openrouterApiKeyRef: sending task goals to OpenRouter is opt-in for the personal workspace only (I-D7); workspace "${workspace}" may not`);
+  return { openrouterApiKeyRef: ref };
 }
 
 /** Read-only pass mode. `applied` would remove prompts and needs an owner decision (proposal D1) plus stage S3. */
