@@ -2,8 +2,6 @@
    replies as prose on the left, one centred column, quiet status lines, a floating composer.
    Tokens only (tokens.css); loaded after standalone-shell.css so it wins where both style a class. */
 
-.shell-workspace { max-width: 860px; }
-
 /* ---- a mission as a chat: the turns sit on the composer, everything else recedes ---- */
 .has-mission .shell-workspace { max-width: none; padding-block: 0; }
 .shell-mission { display: flex; align-items: flex-start; gap: 24px; }
@@ -17,12 +15,11 @@
 .shell-mission-bar nav { flex: none; }
 .shell-mission-bar nav a { color: var(--text-2); text-decoration: none; padding: 12px 0; }
 .shell-mission-bar nav a:hover { color: var(--text); text-decoration: underline; }
-.shell-history-open, .how-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+.how-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
   background: none; color: var(--text-2); cursor: pointer; }
-.shell-history-open svg, .how-close svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
-.shell-history-open { display: none; margin-left: -12px; }
-.shell-history-open:hover, .how-close:hover { background: var(--surface-2); color: var(--text); }
-.shell-chat .shell-history-open:focus-visible, .how-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.how-close svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.how-close:hover { background: var(--surface-2); color: var(--text); }
+.shell-history .how-close:focus-visible, .how-panel :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shell-workspace .shell-chat .shell-dock { margin-top: 12px; }
 /* The live region stays in the tree for announcements but takes no room while it is empty. */
 .mission-conversation.is-chat .shell-notice:empty { margin: -26px 0 0; }
@@ -132,8 +129,8 @@
 
 /* ---- the composer: floats over the chat with a fade, never over the last words ---- */
 .shell-workspace .shell-dock { border-radius: 24px; box-shadow: 0 -26px 26px -6px var(--bg-0), 0 10px 30px var(--shadow); }
-.shell-workspace .shell-thread-dock, .shell-workspace .shell-new-mission .shell-dock { margin-top: 32px; }
-.shell-workspace .shell-composer-pill { border-radius: 22px; background: var(--surface); }
+.shell-workspace .shell-thread-dock, .shell-workspace .shell-new-mission .shell-dock { margin-top: 24px; }
+.shell-dock:has(textarea:focus-visible) { border-color: var(--accent); }
 
 /* ---- the step before a run ---- */
 .shell-proposal { display: grid; gap: 14px; padding: 18px 20px; }
@@ -147,7 +144,8 @@
 .shell-ask-repo-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .shell-ask-repo-choices .btn { border-radius: var(--r-pill); min-height: 40px; }
 /* A preview replaces the greeting: what would run, and in which parts, has to be on screen without scrolling. */
-.shell-welcome:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.shell-home:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.shell-workspace .shell-new-mission:has(.shell-proposal) { --home-w: 860px; padding-left: 0; align-items: center; }
 .shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { margin-top: 0; max-height: calc(100dvh - 148px); }
 .shell-ready-open { margin: 0; font-size: 14px; color: var(--text-2); }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid color-mix(in srgb, var(--tone-human) 35%, transparent); background: color-mix(in srgb, var(--tone-human) 6%, transparent); color: var(--text); font-size: 14px; }

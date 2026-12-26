@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { describeIdeaStage, useMissionLists, type HistoryView } from "./missionLists.js";
+import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH } from "./routes.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { MissionStatus } from "../ui.js";
 import { HISTORY_GROUP_LABELS, historyView, markSeen, neverStarted, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
@@ -8,18 +10,27 @@ const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 type Announce = (message: string, undo?: () => void) => void;
 
 /**
- * The Missions history rail: every mission from the board read, grouped by its effective state, with
+ * The Missions history, beside the page on a wide screen and over it on a phone: every mission from the board read, grouped by its effective state, with
  * a per-browser Pinned group on top and an Archive that hides finished rows. `workspace` is null until
  * the workspace name is read; the row menus appear once it is known, so a pin is never stored under
  * the wrong workspace.
  */
-export function MissionHistory({ tasks, loading, error, taskId, workspace = null, onClose }: {
+export function MissionHistory({ tasks, loading, error, taskId, workspace = null, view: listed = "conversations", ideaId, scheduleId, listsRevision = 0, open = true, sheet = false, onClose }: {
   tasks: Mission[];
   loading: boolean;
   error: string | null;
   taskId?: string;
   workspace?: string | null;
-  /** Set while the history is open over a mission on a phone. */
+  /** Conversations, or the list of Ideas or Scheduled whose page is open beside it. */
+  view?: HistoryView;
+  ideaId?: string;
+  scheduleId?: string;
+  /** Bumped when an idea changed on the page, so the list beside it reads again. */
+  listsRevision?: number;
+  /** Closed, it stays mounted: opening a mission still marks it seen. */
+  open?: boolean;
+  /** Over the page, on a phone: Escape or going somewhere closes it. */
+  sheet?: boolean;
   onClose?: () => void;
 }) {
   const [prefs, update] = useHistoryPrefs(workspace);
@@ -71,12 +82,20 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   // A failed read keeps the last rows but cannot vouch for their state, so they stay ungrouped and unedited.
   const groups = !error ? view.groups
     : tasks.length ? [{ key: "earlier" as const, rows: tasks.map(task => ({ task, group: "other" as const, pinned: false, archived: false })) }] : [];
-  return <aside ref={root} className="shell-history" aria-label="Mission history"
-    onKeyDown={e => { if (e.key === "Escape") onClose?.(); }}
-    onClick={e => { if ((e.target as Element).closest("a")) onClose?.(); }}>
-    <div className="shell-history-heading"><h2>History</h2><a className="btn" href="#/shell">New mission</a>
-      {onClose && <button type="button" className="how-close" aria-label="Close history" autoFocus onClick={onClose}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>}</div>
+  const lists = useMissionLists(open ? listed : "conversations", listsRevision);
+  return <aside ref={root} className="shell-history" aria-label="Mission history" hidden={!open}
+    onKeyDown={e => { if (sheet && e.key === "Escape") onClose?.(); }}
+    onClick={e => { if (sheet && (e.target as Element).closest("a")) onClose?.(); }}>
+    <div className="shell-history-heading">
+      {onClose && <button type="button" className="how-close shell-history-close" aria-label="Close history" onClick={onClose}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 5h16v14H4zM9.5 5v14" /></svg></button>}
+      <a className="btn" href="#/shell">New mission</a></div>
+    <nav className="mission-views" aria-label="Mission views">
+      <a href="#/shell" aria-current={listed === "conversations" ? "page" : undefined}>Conversations</a>
+      <a href={`#/${MISSION_IDEAS_PATH}`} aria-current={listed === "ideas" ? "page" : undefined}>Ideas</a>
+      <a href={`#/${MISSION_SCHEDULED_PATH}`} aria-current={listed === "scheduled" ? "page" : undefined}>Scheduled</a>
+    </nav>
+    {listed === "conversations" ? <>
     {loading ? <p role="status">Reading history…</p> : error ? <p role="alert">{tasks.length ? `Showing the last successful read (${error}). States may be out of date.` : `History unavailable: ${error}.`}</p>
       : !tasks.length && <p>No missions recorded yet.</p>}
     <nav aria-label="Mission history">
@@ -98,7 +117,23 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
         onClick={() => { notice.undo!(); setNotice({ message: "Undone." }); }}>Undo</button></>}</>}
     </p>
     {editable && tasks.length > 0 && <p className="shell-history-hint">Pins and archive are saved in this browser only.</p>}
+    </> : <MissionList view={listed} lists={lists} ideaId={ideaId} scheduleId={scheduleId} />}
   </aside>;
+}
+
+/** The short list beside the Ideas or the Scheduled page. The page itself holds everything else. */
+function MissionList({ view, lists, ideaId, scheduleId }: { view: "ideas" | "scheduled"; lists: ReturnType<typeof useMissionLists>; ideaId?: string; scheduleId?: string }) {
+  if (lists.error) return <p role="status" className="shell-history-empty">This list can't be read: {lists.error}.</p>;
+  if (view === "ideas") return !lists.ideas ? <p role="status" className="shell-history-empty">Reading ideas…</p>
+    : !lists.ideas.length ? <p className="shell-history-empty">No ideas yet.</p>
+    : <nav aria-label="Ideas list">{lists.ideas.map(idea => <div key={idea.id} className="shell-history-row">
+      <a href={`#/${MISSION_IDEAS_PATH}/${idea.id}`} title={idea.title} aria-current={idea.id === ideaId ? "page" : undefined}>
+        <strong dir="auto"><span>{idea.title}</span></strong><span className="shell-history-sub">{describeIdeaStage(idea.stage)}</span></a></div>)}</nav>;
+  return !lists.schedules ? <p role="status" className="shell-history-empty">Reading schedules…</p>
+    : !lists.schedules.length ? <p className="shell-history-empty">Nothing is scheduled.</p>
+    : <nav aria-label="Schedules list">{lists.schedules.map(s => <div key={s.key} className="shell-history-row">
+      <a href={`#/${MISSION_SCHEDULED_PATH}/${encodeURIComponent(s.id)}`} title={s.goal} aria-current={s.id === scheduleId ? "page" : undefined}>
+        <strong dir="auto"><span>{s.goal}</span></strong><span className="shell-history-sub">{s.when}</span></a></div>)}</nav>;
 }
 
 function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchive }: {

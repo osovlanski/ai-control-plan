@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, A, type Harness, missionsHome, openHistory } from "./harness.js";
 
 let h: Harness;
 test.beforeEach(async () => {
@@ -30,6 +30,7 @@ test("a mission that finishes while you are away gets a quiet mark and a rail co
   page.on("pageerror", e => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   await expect(history(page).getByRole("link", { name: /^Re-check/ })).toBeVisible();
   // Finished before this browser first read the list: not announced.
   await expect(dot(page)).toHaveCount(0);
@@ -42,6 +43,9 @@ test("a mission that finishes while you are away gets a quiet mark and a rail co
   await expect(railCount(page)).toHaveAttribute("aria-label", "1 finished, not opened yet");
   // It is information: the needs-you badge does not count it.
   await expect(page.locator(".os-health-link")).toContainText("0 need you");
+  // With nothing waiting, the home is the new answer, and "Got it" or opening the mission clears it.
+  await expect(missionsHome(page)).toHaveText("One new result.");
+  await expect(page.getByRole("region", { name: "New result" })).toContainText("Summarise the restore drill");
   await page.screenshot({ path: "test-results/finished-not-seen-desktop.png" });
 
   await page.goto(`${h.origin}/#/shell/${fresh}`);
@@ -56,6 +60,11 @@ test("a mission that finishes while you are away gets a quiet mark and a rail co
   await finish("Rotate the deploy notes");
   await expect(railCount(page)).toHaveText("1");
   await page.goto(`${h.origin}/#/shell`);
+  await expect(page.getByRole("button", { name: "All missions, 1 finished and not opened yet" })).toBeVisible();
   await page.screenshot({ path: "test-results/finished-not-seen-phone.png" });
+  await page.getByRole("region", { name: "New result" }).getByRole("button", { name: "Got it" }).click();
+  await expect(missionsHome(page)).toHaveText("All clear.");
+  await expect(missionsHome(page)).toBeFocused();
+  await expect(railCount(page)).toHaveCount(0);
   expect(errors).toEqual([]);
 });

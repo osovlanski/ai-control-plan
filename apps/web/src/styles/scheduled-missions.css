@@ -51,6 +51,8 @@
   border-radius: var(--r-3);
   background: var(--surface);
 }
+/* Picked in the list beside the page. */
+.schedule-card.is-linked { border-color: var(--accent); }
 .schedule-main { display: grid; gap: 8px; min-width: 0; }
 .schedule-main h3 {
   margin: 0;

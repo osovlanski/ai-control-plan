@@ -12,7 +12,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page, type Response } from "@playwright/test";
-import { A, boot, openMissions, type Harness } from "./harness.js";
+import { A, boot, openMissions, type Harness, missionsHome } from "./harness.js";
 import { CANONICAL_HOST, startRemoteRig, type RemoteRig } from "../../api/test/helpers/remote-rig.js";
 
 // One browser setup for the file (launch options cannot vary per group). The private-link rig's
@@ -27,7 +27,6 @@ test.use({
   },
 });
 
-const MISSIONS_HEADING = "What are we working on?";
 const SHOTS = process.env.PWA_SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
 
@@ -45,7 +44,7 @@ test.describe("local plane", () => {
   test("the app is installable: manifest, icons and an active service worker", async ({ context }) => {
     const page = await h.openApp(context);
     await openMissions(page);
-    await expect(page.getByRole("main").getByRole("heading", { name: MISSIONS_HEADING, level: 1 })).toBeVisible();
+    await expect(missionsHome(page)).toBeVisible();
     await workerControls(page);
     const cdp = await context.newCDPSession(page);
     const manifest = await cdp.send("Page.getAppManifest") as { url: string; errors: unknown[]; data?: string };
@@ -73,7 +72,7 @@ test.describe("local plane", () => {
       return ((await res.json()) as { taskId: string }).taskId;
     });
     await page.reload();
-    await expect(page.getByRole("main").getByRole("heading", { name: MISSIONS_HEADING, level: 1 })).toBeVisible();
+    await expect(missionsHome(page)).toBeVisible();
     // Open the run's live event stream the way the task view does.
     await page.evaluate((id) => new Promise<void>((resolve) => {
       const es = new EventSource(`/api/tasks/${encodeURIComponent(id)}/events/stream`, { withCredentials: true });
@@ -112,7 +111,7 @@ test.describe("local plane", () => {
     await shot(page, "offline");
     await context.setOffline(false);
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("main").getByRole("heading", { name: MISSIONS_HEADING, level: 1 })).toBeVisible();
+    await expect(missionsHome(page)).toBeVisible();
     await expect(page.getByText("Offline screen must not show me").first()).toBeVisible();
   });
 
@@ -120,7 +119,7 @@ test.describe("local plane", () => {
     const page = await h.openApp(context);
     await openMissions(page);
     await workerControls(page);
-    await expect(page.getByRole("main").getByRole("heading", { name: MISSIONS_HEADING, level: 1 })).toBeVisible();
+    await expect(missionsHome(page)).toBeVisible();
     // The shipped stamp matches the page: no banner.
     const stamp = await page.locator('meta[name="agent-plane-build"]').getAttribute("content");
     expect(stamp).toMatch(/^[0-9a-f]{40}$/);
@@ -139,7 +138,7 @@ test.describe("local plane", () => {
     await page.unroute("**/build.json");
     await banner.getByRole("button", { name: "Reload" }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { aosMarker?: number }).aosMarker ?? null)).toBeNull();
-    await expect(page.getByRole("main").getByRole("heading", { name: MISSIONS_HEADING, level: 1 })).toBeVisible();
+    await expect(missionsHome(page)).toBeVisible();
     await expect(page.locator("#aos-update-banner")).toHaveCount(0);
   });
 });

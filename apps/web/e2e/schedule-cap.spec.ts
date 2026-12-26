@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { A, boot } from "./harness.js";
+import { A, boot, openHistory } from "./harness.js";
 
 /**
  * C6 daily cap (API 2.43): `schedules.maxFiresPerDay: 2` across two user schedules, driven on the
@@ -54,6 +54,7 @@ test("Scheduled missions: a run past the daily cap is recorded and shown as skip
     await page.setViewportSize({ width: 1440, height: 900 });
     const main = page.getByRole("main");
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
+    await openHistory(page);
     await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Scheduled", exact: true }).click();
     const card = main.getByRole("region", { name: /Coming up/ }).getByRole("listitem")
       .filter({ has: page.getByRole("heading", { level: 3, name: "Hourly retro A" }) });

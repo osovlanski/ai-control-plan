@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, A, type Harness, openHistory } from "./harness.js";
 
 let h: Harness;
 test.beforeEach(async () => {
@@ -39,6 +39,7 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   page.on("pageerror", e => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   await expect(group(page, "Needs you")).toBeVisible();
   await expect(group(page, "Pinned")).toHaveCount(0);
 
@@ -90,6 +91,7 @@ test("Archive hides finished rows, cleanup archives never-started and cancelled 
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   await expect(settled(page)).toHaveCount(4);
 
   const cleanup = history(page).getByRole("button", { name: "Archive 3 never started or cancelled" });
@@ -133,6 +135,7 @@ test("On a phone the row menu is always visible and opens inside the viewport", 
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   const options = history(page).getByRole("button", { name: "Options for Re-check the nightly backup retention" });
   await options.scrollIntoViewIfNeeded();
   await expect(options).toBeVisible();
@@ -149,4 +152,8 @@ test("On a phone the row menu is always visible and opens inside the viewport", 
   expect(m.y + m.height).toBeLessThanOrEqual(812);
   await page.getByRole("menuitem", { name: /Pin to top/ }).click();
   await expect(group(page, "Pinned").getByRole("link")).toBeInViewport();
+  // Escape puts the sheet away and gives the focus back to the button that opened it.
+  await page.keyboard.press("Escape");
+  await expect(history(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: /^All missions/ })).toBeFocused();
 });

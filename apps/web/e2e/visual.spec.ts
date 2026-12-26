@@ -201,7 +201,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   });
   expect(overlaps).toEqual([]);
 
-  // 7. Inline intake on Missions, the one composer, with the needs-you line above it.
+  // 7. Inline intake on Missions, the one composer, with what needs you above it.
   await openMissions(page);
   await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");

@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, A, type Harness, openHistory } from "./harness.js";
 
 const SLOW = "fake-slow" as AssistantId;
 let h: Harness;
@@ -48,6 +48,7 @@ test("captures: Overview, Missions history and Spotlight at 1440 and 375", async
     await expect(page.getByRole("button", { name: /^Select task: Summarize the trial window/ })).toBeVisible();
     await shot(`overview-${tag}`);
     await page.goto(`${h.origin}/#/shell`);
+    await openHistory(page);
     await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveCount(4);
     await shot(`history-${tag}`);
     await page.goto(`${h.origin}/#/shell/${ids.running}`);
@@ -65,6 +66,7 @@ test("one status dot: green running, amber waiting, red failed, and no dot for a
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   const history = page.getByRole("navigation", { name: "Mission history" });
   const row = (id: string) => history.locator(`a[href="#/shell/${id}"] .mission-status`);
   await expect(row(ids.approval)).toHaveAttribute("data-status", "waiting");

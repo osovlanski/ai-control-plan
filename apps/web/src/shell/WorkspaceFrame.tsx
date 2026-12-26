@@ -17,13 +17,17 @@ function NavLink({ item, current, unseen = 0 }: { item: NavItem; current: boolea
   </a>;
 }
 
-export function WorkspaceFrame({ route, label, main, topbar, children, publicMode = false, workspace = null }: {
+export function WorkspaceFrame({ route, label, main, topbar, lead, aside = false, children, publicMode = false, workspace = null }: {
   route: Route;
   /** The workspace name from `GET /api/workspace`, shown in the account block. Null while unread. */
   workspace?: string | null;
   label: string;
   main: RefObject<HTMLElement | null>;
   topbar: ReactNode;
+  /** What the top bar starts with instead of the page name. */
+  lead?: ReactNode;
+  /** The page has a column open beside the rail, so the workspace starts after it. */
+  aside?: boolean;
   children: ReactNode;
   publicMode?: boolean;
 }) {
@@ -52,7 +56,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  return <div className={`os-shell${publicMode ? " is-public" : ""}${!publicMode && route.screen === "shell" ? " is-shell-mode" : ""}`}>
+  return <div className={`os-shell${publicMode ? " is-public" : ""}${!publicMode && route.screen === "shell" ? " is-shell-mode" : ""}${lead ? " has-lead" : ""}${aside ? " has-aside" : ""}`}>
     <a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); main.current?.focus(); }}>Skip to workspace</a>
     <div className="os-environment" aria-hidden="true" />
     <aside className="os-rail">
@@ -72,7 +76,7 @@ export function WorkspaceFrame({ route, label, main, topbar, children, publicMod
     </aside>
     <div className="os-main">
       <header className="os-topbar">
-        <div className="os-brand"><strong>{label}</strong><span>Agentic OS</span></div>
+        {lead ?? <div className="os-brand"><strong>{label}</strong><span>Agentic OS</span></div>}
         <button ref={spotlightTrigger} type="button" className="os-spotlight-trigger"
           aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setSpotlightOpen(true)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
