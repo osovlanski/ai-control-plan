@@ -19,7 +19,7 @@ import { buildGuardedServer, buildServer, type BuiltServer, type ServerDeps } fr
 
 export const COCKPIT_TOKEN = "FAKE-cockpit-registry-token-not-real-s6";
 export const TS_REVIEW = "claude-skills:ts-review";
-const SKILL_BODY = "---\nname: ts-review\n---\nReview TypeScript.\n";
+export const SKILL_BODY = "---\nname: ts-review\n---\nReview TypeScript.\n";
 
 /**
  * O6 S3: what the stand-in answers on `GET /api/v1/registry/memory/bundles`. `snapshot` null is a
