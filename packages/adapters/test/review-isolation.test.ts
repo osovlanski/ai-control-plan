@@ -24,8 +24,10 @@ const servers: Server[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "review-iso-")); dirs.push(d); return d; };
 afterEach(() => {
   for (const s of servers.splice(0)) { s.closeAllConnections(); s.close(); }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
+/** For the launches without the isolation: Codex would fetch its plugin catalog into CODEX_HOME in the background, past the end of the run and into the cleanup. */
+const NO_CLONE = "[features]\nplugins = false\n";
 async function drain(adapter: { events(h: RunHandle): AsyncIterable<NormalizedEvent> }, handle: RunHandle) {
   const out: NormalizedEvent[] = [];
   for await (const e of adapter.events(handle)) out.push(e);
@@ -130,7 +132,7 @@ describe("Codex", () => {
       return path;
     };
     const skill = (mark: string) => `---\nname: ${mark}\ndescription: x\n---\nx\n`; // 0.179 lists a skill by name only
-    writeFileSync(join(home, "config.toml"), `developer_instructions = "MARK-user-config"\n[mcp_servers.user]\ncommand = "${touch("user-mcp")}"\n[projects."${repo}"]\ntrust_level = "trusted"\n`);
+    writeFileSync(join(home, "config.toml"), `developer_instructions = "MARK-user-config"\n[mcp_servers.user]\ncommand = "${touch("user-mcp")}"\n[projects."${repo}"]\ntrust_level = "trusted"\n${NO_CLONE}`);
     writeFileSync(join(home, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: touch("user-hook") }] }] } }));
     writeFileSync(join(home, "skills", "s", "SKILL.md"), skill("MARK-user-skill"));
     writeFileSync(join(repo, ".codex", "config.toml"), `developer_instructions = "MARK-repo-config"\n[mcp_servers.repo]\ncommand = "${touch("repo-mcp")}"\n`);
@@ -168,6 +170,7 @@ describe("Codex", () => {
     const launch = async (isolation: RunSpec["isolation"]) => {
       const root = scratch(), home = join(root, "home"), repo = join(root, "repo");
       for (const d of [home, repo]) mkdirSync(d);
+      writeFileSync(join(home, "config.toml"), NO_CLONE);
       execFileSync("git", ["-C", repo, "init", "-q"]);
       const own: string[] = [];
       let subagentRequests = 0;
