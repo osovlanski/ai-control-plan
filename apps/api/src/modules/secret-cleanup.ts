@@ -13,10 +13,10 @@ import { basename, dirname, join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import Database from "better-sqlite3";
-import { redactText, redactValue, TERMINAL_STATES } from "@agent-plane/core";
+import { DEFAULT_REDACTION_RULES, REDACTED, redactText, redactValue, TERMINAL_STATES } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { acquirePlaneLock, waitForPre060Planes } from "../plane-lock.js";
-import { holdersOf, listLocal, takeBackup } from "./backup.js";
+import { holdersOf, takeBackup } from "./backup.js";
 
 /** SQL, over the row `x`, that gives the mission a row belongs to. `null`: the table belongs to no mission. */
 const BY_TASK = "x.task_id";
@@ -60,6 +60,8 @@ export interface CleanupReport {
   inUse: Counts;
   /** Rows with a secret in a column the cleanup never changes. */
   left: Counts;
+  /** Where in a value the matches are, and by which rule: how a person tells a secret from a false match. */
+  why: Counts;
 }
 
 export class CleanupRefused extends Error {
@@ -69,19 +71,51 @@ export class CleanupRefused extends Error {
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const bump = (counts: Counts, key: string) => { counts[key] = (counts[key] ?? 0) + 1; };
 
+/** Called for each hidden value with its place in the JSON and the rule, never with the value. */
+type Note = (place: string) => void;
+
+/** A key as it may be printed: one that is itself data (an id, a path, a secret) becomes `*`. */
+const printable = (key: string) => (/^[A-Za-z_]{1,40}$/.test(key) ? key : "*");
+
+/**
+ * `redactValue`, with two differences: it notes what it hid, and it keeps the names of the redaction
+ * rules that every saved request carries. "Bearer token" is such a name, and it matches its own rule.
+ */
+function hide(value: unknown, place: string, note?: Note): unknown {
+  if (typeof value === "string") {
+    if (place.endsWith(".redactionRules[].name")) return value;
+    const safe = redactText(value);
+    if (safe !== value && note) {
+      const rules = DEFAULT_REDACTION_RULES.filter((rule) => redactText(value, [rule]) !== value).map((rule) => rule.name);
+      note(`${place} (${rules.join(", ")})`);
+    }
+    return safe;
+  }
+  if (Array.isArray(value)) return value.map((item) => hide(item, `${place}[]`, note));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+      const at = `${place}.${printable(key)}`;
+      if ((redactValue({ [key]: null }) as Record<string, unknown>)[key] !== REDACTED) return [key, hide(item, at, note)];
+      if (item !== REDACTED) note?.(`${at} (the name of the field)`);
+      return [key, REDACTED];
+    }));
+  }
+  return value;
+}
+
 /** The text as it would be saved today. JSON goes through its values, so it stays valid JSON. */
-export function cleanText(text: string): string {
+export function cleanText(text: string, place = "", note?: Note): string {
   if (/^\s*[{["]/.test(text)) {
     let parsed: unknown;
-    try { parsed = JSON.parse(text); } catch { return redactText(text); }
-    const safe = JSON.stringify(redactValue(parsed));
+    try { parsed = JSON.parse(text); } catch { return hide(text, place, note) as string; }
+    const safe = JSON.stringify(hide(parsed, place, note));
     return safe === JSON.stringify(parsed) ? text : safe;
   }
-  return redactText(text);
+  return hide(text, place, note) as string;
 }
 
 /** An archive is a gzipped list of `events` rows (`EventRetention`), whose payload and raw are JSON text. */
-function cleanArchive(data: Buffer): Buffer {
+function cleanArchive(data: Buffer, place: string, note: Note): Buffer {
   let events: Array<Record<string, unknown>>;
   // A parser's own message quotes the text it failed on, so it must not get out.
   try { events = JSON.parse(gunzipSync(data).toString("utf8")) as typeof events; } catch { throw new CleanupRefused("an event archive can't be read: nothing was changed"); }
@@ -90,21 +124,22 @@ function cleanArchive(data: Buffer): Buffer {
     for (const column of COLUMNS.events!.columns) {
       const value = event[column];
       if (typeof value !== "string") continue;
-      const safe = cleanText(value);
+      const safe = cleanText(value, `${place}[].${column}`, note);
       if (safe !== value) { event[column] = safe; changed = true; }
     }
   }
   return changed ? gzipSync(JSON.stringify(events)) : data;
 }
 
-function cleanCell(value: unknown): unknown {
-  if (typeof value === "string") return cleanText(value);
-  return Buffer.isBuffer(value) ? cleanArchive(value) : value;
+function cleanCell(value: unknown, place: string, note: Note): unknown {
+  if (typeof value === "string") return cleanText(value, place, note);
+  return Buffer.isBuffer(value) ? cleanArchive(value, place, note) : value;
 }
 
 /** Reads every row once. With `apply` it also changes them; the caller holds the transaction. */
 export function cleanRows(db: Db, apply: boolean): CleanupReport {
-  const report: CleanupReport = { cleaned: {}, inUse: {}, left: {} };
+  const report: CleanupReport = { cleaned: {}, inUse: {}, left: {}, why: {} };
+  const note: Note = (place) => bump(report.why, place);
   const ended = TERMINAL_STATES.map((s) => `'${s}'`).join(",");
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").pluck().all() as string[];
   for (const table of tables) {
@@ -124,14 +159,14 @@ export function cleanRows(db: Db, apply: boolean): CleanupReport {
         after = row["#row"] as number;
         const updates: Array<[string, unknown]> = [];
         for (const column of mine) {
-          const safe = cleanCell(row[column]);
+          const safe = cleanCell(row[column], `${table}.${column}`, note);
           if (safe === row[column]) continue;
           if (row["#free"]) { updates.push([column, safe]); bump(report.cleaned, `${table}.${column}`); }
           else bump(report.inUse, `${table}.${column}`);
         }
         for (const column of rest) {
           const value = row[column];
-          if (typeof value === "string" && cleanText(value) !== value) bump(report.left, `${table}.${column}`);
+          if (typeof value === "string" && cleanText(value, `${table}.${column}`, note) !== value) bump(report.left, `${table}.${column}`);
         }
         if (apply && updates.length) {
           db.prepare(`UPDATE ${quote(table)} SET ${updates.map(([c]) => `${quote(c)} = ?`).join(", ")} WHERE rowid = ?`).run(...updates.map(([, v]) => v), after);
@@ -142,11 +177,11 @@ export function cleanRows(db: Db, apply: boolean): CleanupReport {
   return report;
 }
 
-/** Copies of the database on this machine that still hold the old values: backups and databases a restore moved aside. */
+/** Copies of the database on this machine that may hold the old values: every file beside it that is named after it, and every database in the backup folder. */
 export function otherCopies(dbPath: string, localDir: string): string[] {
-  const dir = dirname(dbPath);
-  const aside = existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith(`${basename(dbPath)}.pre-restore-`) && !/-(wal|shm)$/.test(n)) : [];
-  return [...listLocal(localDir).map((n) => join(localDir, n)), ...aside.map((n) => join(dir, n))];
+  const list = (dir: string, keep: (name: string) => boolean) =>
+    (existsSync(dir) ? readdirSync(dir).filter((n) => keep(n) && !/-(wal|shm|journal)$/.test(n)).sort().map((n) => join(dir, n)) : []);
+  return [...list(localDir, (n) => n.endsWith(".db")), ...list(dirname(dbPath), (n) => n.startsWith(`${basename(dbPath)}.`))];
 }
 
 /** Counts only: a read-only connection, no migration, and the plane may keep running. */

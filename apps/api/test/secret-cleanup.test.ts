@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { DEFAULT_REDACTION_RULES } from "@agent-plane/core";
 import { openDb } from "../src/db/index.js";
 import { applyCleanup, cleanText, COLUMNS, previewCleanup } from "../src/modules/secret-cleanup.js";
 import { acquirePlaneLock } from "../src/plane-lock.js";
@@ -66,6 +67,15 @@ const FOUND = {
   cleaned: { "event_archives.data": 1, "events.payload": 1, "task_decisions.text": 1, "tasks.envelope": 1, "tasks.goal": 1 },
   inUse: { "events.payload": 1, "task_decisions.text": 1, "tasks.envelope": 1, "tasks.goal": 1 },
   left: { "cooldowns.reason": 1 },
+  why: {
+    "cooldowns.reason (secret assignment inside a line, named token)": 1,
+    "event_archives.data[].payload.env.password (the name of the field)": 1,
+    "event_archives.data[].raw (named token)": 1,
+    "events.payload.text (environment secret assignment, secret assignment inside a line)": 2,
+    "task_decisions.text (password in a URL)": 2,
+    "tasks.envelope.constraints[] (quoted named secret)": 2,
+    "tasks.goal (secret assignment inside a line, named token)": 2,
+  },
 };
 
 test("the dry run counts, changes nothing and prints no secret", () => {
@@ -104,8 +114,12 @@ test("the real run hides the values of ended missions, keeps the rest, and leave
   expect(dump(backup)).toContain("AG-ended");
   expect(dump(backup)).toContain(`Deploy with password=${SECRET} please`);
   expect(statSync(backup).mode & 0o777).toBe(0o600);
+  // Copies that people and older tools left beside the database count too.
+  const byHand = `${dbPath}.pre-upgrade-1`;
+  writeFileSync(byHand, "");
+  writeFileSync(`${byHand}-wal`, "");
   const again = command("--db", dbPath);
-  expect(JSON.parse(again.out)).toEqual({ mode: "dry run, nothing changed", ...FOUND, cleaned: {}, copiesWithOldValues: [backup] });
+  expect(JSON.parse(again.out)).toEqual({ mode: "dry run, nothing changed", ...FOUND, cleaned: {}, why: expect.any(Object) as object, copiesWithOldValues: [backup, byHand] });
 });
 
 test("no old value stays in free pages or the write-ahead log", async () => {
@@ -118,7 +132,7 @@ test("no old value stays in free pages or the write-ahead log", async () => {
   expect(holding()).toEqual([backup.slice(dir.length + 1)]);
   rmSync(backup);
   const second = await applyCleanup({ ...options(), now: () => new Date(Date.now() + 5_000) });
-  expect(second).toMatchObject({ cleaned: {}, inUse: {}, left: {} });
+  expect(second).toMatchObject({ cleaned: {}, inUse: {}, left: {}, why: {} });
 });
 
 test("it refuses while a plane runs, and changes nothing when one row can't be changed", async () => {
@@ -176,4 +190,18 @@ test("text that needs no change stays byte for byte, and cleaning twice equals o
   const once = cleanText(JSON.stringify({ log: `password=${SECRET}`, nested: [{ token: SECRET }] }));
   expect(once).not.toContain(SECRET);
   expect(cleanText(once)).toBe(once);
+});
+
+test("the redaction rules that a saved request carries are not secrets", () => {
+  // Every request saves the rules it ran with, and "Bearer token" is the name of one.
+  const request = JSON.stringify({ runSpec: { env: { redactionRules: DEFAULT_REDACTION_RULES }, workdir: "/tmp/x" } });
+  expect(cleanText(request)).toBe(request);
+  const leaked = JSON.stringify({ runSpec: { env: { redactionRules: DEFAULT_REDACTION_RULES }, note: `password=${SECRET}` } });
+  expect(cleanText(leaked)).toBe(leaked.replace(SECRET, "[REDACTED]"));
+});
+
+test("a place never prints a key that is itself data", () => {
+  const places: string[] = [];
+  cleanText(JSON.stringify({ [SECRET]: { "/home/me/x": `password=${SECRET}` } }), "t.c", (p) => places.push(p));
+  expect(places).toEqual(["t.c.*.* (secret assignment inside a line, named token)"]);
 });

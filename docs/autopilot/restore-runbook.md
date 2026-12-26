@@ -100,8 +100,10 @@ node --import tsx src/bin/clean-secrets.ts --apply              # the real run: 
   first, changes all rows in one transaction and rewrites the file. The only way back is that backup.
 - `cleaned` is what it hides. `inUse` belongs to missions that have not ended: run it again later.
   `left` is in settings, keys and locked records, which it never changes: decide about those by hand.
-- `copiesWithOldValues` lists the copies on this machine that still hold the old values. Local
-  backups go after `keepDays`; a `.pre-restore-` file stays until someone deletes it. Off-host
+- `why` names the place and the rule of each match. Read it before `--apply`: the rules also match
+  text that only looks like a secret.
+- `copiesWithOldValues` lists the copies on this machine that may still hold the old values. Local
+  backups go after `keepDays`; copies beside the database stay until someone deletes them. Off-host
   copies, logs and handoff files in worktrees are not listed. **Restoring an older backup brings the
   secrets back**: run the cleanup again after it.
 - A secret that was saved was exposed. Replace it at its provider; cleaning does not make it safe.
