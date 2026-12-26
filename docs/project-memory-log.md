@@ -1808,6 +1808,12 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
 - Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.
 
+## 2026-12-25: live steps show what a command wrote (SHIPPED)
+
+- From the first live trial on the box: a file written from Bash had no step of its own, and a long output kept only its end, so a result printed before the checks was lost.
+- The Harness now looks at the worktree after each command and records a `file.changed` with the diff for every file it left different (at most 50 a command). It writes to an index and object folder of its own, so the task's index, branch and repository are only read; ignored files are left out. If the worktree cannot be read, the looking stops and the run goes on. `apps/api/src/repo/command-changes.ts`.
+- A long command output keeps its first 2,000 and last 4,000 characters, with the number of lines left out between them.
+
 ## 2026-12-25: effort follows the size of the task (API 2.63) (SHIPPED)
 
 - Effort used to follow the verb: "fix a typo" ran at high and "design the backup architecture" at medium. itay chose on a card to build the size table, for Claude first.
@@ -1817,12 +1823,33 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Nothing picks xhigh or max by itself. `models.taskSizes.<assistant>` changes a row for one Claude Code assistant; a typo there stops the start.
 - `smallTaskRule: false` turns off the model choice only. Effort reaches Claude only with `models.selection.applyEffort`, as before.
 - Codex: no table until its real model names and effort values are checked on the box.
+
 ## 2026-12-25: saved text hides more kinds of secrets (SHIPPED)
 
 - Found by the integration acceptance: 18 of 23 made-up secrets came through redaction. A GitHub token, a password in a URL, a private key, a JSON or YAML password and `NAME=value` behind something else on its line were saved in events and served by the API. Saving command output (the live steps) made it matter more.
 - The rules are in `packages/core/src/redaction.ts`. A rule names what stays: `pre` and `post`. A private key block that lost its first or last line in the cut is hidden too.
 - A goal is redacted before the agent reads it. So a bare `github_token: value` is hidden only when the value is long and has a digit, and ordinary code has tests that it stays as it was. A person who writes a password in a request still sends the agent `[REDACTED]`, now also for a password in a URL.
 - Limits: a value with no name and no known shape is not found, nor is one that a shell line break parts from its name. Rows saved before this keep what they have.
+
+## 2026-12-25: checks may outlast the session's lease (SHIPPED)
+
+- First mission on this repository whose worktree got its install (box, AG-my3kvfa51): its checks never gave a result. The heartbeat that renews the session's 60 s lease ends with the provider's stream, so during verification nobody renewed it. After 103 s the sweeper took the session, marked every check "runner interrupted", and the suite ran on for 24 minutes with nobody listening.
+- The runner now renews the lease while it verifies. If someone else holds the session, it stops and leaves the settling to them.
+- An interrupted verification (Stop, the deadline, a lost lease) now ends the command and everything it started. Before, only the timeout did.
+- Still open: the API suite takes about 24 minutes on the 2-CPU box, and the checks run it whole for any change.
+## 2026-12-25: a message written in the middle of a mission reaches the agent that takes over (SHIPPED)
+
+- Found by the integration acceptance: the successor's prompt held the goal, the constraints and the progress, but nothing the person had written to the first agent. After a limit, a handoff or a crash the mission went on without it.
+- `messagesToCarry` (`session-input.ts`) reads the task's messages and `deriveEnvelope` puts them in the handoff envelope as `personMessages`, redacted, right under the goal. handoff.md shows them too. No migration, no route change, and no message row moves or is sent again.
+- Carried: `delivered` and `accepted` (the agent has it, or may have it). Not carried: refused, expired, cancelled or still queued, which the chat shows as not delivered. A later message wins over the goal and over an earlier one. The newest 32 KB are kept.
+- A message the agent had not read when it hit its limit is carried as `accepted` and can settle as "not delivered" a moment later. Sending it again is harmless.
+- Limits: a comparison's losing candidates' messages are left out. A reviewer never sees them: its prompt is its own. A follow-up mission still gets only the conversation digest.
+
+## 2026-12-26: integration acceptance tests for permissions, messages and held parts (SHIPPED)
+
+- 12 tests on a real server and Harness with fake providers: "always" stays in its own run (another mission at the same time, a cancel racing the answer, a killed plane), a question is asked again after a crash, a read-only caller can't answer, the same answer twice is one answer, a message to a stopped or handed-over run is refused, and a held part stays held across a restart.
+- No product code. They found nothing the report did not already name. Known and not fixed: an approval that loses to a cancel answers 200 and stays `answered`; nothing runs after it.
+- Report, with the GO / NO-GO table and the server check of 2026-12-26: https://claude.ai/artifact/Djc3mveoReq3z3xo2mC8P7
 
 ## 2026-12-26: Codex gets a model and an effort by task size (API 2.64)
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { redactText, type AssistantId, type NormalizedEvent, type RunSpec } from "@agent-plane/core";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter } from "../src/index.js";
-import { KEPT_TEXT, keptText, resultText } from "../src/kept-text.js";
+import { KEPT_TEXT, keptOutput, keptText, resultText } from "../src/kept-text.js";
 
 describe("keptText", () => {
   it("leaves a short text alone", () => expect(keptText("a\nb\n", "end")).toBe("a\nb\n"));
@@ -19,6 +19,22 @@ describe("keptText", () => {
       expect(kept).not.toContain("not-real");
     }
     expect(redactText(keptText(`API_TOKEN=${secret}`, "end", 60))).not.toContain("not-real");
+  });
+  it("keeps the start and the end of a long output, and says how many lines are missing", () => {
+    const lines = Array.from({ length: 2_000 }, (_, i) => `line ${i}`);
+    const kept = keptOutput(lines.join("\n")).split("\n");
+    const cut = kept.findIndex((l) => l.startsWith("… "));
+    expect(kept[0]).toBe("line 0");
+    expect(kept.at(-1)).toBe("line 1999");
+    expect(kept[cut]).toBe(`… ${2_000 - (kept.length - 1)} lines left out …`);
+    expect(kept.join("\n").length).toBeLessThan(6_100);
+    expect(keptOutput("a\nb\n")).toBe("a\nb\n");
+  });
+  it("keeps the start and the end when one line is longer than its share", () => {
+    expect(keptOutput(`first\n${"x".repeat(9_000)}\nlast`)).toMatch(/^first\n…? ?.*last$/s);
+    const secret = "FAKE-token-not-real-".repeat(500);
+    expect(redactText(keptOutput(`API_TOKEN=${secret}`))).not.toContain("not-real");
+    expect(redactText(keptOutput(`first\nAPI_TOKEN=${secret}\nlast`))).not.toContain("not-real");
   });
   it("reads text blocks only", () => {
     expect(resultText([{ type: "text", text: "a" }, { type: "image", source: {} }, { type: "text", text: "b" }])).toBe("a\nb");
@@ -43,7 +59,7 @@ describe("Claude tool results", () => {
   it("keeps what a command printed, bounded", async () => {
     expect((await results("Bash", { content: "ok\n" }))[0]!.payload).toEqual({ toolUseId: "t1", output: "ok\n" });
     const [long] = await results("Bash", { content: [{ type: "text", text: "x\n".repeat(KEPT_TEXT) }] });
-    expect((long!.payload!.output as string).length).toBeLessThanOrEqual(KEPT_TEXT + 2);
+    expect((long!.payload!.output as string).length).toBeLessThan(KEPT_TEXT + 2_100);
   });
   it("keeps the output of a command that failed, and the reason any other call failed", async () => {
     const [bash] = await results("Bash", { content: "Exit code 1", is_error: true });

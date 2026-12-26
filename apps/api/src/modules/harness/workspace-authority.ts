@@ -168,6 +168,8 @@ export class WorkspaceAuthority {
     cwd?: string;
     timeoutMs: number;
     maxOutputBytes?: number;
+    /** Ends the command and everything it started: nobody waits for its answer any more. */
+    signal?: AbortSignal;
   }): Promise<CommandResult> {
     const worktree = this.canonical(spec.worktreePath, "command-worktree-realpath");
     if (!this.underWorktreeRoot(worktree, true)) {
@@ -216,18 +218,24 @@ export class WorkspaceAuthority {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        spec.signal?.removeEventListener("abort", stop);
         resolveResult({ exitCode, stdout, stderr: stderr + extraStderr, timedOut, truncated });
       };
 
-      const timer = setTimeout(() => {
-        timedOut = true;
+      const stop = (): void => {
         try {
           if (child.pid) process.kill(-child.pid, "SIGKILL");
         } catch {
           child.kill("SIGKILL");
         }
         finish(null);
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
       }, spec.timeoutMs);
+      spec.signal?.addEventListener("abort", stop, { once: true });
+      if (spec.signal?.aborted) stop();
 
       child.on("close", (code) => finish(code));
       child.on("error", (err) => finish(null, String((err as Error).message)));
