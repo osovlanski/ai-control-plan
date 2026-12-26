@@ -207,6 +207,8 @@ export class CodexAppServerRuntime {
         break;
       }
       case "turn/completed":
+        // cancel() revoked the active turn before awaiting the interrupt acknowledgment.
+        if (state.cancelling) return this.finish(state, false, "Run cancelled");
         if (state.input && turn.id !== state.input.turnId) return;
         if (!state.limitHit && /rate.?limit|usage limit|quota|429/i.test(String(object(turn.error).message ?? ""))) {
           this.emit(state, { type: "limit.hit", summary: "Codex provider limit" });
