@@ -8,7 +8,7 @@ import { resolvePublicRemoteAuth, resolveRemoteAuth, type PublicRemoteAuthConfig
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy } from "@agent-plane/core";
+import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy, runtimeKindFor, TASK_EFFORT_LEVELS, TASK_SIZES, type SizeTableOverrides } from "@agent-plane/core";
 
 /**
  * Workspace instance configuration (revised architecture §1).
@@ -184,6 +184,12 @@ export interface WorkspaceConfig {
      * and has none of its gates.
      */
     smallTaskRule?: boolean;
+    /**
+     * Changes to the size table (`SIZE_TABLES`) for one Claude Code assistant, by its id:
+     * `{ personal-claude: { hard: { effort: high }, small: { model: haiku } } }`. Sizes: small, normal,
+     * hard. Effort: low, medium or high; the levels above are chosen per task by a person.
+     */
+    taskSizes?: Record<string, SizeTableOverrides>;
     selection?: {
       /**
        * Automatic model selection. Default FALSE and fail-closed: shadow is the
@@ -649,6 +655,7 @@ export interface ResolvedModelsConfig {
   costRouting?: NonNullable<NonNullable<WorkspaceConfig["models"]>["costRouting"]>;
   /** Present only when the operator turned the small-task rule off. */
   smallTaskRule?: false;
+  taskSizes?: Record<string, SizeTableOverrides>;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
 
@@ -854,7 +861,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
 
   const warnings: string[] = [];
   const execution = resolveExecution(file.execution, env, configPath, warnings);
-  const models = resolveModels(file.models, configPath);
+  const models = resolveModels(file.models, file.assistants ?? {}, configPath);
   const decisions = resolveDecisions(file.decisions, configPath);
   const sessionInput = resolveSessionInput(file.sessionInput, configPath);
   const registry = resolveRegistry(file.registry, configPath);
@@ -1118,13 +1125,36 @@ function resolveExecution(
   };
 }
 
+/** `models.taskSizes`. A typo is refused at start: a row that changes nothing would look as if it did. */
+function resolveTaskSizes(value: unknown, assistants: WorkspaceConfig["assistants"], configPath: string): Record<string, SizeTableOverrides> {
+  const at = `${configPath}: models.taskSizes`;
+  if (!isRecord(value)) throw new Error(`${at} must map an assistant id to its sizes`);
+  for (const [id, rows] of Object.entries(value)) {
+    const assistant = Object.hasOwn(assistants, id) ? assistants[id]! : undefined;
+    if (!assistant) throw new Error(`${at}.${id}: no such assistant`);
+    // A fake names its harness only in its manifest, so it is let through.
+    const harness = runtimeKindFor(assistant.provider)?.harness;
+    if (assistant.provider !== "fake" && harness !== "claude-code") throw new Error(`${at}.${id}: only a Claude Code assistant has a size table`);
+    if (!isRecord(rows)) throw new Error(`${at}.${id} must be a mapping`);
+    for (const [size, row] of Object.entries(rows)) {
+      if (!(TASK_SIZES as readonly string[]).includes(size)) throw new Error(`${at}.${id}.${size}: sizes are ${TASK_SIZES.join(", ")}`);
+      if (!isRecord(row) || Object.keys(row).some((k) => k !== "model" && k !== "effort") ||
+        (row.model !== undefined && (typeof row.model !== "string" || !row.model.trim())) ||
+        (row.effort !== undefined && !(TASK_EFFORT_LEVELS as readonly unknown[]).includes(row.effort))) {
+        throw new Error(`${at}.${id}.${size} takes model (a model the assistant offers) and effort (${TASK_EFFORT_LEVELS.join(", ")})`);
+      }
+    }
+  }
+  return value as Record<string, SizeTableOverrides>;
+}
+
 /**
  * Resolve `models.selection` to its canonical shape. Fail-closed: an absent
  * block, an absent key, or anything but an explicit `true` leaves selection
  * disabled. There is deliberately NO environment-variable override — activation
  * is an operator decision recorded in the workspace file, not an ambient one.
  */
-function resolveModels(file: WorkspaceConfig["models"], configPath: string): ResolvedModelsConfig {
+function resolveModels(file: WorkspaceConfig["models"], assistants: WorkspaceConfig["assistants"], configPath: string): ResolvedModelsConfig {
   if (file !== undefined && (typeof file !== "object" || Array.isArray(file))) {
     throw new Error(`${configPath}: models must be a mapping`);
   }
@@ -1144,6 +1174,7 @@ function resolveModels(file: WorkspaceConfig["models"], configPath: string): Res
   }
   return {
     ...(file?.smallTaskRule === false ? { smallTaskRule: false as const } : {}),
+    ...(file?.taskSizes !== undefined ? { taskSizes: resolveTaskSizes(file.taskSizes, assistants, configPath) } : {}),
     ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),
     selection: {
       enabled: selection?.enabled === true,

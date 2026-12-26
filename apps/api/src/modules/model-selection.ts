@@ -11,6 +11,7 @@ import {
   chooseEffort,
   classifyTask,
   effortLevelFor,
+  sizeOf,
   plannedClaudeEffort,
   qualityBenchmark,
   evaluateActivationGate,
@@ -20,6 +21,10 @@ import {
   selectModel,
 } from '@agent-plane/core';
 import type {
+  RoutingProfile,
+  SizedTask,
+  TaskEffortLevel,
+  TaskHistory,
   AssistantId,
   BenchmarkPrior,
   CandidateEffort,
@@ -139,11 +144,13 @@ export function recommendModel(
   assistantFilters: RoutingExplanation['candidates'],
   /** The assistant this same routing decision chose, if any — see `SelectModelInput`. */
   chosenAssistantId?: AssistantId,
+  /** What the task's own work already showed, which moves it up a size. */
+  history?: TaskHistory,
 ): ModelRecommendation {
   const now = deps.now ?? (() => new Date());
   const at = now();
   const classification = classifyTask(intent);
-  const effort = effortPlan(deps, intent, classification);
+  const effort = effortPlan(deps, intent, classification, history);
   const catalog = deps.catalog.list();
   const cohorts = modelCohorts(deps.db, { taskKind: classification.taskKind, harnessMajor: HARNESS_MAJOR, now });
   const baseConfig = baseConfigAttestation(deps.config.models.selection.baseConfigAttestedAt, at);
@@ -291,23 +298,33 @@ function effortLadderOf(provider: string, manifest: { providerDetail?: Record<st
 }
 
 /**
+ * The level the operator gave this size on this assistant (`models.taskSizes`), or `level`. Only the `auto`
+ * profile asks the table: any other one, and a request that asks for speed or low cost, says it directly.
+ */
+export function ownEffort(config: Pick<ResolvedConfig, 'models'>, assistantId: string, profile: RoutingProfile, task: SizedTask, level: TaskEffortLevel): TaskEffortLevel {
+  return profile === 'auto' && level !== 'low' ? config.models?.taskSizes?.[assistantId]?.[task.size]?.effort ?? level : level;
+}
+
+/**
  * P1-5: the effort the task's routing profile would choose on each assistant
- * (`effort-choice-v1`). SHADOW: recorded on the recommendation, handed to no
+ * (`effort-choice-v2`). SHADOW: recorded on the recommendation, handed to no
  * adapter. OpenRouter is reported as pinned, because its adapter already passes
  * the workspace's `reasoningEffort` (default `high`) on every run.
  */
 export function effortPlan(
   deps: Pick<RecommendModelDeps, 'config' | 'registry'>,
-  intent: Pick<TaskIntent, 'profile'>,
+  intent: Pick<TaskIntent, 'profile' | 'goal' | 'constraints' | 'planPart'>,
   classification: Parameters<typeof effortLevelFor>[1],
+  history?: TaskHistory,
 ): EffortPlan {
-  const { level, rule } = effortLevelFor(intent.profile, classification);
+  const task = sizeOf(intent, history);
+  const { level, rule } = effortLevelFor(intent.profile, classification, task);
   const choices = deps.registry.list().map((assistant) => {
     const ladder = effortLadderOf(assistant.provider, assistant.manifestParsed ?? undefined);
     const configured = deps.config.assistants[assistant.id]?.options?.reasoningEffort;
     const pinned =
       assistant.provider === 'openrouter' ? (typeof configured === 'string' ? configured : 'high') : undefined;
-    return chooseEffort({ assistantId: assistant.id, ...(ladder ? { ladder } : {}), level, ...(pinned ? { pinned } : {}) });
+    return chooseEffort({ assistantId: assistant.id, ...(ladder ? { ladder } : {}), level: ownEffort(deps.config, assistant.id, intent.profile, task, level), ...(pinned ? { pinned } : {}) });
   });
   return { version: EFFORT_CHOICE_VERSION, mode: 'shadow', profile: intent.profile, level, rule, choices };
 }

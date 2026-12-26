@@ -7,9 +7,10 @@ import fastifyStatic from "@fastify/static";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview } from "./modules/operator-preview.js";
+import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview, type AssistantEffort } from "./modules/operator-preview.js";
 import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
 import { previewRecommender, standingCandidates, standingDefault } from "./modules/operator-preview-models.js";
+import { ownEffort } from "./modules/model-selection.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
 import { fileURLToPath } from "node:url";
 import {
@@ -1181,6 +1182,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // provider call. `tasks.read` is held by the narrow MCP credential, so no new grant is minted.
   // 2.46: each part also carries a shadow K13 model proposal (operator-preview-models.ts).
   const recommendForPreview = previewRecommender({ db, config, registry, catalog: modelCatalog, now });
+  const effortForPreview: AssistantEffort = (id, profile, task, level) => ownEffort(config, id, profile, task, level);
   app.post<{ Body: { goal?: unknown } }>("/api/operator/preview", read.tasks, (req, reply) => {
     const body = req.body;
     const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : null;
@@ -1188,7 +1190,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     if (typeof goal !== "string" || !goal.trim() || goal.length > OPERATOR_PREVIEW_MAX_GOAL) {
       return refuse(reply, 400, "invalid_input", `goal must be a non-empty string up to ${OPERATOR_PREVIEW_MAX_GOAL} characters and the only field`);
     }
-    return operatorPreview(goal, now().getTime(), recommendForPreview);
+    return operatorPreview(goal, now().getTime(), recommendForPreview, effortForPreview);
   });
   app.post<{ Body: CreateBody }>("/api/tasks", taskCreate, createTask);
   app.post<{ Params: { id: string }; Body: CreateBody }>("/api/tasks/:id/subtasks", write, createTask);
@@ -1211,7 +1213,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const parent: PlanParent = { ...row, constraints: (JSON.parse(row.envelope) as TaskEnvelope).constraints };
     // A goal longer than the preview reads is one task, like any other goal it cannot split.
     const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
-    const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview);
+    const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview, effortForPreview);
     return { parent, plan: planFor(parent, preview, subtasks.childIds(row.id), planReviewers()) };
   };
   app.get<{ Params: { id: string } }>("/api/tasks/:id/plan", read.tasks, (req, reply) =>

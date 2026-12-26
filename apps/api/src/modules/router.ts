@@ -7,7 +7,7 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
 import { classifyIntentRisk, decideTaskSize, pickModel, runtimeKindFor, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
@@ -275,9 +275,10 @@ function modelRecommendation(
   intent: TaskIntent,
   candidates: RoutingExplanation['candidates'],
   chosenAssistantId: AssistantId | undefined,
+  history?: TaskHistory,
 ): ModelRecommendation | undefined {
   try {
-    return recommendModel({ db: deps.db, config: deps.config, registry: deps.registry, catalog, ...(deps.now ? { now: deps.now } : {}) }, intent, candidates, chosenAssistantId);
+    return recommendModel({ db: deps.db, config: deps.config, registry: deps.registry, catalog, ...(deps.now ? { now: deps.now } : {}) }, intent, candidates, chosenAssistantId, history);
   } catch {
     return undefined;
   }
@@ -492,25 +493,33 @@ export function harnessIdOf(provider: string, manifest: Pick<CapabilityManifest,
 }
 
 /**
- * The small-task rule for the assistant this decision chose. It stays out where another rule owns the
- * model or the text says too little: cost routing, a review, a fix round of a review (its first try was
- * not enough), and the agent user's unattended work. A task whose work failed the plane's checks, or
- * filled its context, has shown that it is not small, so it goes back to the default model.
+ * What this task's own work already showed: it failed the plane's checks, filled its context, or is a fix
+ * round that a review asked for. Each one moves the task up one size.
  */
-function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, origin: RouteOrigin): TaskSizeDecision | undefined {
+function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): TaskHistory | undefined {
+  if (origin === "context-yield") return "context-full";
+  if (fixBaseCommit(deps.db, taskId)) return "review-asked";
+  return deps.db.prepare(
+    `SELECT 1 FROM verification_runs v JOIN runs r ON r.id = v.session_id
+     WHERE r.task_id = ? AND v.state = 'completed' AND json_extract(v.evaluation, '$.passed') = 0 LIMIT 1`,
+  ).get(taskId) !== undefined ? "checks-failed" : undefined;
+}
+
+/**
+ * The model the task's size names on the assistant this decision chose. It stays out where another rule
+ * owns the model or the text says too little: cost routing, a review, a fix round of a review, and the
+ * agent user's unattended work.
+ */
+function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskSizeDecision | undefined {
   const { taskId, needsAgentUser } = inputs.request;
   if (deps.config.models.smallTaskRule === false || deps.config.models.costRouting || needsAgentUser) return undefined;
   if (inputs.intent.overrides?.model || reviewRules(deps.db, taskId) || fixBaseCommit(deps.db, taskId)) return undefined;
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
-  const failed = deps.db.prepare(
-    `SELECT 1 FROM verification_runs v JOIN runs r ON r.id = v.session_id
-     WHERE r.task_id = ? AND v.state = 'completed' AND json_extract(v.evaluation, '$.passed') = 0 LIMIT 1`,
-  ).get(taskId) !== undefined;
-  const history = origin === "context-yield" ? "context-full" as const : failed ? "checks-failed" as const : undefined;
+  const own = deps.config.models.taskSizes?.[candidate.id];
   return decideTaskSize({
     intent: inputs.intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
-    ...(history ? { history } : {}),
+    ...(history ? { history } : {}), ...(own ? { own } : {}),
   });
 }
 
@@ -538,17 +547,18 @@ export function explainRoute(
   // of `RunSpec.model` (CR-33).
   const chosenCost = base.candidates.find(c => c.assistantId === base.chosen)?.cost;
   const costModel = chosenCost?.estimate ? chosenCost.selector : undefined;
+  const history = taskHistory(deps, inputs.request.taskId, origin);
   const recommendation = deps.catalog
-    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen)
+    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen, history)
     : undefined;
   const candidate = inputs.candidates.find(c => c.id === base.chosen);
   const accountModel = candidate?.accountModel;
-  const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, origin) : undefined;
+  const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, history) : undefined;
   const picked = pickModel({
     "task-override": intent.overrides?.model,
     "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen
       ? recommendation.applied?.selector : undefined,
-    "task-size": taskSize?.small ? taskSize.selector : undefined,
+    "task-size": taskSize?.selector,
     default: costModel ?? accountModel ?? candidate?.manifest?.core.models[0]?.id,
   });
   const modelSelection: ModelReadout = {

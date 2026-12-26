@@ -31,13 +31,13 @@ describe("small, low-risk tasks run on the lighter model", () => {
     const route = await call("POST", `/api/tasks/${small}/route`, {});
     expect(route.body.explanation ?? route.body).toMatchObject({
       modelSelection: { selector: "sonnet", source: "task-size" },
-      taskSize: { version: "task-size-v1", small: true, rule: "mechanical-edit", selector: "sonnet" },
+      taskSize: { version: "task-size-v2", small: true, rule: "mechanical-edit", selector: "sonnet" },
     });
     if (enabled) {
       const composed = await call("POST", `/api/tasks/${small}/compose`, {});
       expect(composed.body.specDraft.model.primary.id).toBe("sonnet");
       expect(composed.body.modelSelection).toMatchObject({ selector: "sonnet", source: "task-size" });
-      expect(JSON.stringify(composed.body.decision)).toContain("model sonnet from the small-task rule");
+      expect(JSON.stringify(composed.body.decision)).toContain("model sonnet from the task-size rule");
     }
     expect((await call("GET", `/api/tasks/${small}/estimate`)).body).toMatchObject({
       routing: { modelSelection: { source: "task-size" } }, estimate: { subject: { model: "sonnet", modelSource: "routing (small, low-risk task)" } },
@@ -83,11 +83,55 @@ describe("small, low-risk tasks run on the lighter model", () => {
     const id = task("Implement the quota helper, add regression tests, write a short release note");
     const plan = (await call("GET", `/api/tasks/${id}/plan`)).body;
     expect(plan.parts.map((p: { expected: unknown }) => p.expected)).toEqual([
-      { assistantId: ID, model: "opus" }, { assistantId: ID, model: "opus" }, { assistantId: ID, model: "sonnet", because: "task-size" },
+      { assistantId: ID, model: "opus" }, { assistantId: ID, model: "opus" }, { assistantId: ID, model: "sonnet", because: "task-size", size: "small" },
     ]);
     expect((await call("POST", `/api/tasks/${id}/plan`, { planDigest: plan.planDigest })).status).toBeLessThan(300);
     const parts = (await call("GET", `/api/tasks/${id}/plan`)).body.subtaskIds as string[];
     const models = await Promise.all(parts.map(async (p) => (await call("POST", `/api/tasks/${p}/compose`, {})).body.specDraft.model.primary.id));
     expect(models).toEqual(["opus", "opus", "sonnet"]);
+  });
+
+  const effortOf = (id: string) => {
+    const row = rig!.db.prepare("SELECT explanation FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(id) as { explanation: string };
+    const { modelRecommendation, taskSize } = JSON.parse(row.explanation);
+    return { effort: modelRecommendation.effortPlan.choices.find((c: { assistantId: string }) => c.assistantId === ID).effort, size: taskSize?.size, selector: taskSize?.selector };
+  };
+  const routed = async (goal: string, more: object = {}) => { const id = task(goal, more); await call("POST", `/api/tasks/${id}/route`, {}); return effortOf(id); };
+
+  it("plans the effort by size, and an operator's row changes one assistant's", async () => {
+    await boot();
+    expect(await routed(SMALL)).toEqual({ effort: "medium", size: "small", selector: "sonnet" });
+    expect(await routed(LARGE)).toEqual({ effort: "medium", size: "normal", selector: undefined });
+    expect(await routed("Investigate why the page loads slowly")).toEqual({ effort: "high", size: "hard", selector: undefined });
+    await rig!.built.orchestrator.shutdown(); await rig!.close();
+    await boot({ configure: (c) => { c.models.taskSizes = { [ID]: { small: { model: "haiku", effort: "low" }, normal: { effort: "high" }, hard: { model: "sonnet" } } }; } });
+    expect(await routed(SMALL)).toEqual({ effort: "low", size: "small", selector: "haiku" });
+    expect(await routed(LARGE)).toEqual({ effort: "high", size: "normal", selector: undefined });
+    expect(await routed("Investigate why the page loads slowly")).toEqual({ effort: "high", size: "hard", selector: "sonnet" });
+    // A profile says the effort directly, so the table does not move it.
+    expect((await routed(LARGE, { profile: "fastest" })).effort).toBe("low");
+  });
+
+  it("starts the next try one size up after the plane's checks refused the work", async () => {
+    await boot({ configure: (c) => { c.execution.harnessModes.single = true; } });
+    const id = task(LARGE);
+    await run(id);
+    await call("POST", `/api/tasks/${id}/route`, {});
+    expect(effortOf(id)).toMatchObject({ effort: "medium", size: "normal" });
+    rig!.db.prepare("UPDATE verification_runs SET evaluation = json_set(evaluation, '$.passed', json('false'))").run();
+    await call("POST", `/api/tasks/${id}/route`, {});
+    expect(effortOf(id)).toMatchObject({ effort: "high", size: "hard" });
+  });
+
+  it("shows on a plan's part the effort the part then starts at", async () => {
+    await boot({ configure: (c) => { c.models.taskSizes = { [ID]: { normal: { effort: "low" } } }; } });
+    const id = task("Implement the quota helper, add regression tests, write a short release note");
+    const plan = (await call("GET", `/api/tasks/${id}/plan`)).body;
+    const shown = plan.parts.map((p: { effort: string; expected: { effort?: string } }) => p.expected.effort ?? p.effort);
+    expect(shown).toEqual(["high", "low", "low"]);
+    await call("POST", `/api/tasks/${id}/plan`, { planDigest: plan.planDigest });
+    const parts = (await call("GET", `/api/tasks/${id}/plan`)).body.subtaskIds as string[];
+    for (const p of parts) await call("POST", `/api/tasks/${p}/route`, {});
+    expect(parts.map((p) => effortOf(p).effort)).toEqual(shown);
   });
 });

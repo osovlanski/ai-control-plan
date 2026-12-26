@@ -13,6 +13,7 @@ describe("TaskPlan wording", () => {
     expect(partModel({ modelStatus: "no-clear-winner", proposal: null, expected })).toBe("Opus on personal-claude (default, too close to call)");
     expect(partModel({ modelStatus: "no-evidence", proposal: null, expected })).toBe("Opus on personal-claude (default, nothing to compare)");
     expect(partModel({ modelStatus: "no-evidence", proposal: null, expected: { assistantId: "personal-claude", model: "sonnet", because: "task-size" } })).toBe("Sonnet on personal-claude (small, low-risk part)");
+    expect(partModel({ modelStatus: "no-evidence", proposal: null, expected: { assistantId: "personal-claude", model: "sonnet", because: "task-size", size: "hard" } })).toBe("Sonnet on personal-claude (hard part)");
     expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "personal-claude", model: "sonnet" }, expected: null })).toBe("Sonnet on personal-claude");
   });
   it("promises an effort only when the plane applies it", () => {
