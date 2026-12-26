@@ -1,5 +1,5 @@
 import {
-  classifyTask, DIMENSION_K, effortLevelFor, isOperatorObservation, isOperatorProposal, isOperatorTarget, isOperatorTrial,
+  classifyTask, DIMENSION_K, effortLevelFor, isOperatorObservation, isOperatorProposal, isOperatorTarget, isOperatorTrial, sizeOf,
   jcs, normalizeBenchmark, operatorEvidence, sameOperatorTarget, telemetryWeight,
   type OperatorObservation, type OperatorProposal, type OperatorTarget, type OperatorTrial,
   type TaskClassification, type TaskDimension, type TaskIntent, type TaskKind,
@@ -154,7 +154,7 @@ export function replayJointRoute(input: JointRouteInput) {
   const futureCandidates = ranked.some(inFamily) ? [] : [{
     family: "claude-fable" as const,
     purpose: "quality-evaluation" as const,
-    priority: effortLevelFor(intent.profile, classification).level === "high" ? "high" : "normal",
+    priority: effortLevelFor(intent.profile, classification, sizeOf(intent)).level === "high" ? "high" : "normal",
     state: !fable.length ? "not-in-inventory" :
       fable.every(row => exclusions.some(choice => sameOperatorTarget(choice.target, row.target)))
         ? "excluded" : "awaiting-qualification",

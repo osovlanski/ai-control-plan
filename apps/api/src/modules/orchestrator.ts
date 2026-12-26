@@ -353,7 +353,7 @@ export class Orchestrator {
    *  2. an operator's stage-2 model override;
    *  3. the model an ACTIVE K13 decision committed, read back from the durable
    *     routing decision this dispatch already owns;
-   *  4. the small-task rule's model, read back from the same routing decision;
+   *  4. the task-size rule's model, read back from the same routing decision;
    *  5. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
    *     failover recomposes, so its destination's own revision applies.
    *
@@ -474,7 +474,7 @@ export class Orchestrator {
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
     const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
-    return { accountModel, applied, small: taskSize?.small ? taskSize.selector : undefined, costModel, remainingUsd, highUsd };
+    return { accountModel, applied, small: taskSize?.selector, costModel, remainingUsd, highUsd };
   }
 
   private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {

@@ -20,6 +20,8 @@ describe("who would run it, before it starts", () => {
     expect(launchChoice(small, "personal-claude", "sonnet", true)).toEqual({ headline: "Claude · Sonnet · high effort", note: "Small, low-risk task, so it runs on Sonnet." });
     expect(launchChoice(small, "personal-claude", "sonnet", false).note).toBe("Small, low-risk task, so it runs on Sonnet. Claude picks the effort when it starts.");
     expect(launchChoice(small, "personal-claude", "opus", true).note).toBeNull();
+    const hard = { ...explain(planned), taskSize: { small: false, size: "hard" as const, rule: "hard-work", selector: "opus" } };
+    expect(launchChoice(hard, "personal-claude", "opus", true).note).toBe("Hard task, so it runs on Opus.");
   });
   it("never shows a planned effort the plane does not hand over", () => {
     expect(launchChoice(explain(planned), "personal-claude", "opus", false)).toEqual({ headline: "Claude · Opus", note: "Claude picks the effort when it starts." });

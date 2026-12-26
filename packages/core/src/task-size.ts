@@ -1,6 +1,7 @@
 /**
- * The small-task rule (`task-size-v1`): small, low-risk work runs on a lighter model, and everything
- * else stays on the assistant's default (itay, 2026-12-25).
+ * How big a task is (`task-size-v2`): small, normal or hard (itay, 2026-12-25). The size is read once and
+ * knows no vendor. A table per harness (`SIZE_TABLES`) turns it into a model and an effort: small, low-risk
+ * work runs on a lighter model, hard work at a higher effort, and unsure is always `normal`.
  *
  * The line follows the vendors' own guidance. Anthropic: Sonnet for "lighter, well-scoped tasks", a
  * larger model for subtle bugs, unfamiliar ground and architecture. So a task must SAY it is small:
@@ -15,16 +16,36 @@
  */
 import { classifyIntentRisk } from "./composer/intent.js";
 import type { TaskIntent } from "./scheduler.js";
+import type { TaskEffortLevel } from "./effort.js";
 import { classifyTaskV1, classifyTaskV2 } from "./task-classifier.js";
 
 /** Bump on any change to a pattern, a limit or the model table below. */
-export const TASK_SIZE_VERSION = "task-size-v1";
+export const TASK_SIZE_VERSION = "task-size-v2";
+
+export const TASK_SIZES = ["small", "normal", "hard"] as const;
+export type TaskSizeName = (typeof TASK_SIZES)[number];
+
+/** What one size runs on. A row without a model keeps the assistant's default one. */
+export interface SizeRow { model?: string; effort: TaskEffortLevel }
+export type SizeTable = Readonly<Record<TaskSizeName, Readonly<SizeRow>>>;
+/** The rows an operator changed for one assistant (`models.taskSizes`). */
+export type SizeTableOverrides = Partial<Record<TaskSizeName, Partial<SizeRow>>>;
 
 /**
- * The selector each harness runs small tasks on. A harness that is absent keeps its default: Codex is
- * left out until its account's models are configured, and no level here is comparable across vendors.
+ * One table per harness, because a level means something else at each vendor. Anthropic: start Opus and
+ * Sonnet at medium, and raise it where checking the work matters. Nothing here goes above high: both
+ * vendors keep the levels over it for a person's own choice. Codex is absent, so it keeps its default model
+ * and the plain levels below, until its accepted values are confirmed on a real account.
  */
-export const SMALL_TASK_MODELS: Readonly<Record<string, string>> = Object.freeze({ "claude-code": "sonnet" });
+const CLAUDE_TABLE: SizeTable = Object.freeze({ small: { model: "sonnet", effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
+export const SIZE_TABLES: Readonly<Record<string, SizeTable>> = Object.freeze({ "claude-code": CLAUDE_TABLE });
+const PLAIN_TABLE: SizeTable = Object.freeze({ small: { effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
+
+/** The row one assistant uses for a size: its harness's table, with the operator's own changes over it. */
+export function sizeRow(harness: string | undefined, size: TaskSizeName, own?: SizeTableOverrides): SizeRow {
+  const table = harness !== undefined && Object.hasOwn(SIZE_TABLES, harness) ? SIZE_TABLES[harness]! : undefined;
+  return table ? { ...table[size], ...own?.[size] } : PLAIN_TABLE[size];
+}
 
 /** A longer request carries more than one small job, or context that shows it is not one. */
 export const MAX_SMALL_TASK_CHARS = 400;
@@ -34,12 +55,17 @@ export type DefaultTaskRule =
   | "quality-profile" | "long-request" | "high-risk" | "sensitive-area" | "wide-or-hard" | "several-jobs" | "not-shown-small";
 export type TaskSize = { small: true; rule: SmallTaskRule } | { small: false; rule: DefaultTaskRule };
 
-/** What a routing decision records when the chosen assistant offers a small-task model. */
-export type TaskSizeDecision = { version: typeof TASK_SIZE_VERSION } & (
-  | { small: true; rule: SmallTaskRule; selector: string }
-  /** `checks-failed` and `context-full`: the text reads as small, but the work already showed that it is not. */
-  | { small: false; rule: DefaultTaskRule | "checks-failed" | "context-full" }
-);
+/** What the task's own history shows, whatever its text says. Each one moves the task up one size. */
+export type TaskHistory = "checks-failed" | "context-full" | "review-asked";
+export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTaskRule | "hard-work" | TaskHistory }
+
+/** What a routing decision records when the chosen assistant's table names a model it offers. */
+export interface TaskSizeDecision extends SizedTask {
+  version: typeof TASK_SIZE_VERSION;
+  small: boolean;
+  /** The model this size runs on. Absent: the assistant's default. */
+  selector?: string;
+}
 
 /** Hebrew has no `\b` in JS. A word may carry up to three prefix letters (and, the, to, in...). */
 const he = (words: string) => `(?:^|[^א-ת])[והלבמשכ]{0,3}(?:${words})`;
@@ -58,6 +84,18 @@ const WIDE = new RegExp([
   String.raw`\b(?:not|never|isn['’]?t|no)\s+(?:an?\s+)?(?:small|tiny|minor|quick|simple|trivial)\b`,
   he("רפקטור|שכתב|שכתוב|לשכתב|עיצוב מחדש|ארכיטקטור|חקור|תחקור|חקיר|דבג|למה|מדוע|מרוץ|לפעמים|קורס|קריסה|ביצועים|אופטימיזצ|דליפ|בכל|כל ה|כל הקבצים|כמה מקומות|אינטגרצי|פיצ['׳]?ר|סקור|סקירה|ביקורת|השוו|השווה|מחקר|כדאי|המלצ|תמליץ|אסטרטגי|תכנן|תוכנית|מורכב|מסובך|גדול|לא (?:קטן|קטנה|פשוט|פשוטה)"),
 ].join("|"), "i");
+
+/**
+ * The part of wide work that needs more thinking, not only more edits: design, unknown causes, timing,
+ * speed, or a change across the whole system. A plain refactor is wide, and still normal.
+ */
+const HARD = new RegExp([
+  String.raw`\b(?:re-?design\w*|architect\w*|investigat\w*|debug\w*|diagnos\w*|root cause|race conditions?|races?|deadlocks?|concurren\w*|flaky|intermittent\w*|sometimes|performance|slow\w*|optimi[sz]\w*|leaks?|vulnerabilit\w*|across|everywhere|end-to-end|complex|complicated|difficult|strateg\w*|trade-?offs?)\b`,
+  String.raw`^(?:please\s+)?design\s`,
+  he("עיצוב מחדש|ארכיטקטור|חקור|תחקור|לחקור|חקיר|דבג|מרוץ|לפעמים|ביצועים|איטי|לאט|אופטימיזצ|דליפ|בכל המערכת|בכל הקוד|מורכב|מסובך|אסטרטגי|תכנן"),
+].join("|"), "i");
+/** The start of a request says what it is. The rest of a long one is not read for this. */
+const HARD_READS_CHARS = 4_096;
 
 const WORK_EN = "add|build|change|create|develop|fix|implement|improve|make|modify|move|remove|rename|replace|update|write";
 const WORK_HE = "הוסף|תוסיף|בנה|תבנה|שנה|תשנה|צור|תיצור|תקן|תתקן|ממש|תממש|שפר|תשפר|העבר|תעביר|הסר|תסיר|החלף|תחליף|עדכן|תעדכן|כתוב|תכתוב";
@@ -120,22 +158,46 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
   return no("not-shown-small");
 }
 
+type SizedIntent = Parameters<typeof readTaskSize>[0];
+
 /**
- * The rule applied to one assistant. Undefined when it changes nothing there: the harness has no
- * small-task model, or this assistant does not offer it.
+ * The size of a task. High stakes and hard work are `hard`; a task that shows it is small is `small`; the
+ * rest is `normal`. Work that was already tried and fell short moves up one size. A plan's part is read by
+ * its goal alone, so that it starts at the size its plan showed.
+ */
+export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
+  const read = readTaskSize(intent);
+  const small = read.small;
+  if (small && !history) return { size: "small", rule: read.rule };
+  if (small) return { size: "normal", rule: history! };
+  const goal = intent.goal.trim();
+  const constraints = intent.planPart ? [] : (intent.constraints ?? []);
+  const text = [goal, ...constraints].join("\n").slice(0, HARD_READS_CHARS);
+  if (classifyIntentRisk(goal, constraints, classifyTaskV1(goal)).risk === "high" || classifyTaskV2({ goal }).highStakes) return { size: "hard", rule: "high-risk" };
+  if (HARD.test(text)) return { size: "hard", rule: "hard-work" };
+  return history ? { size: "hard", rule: history } : { size: "normal", rule: read.rule };
+}
+
+/**
+ * The model the size names on one assistant. Undefined when it can change nothing there: the harness has no
+ * table, or the assistant offers none of the models its table names.
  */
 export function decideTaskSize(input: {
-  intent: Parameters<typeof readTaskSize>[0];
+  intent: SizedIntent;
   harness: string | undefined;
   /** The selectors the assistant offers this task now, its default first. */
   offered: readonly string[];
-  /** What the task's own history shows, whatever its text says. */
-  history?: "checks-failed" | "context-full";
+  history?: TaskHistory;
+  /** The operator's own rows for this assistant. */
+  own?: SizeTableOverrides;
 }): TaskSizeDecision | undefined {
-  const selector = input.harness !== undefined && Object.hasOwn(SMALL_TASK_MODELS, input.harness) ? SMALL_TASK_MODELS[input.harness] : undefined;
-  if (!selector || !input.offered.includes(selector)) return undefined;
-  const size = readTaskSize(input.intent);
-  if (!size.small) return { version: TASK_SIZE_VERSION, ...size };
-  if (input.history) return { version: TASK_SIZE_VERSION, small: false, rule: input.history };
-  return { version: TASK_SIZE_VERSION, ...size, selector };
+  if (input.harness === undefined || !Object.hasOwn(SIZE_TABLES, input.harness)) return undefined;
+  const offers = (size: TaskSizeName) => {
+    const model = sizeRow(input.harness, size, input.own).model;
+    return model !== undefined && input.offered.includes(model) ? model : undefined;
+  };
+  if (!TASK_SIZES.some(offers)) return undefined;
+  const sized = sizeOf(input.intent, input.history);
+  const selector = offers(sized.size);
+  return { version: TASK_SIZE_VERSION, ...sized, small: sized.size === "small", ...(selector ? { selector } : {}) };
 }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { decideTaskSize, MAX_SMALL_TASK_CHARS, readTaskSize } from "../src/task-size.js";
+import { decideTaskSize, MAX_SMALL_TASK_CHARS, readTaskSize, sizeOf, sizeRow } from "../src/task-size.js";
 
 const read = (goal: string, more: Partial<Parameters<typeof readTaskSize>[0]> = {}) =>
   readTaskSize({ goal, constraints: [], profile: "auto", ...more });
 
-describe("which tasks are small and low-risk (task-size-v1)", () => {
+describe("which tasks are small and low-risk (task-size-v2)", () => {
   it.each([
     ["Fix the typo in the header", "mechanical-edit"],
     ["Rename getUser to fetchUser in the profile card", "mechanical-edit"],
@@ -69,13 +69,52 @@ describe("the rule on one assistant", () => {
   const intent = { goal: "Fix the typo in the header", constraints: [], profile: "auto" as const };
   const offered = ["opus", "sonnet", "haiku"];
   it("names the small-task model only where the harness has one and the assistant offers it", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v1", small: true, rule: "mechanical-edit", selector: "sonnet" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v2", size: "small", small: true, rule: "mechanical-edit", selector: "sonnet" });
     expect(decideTaskSize({ intent, harness: "claude-code", offered: ["opus"] })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "codex", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "constructor", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: undefined, offered })).toBeUndefined();
   });
   it("goes back to the default once the work showed it was not small", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v1", small: false, rule: "checks-failed" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v2", size: "normal", small: false, rule: "checks-failed" });
+  });
+  it("uses the operator's own rows over the table, and only for a model the assistant offers", () => {
+    const own = { small: { model: "haiku" }, hard: { model: "fable" } };
+    expect(decideTaskSize({ intent, harness: "claude-code", offered, own })).toMatchObject({ selector: "haiku" });
+    const hard = { ...intent, goal: "Investigate why the page loads slowly" };
+    expect(decideTaskSize({ intent: hard, harness: "claude-code", offered, own })).not.toHaveProperty("selector");
+    expect(decideTaskSize({ intent: hard, harness: "claude-code", offered: [...offered, "fable"], own })).toMatchObject({ size: "hard", small: false, selector: "fable" });
+    expect(sizeRow("claude-code", "small", own)).toEqual({ model: "haiku", effort: "medium" });
+    expect(sizeRow("codex", "hard", own)).toEqual({ effort: "high" });
+  });
+});
+
+describe("the size of a task", () => {
+  const size = (goal: string, history?: Parameters<typeof sizeOf>[1], more: object = {}) => sizeOf({ goal, constraints: [], profile: "auto", ...more }, history).size;
+  it.each([
+    ["Fix the typo in the header", "small"], ["Implement a small formatPercent helper", "small"], ["What is 1+1?", "small"],
+    ["Refactor the parser module", "normal"], ["Add a dark mode", "normal"], ["תקן את הבאג בכפתור השליחה", "normal"], ["", "normal"],
+    ["Fix the failing test", "normal"], ["Review the parser", "normal"],
+    ["Investigate why the page loads slowly", "hard"], ["Design the backup architecture", "hard"], ["Debug the race in the scheduler", "hard"],
+    ["Rename the field everywhere in the API", "hard"], ["Delete the production database backups", "hard"],
+    ["למה הדף נטען לאט?", "hard"], ["תחקור את הבעיה בצ'אט", "hard"], ["תכנן ארכיטקטורה לגיבוי", "hard"],
+  ])("%s: %s", (goal, expected) => expect(size(goal)).toBe(expected));
+
+  it("moves up one size when the work was tried and fell short, and stops at hard", () => {
+    for (const history of ["checks-failed", "context-full", "review-asked"] as const) {
+      expect(sizeOf({ goal: "Fix the typo", constraints: [], profile: "auto" }, history)).toEqual({ size: "normal", rule: history });
+      expect(sizeOf({ goal: "Add a dark mode", constraints: [], profile: "auto" }, history)).toEqual({ size: "hard", rule: history });
+      expect(size("Investigate the crash", history)).toBe("hard");
+    }
+  });
+  it("reads a plan's part by its goal alone, so it starts at the size its plan showed", () => {
+    const constraints = ['This is part 2 of 2 of a larger request: "Investigate the race, add tests". Do only this part.'];
+    expect(size("add tests for the parser", undefined, { constraints })).toBe("hard");
+    expect(size("add tests for the parser", undefined, { constraints, planPart: true })).toBe("normal");
+  });
+  it("answers quickly on a long hostile request", () => {
+    const started = performance.now();
+    for (const piece of ["design ", "race ", "memory ", "בכל ", "a".repeat(50) + " "]) size(piece.repeat(20_000));
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

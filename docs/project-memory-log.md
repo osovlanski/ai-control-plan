@@ -1808,6 +1808,15 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - New work (a mission, a comparison) now starts at `origin/<checked-out branch>` when that only adds commits to HEAD, after a fetch of that one branch (10 s limit, one answer per repository per minute). The checkout never moves. HEAD still wins with local commits, on no branch, or when the branch was never fetched. If origin cannot be reached, the task starts from the last fetch and its log says so. `apps/api/src/modules/repository-base.ts`.
 - Reviews, fixes, autopilot tasks and parts that wait on a sibling keep their own starting points. The Composer reads the same commit the run starts at.
 
+## 2026-12-25: effort follows the size of the task (API 2.63) (SHIPPED)
+
+- Effort used to follow the verb: "fix a typo" ran at high and "design the backup architecture" at medium. itay chose on a card to build the size table, for Claude first.
+- `sizeOf` (`task-size-v2`) reads small, normal or hard once, without knowing a vendor. `SIZE_TABLES` turns a size into a model and an effort per harness: small = Sonnet/medium, normal = the default/medium, hard = the default/high. Levels are not comparable between vendors, hence a table each.
+- Work that failed the checks, filled its context or came back from a review moves up one size.
+- The other profiles and a request that itself asks for speed or low cost still decide the effort directly. So the code part of a split (`best-quality`) stays at high and its docs part (`lowest-tokens`) at low.
+- Nothing picks xhigh or max by itself. `models.taskSizes.<assistant>` changes a row for one Claude Code assistant; a typo there stops the start.
+- `smallTaskRule: false` turns off the model choice only. Effort reaches Claude only with `models.selection.applyEffort`, as before.
+- Codex: no table until its real model names and effort values are checked on the box.
 ## 2026-12-25: saved text hides more kinds of secrets (SHIPPED)
 
 - Found by the integration acceptance: 18 of 23 made-up secrets came through redaction. A GitHub token, a password in a URL, a private key, a JSON or YAML password and `NAME=value` behind something else on its line were saved in events and served by the API. Saving command output (the live steps) made it matter more.

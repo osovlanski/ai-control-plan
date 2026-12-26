@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EFFORT_LADDERS, EFFORT_UNKNOWN, chooseEffort, effortLevelFor, isClaudeEffort, normalizeReportedEffort, plannedClaudeEffort } from "../src/index.js";
+import { EFFORT_LADDERS, EFFORT_UNKNOWN, chooseEffort, effortLevelFor, isClaudeEffort, normalizeReportedEffort, plannedClaudeEffort, type SizedTask, type TaskSizeName } from "../src/index.js";
 
 // P1-5: effort is identity per harness ladder, never a scale shared across vendors.
 describe("effort (P1-5)", () => {
@@ -19,11 +19,14 @@ describe("effort (P1-5)", () => {
 
   it("maps each profile to a level that is on both ladders", () => {
     const w = { weights: { coding: 0.5, speed: 0.25, cost: 0.25 } };
-    expect(effortLevelFor("best-quality", w).level).toBe("high");
-    for (const p of ["fastest", "lowest-tokens", "preserve-quota"] as const) expect(effortLevelFor(p, w).level).toBe("low");
-    expect(effortLevelFor("auto", w).level).toBe("medium");
-    expect(effortLevelFor("auto", { weights: { coding: 0.6, speed: 0.2, cost: 0.2 } }).level).toBe("high");
-    expect(effortLevelFor("auto", { weights: { coding: 0.3, speed: 0.5, cost: 0.2 } }).level).toBe("low");
+    const as = (size: TaskSizeName): SizedTask => ({ size, rule: "not-shown-small" });
+    expect(effortLevelFor("best-quality", w, as("small")).level).toBe("high");
+    for (const p of ["fastest", "lowest-tokens", "preserve-quota"] as const) expect(effortLevelFor(p, w, as("hard")).level).toBe("low");
+    // The verb no longer decides: a strong coding weight alone stays at medium.
+    const coding = { weights: { coding: 0.6, speed: 0.2, cost: 0.2 } };
+    expect((["small", "normal", "hard"] as const).map((s) => effortLevelFor("auto", coding, as(s)).level)).toEqual(["medium", "medium", "high"]);
+    const fast = { weights: { coding: 0.3, speed: 0.5, cost: 0.2 } };
+    expect((["small", "normal", "hard"] as const).map((s) => effortLevelFor("auto", fast, as(s)).level)).toEqual(["low", "low", "high"]);
     for (const level of ["low", "medium", "high"]) {
       expect(EFFORT_LADDERS["claude-code"]).toContain(level);
       expect(EFFORT_LADDERS.codex).toContain(level);
