@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { CONTRACT_DIR } from "../src/contract.js";
 import { parseConfig } from "../src/config.js";
-import { apiVersionAtLeast } from "../src/plane.js";
+import { apiVersionAtLeast, PlaneClient } from "../src/plane.js";
 import { readPlaneSecret } from "../src/secrets.js";
 import {
   DEV_BEARER, LOOPBACK_REDIRECT, OWNER_SUB, WEB_ORIGIN, bootRig, mcpClient, ownerBrowser, ownerTokens, pkce, registerClient, tokenRequest, type Rig,
@@ -308,6 +308,47 @@ describe("owner login, consent and tokens (C2 2, 3, 4)", () => {
     await expect(mcp.client.callTool({ name: "create_task", arguments: { goal: "x", repo: "dogfood", idempotencyKey: "FAKE-key-0000000001" } })).rejects.toThrow(/403|insufficient_scope/);
     await mcp.close();
   });
+});
+
+it("keeps a read-only client read-only at both OAuth and Plane boundaries, including after revocation", async () => {
+  const isolated = await bootRig({
+    credentialCapabilities: ["tasks.read"], mcp: { devBearer: undefined }, approvalMode: "prompt-on-escalation",
+  });
+  try {
+    expect(isolated.service.devUrl).toBeUndefined();
+    const { taskId } = isolated.plane.tasks.create({ goal: "Visible fixture", repoPath: isolated.repo });
+    const hidden = isolated.plane.tasks.create({ goal: "Private fixture", repoPath: isolated.hidden });
+    const t = await ownerTokens(isolated, "aos.tasks.read");
+    const mcp = await mcpClient(t.resource, t.access);
+    try {
+      // Discovery describes the server. Actual authority comes from both grants.
+      const { tools } = await mcp.client.listTools();
+      expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["list_tasks", "get_task", "operator_preview"]));
+      const call = (name: string, args: Record<string, unknown>) => mcp.client.callTool({ name, arguments: args });
+      expect(sc(await call("list_tasks", {}))).toMatchObject({ tasks: [{ taskId, repo: "dogfood" }] });
+      expect(sc(await call("get_task", { taskId }))).toMatchObject({ taskId, latestRun: null, pendingApprovals: 0 });
+      expect(sc(await call("get_task", { taskId: hidden.taskId }))).toMatchObject({ code: "not_found" });
+      expect(sc(await call("operator_preview", { goal: "Implement a parser, add regression tests" })))
+        .toMatchObject({ mode: "shadow", executes: false });
+
+      const create = { repo: "dogfood", goal: "Must be refused", idempotencyKey: "FAKE-read-create-not-real" };
+      const start = { idempotencyKey: "FAKE-read-start-not-real" };
+      await expect(call("create_task", create)).rejects.toThrow(/403|insufficient_scope/);
+      await expect(call("start_task", { taskId, ...start })).rejects.toThrow(/403|insufficient_scope/);
+
+      // A denial at the connector alone would leave an overprivileged downstream credential undetected.
+      const plane = new PlaneClient(isolated.planeUrl, () => readPlaneSecret(isolated.config.plane.credentialFile).secret);
+      expect((await plane.getTask(taskId)).status).toBe(200);
+      expect((await plane.createTask({ ...create, propose: true })).status).toBe(403);
+      expect((await plane.startTask(taskId, start)).status).toBe(403);
+      expect((await plane.request("POST", "/api/tasks/" + taskId + "/cancel", {})).status).toBe(403);
+      expect(planeTasks(isolated)).toBe(2);
+      expect(planeRuns(isolated)).toBe(0);
+      expect(sc(await call("get_task", { taskId }))).toMatchObject({ state: "CREATED" });
+      isolated.service.store.revokeAll();
+      await expect(call("get_task", { taskId })).rejects.toThrow(/401|invalid_token/);
+    } finally { await mcp.close(); }
+  } finally { await isolated.close(); }
 });
 
 describe("tools against the plane (C2 5, 6, 7)", () => {
