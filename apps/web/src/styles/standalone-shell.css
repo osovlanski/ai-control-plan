@@ -148,7 +148,7 @@
   .shell-new-mission .shell-dock { margin-top: auto; }
   .shell-home { flex: 1; }
   .shell-home h1 { font-size: 40px; margin: 6px 0 16px; max-width: 6em; }
-  .shell-home-globe { top: -130px; right: -190px; width: 340px; transform: none; opacity: .8; }
+  .shell-home-globe { top: -14px; right: -190px; width: 340px; transform: none; opacity: .8; }
   .shell-home:not(.has-card) .shell-home-globe { width: min(300px, 38dvh); opacity: 1; }
   .shell-home-card { padding: 16px 18px; border-radius: 22px; }
   .shell-home-card h2 { font-size: 19px; }
