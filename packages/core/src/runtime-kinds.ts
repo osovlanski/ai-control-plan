@@ -63,7 +63,7 @@ export const RUNTIME_KINDS: readonly RuntimeKind[] = Object.freeze([
   // adapter's constructor keeps refusing an unknown value with its own message.
   // `conformanceRequired` is a per-instance TEST option of the fake (like `harness`): it lets a fake
   // stand in for a future runtime that requires version-bound conformance evidence.
-  kind({ provider: "fake", approvalModes: ALL_MODES, options: { harness: "string", agentUser: "boolean", models: "model-list", sessionRefAfterStart: "boolean", conformanceRequired: "boolean", reviewIsolation: "boolean" } }),
+  kind({ provider: "fake", approvalModes: ALL_MODES, options: { harness: "string", agentUser: "boolean", models: "model-list", sessionRefAfterStart: "boolean", conformanceRequired: "boolean", reviewIsolation: "boolean", modelEffort: "boolean" } }),
 ]);
 
 /** The row for a workspace `provider`, or `undefined` when this build has none (prototype keys included). */

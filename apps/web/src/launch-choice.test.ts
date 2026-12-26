@@ -28,6 +28,12 @@ describe("who would run it, before it starts", () => {
     const codex = explain({ ...planned, ladder: "codex" });
     expect(launchChoice(codex, "personal-claude", "opus", true).headline).toBe("Claude · Opus");
   });
+  it("shows a Codex level only with the model it belongs to", () => {
+    const codex = { ...explain({ ...planned, ladder: "codex" }), taskSize: { small: true, size: "small" as const, rule: "text-only", selector: "gpt-6-luna", effort: "medium" } };
+    expect(launchChoice(codex, "personal-claude", "gpt-6-luna", true)).toEqual({ headline: "Claude · gpt-6-luna · medium effort", note: "Small, low-risk task, so it runs on gpt-6-luna." });
+    expect(launchChoice(codex, "personal-claude", "gpt-6-luna", false).headline).toBe("Claude · gpt-6-luna");
+    expect(launchChoice(codex, "personal-claude", "default", true).headline).toBe("Claude · default");
+  });
   it("offers what recent runs used as an expectation, for that model only", () => {
     expect(launchChoice(explain(planned, "medium"), "personal-claude", "opus", false).note)
       .toBe("Claude picks the effort when it starts. Its recent runs used medium effort.");

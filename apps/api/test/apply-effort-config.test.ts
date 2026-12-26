@@ -36,17 +36,18 @@ describe('models.selection.applyEffort', () => {
 });
 
 describe('models.taskSizes', () => {
-  const base = 'assistants:\n  me:\n    provider: anthropic\n  cx:\n    provider: openai\n';
+  const base = 'assistants:\n  me:\n    provider: anthropic\n  cx:\n    provider: openai\n  or:\n    provider: openrouter\n';
   const rows = (json: string) => models(`${base}models:\n  taskSizes: ${json}\n`).taskSizes;
 
   it('is absent by default and keeps the rows it is given', () => {
     expect(models(base)).not.toHaveProperty('taskSizes');
     expect(rows('{ me: { hard: { effort: high }, small: { model: haiku, effort: low } } }')).toEqual({ me: { hard: { effort: 'high' }, small: { model: 'haiku', effort: 'low' } } });
+    expect(rows('{ cx: { hard: { effort: medium } } }')).toEqual({ cx: { hard: { effort: 'medium' } } });
   });
 
   it.each([
     ['{ you: {} }', /no such assistant/], ['{ constructor: {} }', /no such assistant/],
-    ['{ cx: { hard: { effort: high } } }', /only a Claude Code assistant/],
+    ['{ or: { hard: { effort: high } } }', /only a Claude Code or Codex assistant/],
     ['{ me: { huge: { effort: high } } }', /sizes are small, normal, hard/],
     ['{ me: { hard: { effort: max } } }', /low, medium, high/], ['{ me: { hard: { effrt: high } } }', /takes model/],
     ['{ me: { small: { model: "" } } }', /takes model/], ['{ me: 3 }', /must be a mapping/], ['[]', /must map/],

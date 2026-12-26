@@ -3,7 +3,7 @@ import { NotSupportedError, type PermissionPolicy } from "@agent-plane/core";
 /**
  * Workspace approval mode → Codex sandbox and approval settings, shared by the
  * SDK (`codex exec`) and app-server paths. Values checked against
- * @openai/codex-sdk 0.154.0 `ThreadOptions` (`SandboxMode`, `ApprovalMode`),
+ * @openai/codex-sdk 0.179.0 `ThreadOptions` (`SandboxMode`, `ApprovalMode`),
  * which the SDK passes as `--sandbox <mode>` and `approval_policy="<policy>"`.
  *
  * - auto-approve → `workspace-write`, `never`: writes inside the workdir, no

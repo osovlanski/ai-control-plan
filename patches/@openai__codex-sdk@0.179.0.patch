@@ -1,0 +1,23 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 01297b5..34974db 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -369,4 +369,5 @@ export declare class Codex {
+    */
+   resumeThread(id: string, options?: ThreadOptions): Thread;
+ }
++export declare function findCodexPath(): { executablePath: string; pathDirs: string[] };
+ export type { AgentMessageItem, ApprovalMode, CodexOptions, CollabToolCallItem, CommandExecutionItem, CyberAccessProgram, ErrorItem, FileChangeItem, FunctionCallOutputItem, Input, ItemCompletedEvent, ItemStartedEvent, ItemUpdatedEvent, McpToolCallItem, MessagePhase, ModelReasoningEffort, ReasoningItem, RunResult, RunStreamedResult, SandboxMode, ThreadError, ThreadErrorEvent, ThreadEvent, ThreadItem, ThreadOptions, ThreadStartedEvent, TodoListItem, ToolCallItem, TurnCompletedEvent, TurnFailedEvent, TurnOptions, TurnStartedEvent, Usage, UserInput, WebSearchItem, WebSearchMode };
+\ No newline at end of file
+diff --git a/dist/index.js b/dist/index.js
+index 5adaa2a..8349707 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -426,5 +426,5 @@ var Codex = class {
+ 	}
+ };
+ 
+-export { Codex, Thread };
++export { Codex, Thread, findCodexPath };
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file

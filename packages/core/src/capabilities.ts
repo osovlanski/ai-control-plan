@@ -100,6 +100,11 @@ export interface CapabilityManifest {
      * to it, and a request that asks for it is rejected at Prepare.
      */
     reviewIsolation?: boolean;
+    /**
+     * API 2.64: the adapter launches at `RunSpec.effort` when the plane also names the model, because its
+     * levels mean something else on each model. Absent or false: the plane hands it no effort by task size.
+     */
+    modelEffort?: boolean;
     provisioningContractVersion?: string;
     /**
      * M3: what the adapter's provisioning lifecycle achieves (risk 1). Absent ⇒ `none`: the

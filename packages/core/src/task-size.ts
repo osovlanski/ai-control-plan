@@ -34,11 +34,14 @@ export type SizeTableOverrides = Partial<Record<TaskSizeName, Partial<SizeRow>>>
 /**
  * One table per harness, because a level means something else at each vendor. Anthropic: start Opus and
  * Sonnet at medium, and raise it where checking the work matters. Nothing here goes above high: both
- * vendors keep the levels over it for a person's own choice. Codex is absent, so it keeps its default model
- * and the plain levels below, until its accepted values are confirmed on a real account.
+ * vendors keep the levels over it for a person's own choice. OpenAI: a small model at a high effort, a large
+ * one at a low effort. So a Codex level belongs to its own model, and `decideTaskSize` hands both or neither.
  */
 const CLAUDE_TABLE: SizeTable = Object.freeze({ small: { model: "sonnet", effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
-export const SIZE_TABLES: Readonly<Record<string, SizeTable>> = Object.freeze({ "claude-code": CLAUDE_TABLE });
+const CODEX_TABLE: SizeTable = Object.freeze({
+  small: { model: "gpt-6-luna", effort: "high" }, normal: { model: "gpt-6.2-sol", effort: "medium" }, hard: { model: "gpt-6.3-astra", effort: "low" },
+});
+export const SIZE_TABLES: Readonly<Record<string, SizeTable>> = Object.freeze({ "claude-code": CLAUDE_TABLE, codex: CODEX_TABLE });
 const PLAIN_TABLE: SizeTable = Object.freeze({ small: { effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
 
 /** The row one assistant uses for a size: its harness's table, with the operator's own changes over it. */
@@ -65,6 +68,8 @@ export interface TaskSizeDecision extends SizedTask {
   small: boolean;
   /** The model this size runs on. Absent: the assistant's default. */
   selector?: string;
+  /** The level that belongs to `selector`, for an adapter that takes one with it (`harness.modelEffort`). */
+  effort?: TaskEffortLevel;
 }
 
 /** Hebrew has no `\b` in JS. A word may carry up to three prefix letters (and, the, to, in...). */
@@ -190,6 +195,8 @@ export function decideTaskSize(input: {
   history?: TaskHistory;
   /** The operator's own rows for this assistant. */
   own?: SizeTableOverrides;
+  /** Set only for an adapter that takes an effort with the model: the level the profile rule picked. */
+  level?: TaskEffortLevel;
 }): TaskSizeDecision | undefined {
   if (input.harness === undefined || !Object.hasOwn(SIZE_TABLES, input.harness)) return undefined;
   const offers = (size: TaskSizeName) => {
@@ -199,5 +206,7 @@ export function decideTaskSize(input: {
   if (!TASK_SIZES.some(offers)) return undefined;
   const sized = sizeOf(input.intent, input.history);
   const selector = offers(sized.size);
-  return { version: TASK_SIZE_VERSION, ...sized, small: sized.size === "small", ...(selector ? { selector } : {}) };
+  // Like `ownEffort`: another profile, and a request for speed or low cost, says the level directly.
+  const effort = input.level && (input.intent.profile !== "auto" || input.level === "low" ? input.level : sizeRow(input.harness, sized.size, input.own).effort);
+  return { version: TASK_SIZE_VERSION, ...sized, small: sized.size === "small", ...(selector ? { selector, ...(effort ? { effort } : {}) } : {}) };
 }

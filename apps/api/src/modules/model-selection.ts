@@ -46,6 +46,7 @@ import type {
   SelectionEvidenceSource,
   TaskDimension,
   TaskIntent,
+  TaskSizeDecision,
 } from '@agent-plane/core';
 import type { ResolvedConfig } from '../config.js';
 import type { Db } from '../db/index.js';
@@ -334,20 +335,23 @@ export function effortPlan(
  * planned for the assistant it runs on, when that assistant's harness is Claude Code. Read from
  * the durable decision (`modelRecommendation.effortPlan`), never recomputed at launch, so a run
  * applies exactly what the audit shows was planned. Undefined for any other harness, a decision
- * with no plan, or a value off the Claude ladder.
+ * with no plan, or a value off the Claude ladder. One exception: a decision by task size may carry the
+ * level that belongs to the model it chose, and that level goes only with that model.
  */
-export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 'assistantId' | 'routingDecisionRef'>): string | undefined {
+export function plannedEffortForRequest(db: Db, request: Pick<ExecutionRequest, 'assistantId' | 'routingDecisionRef' | 'model'>): string | undefined {
   const id = Number(request.routingDecisionRef);
   if (!Number.isInteger(id)) return undefined;
   const row = db.prepare('SELECT explanation FROM routing_decisions WHERE id = ?').get(id) as { explanation: string } | undefined;
   if (!row) return undefined;
-  let plan: EffortPlan | undefined;
+  let explained: { chosen?: string; taskSize?: TaskSizeDecision; modelRecommendation?: { effortPlan?: EffortPlan } };
   try {
-    plan = (JSON.parse(row.explanation) as { modelRecommendation?: { effortPlan?: EffortPlan } }).modelRecommendation?.effortPlan;
+    explained = JSON.parse(row.explanation) as typeof explained;
   } catch {
     return undefined;
   }
-  return plannedClaudeEffort(plan, request.assistantId);
+  const { chosen, taskSize, modelRecommendation } = explained;
+  if (taskSize?.effort) return chosen === request.assistantId && taskSize.selector === request.model?.id ? taskSize.effort : undefined;
+  return plannedClaudeEffort(modelRecommendation?.effortPlan, request.assistantId);
 }
 
 /**

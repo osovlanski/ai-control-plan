@@ -1850,3 +1850,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - 12 tests on a real server and Harness with fake providers: "always" stays in its own run (another mission at the same time, a cancel racing the answer, a killed plane), a question is asked again after a crash, a read-only caller can't answer, the same answer twice is one answer, a message to a stopped or handed-over run is refused, and a held part stays held across a restart.
 - No product code. They found nothing the report did not already name. Known and not fixed: an approval that loses to a cancel answers 200 and stays `answered`; nothing runs after it.
 - Report, with the GO / NO-GO table and the server check of 2026-12-26: https://claude.ai/artifact/Djc3mveoReq3z3xo2mC8P7
+
+## 2026-12-26: Codex gets a model and an effort by task size (API 2.64)
+
+- Codex has its own row in `SIZE_TABLES`: small = `gpt-6-luna`/high, normal = `gpt-6.2-sol`/medium, hard = `gpt-6.3-astra`/low. The names and levels are the ones the box's Codex CLI lists for the account.
+- A Codex level means something else on each model, so it travels with its model: `taskSize.effort` reaches a run only when that run uses `taskSize.selector`. A pinned model runs at the operator's own Codex setting.
+- Nothing changes until `assistants.<codex>.options.models` lists those models. Keep `default` first. Effort also needs `models.selection.applyEffort`.
+- Only the SDK path over the owner's own Codex takes a level (`harness.modelEffort`). The app-server, the profiled launcher and OpenRouter do not.
+- The box check on 2026-12-26 (4 short runs, approved by itay): the bundled Codex 0.154.0 was refused by the provider on all three models (`model_not_in_accessible_catalog`), and a plain Codex task probably fails the same way, because the operator's own default is one of them. The provider lists newer models only to a newer client. So the SDK moved to 0.179.0, the version the box's own CLI already runs these models with.
+- What 0.179 changed for us: `codex exec` follows an open goal over several turns (switched off for our runs: a run is one turn), `developer_instructions` may come after the model's own base instructions, MCP resource tools are listed even with no server, and `resume` takes the thread after `--`. Usage is still the thread's running total on a resume (checked with the real binary on both versions).
+- An older bug, fixed here: Codex reports each reconnect as an `error` event, and the adapter ended the run on the first one. Now only `turn.failed` or the end of the stream ends it.
+- The patch on the SDK is the same one line (it exports `findCodexPath`).

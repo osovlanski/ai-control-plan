@@ -29,7 +29,7 @@ export const CLAUDE_REVIEW_OPTIONS = {
 } satisfies Partial<Options>;
 
 /**
- * Codex: `--config` overrides, checked against codex 0.154.0 by reading the request it sends.
+ * Codex: `--config` overrides, checked against codex 0.179.0 by reading the request it sends.
  * `read-only` alone leaves MCP servers and apps on. `skills.include_instructions` keeps the reviewed
  * repository's own skills out of the prompt, `project_doc_max_bytes` its AGENTS.md. The owner's
  * `$CODEX_HOME/AGENTS.md` has no switch and is still read: it is the owner's text and adds no tool.

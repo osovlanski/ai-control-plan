@@ -158,13 +158,18 @@ export function chooseEffort(input: {
 /**
  * The effort a plan hands a Claude Code assistant at launch (P1-5 follow-up, opt-in). Only a
  * `profile-rule` choice on the `claude-code` ladder qualifies: a workspace pin is already applied
- * by its own adapter, a Codex ladder value is not handed to any CLI until its accepted values are
- * confirmed, and a value off the ladder is never passed on.
+ * by its own adapter, a Codex level travels only with its model (`TaskSizeDecision.effort`), and a
+ * value off the ladder is never passed on.
  */
 export function plannedClaudeEffort(plan: Pick<EffortPlan, "choices"> | undefined, assistantId: string): string | undefined {
   const choice = plan?.choices?.find((c) => c.assistantId === assistantId);
   if (!choice || choice.ladder !== "claude-code" || choice.basis !== "profile-rule") return undefined;
   return isClaudeEffort(choice.effort) ? choice.effort : undefined;
+}
+
+/** A level on the Codex ladder (`model_reasoning_effort`). */
+export function isCodexEffort(value: unknown): value is string {
+  return typeof value === "string" && EFFORT_LADDERS.codex.includes(value);
 }
 
 /** A level on the Claude Code ladder (`--effort low|medium|high|xhigh|max`). */
