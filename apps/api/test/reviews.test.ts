@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AssistantId, RunSpec, TaskReviews } from "@agent-plane/core";
+import { sizeOf, type AssistantId, type RunSpec, type TaskReviews } from "@agent-plane/core";
 import { NOT_INDEPENDENT, NOT_ISOLATED } from "../src/modules/review-rules.js";
 import type { ResolvedConfig } from "../src/config.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
@@ -67,6 +67,10 @@ async function finished(text = goal(), assistantId: AssistantId = CLAUDE) {
   await rig.built.orchestrator.settled(taskId);
   return taskId;
 }
+const sized = (models = ["default", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]) => ({
+  [CLAUDE]: claude, [CODEX]: { provider: "fake", options: { harness: "codex", reviewIsolation: true, modelEffort: true, models: models.map((id) => ({ id })) } },
+}) as unknown as ResolvedConfig["assistants"];
+
 /** Asks for a review and waits for its record to settle. */
 async function reviewed(target: string, payload: object = {}) {
   const res = await post(target, payload);
@@ -409,5 +413,46 @@ describe("a part of a split task", () => {
     await rig.built.orchestrator.settled(fixTaskId);
     expect(runs.at(-1)!.run.prompt).toContain("What was asked for in the first place:\nShip the greeting with its tests");
     expect(await reviewed(fixTaskId)).toMatchObject({ round: 2, baseSha: first.baseSha });
+  });
+});
+
+describe("a review runs on the model its work's size names (API 2.65)", () => {
+  const applied = (c: ResolvedConfig) => { c.models.selection.applyEffort = true; };
+
+  it.each([
+    ["small work, but never the lightest model", "Fix the typo in feature.txt", "gpt-6.2-sol", "medium", "review"],
+    ["hard work", "Investigate the race condition", "gpt-6.3-astra", "low", "hard-work"],
+  ])("%s", async (_what, words, model, effort, rule) => {
+    await boot({ assistants: sized(), configure: applied });
+    const target = await finished(`${words} [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${report()}]`);
+    const r = await reviewed(target, { assistantId: CODEX });
+    expect(r.requested).toEqual({ assistantId: CODEX, model, effort });
+    const launch = runs.find((v) => v.assistant === CODEX)!.run;
+    expect(launch).toMatchObject({ model: { id: model }, effort, isolation: "review" });
+    const row = rig.db.prepare("SELECT explanation FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(r.reviewTaskId) as { explanation: string };
+    expect(JSON.parse(row.explanation).taskSize).toMatchObject({ rule, selector: model, effort });
+  });
+
+  it("keeps the assistant's own default when it offers no model of the table, and says it asked for none", async () => {
+    await boot({ assistants: sized(["default"]), configure: applied });
+    const r = await reviewed(await finished(), { assistantId: CODEX });
+    expect(r.requested).toEqual({ assistantId: CODEX, model: null, effort: null });
+    expect(runs.find((v) => v.assistant === CODEX)!.run.effort).toBeUndefined();
+  });
+
+  it("sizes a review of a fix round by the work that was first asked for", async () => {
+    await boot({ assistants: sized(), configure: applied });
+    // Escaped, so that only the finding says "race condition", as in a real review, and not the request.
+    const found = report({ findings: [{ ...blocker, claim: "a race condition" }] }).replace("race", "r\\u0061ce");
+    const target = await finished(`Fix the typo in feature.txt [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${found}]`);
+    const first = await reviewed(target, { assistantId: CODEX });
+    const res = await rig.built.app.inject({ method: "POST", url: `/api/tasks/${target}/reviews/${first.id}/fix`, headers: rig.auth(), payload: { assistantId: CLAUDE } });
+    expect(res.statusCode, res.body).toBe(201);
+    const { fixTaskId } = res.json<{ fixTaskId: string }>();
+    expect(sizeOf({ goal: rig.built.tasks.get(fixTaskId)!.goal, constraints: [], profile: "auto" }).size).toBe("hard");
+    await terminal(fixTaskId);
+    await rig.built.orchestrator.waitForSettled(fixTaskId);
+    await rig.built.orchestrator.settled(fixTaskId);
+    expect((await reviewed(fixTaskId, { assistantId: CODEX })).requested).toMatchObject({ model: "gpt-6.2-sol", effort: "medium" });
   });
 });

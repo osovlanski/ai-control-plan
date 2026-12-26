@@ -3,7 +3,7 @@
  * `reviews.ts` so the router and the orchestrator read one small module, and there is one selector:
  * the router picks the reviewer, these are only two more hard filters it applies.
  */
-import type { CapabilityManifest } from "@agent-plane/core";
+import type { CapabilityManifest, TaskIntent } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 
 export type ModelVendor = "anthropic" | "openai";
@@ -38,6 +38,16 @@ export function reviewRules(db: Db, taskId: string): ReviewRules | undefined {
 /** API 2.49: the commit a fix round starts from: the one its review read. Undefined for every other task. */
 export function fixBaseCommit(db: Db, taskId: string): string | undefined {
   return (db.prepare("SELECT r.reviewed_sha AS sha FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?").get(taskId) as { sha: string } | undefined)?.sha;
+}
+
+/** The work a review reads, as it was first asked for: a fix round's goal lists findings, so its size comes from the task it fixes. */
+export function reviewedIntent(db: Db, reviewTaskId: string): TaskIntent | undefined {
+  const reviewed = db.prepare("SELECT target_task_id AS id FROM task_reviews WHERE review_task_id = ?");
+  const fixed = db.prepare("SELECT r.target_task_id AS id FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?");
+  let work = reviewed.get(reviewTaskId) as { id: string } | undefined;
+  for (let next = work; next; next = fixed.get(next.id) as { id: string } | undefined) work = next;
+  const row = work && db.prepare("SELECT intent_json FROM tasks WHERE id = ?").get(work.id) as { intent_json: string } | undefined;
+  return row && JSON.parse(row.intent_json) as TaskIntent;
 }
 
 export const NOT_ISOLATED = "cannot run a review without connectors, plugins and hooks";

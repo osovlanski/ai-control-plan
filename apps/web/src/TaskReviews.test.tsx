@@ -8,7 +8,7 @@ const finding = (id: string, severity: ReviewFinding["severity"]): ReviewFinding
 function review(over: Partial<TaskReview> = {}): TaskReview {
   return {
     id: "rev_1", targetTaskId: "t1", reviewTaskId: "t2", baseSha: "b".repeat(40), reviewedSha: "a".repeat(40), round: 1, state: "completed", reason: null,
-    createdAt: "2030-01-01T10:00:00.000Z", completedAt: "2030-01-01T10:05:00.000Z", implementers: ["claude"], requested: { assistantId: "codex" },
+    createdAt: "2030-01-01T10:00:00.000Z", completedAt: "2030-01-01T10:05:00.000Z", implementers: ["claude"], requested: { assistantId: "codex", model: null, effort: null },
     observed: { assistantIds: ["codex"], model: null }, independent: true, freshness: "current", diffTruncated: false,
     criteria: [{ id: "C1", text: "does it" }, { id: "C2", text: "documents it" }], checks: "passed",
     report: {
@@ -89,5 +89,10 @@ describe("mission reviews (API 2.48)", () => {
     expect(reviewsProblem({ error: "not found" }, "t1")).toMatch(/taskId/);
     expect(reviewsProblem(body(review({ verdict: { status: "approved" as never, reasons: [] } })), "t1")).toMatch(/verdict/);
     expect(reviewsProblem(body(review({ report: {} as never })), "t1")).toMatch(/malformed report/);
+  });
+
+  it("names the model the plane asked for when the provider reported none", () => {
+    expect(html(body(review({ requested: { assistantId: "codex", model: "gpt-6.2-sol", effort: "medium" } })))).toContain("asked for gpt-6.2-sol, medium effort");
+    expect(html(body(review({})))).toContain("model not reported");
   });
 });

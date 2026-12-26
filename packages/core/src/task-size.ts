@@ -60,7 +60,7 @@ export type TaskSize = { small: true; rule: SmallTaskRule } | { small: false; ru
 
 /** What the task's own history shows, whatever its text says. Each one moves the task up one size. */
 export type TaskHistory = "checks-failed" | "context-full" | "review-asked";
-export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTaskRule | "hard-work" | TaskHistory }
+export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTaskRule | "hard-work" | "review" | TaskHistory }
 
 /** What a routing decision records when the chosen assistant's table names a model it offers. */
 export interface TaskSizeDecision extends SizedTask {
@@ -184,6 +184,15 @@ export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
 }
 
 /**
+ * The size of a review of this work: `hard` for hard or high-stakes work, `normal` for all the rest. A review
+ * is never `small`: the lightest model does not judge another model's work.
+ */
+export function sizeOfReview(work: SizedIntent): SizedTask {
+  const read = sizeOf(work);
+  return read.size === "hard" ? read : { size: "normal", rule: "review" };
+}
+
+/**
  * The model the size names on one assistant. Undefined when it can change nothing there: the harness has no
  * table, or the assistant offers none of the models its table names.
  */
@@ -193,6 +202,8 @@ export function decideTaskSize(input: {
   /** The selectors the assistant offers this task now, its default first. */
   offered: readonly string[];
   history?: TaskHistory;
+  /** Set for a review: the work it reads. The size comes from that work, because a review's own goal names only a commit. */
+  reviewed?: SizedIntent;
   /** The operator's own rows for this assistant. */
   own?: SizeTableOverrides;
   /** Set only for an adapter that takes an effort with the model: the level the profile rule picked. */
@@ -204,7 +215,7 @@ export function decideTaskSize(input: {
     return model !== undefined && input.offered.includes(model) ? model : undefined;
   };
   if (!TASK_SIZES.some(offers)) return undefined;
-  const sized = sizeOf(input.intent, input.history);
+  const sized = input.reviewed ? sizeOfReview(input.reviewed) : sizeOf(input.intent, input.history);
   const selector = offers(sized.size);
   // Like `ownEffort`: another profile, and a request for speed or low cost, says the level directly.
   const effort = input.level && (input.intent.profile !== "auto" || input.level === "low" ? input.level : sizeRow(input.harness, sized.size, input.own).effort);

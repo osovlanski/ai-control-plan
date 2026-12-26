@@ -16,7 +16,7 @@ import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.j
 import { continuationProvenance } from "./context-continuation.js";
 import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
-import { fixBaseCommit, reviewFilterFailures, reviewRules } from "./review-rules.js";
+import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -507,20 +507,22 @@ function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteO
 
 /**
  * The model the task's size names on the assistant this decision chose. It stays out where another rule
- * owns the model or the text says too little: cost routing, a review, a fix round of a review, and the
- * agent user's unattended work.
+ * owns the model or the text says too little: cost routing, a fix round of a review, and the agent user's
+ * unattended work. A review is sized by the work it reads.
  */
 function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskSizeDecision | undefined {
   const { taskId, needsAgentUser } = inputs.request;
   if (deps.config.models.smallTaskRule === false || deps.config.models.costRouting || needsAgentUser) return undefined;
-  if (inputs.intent.overrides?.model || reviewRules(deps.db, taskId) || fixBaseCommit(deps.db, taskId)) return undefined;
+  if (inputs.intent.overrides?.model || fixBaseCommit(deps.db, taskId)) return undefined;
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
   const own = deps.config.models.taskSizes?.[candidate.id];
-  const level = modelEffortLevel(manifest, inputs.intent, history);
+  const reviewed = reviewedIntent(deps.db, taskId);
+  // A review's own goal names only a commit, so no profile rule can read a level from it.
+  const level = !reviewed ? modelEffortLevel(manifest, inputs.intent, history) : manifest.harness?.modelEffort === true ? "medium" : undefined;
   return decideTaskSize({
     intent: inputs.intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
-    ...(history ? { history } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
+    ...(history ? { history } : {}), ...(reviewed ? { reviewed } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
   });
 }
 

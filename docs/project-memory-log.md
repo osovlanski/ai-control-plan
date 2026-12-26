@@ -1861,3 +1861,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - What 0.179 changed for us: `codex exec` follows an open goal over several turns (switched off for our runs: a run is one turn), `developer_instructions` may come after the model's own base instructions, MCP resource tools are listed even with no server, and `resume` takes the thread after `--`. Usage is still the thread's running total on a resume (checked with the real binary on both versions).
 - An older bug, fixed here: Codex reports each reconnect as an `error` event, and the adapter ended the run on the first one. Now only `turn.failed` or the end of the stream ends it.
 - The patch on the SDK is the same one line (it exports `findCodexPath`).
+
+## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
+
+- First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.
+- A review is now sized by the work it reads, not by its own goal, which names only a commit: hard or high-stakes work takes the `hard` row, all the rest `normal`. Never `small`: the lightest model does not judge another model's work. A fix round's review is sized by the task that was first asked for, because the fix goal quotes the findings.
+- The Codex SDK does not report its model. A review's `requested` now has `model` and `effort`, what the plane asked for, and web and CLI say "asked for". `observed` stays provider evidence only.
+- Claude reviewers do not change: their `normal` and `hard` rows name no model.
