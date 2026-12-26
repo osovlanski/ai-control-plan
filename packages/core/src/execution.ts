@@ -392,6 +392,11 @@ export interface HandoffEnvelope {
    */
   checkpointId: string;
   objective: string;
+  /**
+   * What the person wrote to the earlier sessions of this task, oldest first. Instructions, like
+   * the objective. Absent when there is none, and on envelopes written before the field existed.
+   */
+  personMessages?: string[];
   currentSubtask?: string;
   completedActions: string[];
   outstanding: string[];

@@ -74,6 +74,7 @@ import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
+import { messagesToCarry } from "./session-input.js";
 import { runSessionRefStored } from "./usage.js";
 import { ADMISSION_REFUSAL, AttemptStore, announceReleased, enterProvider, providerStreamClosed } from "./attempts.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
@@ -1343,7 +1344,7 @@ export class Orchestrator {
       if (!env || env.taskId !== request.taskId) throw new Error('Missing immutable continuation envelope');
       return renderCommittedHandoff(env.envelope);
     }
-    if (options.continuation?.kind === 'checkpoint') return this.renderHandoffFor(request.taskId, { continuation: options.continuation });
+    if (options.continuation?.kind === 'checkpoint') return this.renderHandoffFor(request.taskId, { continuation: options.continuation, dispatchId: request.executionRequestId });
     const intent = JSON.parse(this.tasks.get(request.taskId)!.intent_json) as TaskIntent;
     const envelope = this.tasks.envelope(request.taskId);
     return renderTaskPrompt({ ...envelope, goal: intent.goal, constraints: intent.constraints,
@@ -1440,6 +1441,7 @@ export class Orchestrator {
       gitRef: checkpoint?.gitRef,
       diffStat: checkpoint?.diffStat,
       activitySummary: checkpoint?.activitySummary,
+      personMessages: messagesToCarry(this.db, taskId, options.dispatchId),
     }, DEFAULT_REDACTION_RULES);
   }
 

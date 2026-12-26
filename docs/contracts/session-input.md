@@ -47,6 +47,12 @@ transaction creates the record and dispatch/outbox intent together. A successful
 same key, never a new logical input. Do not automatically retarget a successor
 session; retain the original identity in terminal records.
 
+A session that takes a task over from a checkpoint is told in its prompt what the
+person wrote to the earlier sessions (`HandoffEnvelope.personMessages`). That is
+context, not a delivery: the rows, their state and their session do not change.
+Messages in `delivered` or `accepted` are carried; `queued`, `rejected` and
+`expired` ones are not, because the person sees them as not delivered.
+
 Persist a separate attempt row per dispatch: attempt ID/ordinal, message ID,
 execution owner and lease epoch, adapter/runtime, start/end times, capability
 version, provider receipt/reference, outcome and bounded diagnostic code. Never

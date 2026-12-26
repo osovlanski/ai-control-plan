@@ -1837,3 +1837,16 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The runner now renews the lease while it verifies. If someone else holds the session, it stops and leaves the settling to them.
 - An interrupted verification (Stop, the deadline, a lost lease) now ends the command and everything it started. Before, only the timeout did.
 - Still open: the API suite takes about 24 minutes on the 2-CPU box, and the checks run it whole for any change.
+## 2026-12-25: a message written in the middle of a mission reaches the agent that takes over (SHIPPED)
+
+- Found by the integration acceptance: the successor's prompt held the goal, the constraints and the progress, but nothing the person had written to the first agent. After a limit, a handoff or a crash the mission went on without it.
+- `messagesToCarry` (`session-input.ts`) reads the task's messages and `deriveEnvelope` puts them in the handoff envelope as `personMessages`, redacted, right under the goal. handoff.md shows them too. No migration, no route change, and no message row moves or is sent again.
+- Carried: `delivered` and `accepted` (the agent has it, or may have it). Not carried: refused, expired, cancelled or still queued, which the chat shows as not delivered. A later message wins over the goal and over an earlier one. The newest 32 KB are kept.
+- A message the agent had not read when it hit its limit is carried as `accepted` and can settle as "not delivered" a moment later. Sending it again is harmless.
+- Limits: a comparison's losing candidates' messages are left out. A reviewer never sees them: its prompt is its own. A follow-up mission still gets only the conversation digest.
+
+## 2026-12-26: integration acceptance tests for permissions, messages and held parts (SHIPPED)
+
+- 12 tests on a real server and Harness with fake providers: "always" stays in its own run (another mission at the same time, a cancel racing the answer, a killed plane), a question is asked again after a crash, a read-only caller can't answer, the same answer twice is one answer, a message to a stopped or handed-over run is refused, and a held part stays held across a restart.
+- No product code. They found nothing the report did not already name. Known and not fixed: an approval that loses to a cancel answers 200 and stays `answered`; nothing runs after it.
+- Report, with the GO / NO-GO table and the server check of 2026-12-26: https://claude.ai/artifact/Djc3mveoReq3z3xo2mC8P7
