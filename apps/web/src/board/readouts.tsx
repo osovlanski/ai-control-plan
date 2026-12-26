@@ -307,13 +307,7 @@ export function DecisionSummary({ recommendation, actual }: {
           {applied && <p className="fine-print">Check run evidence for the provider-reported model.</p>}
           <ModelOverride recommendation={recommendation} />
         </>
-      ) : (
-        <ul className="relationship-key" aria-label="Model relationship key">
-          <li className="key-actual"><i />Solid blue · ACTUAL</li>
-          <li className="key-shadow"><i />Dashed amber · SHADOW</li>
-          <li className="key-excluded"><i />Muted / dotted · EXCLUDED</li>
-        </ul>
-      )}
+      ) : null}
     </section>
   );
 }

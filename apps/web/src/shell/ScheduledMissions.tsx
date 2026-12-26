@@ -73,9 +73,11 @@ function History({ group, tasks }: { group: ScheduleGroup; tasks: Mission[] }) {
   </details>;
 }
 
-function ScheduleCard({ group, tasks, now }: { group: ScheduleGroup; tasks: Mission[]; now: number }) {
+function ScheduleCard({ group, tasks, now, linked }: { group: ScheduleGroup; tasks: Mission[]; now: number; linked: boolean }) {
   const copies = group.members.length;
-  return <li className="schedule-card">
+  const card = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (linked) card.current?.scrollIntoView({ block: "nearest" }); }, [linked]);
+  return <li ref={card} className={linked ? "schedule-card is-linked" : "schedule-card"}>
     <div className="schedule-main">
       <h3 dir="auto" title={group.goal}>{group.goal}</h3>
       <Cadence cron={group.cron} timezone={group.timezone} />
@@ -127,7 +129,7 @@ function AutopilotWindows({ state, error }: { state: AutopilotStateV1 | null; er
   </>;
 }
 
-export function ScheduledMissions({ active }: { active: boolean }) {
+export function ScheduledMissions({ active, scheduleId }: { active: boolean; /** The schedule picked in the list beside the page. */ scheduleId?: string }) {
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [autopilot, setAutopilot] = useState<AutopilotStateV1 | null>(null);
@@ -179,7 +181,7 @@ export function ScheduledMissions({ active }: { active: boolean }) {
           <h2 id="schedules-upcoming">Coming up <span className="schedule-count">{upcoming.length}</span></h2>
           {!upcoming.length ? <p className="schedule-empty">
             {schedules.length ? "Every schedule is paused." : "No scheduled missions yet. Create one from Cockpit's Schedule tab."}
-          </p> : <ul className="schedule-list">{upcoming.map(g => <ScheduleCard key={g.key} group={g} tasks={tasks} now={now} />)}</ul>}
+          </p> : <ul className="schedule-list">{upcoming.map(g => <ScheduleCard key={g.key} group={g} tasks={tasks} now={now} linked={g.members.some(m => m.scheduleId === scheduleId)} />)}</ul>}
         </section>
         <section className="schedule-section" aria-labelledby="schedules-recent">
           <h2 id="schedules-recent">Recent runs</h2>

@@ -93,10 +93,11 @@ export function FollowUpComposer({ enabled, sessionId, stopTaskId, inputs = [], 
           const action = composerKey({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing });
           if (action === "send") { e.preventDefault(); void submit(); }
         }} />
+      <div className="shell-composer-tools"><span className="shell-auto">Goes to the running agent</span>
       {stopTaskId && !draft.text.trim() ? <StopButton taskId={stopTaskId} onStopped={onStopped} />
         : <button className="shell-composer-icon shell-send" type="submit" aria-label="Send" title="Send (Enter)" disabled={sending || !draft.text.trim()}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
-        </button>}
+        </button>}</div>
     </div>
     {draft.error && <p className="error" role="alert">Not confirmed: {draft.error} Press Send again; it can't arrive twice.</p>}
   </form></div>;

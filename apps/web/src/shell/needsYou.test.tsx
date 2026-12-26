@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { badgeTarget, needsYouCounts, schedulerSummary } from "./NeedsYouBadge.js";
 import { askedAt, nextStep } from "./MissionShell.js";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NeedsYouRow } from "./NeedsYouRow.js";
+import { MissionsHome, homeHeadline } from "./MissionsHome.js";
 import type { Mission } from "../board/execution.js";
 
 const mission = (id: string, state: string, stage?: string): Mission => ({
@@ -61,34 +61,45 @@ describe("mission wording", () => {
   });
 });
 
-describe("Missions needs-you row", () => {
-  const row = (tasks: Mission[], over: { loading?: boolean; error?: string | null } = {}) =>
-    renderToStaticMarkup(<NeedsYouRow tasks={tasks} loading={over.loading ?? false} error={over.error ?? null} />);
+describe("Missions home", () => {
+  const home = (tasks: Mission[], over: { loading?: boolean; error?: string | null } = {}) =>
+    renderToStaticMarkup(<MissionsHome tasks={tasks} loading={over.loading ?? false} error={over.error ?? null} active workspace="test" onChanged={() => {}} />);
 
-  it("renders nothing while nothing needs you, while reading, or after a failed read", () => {
-    expect(row([mission("a", "RUNNING", "working"), mission("b", "COMPLETED", "done")])).toBe("");
-    expect(row([mission("a", "AWAITING_APPROVAL", "needs-you")], { loading: true })).toBe("");
-    expect(row([mission("a", "AWAITING_APPROVAL", "needs-you")], { error: "boom" })).toBe("");
+  it("says one thing, and never that all is clear before a good read", () => {
+    const say = (over: Partial<Parameters<typeof homeHeadline>[0]>) => homeHeadline({ loading: false, error: null, total: 3, needs: 0, results: 0, ...over });
+    expect(say({ needs: 1, results: 4 })).toBe("One thing needs you.");
+    expect(say({ needs: 2 })).toBe("Two things need you.");
+    expect(say({ needs: 12 })).toBe("12 things need you.");
+    expect(say({ results: 1 })).toBe("One new result.");
+    expect(say({})).toBe("All clear.");
+    expect(say({ total: 0 })).toBe("What are we working on?");
+    expect(say({ loading: true, needs: 1 })).toBe("Reading missions…");
+    expect(say({ error: "boom", needs: 1 })).toBe("Missions can't be read.");
   });
 
-  it("names the first mission, what it waits for and a way in, with no count when it is the only one", () => {
-    const html = row([mission("b", "RUNNING", "working"), mission("AG 1", "AWAITING_APPROVAL", "needs-you")]);
+  it("shows no card while nothing waits, while reading, or after a failed read", () => {
+    const quiet = home([mission("a", "RUNNING", "working"), mission("b", "RUNNING", "working")]);
+    expect(quiet).toContain("All clear.");
+    expect(quiet).toContain("2 missions are running.");
+    expect(quiet).not.toContain("<section");
+    expect(home([mission("a", "AWAITING_APPROVAL", "needs-you")], { loading: true })).not.toContain("<section");
+    const failed = home([mission("a", "AWAITING_APPROVAL", "needs-you")], { error: "boom" });
+    expect(failed).not.toContain("<section");
+    expect(failed).toContain('role="alert"');
+  });
+
+  it("puts the first mission that waits on the card, by the plane stage like the badge, and names the next", () => {
+    const html = home([mission("b", "RUNNING", "working"), mission("AG 1", "AWAITING_APPROVAL", "needs-you"),
+      mission("c", "LIMIT_PAUSED", "needs-you"), mission("d", "WAITING_INPUT", "queued")]);
+    expect(html).toContain("Two things need you.");
     expect(html).toContain('aria-label="Needs you"');
     expect(html).toContain("Waiting for your approval");
-    expect(html).toContain("status-dot status-waiting");
-    expect(html).toContain("<strong dir=\"auto\" title=\"Goal AG 1\">Goal AG 1</strong>");
+    expect(html).toContain('<h2 dir="auto" title="Goal AG 1">Goal AG 1</h2>');
     expect(html).toContain('href="#/shell/AG%201"');
-    expect(html).toContain(">Review</a>");
-    expect(html).not.toContain("more</a>");
-  });
-
-  it("sorts by the plane stage like the badge and sends the rest to Overview", () => {
-    const html = row([mission("a", "WAITING_INPUT", "needs-you"), mission("b", "RUNNING", "needs-you"), mission("c", "LIMIT_PAUSED", "needs-you"),
-      mission("d", "WAITING_INPUT", "queued")]);
-    expect(html).toContain("Waiting for your answer");
+    expect(html).toContain('<strong dir="auto">Goal c</strong>');
     // A needs-you mission whose effective state names no wait still reads as needs you, never as running.
-    expect(row([mission("x", "RUNNING", "needs-you")])).toContain(">Needs you</span>");
-    expect(html).toContain('href="#/shell/a"');
-    expect(html).toMatch(/href="#\/overview" aria-label="2 more missions need you. Open Overview">\+2 more</);
+    const unnamed = home([mission("x", "RUNNING", "needs-you")]);
+    expect(unnamed).toContain("</span>Needs you</p>");
+    expect(unnamed).not.toContain("shell-home-then");
   });
 });

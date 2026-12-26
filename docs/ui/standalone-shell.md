@@ -25,13 +25,25 @@ are reached from Settings and Spotlight; Sign out (remote mode) is on Settings. 
 is no separate Shell/Operator mode switch. Shell keeps its mission evidence links. Mode selection is presentation,
 never a second workspace or API origin.
 Since N2 (2026-12-15) Missions is the only place a mission is written: the Overview has no
-composer, and its header switch **Summary | Processes | Map** replaces the old topbar
-Orbit|Shell toggle and the Show diagnostics disclosure (one per-browser preference,
-`agentic-os.overview-mode`; the two old keys are still read and mapped, never deleted).
-Above the Missions composer one **Needs you** line names the first mission waiting on
-you, with Review and "+N more" (to Overview). It sorts the read Missions already holds
-by the plane's task stage, like the top-bar badge, and shows nothing while the read is
-pending or failed. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
+composer, and its header switch **Orbit | Processes** (one per-browser preference,
+`agentic-os.overview-mode`) replaces the old topbar Orbit|Shell toggle. A browser that saved the
+earlier Summary or Map view opens on Orbit.
+Since Glass PR 3 (2026-12-26) the Missions home says **one thing**: a sentence ("One thing
+needs you.", "Two new results.", "All clear.") and at most one card. A mission that waits on
+you comes first, and its request is answered on the card, through the conversation's own
+approval card; "Then: …" shows the one after it. With nothing waiting, the card is the newest
+answer you have not opened, with **Open mission** and **Got it** (marks it seen). It sorts the
+read Missions already holds by the plane's task stage, like the top-bar badge, and reads one
+mission, the one it shows. While the read is pending or failed the sentence says that, never
+"All clear". The glass globe behind it is one still picture.
+
+**All missions**, at the start of the top bar, opens the history: a column between the rail and
+the page over the full height, which also holds Conversations, Ideas and Scheduled. Ideas and
+Scheduled are short lists there, and what you pick opens in the main area
+(`#/missions/board/ideas/:id`, `#/missions/board/scheduled/:id`). The column starts closed on the
+home and open beside a mission, and each stays the way you left it in this browser
+(`agentic-os.mission-history-panel.v1`). At 760px and under it is a sheet over the page that
+Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
 
 ## Presentation and truth
 
@@ -46,7 +58,7 @@ pending or failed. The bar over the conversation holds the goal, the state (noth
 | Commands | Link to existing mission controls, which gate stop/continue/retry/reroute/schedule/context actions by real state | No new unsupported command handlers |
 | Identity | Assistant from run, requested selector separate from observed model evidence | Never infer model from assistant brand |
 | Pressure | Existing context observation and quota/wait evidence | No invented context percentages or quota balance |
-| Orbit | Reuse execution field and effective-state semantics, optionally disclosed | Only participating execution is highlighted |
+| Orbit | On the Overview only. A mission here says its own state in words | See [orbital-operator.md](orbital-operator.md) |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
 **Answer first.** The conversation is the request, one line and the answer. The line says what
@@ -99,8 +111,11 @@ Ctrl/Cmd+Enter previews a goal, Enter stays a newline. Inputs have unique IDs ev
 when the Operator draft is retained. Do not steal focus when events arrive or
 force scroll while reading history; opening a mission scrolls to its answer once. Long IDs, goal text and summaries wrap.
 Desktop has history beside the primary transcript and a composer at the bottom
-of the conversation; on a narrow screen an open mission takes the whole
-width and history opens from the button beside its title.
+of the conversation; on a narrow screen the page takes the whole width and history
+opens over it from **All missions**. Opening it moves the focus to its Close button, and
+closing gives it back. The composer is the text on top and one row under it: options (+),
+the repository, the routing, dictation and Send. **Preview routing** appears once there is
+text, and the keyboard help is the last line of the options.
 The sticky composer must not obscure focused controls. Reuse reduced-motion CSS;
 no streaming typewriter, animated text or new motion requirement.
 

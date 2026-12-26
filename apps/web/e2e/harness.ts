@@ -29,18 +29,34 @@ import { mintBootstrapToken } from "../../api/src/auth/bootstrap-token.js";
 export const composerProbe = (m: ConsoleMessage) =>
   /status of 404/.test(m.text()) && /\/api\/tasks\/[^/]+\/(compose|composition(\/budget)?)$/.test(m.location().url);
 
-/** The Overview opens on Summary. Specs that read the field, inspector or register switch it to Map first. */
+/** The Overview opens on Orbit. Specs that read the inspector or the register open both under it first. */
 export async function showDiagnostics(page: Page) {
-  const map = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map", exact: true });
-  if (await map.getAttribute("aria-pressed") !== "true") await map.click();
-  await expect(map).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#overview-diagnostics")).toBeVisible();
+  const orbit = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Orbit", exact: true });
+  if (await orbit.getAttribute("aria-pressed") !== "true") await orbit.click();
+  await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
+  for (const name of [/^All missions/, "Details"]) {
+    const toggle = page.locator(".orbit-tools").getByRole("button", { name });
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  }
+}
+
+/** The Missions home says one sentence: what needs you, what finished, or that all is clear. */
+export const missionsHome = (page: Page) => page.getByRole("main").locator(".shell-home").getByRole("heading", { level: 1 });
+
+/** The history is closed on the home until it is opened. On a wide screen it then stays open. */
+export async function openHistory(page: Page) {
+  await expect(page.locator(".missions-lead")).toBeAttached();
+  const history = page.getByRole("complementary", { name: "Mission history" });
+  if (!await history.isVisible()) await page.getByRole("button", { name: /^All missions/ }).click();
+  await expect(history).toBeVisible();
+  return history;
 }
 
 /** Missions is the one place a mission is written. Specs that compose from the Overview go there in place. */
 export async function openMissions(page: Page) {
   await page.evaluate(() => { window.location.hash = "#/shell"; });
-  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(missionsHome(page)).toBeVisible();
 }
 
 /**
@@ -48,7 +64,7 @@ export async function openMissions(page: Page) {
  * changing the hash in place: no reload, so in-memory state and the session cookie are untouched.
  */
 export async function openOverview(page: Page) {
-  await expect(page.getByRole("main").getByRole("heading", { name: "What are we working on?", level: 1 })).toBeVisible();
+  await expect(missionsHome(page)).toBeVisible();
   await page.evaluate(() => { window.location.hash = "#/overview"; });
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
 }

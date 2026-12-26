@@ -2,27 +2,16 @@ import { describeState } from "../orbital.js";
 import { missionState, type Mission } from "./execution.js";
 import { StatusDot } from "../ui.js";
 
-export const FILTERS = [
-  ["all", "All"],
-  ["active", "Unfinished"],
-  ["attention", "Needs attention"],
-] as const;
-export type Filter = (typeof FILTERS)[number][0];
-
 export function TaskRegister({
   tasks,
   selectedId,
   onSelect,
-  filter,
-  onFilter,
   query,
   onQuery,
 }: {
   tasks: Mission[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  filter: Filter;
-  onFilter: (f: Filter) => void;
   query: string;
   onQuery: (q: string) => void;
 }) {
@@ -32,13 +21,6 @@ export function TaskRegister({
         <h2>
           Mission register <span>{tasks.length}</span>
         </h2>
-        <div className="filters" aria-label="Filter tasks">
-          {FILTERS.map(([id, label]) => (
-            <button key={id} aria-pressed={filter === id} onClick={() => onFilter(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
         <input
           className="input"
           aria-label="Search tasks"

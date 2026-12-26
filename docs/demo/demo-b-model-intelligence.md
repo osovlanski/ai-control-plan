@@ -1,5 +1,9 @@
 # Demo B — model intelligence, end to end, in truthful SHADOW mode
 
+> **Since 2026-12-25** the Overview's Orbit shows missions only. The model nodes and the relationship
+> lines described below are gone from it: ACTUAL, SHADOW and exclusions are read in the inspector, in
+> words. The checks moved with them (`e2e/demo-b.spec.ts`). The rest of this page is kept as the record.
+
 Demo B is the repeatable end-to-end demonstration of the merged **K13** model
 selection slice (kernel-services §4.4.3), running the way it ships: **SHADOW**.
 A model recommendation is computed, fully sourced, and shown on every routing

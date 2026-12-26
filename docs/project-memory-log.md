@@ -1774,6 +1774,23 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Text is cut only between lines. Redaction finds many secrets by the name in front of the value, so a cut inside a line could leave a value without its name.
 - The Codex SDK path gives no diff, only the path and kind of a change.
 - Event payload fields are additive, so there is no API version step.
+## 2026-12-25: Overview is one Orbit, a rendered glass globe with real missions (SHIPPED)
+
+- itay picked the Glass direction and asked for an impressive 3D Orbit with less text. Summary and Map became one view; the list, the evidence and the search open under it when asked for.
+- The globe is 48 Blender frames drawn on a canvas, not live 3D: no WebGL, no new package, and it looks the same on a phone. Rings and missions use the camera the frames were rendered with, so change `apps/web/orbit/globe.py` and `src/orbit-scene.ts` together.
+- Agents and recommended models left the scene. A model drawn beside a running mission reads as if it runs. ACTUAL and SHADOW are words in the inspector.
+- Kept from the old map and tested: only work in progress moves, a mission that waits for approval never does, an unknown runtime never does, a failed read stops everything and claims no counts, and names never cover each other.
+- After the first pictures itay asked for a colour per status and a name on every mission, with missions moving by themselves so that names never hide each other. That is layout, not state: a mission stepping aside is not running. Done, failed and cancelled were one chip with three beads; each has its own chip now, with the same bead.
+- A bead on the move cannot be pressed reliably, so it holds still while the pointer or the keyboard is on it.
+
+## 2026-12-26: The Missions home shows one thing at a time (Glass PR 3)
+
+- itay picked "One thing" from three clickable versions and said to build it, with today's side rail. The dock is not decided.
+- The home is a sentence and at most one card: what needs you, answered in place; else the newest answer not opened yet; else "All clear". It reads one mission, the one on the card. The history is closed there until you open it, and stays as you left it.
+- One history for Conversations, Ideas and Scheduled, rendered by `App` for every Missions page. It stays mounted when closed, because opening a mission marks it seen there. Do not add a second one inside a page.
+- `useApprovals` holds what used to live in the conversation (pending, remembered, respond), so the home and the chat answer the same way.
+- A failed or pending read must never read as "All clear". `homeHeadline` is the one place that says the sentence, and its test covers this.
+
 ## 2026-12-25: every part of a split runs at the effort its plan showed (SHIPPED)
 
 - Seen live: the plan said medium for the tests part and the launch ran high. A part's constraints quote the whole request, and `classifyTask` weighed them at launch while the plan weighed the part's text alone.

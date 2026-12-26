@@ -40,7 +40,7 @@ describe("colour themes", () => {
       const badges = [paint(v["bg-0"]!), paint(v["surface-solid"]!)].map(g => mix(g, paint(v[key]!), 0.12));
       expect(worst(key, [...grounds, ...badges]), key).toBeGreaterThanOrEqual(4.5);
     }
-    for (const key of ["status-running", "status-waiting", "status-failed"]) expect(worst(key, grounds), key).toBeGreaterThanOrEqual(4.5);
+    for (const key of ["status-running", "status-waiting", "status-failed", "status-scheduled"]) expect(worst(key, grounds), key).toBeGreaterThanOrEqual(4.5);
     expect(worst("status-idle", grounds)).toBeGreaterThanOrEqual(3); // only ever a dot
     expect(contrast(paint(v["accent-ink"]!), paint(v["accent"]!))).toBeGreaterThanOrEqual(4.5);
   });
@@ -48,14 +48,13 @@ describe("colour themes", () => {
   it("defines the same colours in every theme, and every fallback colour in each", () => {
     const names = THEMES.map(t => Object.keys(values(t.key)).sort());
     for (const n of names) expect(n).toEqual(names[0]);
-    const fallback = file("./styles/tokens.css").split(":root {")[0]!;
+    const fallback = file("./styles/tokens.css").split(":root {")[1]!;
     expect([...fallback.matchAll(/--([\w-]+):/g)].map(m => m[1]!).sort()).toEqual(names[0]);
   });
 
   it("keeps raw colours out of the page stylesheets", () => {
     const raw = /#[0-9a-f]{3,8}\b(?!\s*\d+%)|rgba?\(\s*\d/i;
-    // tokens and themes hold the colours; orbital.css still draws the old Execution field in its own.
-    const own = new Set(["tokens.css", "themes.css", "orbital.css"]);
+    const own = new Set(["tokens.css", "themes.css"]);
     for (const name of readdirSync(new URL("./styles/", import.meta.url)).filter(n => n.endsWith(".css") && !own.has(n))) {
       const lines = file(`./styles/${name}`).split("\n").filter(line => raw.test(line));
       expect(lines, name).toEqual([]);

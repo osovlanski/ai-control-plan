@@ -1,13 +1,12 @@
 import { ProjectPlan } from "./ProjectPlan.js";
 import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
-import { ApprovalCard, RememberedApprovals, type ApprovalAnswer } from "./ApprovalCard.js";
+import { ApprovalCard, RememberedApprovals } from "./ApprovalCard.js";
 import { LiveSteps } from "./LiveSteps.js";
 import { filesChanged } from "./live-steps.js";
-import { useEffect, useRef, useState } from "react";
-import { api, isRateLimited, type SessionDetail } from "../api.js";
+import { useApprovals } from "./useApprovals.js";
+import { useEffect, useRef } from "react";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
-import { POLL_MS, startPolling } from "../board/poll.js";
 import { describeState, latestRunVerification, observedModel } from "../orbital.js";
 import { FoldedRequest, RichText } from "./RichText.js";
 
@@ -67,60 +66,10 @@ export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= d
 export function MissionConversation({ task, snapshot, onChanged, detailsOpen, onToggleDetails }: {
   task: Mission; snapshot: Snapshot | null; onChanged: () => void; detailsOpen: boolean; onToggleDetails: () => void;
 }) {
-  const [sessions, setSessions] = useState<SessionDetail[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  // Said while nothing waits for you: beside a new ask it would read as if that one was answered.
-  const [sent, setSent] = useState("");
-  useEffect(() => {
-    let disposed = false;
-    const load = async () => {
-      try {
-        const list = await api.sessions(task.id);
-        const live = list.filter(s => !s.endedAt);
-        const details: SessionDetail[] = [];
-        // Bounded reads for parallel runs. Never pick an arbitrary approval owner.
-        for (let i = 0; i < live.length && !disposed; i += 6) {
-          details.push(...await Promise.all(live.slice(i, i + 6).map(s => api.session(s.sessionId))));
-        }
-        if (!disposed) { setSessions(details); setError(null); }
-      } catch (e) {
-        // A refused read (429) keeps the approvals already shown; any other failure clears them.
-        if (!disposed) { if (!isRateLimited(e)) setSessions([]); setError(e instanceof Error ? e.message : String(e)); }
-      } finally {
-        if (!disposed) setLoading(false);
-      }
-    };
-    const poller = startPolling(load, POLL_MS);
-    return () => { disposed = true; poller.stop(); };
-  }, [task.id, revision]);
+  const { pending, requestOf, remembered, respond, forget, busy, loading, error, notice, setNotice, sent } = useApprovals(task.id, snapshot, onChanged);
   const effective = missionState(task);
   const state = describeState(effective);
   const asked = askedAt(task.createdAt);
-  const pending = sessions.flatMap(s => s.approvals.filter(a => a.state === "pending").map(a => ({ ...a, sessionId: s.sessionId, assistantId: s.assistantId })));
-  const requestOf = (requestId: string) => snapshot?.events.find(e => e.type === "approval.requested" &&
-    (e.payload as { requestId?: string } | null)?.requestId === requestId);
-  const remembered = sessions.flatMap(s => s.approvals.filter(a => a.remembered)
-    .map(a => ({ requestId: a.providerRequestId, kind: a.rememberable, event: requestOf(a.providerRequestId) })));
-  const forget = async (requestId: string) => {
-    setBusy(true); setNotice("");
-    try { await api.forgetApproval(task.id, requestId); setNotice("You will be asked again."); setRevision(r => r + 1); }
-    catch (e) { setNotice(`Nothing changed: ${e instanceof Error ? e.message : String(e)}`); }
-    finally { setBusy(false); }
-  };
-  const respond = async (requestId: string, { approved, ...reply }: ApprovalAnswer) => {
-    setBusy(true); setNotice(""); setSent("");
-    try {
-      await api.approve(task.id, requestId, approved, reply);
-      setSessions(rows => rows.map(s => ({ ...s, approvals: s.approvals.filter(a => a.providerRequestId !== requestId) })));
-      setSent(reply.answers ? "Answer sent. Checking that the agent picked it up…" : approved ? "Approved. Checking that the agent picked it up…" : "Denied. Checking the mission…");
-      setRevision(r => r + 1); onChanged();
-    } catch (e) { setNotice(`Your decision was not recorded: ${e instanceof Error ? e.message : String(e)}`); }
-    finally { setBusy(false); }
-  };
   // A new ask comes into view, unless you scrolled away to read. What was said about the previous one is over.
   const turn = useRef<HTMLDivElement>(null);
   const opened = useRef(false);

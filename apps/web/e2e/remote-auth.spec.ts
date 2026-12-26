@@ -9,6 +9,7 @@
  * page on another origin cannot command; a non-owner gets nothing; idle expiry and sign-out send
  * the app back to sign-in and the old cookie stops working.
  */
+import { openHistory } from "./harness.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -220,6 +221,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
 
     await signIn(page);
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
+    await openHistory(page);
     const history = page.getByRole("navigation", { name: "Mission history" });
     await history.getByRole("link", { name: new RegExp(existingGoal) }).click();
     const workspace = page.getByRole("region", { name: "Mission workspace" });

@@ -4,8 +4,6 @@
 
 V3 updates the shell, composer and composition described here. See the
 [V3 audit, navigation decisions and visual evidence](agentic-os-ui-v3.md).
-The compact mission summary sits beside the execution field; complete mission
-evidence follows below it. Execution/selection is now blue, SHADOW remains amber.
 
 The Orbital board is the awareness layer of the Agentic OS operator UI; the
 inspector is the precision layer. Everything the board draws is
@@ -19,52 +17,69 @@ invents state, and it never forecasts time.
 |---|---|
 | Left rail | System navigation: **Orbital** (board), **Intake** (new mission), **Agents** (assistant catalog). Same three screens as before; the routes did not change. |
 | Top bar | Brand, workspace, and the **needs-you badge** — "N needs you · M running", counted from the plane's task stage (`needs-you`; `working` and `verifying`) through `useBoard()`. One click opens the one mission that needs you (or the one running), otherwise the grouped Overview. Scheduler armed / idle / disabled with due conditions and open dispatches, read from `/api/scheduler/status`, is the tooltip; it stays visible only as a warning when unreadable or disabled. |
-| Command bar | The one obvious way to issue work. Submitting sends the goal to Intake, which creates the task and previews routing before anything runs. |
-| Status row | Running / need you / waiting for the scheduler / settled counts — the same partition the core ring draws. |
+| Overview header | The view switch **Orbit \| Processes**, and New mission, which opens Missions. Missions is the only place a mission is written. |
 
-## 2. The execution field
+## 2. Orbit (since 2026-12-25)
 
-Geometry lives in `apps/web/src/orbital.ts` (`RINGS`, `layoutBodies`,
-`pointAt`, `ringPath`, `arcPath`); rendering lives in
-`apps/web/src/board/OrbitalField.tsx`; tokens in `apps/web/src/styles/tokens.css`.
+One glass globe with up to eight missions on three rings around it, and one card that says what to do
+next. It replaced both the Summary and the flat map. Nothing on it is decoration that looks like data.
 
-**Ring = state group. Angle = index.** Neither is a forecast.
+| Part | Where |
+|---|---|
+| The scene: globe, rings, missions, names | `apps/web/src/board/Orbit.tsx` |
+| Its maths: camera, ring points, frames, seats for the names | `apps/web/src/orbit-scene.ts` |
+| States: ring, movement, chip groups | `apps/web/src/orbital.ts` (`ringOf`, `isMoving`, `pulseGroup`) |
+| A mission's bead, in the scene and on its chip | `apps/web/src/board/Bead.tsx` |
+| The page around it: chips, card, tools | `apps/web/src/OrbitalBoard.tsx` |
+| The pictures and how they are made | `apps/web/src/assets/orbit/`, `apps/web/orbit/` |
+
+**Ring = state group. Place on the ring = order.** Neither is a forecast.
 
 | Ring | States | Why |
 |---|---|---|
-| Inner | `ROUTING`, `RUNNING`, `HANDING_OFF` | In motion — closest to the core |
-| Middle | `WAITING_RESOURCE`, `WAITING_INPUT`, `LIMIT_PAUSED`, `CREATED` | Held — something must happen before execution |
-| Outer | `COMPLETED`, `FAILED`, `CANCELLED` | Settled — history, faded, labels on hover/selection only |
+| Inner | `ROUTING`, `RUNNING`, `HANDING_OFF` | In motion, closest to the globe |
+| Middle | `WAITING_RESOURCE`, `WAITING_INPUT`, `AWAITING_APPROVAL`, `LIMIT_PAUSED`, `CREATED` | Held: something must happen first |
+| Outer | `COMPLETED`, `FAILED`, `CANCELLED` | Settled |
 
-Bodies are HTML buttons riding the same SVG path the ring draws
-(`offset-path` + arc-length `--phase`), so keyboard focus, `aria-pressed` and the
-semantic arcs all agree on where a body is. A rectangle-aware separation pass
-keeps labels from overlapping (asserted in `orbital.test.ts`).
+The globe is a picture, not live 3D: 48 frames of one full turn, rendered in Blender and drawn on a
+canvas. There is no WebGL and no 3D library. The rings and missions are placed with the same camera
+the frames were rendered with, so a mission really passes behind the glass. A still picture shows
+first; the turn loads after it, a smaller one on phones, and not at all with data saver on.
 
-### Semantic mapping
+Each mission is a real button, named `Select task: <goal> · <state>`.
 
-| Kernel truth | Visual |
+| Truth | On Orbit |
 |---|---|
-| `RUNNING` / `ROUTING` | Luminous body, expanding pulse ring, slow local drift along its orbit; the sphere's inner energy layer breathes while anything runs |
-| `WAITING_RESOURCE` (K1 time / K2 quota) | Hollow, still body; a dashed **wake horizon** arc ahead of it on the orbit. A K2 quota wait adds a broken **blocker arc** behind it |
-| `WAITING_INPUT` | Amber **beacon** (breathing glow, dashed halo) — a person is needed, and the scheduler will not wake it |
-| `LIMIT_PAUSED` | Limit tone with a broken arc around it |
-| `HANDING_OFF` | Lavender body with a trailing glow toward where it came from |
-| `COMPLETED` / `FAILED` / `CANCELLED` | Small, faded, outer ring; failure keeps a restrained red |
-| Selected mission | Enlarged body with a halo; the inspector follows |
-| Provider constellation | One satellite per configured assistant on the outer track. Lit when it is executing the selected mission; dashed orange when it is on a cooldown |
-| Core | `live missions` = missions the kernel still owns. The ring around the sphere is the workload partition (running / need you / waiting / settled) in the same colours as the status row. The eyebrow reads *Executing*, *Holding* or *Idle* |
+| Running, routing, handing off | Green bead that travels its ring with a tail of light; the globe turns slowly |
+| Needs a person | Larger amber bead with a slow beacon. It never travels |
+| Stopped at a limit | Amber bead with a broken outline |
+| Held by the scheduler | Blue bead with a thin outline |
+| Not started | Clear bead |
+| Runtime unknown | Clear bead with a question mark, never travelling |
+| Completed / failed / cancelled | Grey with a check / red with a cross / clear with a dash, on the outer ring |
+| Failed or missing read | Nothing moves, no counts are claimed, and the card says the snapshot is the last good one |
 
-Motion is reserved for meaning: execution drifts, attention beacons, arrivals
-flash. `prefers-reduced-motion` freezes all of it; the static frame reads the
-same because every state also has a shape.
+Every mission shows its name, outlined in its status colour. **Missions make way for names.** `arrange`
+gives each one a seat: a place on its own ring, as near its own place as it can be, and a side for its
+name, so that no name covers another name, a mission or the card. While work travels it looks 2.4
+seconds ahead, and the others step aside in time. What needs you never ends up behind the globe. This
+is layout, not state: a mission that steps aside has not started to run, and has no tail of light.
+`orbit-scene.test.ts` holds it to eight missions, four widths, five turns and a minute of travel. If two
+names still meet for a moment, the less important one waits. Long names end in "…"; the card has the
+whole one.
 
-### Planned, not drawn
+- **Chips** count each status, filter the scene, and are its legend: each carries the same bead. A status with no missions has no chip.
+- **The card** is the selected mission: its state, one next step, one action.
+- **All missions** opens the full list with its search under the scene, and **Details** the inspector.
+  Both are remembered in this browser.
+- **Ambient** leaves the scene alone on the whole window. Escape goes back.
+- A mission on the move holds still while the pointer or the keyboard is on it.
+- Drag the scene, or focus it and use the left and right arrow keys, to turn it.
+- The drawing loop runs only while something moves and the scene is on screen. With reduced motion
+  nothing moves by itself, and dragging still turns it.
 
-A scheduled/future occurrence (K5) would be a prospective position on the middle
-ring with a distinct hollow-dashed body and a horizon arc. Dependency waits (K4)
-would draw a link to the blocking mission. Neither exists in the backend, so the
-field draws neither; the inspector lists them as `Planned`.
+Agents and the models a router would choose are not on the scene. ACTUAL and SHADOW are read in the
+inspector, in words, side by side: a solid edge for what runs, a dashed one for advice.
 
 ## 3. The inspector
 
@@ -119,12 +134,7 @@ CREATED missions count as ready to start, not as scheduler-owned waits. Only
 WAITING_RESOURCE contributes to the scheduler-wait count. LIMIT_PAUSED alone does
 not prove that the automatic wake budget was exhausted.
 
-Provider highlights are tied to the selected task ID and every currently
-running, unended session. Disabled/auth-unavailable/unknown providers and cooldowns
-have explicit labels. No model catalog or model intelligence is inferred.
-
-The field admits at most eight bodies, further limited by label footprints at
-the actual scene scale. Selection has priority; the count links to the complete
+The scene admits at most eight missions. Selection has priority; All missions opens the complete
 register. Attention and unfinished missions precede history. The desktop shell,
 state colours, sphere and motion vocabulary are retained. Mobile command entry
 and full task toolbars/tabs wrap within the viewport.

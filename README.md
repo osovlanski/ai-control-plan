@@ -21,7 +21,7 @@ goal → compose + route (explained) → approve → execute → observe → che
 | Area | What is built |
 | --- | --- |
 | **Missions** (home) | Chat-style threads per mission with follow-ups, a composer (attachments, voice input), a one-line *Needs you* row for pending approvals, mission history (pin/archive), Ideas, and a **Scheduled** tab for recurring missions |
-| **Overview** | Summary, Processes and Map views of every task, session and wait (the Orbital board) |
+| **Overview** | Orbit, a 3D globe with your missions around it, and Processes: every task, session and wait |
 | **Apps** | Installed agents (for example the DIY agent) delivered from Cockpit's pinned registry, with enable/disable and digest pins |
 | **Agents** | Assistant discovery, authentication state, models, cooldowns, usage limits and the Provider Lab |
 | **Settings** | Workspace, schedules and security, plus Memory, Routing, Traces, Tools and About pages |

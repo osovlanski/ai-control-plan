@@ -1,7 +1,7 @@
 /** A Hebrew request and answer read right to left wherever they appear, next to a page that reads left to right. */
 import { expect, test, type Locator } from "@playwright/test";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { A, boot, type Harness } from "./harness.js";
+import { A, boot, type Harness, openHistory } from "./harness.js";
 
 const GOAL = "ענה במשפט אחד: מה 17 כפול 3?";
 const ANSWER = "17 כפול 3 הוא 51.";
@@ -45,6 +45,7 @@ test("a Hebrew mission reads right to left in the composer, the chat, the histor
     await composer.fill("What is 17 times 3?");
     await expect(composer).toHaveCSS("direction", "ltr");
     await composer.fill("");
+    await openHistory(page);
     await readsRightToLeft(page.getByRole("complementary", { name: "Mission history" }).locator("strong", { hasText: GOAL }), "ענה", "?");
 
     await page.goto(`${h.origin}/#/shell/${id}`);

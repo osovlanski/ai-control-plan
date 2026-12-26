@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
 import { FakeAdapter } from "@agent-plane/adapters";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, A, type Harness, openHistory } from "./harness.js";
 
 const SLOW = "fake-slow" as AssistantId;
 let h: Harness;
@@ -45,9 +45,10 @@ test("captures: Overview, Missions history and Spotlight at 1440 and 375", async
   for (const [width, height, tag] of [[1440, 1000, "desktop"], [375, 812, "mobile"]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`${h.origin}/#/overview`);
-    await expect(page.getByRole("region", { name: "Missions" })).toContainText("Summarize the trial window");
+    await expect(page.getByRole("button", { name: /^Select task: Summarize the trial window/ })).toBeVisible();
     await shot(`overview-${tag}`);
     await page.goto(`${h.origin}/#/shell`);
+    await openHistory(page);
     await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveCount(4);
     await shot(`history-${tag}`);
     await page.goto(`${h.origin}/#/shell/${ids.running}`);
@@ -65,6 +66,7 @@ test("one status dot: green running, amber waiting, red failed, and no dot for a
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
   const history = page.getByRole("navigation", { name: "Mission history" });
   const row = (id: string) => history.locator(`a[href="#/shell/${id}"] .mission-status`);
   await expect(row(ids.approval)).toHaveAttribute("data-status", "waiting");
@@ -81,9 +83,11 @@ test("one status dot: green running, amber waiting, red failed, and no dot for a
   expect(new Set(colours).size, `three distinct dot colours: ${colours.join(", ")}`).toBe(3);
 
   await page.goto(`${h.origin}/#/overview`);
-  const missions = page.getByRole("region", { name: "Missions" });
-  await expect(missions.locator(".calm-group-needs-you .mission-status")).toHaveAttribute("data-status", "waiting");
-  await expect(missions.locator(".calm-group-running .mission-status")).toHaveAttribute("data-status", "running");
+  // On Orbit the bead says it; on the card and in the full list the same dot does.
+  await expect(page.locator(".orbital-body.state-AWAITING_APPROVAL")).toHaveCount(1);
+  await expect(page.locator(".orbital-body.state-RUNNING.moving")).toHaveCount(1);
+  await page.getByRole("button", { name: /^All missions/ }).click();
+  await expect(page.locator(".task-row").filter({ hasText: ids.running }).locator(".status-dot")).toBeVisible();
   await expect(page.getByRole("region", { name: "Current mission" }).locator(".badge .status-dot")).toBeVisible();
 });
 

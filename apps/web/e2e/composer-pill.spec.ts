@@ -31,12 +31,14 @@ test("composer options and help are keyboard usable, responsive and preview only
         await constraints.press("Escape");
         await expect(options).toBeFocused();
         await expect(options).toHaveAttribute("aria-expanded", "false");
+        // The help is the last line of the options.
+        await expect(help).toBeHidden();
+        await options.click();
         await help.click();
         await expect(form.getByText(/Ctrl\/⌘\+Enter previews only/)).toBeVisible();
         await help.click();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         // Reset the nested disclosure for the next viewport.
-        await options.click();
         await form.getByText("Context & constraints", { exact: true }).click();
         await options.click();
       }

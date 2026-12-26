@@ -99,12 +99,12 @@ test("on a phone the history slides over the mission and picking one closes it",
   const page = await open(context, await mission("1+1"), 390, 844);
   const history = page.getByRole("complementary", { name: "Mission history" });
   await expect(history).toBeHidden();
-  await page.getByRole("button", { name: "Past missions" }).click();
+  await page.getByRole("button", { name: /^All missions/ }).click();
   await expect(history.getByRole("group", { name: "Today" }).getByRole("link")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("history.png") });
   await page.keyboard.press("Escape");
   await expect(history).toBeHidden();
-  await page.getByRole("button", { name: "Past missions" }).click();
+  await page.getByRole("button", { name: /^All missions/ }).click();
   await history.getByRole("link", { name: /Plan a floating shelf/ }).click();
   await expect(history).toBeHidden();
   await expect(page.getByRole("heading", { name: "Plan a floating shelf" })).toBeVisible();

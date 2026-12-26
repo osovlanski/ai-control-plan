@@ -2,29 +2,21 @@ import { describe, it, expect } from "vitest";
 import {
   actualLifecycle,
   actualStatusLine,
-  actualStatusShort,
-  arcPath,
-  bodiesCollide,
   contextPercent,
   describeState,
   fieldPulse,
-  layoutBodies,
-  modelNodes,
   nextStep,
   modelIdentityView,
   observedModel,
-  pointAt,
   probeFreshness,
   ringOf,
-  ringPath,
-  shortFilterReason,
   resourceNextStep,
   waitKindLabel,
-  visibleBodies,
   verificationCheckView,
   verificationFromEvent,
   verificationVerdict,
-  type ActualExecution,
+  isMoving,
+  pulseGroup,
 } from "./orbital.js";
 import type { TaskEvent, VerificationCheckView } from "./api.js";
 import type { VerificationCheckResult } from "@agent-plane/core";
@@ -118,10 +110,7 @@ describe("operator presentation boundaries", () => {
   });
 });
 
-describe("orbital field geometry", () => {
-  const mk = (state: string, n: number) =>
-    Array.from({ length: n }, (_, i) => ({ id: `${state}-${i}`, state }));
-
+describe("missions on Orbit", () => {
   it("groups bodies onto rings by state, never by time", () => {
     expect(ringOf("RUNNING")).toBe(0);
     expect(ringOf("WAITING_RESOURCE")).toBe(1);
@@ -130,30 +119,18 @@ describe("orbital field geometry", () => {
     expect(ringOf("SOMETHING_NEW")).toBe(0);
   });
 
-  it("maps arc-length fractions onto the same closed path the SVG draws", () => {
-    const start = pointAt(1, 0);
-    const wrap = pointAt(1, 1);
-    expect(Math.hypot(start.x - wrap.x, start.y - wrap.y)).toBeLessThan(1);
-    expect(ringPath(1)).toMatch(/^M .* A .* A .*$/);
-    expect(arcPath(1, 0.1, 0.1).split("L")).toHaveLength(25);
+  it("moves only work in progress: a held, unknown or finished mission stays where it is", () => {
+    for (const state of ["RUNNING", "ROUTING", "HANDING_OFF"]) expect(isMoving(state), state).toBe(true);
+    for (const state of ["AWAITING_APPROVAL", "WAITING_INPUT", "LIMIT_PAUSED", "WAITING_RESOURCE", "RUNTIME_UNKNOWN", "CREATED", "COMPLETED", "FAILED", "CANCELLED", "SOMETHING_NEW"])
+      expect(isMoving(state), state).toBe(false);
   });
 
-  it("keeps a full workspace's labels from overlapping", () => {
-    const bodies = layoutBodies([
-      ...mk("RUNNING", 3),
-      ...mk("WAITING_RESOURCE", 2),
-      ...mk("WAITING_INPUT", 1),
-      ...mk("COMPLETED", 1),
-      ...mk("FAILED", 1),
-    ]);
-    for (let i = 0; i < bodies.length; i++)
-      for (let j = i + 1; j < bodies.length; j++)
-        expect(bodiesCollide(bodies[i]!, bodies[j]!)).toBe(false);
-    // deterministic: same input, same layout
-    expect(layoutBodies(mk("RUNNING", 2))).toEqual(layoutBodies(mk("RUNNING", 2)));
+  it("counts each state in one group, the one its filter chip shows", () => {
+    expect(["RUNNING", "AWAITING_APPROVAL", "LIMIT_PAUSED", "WAITING_RESOURCE", "CREATED", "RUNTIME_UNKNOWN", "COMPLETED", "FAILED", "CANCELLED"].map(pulseGroup))
+      .toEqual(["running", "attention", "attention", "waiting", "ready", "unknown", "done", "failed", "cancelled"]);
   });
 
-  it("summarises the workload the way the core ring and status row show it", () => {
+  it("summarises the workload the way the filter chips show it", () => {
     expect(
       fieldPulse([
         { state: "RUNNING" },
@@ -164,7 +141,7 @@ describe("orbital field geometry", () => {
         { state: "COMPLETED" },
         { state: "CANCELLED" },
       ]),
-    ).toEqual({ running: 2, attention: 2, waiting: 1, ready: 0, unknown: 0, settled: 2, total: 7 });
+    ).toEqual({ running: 2, attention: 2, waiting: 1, ready: 0, unknown: 0, done: 1, failed: 0, cancelled: 1, total: 7 });
   });
 
   it("derives 'what happens next' only from persisted K1-K3 truth", () => {
@@ -219,83 +196,10 @@ describe("execution evidence", () => {
       { id: "approval", state: "RUNNING", execution: { awaitingApproval: true, assistants: [] } },
       { id: "draft", state: "CREATED" },
     ];
-    expect(fieldPulse(tasks)).toEqual({ running: 0, attention: 1, waiting: 0, ready: 1, unknown: 0, settled: 0, total: 2 });
-    expect(layoutBodies(tasks).every(body => body.ring === 1)).toBe(true);
+    expect(fieldPulse(tasks)).toEqual({ running: 0, attention: 1, waiting: 0, ready: 1, unknown: 0, done: 0, failed: 0, cancelled: 0, total: 2 });
+    // Both are held: neither is on the ring of work in motion.
+    expect(["AWAITING_APPROVAL", "CREATED"].map(ringOf)).toEqual([1, 1]);
     expect(nextStep({ state: "LIMIT_PAUSED" })).not.toMatch(/budget exhausted/i);
-  });
-});
-
-describe("model-candidate projection (K13 SHADOW)", () => {
-  const cand = (assistantId: string, selector: string, over: Record<string, unknown> = {}) =>
-    ({ assistantId, selector, label: `${assistantId}/${selector}`, eligible: true, filterFailures: [], total: 0.8, ...over });
-  // Only the fields `modelNodes` reads are needed; a full CandidateScore is not.
-  const build = (over: Record<string, unknown>) =>
-    ({ mode: "shadow", recommended: "fake-a/premium-max", candidates: [], ...over }) as Parameters<typeof modelNodes>[0];
-  const act = (over: Partial<ActualExecution>): ActualExecution =>
-    ({ assistantId: null, modelSelector: null, running: false, lifecycle: "routed", ...over });
-
-  const rec = build({
-    candidates: [
-      cand("fake-a", "premium-max"),
-      cand("fake-a", "swift-mini"),
-      cand("fake-b", "swift-mini", { total: 0.55 }),
-      cand("fake-c", "nightly", { total: undefined }),
-    ],
-  });
-
-  it("gives the SHADOW winner its own state and never leaks it to a sibling model", () => {
-    const nodes = modelNodes(rec, act({ assistantId: "fake-a" }));
-    expect(nodes.find((n) => n.label === "fake-a/premium-max")!.shadow).toBe(true);
-    // Same assistant, different selector — must NOT inherit the shadow style.
-    expect(nodes.find((n) => n.label === "fake-a/swift-mini")!.shadow).toBe(false);
-    expect(nodes.filter((n) => n.shadow)).toHaveLength(1);
-  });
-
-  it("shows ACTUAL and SHADOW together, and never invents a model for ACTUAL", () => {
-    const nodes = modelNodes(rec, act({ assistantId: "fake-a" }));
-    // No selector was requested: every fake-a model is a truthful "actual, model unspecified".
-    expect(nodes.filter((n) => n.actual).map((n) => n.label).sort()).toEqual(["fake-a/premium-max", "fake-a/swift-mini"]);
-    expect(nodes.find((n) => n.assistantId === "fake-b")!.actual).toBe(false);
-    // A concrete requested selector pins ACTUAL to exactly one node.
-    const pinned = modelNodes(rec, act({ assistantId: "fake-a", modelSelector: "swift-mini", running: true, lifecycle: "running" }));
-    expect(pinned.filter((n) => n.actual).map((n) => n.label)).toEqual(["fake-a/swift-mini"]);
-  });
-
-  it("carries BOTH relationships on one node when ACTUAL and SHADOW share a destination (P1-1)", () => {
-    // actual model selector == shadow recommended selector == fake-a/premium-max.
-    const nodes = modelNodes(rec, act({ assistantId: "fake-a", modelSelector: "premium-max", lifecycle: "routed" }));
-    const winner = nodes.filter((n) => n.label === "fake-a/premium-max");
-    // One candidate identity — not duplicated into two fake nodes.
-    expect(winner).toHaveLength(1);
-    // Both facts survive, independently inspectable.
-    expect(winner[0]!.actual).toBe(true);
-    expect(winner[0]!.shadow).toBe(true);
-    // The sibling selector is neither.
-    const sibling = nodes.find((n) => n.label === "fake-a/swift-mini")!;
-    expect(sibling.shadow).toBe(false);
-    expect(sibling.actual).toBe(false);
-  });
-
-  it("keeps a hard-filtered candidate excluded — a score can never resurrect it as the shadow winner", () => {
-    const filtered = build({
-      recommended: "fake-a/premium-max", // even if K13 somehow named it
-      candidates: [cand("fake-a", "premium-max", { eligible: false, filterFailures: ["quota exhausted"], total: undefined })],
-    });
-    const [node] = modelNodes(filtered, act({ assistantId: "fake-b" }));
-    expect(node!.eligible).toBe(false);
-    expect(node!.shadow).toBe(false);
-    expect(node!.filterFailures).toContain("quota exhausted");
-  });
-
-  it("marks an eligible candidate with no prior/metric as priorMissing, not excluded", () => {
-    const nodes = modelNodes(rec, act({ assistantId: "fake-a" }));
-    const alias = nodes.find((n) => n.label === "fake-c/nightly")!;
-    expect(alias).toMatchObject({ eligible: true, priorMissing: true, shadow: false });
-    expect(alias.score).toBeUndefined();
-  });
-
-  it("is empty without a persisted recommendation", () => {
-    expect(modelNodes(undefined, act({}))).toEqual([]);
   });
 });
 
@@ -328,27 +232,6 @@ describe("ACTUAL lifecycle truthfulness (P1-2)", () => {
     expect(actualStatusLine("routed")).toBe("Routed · awaiting execution");
     expect(actualStatusLine("held-resource")).toBe("Paused · waiting for resource");
     expect(actualStatusLine("held-input")).toBe("Held · waiting on a person");
-    expect(actualStatusShort("running")).toBe("executing");
-    expect(actualStatusShort("cancelled")).toBe("cancelled");
-  });
-});
-
-describe("hard-filter reason legibility (P1-4)", () => {
-  it("maps a technical filter string to a short semantic reason for the hero", () => {
-    expect(shortFilterReason(["quota exhausted"])).toBe("Quota exhausted");
-    expect(shortFilterReason(["quota blocked: quota until 2026-... (5h window)"])).toBe("Quota blocked");
-    expect(shortFilterReason(["auth expired"])).toBe("Authentication unavailable");
-    expect(shortFilterReason(["disabled in workspace config"])).toBe("Disabled");
-    expect(shortFilterReason(["context window 8000 is below the task's declared minimum of 32000 tokens"])).toBe(
-      "Context window too small",
-    );
-    expect(shortFilterReason(["excluded by the operator's explicit model override (premium-max)"])).toBe("Operator override");
-    expect(shortFilterReason(["the operator named a model no configured assistant advertises"])).toBe("Unknown model");
-  });
-
-  it("falls back to the raw reason rather than inventing one", () => {
-    expect(shortFilterReason(["some novel routing failure"])).toBe("some novel routing failure");
-    expect(shortFilterReason([])).toBe("Hard filter");
   });
 });
 
@@ -374,35 +257,6 @@ describe("model identity (K7)", () => {
     const legacy = modelIdentityView(undefined, "claude-opus-4-1-20991231");
     expect(legacy.served).toBe("claude-opus-4-1-20991231");
     expect(legacy.servedKnown).toBe(true);
-  });
-});
-
-
-describe("constellation clearance", () => {
-  it("moves the selected body along its state ring to clear a provider label", () => {
-    const tasks = [{ id: "selected", state: "RUNNING" }, { id: "waiting", state: "WAITING_RESOURCE" }];
-    const original = visibleBodies(tasks, "selected", .6)[0]!;
-    const at = pointAt(original.ring, original.phase);
-    const obstacle = { x0: at.x - 50, x1: at.x + 50, y0: at.y - 50, y1: at.y + 50 };
-    const placed = visibleBodies(tasks, "selected", .6, [obstacle]);
-    expect(placed[0]!.task.id).toBe("selected");
-    expect(placed[0]!.ring).toBe(original.ring);
-    expect(placed[0]!.phase).not.toBe(original.phase);
-    for (const body of placed) {
-      const pos = pointAt(body.ring, body.phase);
-      expect(pos.x < obstacle.x0 || pos.x > obstacle.x1 || pos.y < obstacle.y0 || pos.y > obstacle.y1).toBe(true);
-    }
-    expect(tasks).toEqual([{ id: "selected", state: "RUNNING" }, { id: "waiting", state: "WAITING_RESOURCE" }]);
-  });
-
-  it("bounds a crowded field without changing the complete mission input", () => {
-    const tasks = Array.from({ length: 8 }, (_, i) => ({ id: String(i), state: "RUNNING" }));
-    const placed = visibleBodies(tasks, "7", .5, [{ x0: 0, x1: 300, y0: 0, y1: 1000 }]);
-    expect(placed[0]!.task.id).toBe("7");
-    for (let i = 0; i < placed.length; i++) {
-      for (const other of placed.slice(i + 1)) expect(bodiesCollide(placed[i]!, other, .5)).toBe(false);
-    }
-    expect(tasks).toHaveLength(8);
   });
 });
 

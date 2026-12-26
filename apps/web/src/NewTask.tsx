@@ -373,15 +373,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           if (e.key === "Escape" && (optionsOpen || helpOpen)) {
             e.preventDefault();
             setOptionsOpen(false); setHelpOpen(false);
-            if (optionsOpen) optionsButton.current?.focus();
+            optionsButton.current?.focus();
           }
         }}>
         <label className="shell-goal-label" htmlFor={inputId}>{conversation ? "Continue this chat" : "What should Agentic OS do?"}</label>
         <div className="shell-composer-pill">
-          <button ref={optionsButton} className="shell-composer-icon" type="button" aria-label="Composer options"
-            aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-          </button>
           <textarea dir="auto" ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
             onChange={e => { setGoal(e.target.value); invalidatePreview(); }} rows={1}
             placeholder={conversation ? "Ask a follow-up…" : "Ask Agentic OS…"}
@@ -390,27 +386,30 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
               if (action === "preview") { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }
               if (action === "send") { e.preventDefault(); if (!taskId) void send(); }
             }} />
-          {voice.supported && <button className="shell-composer-icon" type="button" aria-label={voice.listening ? "Stop dictation" : "Start dictation"}
-            aria-pressed={voice.listening} title={voice.listening ? "Stop dictation" : "Dictate using your browser"}
-            disabled={busy} onClick={voice.toggle}>
-            <svg aria-hidden="true" viewBox="0 0 24 24">{voice.listening
-              ? <rect x="7" y="7" width="10" height="10" rx="1" />
-              : <><rect x="9" y="3" width="6" height="13" rx="3" /><path d="M5 11v2a7 7 0 0 0 14 0v-2M12 20v2M9 22h6" /></>}</svg>
-          </button>}
-          {!taskId && <button className="shell-composer-icon shell-send" type="button" aria-label="Send" title="Send (Enter)"
-            disabled={busy || !goal.trim()} onClick={() => void send()}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
-          </button>}
-        </div>
-        <div className="shell-composer-secondary">
-          <span className="shell-repo-label" title={repoPath || undefined}>{repoPath.trim() ? repoLabel(repoPath.trim()) : asksFreely ? "Question, no repository" : "No repository"}</span>
-          <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : profile === "auto" ? "Automatic routing" : profile.replaceAll("-", " ")}</span>
-          <button className="shell-composer-link" type="submit" disabled={busy || !goal.trim()}>
-            {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
-          </button>
-          <button className="shell-composer-icon shell-help" type="button" aria-label="Keyboard shortcuts and send behavior" aria-controls={helpId}
-            aria-expanded={helpOpen} title="Enter sends · Shift+Enter new line · Ctrl/⌘+Enter previews · @claude / @codex"
-            onClick={() => { setHelpOpen(!helpOpen); setOptionsOpen(false); }}>?</button>
+          <div className="shell-composer-tools">
+            <button ref={optionsButton} className="shell-composer-icon" type="button" aria-label="Composer options"
+              aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <button type="button" className="shell-repo-label" title={repoPath || undefined} aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
+              {repoPath.trim() ? repoLabel(repoPath.trim()) : asksFreely ? "Question, no repository" : "No repository"}</button>
+            <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : profile === "auto" ? "Automatic routing" : profile.replaceAll("-", " ")}</span>
+            {/* Nothing to preview in an empty box, so the box stays quiet until you write. */}
+            {(busy || taskId || goal.trim()) && <button className="shell-composer-link" type="submit" disabled={busy || !goal.trim()}>
+              {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
+            </button>}
+            {voice.supported && <button className="shell-composer-icon" type="button" aria-label={voice.listening ? "Stop dictation" : "Start dictation"}
+              aria-pressed={voice.listening} title={voice.listening ? "Stop dictation" : "Dictate using your browser"}
+              disabled={busy} onClick={voice.toggle}>
+              <svg aria-hidden="true" viewBox="0 0 24 24">{voice.listening
+                ? <rect x="7" y="7" width="10" height="10" rx="1" />
+                : <><rect x="9" y="3" width="6" height="13" rx="3" /><path d="M5 11v2a7 7 0 0 0 14 0v-2M12 20v2M9 22h6" /></>}</svg>
+            </button>}
+            {!taskId && <button className="shell-composer-icon shell-send" type="button" aria-label="Send" title="Send (Enter)"
+              disabled={busy || !goal.trim()} onClick={() => void send()}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+            </button>}
+          </div>
         </div>
         <div id={optionsId} className="shell-composer-options" hidden={!optionsOpen}>
           <Field label="Repository">
@@ -442,12 +441,15 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             </select>
           </Field>}
           <p className="fine-print">Image attachments are not available yet.</p>
-        </div>
-        <div id={helpId} className="shell-composer-help fine-print" hidden={!helpOpen}>
-          {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
-          <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
-          <p>{asksFreely ? "A question needs no repository. Paid and unconfirmable routes stop for review." : "Paid routes, unconfirmable routes and missions without a repository stop for review."} A preview creates nothing.</p>
-          {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
+          <button className="shell-composer-link shell-help" type="button" aria-controls={helpId}
+            aria-expanded={helpOpen} title="Enter sends · Shift+Enter new line · Ctrl/⌘+Enter previews · @claude / @codex"
+            onClick={() => setHelpOpen(!helpOpen)}>Keyboard shortcuts and send behavior</button>
+          <div id={helpId} className="shell-composer-help fine-print" hidden={!helpOpen}>
+            {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
+            <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
+            <p>{asksFreely ? "A question needs no repository. Paid and unconfirmable routes stop for review." : "Paid routes, unconfirmable routes and missions without a repository stop for review."} A preview creates nothing.</p>
+            {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
+          </div>
         </div>
         {voice.listening && <p className="shell-composer-voice-status fine-print" role="status">Listening… Dictation never sends automatically.</p>}
         {voice.error && <p role="alert" className="error">{voice.error}</p>}

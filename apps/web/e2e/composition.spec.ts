@@ -217,7 +217,7 @@ test.describe("Composer on", () => {
         await expect(bound).toContainText(run.runId);
       }
     };
-    // Missions opened the started mission; the Map's Inspector reads the same revisions.
+    // Missions opened the started mission; Orbit's Details read the same revisions.
     await expect(page).toHaveURL(new RegExp(`#/shell/${task.id}$`));
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
     await showDiagnostics(page);

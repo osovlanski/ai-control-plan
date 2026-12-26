@@ -1,4 +1,4 @@
-/* Calm Overview: one current mission and one next action; Processes and Map one switch away. */
+/* The Overview's header and Orbit's card: one mission and one next action. */
 .board-head { margin-bottom: 14px; }
 .overview-head-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; }
 .overview-switch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-pill); overflow: hidden; }
@@ -10,10 +10,9 @@
 .overview-switch button:hover { color: var(--text); }
 .overview-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
 .overview-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-:root.shell-overview .overview-head p { display: none; }
-.calm-overview, .calm-missions {
-  min-width: 0; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 16px;
-  background: var(--surface); padding: 20px 24px;
+.calm-overview {
+  min-width: 0; border: 1px solid var(--line); border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-solid) 88%, transparent); backdrop-filter: blur(14px); padding: 18px 20px;
 }
 .calm-overview { border-left: 3px solid var(--tone-neutral); }
 .calm-active { border-left-color: var(--tone-active); }
@@ -32,30 +31,10 @@
 .calm-answer { max-width: 70ch; max-height: 7.8em; overflow: hidden; font-size: 15px; line-height: 1.55; }
 .calm-reason { color: var(--text-2); font-size: 14px; max-width: 70ch; }
 .calm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-.calm-counts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 16px; font-size: 12px; color: var(--text-3); }
-.calm-counts b { color: var(--text); font-weight: 600; }
-.calm-missions h2 { font-size: 14px; font-weight: 500; color: var(--text-2); }
-.calm-missions ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.calm-missions li { min-width: 0; }
-.calm-missions li button {
-  width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; text-align: left;
-  background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 10px 12px; color: var(--text);
-}
-.calm-missions li button:hover { background: var(--surface); }
-.calm-missions li button[aria-pressed="true"] { border-color: var(--line-strong); background: var(--surface-2); }
-.calm-missions li strong { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.calm-missions li span { font-size: 12px; flex-shrink: 0; }
-.calm-group + .calm-group { margin-top: 12px; }
-.calm-group h3 {
-  display: flex; align-items: baseline; gap: 8px; margin: 12px 0 0 12px;
-  font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3);
-}
-.calm-group-count { font-weight: 500; color: var(--text-2); letter-spacing: 0; }
-.calm-group-needs-you h3 { color: var(--tone-human); }
-.calm-group ul { margin-top: 4px; }
-.calm-link { background: none; border: 0; color: var(--accent); padding: 10px 12px 0; font-size: 13px; cursor: pointer; text-decoration: underline; }
+.calm-stale { margin-top: 12px; font-size: 12px; color: var(--text-3); }
+@media (prefers-reduced-transparency: reduce) { .calm-overview { background: var(--surface-solid); backdrop-filter: none; } }
 @media (max-width: 760px) {
-  .calm-overview, .calm-missions { padding: 16px; }
+  .calm-overview { padding: 16px; }
   .calm-overview h2 { font-size: 18px; }
   .board-head { flex-direction: column; align-items: stretch; gap: 12px; }
   /* One row on phones: the switch and New mission side by side. */
@@ -64,7 +43,7 @@
   .overview-switch button { flex: 1 1 0; min-height: 44px; padding: 6px 8px; }
   .overview-new { flex: none; justify-content: center; min-height: 44px; padding-inline: 12px; }
   /* Processes is a full-height table: on a phone its header is only the switch row. The title stays for screen readers. */
-  :root.shell-overview .overview-head > div:first-child {
+  :root.shell-overview .overview-head > h1 {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .calm-actions .btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }

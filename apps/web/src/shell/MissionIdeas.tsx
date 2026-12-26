@@ -110,8 +110,10 @@ function IdeaPreview({ idea, onOpenInShell }: {
   );
 }
 
-export function MissionIdeas({ ideaId, onOpenInShell }: {
+export function MissionIdeas({ ideaId, onOpenInShell, onSaved }: {
   ideaId?: string;
+  /** An idea was added or changed, so a list elsewhere is out of date. */
+  onSaved?: () => void;
   onOpenInShell: NewTaskDraftHandle["loadDraft"];
 }) {
   const [ideas, setIdeas] = useState<MissionIdea[] | null>(null);
@@ -179,6 +181,7 @@ export function MissionIdeas({ ideaId, onOpenInShell }: {
           setIdeas(current => [saved, ...(current ?? []).filter(old => old.id !== saved.id)]);
           setEditor(null);
           setNotice("Idea saved.");
+          onSaved?.();
         }} onClose={() => setEditor(null)} onReload={reloadIdeas} />}
       {ideas && <div className="mission-ideas-filters">
         <label>Search ideas<input dir="auto" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
