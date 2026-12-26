@@ -138,7 +138,9 @@ export class CommandVerifier implements VerificationProvider {
       const command = await context.authority.runCommand({
         command: spec.command,
         worktreePath: context.worktreePath,
-        timeoutMs: context.remainingMs(),
+        // The signal ends the command at the deadline. Its own timer is only the backstop, a second later: on the
+        // same instant, whichever fired first decided whether this check read as failed or as interrupted.
+        timeoutMs: context.remainingMs() + (context.signal ? 1_000 : 0),
         signal: context.signal,
       });
       const passed = command.exitCode === 0 && !command.timedOut;

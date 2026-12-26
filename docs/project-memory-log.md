@@ -1868,3 +1868,10 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `policy.timeout.verificationMs` gives the checks 60 minutes from when the assistant finished. The assistant's own limit is unchanged. Autopilot launches and agent-user tasks do not get it: an Autopilot end is absolute, and acceptance runs an agent task's checks under its own limit.
 - The checks run typecheck, lint, then the tests, and an interruption keeps the results that were already in.
 - A run can now hold its place in the queue for up to an hour longer while its checks run.
+
+## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
+
+- First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.
+- A review is now sized by the work it reads, not by its own goal, which names only a commit: hard or high-stakes work takes the `hard` row, all the rest `normal`. Never `small`: the lightest model does not judge another model's work. A fix round's review is sized by the task that was first asked for, because the fix goal quotes the findings.
+- The Codex SDK does not report its model. A review's `requested` now has `model` and `effort`, what the plane asked for, and web and CLI say "asked for". `observed` stays provider evidence only.
+- Claude reviewers do not change: their `normal` and `hard` rows name no model.
