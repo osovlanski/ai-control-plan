@@ -5,6 +5,7 @@ import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
 import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
+import { reviewedAgentForAsset } from "@agent-plane/core";
 import { profileSettingsFor } from "../src/codex-profile-runtime.js";
 import { CodexAdapter } from "../src/codex.js";
 
@@ -265,6 +266,32 @@ describe("profiled Codex", () => {
     notify("turn/completed",{turn:{id:"turn",status:"completed"}});
     await pump;
   });
+  it.each(["exact", "missing", "extra"])("checks the %s installed tool inventory before the first turn", async kind => {
+    const id = "installed.diy.server";
+    const release = reviewedAgentForAsset(id)!;
+    const tools = Object.fromEntries(release.tools.map(t => [t, {}]));
+    if (kind === "missing") delete tools[release.tools.at(-1)!];
+    if (kind === "extra") tools["diy.unreviewed"] = {};
+    inventory = [{name:"installed_diy_server", tools}];
+    threadFields = approved;
+    const adapter = owner();
+    const handle = await adapter.start({...spec, profile: {...profile!, launch: {
+      harness:"codex", config:{developer_instructions:"DIY"}, mcpServers: {
+        installed_diy_server: {asset:{id,digest:"fixture"}, command:"node", args:["launch",release.packageDigest], envRefs:{}},
+      },
+    }}});
+    const events = (async () => { for await (const event of adapter.events(handle)) {
+      if (event.type === "run.ended") break;
+    } })();
+    if (kind === "exact") {
+      await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
+      notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    }
+    await events;
+    expect(requests.some(r => r.method === "mcpServerStatus/list")).toBe(true);
+    expect(requests.some(r => r.method === "turn/start")).toBe(kind === "exact");
+  });
+
   it.each(["sandbox","inventory"])("stops before the turn on unexpected %s", async kind => {
     if (kind === "inventory") {
       threadFields = approved;

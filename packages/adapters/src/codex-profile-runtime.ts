@@ -1,6 +1,7 @@
 import { NotSupportedError, type RunSpec } from "@agent-plane/core";
 import { codexConfigArgs, codexProfileConfig } from "./codex-probe.js";
 import type { CodexAppServerProtocol, RpcFrame } from "./codex-app-server-protocol.js";
+import { codexInstalledServer } from "./installed-agents.js";
 import { codexPermissions } from "./codex-permissions.js";
 
 export const PROFILE_EXECUTABLE = "/usr/local/lib/aos/codex-profile";
@@ -25,7 +26,8 @@ export function profileSettingsFor(run: RunSpec) {
     prelude: Buffer.from(lines.join("\n") + "\n").toString("base64") + "\n",
     params: { sandbox: sandboxMode, approvalPolicy, approvalsReviewer: "user", ephemeral: true },
     instructions: p.launch.config.developer_instructions,
-    servers: Object.keys(p.launch.mcpServers ?? {}),
+    servers: new Map(Object.entries(p.launch.mcpServers ?? {}).map(([name, server]) =>
+      [name, codexInstalledServer(server)?.tools] as const)),
     profileDigest: p.profileDigest,
   };
 }
@@ -48,10 +50,14 @@ export async function profileEvidence(rpc: CodexAppServerProtocol, settings: Ret
       (obj(config.result.config).developer_instructions ?? undefined) !== settings.instructions) throw Error("Codex instruction mismatch");
   const inventory = await rpc.request("mcpServerStatus/list", { threadId, detail: "full" });
   const rows = inventory.result?.data;
-  const names = new Set(settings.servers);
+  const names = new Set(settings.servers.keys());
   if (inventory.error || inventory.result?.nextCursor || !Array.isArray(rows) || rows.length !== names.size ||
-      rows.some(row => !names.delete(row.name) || row.toolsError || !Object.keys(obj(row.tools)).length ||
-        (row.name === "installed_diy_server" && !Object.hasOwn(obj(row.tools),"diy.plan_project")))) {
+      rows.some(row => {
+        const actual = Object.keys(obj(row.tools));
+        const expected = settings.servers.get(row.name);
+        return !names.delete(row.name) || row.toolsError || !actual.length ||
+          (expected && (actual.length !== expected.length || actual.some(tool => !expected.includes(tool))));
+      })) {
     throw Error("Codex MCP inventory mismatch");
   }
   return { profileDigest: settings.profileDigest, ok: true,

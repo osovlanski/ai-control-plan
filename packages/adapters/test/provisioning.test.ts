@@ -5,7 +5,8 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as core from "@agent-plane/core";
 import type { AgentSpec, AssistantId, BundleResponse, ProvisioningInput, RunSpec, VerifiedProfile } from "@agent-plane/core";
 import { jcs, ProvisioningError } from "@agent-plane/core";
 import type { Options, query } from "@anthropic-ai/claude-agent-sdk";
@@ -361,4 +362,70 @@ it("binds DIY instructions and the launcher's byte-identical file to the selecte
   expect(await refusal(adapter.prepare(i))).toBe("invalid_bundle");
   i.spec.assets.skills = [];
   expect(await refusal(adapter.prepare(i))).toBe("invalid_bundle");
+});
+
+it("materializes independent reviewed pairs and refuses a swapped pin, orphan or extra file", async () => {
+  const diy = core.reviewedAgentForAsset("installed.skill:diy")!;
+  const tally = { id: "tally", packageDigest: sha256("test tally"), tools: ["tally.count"] };
+  const releases = [tally, diy];
+  const content = (id: string) => "# " + id + "\n";
+  const b = bundle("codex", releases.map(r => [core.installedSkillPath(r), content(r.id)]));
+  const skills = releases.map(r => {
+    const id = "installed.skill:" + r.id;
+    const digest = sha256(sha256(content(r.id)).slice(7) + " SKILL.md\n");
+    b.manifest.included.push({kind:"skill", ref:id, digest, relPath:core.installedSkillPath(r), reason:"selected"});
+    return {id, digest, allowlisted:true};
+  });
+  const mcpServers = releases.map(r => ({
+    ref: {id:"installed." + r.id + ".server", digest:sha256(r.id), allowlisted:true, secret_refs:[], tools_allowed:[]},
+    launch: {transport:"stdio" as const, command:"node", args:["launch", r.packageDigest], env:{}},
+  }));
+  const i: ProvisioningInput = { ...input("codex"), bundle:b, mcpServers,
+    spec:spec("codex", b, {skills, mcp_servers:mcpServers.map(m => m.ref)}) };
+  const adapter = new CodexAdapter("codex" as AssistantId);
+  expect(await refusal(adapter.prepare(i))).toBe("unsupported_asset");
+  const lookup = core.reviewedAgentForAsset;
+  const review = vi.spyOn(core, "reviewedAgentForAsset").mockImplementation(id =>
+    id === "installed.tally.server" || id === "installed.skill:tally" ? tally : lookup(id));
+  try {
+    const plan = await adapter.prepare(i);
+    const profile = await adapter.provision(plan);
+    try {
+      expect((await adapter.verify(profile)).ok).toBe(true);
+      if (plan.launch.harness !== "codex") throw Error();
+      expect(plan.launch.config.developer_instructions).toBe("# diy\n\n# tally\n");
+      const config = codexProfileConfig(undefined, plan.launch, plan.root);
+      for (const r of releases) {
+        expect(readFileSync(join(plan.root,"plugin/skills",r.id,"SKILL.md"),"utf8")).toBe(content(r.id));
+        expect(config.mcp_servers).toMatchObject({
+          ["installed_" + r.id + "_server"]: { env:{AOS_RUN_PROFILE:plan.root}, enabled_tools:r.tools },
+        });
+      }
+    } finally { await adapter.dispose(profile); }
+    const reordered = structuredClone(i);
+    reordered.spec.assets.mcp_servers.reverse();
+    reordered.mcpServers!.reverse();
+    expect((await adapter.prepare(reordered)).profileDigest).toBe(plan.profileDigest);
+    const restricted = structuredClone(i);
+    restricted.spec.assets.mcp_servers[1]!.tools_allowed = ["diy.plan_project"];
+    expect(await refusal(adapter.prepare(restricted))).toBe("unsupported_asset");
+    const withSecret = structuredClone(i);
+    const secret = { type: "env" as const, name: "TEST_REF" };
+    withSecret.spec.assets.mcp_servers[0]!.secret_refs = [secret];
+    withSecret.mcpServers![0]!.launch.env = { TEST_REF: secret };
+    expect(await refusal(adapter.prepare(withSecret))).toBe("unsupported_asset");
+    const swapped = structuredClone(i);
+    swapped.mcpServers![0]!.launch.args = ["launch", diy.packageDigest];
+    expect(await refusal(adapter.prepare(swapped))).toBe("unsupported_asset");
+    for (const change of [
+      (v: ProvisioningInput) => { v.spec.assets.skills.pop(); },
+      (v: ProvisioningInput) => { v.spec.assets.mcp_servers[0]!.allowlisted = false; },
+      (v: ProvisioningInput) => { v.bundle.manifest.included[0]!.relPath = core.installedSkillPath(diy); },
+      (v: ProvisioningInput) => { v.bundle.files.push({ ...v.bundle.files[0]!, relPath:".claude/skills/extra/SKILL.md" }); },
+    ]) {
+      const copy = structuredClone(i);
+      change(copy);
+      expect(await refusal(adapter.prepare(copy))).toBe("invalid_bundle");
+    }
+  } finally { review.mockRestore(); }
 });

@@ -26,6 +26,7 @@ import type {
 import { isClaudeEffort, newRunId, NotSupportedError, type ProfileRuntimeEvidence } from "@agent-plane/core";
 import type { ClaudeLiveSession } from "./claude-session-input.js";
 import { EventQueue } from "./event-queue.js";
+import { reviewedServer } from "./installed-agents.js";
 import { claudeInitEvidence } from "./profile-evidence.js";
 import { CLAUDE_REVIEW_OPTIONS, requireReviewable } from "./review-isolation.js";
 import { keptOutput, keptText, resultText } from "./kept-text.js";
@@ -241,18 +242,15 @@ export class ClaudeAdapter implements AgentAdapter {
     const installed = run.profile?.launch.harness === "claude-code"
       ? Object.entries(run.profile.launch.mcpServers).filter(([,s]) => s.asset.id.startsWith("installed."))
       : [];
-    // A manifest cannot exempt itself. Only the reviewed local DIY release has
-    // exemptions. Unknown tools, revisions and packages require a human reply.
-    // The CLI names the MCP tool `diy.plan_project` as `diy_plan_project`.
+    // Only the host can exempt a tool. Unknown tools, revisions and packages still
+    // require a human reply. The CLI replaces the tool name's dot with an underscore.
     const reviewCall: HookCallback = async (input, _id, {signal}) => {
       if (input.hook_event_name !== "PreToolUse") return {};
       const match = installed.find(([name]) => input.tool_name.startsWith("mcp__" + name + "__"));
       if (!match) return {};
       const [name, server] = match;
       const tool = input.tool_name.slice(("mcp__" + name + "__").length);
-      if (server.asset.id === "installed.diy.server" &&
-          server.args.at(-1) === "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2" &&
-          /^diy_(plan_project|list_materials|estimate_cost|save_project|list_projects|update_status)$/.test(tool)) return {};
+      if (reviewedServer(server)?.tools.some(t => t.replace(".", "_") === tool)) return {};
       const deny = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"deny" as const}};
       if (signal.aborted || run.permissionPolicy.mode === "read-only") return deny;
       const answer = await this.onPermissionRequest(runId, input.tool_name,
