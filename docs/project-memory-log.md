@@ -1936,6 +1936,11 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The table with its twelve columns and sorting is behind Show numbers, kept per browser (`agentic-os.processes-numbers`). Keys and commands did not change.
 - Approve, Deny, Run now, Stop, Hand off, Inspect and Open mission are now buttons on the chosen mission, and a confirm has Yes and No, so a phone can answer it.
 
+## 2026-12-27: the phone's menu is at the foot of the screen (Glass PR 10)
+
+- itay chose it: the glass mockups drew it there, and the app had it as a row above the page that scrolled away. Same five links, same side menu on a desktop.
+- `--bar` in `navigation.css` is its height, 0 on a desktop. Anything new that sticks to the foot of a page adds it, as the composer and the idea panel do. The history and "How it works" are sheets over it.
+
 ## 2026-12-26: Apps are glass tiles, and Settings is glass cards (Glass PR 6)
 
 - itay said yes to both pages as one PR, in the versions drawn for them. No plane change: everything on them was already served.

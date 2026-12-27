@@ -80,7 +80,6 @@ test("About keeps capability limits readable across desktop and mobile", async (
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const nav = page.getByRole("navigation", { name: "System", exact: true });
     // About lives behind Settings: the rail marks Settings, on screen at every width.
-    await page.evaluate(() => scrollTo(0, 0)); // opening a line scrolled down, and the phone menu is above the page
     await expect(nav.getByRole("link", { name: "About", exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");

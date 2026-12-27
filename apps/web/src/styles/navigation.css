@@ -1,6 +1,6 @@
 /* N1 navigation: one rail on every screen with five destinations. Missions, Apps and
    Overview first, the System group (Agents, Settings) second. Phones show all
-   four in one row; there is no More menu. Loaded after every other stylesheet,
+   five in one bar at the foot of the screen; there is no More menu. Loaded after every other stylesheet,
    so these rules own the rail. */
 .os-rail nav { display: flex; flex-direction: column; gap: 0; }
 .os-nav-primary, .os-nav-system { display: flex; flex-direction: column; gap: 8px; }
@@ -56,13 +56,22 @@
   width: fit-content;
 }
 
+/* The height the phone's menu bar takes from the foot of the screen. Whatever sticks to the foot of a page, and the
+   end of the page itself, stays above it. A sheet (the history, "How it works") covers it. */
+:root { --bar: 0px; }
 @media (max-width: 760px) {
-  .os-rail { display: block; padding: 8px 12px; }
-  /* Every destination gets an equal column: four in the workspace, one in public mode. */
+  :root { --bar: calc(65px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: calc(var(--bar) + 12px); }
+  .os-rail { position: fixed; inset: auto 0 0; z-index: 15; display: block; box-sizing: border-box; height: var(--bar); padding: 7px 10px 0; border-top: 1px solid var(--line); }
+  /* Every destination gets an equal column: five in the workspace, one in public mode. */
   .os-rail nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; width: 100%; }
   .os-nav-primary, .os-nav-system { display: contents; }
   .os-nav-group { display: none; }
-  .os-nav svg { width: 17px; height: 17px; }
+  .os-nav { box-sizing: border-box; min-height: 0; height: 50px; justify-content: center; padding-block: 4px; }
+  .os-nav svg { width: 19px; height: 19px; }
+}
+@media (max-width: 760px) and (prefers-reduced-transparency: no-preference) {
+  .os-rail { background: color-mix(in srgb, var(--bg-rail) 86%, transparent); backdrop-filter: blur(18px); }
 }
 
 /* Phones: one compact header row. The screen name lives in the h1; Search, the Scheduler
