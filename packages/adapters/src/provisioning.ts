@@ -27,7 +27,8 @@ import type {
   ProvisioningVerification,
   VerifiedProfile,
 } from "@agent-plane/core";
-import { jcs, mcpLaunchProblem, mcpServerName, ProvisioningError, redactSecrets } from "@agent-plane/core";
+import { codexInstalledServer } from "./installed-agents.js";
+import { installedSkillPath, jcs, mcpLaunchProblem, mcpServerName, ProvisioningError, redactSecrets } from "@agent-plane/core";
 
 export const PROFILE_MARKER = ".agent-plane-profile.json";
 export const PLUGIN_NAME = "agent-plane-profile";
@@ -267,33 +268,36 @@ export function codexProvisioningPlan(input: ProvisioningInput): ProvisioningPla
   const bundle = checkedBundle(input, "codex");
   const mcp = profileMcpServers(input);
   const files: ProfileFile[] = [];
-  const path = ".claude/skills/diy/SKILL.md";
-  const diy = bundle.files.find(f => f.relPath === path);
-  const server = input.spec.assets.mcp_servers.find(s => s.id === "installed.diy.server");
-  for (const entry of Object.values(mcp.servers)) {
-    if (!entry.asset.id.startsWith("installed.")) continue;
-    if (entry.asset.id !== "installed.diy.server" || Object.keys(entry.envRefs).length ||
-        entry.args.at(-1) !== "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2") {
-      throw new ProvisioningError("unsupported_asset", "Codex can only run the reviewed local DIY package");
+  const byPath = new Map(bundle.files.map(f => [f.relPath, f]));
+  const base = byPath.get("AGENTS.md")?.content;
+  const parts = base === undefined ? [] : [base];
+  const included = bundle.manifest.included.filter(e => e.kind === "skill");
+  const skills = input.spec.assets.skills;
+  const invalid = () => new ProvisioningError("invalid_bundle", "Codex requires one pinned skill file per installed server");
+  if (byPath.size !== bundle.files.length) throw invalid();
+  byPath.delete("AGENTS.md");
+
+  // Stable instruction order even when the launch shapes arrive in a different order.
+  const servers = [...input.spec.assets.mcp_servers].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  for (const ref of servers) {
+    const release = codexInstalledServer(mcp.servers[mcpServerName(ref.id)]!);
+    if (!release) continue;
+    const path = installedSkillPath(release);
+    const rendered = byPath.get(path);
+    const skill = skills.find(s => s.id === "installed.skill:" + release.id);
+    // Single-file registry digest includes the relative filename, not only the file hash.
+    if (!ref.allowlisted || !skill?.allowlisted || !rendered ||
+        skill.digest !== sha256(rendered.digest.slice(7) + " SKILL.md\n") ||
+        !included.some(e => e.ref === skill.id && e.digest === skill.digest && e.relPath === path)) throw invalid();
+    if (ref.tools_allowed.length && !release.tools.every(tool => ref.tools_allowed.includes(tool))) {
+      throw new ProvisioningError("unsupported_asset", "Codex cannot widen a restricted installed tool list");
     }
+    byPath.delete(path);
+    files.push(file("plugin/skills/" + release.id + "/SKILL.md", rendered.content));
+    parts.push(rendered.content);
   }
-  const [skill] = input.spec.assets.skills;
-  if (bundle.files.some(f => f.relPath !== "AGENTS.md" && f.relPath !== path) ||
-      new Set(bundle.files.map(f => f.relPath)).size !== bundle.files.length) {
-    throw new ProvisioningError("invalid_bundle", "codex bundle contains duplicate or unsupported files");
-  }
-  if (diy || server || skill) {
-    // DIY is a single-file registry asset. Recompute its registry digest, not just the file hash.
-    if (!diy || !server?.allowlisted || !skill?.allowlisted || input.spec.assets.skills.length !== 1 ||
-        skill.id !== "installed.skill:diy" || skill.digest !== sha256(diy.digest.slice(7) + " SKILL.md\n") ||
-        !bundle.manifest.included.some(e => e.kind === "skill" && e.ref === skill.id &&
-          e.digest === skill.digest && e.relPath === path)) {
-      throw new ProvisioningError("invalid_bundle", "Codex DIY requires both pinned assets and the selected skill bytes");
-    }
-    files.push(file("plugin/skills/diy/SKILL.md", diy.content));
-  }
-  const base = bundle.files.find(f => f.relPath === "AGENTS.md")?.content;
-  const instructions = diy ? [base, diy.content].filter(s => s !== undefined).join("\n") : base;
+  if (byPath.size || files.length !== skills.length || files.length !== included.length) throw invalid();
+  const instructions = parts.length ? parts.join("\n") : undefined;
   if (instructions !== undefined) files.push(file("AGENTS.md", instructions));
   return plan(input, mcp.secretRefs, {
     harness: "codex",

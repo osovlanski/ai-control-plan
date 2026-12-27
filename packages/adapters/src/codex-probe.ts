@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexInstalledServer } from "./installed-agents.js";
 import type { CodexOptions } from "@openai/codex-sdk";
 import type { ProfileLaunch, ProvisionedProfile, ProvisioningCheck } from "@agent-plane/core";
 
@@ -28,15 +29,18 @@ type CodexLaunch = Extract<ProfileLaunch, { harness: "codex" }>;
  */
 export function codexProfileConfig(base: CodexConfig | undefined, launch: CodexLaunch, root?: string): CodexConfig {
   const servers = launch.mcpServers ?? {};
-  const mcp_servers = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, {
-    command: server.command,
-    ...(root && server.asset.id === "installed.diy.server" ? {
-      env: { AOS_RUN_PROFILE: root },
-      enabled_tools: ["diy.plan_project", "diy.list_materials", "diy.estimate_cost", "diy.save_project", "diy.list_projects", "diy.update_status"],
-    } : {}),
-    args: [...server.args],
-    ...(Object.keys(server.envRefs).length > 0 ? { env_vars: Object.keys(server.envRefs) } : {}),
-  }]));
+  const mcp_servers = Object.fromEntries(Object.entries(servers).map(([name, server]) => {
+    const release = codexInstalledServer(server);
+    return [name, {
+      command: server.command,
+      ...(release ? {
+        ...(root ? { env: { AOS_RUN_PROFILE: root } } : {}),
+        enabled_tools: [...release.tools],
+      } : {}),
+      args: [...server.args],
+      ...(Object.keys(server.envRefs).length > 0 ? { env_vars: Object.keys(server.envRefs) } : {}),
+    }];
+  }));
   return { ...base, ...launch.config, ...(Object.keys(servers).length > 0 ? { mcp_servers } : {}) };
 }
 
