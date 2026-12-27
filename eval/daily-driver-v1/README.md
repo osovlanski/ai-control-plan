@@ -17,6 +17,11 @@ and the [operational readiness review](../../docs/autopilot/personal-daily-drive
 The checked-in baseline refers to those recorded observations. Running the harness updates
 only its synthetic suite and journey results.
 
+## Since the baseline
+
+The [2026-12-10 final release gate](../../docs/autopilot/personal-daily-driver-v1-readiness.md#final-release-gate-2026-12-10) was **GO** for seven days of restricted private V1 use: one directly launched item per explicitly authorized window. The [owner decisions from 2026-12-10](../../docs/autopilot/personal-daily-driver-v1-readiness.md#decided-2026-12-10) deferred G16 and G26, restricted G19 to that workflow, and kept multi-item windows off.
+Public mutations and SSE remain held, and the #373 gateway remains local-only pending the V1.1 redesign. This restricted private trial is not the `public-daily-driver-v1` trial this report's schema describes.
+
 ## Reproduce the synthetic journeys
 
 From the repository root, with the pinned Node/pnpm toolchain and dependencies installed:
