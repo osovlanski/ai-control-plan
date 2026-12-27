@@ -27,7 +27,9 @@ Run `pnpm test:native:codex` on a host that supports the native workspace sandbo
 
 The turn test substitutes a private shell bootstrap at the adapter's fixed launcher boundary. It consumes the real profile prelude, disables plugins and analytics, directs the model to a loopback Responses fixture without credentials and execs the pinned app-server. The fixture scripts tool requests. Codex reads and edits the files and runs the check. Only a marker append requests escalation. The test denies, approves once and denies again. Separate cases cancel while awaiting approval and reject changed instructions before model traffic.
 
-This covers the adapter with an empty MCP inventory. It leaves host login and egress, installed packages, Unix-user switching, Operator selection, Harness verification and commit evidence for separate acceptance.
+The API suite reuses that bootstrap for a single Plane-user task with an empty MCP inventory. It supplies fixture login availability and a model catalog, then confirms the Operator proposal through authenticated task routes. The standard SDK is excluded under mandatory approvals and full provisioning. Native Codex edits a separate worktree. Only Harness runs the project check. A fresh server reads the routing decision, approval history, events and verified commit from the same database. The planned selector and effort remain distinct from provider-reported identity.
+
+The cancellation case checks for an expired approval and no marker. A failing project check after a successful turn pauses the task without publication. The disposable repository has no remote. Host login, egress, installed packages, Unix-user switching and live publication remain outside this test.
 
 ## Separate rollout for the two Unix users
 

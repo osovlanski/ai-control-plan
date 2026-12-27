@@ -4,11 +4,12 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
 import { CodexAdapter, codexSdkBinary, verifiedProfile } from "../../src/index.js";
 import { CodexAppServerProtocol } from "../../src/codex-app-server-protocol.js";
+import { bootstrap, edits, gate, runtimeEnv } from "./profile-host.js";
 import { input } from "./profile-fixture.js";
 import { loopbackModel } from "./loopback-model.js";
 
@@ -19,47 +20,15 @@ vi.mock("node:child_process", async importOriginal => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
-const bootstrap = `set -eu
-umask 077
-IFS= read -r config
-printf '%s' "$config" | base64 -d > "$CODEX_HOME/config.toml"
-if [ "$3" = drift ]; then
-  sed 's/^developer_instructions=.*/developer_instructions="drift"/' "$CODEX_HOME/config.toml" > "$CODEX_HOME/drift"
-  mv "$CODEX_HOME/drift" "$CODEX_HOME/config.toml"
-fi
-cat >> "$CODEX_HOME/config.toml" <<TOML
-features.plugins=false
-analytics.enabled=false
-model_provider="fixture"
-model_providers.fixture.name="fixture"
-model_providers.fixture.base_url="$2"
-model_providers.fixture.wire_api="responses"
-model_providers.fixture.request_max_retries=0
-model_providers.fixture.stream_max_retries=0
-TOML
-exec "$1" app-server --strict-config --listen stdio://`;
-
 const instructions = "Fix only the arithmetic error and add its regression check.";
-const gate = { cmd: "echo approved >> marker", escalate: true };
-// A pre-written solution fails the native preconditions. Check the bytes
-// returned by the very commands that produced them, as well as the final tree.
-const coding = [
-  { cmd: "cat sum.cjs" },
-  { cmd: "grep -q 'a - b' sum.cjs && sed 's/a - b/a + b/' sum.cjs > corrected && mv corrected sum.cjs && cat sum.cjs" },
-  { cmd: `test ! -e test.cjs && printf '%s\\n' "require('node:assert/strict').equal(require('./sum.cjs')(4, 3), 7);" > test.cjs && cat test.cjs` },
-  { cmd: "node test.cjs && echo verified" },
-];
+const coding = [...edits, { cmd: "node test.cjs && echo verified" }];
 
 it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "aos-native-")));
   const repo = join(root, "repo");
   const home = join(root, "home");
   const temp = join(root, "tmp");
-  const env = {
-    HOME: home, CODEX_HOME: home, TMPDIR: temp, PATH: dirname(process.execPath) + ":/usr/bin:/bin",
-    LANG: "C.UTF-8", SHELL: "/bin/bash", GIT_CONFIG_NOSYSTEM: "1",
-    HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1", NO_PROXY: "127.0.0.1",
-  };
+  const env = runtimeEnv(home, temp);
   const commands = mode === "complete" ? [gate, gate, gate, ...coding] : [gate];
   const adapter = new CodexAdapter("native" as AssistantId, { profiledCodex: true });
   const children: ChildProcess[] = [];

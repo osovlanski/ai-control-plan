@@ -62,13 +62,13 @@ try {
 process.stdout.write(`${JSON.stringify(capability)}\n`);
 if (capability.status !== "supported") process.exit(2);
 
-const test = spawnSync("pnpm", ["--filter", "@agent-plane/adapters", "exec", "vitest", "run", "test/native/"], {
-  cwd: root,
-  env: process.env,
-  stdio: "inherit",
-});
-if (test.error) {
-  process.stderr.write(`Native Codex integration could not start: ${test.error.message}\n`);
-  process.exit(1);
+for (const pkg of ["@agent-plane/adapters", "@agent-plane/api"]) {
+  const test = spawnSync("pnpm", ["--filter", pkg, "exec", "vitest", "run", "test/native/"], {
+    cwd: root, env: process.env, stdio: "inherit",
+  });
+  if (test.error) {
+    process.stderr.write(`Native Codex integration could not start for ${pkg}: ${test.error.message}\n`);
+    process.exit(1);
+  }
+  if (test.status !== 0) process.exit(test.status ?? 1);
 }
-process.exit(test.status ?? 1);
