@@ -146,7 +146,7 @@
 /* A preview replaces the greeting: what would run, and in which parts, has to be on screen without scrolling. */
 .shell-home:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .shell-workspace .shell-new-mission:has(.shell-proposal) { --home-w: 860px; padding-left: 0; align-items: center; }
-.shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { margin-top: 0; max-height: calc(100dvh - 148px); }
+.shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { margin-top: 0; max-height: calc(100dvh - 148px - var(--bar)); }
 .shell-ready-open { margin: 0; font-size: 14px; color: var(--text-2); }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid color-mix(in srgb, var(--tone-human) 35%, transparent); background: color-mix(in srgb, var(--tone-human) 6%, transparent); color: var(--text); font-size: 14px; }
 .shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }
@@ -155,7 +155,7 @@
 .shell-technical[open] > summary { margin-bottom: 10px; }
 
 @media (max-width: 760px) {
-  /* The phone has two rows above the chat; a short answer must fit with no scroll at all. */
+  /* The phone has a row above the chat and the menu bar under it; a short answer must fit with no scroll at all. */
   .standalone-shell.has-mission { min-height: calc(100dvh - 178px); }
   .shell-chat { min-height: calc(100dvh - 202px); }
   .shell-chat-turns { padding-top: 12px; }

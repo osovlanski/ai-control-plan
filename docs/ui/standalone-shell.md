@@ -19,8 +19,10 @@ authentication bootstrap and browser history without new server rewrite rules.
 Since N1 (2026-12-15) the shell is the rail's first destination, **Missions**, and the
 home screen: a bare URL, `#/` and `#/missions` open it, while `#/missions/:taskId`
 stays the mission's detail page (the MCP and the notifier send that link). The rail
-holds four destinations, Missions, Overview, Agents and Settings, on desktop and on
-phones (no More menu). Memory, Routing, Traces, Tools and About keep their URLs and
+holds five destinations, Missions, Apps, Overview, Agents and Settings, on desktop and on
+phones (no More menu). On phones it is a bar at the foot of the screen (2026-12-27): a page and
+whatever sticks to its foot end above it (`--bar` in `navigation.css`), and a sheet covers it
+([pictures](assets/phone-menu/README.md)). Memory, Routing, Traces, Tools and About keep their URLs and
 are reached from Settings and Spotlight; Sign out (remote mode) is on Settings. There
 is no separate Shell/Operator mode switch. Shell keeps its mission evidence links. Mode selection is presentation,
 never a second workspace or API origin.

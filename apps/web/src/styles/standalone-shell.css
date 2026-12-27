@@ -97,7 +97,7 @@
 .shell-home:not(.has-card) h1 { max-width: none; margin-bottom: 12px; font-size: clamp(40px, 5.4vw, 72px); }
 .shell-home:not(.has-card) h1.is-unread { font-size: 28px; }
 
-.shell-dock { position: sticky; bottom: 12px; z-index: 2; max-height: 65dvh; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface-solid); margin-top: 24px; }
+.shell-dock { position: sticky; bottom: calc(12px + var(--bar)); z-index: 2; max-height: 65dvh; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface-solid); margin-top: 24px; }
 .shell-mission-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .shell-mission-bar nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; }
 .shell-result-summary { display: grid; gap: 8px; padding: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); }
@@ -154,7 +154,7 @@
   .shell-home-card h2 { font-size: 19px; }
 }
 
-.is-shell-mode .os-main { padding-bottom: 24px; }
+.is-shell-mode .os-main { padding-bottom: calc(24px + var(--bar)); }
 
 /* The start of the top bar on a Missions page. */
 .missions-lead { display: flex; gap: 8px; min-width: 0; }

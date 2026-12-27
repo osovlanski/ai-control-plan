@@ -109,6 +109,57 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   await expect(phoneMenu).toHaveCount(0);
 });
 
+test("on phones the menu is a bar at the foot of the screen, and nothing ends under it", async ({ context }, info) => {
+  await h.privileged().then(async api => {
+    for (let i = 0; i < 3; i++) await api.post("/api/tasks", { data: { goal: `Review the release plan, part ${i + 1}` } });
+  });
+  const page = await h.openApp(context);
+  const bar = page.locator(".os-rail");
+  const nav = page.getByRole("navigation", { name: "System" });
+  // The top edge of the bar, after a check that it still ends where the screen ends.
+  const top = async () => {
+    const box = (await bar.boundingBox())!;
+    expect(box.y + box.height).toBeCloseTo(page.viewportSize()!.height, 0);
+    return box.y;
+  };
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const [name, hash] of [["Missions", "#/shell"], ["Apps", "#/apps"], ["Overview", "#/overview"], ["Agents", "#/agents"], ["Settings", "#/settings"]] as const) {
+      await nav.getByRole("link", { name, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`${hash}$`));
+      await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+      await top();
+      // At the end of the page its last button or link stands above the bar. A page still loading grows, so ask again.
+      const y = await top();
+      await expect.poll(() => page.evaluate(() => {
+        scrollTo(0, document.documentElement.scrollHeight);
+        const ends = [...document.querySelectorAll("main :is(a, button, input, select, textarea)")]
+          .map(el => ({ r: el.getBoundingClientRect(), el })).filter(({ r, el }) => r.width && r.height && el.checkVisibility({ visibilityProperty: true }));
+        const last = ends.sort((l, r) => r.r.bottom - l.r.bottom)[0];
+        return last ? `${Math.ceil(last.r.bottom)} ${last.el.outerHTML.slice(0, 120)}` : "0";
+      }).then(end => parseInt(end) <= y ? "above the bar" : end), { message: `${name} at ${width}` }).toBe("above the bar");
+      await top();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`bar-${name.toLowerCase()}-${width}.png`) });
+    }
+    // The composer sticks above the bar, and the history covers it.
+    await nav.getByRole("link", { name: "Missions", exact: true }).click();
+    const composer = page.locator(".shell-dock");
+    await expect(composer).toBeVisible();
+    const box = (await composer.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(await top());
+    await page.getByRole("button", { name: "All missions", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Mission history" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Apps", exact: true }).click({ trial: true, timeout: 1000 })).rejects.toThrow();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("complementary", { name: "Mission history" })).toBeHidden();
+  }
+  // On a desktop it is the side menu, as before.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  expect((await bar.boundingBox())!.x).toBe(0);
+  expect((await bar.boundingBox())!.height).toBe(1000);
+});
+
 test("a colour theme changes the screen at once, on every page, and survives a reload", async ({ context }, info) => {
   await h.privileged().then(api => api.post("/api/tasks", { data: { goal: "Review the release plan" } }));
   const page = await h.openApp(context);
