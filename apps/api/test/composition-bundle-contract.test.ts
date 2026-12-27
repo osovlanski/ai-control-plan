@@ -83,6 +83,23 @@ describe("bundle contract v1 rules beyond the schema", () => {
     expect(errorsOf(result)).toMatch(/\.claude\/skills\/example-review\/SKILL\.md is not allowed for harness codex/);
   });
 
+  it("binds each Codex skill path to its reviewed installed id", () => {
+    const render = (id: string, folder: string) => {
+      const pin = { id, digest: fileDigest("skill") };
+      const req = { ...request, harness: "codex" as const, fragments: [], memoryBundles: [], skills: [pin] };
+      const relPath = ".claude/skills/" + folder + "/SKILL.md";
+      const response = assembleBundle({
+        request: req, compiler: bundle.manifest.compiler, rendered: [{relPath, content: "skill"}],
+        included: [{kind: "skill", ref: id, digest: pin.digest, relPath, reason: "selected"}], excluded: [],
+      });
+      return validateBundleResponse(response, req).ok;
+    };
+    expect(render("installed.skill:diy", "diy")).toBe(true);
+    expect(render("installed.skill:diy", "other")).toBe(false);
+    expect(render("installed.skill:other", "other")).toBe(false);
+    expect(render("installed.diy.server", "diy")).toBe(false);
+  });
+
   it("rejects timestamps and absolute paths in content", () => {
     const withContent = (content: string) => mutate((b) => {
       b.files[1]!.content = content;

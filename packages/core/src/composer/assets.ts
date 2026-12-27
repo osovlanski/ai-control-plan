@@ -5,6 +5,7 @@
  * nothing fits (invariant 7).
  */
 import type { AssetRef, McpAssetRef } from "../composition-types.js";
+import { reviewedAgentForAsset } from "../installed-agents.js";
 import { perHarness } from "../runtime-kinds.js";
 import { mcpLaunchProblem, mcpSecretRefs } from "../provisioning.js";
 import { byCodeUnit, overrideWhy, sortedUnique, type RawCandidate, type RawFilter, type RawStage } from "./explain.js";
@@ -58,7 +59,7 @@ export function assetSurfaceProblem(asset: Pick<ComposerAsset, "kind" | "compati
   const compatible = asset.compatibility.assistants.includes(harness) || (registryAssistant !== undefined && asset.compatibility.assistants.includes(registryAssistant));
   if (!compatible) return "incompatible_harness";
   if (asset.kind === "skill" && !SKILL_PATH_HARNESSES.has(harness) &&
-      !(harness === "codex" && asset.id === "installed.skill:diy")) return "no_skill_path";
+      !(harness === "codex" && asset.id.startsWith("installed.skill:") && reviewedAgentForAsset(asset.id))) return "no_skill_path";
   if (asset.kind === "mcp_server" && !MCP_HARNESSES.has(harness)) return "no_mcp_path";
   return undefined;
 }
@@ -144,12 +145,20 @@ export function assetsStage(
   const evaluated: Evaluated[] = assets.map((asset) => {
     const hard = hardFilter(asset, inputs, harness);
     const agent = asset.installed;
-    if (harness === "codex" && (asset.id === "installed.skill:diy" || asset.id === "installed.diy.server") &&
-        (!agent || agent.id !== "diy" || !hard.allowlisted)) hard.filter ??= "not_allowlisted";
+    const release = reviewedAgentForAsset(asset.id);
+    if (harness === "codex" && (agent || asset.id.startsWith("installed."))) {
+      // An opt-in, a lookalike id or a manifest alone cannot authorize a package.
+      if (!release || !agent || !hard.allowlisted || agent.needsApproval ||
+          agent.id !== release.id || agent.packageDigest !== release.packageDigest ||
+          agent.skillId !== "installed.skill:" + release.id || agent.serverId !== "installed." + release.id + ".server" ||
+          asset.id !== (asset.kind === "skill" ? agent.skillId : agent.serverId) ||
+          (asset.kind === "mcp_server" && (asset.mcp?.args?.at(-1) !== release.packageDigest ||
+            Object.keys(asset.mcp?.env ?? {}).length > 0))) hard.filter ??= "not_allowlisted";
+    }
     const matched = agent
       ? installedIntentMatches(asset.tags, inputs.task.goal)
       : sortedUnique(asset.tags.filter((t) => wanted.has(t)));
-    if (agent?.id === "diy" && inputs.task.continuingProject) matched.push("project-plan");
+    if (agent && release?.continuesProject && inputs.task.continuingProject) matched.push("project-plan");
     if (agent && (!matched.length || registry.stale ||
         (agent.needsApproval && inputs.workspacePolicy.approvalMode === "read-only"))) {
       hard.filter ??= "disabled_in_producer";
