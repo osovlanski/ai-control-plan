@@ -82,17 +82,18 @@ python3 ring.py pack /tmp/ring ../src/assets/schedule
 
 **The place of an hour is shared.** `RADIUS / SCALE` in `ring.py` is `RING` in `../src/shell/day-clock.ts`. Change both.
 
-## The Apps page's tiles
+## The Apps page's tiles and About's layers
 
-`tiles.py` draws a glass tile in five colours, and the glass layer beside About in Settings. `../src/assets/apps/` holds
-the results.
+`tiles.py` draws a glass tile in five colours, and the four glass layers of About. `../src/assets/apps/` and
+`../src/assets/about/` hold the results.
 
 ```bash
 python3 tiles.py draw /tmp/tiles          # a few minutes on four cores
-python3 tiles.py pack /tmp/tiles ../src/assets/apps
+python3 tiles.py pack /tmp/tiles ../src/assets
 ```
 
 | File | What it is |
 |---|---|
 | `coral`, `blue`, `teal`, `sand`, `rose` | One tile each, 400 px, about 54 KB. The page gives them out in the list's order |
-| `layer.webp` | One flat layer, 330 by 205 |
+| `apps/layer.webp` | The kernel layer again, 330 by 205, beside About in Settings |
+| `about/shell`, `kernel`, `drivers`, `services` | One flat layer each, 840 by 523. `about.css` places them by a fifth of their width |

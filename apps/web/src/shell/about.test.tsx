@@ -68,15 +68,17 @@ const scheduler: SchedulerStatus = {
 };
 
 describe("About V2 page", () => {
-  it("keeps the static story and adds the live, map and scope sections", () => {
+  it("opens on the four layers with one chosen, and leaves the long texts closed and the workspace unread", () => {
     const html = renderToStaticMarkup(<About />);
-    expect(html).toContain("About Agentic OS");
-    for (const heading of ["What is happening in this workspace", "How the pieces fit", "Implemented, gated and planned", "From prompt to result"]) {
-      expect(html).toContain(heading);
-    }
-    for (const layer of ["Shell", "Kernel", "Drivers", "Services"]) expect(html).toContain(`<h3>${layer}</h3>`);
-    expect(html).toContain('aria-label="16 areas: ');
-    expect(html).toContain("Reading your workspace…");
+    expect(html).toContain("About Agentic OS. </span>Four layers.");
+    for (const layer of ["Shell", "Kernel", "Drivers", "Services"]) expect(html).toContain(`<span>${layer}</span>`);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
+    expect(html).toContain('<h2 id="about-layer-name">Kernel</h2>');
+    expect(html).toContain('Autopilot<span class="sr-only"> (Opt-in or gated)</span>');
+    for (const fold of ["This workspace, live", "What is ready and what is planned", "Architecture"]) expect(html).toContain(fold);
+    expect(html.match(/aria-expanded="false"/g)).toHaveLength(3);
+    expect(html).not.toContain("16 areas");
+    expect(html).not.toContain("Reading your workspace…");
   });
 
   it("draws live charts with text alternatives and says what it cannot read", () => {

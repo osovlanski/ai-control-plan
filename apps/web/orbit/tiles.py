@@ -1,7 +1,7 @@
-"""Glass tiles for the Apps page and the glass layer for About's place in Settings. Needs only: pip install bpy pillow
+"""Glass tiles for the Apps page and the four glass layers of About; the small one stands for it in Settings. Needs only: pip install bpy pillow
 
-    python3 tiles.py draw /tmp/tiles [NAME ...]         # five tiles and one layer, a few minutes on four cores
-    python3 tiles.py pack /tmp/tiles ../src/assets/apps
+    python3 tiles.py draw /tmp/tiles [NAME ...]         # five tiles and four layers, a few minutes on four cores
+    python3 tiles.py pack /tmp/tiles ../src/assets     # into apps/ and about/
 
 A tile is a block of glass with silk ribbons inside, and its colour says nothing about the app.
 """
@@ -21,13 +21,19 @@ TILES = {
     "sand": (("#ffb84a", "#ff7f50", "#e8dcc0"), "#fff3d6"),
     "rose": (("#ff3f9f", "#a04cff", "#ff7a5a"), "#ffd6ec"),
 }
-LAYER = ("#ff6a3d", "#ffe0c4")
+# The layers, top to bottom: the ribbons' two colours, and how far along their knot they start.
+LAYERS = {
+    "layer-shell": ("#0fb5a6", "#c8fff2", 5),
+    "layer-kernel": ("#ff6a3d", "#ffe0c4", 6),
+    "layer-drivers": ("#2f62ff", "#cfe2ff", 7),
+    "layer-services": ("#ff3f9f", "#ffd6ec", 8),
+}
 
 
 def draw(name, out):
     import bpy
     from mathutils import Euler, Vector
-    tile = name != "layer"
+    tile = name in TILES
     # Degrees above the horizon, the picture's width in units, its size, light, and how rough and dense the glass is.
     above, scale, width, height, power, rough, ior = (14, 2.9, 440, 440, 1, 0, 1.16) if tile else (32, 4.5, 900, 560, 1.2, .02, 1.14)
 
@@ -131,19 +137,26 @@ def draw(name, out):
             ribbon(phase, radius, broad, twist, (tilt[0] + 1.2, tilt[1], tilt[2]), silk(dark, bright, 1, .1), (1, .5, 1), (.84, .36, .84), 0)
     else:
         block((3, 3, .3), .12, math.pi / 4)
+        dark, bright, shift = LAYERS[name]
         for phase, radius, broad, twist, tilt in RIBBONS[:3]:
-            ribbon(phase + 6, radius, broad * 1.3, twist, (0, 0, tilt[2]), silk(*LAYER, .95, .12), (1.5, 1.5, .4), (1.36, 1.36, .1), math.pi / 4)
+            ribbon(phase + shift, radius, broad * 1.3, twist, (0, 0, tilt[2]), silk(dark, bright, .95, .12), (1.5, 1.5, .4), (1.36, 1.36, .1), math.pi / 4)
     scene.render.filepath = os.path.join(out, f"{name}.png")
     bpy.ops.render.render(write_still=True)
 
 
 def pack(raw, assets):
     from PIL import Image
-    os.makedirs(assets, exist_ok=True)
-    for name in (*TILES, "layer"):
+
+    def save(name, size, folder, to):
+        os.makedirs(os.path.join(assets, folder), exist_ok=True)
         image = Image.open(os.path.join(raw, f"{name}.png")).convert("RGBA")
-        size = (330, 205) if name == "layer" else (400, 400)
-        image.resize(size, Image.LANCZOS).save(os.path.join(assets, f"{name}.webp"), quality=78, method=6)
+        image.resize(size, Image.LANCZOS).save(os.path.join(assets, folder, f"{to}.webp"), quality=78, method=6)
+
+    for name in TILES:
+        save(name, (400, 400), "apps", name)
+    save("layer-kernel", (330, 205), "apps", "layer")
+    for name in LAYERS:
+        save(name, (840, 523), "about", name.removeprefix("layer-"))
 
 
 if __name__ == "__main__":
@@ -151,5 +164,5 @@ if __name__ == "__main__":
         pack(sys.argv[2], sys.argv[3])
     else:
         os.makedirs(sys.argv[2], exist_ok=True)
-        for piece in sys.argv[3:] or [*TILES, "layer"]:
+        for piece in sys.argv[3:] or [*TILES, *LAYERS]:
             draw(piece, sys.argv[2])

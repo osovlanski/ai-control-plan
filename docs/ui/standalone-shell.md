@@ -95,6 +95,11 @@ Cockpit through the plane as before, and the page shows what the plane reads bac
 the same glasses as on their own page, the scheduler with the next run, Sign out (remote mode) and the pages
 off the rail. It reads each of these once, when it opens, and writes only the theme, in this browser.
 
+**About** (Glass PR 9) shows one thing at a time: the four layers as sheets of glass with the chosen one's parts
+beside them, or the five steps of a mission as one globe that clears on the way. The live workspace, the
+capability list and the architecture table are behind three lines that open, and the live charts are read
+only while their line is open. Pictures: [About](assets/about/README.md).
+
 ## Presentation and truth
 
 | Surface | First step | Later boundary |
