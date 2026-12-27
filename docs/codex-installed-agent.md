@@ -19,7 +19,15 @@ Plane e96dd98 and Cockpit 14aede5. Paths below are relative to the Plane unless 
 
 The host owner must review the root-owned launcher and pinned Codex binary before enabling OpenAI assistant option `profiledCodex: true`. Existing SDK, OpenRouter and session-input configurations do not acquire this capability. The transport requires composition, a fresh thread and a verified profile on every start. Resume, custom credential sources, secret-bearing MCP and interactive session input are unavailable. Keep the current workspace approval mode and partial/ambient restrictions.
 
-The setup script expects /usr/local/lib/aos/codex-profile and /usr/local/lib/aos/codex (pinned 0.154.0), plus the launching user's own private CLI file login. The parent transmits profile TOML on stdin before JSONL. The script uses a fresh private HOME and CODEX_HOME and links only that user's login. Check credential refresh and cleanup after interrupted runs before rollout. The agent lane uses the existing bounded sudo wrapper. It must have its own usable login and network authorization.
+The adapter starts `/usr/local/lib/aos/codex-profile`. The reviewed script in `setup/codex-profile` requires the launching user's own private CLI file login and runs the separately installed `/usr/local/lib/aos/codex`. It does not pin or check that executable's version. Verify its build and ownership independently on each host. The repository pins the SDK and its bundled CLI at 0.179.0. Neither the SDK pin nor a version from PATH establishes the deployed version. The parent transmits profile TOML on stdin before JSONL. The script uses a fresh private HOME and CODEX_HOME and links only that user's login. Check credential refresh and cleanup after interrupted runs before rollout. The agent lane uses the existing bounded sudo wrapper. It must have its own usable login and network authorization.
+
+## Offline native boundary
+
+Run `pnpm test:native:codex` on a host that supports the native workspace sandbox. On Linux the CLI needs to be able to run bubblewrap. A missing capability fails the check. The suite exercises the bundled CLI's prompt rendering and a fresh profiled app-server turn in a disposable Git repository.
+
+The turn test substitutes a private shell bootstrap at the adapter's fixed launcher boundary. It consumes the real profile prelude, disables plugins and analytics, directs the model to a loopback Responses fixture without credentials and execs the pinned app-server. The fixture scripts tool requests. Codex reads and edits the files and runs the check. Only a marker append requests escalation. The test denies, approves once and denies again. Separate cases cancel while awaiting approval and reject changed instructions before model traffic.
+
+This covers the adapter with an empty MCP inventory. It leaves host login and egress, installed packages, Unix-user switching, Operator selection, Harness verification and commit evidence for separate acceptance.
 
 ## Separate rollout for the two Unix users
 
