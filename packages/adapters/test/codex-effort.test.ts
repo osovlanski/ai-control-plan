@@ -28,8 +28,15 @@ async function standIn(): Promise<{ adapter: CodexAdapter; bodies: string[] }> {
   root = mkdtempSync(join(tmpdir(), "codex-effort-"));
   const home = join(root, "home");
   mkdirSync(home);
-  // Plugins off: Codex otherwise clones its plugin list from the network, and still writes it while the test cleans up.
-  writeFileSync(join(home, "config.toml"), 'model = "gpt-6-astra"\nmodel_reasoning_effort = "medium"\n[features]\nplugins = false\n');
+  // Keep this offline. Plugin catalog writes can race cleanup, and analytics can add a shutdown
+  // wait to each CLI process (the resume test runs two). Leave the real transport retries intact.
+  writeFileSync(join(home, "config.toml"), `model = "gpt-6-astra"
+model_reasoning_effort = "medium"
+[analytics]
+enabled = false
+[features]
+plugins = false
+`);
   execFileSync("git", ["-C", root, "init", "-q"]);
   const bodies: string[] = [];
   server = createServer((req, res) => {
