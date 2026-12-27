@@ -118,9 +118,20 @@ only while their line is open. Pictures: [About](assets/about/README.md).
 | Orbit | On the Overview only. A mission here says its own state in words | See [orbital-operator.md](orbital-operator.md) |
 | Memory/traces | Links to existing mission evidence and Memory destination | No second memory or transcript store |
 
-**Answer first.** The conversation is the request, one line and the answer. The line says what
-the agent does now ("Editing chat-turn.ts… 41 s"), then what it came to ("Done · 48 seconds ·
-2 files changed"), with the agent, its model and its effort. **Show steps** opens the steps in
+**Answer first.** The conversation is the request, the work in chapters, one line and the answer.
+A short first sentence of the answer is set large, and no word is left out. The line says what
+the agent does now ("Editing chat-turn.ts… 41 s"), then what it came to ("Done · 48 seconds"),
+with the agent, its model and its effort.
+
+**Chapters.** What the agent read, changed, ran, checked and asked, each behind one glass sign
+with a count. `shell/chapters.ts` groups the recorded steps by their kind. No model sums anything
+up, and an answer to a request is not shown, because the events do not record it. One chapter is
+open at a time: the one being worked on, or what went wrong after a failure. All are folded when
+the mission finished or waits for you. The request itself is never inside a chapter. Its card
+stays in its place with the whole command and reason, and "Needs you" leads to it. A mission that
+used no tool has no chapters. Earlier missions in the same chat are folded to one line.
+
+**Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is
 open by itself while the agent works, and the steps fold when it finishes. **All details**, under
 the steps, opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow

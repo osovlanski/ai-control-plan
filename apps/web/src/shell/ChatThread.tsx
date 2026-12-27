@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Conversation, type TaskEvent } from "../api.js";
+import { Chevron } from "./LiveSteps.js";
 import { StatusLine } from "./MissionShell.js";
 import { ProjectPlan, isReply, messageText, replyText } from "./ProjectPlan.js";
 import { FoldedRequest, RichText, agentInitial } from "./RichText.js";
@@ -75,21 +76,22 @@ function Turn({ mission, events, href }: { mission: ChatMission; events?: readon
 
 /**
  * The chat's other missions as conversation turns: "before" draws those asked before the open one, above
- * it; "after" draws those asked after it, below. Each turn is what you asked, the agent's last reply, and a
- * status line that opens that mission.
+ * it and folded to one line until asked for; "after" draws those asked after it, below. Each turn is what you
+ * asked, the agent's last reply, and a status line that opens that mission.
  */
 export function ChatTurns({ read, taskId, part, href }: {
   read: ChatRead; taskId: string; part: "before" | "after"; href: (id: string) => string;
 }) {
   const { thread, events } = read;
+  const [open, setOpen] = useState(false);
   if (!thread || thread.missions.length < 2) return null;
   const at = thread.missions.findIndex(m => m.taskId === taskId);
   const missions = part === "before" ? thread.missions.slice(0, Math.max(at, 0)) : at < 0 ? [] : thread.missions.slice(at + 1);
   if (!missions.length) return null;
   return <nav className={`chat-thread chat-thread-${part}`} aria-label={part === "before" ? "This chat" : "Later in this chat"}>
-    <span className="chat-thread-label">{part === "before"
-      ? `This chat · ${thread.missions.length} missions${thread.truncated ? " (latest shown)" : ""}`
-      : "Later in this chat"}</span>
-    <ol>{missions.map(m => <Turn key={m.taskId} mission={m} events={events.get(m.taskId)} href={href(m.taskId)} />)}</ol>
+    {part === "before" ? <button type="button" className="chat-earlier" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {missions.length} earlier in this chat{thread.truncated ? " (latest shown)" : ""}<Chevron /></button>
+      : <span className="chat-thread-label">Later in this chat</span>}
+    {(open || part === "after") && <ol>{missions.map(m => <Turn key={m.taskId} mission={m} events={events.get(m.taskId)} href={href(m.taskId)} />)}</ol>}
   </nav>;
 }

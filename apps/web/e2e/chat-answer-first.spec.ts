@@ -118,11 +118,12 @@ test("a long answer opens at its first line, not at its end", async ({ context }
   await expect(page.locator(".shell-user-goal")).toBeInViewport();
 });
 
-test("while it works, one line says what it is doing", async ({ context }, info) => {
+test("while it works, the open chapter says what it is doing, and the line does not repeat it", async ({ context }, info) => {
   await start("working");
   const id = await mission("Look around", null);
   const page = await open(context, id, 1440, 900);
-  await expect(page.locator(".live-now")).toHaveText("Reading files…");
+  await expect(page.getByRole("button", { name: "Looked Reading files…", expanded: true })).toBeVisible();
+  await expect(page.locator(".live-now")).toHaveText("Working on it…");
   await page.screenshot({ path: info.outputPath("working.png") });
   await h.waitForState(id, "COMPLETED");
   await expect(page.locator(".chat-reply")).toHaveText("last", { timeout: 20_000 });

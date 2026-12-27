@@ -97,3 +97,17 @@ python3 tiles.py pack /tmp/tiles ../src/assets
 | `coral`, `blue`, `teal`, `sand`, `rose` | One tile each, 400 px, about 54 KB. The page gives them out in the list's order |
 | `apps/layer.webp` | The kernel layer again, 330 by 205, beside About in Settings |
 | `about/shell`, `kernel`, `drivers`, `services` | One flat layer each, 840 by 523. `about.css` places them by a fifth of their width |
+
+## The chapters of a mission
+
+`signs.py` draws one glass sign for each chapter in a mission's chat. `../src/assets/chapters/` holds the results.
+
+```bash
+python3 signs.py draw /tmp/signs          # a minute or two on four cores
+python3 signs.py pack /tmp/signs ../src/assets/chapters
+```
+
+| File | What it is |
+|---|---|
+| `look`, `change`, `run`, `check`, `ask` | What the agent read, changed, ran, checked and asked, 240 px, about 10 KB each |
+| `fail` | A check that failed, or an error |

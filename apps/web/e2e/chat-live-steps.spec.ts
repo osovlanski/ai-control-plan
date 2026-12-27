@@ -89,7 +89,8 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     await h.waitForState(id, "COMPLETED");
     await expect(page.locator(".chat-reply")).toContainText("כל הבדיקות עוברות", { timeout: 20_000 });
     await expect(steps).toHaveCount(0);
-    await expect(page.locator(".live-facts")).toHaveText(/^Done · \d+ seconds · 2 files changed/);
+    await expect(page.locator(".live-facts")).toHaveText(/^Done · \d+ seconds/);
+    await expect(page.getByRole("button", { name: "Changed 2 files", exact: true })).toBeVisible();
     await expect(page.locator(".chat-reply")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("3-done.png") });
 

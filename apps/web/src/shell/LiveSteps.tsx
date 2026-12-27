@@ -23,9 +23,9 @@ const ICONS: Record<StepKind, string> = {
   error: "M12 4l9 16H3zM12 10v4M12 17v.5",
 };
 const Icon = ({ d, className }: { d: string; className: string }) => <svg className={className} viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
-const Chevron = () => <Icon d="M6 9l6 6 6-6" className="live-chevron" />;
+export const Chevron = () => <Icon d="M6 9l6 6 6-6" className="live-chevron" />;
 
-function Code({ block }: { block: CodeBlock }) {
+export function Code({ block }: { block: CodeBlock }) {
   return <div className="live-code" dir="ltr">
     <div className="live-code-head">{block.head}</div>
     {block.lines.length > 0 && <pre tabIndex={0} aria-label={block.head}><code>{block.lines.map((l, i) =>
@@ -34,7 +34,7 @@ function Code({ block }: { block: CodeBlock }) {
   </div>;
 }
 
-function Row({ step, open, onFlip }: { step: LiveStep; open: boolean; onFlip: () => void }) {
+export function Row({ step, open, onFlip }: { step: LiveStep; open: boolean; onFlip: () => void }) {
   const body = !!(step.text || step.block);
   const line = <>
     <span className="live-title" dir="auto">{step.state === "working" ? step.live : step.title}</span>
@@ -67,10 +67,12 @@ function Clock({ from }: { from: string }) {
  * steps in place, with the code. Folded until asked for; the choice is kept for later runs, and a finished
  * mission folds again so its answer comes first.
  */
-export function LiveSteps({ events, finished, running, waiting, since, facts, agent, reason, detailsOpen, onDetails }: {
+export function LiveSteps({ events, finished, running, waiting, shownAbove, since, facts, agent, reason, detailsOpen, onDetails }: {
   events: readonly TaskEvent[]; finished: boolean; running: boolean;
   /** What an unfinished mission is doing when no step says it, such as "Waiting for your approval". */
-  waiting: string; since?: string;
+  waiting: string;
+  /** The open chapter already says what the agent does now, so this line does not say it again. */
+  shownAbove?: boolean; since?: string;
   /** What a finished run came to: its state, time, files and checks. */
   facts: readonly string[];
   /** Who works on it: the agent, its model and its effort. */
@@ -99,7 +101,7 @@ export function LiveSteps({ events, finished, running, waiting, since, facts, ag
     <button type="button" className="live-toggle" aria-expanded={open} onClick={toggle}>
       <span className="live-line">
         {finished ? <span className="live-facts" title={reason}>{facts.join(" · ")}</span>
-          : <span className={running ? "live-now is-running" : "live-now"} title={reason}>{(running ? liveNow(steps) : null) ?? waiting}…</span>}
+          : <span className={running ? "live-now is-running" : "live-now"} title={reason}>{(running && !shownAbove ? liveNow(steps) : null) ?? waiting}…</span>}
         {running && since && <Clock from={since} />}
         <span className="live-agent">{agent.join(" · ")}</span>
       </span>
