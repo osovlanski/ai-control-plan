@@ -1,3 +1,4 @@
+import type * as ChildProcesses from "node:child_process";
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ import { loopbackModel } from "./loopback-model.js";
 // Only replace the root-owned file-login bootstrap. The adapter supplies the
 // prelude, pipes, cwd, protocol, decisions and signals. exec preserves its PID.
 vi.mock("node:child_process", async importOriginal => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
+  const actual = await importOriginal<typeof ChildProcesses>();
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
@@ -83,7 +84,7 @@ it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode
     expect(profile.fidelity).toBe("full");
     model = await loopbackModel(commands);
     const url = model.url;
-    const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const actual = await vi.importActual<typeof ChildProcesses>("node:child_process");
     spawnSpy.mockImplementation((file: string, args: readonly string[], options: SpawnOptions) => {
       expect([file, args, options.cwd]).toEqual(["/usr/local/lib/aos/codex-profile", [], repo]);
       const child = actual.spawn("/bin/bash", ["-c", bootstrap, "fixture", binary, url, mode], { ...options, env });
