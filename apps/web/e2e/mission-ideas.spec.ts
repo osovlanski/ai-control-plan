@@ -28,42 +28,57 @@ test("Mission Ideas save, edit and move durable drafts without creating tasks", 
     const create = main.getByRole("form", { name: "New idea" });
     await create.getByLabel("Title").fill("Plan an overnight run");
     await create.getByLabel("Goal", { exact: true }).fill("Compare running now and overnight.");
-    await create.getByLabel("What success looks like").fill("Both estimates are visible.");
+    await create.getByLabel("Done when").fill("Both estimates are visible.");
     await create.getByLabel("Open question").fill("What about weekends?");
     await create.getByLabel("Reference link").fill("https://example.com/reference");
     await create.getByRole("button", { name: "Save idea" }).click();
 
-    const idea = main.getByRole("region", { name: "Ideas", exact: true }).locator("summary").filter({ hasText: "Plan an overnight run" });
-    await expect(idea).toBeVisible();
+    const idea = main.getByRole("region", { name: "Ideas", exact: true }).getByRole("button", { name: /^Plan an overnight run/ });
+    await expect(idea).toHaveAttribute("aria-pressed", "true");
+    const panel = main.getByRole("article", { name: "Plan an overnight run" });
+    await expect(panel).toBeVisible();
+    await panel.getByRole("button", { name: "Close" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(idea).toBeFocused();
     await views.getByRole("link", { name: "Conversations", exact: true }).click();
     await expect(goal).toHaveValue("Keep my unsent shell goal");
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
     await page.reload();
     await idea.press("Space");
-    await expect(idea.locator("..").locator(":scope > dl").getByText("What about weekends?")).toBeVisible();
+    await expect(panel.getByText("What about weekends?")).toBeVisible();
     await expect(main.getByRole("link", { name: "Open reference" })).toHaveAttribute("href", "https://example.com/reference");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await main.getByText("Preview mission", { exact: true }).click();
-    const preview = main.getByRole("region", { name: "Mission preview" });
-    await expect(preview).toContainText("Revision 1");
-    await expect(preview).toContainText("Both estimates are visible");
-    await expect(preview).toContainText("What about weekends?");
+    await expect(panel).toContainText("Revision 1");
+    await expect(panel).toContainText("Both estimates are visible");
+    await expect(panel).toBeInViewport({ ratio: 0.9 });
+    // One press moves it a step closer, and saves a revision.
+    await panel.getByRole("button", { name: "Think it through" }).click();
+    await expect(main.getByRole("region", { name: "Needs clarification" })).toContainText("Plan an overnight run");
+    await expect(panel).toContainText("Revision 2");
     expect(harness.built.tasks.list()).toHaveLength(0);
 
-    await main.getByRole("button", { name: "Edit idea" }).click();
+    await panel.getByRole("button", { name: "Edit" }).click();
     const edit = main.getByRole("form", { name: "Edit idea" });
+    // Escape asks before it drops what was written.
+    const goalField = edit.locator("textarea").first();
+    await goalField.fill("Compare the two nights.");
+    page.once("dialog", dialog => dialog.dismiss());
+    await page.keyboard.press("Escape");
+    await expect(goalField).toHaveValue("Compare the two nights.");
     await edit.getByLabel("Status").selectOption("ready_to_plan");
     await edit.getByRole("button", { name: "Save idea" }).click();
     await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
     const search = main.getByRole("searchbox", { name: "Search ideas" });
-    const statusFilter = main.getByRole("combobox", { name: "Filter by status" });
+    const only = (stage: string) => main.getByRole("region", { name: stage, exact: true }).getByRole("button", { name: new RegExp(`^${stage} \\d+$`) });
     await search.fill("  WEEKENDS  ");
     await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
-    await statusFilter.selectOption("idea");
+    await only("Ideas").click();
     await expect(main.getByRole("status").filter({ hasText: "No matching ideas." })).toBeVisible();
     await expect(main.getByRole("region", { name: "Ready to plan" })).toHaveCount(0);
-    await statusFilter.selectOption("ready_to_plan");
+    await only("Ideas").click();
+    await only("Ready to plan").click();
+    await expect(main.getByRole("region", { name: "Ideas", exact: true })).toHaveCount(0);
     await expect(main.getByRole("region", { name: "Ready to plan" })).toContainText("Plan an overnight run");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.reload();
@@ -127,11 +142,10 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     const views = main.getByRole("navigation", { name: "Mission views" });
     const goal = shell.getByRole("textbox", { name: "What should Agentic OS do?" });
     const openIdea = async (stage: string, title: string) => {
-      const lane = main.getByRole("region", { name: stage, exact: true });
-      const card = lane.locator(".mission-idea").filter({ hasText: title });
-      await card.locator(":scope > summary").click();
-      await card.getByText("Preview mission", { exact: true }).click();
-      return card.getByRole("region", { name: "Mission preview" }).getByRole("button", { name: "Open in Shell" });
+      await main.getByRole("region", { name: stage, exact: true }).getByRole("button", { name: title }).click();
+      const panel = main.getByRole("article", { name: title });
+      await expect(panel).toBeVisible();
+      return panel.getByRole("button", { name: "Start a mission" });
     };
 
     await views.getByRole("link", { name: "Ideas", exact: true }).click();
@@ -190,7 +204,7 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     const source = main.getByRole("link", { name: "Source idea" });
     await expect(source.locator("..")).toContainText("Revision 1");
     await source.click();
-    const currentIdea = main.locator(".mission-idea").filter({ hasText: draft.title });
+    const currentIdea = main.getByRole("article", { name: draft.title });
     await expect(currentIdea).toContainText("New source goal");
     const linkedMissions = currentIdea.getByRole("region", { name: "Linked missions" });
     await expect(linkedMissions.getByRole("link")).toHaveCount(2);

@@ -45,6 +45,16 @@ home and open beside a mission, and each stays the way you left it in this brows
 (`agentic-os.mission-history-panel.v1`). At 760px and under it is a sheet over the page that
 Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
 
+Since Glass PR 7 (2026-12-26) **Mission ideas** is three rows of glass drops, one drop for each idea. An idea
+is small and frosted at first, clearer while it needs clarification, and large, clear and lit when it is ready
+to plan. A phone starts with what is ready. The name of a row shows only that row, and the search reads the title, the
+goal, "Done when" and the open question. A drop opens one panel: the goal, the open question, "Done when", the
+missions that came from it, Edit, the reference, and the revision with the id that `aos ideas` takes. One press
+moves the idea a stage closer, as a normal save at the revision you see; a ready one offers "Start a mission",
+which fills the Missions draft and starts nothing. New idea and Edit are a dialog that asks before it drops
+what you wrote.
+Pictures: [Mission ideas](assets/mission-ideas/README.md).
+
 Since Glass PR 4 (2026-12-26) **Agents** is one glass vessel for each agent and one panel for the
 chosen one. A vessel is filled by what the agent's tightest limit has left, from the plane's newest
 reading of each window (`quotaObservations` on `GET /api/assistants`); the other windows are marks on

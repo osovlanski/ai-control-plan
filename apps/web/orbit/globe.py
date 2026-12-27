@@ -3,6 +3,8 @@
     python3 globe.py turn OUT_DIR [FIRST LAST STEP]   the 48 frames of one full turn
     python3 globe.py beads OUT_DIR                    one bead for each kind of mission state
     python3 globe.py pack IN_DIR ../src/assets/orbit  cleans, resizes and packs both into WebP
+    python3 globe.py drops OUT_DIR                    the ideas: the same globe, clearer at each stage
+    python3 globe.py pack-drops IN_DIR ../src/assets/ideas
 
 Needs `bpy` (Blender 5) and Pillow with numpy. See README.md.
 """
@@ -93,10 +95,11 @@ def render(path):
     print('rendered', os.path.basename(path), round(time.time()-t, 1), 's', flush=True)
 
 
-def globe():
-    s, root = reset(WIDTH, 32, 10); world((.55,.7,.8),.14); s.view_settings.look='AgX - Punchy'; camera(DISTANCE, ELEVATION, FOV); s.render.resolution_y=int(WIDTH*.72)
+def silk_globe(s, root, frost=0, glow=1, folds=5, heart=.16):
+    """The glass and what is in it. `frost` clouds the glass, `glow` lights the silk and `folds` counts its ribbons."""
+    world((.55,.7,.8),.14); s.view_settings.look='AgX - Punchy'
     # the glass shell
-    shell=mat('shell','#ffffff',.0,0,1,1.18); b=shell.node_tree.nodes['Principled BSDF']; b.inputs['Coat Weight'].default_value=1; b.inputs['Thin Film Thickness'].default_value=420; b.inputs['Thin Film IOR'].default_value=1.35
+    shell=mat('shell','#ffffff',frost,0,1,1.18); b=shell.node_tree.nodes['Principled BSDF']; b.inputs['Coat Weight'].default_value=1; b.inputs['Thin Film Thickness'].default_value=420; b.inputs['Thin Film IOR'].default_value=1.35
     sphere(1.36,(0,0,0),shell,root,128)
     # folded silk of light inside: ribbons following a slow knot
     def ribbon(phase,rad,width,twist,c0,c1,e,tilt):
@@ -117,17 +120,21 @@ def globe():
         g=nt.nodes.new('ShaderNodeNewGeometry'); lw=nt.nodes.new('ShaderNodeLayerWeight'); lw.inputs[0].default_value=.45
         ramp=nt.nodes.new('ShaderNodeValToRGB'); ramp.color_ramp.elements[0].color=(*hexc(c0),1); ramp.color_ramp.elements[1].color=(*hexc(c1),1)
         nt.links.new(lw.outputs['Facing'],ramp.inputs[0]); nt.links.new(ramp.outputs[0],bs.inputs['Base Color']); nt.links.new(ramp.outputs[0],bs.inputs['Emission Color'])
-        bs.inputs['Emission Strength'].default_value=e; bs.inputs['Roughness'].default_value=.3; bs.inputs['Metallic'].default_value=0
+        bs.inputs['Emission Strength'].default_value=e*glow; bs.inputs['Roughness'].default_value=.3; bs.inputs['Metallic'].default_value=0
         al=nt.nodes.new('ShaderNodeValToRGB'); al.color_ramp.elements[0].color=(.10,.10,.10,1); al.color_ramp.elements[1].color=(1,1,1,1); al.color_ramp.elements[1].position=.8; al.color_ramp.interpolation='EASE'
         nt.links.new(lw.outputs['Facing'],al.inputs[0]); nt.links.new(al.outputs[0],bs.inputs['Alpha'])
         return obj('rib',V,F,m,root)
-    ribbon(0.0,.86,.95,1,'#0fb5a6','#a8fff0',1.35,(.5,.2,0))
-    ribbon(1.3,.78,.85,1,'#ff6a3d','#ffd9b0',1.5,(-.7,.4,.3))
-    ribbon(2.6,.70,.9,2,'#2f62ff','#b9dcff',1.35,(.2,-.8,1.1))
-    ribbon(4.1,.92,.7,1,'#ff3f7f','#ffd0dc',1.15,(1.1,.3,2.2))
-    ribbon(5.2,.60,.7,2,'#12d6b0','#f4fff0',1.3,(-.3,1.0,.6))
-    sphere(.16,(0,0,0),mat('heart','#fff1dc',.4,emit='#ffe2b8',estr=14),root)
+    for fold in [(0.0,.86,.95,1,'#0fb5a6','#a8fff0',1.35,(.5,.2,0)), (1.3,.78,.85,1,'#ff6a3d','#ffd9b0',1.5,(-.7,.4,.3)),
+                 (2.6,.70,.9,2,'#2f62ff','#b9dcff',1.35,(.2,-.8,1.1)), (4.1,.92,.7,1,'#ff3f7f','#ffd0dc',1.15,(1.1,.3,2.2)),
+                 (5.2,.60,.7,2,'#12d6b0','#f4fff0',1.3,(-.3,1.0,.6))][:folds]:
+        ribbon(*fold)
+    if heart: sphere(heart,(0,0,0),mat('heart','#fff1dc',.4,emit='#ffe2b8',estr=14),root)
     area((-5,-4,6),4,300,(1,.97,.92)); area((6,-1,1),3,170,(1,.62,.42)); area((0,6,3),5,220,(.5,.85,1)); area((-3,-6,-4),4,90,(.6,.9,1))
+
+
+def globe():
+    s, root = reset(WIDTH, 32, 10); camera(DISTANCE, ELEVATION, FOV); s.render.resolution_y=int(WIDTH*.72)
+    silk_globe(s, root)
     k = .5/math.tan(math.radians(FOV/2))/DISTANCE; half = RADIUS*k*MARGIN; tall = s.render.resolution_x/s.render.resolution_y
     s.render.use_border = s.render.use_crop_to_border = True
     s.render.border_min_x, s.render.border_max_x = .5-half, .5+half
@@ -142,6 +149,31 @@ def bead(color, path, core=.62, strength=.75):
     area((-4,-4,5),3,420); area((4,-2,-2),3,120,(.8,.9,1)); render(path)
 
 
+# An idea clears as it gets ready: how frosted the glass is, how lit the silk, how many folds, and a heart when it can be planned.
+DROPS = dict(idea=(.42,.35,3,0), clarify=(.2,.75,4,0), ready=(0,1.1,5,.16))
+
+
+def drop(stage, turn, path):
+    s, root = reset(400, 96, 10); lens = camera(12, 14, 30).data; lens.type='ORTHO'; lens.ortho_scale = 2.2*RADIUS
+    silk_globe(s, root, *DROPS[stage]); root.rotation_euler[2] = turn; render(path)
+
+
+def pack_drops(raw, assets):
+    import numpy as np
+    from PIL import Image
+    os.makedirs(assets, exist_ok=True)
+    for stage in DROPS:
+        size = 200 if stage == 'idea' else 400
+        for look in 'ab':
+            im = Image.open(f'{raw}/drop-{stage}-{look}.png').convert('RGBA').resize((size, size), Image.LANCZOS)
+            im.save(f'{assets}/{stage}-{look}.webp', quality=80, method=6)
+            if stage != 'idea': continue
+            # Frosted glass drawn for a dark page reads as soot on a light one. It goes paler and thinner there.
+            a = np.asarray(im)/255; rgb, alpha = a[..., :3], a[..., 3:]
+            pale = np.concatenate([1-(1-rgb)*.42, alpha*(.45+.5*rgb.mean(2, keepdims=True))], 2)
+            Image.fromarray((np.clip(pale, 0, 1)*255).round().astype('uint8'), 'RGBA').save(f'{assets}/{stage}-{look}-light.webp', quality=80, method=6)
+
+
 BEADS = dict(running=('#1fc97a',), needs=('#ff9d00',), waiting=('#3f86ff',.42), done=('#c4ced4',), failed=('#ff4038',), quiet=('#c4ced4',0))
 
 if __name__ == '__main__':
@@ -150,11 +182,17 @@ if __name__ == '__main__':
         from pack import pack
         pack(out, sys.argv[3])
         raise SystemExit
+    if mode == 'pack-drops':
+        pack_drops(out, sys.argv[3])
+        raise SystemExit
     import bpy
     from mathutils import Euler, Vector
     os.makedirs(out, exist_ok=True)
     if mode == 'beads':
         for name, args in BEADS.items(): bead(args[0], f'{out}/bead-{name}.png', *args[1:])
+    elif mode == 'drops':
+        for stage in DROPS:
+            for look, turn in (('a', 0), ('b', 1.9)): drop(stage, turn, f'{out}/drop-{stage}-{look}.png')
     else:
         first, last, step = map(int, sys.argv[3:6]) if len(sys.argv) > 3 else (0, FRAMES, 1)
         root = globe()

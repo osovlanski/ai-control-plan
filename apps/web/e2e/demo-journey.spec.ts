@@ -476,20 +476,19 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   if (!await main.getByRole("complementary", { name: "Mission history" }).isVisible()) await page.getByRole("button", { name: /^All missions/ }).click();
   await main.getByRole("navigation", { name: "Mission views" }).getByRole("link", { name: "Ideas", exact: true }).click();
   const search = main.getByRole("searchbox", { name: "Search ideas" });
-  const filter = main.getByRole("combobox", { name: "Filter by status" });
+  const only = (stage: string) => main.getByRole("region", { name: stage, exact: true }).getByRole("button", { name: new RegExp(`^${stage} \\d+$`) });
   const matches = main.getByRole("status").filter({ hasText: /matching idea/ });
   await search.fill("missing phrase");
   await expect(matches).toHaveText("No matching ideas.");
   await search.fill("  ROLLBACK WINDOW  "); // The phrase occurs only in the open question.
-  await filter.selectOption("idea");
+  await only("Ideas").click();
   await expect(matches).toHaveText("No matching ideas.");
-  await filter.selectOption("ready_to_plan");
+  await only("Ideas").click();
+  await only("Ready to plan").click();
   await expect(matches).toHaveText("1 matching idea.");
-  const summary = main.getByRole("region", { name: "Ready to plan" }).locator("summary").filter({ hasText: idea.title });
-  await summary.click();
-  const ideaCard = summary.locator("..");
-  await ideaCard.getByText("Preview mission", { exact: true }).click();
-  const ideaPreview = ideaCard.getByRole("region", { name: "Mission preview" });
+  await main.getByRole("region", { name: "Ready to plan" }).getByRole("button", { name: idea.title }).click();
+  const ideaPanel = main.getByRole("article", { name: idea.title });
+  await ideaPanel.getByText(`Revision ${idea.revision}`, { exact: true }).click();
 
   const { stdout: previewJson } = await aos("10-ideas-preview", "ideas", "preview", idea.id, "--json");
   const cliPreview = JSON.parse(previewJson) as ReturnType<typeof previewMissionIdea>;
@@ -497,12 +496,11 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
     ideaId: idea.id, revision: idea.revision, stage: idea.stage, title: idea.title,
     goal: idea.goal, success: idea.success, question: idea.question, referenceUrl: idea.referenceUrl,
   });
-  await expect(ideaPreview.getByRole("heading")).toHaveText(cliPreview.title);
-  await expect(ideaPreview.locator("p")).toHaveText(`Idea ${cliPreview.ideaId} · Revision ${cliPreview.revision} · Ready to plan`);
-  await expect(ideaPreview.locator("dd")).toHaveText([
-    cliPreview.goal, cliPreview.success ?? "Missing", cliPreview.question!, cliPreview.referenceUrl!,
-  ]);
-  await expect(ideaPreview.getByRole("link")).toHaveAttribute("href", cliPreview.referenceUrl!);
+  await expect(ideaPanel.getByRole("heading")).toHaveText(cliPreview.title);
+  await expect(ideaPanel.locator("header")).toContainText("Ready to plan");
+  await expect(ideaPanel.locator("code")).toHaveText(cliPreview.ideaId);
+  for (const words of [cliPreview.goal, cliPreview.success!, cliPreview.question!]) await expect(ideaPanel).toContainText(words);
+  await expect(ideaPanel.getByRole("link")).toHaveAttribute("href", cliPreview.referenceUrl!);
   const after = executionCounts();
   expect(after).toEqual(before);
   const ideasScene = caption("10-mission-ideas");

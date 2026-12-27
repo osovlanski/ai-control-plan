@@ -141,7 +141,7 @@ test("the history opens beside the page, stays until it is closed, and brings Id
   const form = page.getByRole("form", { name: "New idea" });
   await form.getByLabel("Title").fill("Plan an overnight run");
   await form.getByLabel("Goal", { exact: true }).fill("Compare running now and overnight.");
-  await form.getByLabel("What success looks like").fill("Both estimates are visible.");
+  await form.getByLabel("Done when").fill("Both estimates are visible.");
   await form.getByRole("button", { name: "Save idea" }).click();
   await page.getByRole("navigation", { name: "Ideas list" }).getByRole("link", { name: /^Plan an overnight run/ }).click();
   await expect(page).toHaveURL(/#\/missions\/board\/ideas\/[a-f0-9-]{36}$/);
