@@ -54,7 +54,7 @@ letter, never contains `\`, and never contains a `.` or `..` segment. The allowl
 | Harness | Allowed relPath |
 |---|---|
 | `claude-code` | `CLAUDE.md`, `.claude/skills/<id>/SKILL.md` |
-| `codex` | `AGENTS.md`, `.claude/skills/diy/SKILL.md` for `installed.skill:diy` only |
+| `codex` | `AGENTS.md`, `.claude/skills/<id>/SKILL.md` only for the matching host-reviewed `installed.skill:<id>` |
 
 `<id>` matches `[a-z0-9][a-z0-9-]{0,63}`. The schema pattern is the union of the table; the
 per-harness narrowing is a validator rule. Widening the allowlist is a minor version.
@@ -77,7 +77,7 @@ placeholders, since those fixtures carry no fragment sources.
 
 **Skills.** An included skill names the file it became in `relPath`. Every
 `.claude/skills/<id>/SKILL.md` file MUST be named by exactly one included skill, and every
-included skill MUST have its file, so a renderer cannot add a skill nobody selected. Codex excludes ordinary skills. Its adapter appends the pinned DIY file to AGENTS.md
+included skill MUST have its file, so a renderer cannot add a skill nobody selected. Codex excludes ordinary skills. Its adapter appends each pinned installed skill to AGENTS.md
 and preserves the same bytes for the installed server’s pairing check. The bundle path is
 a transport convention. Both assets must be allowlisted.
 

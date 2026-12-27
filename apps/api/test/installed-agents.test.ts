@@ -1,7 +1,7 @@
 import { computeAssetDigest } from "../src/registry-contract.js";
 import { bootRig, SKILL_BODY } from "./helpers/composer-cockpit.js";
 import { expect, it, vi } from "vitest";
-import type { AssistantId, RegistryAsset, Schedule } from "@agent-plane/core";
+import { reviewedAgentForAsset, type AssistantId, type RegistryAsset, type Schedule } from "@agent-plane/core";
 import { AdmissionBlocked } from "../src/modules/task-admission.js";
 import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
@@ -82,6 +82,17 @@ it("projects one card per complete pair with support and both exact pins", () =>
   expect(installedAppCards(disabled, assets.slice(0, 1), harnesses))
     .toMatchObject([{ enabled: false, pinned: false }]);
   expect(installedAppCards(assets.slice(0, 1), assets, harnesses)).toEqual([]);
+});
+
+it("advertises Codex only for the reviewed local release", () => {
+  const reviewed = reviewedAgentForAsset("installed.skill:diy")!;
+  const runtimes = (effect: string, pin: string) => {
+    const assets = fixture(effect, pin).map(a => ({ ...a, compatibility: {assistants:["codex"]} }));
+    return installedAppCards(assets, assets, ["codex"])[0]!.runtimes;
+  };
+  expect(runtimes("read", reviewed.packageDigest)).toEqual(["codex"]);
+  expect(runtimes("read", digest)).toEqual([]);
+  expect(runtimes("send", reviewed.packageDigest)).toEqual([]);
 });
 
 it("composes both pinned DIY assets on a strict profiled Codex route without launching a provider", async () => {

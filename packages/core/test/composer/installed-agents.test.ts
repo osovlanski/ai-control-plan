@@ -1,9 +1,11 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as releases from "../../src/installed-agents.js";
+import { assetsStage } from "../../src/composer/assets.js";
 import { runComposer } from "../../src/composer/pipeline.js";
 import { baseInputs, deps, projection, digestOf, fakeBundle, fakeHarnessModel, skill, stageOf } from "./helpers.js";
 
 const installed = {id:"diy", skillId:"installed.skill:diy", serverId:"installed.diy.server",
-  packageDigest:digestOf("package"), needsApproval:false};
+  packageDigest:releases.reviewedAgentForAsset("installed.skill:diy")!.packageDigest, needsApproval:false};
 const goal = "plan a floating shelf for the living room";
 async function compose(text: string, enabled = true, trusted = true, continuingProject = false, codex = false) {
   const input = baseInputs();
@@ -11,7 +13,7 @@ async function compose(text: string, enabled = true, trusted = true, continuingP
   const assets = [
     skill("diy", {id:installed.skillId, installed, tags}),
     skill("server", {id:installed.serverId, installed, tags, enabled, kind:"mcp_server",
-      mcp:{transport:"stdio",command:"node",args:["diy"],env:{}}}),
+      mcp:{transport:"stdio",command:"node",args:["diy",installed.packageDigest],env:{}}}),
   ];
   input.task = {...input.task, goal:text, continuingProject};
   if (input.registry.status !== "ok") throw Error();
@@ -44,4 +46,53 @@ it("Codex DIY golden pair requires both pins and an enabled server", async () =>
     expect(result.specDraft?.harness).toBe("codex");
     expect(stageOf(result,"assets").chosen).toEqual(enabled && trusted ? [installed.serverId,installed.skillId] : []);
   }
+});
+
+const tally = { id: "tally", packageDigest: digestOf("test tally"), tools: ["tally.count"] };
+const intent = { kind: "planning", domains: [], complexity: "S", risk: "normal" } as const;
+function pair(release: {id: string; packageDigest: string}) {
+  const id = release.id;
+  const agent = { ...installed, id, packageDigest: release.packageDigest,
+    skillId: "installed.skill:" + id, serverId: "installed." + id + ".server" };
+  const meta = { tags: ["plan"], installed: agent };
+  return [
+    skill(id, { ...meta, id: agent.skillId }),
+    skill(id + "-server", { ...meta, id: agent.serverId, kind: "mcp_server",
+      mcp: { transport: "stdio", command: "node", args: ["launch", agent.packageDigest], env: {} } }),
+  ];
+}
+
+it("keeps reviewed pairs independent through exclusions, pin drift and overrides", () => {
+  const input = baseInputs();
+  if (input.registry.status !== "ok") throw Error();
+  const assets = [...pair(installed), ...pair(tally)];
+  input.registry.assets = assets;
+  input.task.goal = "plan";
+  input.config.allowlist = assets.map(({id, digest}) => ({id, digest}));
+  const select = (exclude = "") => assetsStage(input, {...intent, domains: []}, "codex",
+    exclude ? [{ref:exclude,reason:"budget"}] : []).stage.chosen;
+  const diyOnly = [installed.serverId, installed.skillId];
+  expect(select()).toEqual(diyOnly);
+  const lookup = releases.reviewedAgentForAsset;
+  const review = vi.spyOn(releases,"reviewedAgentForAsset").mockImplementation(id =>
+    id === "installed.skill:tally" || id === "installed.tally.server" ? tally : lookup(id));
+  try {
+    expect(select()).toEqual(assets.map(a=>a.id).sort());
+    expect(select("installed.skill:tally")).toEqual(diyOnly);
+    input.overrides = { assets: { remove: ["installed.tally.server"] } };
+    expect(select()).toEqual(diyOnly);
+    delete input.overrides;
+    assets[3]!.mcp!.args = ["launch", digestOf("wrong package")];
+    expect(select()).toEqual(diyOnly);
+    assets[3]!.mcp!.args = ["launch", tally.packageDigest];
+    assets[2]!.installed!.needsApproval = true;
+    expect(select()).toEqual(diyOnly);
+    assets[2]!.installed!.needsApproval = false;
+    const pin = input.config.allowlist.at(-1)!;
+    input.config.allowlist = input.config.allowlist.slice(0,-1);
+    input.optIns = [{assetId:pin.id,digest:pin.digest,actor:"test",at:"2026-01-01T00:00:00Z"}];
+    expect(select()).toEqual(diyOnly);
+    input.registry.stale = true;
+    expect(select()).toEqual([]);
+  } finally { review.mockRestore(); }
 });
