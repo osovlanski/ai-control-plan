@@ -37,6 +37,18 @@ export function useOverviewMode() {
   return [mode, (next: OverviewMode) => { writeOverviewMode(next); setMode(next); }] as const;
 }
 
+/** Processes can show its table of numbers in place of the tubes. Per browser, like the view itself. */
+export const NUMBERS_KEY = "agentic-os.processes-numbers";
+export function useProcessNumbers() {
+  const [numbers, setNumbers] = useState(() => {
+    try { return localStorage.getItem(NUMBERS_KEY) === "1"; } catch { return false; }
+  });
+  return [numbers, () => {
+    try { localStorage.setItem(NUMBERS_KEY, numbers ? "0" : "1"); } catch { /* it still holds for this page */ }
+    setNumbers(!numbers);
+  }] as const;
+}
+
 /** What Orbit has open under it, per browser: the full mission list, the selected mission's evidence. */
 export type OverviewPanel = "missions" | "details";
 export const PANELS_KEY = "agentic-os.overview-panels";

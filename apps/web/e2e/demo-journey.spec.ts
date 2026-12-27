@@ -312,8 +312,8 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await expect(approval).toBeVisible();
   const { transcript: show } = await aos("4-runtimes-show-fake-a", "runtimes", "show", A);
   expect(show).toContain(A);
-  const pid = shell.getByRole("region", { name: "Process list" }).locator('[aria-selected="true"]');
-  await expect(pid).toContainText(task1);
+  const pid = shell.getByRole("region", { name: "Process list" }).locator('[aria-pressed="true"]');
+  await expect(pid).toHaveAttribute("data-pid", task1);
   const { transcript: taskShow } = await aos("4-task-show", "task", "show", task1);
   expect(taskShow).toContain(task1);
   await label(page, "REAL + SIM-PROVIDER", caption("4-approval").caption, {
@@ -329,7 +329,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await page.keyboard.press("2");
   const verify = shell.getByRole("region", { name: "Verification" });
   await expect(verify).toContainText("verification");
-  await expect(pid).toContainText("COMPLETED");
+  await expect(pid).toContainText("Done");
   await label(page, "REAL + SIM-PROVIDER", caption("5-verification").caption);
   await capture(page, scene("5-verification", task1, caption("5-verification").behind));
   await page.keyboard.press("1");
@@ -350,10 +350,10 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   expect(handoff.checkpoint_id).toBeTruthy();
   const decisions = h.db.prepare("SELECT COUNT(*) AS n FROM routing_decisions WHERE task_id = ?").get(task2) as { n: number };
   expect(decisions.n).toBeGreaterThanOrEqual(2);
-  const row2 = shell.getByRole("region", { name: "Process list" }).getByRole("row").filter({ hasText: task2 });
+  const row2 = shell.getByRole("region", { name: "Process list" }).locator(`.sv-mission[data-pid="${task2}"]`);
   await row2.click();
   await expect(row2).toContainText(B);
-  await expect(row2).toContainText("COMPLETED");
+  await expect(row2).toContainText("Done");
   const { transcript: cooldown } = await aos("6-runtimes-show-fake-a", "runtimes", "show", A);
   expect(cooldown.toLowerCase()).toContain("cooldown");
   await label(page, "REAL + SIM-PROVIDER", caption("6-recovery").caption, { terminal: cooldown });

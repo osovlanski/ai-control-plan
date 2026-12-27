@@ -7,6 +7,7 @@
   font: 13px/1.6 var(--font-ui); color: var(--text-2); cursor: pointer; text-align: center;
 }
 .overview-switch button + button { border-left: 1px solid var(--line); }
+.overview-numbers { border-radius: var(--r-pill); }
 .overview-switch button:hover { color: var(--text); }
 .overview-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
 .overview-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -42,9 +43,5 @@
   .overview-switch { flex: 1 1 auto; min-width: 0; }
   .overview-switch button { flex: 1 1 0; min-height: 44px; padding: 6px 8px; }
   .overview-new { flex: none; justify-content: center; min-height: 44px; padding-inline: 12px; }
-  /* Processes is a full-height table: on a phone its header is only the switch row. The title stays for screen readers. */
-  :root.shell-overview .overview-head > h1 {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-  }
   .calm-actions .btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }
 }

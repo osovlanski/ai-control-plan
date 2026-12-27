@@ -9,10 +9,13 @@ import { StatusDot } from "../ui.js";
 import { Inspector } from "../board/Inspector.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import {
-  COLUMNS, KEYMAP, assistantStatus, clock, isTypingTarget, logLines, quotaFill, quotaPercent, sortRows, toRow,
+  COLUMNS, KEYMAP, assistantStatus, isTypingTarget, logLines, quotaFill, quotaPercent, sortRows, toRow,
   type ProcessRow, type Sort, type SortKey,
 } from "./model.js";
 import { readSession, readVerification, usePendingApprovals, useProcessDetails, useTabRead } from "./reads.js";
+import { MissionTubes, stateWords } from "./MissionTubes.js";
+import { Bead } from "../board/Bead.js";
+import { pulseGroup } from "../orbital.js";
 import { DetailTabs, TAB_REGION, type FilesData, type VerifyData } from "./DetailTabs.js";
 import { TABS, lastRunId, type TabId } from "./tabs.js";
 import { completeShellInput, parseShellInput, SHELL_COMMANDS, type ShellCommand } from "./commands.js";
@@ -39,10 +42,10 @@ const compositionLine = (c: Awaited<ReturnType<typeof composeFor>>): [string, st
 };
 
 /**
- * The Overview as a shell: top panel, process list, the selected task's event log and a command
- * line, keyboard first. Every key maps to a command the web already sends; nothing here is new API.
+ * The Overview as a shell: every mission as a tube of light, or as a table of numbers, then the chosen
+ * one's log and a command line, keyboard first. Every key maps to a command the web already sends; nothing here is new API.
  */
-export function ShellView({ active, workspace, repositories, onOpen }: { active: boolean; workspace: string | null; repositories: string[]; onOpen: (id: string) => void }) {
+export function ShellView({ active, numbers = false, repositories, onOpen }: { active: boolean; numbers?: boolean; repositories: string[]; onOpen: (id: string) => void }) {
   const [repository, setRepository] = useState(readRepository);
   const repoPath = repositories.includes(repository) ? repository : "";
   const repoName = repoPath ? repoPath.split(/[\\/]/).filter(Boolean).at(-1) ?? repoPath : null;
@@ -94,7 +97,7 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
   const lines = snapshot ? logLines(snapshot.events) : [];
 
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+    list.current?.querySelector('[aria-selected="true"], [aria-pressed="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [current?.pid]);
   const logEnd = useRef<HTMLOListElement>(null);
   useEffect(() => { logEnd.current?.lastElementChild?.scrollIntoView?.({ block: "nearest" }); }, [lines.length, current?.pid]);
@@ -125,6 +128,13 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
     if (!current) return;
     if (!focused) { setStatus(`${current.pid}: ${approvalLoading ? "reading approval state, try again" : "no approval pending"}`); return; }
     void act(`approve ${focused.requestId}`, () => api.approve(current.pid, focused.requestId, true));
+  };
+  const handOff = () => { if (current) void act(`handoff ${current.pid}`, () => api.handoff(current.pid)); };
+  const runNow = () => {
+    if (!current) return;
+    const wait = current.task.wait;
+    if (wait?.state !== "active") { setStatus(`${current.pid}: no active wait to run now`); return; }
+    void act(`run now ${current.pid}`, () => api.runNow(current.pid, wait.generation));
   };
   const askDeny = () => {
     if (!current) return;
@@ -266,13 +276,8 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
         a: approve,
         d: askDeny,
         c: () => current && setConfirm({ kind: "cancel", taskId: current.pid }),
-        h: () => current && void act(`handoff ${current.pid}`, () => api.handoff(current.pid)),
-        r: () => {
-          if (!current) return;
-          const wait = current.task.wait;
-          if (wait?.state !== "active") { setStatus(`${current.pid}: no active wait to run now`); return; }
-          void act(`run now ${current.pid}`, () => api.runNow(current.pid, wait.generation));
-        },
+        h: handOff,
+        r: runNow,
         "?": () => setHelp(v => !v),
         Escape: () => { if (help) setHelp(false); else if (inspecting) setInspecting(false); else if (detailTab !== "log") setDetailTab("log"); else setStatus(""); },
         // A tab key shows that tab: it leaves the Inspector, which has no tab of its own.
@@ -280,7 +285,8 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
       };
       const fn = keys[e.key];
       // Enter on a focused control (a sort header, a toggle) keeps its own meaning.
-      if (!fn || (e.key === "Enter" && e.target instanceof HTMLButtonElement)) return;
+      // A mission's own row is what Enter opens.
+      if (!fn || (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.classList.contains("sv-mission"))) return;
       e.preventDefault();
       if (busy && "adhrc".includes(e.key)) return;
       fn();
@@ -291,44 +297,17 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
 
   const sortBy = (key: SortKey) => setSort(s => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : 1 }));
   const confirmText = confirm?.kind === "deny"
-    ? `deny ${confirm.requestId} on ${confirm.taskId}? [y/n]`
-    : confirm ? `cancel ${confirm.taskId}? [y/n]` : "";
+    ? `deny ${confirm.requestId} on ${confirm.taskId}?`
+    : confirm ? `cancel ${confirm.taskId}?` : "";
 
   return <section className="shell-view" aria-label="Shell view">
-    <header className="sv-top" aria-label="Top panel">
-      <span className="sv-ws">agentic-os · {workspace ?? "…"}</span>
-      <label className="sv-repository">Repository <select aria-label="Repository" value={repoPath} disabled={busy} onChange={e => {
-        setRepository(e.target.value); writeRepository(e.target.value); setPreview(null);
-      }}>
-        <option value="">No repository</option>
-        {repositories.map(path => <option key={path} value={path}>{path}</option>)}
-      </select></label>
-      <ul className="sv-quota" aria-label="Assistants">
-        {assistants.map(a => {
-          const pct = quotaPercent(a);
-          const state = assistantStatus(a, cooldowns, now);
-          return <li key={a.id} title={pct === null ? "The provider reports no quota windows" : "Highest reported quota window"}>
-            <b>{a.id}</b>{" "}
-            {pct === null ? <span className="sv-muted">quota unknown</span> : <>
-              <span className="sv-bar" role="meter" aria-label={`${a.id} quota used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={quotaFill(pct)}>
-                <span className="sv-bar-fill" style={{ width: `${quotaFill(pct)}%` }} />
-              </span>
-              <span> {Math.round(pct)}%</span>
-            </>}
-            {state !== "ready" && <span className="sv-flag"> {state}</span>}
-          </li>;
-        })}
-        {!assistants.length && <li className="sv-muted">{unavailable.includes("Provider discovery") ? "assistants unavailable" : loading ? "reading assistants…" : "no assistants"}</li>}
-      </ul>
-      <span className={`sv-need ${needYou ? "is-on" : ""}`}>{loading ? "—" : needYou} need you</span>
-      <time className="sv-clock" dateTime={new Date(now).toISOString()}>{clock(new Date(now))}</time>
-    </header>
-
     {error && <p role="alert" className="sv-error">task read failed: {error}{tasks.length ? " · showing the last snapshot" : ""}</p>}
     {!!unavailable.length && <p role="status" className="sv-error">unavailable reads: {unavailable.join(", ")}</p>}
 
-    <div className="sv-procs" ref={list} aria-label="Process list" role="region" tabIndex={0}>
-      <table>
+    <div className={numbers || !rows.length ? "sv-procs" : "sv-procs is-tubes"} ref={list} aria-label="Process list" role="region" tabIndex={0}>
+      {!numbers ? rows.length > 0 && <MissionTubes rows={rows} details={details} tasks={tasks} selected={current?.pid} now={now}
+        onSelect={id => { setSelectedId(id); setConfirm(null); }} onInspect={id => { setSelectedId(id); setInspecting(true); }} />
+      : <table>
         <thead><tr>{COLUMNS.map(([key, label, wide]) => <th key={key} className={wide ? "sv-wide" : undefined} aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
           <button type="button" onClick={() => sortBy(key)}>{label}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}</button>
         </th>)}</tr></thead>
@@ -349,21 +328,21 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
             {r.cause ? <td className="sv-goal sv-cause" title={r.goal}>{r.cause}</td> : <td className="sv-goal" dir="auto">{r.goal}</td>}
           </tr>)}
         </tbody>
-      </table>
-      {!rows.length && <p className="sv-muted sv-empty">{loading ? "reading tasks…" : error ? "task list unavailable" : "no tasks. type a goal below and press Enter."}</p>}
+      </table>}
+      {!rows.length && <p className="sv-muted sv-empty">{loading ? "Reading missions…" : error ? "The missions can’t be read." : "Nothing here yet. Type a goal below and press Enter."}</p>}
     </div>
 
-    <div className="sv-detail" role="region" aria-label={inspecting ? "Inspector" : TAB_REGION[detailTab]}>
+    {rows.length > 0 && <div className="sv-detail" role="region" aria-label={inspecting ? "Inspector" : TAB_REGION[detailTab]}>
       {inspecting && current ? <>
-        <p className="sv-detail-head"><b>inspector</b> {current.pid} <span className="sv-muted">· Esc back</span></p>
+        <p className="sv-head"><button type="button" onClick={() => setInspecting(false)}>Back<kbd>Esc</kbd></button> <span className="sv-muted">{current.pid}</span></p>
         <Inspector key={current.pid} task={current.task} onOpen={() => onOpen(current.pid)} />
-      </> : <DetailTabs tab={detailTab} onTab={setDetailTab} pid={current?.pid ?? null} detail={snapshot?.detail}
+      </> : <DetailTabs state={current && <><Bead group={pulseGroup(current.rawState)} />{stateWords(current.state)}</>} tab={detailTab} onTab={setDetailTab} pid={current?.pid ?? null} detail={snapshot?.detail}
         hasRun={snapshot ? snapshot.detail.runs.length > 0 : null} context={snapshot ? snapshot.context : undefined}
         verify={verifyRead} files={filesRead}
         before={<>
-          {current && <p className="sv-meta" aria-label="Selected process">{rowMeta(current).map(([k, v]) => <span key={k}>{k} <b className={k === "ctx" && current.ctxStale ? "sv-stale" : dim(v)}>{v}</b></span>)}</p>}
-          {focused && <p className="sv-approval" role="group" aria-label="Focused approval">
-            approval.requested {focused.requestId}{pending.length > 1 ? ` (1 of ${pending.length})` : ""} · <kbd>a</kbd> approve <kbd>d</kbd> deny
+          {current && numbers && <p className="sv-meta" aria-label="Selected process">{rowMeta(current).map(([k, v]) => <span key={k}>{k} <b className={k === "ctx" && current.ctxStale ? "sv-stale" : dim(v)}>{v}</b></span>)}</p>}
+          {focused && <p className={pending.length > 1 ? "sv-approval" : "sv-approval sr-only"} role="group" aria-label="Focused approval">
+            approval.requested {focused.requestId}{pending.length > 1 ? ` (1 of ${pending.length})` : ""}
           </p>}
           {approvalError && <p className="sv-error">approval state unavailable: {approvalError}</p>}
         </>}
@@ -372,7 +351,16 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           : snapshot.unavailable.includes("Events") ? <p className="sv-error">event read unavailable</p>
           : !lines.length ? <p className="sv-muted">no events recorded</p>
           : <ol className="sv-log" ref={logEnd}>{lines.map(l => <li key={l.key}><time>{l.time}</time> <b>{l.type}</b> <bdi>{l.summary}</bdi></li>)}</ol>} />}
-    </div>
+      {current && <div className="sv-acts" role="group" aria-label="Mission actions">
+        {focused && <><button type="button" className="is-main" disabled={busy} onClick={approve}>Approve<kbd>a</kbd></button>
+          <button type="button" disabled={busy} onClick={askDeny}>Deny<kbd>d</kbd></button></>}
+        {current.task.wait?.state === "active" && <button type="button" disabled={busy} onClick={runNow}>Run now<kbd>r</kbd></button>}
+        {live && snapshot.detail.id === current.pid && <button type="button" disabled={busy} onClick={() => setConfirm({ kind: "cancel", taskId: current.pid })}>Stop<kbd>c</kbd></button>}
+        {current.state === "RUNNING" && <button type="button" disabled={busy} onClick={handOff}>Hand off<kbd>h</kbd></button>}
+        {!inspecting && <button type="button" onClick={() => setInspecting(true)}>Inspect<kbd>Enter</kbd></button>}
+        <button type="button" className="is-link" onClick={() => onOpen(current.pid)}>Open mission</button>
+      </div>}
+    </div>}
 
     <form className="sv-cmd" aria-label="Command line" onSubmit={e => { e.preventDefault(); void enter(); }}>
       <label htmlFor="sv-cmd-input">agentic-os [{repoName ?? "no repo: route only"}]$</label>
@@ -386,15 +374,6 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
         }} />
       <span id="sv-cmd-help" className="sv-hint">{line.trimStart().startsWith(":") ? "[Tab] complete command" : "[Tab] route preview"}</span>
     </form>
-    <nav className="sv-shortcuts" aria-label="Shell shortcuts">
-      <button type="button" onClick={() => input.current?.focus()}>New goal</button>
-      <button type="button" onClick={() => void runCommand({ kind: "list" })}>Tasks</button>
-      <button type="button" onClick={() => void runCommand({ kind: "inbox" })}>Inbox</button>
-      <button type="button" onClick={() => void runCommand({ kind: "approve" })} disabled={!focused || busy}>Approve</button>
-      <button type="button" onClick={() => void runCommand({ kind: "deny" })} disabled={!focused || busy}>Deny</button>
-      <button type="button" onClick={() => void runCommand({ kind: "stop" })} disabled={!current || busy}>Stop</button>
-      <button type="button" onClick={() => void runCommand({ kind: "help" })}>Help</button>
-    </nav>
     {preview && <div className="sv-preview-pane"><p className="sv-preview" aria-label="Route preview">
       route → <b>{preview.chosen ?? "no eligible assistant"}</b> · {preview.rule}{preview.composition && ` · ${preview.composition}`} · task {preview.taskId}
     </p>
@@ -403,7 +382,41 @@ export function ShellView({ active, workspace, repositories, onOpen }: { active:
           spec={preview.composed.preview.specDraft} digest={preview.composed.preview.compositionDigest} resynced={preview.composed.preview.resynced} />
       </section>}
     </div>}
-    <div className="sv-status" role="status">{confirmText || status} {restartOffered && current && snapshot?.detail.id === current.pid && <Restart key={restartOffered.key} taskId={current.pid} busy={busy || restartOffered.checking} onRestart={() => { void act(`restart ${current.pid}`, () => api.restart(current.pid)); }} />}</div>
+    <div className="sv-status" role="status">{confirmText || status} {confirm && <><button type="button" onClick={() => confirmNow(true)}>Yes<kbd>y</kbd></button> <button type="button" onClick={() => confirmNow(false)}>No<kbd>n</kbd></button></>}{restartOffered && current && snapshot?.detail.id === current.pid && <Restart key={restartOffered.key} taskId={current.pid} busy={busy || restartOffered.checking} onRestart={() => { void act(`restart ${current.pid}`, () => api.restart(current.pid)); }} />}</div>
+
+    <div className="sv-foot">
+      <div className="sv-top" role="group" aria-label="Repository and agents">
+        <label className="sv-repository">Repository <select aria-label="Repository" value={repoPath} disabled={busy} onChange={e => {
+          setRepository(e.target.value); writeRepository(e.target.value); setPreview(null);
+        }}>
+          <option value="">No repository</option>
+          {repositories.map(path => <option key={path} value={path}>{path}</option>)}
+        </select></label>
+        <ul className="sv-quota" aria-label="Assistants">
+          {assistants.map(a => {
+            const pct = quotaPercent(a);
+            const state = assistantStatus(a, cooldowns, now);
+            return <li key={a.id} title={pct === null ? "The provider reports no quota windows" : "Highest reported quota window"}>
+              <b>{a.id}</b>{" "}
+              {pct === null ? <span className="sv-muted">quota unknown</span> : <>
+                <span className="sv-bar" role="meter" aria-label={`${a.id} quota used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={quotaFill(pct)}>
+                  <span className="sv-bar-fill" style={{ width: `${quotaFill(pct)}%` }} />
+                </span>
+                <span> {Math.round(pct)}%</span>
+              </>}
+              {state !== "ready" && <span className="sv-flag"> {state}</span>}
+            </li>;
+          })}
+          {!assistants.length && <li className="sv-muted">{unavailable.includes("Provider discovery") ? "assistants unavailable" : loading ? "reading assistants…" : "no assistants"}</li>}
+        </ul>
+      </div>
+      <nav className="sv-shortcuts" aria-label="Shell shortcuts">
+        <button type="button" onClick={() => input.current?.focus()}>New goal</button>
+        <button type="button" onClick={() => void runCommand({ kind: "list" })}>Tasks</button>
+        <button type="button" onClick={() => void runCommand({ kind: "inbox" })}>Inbox</button>
+        <button type="button" onClick={() => void runCommand({ kind: "help" })}>Help</button>
+      </nav>
+    </div>
 
     {help && <div className="sv-help" role="dialog" aria-label="Keys">
       <p><b>commands</b> <span className="sv-muted">· Esc closes · plain text remains a goal</span></p>
