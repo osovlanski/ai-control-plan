@@ -14,6 +14,8 @@ export interface Workspace {
   execution?: { agentUser: boolean };
   /** 2.54: whether a start hands the planned effort to a Claude Code agent. Absent on older planes: treat as false. */
   routing?: { appliesEffort: boolean };
+  /** Absent on older planes and the public projection. */
+  scheduler?: { enabled: boolean };
 }
 
 /** What `POST /api/tasks/:id/start` may additionally confirm (API 2.14): the plane refuses `route_changed` on a mismatch. */
@@ -916,7 +918,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ winnerRunId, reason }),
     }),
-  scores: () => req<AssistantScore[]>("/api/scores"),
   sessions: (taskId: string) => req<SessionSummary[]>(`/api/tasks/${taskId}/sessions`),
   taskContext: (id: string) => req<TaskContext>(`/api/tasks/${id}/context`),
   session: (id: string) => req<SessionDetail>(`/api/sessions/${id}`),
@@ -1195,16 +1196,6 @@ export interface Comparison {
   competitors: Competitor[];
 }
 
-export interface AssistantScore {
-  assistantId: string;
-  runs: number;
-  successRate: number;
-  medianDurationMs?: number;
-  medianTokens?: number;
-  testPassRate?: number;
-  failovers: number;
-  errors: number;
-}
 import { AuthExpiredError, emitAuthExpired } from "./auth.js";
 import { csrfHeaders } from "./auth/remote.js";
 import { noteRateLimited, readGateRemaining, retryAfterSeconds, sharedRead } from "./read-budget.js";

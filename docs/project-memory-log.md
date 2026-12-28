@@ -1904,6 +1904,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Gone: the three pillars and the introduction's second paragraph, which the steps already say. Every caveat about skipped checks and provider completion is still there.
 - The sheets come from `apps/web/orbit/tiles.py`, which also makes the small one beside About in Settings.
 
+## 2026-12-28: About says what is on here, and nothing else
+
+- itay asked whether the statuses of the four layers were right, and what the three lines under them had to do with About.
+- The list was written by hand and had gone stale: Cursor stood as implemented while its adapter is a scaffold, splitting and automatic installs as planned, model choice as shadow only. A hand-written list would go stale again, so `about-layers.ts` reads each state the plane serves (workspace, agents, autopilot, installed apps). Only what the plane cannot know about itself stays fixed: always there, only watches, set up on the server, not built.
+- A failed read is its own state. It is never shown as on or off.
+- Gone with their code: the live charts, the list of 16 areas, the table that compared the system to Linux, and links the menu already has. "Missions created per day" and "Routing outcomes" were drawn nowhere else. `GET /api/scores` still serves the second one; no page reads it now.
+
 ## 2026-12-26: a review runs on the model and effort of its work's size (API 2.65)
 
 - First real Codex review on the box (AG-my47wqvf2, an 8-line change): 28 s, a true blocking finding, no config change. But it ran on the operator's own Codex default (`gpt-6.3-astra`), because the size rule left reviews out, and nothing recorded the model.

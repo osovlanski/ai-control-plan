@@ -20,7 +20,6 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(main).toBeFocused();
   const title = main.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("About Agentic OS. Four layers.");
-  await expect(main.getByText("One workspace to coordinate work across AI assistants, stay in control as it runs, and inspect the evidence behind the result.")).toBeVisible();
   // Each sheet of glass is a button, also where the sheets lie over one another.
   const stack = main.getByRole("list", { name: "Agentic OS layers, top to bottom" });
   await expect(stack.getByRole("button")).toHaveText(["Shell", "Kernel", "Drivers", "Services"]);
@@ -28,12 +27,12 @@ test("About supports keyboard navigation, history and direct reload without star
     await stack.getByRole("button", { name: layer }).locator("span").click();
     await expect(main.getByRole("region", { name: layer, exact: true })).toBeVisible();
   }
-  const architecture = main.getByRole("button", { name: "Architecture", exact: true });
-  const table = main.getByRole("table", { name: "Linux concepts and their Agentic OS counterparts" });
-  await expect(table).toHaveCount(0);
-  await architecture.press("Enter");
-  await expect(architecture).toHaveAttribute("aria-expanded", "true");
-  await expect(table).toBeVisible();
+  // The parts say what is on in this workspace, and a press says what a part is.
+  const shell = main.getByRole("region", { name: "Shell", exact: true });
+  const ideas = shell.getByRole("button", { name: "Ideas, On" });
+  await ideas.press("Enter");
+  await expect(ideas).toHaveAttribute("aria-pressed", "true");
+  await expect(shell.getByRole("status")).toHaveText("Ideas. A thought waits here until it is clear enough to start.");
   await main.getByRole("button", { name: "How a mission runs" }).click();
   await expect(title).toHaveText("About Agentic OS. From goal to proof.");
   const path = main.getByRole("list", { name: "From prompt to result" });
@@ -42,7 +41,7 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(main.getByRole("region", { name: /^Result: / })).toContainText("skipped checks are not passing checks");
   await page.reload();
   await expect(title).toHaveText("About Agentic OS. Four layers.");
-  await main.getByRole("navigation", { name: "Explore Agentic OS" }).getByRole("link", { name: "Inspect agents", exact: true }).click();
+  await page.getByRole("navigation", { name: "System", exact: true }).getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(`${h.origin}/#/agents`);
   await page.goBack();
   await expect(page).toHaveURL(`${h.origin}/#/about`);
@@ -55,25 +54,31 @@ test("About supports keyboard navigation, history and direct reload without star
   expect(h.built.tasks.list()).toHaveLength(0);
 });
 
-test("About keeps capability limits readable across desktop and mobile", async ({ context }, info) => {
+test("About reads what is on from the plane, and stays readable across desktop and mobile", async ({ context }, info) => {
   const errors: string[] = [];
   context.on("page", page => {
     page.on("pageerror", error => errors.push(error.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    // The plane answers 503 for a list of apps it has no link to: the browser logs it, the page says "Off here".
+    page.on("console", message => { if (message.type() === "error" && !message.location().url.endsWith("/api/installed-agents")) errors.push(message.text()); });
   });
   const page = await h.openApp(context);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${h.origin}/#/about`);
   const article = page.getByRole("article", { name: /^About Agentic OS/ });
-  await article.getByRole("button", { name: "What is ready and what is planned" }).click();
-  for (const [name, status] of [
-    ["Automatic model selection", "Shadow by default · activation gated"],
-    ["Automatic subtasks", "Planned"],
-    ["Agent plugins", "Partly implemented · broader support planned"],
-    ["Codex fallback", "Implemented · conditional"],
-  ]) {
-    await expect(article.getByRole("region", { name, exact: true })).toContainText(status!);
-  }
+  const stack = article.getByRole("list", { name: "Agentic OS layers, top to bottom" });
+  const parts = async (layer: string) => {
+    await stack.getByRole("button", { name: layer }).locator("span").click();
+    return article.getByRole("region", { name: layer, exact: true });
+  };
+  const kernel = await parts("Kernel");
+  await expect(kernel.getByRole("button", { name: "Composer, Off here" })).toBeVisible();
+  await expect(kernel.getByRole("button", { name: "Autopilot, Off here" })).toBeVisible();
+  await expect(kernel.getByRole("button", { name: "Model by scores, Only watches" })).toBeVisible();
+  const drivers = await parts("Drivers");
+  // This plane runs only a test agent: no real one is set up.
+  await drivers.getByRole("button", { name: "Claude Code, Off here" }).click();
+  await expect(drivers.getByRole("status")).toHaveText("Claude Code. It is not set up here.");
+  await expect((await parts("Shell")).getByRole("button", { name: "Apps, Off here" })).toBeVisible();
   for (const width of [1440, 900, 390, 375, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(article.getByRole("heading", { level: 1 })).toBeVisible();
@@ -88,39 +93,14 @@ test("About keeps capability limits readable across desktop and mobile", async (
   expect(errors).toEqual([]);
 });
 
-test("About V2 charts the live workspace from the board read, with text alternatives", async ({ context }) => {
-  const day = 86_400_000;
-  for (const [state, ago] of [["COMPLETED", 0], ["COMPLETED", 1], ["FAILED", 1], ["LIMIT_PAUSED", 0], ["CREATED", 20]] as const) {
-    const id = h.built.tasks.create({ goal: `${state} chart seed` }).taskId;
-    if (state !== "CREATED") {
-      h.built.tasks.transition(id, "ROUTING");
-      h.built.tasks.transition(id, "RUNNING");
-      h.built.tasks.transition(id, state);
-    }
-    // The page clock is the harness clock: date the seed against it, not the wall clock.
-    const created = new Date(h.clock.current.getTime() - ago * day - 3_600_000).toISOString();
-    h.db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(created, created, id);
-  }
+test("About never shows a failed read as on or off", async ({ context }) => {
+  // Before the app opens, like every outage in these specs: a later route misses reads of a page its service worker already controls.
+  await context.route("**/api/workspace", route => route.fulfill({ status: 503, json: { error: "Fixture outage" } }));
+  await context.route("**/api/autopilot/state", route => route.fulfill({ status: 503, json: { error: "Fixture outage" } }));
   const page = await h.openApp(context);
   await page.evaluate(() => { window.location.hash = "#/about"; });
-  const article = page.getByRole("article", { name: /^About Agentic OS/ });
-  await article.getByRole("button", { name: "This workspace, live" }).click();
-  const live = article.getByRole("region", { name: "This workspace, live" });
-  const states = live.getByRole("region", { name: "Missions by state" });
-  await expect(states.getByRole("img")).toHaveAccessibleName("5 missions: 1 needs you, 1 not started, 2 completed, 1 failed");
-  await expect(states.getByRole("listitem").filter({ hasText: "Completed" })).toContainText("2");
-  const daily = live.getByRole("region", { name: "Missions created per day" });
-  await expect(daily.getByRole("img")).toHaveAccessibleName(/^4 missions created in the last 14 days; busiest day .+ with 2\.$/);
-  await expect(daily).toContainText("1 older mission is outside the window.");
-  await expect(daily.getByRole("table")).toHaveAccessibleName("Missions created per day by current state");
-  const quota = live.getByRole("region", { name: "Agent quota" });
-  await expect(quota.getByRole("listitem").filter({ hasText: "fake-a" })).toContainText("Not reported by this adapter.");
-  // No run finished, so the telemetry has nothing to rate: an empty state, not 0%.
-  await expect(live.getByRole("region", { name: "Routing outcomes" })).toContainText("No finished runs in the last 30 days.");
-  await expect(live.getByRole("region", { name: "Scheduler" })).toContainText(/State\s*On · (not )?armed/);
-  await expect(live.getByRole("region", { name: "Not charted yet" })).toContainText("Cost and tokens across missions.");
-  await article.getByRole("button", { name: "What is ready and what is planned" }).click();
-  const scope = article.getByRole("region", { name: "What is ready and what is planned" });
-  await expect(scope.getByRole("img")).toHaveAccessibleName(/^16 areas: /);
-  expect(h.built.tasks.list()).toHaveLength(5);
+  const kernel = page.getByRole("region", { name: "Kernel", exact: true });
+  await expect(kernel.getByRole("button", { name: "Composer, Can't be read" })).toBeVisible();
+  await expect(kernel.getByRole("button", { name: "Autopilot, Can't be read" })).toBeVisible();
+  await expect(kernel.getByRole("button", { name: "Approvals, On" })).toBeVisible();
 });
