@@ -1936,6 +1936,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The table with its twelve columns and sorting is behind Show numbers, kept per browser (`agentic-os.processes-numbers`). Keys and commands did not change.
 - Approve, Deny, Run now, Stop, Hand off, Inspect and Open mission are now buttons on the chosen mission, and a confirm has Yes and No, so a phone can answer it.
 
+## 2026-12-27: a mission's work is told in chapters (Glass PR 11)
+
+The Missions chat shows the work as glass chapters: Looked, Changed, Ran, Checked, Asked, Problem. `shell/chapters.ts`
+groups the steps that `live-steps.ts` already builds, so there is no new API and nothing is summed up by a model. An edit
+counts only when it completed, and an answer to a request is not claimed, because the events do not record one. The request's
+card stays outside the chapters, so nothing can fold it away. "Show steps" still has the exact order. The signs come from
+`apps/web/orbit/signs.py`.
+
 ## 2026-12-27: the phone's menu is at the foot of the screen (Glass PR 10)
 
 - itay chose it: the glass mockups drew it there, and the app had it as a row above the page that scrolled away. Same five links, same side menu on a desktop.

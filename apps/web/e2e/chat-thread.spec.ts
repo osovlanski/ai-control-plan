@@ -116,7 +116,7 @@ test("a message to a finished mission continues its chat as a new mission on the
   // The new mission's page shows the chat: the earlier mission as a turn above (what you asked and a way
   // back into it), and the route chip says why it stayed on fake-b.
   const thread = shell.getByRole("navigation", { name: "This chat" });
-  await expect(thread).toContainText("This chat · 2 missions");
+  await thread.getByRole("button", { name: "1 earlier in this chat" }).click();
   await expect(thread.locator(".chat-turn-user")).toHaveText("Add a health endpoint");
   await expect(thread.getByRole("link", { name: "Open mission: Add a health endpoint" })).toHaveAttribute("href", `#/shell/${first!.id}`);
   await expect(shell.getByRole("heading", { name: "Now add a test for it" })).toBeVisible();

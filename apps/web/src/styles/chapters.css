@@ -1,0 +1,103 @@
+/* A mission's work in glass chapters, in the Missions chat. Tokens only (tokens.css); loaded after live-steps.css.
+   One markup, three shapes by the room it has: tiles while all are folded; a row of tabs over one panel where it is
+   narrow; and panels side by side, the open one wide, where there is room. */
+
+.chapters-box { container-type: inline-size; width: 100%; }
+.chapters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.chapters section { min-width: 0; }
+.chapter-head { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 72px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--line-strong);
+  border-radius: 20px; background: color-mix(in srgb, var(--surface-solid) 82%, transparent); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.chapter-head:hover { background: var(--surface-solid); }
+.chapter-head:focus-visible, .chapter-bars button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chapter-head img { flex: none; width: 50px; height: 50px; object-fit: contain; }
+.chapter-head > span { min-width: 0; }
+.chapter-head b, .chapter-head small { display: block; line-height: 1.3; }
+.chapter-head b { font-size: 16px; font-weight: 600; }
+.chapter-head small { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.is-bad .chapter-head small { color: var(--tone-failed); }
+.is-now .chapter-head { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* one open, little room: tabs, and the panel under them */
+.has-open { display: flex; flex-wrap: wrap; }
+.has-open .chapter { display: contents; }
+.has-open .chapter-head { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; min-height: 84px; padding: 6px 2px; text-align: center; }
+.has-open .chapter-head img { width: 42px; height: 42px; }
+.has-open .chapter-head b { font-size: 13px; font-weight: 500; }
+.has-open .chapter-head { position: relative; }
+.has-open .chapter-head small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.has-open .is-open .chapter-head { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.chapter-body { order: 1; flex: 0 0 100%; box-sizing: border-box; display: grid; gap: 12px; align-content: start; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--line-strong); border-radius: 22px;
+  background: color-mix(in srgb, var(--surface-solid) 82%, transparent); animation: chapter-in .28s var(--ease); }
+@keyframes chapter-in { from { opacity: 0; } }
+.chapter-sub { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* one open, room enough: side by side */
+@container (min-width: 820px) {
+  .chapters:not(.has-open) { display: flex; justify-content: center; }
+  .chapters:not(.has-open) .chapter { flex: 0 1 260px; }
+  .chapters:not(.has-open) .chapter-head { min-height: 100px; gap: 10px; padding: 10px 14px; border-radius: 24px; }
+  .chapters:not(.has-open) .chapter-head img { width: 64px; height: 64px; }
+  .chapters:not(.has-open) .chapter-head b { font-size: 17px; }
+  .chapters:not(.has-open) .chapter-head small { font-size: 14px; }
+  .has-open { flex-wrap: nowrap; gap: 10px; }
+  .has-open .chapter { display: flex; flex: 0 0 118px; flex-direction: column; box-sizing: border-box; min-height: 380px; border: 1px solid var(--line-strong); border-radius: 24px;
+    background: color-mix(in srgb, var(--surface-solid) 82%, transparent); }
+  .has-open .chapter.is-open { flex: 1 1 0; }
+  .has-open .chapter.is-now { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .has-open .chapter-head, .has-open .is-open .chapter-head { border: 0; box-shadow: none; background: none; border-radius: 24px; }
+  .has-open .chapter:not(.is-open) .chapter-head { flex: 1; gap: 14px; padding: 10px 6px; }
+  .has-open .chapter:not(.is-open) .chapter-head:hover { background: var(--surface); }
+  .has-open .chapter:not(.is-open) .chapter-head img { width: 84px; height: 84px; }
+  .has-open .chapter-head b { font-size: 16px; font-weight: 600; }
+  .has-open .chapter-head small { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: 13px; }
+  .has-open .is-open .chapter-head { flex: none; flex-direction: row; justify-content: flex-start; gap: 16px; min-height: 0; padding: 12px 20px 6px; text-align: left; }
+  .has-open .is-open .chapter-head img { width: 88px; height: 88px; }
+  .has-open .is-open .chapter-head b { font-size: 22px; }
+  .has-open .is-open .chapter-head small { font-size: 15px; }
+  .chapter-body { flex: 1; padding: 4px 22px 20px; border: 0; background: none; }
+  .chapter-sub { display: none; }
+}
+
+/* ---- what is inside ---- */
+.chapter-files { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.chapter-files li { display: flex; align-items: baseline; gap: 12px; min-height: 32px; font-size: 15px; }
+.chapter-files bdi { min-width: 0; overflow-wrap: anywhere; }
+.chapter-files small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
+.chapter-more { margin: 0; font-size: 13px; color: var(--text-2); }
+.chapter-bars { display: grid; max-height: 230px; margin: 0 -8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.chapter-bars button { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 8px; border: 0; border-radius: 10px;
+  background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.chapter-bars button:hover, .chapter-bars button[aria-pressed="true"] { background: var(--surface); }
+.chapter-bars bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chapter-bars small { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chapter-bar { display: flex; gap: 2px; height: 14px; max-width: 240px; }
+.chapter-bar i, .chapter-bar u { display: block; border-radius: 7px; background: linear-gradient(color-mix(in srgb, white 50%, transparent), transparent 50%, color-mix(in srgb, black 18%, transparent)) var(--tone-complete); }
+.chapter-bar u { background-color: var(--tone-failed); }
+.chapter-rows { list-style: none; margin: 0 -8px; padding: 0; }
+.chapter-body button.live-row { border: 0; background: none; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.chapter-body button.live-row:hover { background: var(--surface); }
+.chapter-body button.live-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chapter-body .live-code pre { max-height: 250px; }
+.chapter-asked { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.chapter-asked p { margin: 0; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chapter-asked small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.chapter-asked pre { margin: 8px 0 0; }
+
+/* ---- the chat around them: the words stay in one column, the chapters may be wider ---- */
+.shell-chat { max-width: 1036px; }
+.shell-chat > .shell-mission-bar, .shell-chat > :is(.shell-dock, .shell-followup-off), .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note,
+  .mission-conversation.is-chat > :not(.chapters-box) { width: 100%; max-width: 780px; margin-inline: auto; box-sizing: border-box; }
+.chat-reply.has-lead { display: grid; gap: 12px; width: fit-content; max-width: 100%; min-width: 0; }
+.chat-reply.has-lead:has(.rich-code), .chat-reply.has-lead > .rich-text { width: auto; }
+.shell-workspace .shell-messages .chat-lead { margin: 0; padding: 0; border: 0; font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em;
+  color: var(--text); overflow-wrap: anywhere; white-space: normal; }
+.shell-workspace .shell-messages .chat-reply.is-short p { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+.chat-earlier { display: flex; align-items: center; gap: 6px; justify-self: center; min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; color: var(--text-2);
+  font: inherit; font-size: 14px; cursor: pointer; }
+.chat-earlier:hover { background: var(--surface); color: var(--text); }
+.chat-earlier:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .shell-workspace .shell-messages .chat-lead, .shell-workspace .shell-messages .chat-reply.is-short p { font-size: 24px; }
+  .chapter-bars button { grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce) { .chapter-body { animation: none; } }

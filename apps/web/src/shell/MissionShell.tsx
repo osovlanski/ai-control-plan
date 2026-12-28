@@ -2,7 +2,9 @@ import { ProjectPlan } from "./ProjectPlan.js";
 import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
 import { ApprovalCard, RememberedApprovals } from "./ApprovalCard.js";
 import { LiveSteps } from "./LiveSteps.js";
-import { filesChanged } from "./live-steps.js";
+import { Chapters } from "./Chapters.js";
+import { chapterNow, missionChapters, splitLead } from "./chapters.js";
+import { filesChanged, liveSteps } from "./live-steps.js";
 import { useApprovals } from "./useApprovals.js";
 import { useEffect, useRef } from "react";
 import type { Snapshot } from "../board/Inspector.js";
@@ -60,8 +62,8 @@ export function showTurn(turn: HTMLElement) {
 export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - added - 240;
 
 /**
- * One mission as a chat turn: what you asked, one line that says what the agent does or did (LiveSteps), then
- * its answer. The steps and their code are one press away, so a one-line answer reads as one line.
+ * One mission as a chat turn: what you asked, its work in a few chapters, one line that says how it stands
+ * (LiveSteps), then its answer. The steps in order and their code are one press away.
  */
 export function MissionConversation({ task, snapshot, onChanged, detailsOpen, onToggleDetails }: {
   task: Mission; snapshot: Snapshot | null; onChanged: () => void; detailsOpen: boolean; onToggleDetails: () => void;
@@ -105,8 +107,12 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   const switched = takeover(runs);
   // The model and effort stay beside the agent, while it works and after.
   const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : [])].filter(Boolean);
-  const facts = [next, runDuration(run), filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""].filter(Boolean);
-  return <div className="mission-conversation is-chat">
+  const steps = liveSteps(snapshot?.events ?? [], finished);
+  const chapters = missionChapters({ steps, events: snapshot?.events ?? [], verification: finished ? verification : null, summary: finished ? summary : null, pending: pending.length });
+  const now = effective === "RUNNING" ? chapterNow(steps) : effective === "FAILED" ? { id: "wrong" as const, live: null } : null;
+  // The chapters say how many files changed and how the checks went, so the line does not say it again.
+  const facts = [next, runDuration(run), ...(chapters.length ? [] : [filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""])].filter(Boolean);
+  return <div ref={turn} className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
     {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
       <strong>No eligible assistant</strong>
@@ -118,16 +124,22 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
     </div>
+    <Chapters chapters={chapters} now={now} finished={finished} pending={pending.length > 0} verification={finished ? verification : null}
+      onAsk={() => {
+        const card = turn.current?.querySelector<HTMLElement>(".shell-approval");
+        card?.scrollIntoView({ block: "nearest" });
+        card?.querySelector<HTMLElement>("button, input, textarea")?.focus({ preventScroll: true });
+      }} />
     <div className="chat-turn chat-turn-agent">
       <div className="chat-turn-body">
         {switched && <p className="chat-takeover">{switched}</p>}
         {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
           <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
-            since={run?.started_at} facts={facts} agent={agent} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
+            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
         <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
-            : reply ? <RichText text={reply.text} className={isShort(reply.text) ? "chat-reply is-short" : "chat-reply"} />
+            : reply ? <Reply text={reply.text} />
             : finished && <p className="chat-waiting">No agent reply recorded.</p>}
         </div>
         {snapshot && <ProjectPlan events={snapshot.events} />}
@@ -139,5 +151,10 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
   </div>;
 }
 
-/** A one-line answer is set larger, so "1 + 1 = 2." reads as the answer and not as a caption. */
-const isShort = (text: string) => text.length <= 80 && !text.includes("\n");
+/** A one-line answer, or the short first sentence of a longer one, is set larger: it is the answer, not a caption. */
+function Reply({ text }: { text: string }) {
+  if (text.length <= 80 && !text.includes("\n")) return <RichText text={text} className="chat-reply is-short" />;
+  const split = splitLead(text);
+  if (!split) return <RichText text={text} className="chat-reply" />;
+  return <div className="chat-reply has-lead"><p className="chat-lead" dir="auto">{split.lead}</p><RichText text={split.rest} /></div>;
+}

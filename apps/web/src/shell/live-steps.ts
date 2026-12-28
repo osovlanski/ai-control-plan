@@ -17,6 +17,8 @@ export interface LiveStep {
   state: "working" | "done" | "failed";
   added?: number;
   removed?: number;
+  /** The file an edit touched. */
+  path?: string;
   /** The words of a thought, a note or an error, when the title does not already say all of it. */
   text?: string;
   block?: CodeBlock;
@@ -116,7 +118,7 @@ function toolStep(id: string, started: TaskEvent, result: TaskEvent | undefined,
   if (EDIT.test(tool)) {
     const lines = editLines(tool, input), name = path ? fileName(path) : "files";
     const added = lines.filter(l => l.sign === "+").length, removed = lines.filter(l => l.sign === "-").length;
-    return { ...base, kind: "edit", title: failed ? `Could not edit ${name}` : `Edited ${name}`, live: `Editing ${name}`,
+    return { ...base, kind: "edit", title: failed ? `Could not edit ${name}` : `Edited ${name}`, live: `Editing ${name}`, ...(path ? { path } : {}),
       ...(failed ? {} : { added, removed }), ...(lines.length ? { block: block(path, lines) } : {}) };
   }
   if (RUN.test(tool)) {
@@ -132,9 +134,9 @@ function toolStep(id: string, started: TaskEvent, result: TaskEvent | undefined,
 
 function fileStep(id: string, e: TaskEvent): LiveStep {
   const payload = obj(e.payload), path = str(payload.path), name = fileName(path) || "a file", kind = str(payload.kind);
-  if (payload.ok === false) return { id, kind: "edit", title: `Could not edit ${name}`, live: `Editing ${name}`, state: "failed" };
+  if (payload.ok === false) return { id, kind: "edit", title: `Could not edit ${name}`, live: `Editing ${name}`, state: "failed", ...(path ? { path } : {}) };
   const lines = diffLines(str(payload.diff), kind);
-  return { id, kind: "edit", title: `${kind === "delete" ? "Deleted" : "Edited"} ${name}`, live: `Editing ${name}`, state: "done",
+  return { id, kind: "edit", title: `${kind === "delete" ? "Deleted" : "Edited"} ${name}`, live: `Editing ${name}`, state: "done", ...(path ? { path } : {}),
     ...(lines.length ? { added: lines.filter(l => l.sign === "+").length, removed: lines.filter(l => l.sign === "-").length, block: block(path, lines) } : {}) };
 }
 
