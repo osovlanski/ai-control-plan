@@ -98,8 +98,11 @@ export function agentsHeadline({ loaded, read, cooldownsRead, seats }: { loaded:
   if (!cooldownsRead) return "Who is free can't be read.";
   // "Enabled" is all an older plane says. It is not "Ready", and it is not a no either.
   if (seats.some((s) => s.standing === "Enabled")) return `${count(seats.length, "agent", "agents")}.`;
-  const ready = seats.filter((s) => s.standing === "Ready");
-  if (!ready.length) return "No agent is ready now.";
+  const standing = seats.filter((s) => s.standing === "Ready");
+  if (!standing.length) return "No agent is ready now.";
+  // An agent that has used up a limit passes the plane's checks, but it can't work: it is not one of the ready ones.
+  const ready = standing.filter((s) => s.room.tightest?.left !== 0);
+  if (!ready.length) return standing.length === 1 ? `${standing[0]!.name} has nothing left.` : "Nothing is left right now.";
   const current = ready.filter((s) => s.room.tightest?.left && !s.room.old).sort((a, b) => b.room.tightest!.left! - a.room.tightest!.left!);
   const [best, next] = current;
   if (best && !next) return `${best.name} has ${best.room.tightest!.left}% left.`;
@@ -111,6 +114,22 @@ export function agentsHeadline({ loaded, read, cooldownsRead, seats }: { loaded:
 export function silentText(seats: readonly Seat[]): string {
   const silent = seats.filter((s) => !s.room.tightest).length;
   return silent ? `${count(silent, "agent has", "agents have")} no reading of what is left.` : "";
+}
+
+/** Who has used up a limit, and until when. The sentence leaves them out, so this line says where they are. */
+export function spentText(seats: readonly Seat[], now = Date.now()): string {
+  return seats.filter((s) => s.standing === "Ready" && s.room.tightest?.left === 0)
+    .map((s) => `${s.name} has nothing left${s.room.tightest!.resetsAt ? `, and fills up again ${whenText(s.room.tightest!.resetsAt, now)}` : ""}.`).join(" ");
+}
+
+/**
+ * The agents that can work, and the ones nobody signed in to. An agent in the config with no sign-in can't take a
+ * mission, so it gets no glass: the Agents page names it in one line, and Settings leaves it out. When none is
+ * signed in they all keep their glass, because then that is the news.
+ */
+export function splitSeats<T extends { a: Pick<Assistant, "lifecycle"> }>(seats: readonly T[]): { working: T[]; signedOut: T[] } {
+  const out = (s: T) => s.a.lifecycle?.auth.state === "missing";
+  return seats.every(out) ? { working: [...seats], signedOut: [] } : { working: seats.filter((s) => !out(s)), signedOut: seats.filter(out) };
 }
 
 /** Names from the plane's catalogue. Two agents of one kind keep their ids, so they can be told apart. */

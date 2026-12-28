@@ -164,8 +164,8 @@ test.describe("private link", () => {
     await signIn(page);
     await workerControls(page);
     await expect(page.getByRole("navigation", { name: "System" })).toBeVisible();
-    await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByRole("main").getByRole("region", { name: "Account" }).getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menu", { name: "Account" }).getByRole("menuitem", { name: "Sign out" }).click();
     await expect(page.getByText("You are signed out.")).toBeVisible();
     expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
     await signIn(page);

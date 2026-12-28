@@ -1791,6 +1791,13 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - `useApprovals` holds what used to live in the conversation (pending, remembered, respond), so the home and the chat answer the same way.
 - A failed or pending read must never read as "All clear". `homeHeadline` is the one place that says the sentence, and its test covers this.
 
+## 2026-12-28: an agent nobody signed in to has no glass
+
+- itay asked why "Codex via OpenRouter" stood on Agents and Settings. It is in the server's own config and has no key, so it can never take a mission, and it took a third of the page. His answer on 2026-12-28: OpenRouter is not a model of its own, so it gets a separate heading on the page. That is later work; until then it is the line below, and the server's config stays as it is.
+- An agent whose sign-in is `missing` is one line under the glasses on Agents, still a press away, and is left out of Settings. A sign-in that `expired` was in use and keeps its glass. When no agent is signed in, all keep it.
+- "Ready" in the page's sentence no longer counts an agent with nothing left: the plane's readiness does not look at limits, so Claude Code stood as ready at 0%.
+- Sign out is in the account menu only, and the menu says the workspace's name once. itay may later want to switch to another sign-in email: that belongs in this menu, and nothing is built for it.
+
 ## 2026-12-26: Agents are glass vessels (Glass PR 4)
 
 - itay picked "glass vessels" over dials from two clickable versions, for this page only.

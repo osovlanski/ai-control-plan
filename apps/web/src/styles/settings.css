@@ -8,7 +8,7 @@
 .settings-card a { color: var(--accent); }
 .settings-card > a { display: inline-flex; align-items: center; min-height: 32px; margin-top: auto; font-size: 14px; text-decoration: none; }
 .settings-card > a:hover { text-decoration: underline; }
-.settings-page :is(a, .settings-signout):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-page a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings-card .settings-big { font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--text); }
 .settings-page .settings-fine { font-size: 14px; color: var(--text-3); }
 .settings-colour { grid-column: 1 / -1; }
@@ -36,16 +36,13 @@
 .settings-more img { flex: none; width: 116px; height: 72px; }
 .settings-more ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .settings-more li > a { display: inline-block; padding: 4px 0; font-size: 17px; font-weight: 500; }
-.settings-card .settings-signout { min-height: 44px; margin-top: auto; border-radius: 14px; font-family: inherit; cursor: pointer; }
 
 /* The page's own width decides, not the window's. */
 @container (min-width: 760px) {
   .settings-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .settings-card { grid-column: span 2; }
   .settings-colour { grid-column: 1 / -1; }
-  .settings-agents { grid-column: span 4; }
-  /* Without an account to sign out of, the last card takes its place too. */
-  .settings-scheduler + .settings-more { grid-column: span 4; }
+  .settings-agents, .settings-more { grid-column: span 4; }
 }
 @media (max-width: 760px) {
   .settings-page > * + * { margin-top: 14px; }

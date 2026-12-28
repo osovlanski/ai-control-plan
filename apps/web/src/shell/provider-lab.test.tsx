@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProviderLabDecision } from "../api.js";
 import { decisionsByBrand, providerBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
-import { accessLabel, avatarLetter, UserMenu } from "./UserMenu.js";
+import { avatarLetter, UserMenu } from "./UserMenu.js";
 import { RemoteSessionContext } from "../auth/remote-session.js";
 
 const decision = (model: string): ProviderLabDecision => ({
@@ -30,10 +30,7 @@ describe("Provider Lab brands", () => {
 });
 
 describe("Account menu", () => {
-  it("labels the access mode and the avatar letter", () => {
-    expect(accessLabel(false, false)).toBe("Local workspace");
-    expect(accessLabel(false, true)).toBe("Private link");
-    expect(accessLabel(true, true)).toBe("Public read-only access");
+  it("takes the avatar letter from the workspace", () => {
     expect(avatarLetter("personal")).toBe("P");
     expect(avatarLetter("  ")).toBe("·");
     expect(avatarLetter(null)).toBe("·");
@@ -43,7 +40,8 @@ describe("Account menu", () => {
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("<strong>personal</strong>");
-    expect(html).toContain("Local workspace");
+    // The name is all it says: how this browser reached the plane is no news to the person who opened it.
+    expect(html).toContain('aria-label="Account: personal"');
     expect(html).not.toContain("Sign out");
     const remote = renderToStaticMarkup(<RemoteSessionContext.Provider value={{ signOut: () => {} }}><UserMenu workspace="personal" /></RemoteSessionContext.Provider>);
     expect(remote).not.toContain("Sign out"); // only inside the open menu

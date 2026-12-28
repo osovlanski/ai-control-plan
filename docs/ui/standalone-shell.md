@@ -94,8 +94,8 @@ the agents that can run it, and its version with whether it is pinned. The words
 furthest thing it can do. An effect the page does not know is named and never called local. The switch asks
 Cockpit through the plane as before, and the page shows what the plane reads back.
 **Settings** is glass cards: the colour themes as globes, the workspace with its repositories, the agents in
-the same glasses as on their own page, the scheduler with the next run, Sign out (remote mode) and the pages
-off the rail. It reads each of these once, when it opens, and writes only the theme, in this browser.
+the same glasses as on their own page, the scheduler with the next run, and the pages off the rail. Sign out
+(remote mode) is in the account menu only. It reads each of these once, when it opens, and writes only the theme, in this browser.
 
 **About** (Glass PR 9) shows one thing at a time: the four layers as sheets of glass with the chosen one's parts
 beside them, or the five steps of a mission as one globe that clears on the way. The live workspace, the

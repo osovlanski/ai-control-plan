@@ -114,9 +114,6 @@
   position: absolute; z-index: 40; left: 0; right: 0; bottom: calc(100% + 6px); display: grid; gap: 2px; padding: 6px;
   border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--surface-solid); box-shadow: 0 12px 32px var(--shadow);
 }
-.os-user-menu-head { display: grid; gap: 2px; padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.os-user-menu-head strong { font-weight: 500; overflow-wrap: anywhere; }
-.os-user-menu-head span { font-size: 11px; color: var(--text-2); }
 .os-user-menu-list [role="menuitem"] {
   display: block; width: 100%; min-height: 36px; padding: 8px 10px; border: 0; border-radius: var(--r-1);
   background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer;

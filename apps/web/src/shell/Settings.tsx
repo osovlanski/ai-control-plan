@@ -3,9 +3,8 @@ import layer from "../assets/apps/layer.webp";
 import globe from "../assets/orbit/still.webp";
 import ring from "../assets/schedule/day-ring-small.webp";
 import { api, type SchedulerStatus, type Workspace } from "../api.js";
-import { useRemoteSession } from "../auth/remote-session.js";
 import { setTheme, THEMES, useTheme } from "../theme.js";
-import { agentSeats } from "./agent-room.js";
+import { agentSeats, splitSeats } from "./agent-room.js";
 import { whenWords } from "./day-clock.js";
 import { MISSION_SCHEDULED_PATH } from "./routes.js";
 import { partitionSchedules } from "./schedule-view.js";
@@ -51,11 +50,11 @@ function ThemePicker() {
   </fieldset>;
 }
 
-/** The agents as they stand on their own page, small. One that can't be read leaves the count the workspace gives. */
+/** The agents that can work, as they stand on their own page, small. One that can't be read leaves the count the workspace gives. */
 function AgentsCard({ workspace, pending }: { workspace: Workspace | null; pending: string }) {
   const seats = useOnce(async () => {
     const [agents, cooldowns, catalog] = await Promise.all([api.assistants(), api.cooldowns().catch(() => []), api.runtimeCatalog().catch(() => null)]);
-    return agentSeats(agents, cooldowns, catalog);
+    return splitSeats(agentSeats(agents, cooldowns, catalog)).working;
   });
   return <section className="settings-card settings-agents" aria-labelledby="settings-agents">
     <h2 id="settings-agents">Agents</h2>
@@ -86,7 +85,6 @@ function SchedulerCard() {
 
 /** Settings: how this workspace looks, what it holds, where its limits are, and the pages off the rail. */
 export function Settings({ workspace, error }: { workspace: Workspace | null; error: string | null }) {
-  const remote = useRemoteSession();
   const pending = error ? "Unavailable" : "Reading…";
   const repositories = workspace?.repoAllowlist ?? [];
   return <section className="settings-page" aria-label="Settings">
@@ -107,12 +105,6 @@ export function Settings({ workspace, error }: { workspace: Workspace | null; er
 
       <AgentsCard workspace={workspace} pending={pending} />
       <SchedulerCard />
-
-      {remote && <section className="settings-card" aria-labelledby="settings-account">
-        <h2 id="settings-account">Account</h2>
-        <p>You are signed in through the private link.</p>
-        <button type="button" className="btn settings-signout" onClick={remote.signOut}>Sign out</button>
-      </section>}
 
       <section className="settings-card settings-more" aria-labelledby="settings-more">
         <h2 id="settings-more">More pages</h2>

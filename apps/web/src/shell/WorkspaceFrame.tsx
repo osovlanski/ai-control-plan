@@ -42,7 +42,7 @@ export function WorkspaceFrame({ route, label, main, topbar, lead, aside = false
   const system = publicMode ? [] : NAVIGATION.system;
   // Four destinations on every screen size: the rail on desktop, one bottom row on phones.
   // The account block sits at the foot of the rail (an avatar in the top bar on phones). Sign out is
-  // in its menu and on the Settings page, remote mode only.
+  // in its menu, remote mode only.
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const spotlightTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {

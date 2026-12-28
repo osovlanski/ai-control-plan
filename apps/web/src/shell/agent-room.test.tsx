@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Assistant, AssistantLifecycle, RuntimeCatalog } from "../api.js";
-import { agentChain, agentNames, agentRoom, agentSeats, agentsHeadline, silentText, vesselWords, windowName, type Seat } from "./agent-room.js";
+import { agentChain, agentNames, agentRoom, agentSeats, agentsHeadline, silentText, spentText, splitSeats, vesselWords, windowName, type Seat } from "./agent-room.js";
 import { levelTop, Vessel } from "./Vessel.js";
 
 const NOW = Date.parse("2026-12-26T09:00:00Z");
@@ -88,6 +88,15 @@ describe("the page's sentence", () => {
     expect(say([seat("A", 10, "Not ready")])).toBe("No agent is ready now.");
   });
 
+  it("does not call an agent with nothing left ready, and says until when", () => {
+    expect(say([seat("A", 100), seat("B", null)])).toBe("B is ready.");
+    expect(say([seat("A", 100), seat("B", 40)])).toBe("B has 60% left.");
+    expect(say([seat("A", 100)])).toBe("A has nothing left.");
+    expect(say([seat("A", 100), seat("B", 100)])).toBe("Nothing is left right now.");
+    expect(spentText([seat("A", 100), seat("B", null), seat("C", 100, "Disabled")], NOW)).toMatch(/^A has nothing left, and fills up again at \d\d:\d\d.*\.$/);
+    expect(spentText([seat("A", 99)], NOW)).toBe("");
+  });
+
   it("never says who is free from a read that failed or did not finish", () => {
     const seats = [seat("A", 60), seat("B", 20)];
     expect(say([], { loaded: false })).toBe("Reading agents…");
@@ -148,6 +157,13 @@ describe("the checks", () => {
 });
 
 describe("the seats the Agents page and Settings share", () => {
+  it("leave out an agent nobody signed in to, unless that is all there is", () => {
+    const s = (id: string, state?: "ok" | "missing" | "expired") => ({ id, a: { lifecycle: state && { auth: { state } } as AssistantLifecycle } });
+    const names = (split: ReturnType<typeof splitSeats<ReturnType<typeof s>>>) => [split.working.map((x) => x.id), split.signedOut.map((x) => x.id)];
+    // A sign-in that ran out was in use, so it keeps its place.
+    expect(names(splitSeats([s("claude", "ok"), s("codex", "expired"), s("router", "missing"), s("old")]))).toEqual([["claude", "codex", "old"], ["router"]]);
+    expect(names(splitSeats([s("claude", "missing"), s("router", "missing")]))).toEqual([["claude", "router"], []]);
+  });
   const made = (id: string) => ({ id, provider: "codex", enabled: true, ...agent([reading("codex.primary", 30, 2)]) }) as unknown as Assistant;
   it("carry the catalogue's name and what is left, and only a cooldown that still holds", () => {
     const catalog = { runtimes: [{ provider: "codex", label: "Codex" }] } as unknown as RuntimeCatalog;

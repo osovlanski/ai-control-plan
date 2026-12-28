@@ -28,9 +28,10 @@ export function AgentPanel({ assistant: a, name, room, silence, standing, cooldo
     <div className="agent-about">
       <h2>{name}</h2>
       <p className="agent-line">{cooldown ? `Missions skip it until ${new Date(cooldown.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: ${cooldown.reason}`
-        : standing === "Ready" ? "Ready for missions."
+        : standing === "Ready" ? room.tightest?.left === 0 ? "Nothing left for now." : "Ready for missions."
         : standing === "Disabled" ? "New missions skip it. Running work is not stopped."
-        : standing === "Enabled" ? "Turned on in config." : "Missions skip it for now."}</p>
+        : standing === "Enabled" ? "Turned on in config."
+        : lifecycle?.auth.state === "missing" ? "Nobody signed in to it, so missions skip it." : "Missions skip it for now."}</p>
       {reasons.length > 0 && <ul className="agent-reasons" aria-label="Why not ready">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {lifecycle && <ul className="agent-chain" aria-label="Checks">{agentChain(lifecycle).map((l) => <li key={l.key} data-state={l.state}>
         <img src={BEAD[l.state]} alt="" width="18" height="18" /><span>{l.label}{l.note && <small>{l.note}</small>}</span></li>)}</ul>}

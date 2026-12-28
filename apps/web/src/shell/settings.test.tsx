@@ -38,10 +38,10 @@ describe("Settings", () => {
     expect(html.match(/type="radio"/g)).toHaveLength(5);
     for (const label of ["Abyss", "Ember", "Dawn", "Mist", "Match device"]) expect(html).toContain(label);
   });
-  it("offers Sign out in remote mode", () => {
+  it("leaves Sign out to the account menu, also in remote mode", () => {
     const html = renderToStaticMarkup(<RemoteSessionContext.Provider value={{ signOut: () => {} }}>
       <Settings workspace={workspace} error={null} />
     </RemoteSessionContext.Provider>);
-    expect(html).toContain(">Sign out</button>");
+    expect(html).not.toContain("Sign out");
   });
 });

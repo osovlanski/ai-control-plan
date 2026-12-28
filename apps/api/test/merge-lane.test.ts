@@ -279,7 +279,7 @@ describe("merge-lane: which pull requests wait for a click", () => {
     for (const f of ["api.ts", "TaskDetail.tsx", "TaskPlan.tsx", "task-reconcile.ts", "shell/MissionShell.tsx", "shell/chat-turn.ts", "shell/PriceProposals.tsx", "shell-view/ShellView.tsx", "shell-view/commands.ts", "shell-view/reads.ts"]) {
       expect(readFileSync(path.join(src, f), "utf8"), f).toMatch(WEB_APPROVAL);
     }
-    for (const f of ["main.tsx", "api.ts", "api-origin.ts", "public/api.ts", "public/PublicApp.tsx", "shell/UserMenu.tsx", "shell/Settings.tsx"]) {
+    for (const f of ["main.tsx", "api.ts", "api-origin.ts", "public/api.ts", "public/PublicApp.tsx", "shell/UserMenu.tsx"]) {
       expect(readFileSync(path.join(src, f), "utf8"), f).toMatch(WEB_SIGN_IN);
     }
   });
