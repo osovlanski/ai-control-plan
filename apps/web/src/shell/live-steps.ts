@@ -10,6 +10,8 @@ export interface CodeBlock { head: string; lines: CodeLine[]; /** Lines left out
 export type StepKind = "thought" | "note" | "read" | "search" | "edit" | "run" | "tool" | "asked" | "error";
 export interface LiveStep {
   id: string;
+  /** When it began; files read one after another began with the first. */
+  at?: string;
   kind: StepKind;
   title: string;
   /** The same step while it is the one being done, such as "Reading api.ts". */
@@ -159,7 +161,7 @@ export function liveSteps(events: readonly TaskEvent[], finished: boolean): Live
   const last = events.filter(e => e.type === "tool.started").at(-1);
   const out: LiveStep[] = [];
   for (const e of lone.size ? events.filter(e => lone.has(e) || steps.includes(e)) : steps) {
-    const id = `${e.run_id}:${e.seq}`;
+    const id = `${e.run_id}:${e.seq}`, count = out.length;
     if (lone.has(e)) out.push(toolStep(id, e, e, false));
     else if (isReasoning(e)) out.push(said(id, "thought", messageText(e)));
     else if (e.type === "message") { const text = replyText(messageText(e)); if (text.trim()) out.push(said(id, "note", text)); }
@@ -170,7 +172,7 @@ export function liveSteps(events: readonly TaskEvent[], finished: boolean): Live
       const before = out.at(-1);
       if (step.kind === "read" && before?.kind === "read" && step.state !== "failed" && before.state !== "failed" && step.block && before.block) {
         const files = [...before.block.lines, ...step.block.lines.filter(l => !before.block!.lines.some(b => b.text === l.text))];
-        out[out.length - 1] = { ...step, id: before.id, title: files.length > 1 ? `Read ${files.length} files` : step.title, block: block("Files", files) };
+        out[out.length - 1] = { ...step, id: before.id, ...(before.at ? { at: before.at } : {}), title: files.length > 1 ? `Read ${files.length} files` : step.title, block: block("Files", files) };
       } else out.push(step);
     }
     // Claude's edit is already a step with its lines; this event only confirms that it was saved.
@@ -181,6 +183,7 @@ export function liveSteps(events: readonly TaskEvent[], finished: boolean): Live
     }
     else if (e.type === "error") out.push({ id, kind: "error", title: stepLabel(e), live: "Thinking", state: "failed", text: e.summary });
     else out.push({ id, kind: "asked", title: stepLabel(e), live: "Thinking", state: "done" });
+    if (out.length > count) out[count] = { ...out[count]!, at: e.ts };
   }
   return out;
 }

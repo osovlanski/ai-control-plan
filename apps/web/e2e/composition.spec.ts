@@ -156,7 +156,7 @@ test.describe("Composer on", () => {
     const detail = await (await api.get(`/api/tasks/${task.id}`)).json();
     expect(detail.runs.map((r: { compositionRevisionId: string }) => r.compositionRevisionId)).toEqual([revisionId]);
 
-    await page.getByRole("region", { name: "Mission workspace" }).getByRole("link", { name: "Mission details" }).first().click();
+    await page.getByRole("region", { name: "Mission workspace" }).getByRole("link", { name: "Open all" }).first().click();
     await openTile(page, "Setup");
     const panel = page.locator(".comp-panel");
     await expect(panel).toBeVisible();

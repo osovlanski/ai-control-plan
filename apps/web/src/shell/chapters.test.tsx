@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../api.js";
 import { Chapters } from "./Chapters.js";
-import { chapterNow, isCheck, missionChapters, pathParts, splitLead } from "./chapters.js";
+import { Tube } from "./Tube.js";
+import { chapterNow, isCheck, missionChapters, pathParts, splitLead, stepTimes } from "./chapters.js";
 import { liveSteps } from "./live-steps.js";
 
 let seq = 0;
@@ -105,5 +106,27 @@ describe("the chapters on the page", () => {
     const waiting = draw(WORK.slice(0, -2), false, true);
     expect(waiting).not.toContain('aria-expanded="true"');
     expect(waiting).toContain("Needs you");
+  });
+});
+
+describe("the tube of every step", () => {
+  const timed = (at: string, event: TaskEvent): TaskEvent => ({ ...event, ts: `2026-12-27T12:00:${at}.000Z` });
+  const EVENTS = [timed("00", ev("message", { text: "Hm", kind: "reasoning" })), timed("02", call("a", "Read", { file_path: "/w/a.ts" })), timed("03", done("a")),
+    timed("04", call("b", "Read", { file_path: "/w/b.ts" })), timed("05", done("b")), timed("10", call("c", "Bash", { command: "pnpm test" })), timed("30", done("c"))];
+  const steps = liveSteps(EVENTS, true);
+  it("keeps the order, and gives a step the time until the next one", () => {
+    // Two files read one after another are one step, from the first of them.
+    expect(stepTimes(steps, "2026-12-27T12:00:40.000Z").map(t => [t.step.title, t.ms])).toEqual([["Hm", 2000], ["Read 2 files", 8000], ["Ran a command", 30000]]);
+  });
+  it("claims no time that was not recorded", () => {
+    expect(stepTimes(steps.map(({ at: _at, ...s }) => s), "").map(t => t.ms)).toEqual([0, 0, 0]);
+    expect(stepTimes(steps, "2026-12-27T11:00:00.000Z").at(-1)!.ms).toBe(0);
+  });
+  it("is one Tab stop that names every step, its place and its time", () => {
+    const html = renderToStaticMarkup(<Tube steps={steps} end="2026-12-27T12:00:40.000Z" />);
+    expect(html.match(/tabindex="0"/gi)).toHaveLength(1);
+    expect(html).toContain('aria-label="Step 3 of 3: pnpm test, 30 seconds"');
+    expect(html).toContain("3 steps in 40 seconds");
+    expect(renderToStaticMarkup(<Tube steps={[]} end="" />)).toBe("");
   });
 });

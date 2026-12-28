@@ -246,7 +246,7 @@ export async function openPanel(page: Page, tab: "Steps" | "Checks" | "Agent" | 
   await page.getByRole("group", { name: "Details to show" }).getByRole("button", { name: tab }).click();
 }
 
-/** Open one tile of Mission details (Time is open on arrival), and one of its folds. */
+/** Open one tile of Mission details (none is open on arrival), and one of its folds. */
 export async function openTile(page: Page, tile: "Time" | "Changes" | "Checks" | "Usage" | "Agent" | "Setup", fold?: string | RegExp) {
   const button = page.getByRole("group", { name: "Mission details" }).getByRole("button", { name: new RegExp(`^${tile}`) });
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();

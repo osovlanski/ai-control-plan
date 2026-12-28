@@ -57,7 +57,7 @@ export function HowItGotHere({ events, finished, verification, summary, agent, u
         </details>}
       </>}
       {tab === "Checks" && <>
-        <p className="how-verdict">{checks ? `${checks[0]!.toUpperCase()}${checks.slice(1)}` : "No checks were recorded"}</p>
+        <p className="how-verdict">{checks ? `${checks[0]!.toUpperCase()}${checks.slice(1)}` : "Agentic OS ran none"}</p>
         {verification ? <VerificationChecks verification={verification} />
           : summary && <p className="fine-print">{(["passed", "failed", "skipped", "blocked"] as const)
             .filter(k => summary.checks[k]).map(k => `${summary.checks[k]} ${k}`).join(" · ") || "No checks recorded"}</p>}
@@ -65,6 +65,6 @@ export function HowItGotHere({ events, finished, verification, summary, agent, u
       {tab === "Agent" && agent}
       {tab === "Usage" && usage}
     </div>
-    <footer><a href={detailsHref}>Open all details</a></footer>
+    <footer><a href={detailsHref}>Open all</a></footer>
   </aside>;
 }

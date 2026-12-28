@@ -51,7 +51,7 @@ Scheduled are short lists there, and what you pick opens in the main area
 (`#/missions/board/ideas/:id`, `#/missions/board/scheduled/:id`). The column starts closed on the
 home and open beside a mission, and each stays the way you left it in this browser
 (`agentic-os.mission-history-panel.v1`). At 760px and under it is a sheet over the page that
-Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Mission details.
+Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Open all.
 
 Since Glass PR 7 (2026-12-26) **Mission ideas** is three rows of glass drops, one drop for each idea. An idea
 is small and frosted at first, clearer while it needs clarification, and large, clear and lit when it is ready
@@ -131,6 +131,10 @@ the mission finished or waits for you. The request itself is never inside a chap
 stays in its place with the whole command and reason, and "Needs you" leads to it. A mission that
 used no tool has no chapters. Earlier missions in the same chat are folded to one line.
 
+**Open all** (`#/missions/:taskId`, where the notifier's and the MCP's links lead) holds everything: a waiting request
+first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
+open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.
+
 **Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is
 open by itself while the agent works, and the steps fold when it finishes. **All details**, under
@@ -147,7 +151,7 @@ delivery badge.
 
 While `sessionInput.enabled` is false — the default — there is no Send button
 for arbitrary follow-ups: one grey line under the transcript says replying is
-not available yet and points to Mission details, and no input,
+not available yet and points to Open all, and no input,
 no transcript entry, no ledger read and no delivery wording exist at all. The
 same single line replaces the input when the capability is on but the mission
 has no live session.

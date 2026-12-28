@@ -74,7 +74,7 @@ export function checksTile(verification: VerificationView | null, summary: TaskV
   const labels = verification?.checks.map(c => verificationCheckView(c).label);
   const n = (label: "passed" | "failed" | "skipped" | "blocked") => (labels ? labels.filter(l => l === label).length : summary?.checks[label] ?? 0);
   const word = verification ? verificationVerdict(verification).label : summary ? verificationSummaryLabel(summary) : null;
-  if (!word) return { big: "None", sub: "No checks were recorded" };
+  if (!word) return { big: "None", sub: "Agentic OS ran none" };
   if (word === "in progress") return { big: "Checking", sub: "Not finished yet", tone: "wait" };
   if (word === "interrupted") return { big: "No result", sub: "The checks were interrupted", tone: "wait" };
   if (word === "result unavailable") return { big: "No result", sub: "The checks left no result", tone: "wait" };

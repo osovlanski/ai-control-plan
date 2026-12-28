@@ -112,7 +112,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
         <h1 dir="auto" title={detail.goal}>{detail.goal}</h1>
         {/* A finished answer speaks for itself; any other state is said here too, in view while you scroll. */}
         {detail.state !== "COMPLETED" && <span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span>}
-        <nav aria-label="Mission evidence"><a href={controls}>Mission details</a></nav></header>
+        <nav aria-label="Mission evidence"><a href={controls}>Open all</a></nav></header>
       {!!snapshot.unavailable.length && <p className="error" role="status">Unavailable reads: {snapshot.unavailable.join(", ")}.</p>}
       <div className="shell-chat-turns">
         <ChatTurns read={chat} taskId={detail.id} part="before" href={destination} />
@@ -122,7 +122,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
           {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
           {detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
-          {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Mission details shows when it can continue.</p>}
+          {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Open all shows when it can continue.</p>}
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
       </div>

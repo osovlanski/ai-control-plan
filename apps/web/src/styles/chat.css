@@ -13,8 +13,8 @@
   color: var(--text-2); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-mission-bar .badge { flex: none; }
 .shell-mission-bar nav { flex: none; }
-.shell-mission-bar nav a { color: var(--text-2); text-decoration: none; padding: 12px 0; }
-.shell-mission-bar nav a:hover { color: var(--text); text-decoration: underline; }
+.shell-mission-bar nav a { display: flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--text); font-size: 14px; text-decoration: none; }
+.shell-mission-bar nav a:hover { background: var(--surface); }
 .how-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
   background: none; color: var(--text-2); cursor: pointer; }
 .how-close svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
@@ -173,7 +173,7 @@
 .rich-text ol { list-style: decimal; }
 .shell-workspace .shell-messages .rich-text li { font-size: 15px; color: var(--text); }
 
-/* ---- Mission details page (#/missions/:id): the answer, six tiles, and one of them open ---- */
+/* ---- Mission details page (#/missions/:id): the answer, every step, every chapter, and six tiles ---- */
 .task-detail-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 18px; }
 .task-detail-title { flex: 1 1 280px; min-width: 0; margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -190,7 +190,7 @@
 .task-more > div button:hover:enabled { background: var(--surface-2); }
 .task-more > div button:disabled { color: var(--text-3); cursor: default; }
 .task-more > div p { margin: 4px 0 0; padding: 8px 12px; border-top: 1px solid var(--line); }
-.task-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 40px; margin: 0 0 16px; padding: 22px 24px; border-radius: 20px; background: var(--surface-solid); }
+.task-answer { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 40px; margin: 0 0 24px; }
 .task-answer-text { flex: 1 1 380px; min-width: 0; font-size: 17px; line-height: 1.55; }
 .task-answer-text .is-clamped { max-height: 9.3em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .task-answer-checks { margin: 0; font-size: 16px; font-weight: 500; }
@@ -228,7 +228,6 @@
 @media (max-width: 640px) {
   .task-detail-title { order: 1; flex-basis: 100%; font-size: 19px; }
   .task-more { margin-left: auto; }
-  .task-answer { padding: 16px 18px; border-radius: 16px; }
   .task-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .task-tile { min-height: 108px; padding: 12px 14px; border-radius: 16px; }
   .task-tile-big { font-size: 21px; }

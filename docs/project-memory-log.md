@@ -1944,6 +1944,13 @@ counts only when it completed, and an answer to a request is not claimed, becaus
 card stays outside the chapters, so nothing can fold it away. "Show steps" still has the exact order. The signs come from
 `apps/web/orbit/signs.py`.
 
+## 2026-12-28: "Open all" is the mission's details page (Glass PR 12)
+
+Same route, `#/missions/<id>`, so links from the notifier and the MCP keep working, with the approval first and in focus.
+New on it: `shell/Tube.tsx`, every step in order, a piece as long as the step took, and every chapter open at once. All that
+the page did stays: Restart, Run now, Cancel, hand-off, checkpoint, plan, held part, comparison and the six tiles, which are
+now closed on arrival. The link to it is on a phone too. `LiveStep.at` is the only new field, read from the event.
+
 ## 2026-12-27: the phone's menu is at the foot of the screen (Glass PR 10)
 
 - itay chose it: the glass mockups drew it there, and the app had it as a row above the page that scrolled away. Same five links, same side menu on a desktop.

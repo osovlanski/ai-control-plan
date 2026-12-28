@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { agentVessel, boot, A, B, type Harness } from "./harness.js";
+import { agentVessel, boot, openTile, A, B, type Harness } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 import { GitHubRestClient } from "../../api/src/modules/publications.js";
 import { credentialPath, readCredential } from "../../api/src/auth/credential-file.js";
@@ -387,6 +387,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   const card = page.getByRole("group", { name: "Approval requested" });
   await expect(card).toBeVisible();
   const expectedKeys = (await durable()).map(e => `${e.run_id}:${e.seq}`);
+  await openTile(page, "Time", /^Everything it did/);
   const rows = page.locator("[data-event-key]");
   await expect(rows).toHaveCount(expectedKeys.length);
   expect(await rows.evaluateAll(els => els.map(e => e.getAttribute("data-event-key")))).toEqual(expectedKeys);
@@ -533,6 +534,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   const { transcript: approveTranscript } = await aos("10b-approve", "task", "approve", task4, "--request", approvals[0]!.requestId);
   await h.waitForState(task4, "COMPLETED");
   await expect(cliApproval).toHaveCount(0);
+  await openTile(page, "Time", /^Everything it did/);
   await expect(mission.locator("[data-event-key]").getByText("verification.result", { exact: true })).toBeVisible();
   const { transcript: cliVerdict } = await aos("10b-verdict", "task", "verdict", task4);
   expect(cliVerdict).toContain(`Task ${task4} · state COMPLETED`);

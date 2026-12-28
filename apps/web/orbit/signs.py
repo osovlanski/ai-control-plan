@@ -1,6 +1,6 @@
 """Glass signs for the chapters of a mission. Needs only: pip install bpy pillow
 
-    python3 signs.py draw /tmp/signs [NAME ...]        # look change run check ask fail, a minute or two on four cores
+    python3 signs.py draw /tmp/signs [NAME ...]        # look change run check ask fail think, a minute or two on four cores
     python3 signs.py pack /tmp/signs ../src/assets/chapters
 
 A sign is one clear glass shape with the same shape, thinner and coloured, inside it.
@@ -18,6 +18,7 @@ SIGNS = {
     "check": ("#1fae5e", "#c9ffd9", "#4fe08a"),
     "ask": ("#ff5a3d", "#ffd0b0", "#ff8a6a"),
     "fail": ("#e0304f", "#ffc9d0", "#ff6a7f"),
+    "think": ("#6a4cff", "#dcd2ff", "#9a86ff"),
 }
 
 
@@ -64,6 +65,9 @@ def draw(name, out):
             return bar((-.62, 0, -.05), (-.2, 0, -.46), .19 * thick) + bar((-.2, 0, -.46), (.64, 0, .48), .19 * thick)
         if name == "fail":
             return bar((0, 0, .6), (0, 0, -.12), .2 * thick) + ball(.21 * thick, (0, 0, -.6))
+        if name == "think":
+            return (ball(.3 * thick, (-.42, 0, -.12)) + ball(.42 * thick, (.02, 0, .14)) + ball(.3 * thick, (.45, 0, -.1))
+                    + ball(.13 * thick, (-.34, 0, -.62)))
         turn = [math.radians(d) for d in range(-90, 136, 15)]
         line = [(.34 * math.sin(t), 0, .3 + .34 * math.cos(t)) for t in turn] + [(0, 0, -.14)]
         return [o for a, b in zip(line, line[1:]) for o in bar(a, b, .165 * thick)] + ball(.19 * thick, (0, 0, -.62))
