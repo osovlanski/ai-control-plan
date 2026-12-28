@@ -3,7 +3,7 @@ import type { Assistant, CompositionBudget, SessionDetail, TaskContext, TaskDeta
 import type { Mission } from "../board/execution.js";
 import {
   approvalTools, assistantStatus, causeCell, checksCell, costCell, ctxCell, formatAge, isTypingTarget, logLines, modelCell, phaseCell,
-  processState, stageCell, contextPressure, quotaFill, quotaPercent, restartOfferedIn, sortRows, toRow, tokensCell, COLUMNS,
+  processState, stageCell, contextPressure, agentStrip, quotaPercent, restartOfferedIn, sortRows, toRow, tokensCell, COLUMNS,
   type ProcessDetail,
 } from "./model.js";
 
@@ -187,10 +187,16 @@ describe("top panel", () => {
   it("reads the highest reported quota window and says unknown when none is reported", () => {
     expect(quotaPercent(assistant([{ window: "5h", usedPercent: 62 }, { window: "7d", usedPercent: 20 }]))).toBe(62);
     expect(quotaPercent(assistant())).toBeNull();
-    expect(quotaFill(62.4)).toBe(62);
-    expect(quotaFill(140)).toBe(100);
-    expect(quotaFill(-3)).toBe(0);
-    expect(quotaFill(Number.NaN)).toBe(0);
+  });
+  it("keeps the agents a mission could get, with what they have left, and leaves out the rest", () => {
+    const named = (id: string, over: Partial<Assistant>): Assistant => ({ ...assistant([{ window: "5h", usedPercent: 62.4 }]), id, ...over });
+    const signedOut = { lifecycle: { auth: { state: "missing" } } } as unknown as Partial<Assistant>;
+    const later = new Date(NOW + 60_000).toISOString();
+    expect(agentStrip([named("claude", {}), named("codex", {}), named("personal-ox-alpha", signedOut), named("off", { enabled: false }), { ...assistant(), id: "ollama" }],
+      [{ assistantId: "codex", until: later }], NOW)).toEqual([
+      { id: "claude", name: "Claude", left: 38, standing: "" }, { id: "codex", name: "Codex", left: 38, standing: "resting" }]);
+    // Two of one family keep their own ids, so they can be told apart.
+    expect(agentStrip([named("claude-a", {}), named("claude-b", {})], [], NOW).map(s => s.name)).toEqual(["claude-a", "claude-b"]);
   });
   it("names off and cooling assistants", () => {
     expect(assistantStatus(assistant(undefined, false), [], NOW)).toBe("off");

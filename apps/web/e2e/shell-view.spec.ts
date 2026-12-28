@@ -76,15 +76,10 @@ const rowOf = (page: Page, id: string) => page.getByRole("region", { name: "Proc
 test("keyboard drive: rows, log, inspector, approve, preview and run, remembered per browser", async ({ context }, info) => {
   const page = await h.openApp(context);
   const shell = await openShell(page);
-  const top = shell.getByRole("group", { name: "Repository and agents" });
+  const agents = shell.getByRole("list", { name: "Agents" });
   const title = page.getByRole("heading", { level: 1 });
-  await expect(top).toContainText(`${A} 62%`);
-  // The quota bar is drawn by CSS, so a missing glyph cannot hide it.
-  const meter = top.getByRole("meter", { name: `${A} quota used` });
-  await expect(meter).toHaveAttribute("aria-valuenow", "62");
-  expect(await meter.locator(".sv-bar-fill").evaluate(el => el.getBoundingClientRect().width / el.parentElement!.getBoundingClientRect().width))
-    .toBeCloseTo(0.62, 1);
-  await expect(top).toContainText(`${B} quota unknown`);
+  // What is left, as on Agents. An agent that reports no quota has nothing to say here.
+  await expect(agents.getByRole("listitem")).toHaveText([`${A} 38% left`]);
   await expect(title).toContainText("One needs you.");
 
   const list = shell.getByRole("region", { name: "Process list" });
@@ -154,7 +149,7 @@ test("keyboard drive: rows, log, inspector, approve, preview and run, remembered
 
   // Keys do not fire from the command line; Esc leaves it.
   await page.keyboard.press("/");
-  const cmd = shell.getByRole("textbox", { name: /agentic-os \[.*\]\$/ });
+  const cmd = shell.getByRole("textbox", { name: "New goal or command" });
   await expect(cmd).toBeFocused();
   await page.keyboard.type("jk fix the flaky schedule-queue test");
   await expect(cmd).toHaveValue("jk fix the flaky schedule-queue test");
@@ -225,7 +220,7 @@ test("tubes: one line of time for each mission, with its state, its cause and it
   await expect(list.locator(".sv-mission")).toHaveCount(3);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(shell.getByRole("textbox", { name: /agentic-os/ })).toBeInViewport();
+  await expect(shell.getByRole("textbox", { name: "New goal or command" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("tubes-390.png"), fullPage: true });
 });
@@ -360,7 +355,7 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   const heights = await shell.locator(".sv-shortcuts button, .sv-acts button, .sv-tab").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
   expect(heights.every(height => height >= 44)).toBe(true);
 
-  const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
+  const cmd = shell.getByRole("textbox", { name: "New goal or command" });
   await cmd.fill(":task ap");
   await cmd.press("Tab");
   await expect(cmd).toHaveValue(":task approve");
@@ -422,7 +417,7 @@ for (const scheme of ["light", "dark"] as const) test(`follows the ${scheme} set
   await expect(page.locator("body")).toHaveCSS("background-color", background);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 860 });
-    await expect(shell.getByRole("textbox", { name: /agentic-os \[.*\]\$/ })).toBeInViewport();
+    await expect(shell.getByRole("textbox", { name: "New goal or command" })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // At phone width only PID, STATE, TOKENS and GOAL stay; the rest move into the detail pane header.
     const visible = await shell.getByRole("region", { name: "Process list" }).locator("th").evaluateAll(ths =>
@@ -440,10 +435,9 @@ test("repository preview binds a composed run and cap; changing repository inval
   const page = await h.openApp(context);
   const shell = await openShell(page);
   const picker = shell.getByRole("combobox", { name: "Repository", exact: true });
-  const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
-  await expect(cmd).toHaveAccessibleName("agentic-os [no repo: route only]$");
+  const cmd = shell.getByRole("textbox", { name: "New goal or command" });
   await picker.selectOption(repo);
-  await expect(cmd).toHaveAccessibleName("agentic-os [ai-control-plan]$");
+  await expect(picker.locator("option:checked")).toHaveText("ai-control-plan");
   await page.reload();
   await expect(picker).toHaveValue(repo);
   await cmd.fill("Inspect the scratch repository");

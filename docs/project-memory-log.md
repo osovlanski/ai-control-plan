@@ -1936,6 +1936,15 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - The table with its twelve columns and sorting is behind Show numbers, kept per browser (`agentic-os.processes-numbers`). Keys and commands did not change.
 - Approve, Deny, Run now, Stop, Hand off, Inspect and Open mission are now buttons on the chosen mission, and a confirm has Yes and No, so a phone can answer it.
 
+## 2026-12-28: Processes explains itself, and a long goal gets a short title
+
+- itay could not tell what the two columns at the right of Processes were, nor the line `agentic-os [no repo: route only]$`, and met long goals as titles all over, first in an idea's linked missions.
+- The Context column is gone from the tubes. It was how full an agent's memory is, which matters only near the end, so a running mission says "memory 73% full" under its name from 70% up. The Context tab and Show numbers still have every reading.
+- Checks are words ("1 failed", "3 couldn't run", "24 passed") and the column is there only when a mission in the list ran any.
+- The prompt was also untrue: a mission without a repository does run. The command line now starts with the repository to work in. The keys, the `:` commands and Tab's preview did not change.
+- The agents under it are the ones a mission could get, with what is **left**, as on Agents. It used to say what was used.
+- `goalTitle` (`src/goal-title.ts`) is the one place that shortens a goal: its first line, up to its first sentence or a whole word within 90 characters. It writes nothing; the full goal stays in the tooltip, in the request and under Full request. Real names would need the task titles trial (off).
+
 ## 2026-12-27: a mission's work is told in chapters (Glass PR 11)
 
 The Missions chat shows the work as glass chapters: Looked, Changed, Ran, Checked, Asked, Problem. `shell/chapters.ts`

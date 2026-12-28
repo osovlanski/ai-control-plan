@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { describeState, nextStep } from "../orbital.js";
 import { executionRead, missionState, type Mission } from "./execution.js";
 import type { Snapshot } from "./useMissionSnapshot.js";
@@ -50,7 +51,7 @@ export function CalmOverview({ tasks, current, snapshot, loading, error, onSelec
         <span className="eyebrow">{needsYou ? "Needs you" : finished ? "Latest result" : "Current mission"}</span>
         <span className={`badge has-status-dot tone-${described.tone}`}><StatusDot state={state} pauseKind={pauseKind} />{described.label}</span>
       </div>
-      <h2 dir="auto" title={current.goal}>{current.goal}</h2>
+      <h2 dir="auto" title={current.goal}>{goalTitle(current.goal)}</h2>
       {answer ? <div className="calm-answer"><RichText text={answer} /></div> : <p className="calm-reason">{next}</p>}
       <div className="calm-actions">
         <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)} disabled={unread}>{action}</button>

@@ -32,7 +32,8 @@ composer, and its header switch **Orbit | Processes** (one per-browser preferenc
 earlier Summary or Map view opens on Orbit.
 Since Glass PR 8 (2026-12-26) **Processes** is one tube of light for each mission, from when it began to now:
 green while a run went on, blue while it waited, amber from the moment it needs you, with a bead for how it is or
-how it ended. The title says what needs you. A row also has the context in use and the last run's checks. The
+how it ended. The title says what needs you. A row also has the last run's checks in words, where any ran, and says
+when a running agent's memory is nearly full. The command line starts with the repository a new mission works in. The
 chosen mission is on a glass panel with its log, checks, files and context and one button for each thing you can
 do. **Show numbers** swaps the tubes for the table of twelve columns. The keys and the command line are the same.
 Since Glass PR 3 (2026-12-26) the Missions home says **one thing**: a sentence ("One thing

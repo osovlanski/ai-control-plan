@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { NewTask, type NewTaskDraftHandle } from "../NewTask.js";
 import { useBoard } from "../board/useBoard.js";
@@ -109,7 +110,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">
       <header className="shell-mission-bar shell-conversation-head">
-        <h1 dir="auto" title={detail.goal}>{detail.goal}</h1>
+        <h1 dir="auto" title={detail.goal}>{goalTitle(detail.goal)}</h1>
         {/* A finished answer speaks for itself; any other state is said here too, in view while you scroll. */}
         {detail.state !== "COMPLETED" && <span className={`badge tone-${state.tone}`} title={state.reason}>{state.label}</span>}
         <nav aria-label="Mission evidence"><a href={controls}>Open all</a></nav></header>

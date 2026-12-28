@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { useEffect, useState } from "react";
 import type { ModelRecommendation, Schedule, ScheduleOccurrence, ScheduleOverlap } from "@agent-plane/core";
 import { api } from "../api.js";
@@ -575,7 +576,7 @@ export function ScheduleQueueReadout() {
     <ul className="candidate-list">
       {schedules.map((s) => (
         <li key={s.scheduleId}>
-          <strong dir="auto">{s.intent.goal}</strong>
+          <strong dir="auto" title={s.intent.goal}>{goalTitle(s.intent.goal)}</strong>
           <span className={s.queuedCount ? "tone-limit" : "tone-neutral"}>
             {s.queuedCount ? `${s.queuedCount} queued` : "no backlog"}
           </span>

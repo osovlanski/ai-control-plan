@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { Bead } from "../board/Bead.js";
 import type { Mission } from "../board/execution.js";
 import { pulseGroup } from "../orbital.js";
@@ -8,20 +9,18 @@ import { axisWords, hoursShown, placeSpan, tubeOf } from "./tubes.js";
 const SAYS: Record<string, string> = { "NEEDS-YOU": "Needs you", RUNNING: "Running", WAITING: "Waiting", UNKNOWN: "Running, live status unknown", CREATED: "Not started", COMPLETED: "Done", FAILED: "Failed", CANCELLED: "Stopped" };
 export const stateWords = (state: string) => SAYS[state] ?? state.charAt(0) + state.slice(1).toLowerCase().replaceAll("-", " ");
 const agents = (row: ProcessRow) => /^[—…]$/.test(row.assistant) ? "" : row.assistant.split("+").map(agentName).join(" and ");
+/** An agent's memory for one mission, once it is nearly full. Below that it changes nothing for you, and the Context tab has it. */
+const NEARLY_FULL = 70;
+const memory = (row: ProcessRow) => /^\d+%$/.test(row.ctx) && !row.ctxStale && row.state === "RUNNING" && Number.parseInt(row.ctx, 10) > NEARLY_FULL ? `memory ${row.ctx} full` : "";
 /** Under a name: what it waits for you with, else its state and its agent. */
 const under = (row: ProcessRow) => row.cause ?? [stateWords(row.state), agents(row)].filter(Boolean).join(" · ");
 
-const DOTS = 12;
-/** The checks of the last run as dots; a long plan is a number. */
+const CHECK_WORDS = { failed: "failed", blocked: "couldn’t run", passed: "passed" } as const;
+/** The checks of the last run in words, the worst first. */
 function Checks({ detail }: { detail: ProcessDetail | undefined }) {
   const counts = checkCounts(detail);
-  if (!counts) return <span className="sv-dots" />;
-  const shown = (["passed", "failed", "blocked"] as const).filter(k => counts[k] > 0);
-  const words = shown.map(k => `${counts[k]} ${k}`).join(", ");
-  const many = shown.reduce((n, k) => n + counts[k], 0) > DOTS;
-  return <span className="sv-dots" role="img" aria-label={`Checks: ${words || "none counted"}`} title={words}>
-    {shown.map(k => many ? <b key={k} data-check={k}>{counts[k]}</b> : Array.from({ length: counts[k] }, (_, i) => <i key={`${k}${i}`} data-check={k} />))}
-  </span>;
+  const shown = (["failed", "blocked", "passed"] as const).filter(k => counts && counts[k] > 0);
+  return <span className="sv-checked">{shown.map(k => <span key={k} data-check={k}>{counts![k]} {CHECK_WORDS[k]}</span>)}</span>;
 }
 
 /** Every mission as a tube of light: when it ran, when it waited and when it needed you, up to now. */
@@ -31,16 +30,17 @@ export function MissionTubes({ rows, details, tasks, selected, now, onSelect, on
 }) {
   const hours = hoursShown(tasks, details, now);
   const [first, middle] = axisWords(hours);
-  return <>
-    <div className="sv-axis" aria-hidden="true"><span>{first}</span><span>{middle}</span><span>Now</span><b>Context</b><b>Checks</b></div>
+  // No mission here has run a check: there is nothing to give a column to.
+  const checked = rows.some(row => { const c = checkCounts(details[row.pid]); return !!c && c.failed + c.blocked + c.passed > 0; });
+  return <div className="sv-tubes" data-checked={checked || undefined}>
+    <div className="sv-axis" aria-hidden="true"><span>{first}</span><span>{middle}</span><span>Now</span>{checked && <b>Checks</b>}</div>
     <ul className="sv-missions" aria-label={`Missions, the last ${hours === 1 ? "hour" : `${hours} hours`}`}>
       {rows.map(row => {
         const tube = tubeOf(row.task, details[row.pid], now, hours);
-        const fill = /^\d+%$/.test(row.ctx) ? Number.parseInt(row.ctx, 10) : null;
         const end = tube.spans.at(-1);
         return <li key={row.pid}><button type="button" className="sv-mission" data-state={row.state.toLowerCase()} data-pid={row.pid} aria-pressed={row.pid === selected} title={row.goal}
           onClick={() => onSelect(row.pid)} onDoubleClick={() => onInspect(row.pid)}>
-          <span className="sv-name"><strong dir="auto">{row.goal}</strong><small className={row.cause ? "is-cause" : undefined}>{under(row)}</small></span>
+          <span className="sv-name"><strong dir="auto">{goalTitle(row.goal)}</strong><small className={row.cause ? "is-cause" : undefined}>{under(row)}{!row.cause && memory(row) && <span className="sv-memory"> · {memory(row)}</span>}</small></span>
           <span className="sv-track">
             {tube.words && <em>{tube.words}</em>}
             {tube.spans.map(span => {
@@ -49,11 +49,9 @@ export function MissionTubes({ rows, details, tasks, selected, now, onSelect, on
             })}
             {end && <span className="sv-end" style={{ right: `${placeSpan(end, now, hours).right}%` }}><Bead group={pulseGroup(row.rawState)} /></span>}
           </span>
-          {fill === null ? <span className="sv-gauge" />
-            : <span className="sv-gauge" role="img" aria-label={`Context ${row.ctx}${row.ctxStale ? ", an old reading" : ""}`} title={row.ctx} data-high={fill > 70 || undefined} data-stale={row.ctxStale || undefined}><i style={{ height: `${Math.min(100, fill)}%` }} /></span>}
-          <Checks detail={details[row.pid]} />
+          {checked && <Checks detail={details[row.pid]} />}
         </button></li>;
       })}
     </ul>
-  </>;
+  </div>;
 }
