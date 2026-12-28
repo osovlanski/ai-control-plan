@@ -139,7 +139,6 @@
   .shell-workspace .mission-conversation { padding: 16px 0; }
   .is-shell-mode .os-topbar { flex-wrap: nowrap; }
   /* No room beside the title and the state; "Open all details" in the All details panel is the same link. */
-  .shell-mission-bar nav { display: none; }
   /* On a phone the history is a sheet over the page, above the bottom row. */
   .shell-history { z-index: 30; left: 0; width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border: 0; background: var(--bg-1); }
   .shell-history-hint { display: none; }

@@ -46,11 +46,24 @@ test("a finished mission shows its answer and six tiles, and a tile opens in pla
     await expect(page.getByRole("region", { name: "Answer", exact: true })).toBeVisible();
     const tiles = page.getByRole("group", { name: "Mission details" }).getByRole("button");
     await expect(tiles.locator(".task-tile-name")).toHaveText(["Time", "Changes", "Checks", "Usage", "Agent", "Setup"]);
-    await expect(page.getByRole("region", { name: "Time", exact: true })).toBeVisible();
+    // Every step in order and every chapter are on the page; the tiles are closed until one is pressed.
+    const tube = page.getByRole("region", { name: "Every step in order" }), pieces = tube.getByRole("group", { name: "Steps" }).getByRole("button");
+    const steps = await pieces.count();
+    expect(steps).toBeGreaterThan(1);
+    await expect(tube.locator(".tube-where")).toHaveText(new RegExp(`^${steps} steps( in .+)?$`));
+    await tube.getByRole("button", { name: "Go through them" }).click();
+    await expect(tube.locator(".tube-where")).toHaveText(new RegExp(`^Step 1 of ${steps}`));
+    await pieces.first().focus();
+    await page.keyboard.press("End");
+    await expect(pieces.last()).toBeFocused();
+    await expect(tube.getByRole("button", { name: "Next" })).toBeDisabled();
+    await expect(tube.getByRole("list", { name: "The chosen step" }).getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Changed", exact: true })).toBeVisible();
+    await expect(page.locator(".task-tile-panel")).toHaveCount(0);
     // Internal names stay out of the first view.
     await expect(page.locator(".task-tiles")).not.toContainText(/provenance|composition|harness|envelope|es_/i);
     await page.screenshot({ path: info.outputPath(`tiles-${name.replace(" ", "-")}.png`), fullPage: true });
-    for (const tile of ["Changes", "Checks", "Usage", "Agent", "Setup"] as const) {
+    for (const tile of ["Time", "Changes", "Checks", "Usage", "Agent", "Setup"] as const) {
       const panel = await openTile(page, tile);
       await expect(page.locator(".task-tile-panel")).toHaveCount(1);
       await page.waitForTimeout(350);

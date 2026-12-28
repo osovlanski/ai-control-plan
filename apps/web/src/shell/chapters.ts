@@ -31,7 +31,8 @@ export const isCheck = (step: Pick<LiveStep, "kind" | "title" | "block">): boole
 /** The command as it was typed, without the prompt sign. */
 export const commandOf = (step: Pick<LiveStep, "block">) => step.block?.head.replace(/^\$ /, "") ?? "";
 
-function chapterOf(step: LiveStep): ChapterId | null {
+/** The chapter a step is told in; none for what the agent thought or wrote on the way. */
+export function chapterOf(step: LiveStep): ChapterId | null {
   if (step.kind === "read" || step.kind === "search") return "looked";
   if (step.kind === "edit") return "changed";
   if (step.kind === "run" || step.kind === "tool") return isCheck(step) ? "checked" : "ran";
@@ -130,6 +131,18 @@ export function chapterNow(steps: readonly LiveStep[]): { id: ChapterId; live: s
     if (id && id !== "asked" && id !== "wrong") return { id, live: i === steps.length - 1 && steps[i]!.state === "working" ? steps[i]!.live : null };
   }
   return null;
+}
+
+/**
+ * Every step in the order it happened with the time until the next one, so a line drawn from them has the length of
+ * the work. A step whose time nobody recorded has none. `end` is when the last run ended, or now while it runs.
+ */
+export function stepTimes(steps: readonly LiveStep[], end: string | number): { step: LiveStep; ms: number }[] {
+  const at = steps.map(s => Date.parse(s.at ?? "")), last = typeof end === "number" ? end : Date.parse(end);
+  return steps.map((step, i) => {
+    const until = at.slice(i + 1).find(Number.isFinite) ?? last;
+    return { step, ms: Math.max(0, until - at[i]!) || 0 };
+  });
 }
 
 /** A path as its file name and the folders before it. */

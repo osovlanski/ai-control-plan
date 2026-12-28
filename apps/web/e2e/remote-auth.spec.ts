@@ -9,7 +9,7 @@
  * page on another origin cannot command; a non-owner gets nothing; idle expiry and sign-out send
  * the app back to sign-in and the old cookie stops working.
  */
-import { openHistory } from "./harness.js";
+import { openHistory, openTile } from "./harness.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -183,12 +183,12 @@ test.describe("desktop rail", () => {
 async function openDetails(workspace: Locator) {
   const steps = workspace.getByRole("button", { name: /(Show|Hide) steps/ });
   await expect(steps).toBeVisible();
-  const link = workspace.getByRole("link", { name: "Mission details" });
+  const link = workspace.getByRole("link", { name: "Open all" });
   if (await link.isVisible()) return link.click();
   // The page keeps the choice to show the steps, so a second mission may open with them shown.
   if (await steps.getAttribute("aria-expanded") !== "true") await steps.click();
   await workspace.getByRole("button", { name: "All details", exact: true }).click();
-  await workspace.page().getByRole("complementary", { name: "How it got here" }).getByRole("link", { name: "Open all details" }).click();
+  await workspace.page().getByRole("complementary", { name: "How it got here" }).getByRole("link", { name: "Open all" }).click();
 }
 
 for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => {
@@ -251,6 +251,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
       openDetails(workspace),
     ]);
     const approval = detail.getByRole("group", { name: "Approval requested" });
+    await openTile(page, "Time", /^Everything it did/);
     await expect(detail.locator("[data-event-key]").filter({ hasText: "Planning the change" })).toBeVisible();
     await expect(approval).toBeVisible();
     const firstRun = runs();

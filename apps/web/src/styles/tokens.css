@@ -37,6 +37,15 @@
   --tone-failed: #f07c7c; /* FAILED */
   --tone-neutral: #9aa8bc; /* CREATED / CANCELLED / unknown */
 
+  /* What an agent does, one colour a kind; the same as inside the glass signs (orbit/signs.py), on every theme. */
+  --sign-looked: #5b93f5;
+  --sign-changed: #2fbfae;
+  --sign-ran: #eba23f;
+  --sign-checked: #44b873;
+  --sign-asked: #f0785a;
+  --sign-wrong: #dd4763;
+  --sign-thought: #9581f2;
+
   /* Status dot: four fixed colours over the tones above (ui.tsx statusKind). */
   --status-running: #5fd18e; /* green: running, routing, handing off */
   --status-waiting: #f3b565; /* amber: needs you, scheduler wait, limit */

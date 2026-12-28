@@ -2,6 +2,10 @@ import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
 import { messageText } from "./shell/ProjectPlan.js";
 import { FoldedRequest, RichText } from "./shell/RichText.js";
+import { OpenChapters } from "./shell/Chapters.js";
+import { Tube } from "./shell/Tube.js";
+import { missionChapters, splitLead } from "./shell/chapters.js";
+import { liveSteps } from "./shell/live-steps.js";
 import { FINISHED, askedQuestions, chatTurn } from "./shell/chat-turn.js";
 import { missionTiles, timeSpent, duration, usageTotals, type TileName } from "./mission-tiles.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
@@ -123,8 +127,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const selectedSessionId = useRef<string | null>(null);
   const [sessionActionError, setSessionActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** The open tile; null once the person closes it. A mission with no time yet shows its tiles closed. */
-  const [tab, setTab] = useState<TileName | null>("Time");
+  /** The open tile. None on arrival: the answer and the work come first. */
+  const [tab, setTab] = useState<TileName | null>(null);
   const restartOffered = useRestartOffered(readError ? null : taskId, state, sessions);
   const restartControl = restartOffered && <Restart key={restartOffered.key} taskId={taskId} busy={busy || answering !== null || refreshing || restartOffered.checking} onRestart={() => {
     setBusy(true);
@@ -347,6 +351,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const usage = usageTotals(detail.runs);
   const progress = detail.envelope;
   const lastRun = detail.runs.at(-1);
+  const steps = liveSteps(events, finished);
+  const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? detail.verification : null, pending: approval ? 1 : 0 });
   const decision = routing.at(-1);
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
   const title = detail.goal.trim().split("\n", 1)[0]!;
@@ -493,6 +499,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
           {checks?.tone && <p className={`task-answer-checks is-${checks.tone}`}>{checks.tone === "good" ? "Checks passed" : checks.tone === "bad" ? "Checks failed" : `Checks: ${checks.big.toLowerCase()}`}</p>}
         </section>
       )}
+
+      <Tube key={taskId} steps={steps} end={lastRun?.ended_at ?? Date.now()} />
+      <OpenChapters chapters={chapters} verification={finished ? verification : null} />
 
       <div className="task-tiles" role="group" aria-label="Mission details">
         {tiles.map(t => (
@@ -788,11 +797,13 @@ function MoreActions({ children }: { children: ReactNode }) {
 const ANSWER_FOLD = 700;
 /** The mission's answer, short enough to leave the tiles in view; the chat has it in full too. */
 function Answer({ text }: { text: string }) {
-  const long = text.length > ANSWER_FOLD;
+  const split = splitLead(text), rest = split?.rest ?? text;
+  const long = rest.length > ANSWER_FOLD;
   const [open, setOpen] = useState(false);
   return (
     <div className="task-answer-text">
-      <div className={long && !open ? "is-clamped" : undefined}><RichText text={text} /></div>
+      {split && <p className="task-lead" dir="auto">{split.lead}</p>}
+      <div className={long && !open ? "is-clamped" : undefined}><RichText text={rest} /></div>
       {long && <button type="button" className="chat-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show the whole answer"}</button>}
     </div>
   );

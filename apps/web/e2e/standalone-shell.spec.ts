@@ -51,7 +51,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   const result = page.getByRole("region", { name: "Mission result and verification" });
   await expect(result).toBeVisible();
   await expect(result).toContainText("Done");
-  await expect(page.getByRole("navigation", { name: "Mission evidence" }).getByRole("link", { name: "Mission details", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
+  await expect(page.getByRole("navigation", { name: "Mission evidence" }).getByRole("link", { name: "Open all", exact: true })).toHaveAttribute("href", `#/missions/${task.id}`);
   const workspace = page.getByRole("region", { name: "Mission workspace" });
   await expect(workspace.locator(".shell-user-goal strong")).toHaveText(/^You asked( · .+)?$/);
   await expect(workspace).not.toContainText("recorded in the kernel");
@@ -75,7 +75,7 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await capture(page, "completed-mission");
   await openPanel(page, "Agent");
   await capture(page, "agent-panel");
-  await page.getByRole("link", { name: "Mission details", exact: true }).first().click();
+  await page.getByRole("link", { name: "Open all", exact: true }).first().click();
   await expect(page).toHaveURL(new RegExp(`#/missions/${task.id}$`));
   await page.goBack();
   await expect(page.getByRole("heading", { name: task.goal, exact: true })).toBeVisible();

@@ -11,7 +11,7 @@ import { Code, Row } from "./LiveSteps.js";
 import { commandOf, pathParts, type Chapter, type ChapterId } from "./chapters.js";
 import type { LiveStep } from "./live-steps.js";
 
-const PICTURE: Record<ChapterId, string> = { looked: lookPicture, changed: changePicture, ran: runPicture, checked: checkPicture, asked: askPicture, wrong: failPicture };
+export const PICTURE: Record<ChapterId, string> = { looked: lookPicture, changed: changePicture, ran: runPicture, checked: checkPicture, asked: askPicture, wrong: failPicture };
 /** Rows drawn in one chapter; "Show steps" and Mission details hold the full record. */
 const SHOWN = 40;
 
@@ -59,7 +59,7 @@ function Changed({ chapter }: { chapter: Chapter }) {
 }
 
 /** A row's own words, or the command's first line where the agent gave none. */
-const named = (step: LiveStep): LiveStep => step.title === "Ran a command" && step.block ? { ...step, title: commandOf(step).split("\n")[0]! } : step;
+export const named = (step: LiveStep): LiveStep => step.title === "Ran a command" && step.block ? { ...step, title: commandOf(step).split("\n")[0]! } : step;
 
 /** Commands, checks and tools as rows; the newest one that has something to show is open. */
 function Rows({ steps, label }: { steps: readonly LiveStep[]; label: string }) {
@@ -84,6 +84,15 @@ function Body({ chapter, verification }: { chapter: Chapter; verification: Verif
     {chapter.id === "checked" && verification && <VerificationChecks verification={verification} />}
     <Rows steps={chapter.steps} label={chapter.name} />
   </>;
+}
+
+/** Every chapter at once, for the page that holds everything. */
+export function OpenChapters({ chapters, verification }: { chapters: readonly Chapter[]; verification: VerificationView | null }) {
+  if (!chapters.length) return null;
+  return <div className="chapter-cards">{chapters.map(c => <section key={c.id} className={`chapter-card${c.bad ? " is-bad" : ""}`} aria-label={c.name}>
+    <header><img src={c.id === "checked" && c.bad ? failPicture : PICTURE[c.id]} alt="" draggable={false} /><div><h2>{c.name}</h2><p>{c.sub}</p></div></header>
+    <Body chapter={c} verification={verification} />
+  </section>)}</div>;
 }
 
 /**

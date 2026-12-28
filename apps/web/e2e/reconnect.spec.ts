@@ -10,7 +10,7 @@
  * nothing more. Fakes only, phone viewport, no credentials.
  */
 import { devices, expect, test, type Page, type Request } from "@playwright/test";
-import { boot, A, type Harness } from "./harness.js";
+import { boot, openTile, A, type Harness } from "./harness.js";
 
 const iPhone = devices["iPhone 13"];
 test.use({ viewport: iPhone.viewport, deviceScaleFactor: iPhone.deviceScaleFactor, isMobile: true, hasTouch: true, userAgent: iPhone.userAgent });
@@ -95,6 +95,7 @@ for (const harness of [true, false]) test.describe(harness ? "Harness session" :
     const card = page.getByRole("group", { name: "Approval requested" });
     await expect(card).toBeVisible();
     const expected = (await durable()).map(e => `${e.run_id}:${e.seq}`);
+    await openTile(page, "Time", /^Everything it did/);
     const rows = page.locator("[data-event-key]");
     await expect(rows).toHaveCount(expected.length);
     expect(await rows.evaluateAll(els => els.map(e => e.getAttribute("data-event-key")))).toEqual(expected);

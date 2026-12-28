@@ -138,7 +138,7 @@ test("inline preview never executes, starts a real mission in its conversation, 
   // No Memory link next to Mission details: it led to an empty page.
   const evidence = composer.getByRole("navigation", { name: "Mission evidence" });
   await expect(evidence.getByRole("link")).toHaveCount(1);
-  await expect(evidence.getByRole("link", { name: "Mission details", exact: true })).toBeVisible();
+  await expect(evidence.getByRole("link", { name: "Open all", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("mission-conversation.png"), fullPage: true });
   // Orbit selects the same mission, on its ring and in the inspector.
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();

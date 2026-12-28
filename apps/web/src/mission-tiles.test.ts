@@ -71,7 +71,7 @@ describe("the Checks tile", () => {
     expect(read(false, "passed", "failed")).toEqual({ big: "1 failed", sub: "1 of 2 passed", tone: "bad" });
     expect(read(false, "blocked")).toEqual({ big: "Blocked", sub: "1 check could not run", tone: "wait" });
     expect(read(true, "skipped")).toEqual({ big: "None", sub: "There was nothing to check" });
-    expect(checksTile(null, undefined).sub).toBe("No checks were recorded");
+    expect(checksTile(null, undefined).sub).toBe("Agentic OS ran none");
   });
   it("falls back to the plane's summary when no event carries the checks", () => {
     const summary = (over: object) => ({ sessionId: "es_1", verificationRunId: "vr_1", runState: "completed", passed: false,

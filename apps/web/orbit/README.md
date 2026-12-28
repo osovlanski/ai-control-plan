@@ -111,3 +111,4 @@ python3 signs.py pack /tmp/signs ../src/assets/chapters
 |---|---|
 | `look`, `change`, `run`, `check`, `ask` | What the agent read, changed, ran, checked and asked, 240 px, about 10 KB each |
 | `fail` | A check that failed, or an error |
+| `think` | What the agent thought or wrote between its steps, on the details page's tube |
