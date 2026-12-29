@@ -7,7 +7,7 @@ import { Button, Card } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
 import { AddAgent } from "./AddAgent.js";
 import { AgentPanel, type AgentAction } from "./AgentPanel.js";
-import { agentSeats, agentsHeadline, agoText, silentText, type Cooldown } from "./agent-room.js";
+import { agentSeats, agentsHeadline, agoText, silentText, spentText, splitSeats, type Cooldown } from "./agent-room.js";
 import { ModelCatalogCard, useModelCatalog } from "./ModelCatalog.js";
 import { PriceProposals } from "./PriceProposals.js";
 import { labCandidateStanding, noReadingText, probeEvidence, unconfiguredRuntimes } from "./runtime-registry.js";
@@ -118,6 +118,9 @@ type Tab = (typeof TABS)[number][0];
 const EMPTY = { id: "none", name: "", left: 0 };
 const NOTHING = { windows: [EMPTY], tightest: EMPTY, old: false };
 
+/** Which agent the page opens on: the most room first, then a ready one without a reading, then one with nothing left. */
+const roomRank = (s: ReturnType<typeof agentSeats>[number]) => s.standing.label !== "Ready" ? -1 : s.room.tightest ? s.room.tightest.left! : .5;
+
 /** The Agents page: a glass vessel for each agent, filled by what it reports as left, and one panel for the chosen one. */
 export function Catalog() {
   const [activeTab, setActiveTab] = useState<Tab>("agents");
@@ -198,16 +201,17 @@ export function Catalog() {
   const read = !unavailable.includes("Agents");
   const cooldownsRead = !unavailable.includes("Cooldowns");
   const seats = agentSeats(assistants, cooldowns, catalog);
-  const facts = seats.map((s) => ({ name: s.name, standing: s.standing.label, room: s.room }));
+  const { working, signedOut } = splitSeats(seats);
+  const facts = working.map((s) => ({ name: s.name, standing: s.standing.label, room: s.room }));
   const chosen = seats.find((s) => s.a.id === picked)
-    ?? seats.reduce<(typeof seats)[number] | undefined>((best, s) => (!best || (s.standing.label === "Ready" && (s.room.tightest?.left ?? 0) > (best.standing.label === "Ready" ? best.room.tightest?.left ?? 0 : -1)) ? s : best), undefined);
+    ?? working.reduce<(typeof seats)[number] | undefined>((best, s) => (!best || roomRank(s) > roomRank(best) ? s : best), undefined);
   // The page opens on the agent with the most room, then stays on it: a later read must not swap the panel under a finger.
   const first = loaded && !picked ? chosen?.a.id : undefined;
   useEffect(() => { if (first) setPicked(first); }, [first]);
   const configuredModels = loaded && read ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? [])) : null;
   const today = changes.filter((c) => Date.now() - Date.parse(c.observed_at) < 86400000);
   const addable = loaded && catalog && read ? unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider)) : null;
-  const line = { agents: loaded && read && silentText(facts), models: "Published prices and public test scores.", lab: "A study never changes routing by itself." }[activeTab];
+  const line = { agents: loaded && read && [spentText(facts), silentText(facts)].filter(Boolean).join(" "), models: "Published prices and public test scores.", lab: "A study never changes routing by itself." }[activeTab];
   const add = addable && <button type="button" className="agent-pill agent-add-open" aria-label="Add an agent" onClick={() => setAdding(true)}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>Add<i> an agent</i></span></button>;
 
@@ -236,13 +240,15 @@ export function Catalog() {
       <div id="agents-agents-panel" className="agents-page" role="tabpanel" aria-labelledby="agents-agents-tab" hidden={activeTab !== "agents"}>
         {!!unavailable.length && <p role="status" className="error">Can’t be read: {unavailable.join(", ")}. What is missing here is not a sign that an agent is free.</p>}
         {assistants.length > 0 && <div className="agent-row" role="group" aria-label="Agents">
-          {seats.map((s) => <button key={s.a.id} type="button" className="agent-seat" aria-pressed={s === chosen} aria-controls="agent-panel" data-agent={s.a.id} onClick={() => setPicked(s.a.id)}>
+          {working.map((s) => <button key={s.a.id} type="button" className="agent-seat" aria-pressed={s === chosen} aria-controls="agent-panel" data-agent={s.a.id} onClick={() => setPicked(s.a.id)}>
             <Vessel room={s.room} resting={!!s.cooldown} off={s.standing.label === "Disabled"} />
             <strong>{s.name}</strong>
             <span className="agent-word" data-tone={s.words.tone}>{s.words.label}</span>
             {s.room.old && s.room.tightest?.readAt && s.words.label.endsWith("left") && <small>read {agoText(s.room.tightest.readAt)}</small>}
           </button>)}
         </div>}
+        {signedOut.length > 0 && <p className="agents-out">Not signed in: {signedOut.map((s) => <button key={s.a.id} type="button" className="agent-link" aria-pressed={s === chosen} aria-controls="agent-panel" data-agent={s.a.id}
+          onClick={() => setPicked(s.a.id)}>{s.name}</button>)}</p>}
         {loaded && read && assistants.length === 0 && <div className="agents-none"><Vessel room={NOTHING} />
           <p>Pick one and follow four steps. Nothing is installed for you.</p></div>}
         {chosen && <AgentPanel assistant={chosen.a} name={chosen.name} room={chosen.room} standing={chosen.standing.label} cooldown={chosen.cooldown}

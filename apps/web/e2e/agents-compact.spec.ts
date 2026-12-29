@@ -67,6 +67,32 @@ test("a vessel shows what its tightest limit has left, and the panel shows every
   }
 });
 
+test("an agent nobody signed in to is one line, and one with nothing left is not called ready", async ({ context }, info) => {
+  const api = await h.privileged();
+  await context.route("**/api/assistants", async (route) => {
+    const list = await (await api.get("/api/assistants")).json() as Array<{ id: string; quotaObservations: Reading[]; lifecycle: { auth: object; readiness: object } }>;
+    for (const a of list) {
+      if (a.id === A) a.quotaObservations = [reading("five_hour", 100, 2)];
+      if (a.id === C) { a.lifecycle.auth = { state: "missing" }; a.lifecycle.readiness = { scope: "request-independent", ready: false, reasons: ["auth missing"] }; }
+    }
+    await route.fulfill({ json: list });
+  });
+  const page = await h.openApp(context);
+  await page.goto(`${h.origin}/#/agents`);
+  await expect(agentsTitle(page)).toHaveText("Fake (tests), fake-b is ready.");
+  await expect(page.getByText(/fake-a has nothing left, and fills up again at \d/)).toBeVisible();
+  const glasses = page.getByRole("group", { name: "Agents", exact: true }).getByRole("button");
+  await expect(glasses).toHaveCount(2);
+  // It is still one press away, with the reason.
+  await page.getByRole("button", { name: "Fake (tests), fake-c" }).click();
+  await expect(panel(page, C).getByRole("list", { name: "Why not ready" })).toHaveText("auth missing");
+  await expect(glasses).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("agents-signed-out.png"), fullPage: true });
+  await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Agents", exact: true });
+  await expect(settings.getByRole("listitem")).toHaveCount(2);
+});
+
 test("a window that filled up again has no number, and an old reading says its age", async ({ context }) => {
   await serve(context, { [A]: [reading("five_hour", 90, -1, -3), reading("seven_day", 44, 74, -3)], [B]: [reading("five_hour", 90, -1, -3)] });
   const page = await h.openApp(context);

@@ -69,7 +69,7 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => { window.location.hash = "#/shell"; });
   const rail = page.locator(".os-rail");
-  const account = rail.getByRole("button", { name: /^Account: personal, Local workspace$/ });
+  const account = rail.getByRole("button", { name: /^Account: personal$/ });
   await expect(account).toBeVisible();
   // The workspace chip left the top bar; the account block replaces it.
   await expect(page.locator(".os-topbar").getByText("personal", { exact: true })).toHaveCount(0);
@@ -94,7 +94,7 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   // Phones: the rail is one row of five destinations; the account is an avatar at the end of the top bar.
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.locator(".os-rail").getByRole("button", { name: /^Account:/ })).toBeHidden();
-  const avatar = page.locator(".os-topbar").getByRole("button", { name: /^Account: personal, Local workspace$/ });
+  const avatar = page.locator(".os-topbar").getByRole("button", { name: /^Account: personal$/ });
   await expect(avatar).toBeVisible();
   await expect(page.getByRole("navigation", { name: "System" }).getByRole("link")).toHaveCount(5);
   await avatar.click();
