@@ -296,7 +296,9 @@
 // recorded occurrences, plus each schedule's last seven. At most 96 a day of one schedule, then `more`. Stores nothing.
 // 2.67 (additive, no migration): `taskSize.notCounted: "checks-could-not-run"` says that required checks of earlier work were
 // blocked or skipped and did not move the size. High-risk work is no longer `hard` by itself (`task-size-v4`); its review is.
-export const CONTROL_PLANE_API_VERSION = "2.67";
+// 2.68 (additive, no migration): the routing explanation may carry `taskClear` (`task-clear-v1`): whether the task is clear, each
+// of its six signals with the rule that read it, and the model a clear rule would have asked for. A shadow: it changes no choice.
+export const CONTROL_PLANE_API_VERSION = "2.68";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -1,9 +1,13 @@
+import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   planVerification,
+  type ProjectChecks,
   type VerificationCapability,
   type VerificationPlan,
 } from "@agent-plane/core";
-import type { WorkspaceAuthority } from "./harness/workspace-authority.js";
+import type { Db } from "../db/index.js";
+import { WorkspaceAuthority } from "./harness/workspace-authority.js";
 
 /** The quick ones first: a run that ends during the tests still has their results. */
 const SCRIPT_KINDS = ["typecheck", "lint", "test"] as const;
@@ -117,4 +121,35 @@ export function planProjectVerification(
     }),
     warnings: discovery.warnings,
   };
+}
+
+/**
+ * The checks a run in this repository would get, by kind, and whether they are known to be able to run. Read from
+ * its checkout and from earlier runs, so this is a forecast. Undefined when the metadata cannot be read.
+ *
+ * A mission's worktree is new and holds no `node_modules`, so with a lockfile its checks are blocked unless the
+ * run installs first (`projectDependenciesMissing`). Nothing here prepares a worktree to find out. The proof is
+ * the last run in the repository whose project checks were due: they ran, or they were blocked.
+ */
+export function projectChecksOf(db: Db, repoPath: string): ProjectChecks | undefined {
+  try {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [repoPath], worktreeRoot: dirname(realpathSync(repoPath)) });
+    const snapshot = snapshotProjectVerification(authority, repoPath);
+    const { capabilities, warnings } = discoverProjectVerificationCapabilities(snapshot);
+    if (capabilities.length === 0 && warnings.length > 0) return undefined;
+    const kinds = capabilities.map(({ kind }) => kind);
+    const last = db.prepare(
+      `SELECT EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
+                WHERE json_extract(c.value, '$.checkId') LIKE 'project:%' AND json_extract(c.value, '$.status') = 'blocked') AS blocked
+         FROM verification_runs v JOIN runs r ON r.id = v.session_id JOIN tasks t ON t.id = r.task_id
+        WHERE t.repo_path = ? AND t.run_as IS NULL AND v.state = 'completed'
+          AND EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
+                WHERE json_extract(c.value, '$.checkId') LIKE 'project:%' AND json_extract(c.value, '$.status') IN ('passed', 'failed', 'blocked'))
+        ORDER BY v.rowid DESC LIMIT 1`,
+    ).get(repoPath) as { blocked: number } | undefined;
+    const held = last?.blocked === 1 ? "checks-blocked-last-time" : !last && snapshot.lockfiles.length > 0 ? "checks-not-proven-to-run" : undefined;
+    return { kinds, ...(held ? { held } : {}) };
+  } catch {
+    return undefined;
+  }
 }

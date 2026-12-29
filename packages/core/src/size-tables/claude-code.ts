@@ -1,4 +1,4 @@
-import type { HarnessSizes, SizeTable } from "./types.js";
+import type { HarnessSizes, SizeRow, SizeTable } from "./types.js";
 
 /**
  * Anthropic: start Opus and Sonnet at medium, and raise it where checking the work matters. Nothing here goes
@@ -13,3 +13,9 @@ export const CLAUDE_CODE_SIZES: HarnessSizes = Object.freeze({
     source: "https://platform.claude.com/docs/en/about-claude/models/overview",
   }),
 });
+
+/**
+ * What a clear task (`task-clear.ts`) would run on first. Only recorded today, never used to choose. Anthropic
+ * recommends Sonnet for bug fixes and targeted changes, with medium as the start.
+ */
+export const CLAUDE_CODE_CLEAR: Readonly<SizeRow> = Object.freeze<SizeRow>({ model: "sonnet", effort: "medium" });

@@ -120,6 +120,12 @@ function classifyWholeWord(text: string): TaskKind {
   return "general";
 }
 
+/** The high-stakes act a text names, whatever its language and length. `classifyTaskV2` answers nothing for a text it does not read. */
+export const highStakesIn = (text: string): HighStakesFloor | undefined => {
+  const lower = text.toLowerCase();
+  return HIGH_STAKES.find(([, pattern]) => pattern.test(lower))?.[0];
+};
+
 function unreadReason(goal: string, total: number): UnreadReason | undefined {
   if (goal.trim() === "") return "empty";
   if (total > MAX_CLASSIFIER_TEXT_CHARS) return "over-cap";
