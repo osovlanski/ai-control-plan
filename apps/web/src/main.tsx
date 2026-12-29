@@ -36,6 +36,7 @@ import "./styles/settings.css";
 import "./styles/mission-shell.css";
 
 import "./styles/standalone-shell.css";
+import "./styles/mission-menu.css";
 import "./styles/chat.css";
 import "./styles/live-steps.css";
 import "./styles/chapters.css";

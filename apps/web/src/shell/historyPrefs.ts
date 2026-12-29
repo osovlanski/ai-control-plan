@@ -130,35 +130,30 @@ export interface HistoryRow { task: Mission; group: OverviewGroup; pinned: boole
 export interface HistoryView {
   groups: Array<{ key: HistoryGroupKey; rows: HistoryRow[] }>;
   archivedCount: number;
-  /** Rows the bulk action would hide: never started or cancelled, not pinned, not already archived. */
-  cleanup: string[];
 }
 
 /**
  * Group the board's missions for the rail. Attention wins over preference: a pinned mission that
  * needs you stays in Needs you, and archive only hides settled missions (finished, cancelled or
- * not started), so a mission that is running or waiting on you is never hidden.
+ * not started), so a mission that is running or waiting on you is never hidden. With `inArchive` the
+ * list is the archive and nothing else.
  */
-export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, showArchived: boolean, now = new Date()): HistoryView {
+export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, inArchive: boolean, now = new Date()): HistoryView {
   const pinned = new Set(prefs.pinned), archived = new Set(prefs.archived);
   const buckets = new Map<HistoryGroupKey, HistoryRow[]>(ORDER.map(k => [k, []]));
-  const cleanup: string[] = [];
   let archivedCount = 0;
   for (const task of tasks) {
     const group = overviewGroup(task);
     const row: HistoryRow = { task, group, pinned: pinned.has(task.id), archived: group === "other" && archived.has(task.id) };
-    if (row.archived) {
-      archivedCount++;
-      if (showArchived) buckets.get("archived")!.push(row);
-      continue;
-    }
-    if (group === "other" && !row.pinned && (neverStarted(task) || task.state === "CANCELLED")) cleanup.push(task.id);
+    if (row.archived) archivedCount++;
+    if (row.archived !== inArchive) continue;
+    if (inArchive) { buckets.get("archived")!.push(row); continue; }
     buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group === "other" ? settledGroup(task, now) : group)!.push(row);
   }
   // Pinned keeps the order the user pinned in, newest pin first.
   const rank = new Map(prefs.pinned.map((id, i) => [id, i]));
   buckets.get("pinned")!.sort((a, b) => (rank.get(b.task.id) ?? 0) - (rank.get(a.task.id) ?? 0));
-  return { groups: ORDER.map(key => ({ key, rows: buckets.get(key)! })).filter(g => g.rows.length > 0), archivedCount, cleanup };
+  return { groups: ORDER.map(key => ({ key, rows: buckets.get(key)! })).filter(g => g.rows.length > 0), archivedCount };
 }
 
 /** The rail's preferences for one workspace; `null` until the workspace name is known. */

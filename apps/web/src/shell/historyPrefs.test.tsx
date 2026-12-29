@@ -136,11 +136,7 @@ describe("history view", () => {
     expect(shown).toEqual(expect.arrayContaining(["ask", "run"]));
     expect(view.archivedCount).toBe(1);
     const open = historyView(tasks, { pinned: [], archived: ["done"], seen: {} }, true);
-    expect(open.groups.at(-1)).toMatchObject({ key: "archived", rows: [{ task: { id: "done" }, archived: true }] });
-  });
-  it("offers to clean up never-started and cancelled missions only, skipping pins and the archived", () => {
-    expect(historyView(tasks, EMPTY_PREFS, false).cleanup).toEqual(["draft", "stop"]);
-    expect(historyView(tasks, { pinned: ["draft"], archived: ["stop"], seen: {} }, false).cleanup).toEqual([]);
+    expect(open.groups).toMatchObject([{ key: "archived", rows: [{ task: { id: "done" }, archived: true }] }]);
   });
 });
 
@@ -149,17 +145,20 @@ describe("MissionHistory rendering", () => {
     const rows = [task("AG-1", "COMPLETED"), task("AG-2", "CREATED")];
     const before = renderToStaticMarkup(<MissionHistory loading={false} error={null} tasks={rows} />);
     expect(before).not.toContain("Options for");
-    expect(before).not.toContain("never started");
+    expect(before).not.toContain("Clean up");
     vi.stubGlobal("localStorage", undefined);
     const after = renderToStaticMarkup(<MissionHistory loading={false} error={null} tasks={rows} workspace="personal" />);
     expect(after.match(/aria-haspopup="menu"/g)).toHaveLength(2);
     expect(after).toContain('aria-label="Options for Goal AG-1"');
-    expect(after).toContain("Archive 1 never started or cancelled");
-    expect(after).toContain("saved in this browser only");
+    expect(after).toContain(">Select</button>");
+    expect(after).toContain(">Clean up</button>");
+    expect(after).toContain('aria-label="Find a mission"');
+    expect(after).not.toMatch(/Archived \d/);
   });
   it("offers no menu or cleanup on a failed read", () => {
     const html = renderToStaticMarkup(<MissionHistory loading={false} error="boom" tasks={[task("AG-2", "CREATED")]} workspace="personal" />);
     expect(html).not.toContain("Options for");
-    expect(html).not.toContain("never started");
+    expect(html).not.toContain("Clean up");
+    expect(html).not.toContain(">Select<");
   });
 });
