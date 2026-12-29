@@ -39,6 +39,13 @@ def resize(im, size):
     return Image.fromarray((np.clip(q, 0, 1)*255+.5).astype(np.uint8), 'RGBA')
 
 
+def pack_horizon(src, out):
+    """The large first frame: only the top of it shows on a page, up to 1160 px wide."""
+    im = clean(f'{src}/horizon.png')
+    side = min(im.size)
+    resize(im.crop((0, 0, side, side)), 1280).save(f'{out}/horizon.webp', quality=55, alpha_quality=60, method=6)
+
+
 def pack(src, out):
     os.makedirs(out, exist_ok=True)
     square = lambda im: im.crop((0, 0, min(im.size), min(im.size)))

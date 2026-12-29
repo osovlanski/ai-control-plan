@@ -1,116 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api, isRateLimited, type Assistant, type AssistantLifecycle, type CapabilityChange, type ConformanceResult,
-  type ProviderLabStatus, type RuntimeCatalog, type SchedulerStatus,
+  type RuntimeCatalog, type SchedulerStatus,
 } from "../api.js";
-import { Button, Card } from "../ui.jsx";
 import { startPolling } from "../board/poll.js";
 import { AddAgent } from "./AddAgent.js";
 import { AgentPanel, type AgentAction } from "./AgentPanel.js";
 import { agentSeats, agentsHeadline, agoText, silentText, spentText, splitSeats, type Cooldown } from "./agent-room.js";
+import { LabRack, useLab } from "./Lab.js";
 import { ModelCatalogCard, useModelCatalog } from "./ModelCatalog.js";
 import { PriceProposals } from "./PriceProposals.js";
-import { labCandidateStanding, noReadingText, probeEvidence, unconfiguredRuntimes } from "./runtime-registry.js";
-import { decisionsByBrand, UNREAD_LAB_PROVIDERS } from "./provider-lab.js";
+import { noReadingText, probeEvidence, unconfiguredRuntimes } from "./runtime-registry.js";
 import { Vessel } from "./Vessel.js";
-
-function labStatusChip(status: ProviderLabStatus["decisions"][number]["status"]) {
-  return <span className="agent-chip" data-tone={status === "recommend" ? "ok" : status === "concluded" ? "muted" : "warn"}>
-    {status === "recommend" ? "Recommendation · operator approval required" : status === "concluded" ? "Study concluded" : "Collecting evidence"}
-  </span>;
-}
-
-function ProviderLabPanel({ configuredModels }: { configuredModels: ReadonlySet<string> | null }) {
-  const [status, setStatus] = useState<ProviderLabStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = async () => {
-    setBusy(true);
-    try {
-      setStatus(await api.providerLabStatus());
-      setError(null);
-    } catch {
-      setError("Could not read the saved Provider Lab status. Check the Plane's API logs.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  useEffect(() => { void load(); }, []);
-
-  return (
-    <section className="provider-lab-panel" aria-label="Provider Lab">
-      <div className="provider-lab-heading">
-        <div>
-          <h2>Scheduled study</h2>
-          <p>Saved experiment evidence from the Provider Lab autopilot, by brand. This view is read-only; refresh does not call a provider or change routing.</p>
-        </div>
-        <Button variant="secondary" onClick={() => void load()} disabled={busy}>{busy ? "Reading…" : "Refresh"}</Button>
-      </div>
-      {error && <p role="alert" className="error">{error}</p>}
-      {!error && !status && <p role="status">Reading saved Provider Lab status…</p>}
-      {!error && status?.state === "not-configured" && (
-        <Card>
-          <strong>No scheduled study report is available on this Plane.</strong>
-          <p>Configure the Provider Lab autopilot and let it write its first status report. The CLI and scheduling steps are in the <a href="https://github.com/osovlanski/ai-control-plan/blob/main/docs/provider-lab.md" target="_blank" rel="noreferrer">Provider Lab runbook</a>.</p>
-        </Card>
-      )}
-      {!error && status?.state === "available" && (
-        <>
-          <p className="provider-lab-updated">Saved status updated {status.updatedAt ? new Date(status.updatedAt).toLocaleString() : "at an unknown time"}.</p>
-          {status.decisions.length === 0 && <Card>No approved model candidates are recorded.</Card>}
-          <div className="provider-lab-decisions">
-            {decisionsByBrand(status.decisions).map(({ brand, decisions }) => (
-              <section key={brand} className="provider-lab-brand" aria-label={`${brand} study`}>
-                <Card>
-                  <h3>{brand}</h3>
-                  {decisions.map((decision) => {
-                    const runtime = labCandidateStanding(decision.model, configuredModels);
-                    return (
-                      <div key={decision.model} className="provider-lab-decision">
-                        <div className="provider-lab-decision-heading">
-                          {decisions.length > 1 && <code className="provider-lab-model">{decision.model}</code>}
-                          {labStatusChip(decision.status)}
-                          <span className="agent-chip provider-lab-runtime" data-tone={runtime.tone}>{runtime.label}</span>
-                        </div>
-                        <p>{decision.attempts} saved attempts · {decision.evidenceCount} evidence runs · {decision.deferredCount} deferred runs</p>
-                        {decision.recommendation === "operator_approval_required" && <p className="provider-lab-approval">This recommendation does not enable a model or alter routing. Operator approval is still required.</p>}
-                        <details className="catalog-disclosure">
-                          <summary>Model and study detail{decision.blockers.length > 0 ? ` · why no change (${decision.blockers.length})` : ""}</summary>
-                          <dl className="provider-lab-facts"><dt>Model ID</dt><dd><code>{decision.model}</code></dd></dl>
-                          {decision.blockers.length > 0 && <>
-                            <p className="provider-lab-blockers-label">Why the study is not recommending a change</p>
-                            <ul>{decision.blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul>
-                          </>}
-                        </details>
-                      </div>
-                    );
-                  })}
-                </Card>
-              </section>
-            ))}
-          </div>
-        </>
-      )}
-      <section className="provider-lab-unread" aria-labelledby="provider-lab-unread-heading">
-        <h2 id="provider-lab-unread-heading">Also tested, not shown here</h2>
-        <p>These results have no read route on the Plane yet, so this tab cannot show them. Each link says where the evidence is.</p>
-        <ul>
-          {UNREAD_LAB_PROVIDERS.map((provider) => (
-            <li key={provider.brand}>
-              <div className="provider-lab-decision-heading">
-                <strong>{provider.brand}</strong>
-                <span className="agent-chip" data-tone="muted">No read route yet</span>
-              </div>
-              <p>{provider.tested}</p>
-              <p className="provider-lab-where"><a href={provider.href} target="_blank" rel="noreferrer">{provider.where}</a> · <span>Models: {provider.models}</span></p>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </section>
-  );
-}
 
 const TABS = [["agents", "Agents"], ["models", "Models"], ["lab", "Lab"]] as const;
 type Tab = (typeof TABS)[number][0];
@@ -140,6 +41,7 @@ export function Catalog() {
   const [details, setDetails] = useState(false);
   const [adding, setAdding] = useState(false);
   const models = useModelCatalog();
+  const lab = useLab(activeTab === "lab");
 
   const load = async () => {
     const [agents, limits, updates, runtimes, sched] = await Promise.allSettled([api.assistants(), api.cooldowns(), api.changes(), api.runtimeCatalog(), api.schedulerStatus()]);
@@ -211,7 +113,7 @@ export function Catalog() {
   const configuredModels = loaded && read ? new Set(assistants.flatMap((a) => a.manifest?.core.models.map((m) => m.id) ?? [])) : null;
   const today = changes.filter((c) => Date.now() - Date.parse(c.observed_at) < 86400000);
   const addable = loaded && catalog && read ? unconfiguredRuntimes(catalog.runtimes, assistants.map((a) => a.provider)) : null;
-  const line = { agents: loaded && read && [spentText(facts), silentText(facts)].filter(Boolean).join(" "), models: "Published prices and public test scores.", lab: "A study never changes routing by itself." }[activeTab];
+  const line = { agents: loaded && read && [spentText(facts), silentText(facts)].filter(Boolean).join(" "), models: "Published prices and public test scores.", lab: "A study never changes anything by itself." }[activeTab];
   const add = addable && <button type="button" className="agent-pill agent-add-open" aria-label="Add an agent" onClick={() => setAdding(true)}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>Add<i> an agent</i></span></button>;
 
@@ -219,7 +121,7 @@ export function Catalog() {
     <div className="agents-workspace">
       <header className="agents-head">
         <div>
-          <h1>{activeTab === "agents" ? agentsHeadline({ loaded, read, cooldownsRead, seats: facts }) : activeTab === "models" ? "What models cost and score." : "Models under study."}</h1>
+          <h1>{activeTab === "agents" ? agentsHeadline({ loaded, read, cooldownsRead, seats: facts }) : activeTab === "models" ? "What models cost and score." : lab.headline}</h1>
           {line && <p>{line}</p>}
         </div>
         <div className="agents-tools">
@@ -264,7 +166,7 @@ export function Catalog() {
         <PriceProposals proposals={models.proposals} onChange={models.approved} />
         <ModelCatalogCard catalog={models} />
       </div>}
-      {activeTab === "lab" && <div id="agents-lab-panel" role="tabpanel" aria-labelledby="agents-lab-tab"><ProviderLabPanel configuredModels={configuredModels} /></div>}
+      {activeTab === "lab" && <div id="agents-lab-panel" role="tabpanel" aria-labelledby="agents-lab-tab"><LabRack lab={lab} configuredModels={configuredModels} /></div>}
       {adding && addable && <AddAgent entries={addable} takenIds={assistants.map((a) => a.id)} onRecheck={() => void load()} onClose={() => setAdding(false)} />}
     </div>
   );

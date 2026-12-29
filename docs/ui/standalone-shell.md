@@ -43,7 +43,8 @@ approval card; "Then: …" shows the one after it. With nothing waiting, the car
 answer you have not opened, with **Open mission** and **Got it** (marks it seen). It sorts the
 read Missions already holds by the plane's task stage, like the top-bar badge, and reads one
 mission, the one it shows. While the read is pending or failed the sentence says that, never
-"All clear". The glass globe behind it is one still picture.
+"All clear". Since 2026-12-29 the box to write in runs across the foot of the page, and the glass globe,
+one still picture, rises behind it.
 Pictures: [Processes](assets/processes/README.md).
 
 **All missions**, at the start of the top bar, opens the history: a column between the rail and
@@ -186,7 +187,7 @@ force scroll while reading history; opening a mission scrolls to its answer once
 Desktop has history beside the primary transcript and a composer at the bottom
 of the conversation; on a narrow screen the page takes the whole width and history
 opens over it from **All missions**. Opening it moves the focus to its Close button, and
-closing gives it back. The composer is the text on top and one row under it: options (+),
+closing gives it back. The composer is as wide as the page, on the home and in a conversation: the text on top and one row under it: options (+),
 the repository, the routing, dictation and Send. **Preview routing** appears once there is
 text, and the keyboard help is the last line of the options.
 The sticky composer must not obscure focused controls. Reuse reduced-motion CSS;

@@ -7,7 +7,7 @@ import { loadConfig } from "../../api/src/config.js";
 import { runtimeCatalogProjection } from "../../api/src/modules/runtime-lifecycle.js";
 import { api, type AssistantLifecycle, type RuntimeCatalog } from "../src/api.js";
 import {
-  agentStanding, labCandidateStanding, noReadingText, probeEvidence, shownStanding, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
+  agentStanding, modelServed, noReadingText, probeEvidence, shownStanding, authText, configEntry, configSnippet, conformanceText, enablementText, installedText, statusTone, suggestedAssistantId, unconfiguredRuntimes,
 } from "../src/shell/runtime-registry.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -167,10 +167,10 @@ describe("why there is no reading", () => {
     expect(probeEvidence({ probesEnabled: true, probes: [] }, "a")).toEqual({ read: true, probesEnabled: true });
   });
 
-  it("a Lab candidate is configured only when a configured runtime serves that model", () => {
+  it("a Lab study's model is served only when a configured runtime serves it", () => {
     const models = new Set(["fake-1"]);
-    expect(labCandidateStanding("fake-1", models).label).toBe("Served by a configured runtime");
-    expect(labCandidateStanding("gemini-3.6-flash", models)).toMatchObject({ label: "Lab evidence. Not a configured runtime", tone: "warn" });
-    expect(labCandidateStanding("gemini-3.6-flash", null).label).toBe("Configured runtime unknown");
+    expect(modelServed("fake-1", models)).toBe("An agent here can run it.");
+    expect(modelServed("gemini-3.6-flash", models)).toBe("No agent here runs it.");
+    expect(modelServed("gemini-3.6-flash", null)).toMatch(/can’t be read/);
   });
 });

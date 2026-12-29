@@ -56,20 +56,22 @@
 .shell-history-hint { margin: 8px 12px 0; font-size: 11px; color: var(--text-3); }
 .shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 0; margin: 0 auto; }
 
-/* ---- the Missions home: one sentence, one card, the box to write in; the globe stands behind them ---- */
+/* ---- the Missions home: one sentence, one card, and the box to write in across the foot of the page. The globe rises
+   behind the box like a planet over the horizon, and the box is glass, so its colours show through. ---- */
 .standalone-shell:not(.has-mission) { max-width: none; }
 .standalone-shell:not(.has-mission) .shell-workspace { max-width: none; }
-.shell-new-mission { --home-w: 560px; position: relative; display: flex; flex-direction: column; justify-content: center; min-height: calc(100dvh - 106px);
-  padding: 0 0 0 max(0px, min(5vw, 64px)); }
+.shell-new-mission { --home-w: 560px; position: relative; display: flex; flex-direction: column; justify-content: center; min-height: calc(100dvh - 106px); }
 .shell-new-mission[hidden] { display: none; }
-.shell-home { display: flex; flex-direction: column; align-items: flex-start; width: 100%; max-width: var(--home-w); min-width: 0; }
-.shell-home > :not(.shell-home-globe) { position: relative; z-index: 1; }
+.shell-home { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; box-sizing: border-box; width: 100%; min-width: 0; padding-inline: clamp(0px, 2vw, 28px); }
+.shell-home > :not(.shell-home-sky) { position: relative; z-index: 1; }
 .shell-home h1 { margin: 0 0 22px; max-width: 9ch; font-size: clamp(44px, 5vw, 68px); font-weight: 600; line-height: 1.04; letter-spacing: -.025em; }
 .shell-home h1.is-unread { max-width: none; font-size: 28px; color: var(--text-2); letter-spacing: -.01em; }
 .shell-home h1:focus { outline: none; }
 .shell-home-line { margin: 0; font-size: 17px; color: var(--text-2); }
-.shell-home-globe { position: absolute; z-index: 0; top: 50%; right: max(-120px, -8vw); width: clamp(420px, 50vw, 700px); height: auto; aspect-ratio: 1; transform: translateY(-50%); pointer-events: none; user-select: none; }
-.shell-home-card { width: 100%; box-sizing: border-box; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: 26px;
+/* The sky reaches the foot of the screen, past the page's own padding (.is-shell-mode .os-main), and cuts the globe there. */
+.shell-home-sky { position: absolute; z-index: 0; inset: 0 0 calc(-24px - var(--bar)); overflow-y: clip; pointer-events: none; }
+.shell-home-globe { position: absolute; bottom: 0; right: 0; width: min(1160px, 104%, 118dvh); height: auto; aspect-ratio: 1; transform: translate(14%, 36%); user-select: none; }
+.shell-home-card { width: 100%; max-width: var(--home-w); box-sizing: border-box; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: 26px;
   background: color-mix(in srgb, var(--surface-solid) 88%, transparent); backdrop-filter: blur(22px); box-shadow: 0 24px 60px var(--shadow); }
 .shell-home-state { display: flex; align-items: center; gap: 9px; margin: 0 0 8px; font-size: 14px; color: var(--text-2); }
 .shell-home-card h2 { margin: 0 0 12px; font-size: 23px; font-weight: 600; line-height: 1.28; overflow-wrap: anywhere;
@@ -84,16 +86,15 @@
 .shell-home-open:hover { color: var(--text); }
 .shell-home-answer { max-height: 9.6em; overflow: hidden; font-size: 15px; }
 .shell-home-answer.is-cut { mask-image: linear-gradient(#000 62%, transparent); -webkit-mask-image: linear-gradient(#000 62%, transparent); }
-.shell-home-then { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 42px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: 14px;
+.shell-home-then { display: flex; align-items: center; gap: 6px; max-width: min(100%, var(--home-w)); min-height: 42px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: 14px;
   background: color-mix(in srgb, var(--surface-solid) 88%, transparent); color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
 .shell-home-then:hover { color: var(--text); background: var(--surface-2); }
 .shell-home-then strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .shell-home :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.shell-new-mission .shell-dock { width: 100%; max-width: var(--home-w); box-sizing: border-box; }
-/* Nothing waits: the globe is the picture, with the sentence under it. */
-.shell-new-mission:has(> .shell-home:not(.has-card)) { --home-w: 700px; align-items: center; padding: 0; }
-.shell-home:not(.has-card) { align-items: center; text-align: center; }
-.shell-home:not(.has-card) .shell-home-globe { position: static; transform: none; width: clamp(220px, 42dvh, 420px); margin-bottom: 10px; }
+.shell-new-mission .shell-dock { width: 100%; box-sizing: border-box; }
+/* Nothing waits: the sentence stands over the middle of the globe. */
+.shell-home:not(.has-card) { justify-content: flex-start; align-items: center; padding-top: clamp(16px, 7dvh, 96px); text-align: center; }
+.shell-home:not(.has-card) .shell-home-globe { right: auto; left: 50%; transform: translate(-50%, 45%); }
 .shell-home:not(.has-card) h1 { max-width: none; margin-bottom: 12px; font-size: clamp(40px, 5.4vw, 72px); }
 .shell-home:not(.has-card) h1.is-unread { font-size: 28px; }
 
@@ -133,8 +134,6 @@
   .shell-history .mission-views a { padding-inline: 8px; font-size: 13px; }
   .os-shell.has-aside .os-main { padding-left: 270px; }
 }
-/* A column beside the home leaves the globe behind the card, not beside it. */
-@media (max-width: 1080px) and (min-width: 761px) { .shell-home.has-card .shell-home-globe { opacity: .55; } }
 @media (max-width: 760px) {
   .shell-workspace .mission-conversation { padding: 16px 0; }
   .is-shell-mode .os-topbar { flex-wrap: nowrap; }
@@ -143,12 +142,14 @@
   .shell-history { z-index: 30; left: 0; width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border: 0; background: var(--bg-1); }
   .shell-history-hint { display: none; }
   .shell-history nav:not(.mission-views) a { padding-block: 10px; }
-  .shell-new-mission { justify-content: flex-start; min-height: calc(100dvh - 176px); padding: 0; }
+  /* The top bar, the page's end and the menu bar take 164px: with nothing long to show, a Missions page does not scroll. */
+  .standalone-shell { min-height: 0; }
+  .shell-new-mission { justify-content: flex-start; min-height: calc(100dvh - 166px); }
   .shell-new-mission .shell-dock { margin-top: auto; }
-  .shell-home { flex: 1; }
+  .shell-home { justify-content: flex-start; }
   .shell-home h1 { font-size: 40px; margin: 6px 0 16px; max-width: 6em; }
-  .shell-home-globe { top: -14px; right: -190px; width: 340px; transform: none; opacity: .8; }
-  .shell-home:not(.has-card) .shell-home-globe { width: min(300px, 38dvh); opacity: 1; }
+  .shell-home-globe, .shell-home:not(.has-card) .shell-home-globe { right: auto; left: 50%; width: min(130%, 62dvh); transform: translate(-50%, 6%); }
+  .shell-home:not(.has-card) .shell-home-globe { transform: translate(-50%, -8%); }
   .shell-home-card { padding: 16px 18px; border-radius: 22px; }
   .shell-home-card h2 { font-size: 19px; }
 }
