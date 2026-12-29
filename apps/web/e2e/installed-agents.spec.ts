@@ -46,6 +46,7 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   const app = page.getByRole("article",{name:"DIY Agent"});
   const toggle = app.getByRole("switch",{name:"DIY Agent"});
   await expect(title1).toHaveText("Apps. One app is on.");
+  await expect(page.getByText("Specialists your missions can call on. Claude Code does the work.")).toBeVisible();
   await expect(app).toContainText("1.0.0");
   await expect(app).toContainText("Claude Code");
   await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*pinned\s*1\.0\.0/);

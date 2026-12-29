@@ -2027,6 +2027,12 @@ now closed on arrival. The link to it is on a phone too. `LiveStep.at` is the on
 
 The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.
 
+## 2026-12-29: the Apps page says what an app is
+
+- itay asked whether Apps is the right name for DIY and Zuzim, two agents that a mission calls on. The name stays, and one line under the headline explains it.
+- The line names Claude Code alone. The plane answers no question of Codex before an MCP call, so on Codex every tool of DIY and the three write tools of Zuzim fail. When the plane can relay that question, add "or Codex" to the line.
+- `runtimes` on the panel says which harness takes the package, not whether its tools pass there, so it can still name Codex for DIY.
+
 ## 2026-12-29: installed agents match Hebrew requests — SHIPPED
 
 - `intentTags` in `contracts/installed-agent/v1` may hold Hebrew letters beside `a-z0-9`. It is a widening inside v1, so a reader that vendors the older schema refuses such a manifest until it takes this one. Cockpit does that in its Zuzim change.

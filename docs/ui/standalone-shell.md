@@ -104,6 +104,8 @@ writes on this computer, changes things outside, sends, spends, all from its man
 the agents that can run it, and its version with whether it is pinned. The words under a tile name the
 furthest thing it can do. An effect the page does not know is named and never called local. The switch asks
 Cockpit through the plane as before, and the page shows what the plane reads back.
+Since 2026-12-29 a line under the headline says what an app is here: a specialist that a mission calls on, with Claude Code
+doing the work. The name stays Apps ([picture](assets/apps-settings/README.md)).
 **Settings** is glass cards: the colour themes as globes, the workspace with its repositories, the agents in
 the same glasses as on their own page, the scheduler with the next run, and the pages off the rail. Sign out
 (remote mode) is in the account menu only. It reads each of these once, when it opens, and writes only the theme, in this browser.

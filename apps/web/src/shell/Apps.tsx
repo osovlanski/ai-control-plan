@@ -76,6 +76,8 @@ export function Apps() {
   const chosen = apps?.find(a => a.id === picked) ?? apps?.find(a => a.enabled) ?? apps?.[0];
   return <section className="apps-page" aria-label="Installed apps">
     <h1><span className="sr-only">Apps. </span>{appsHeadline(apps, !!error)}</h1>
+    {/* Codex is left out on purpose: the plane cannot answer its question before a tool call, so DIY's tools and Zuzim's writes fail there. */}
+    {!!apps?.length && <p className="apps-what">Specialists your missions can call on. Claude&nbsp;Code does the work.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!apps && !error && <p role="status" className="apps-note">Reading them from Cockpit.</p>}
     {apps?.length === 0 && <div className="apps-none"><span className="app-cube is-off" aria-hidden="true"><img src={teal} alt="" /></span>
