@@ -24,7 +24,7 @@ export function appWord(app: Pick<InstalledApp, "enabled" | "effects">): string 
   return REACH.filter((r) => app.effects.includes(r.effect)).at(-1)?.word ?? "Stays here";
 }
 
-const RUNTIMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
+export const RUNTIMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 export const runtimeNames = (app: Pick<InstalledApp, "runtimes">) => app.runtimes.map((r) => RUNTIMES[r] ?? r).join(" and ");
 
 /** Whether missions can use it now. An app that is on still needs this version pinned and an agent that can run it. */

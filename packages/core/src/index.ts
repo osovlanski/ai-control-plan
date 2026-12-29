@@ -12,6 +12,7 @@ export * from "./model-selection.js";
 export * from "./effort.js";
 export * from "./model-precedence.js";
 export * from "./task-size.js";
+export * from "./size-tables/recheck.js";
 export * from "./task-clear.js";
 export type { EarlierConversation, EarlierMission } from "./task-clear-bugs.js";
 export * from "./adapter.js";

@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -440,6 +440,8 @@ type Attributed<T> = { value: T; provenance: Prov };
 
 /** API 2.51: a price read from the provider's page that waits for a person's approval. */
 export type { ModelPriceProposal };
+/** API 2.69: which model tables by task size need a new check, and why. */
+export type { SizeTableRecheck };
 
 /** K7 catalog entry as served by `GET /api/models`. Evidence, never a score. */
 export interface CatalogModel {
@@ -899,7 +901,7 @@ export const api = {
       }>
     >(`/api/tasks/${id}/handoffs`),
   models: () =>
-    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[] }>(
+    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[]; sizeTables?: SizeTableRecheck[] }>(
       "/api/models",
     ),
   approvePrices: (proposals: string[]) =>

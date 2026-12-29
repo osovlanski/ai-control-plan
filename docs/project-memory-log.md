@@ -2069,3 +2069,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A request to fix something must say what is wrong (itay, 2026-12-29). "Fix the bug in X" alone is not clear. It is clear when the bug is described in the request, earlier in the same conversation, or as its only bug. The earlier text is the stored `conversation_digest`, which the agent gets too. The missions are read in order (`task-clear-bugs.ts`), and only positive evidence counts: somebody stated the failure, it is the only candidate, and no later mission may have changed it. A question, a guess, an undescribed second bug, a reported fix, or a digest that was cut (an answer over 600 characters is) leaves the bug unknown. The size does not read the conversation.
 - The report trusts only a model the provider confirmed (`model_resolved`). Settlement prices a run without usage at an estimated 0, and the report counts that as unknown.
 - `apps/api/src/bin/model-results-report.ts` counts missions by the model, effort, size and label of their first run. It has no `pnpm` script on purpose: a changed `package.json` puts a deploy in a class that needs a manual install.
+
+## 2026-12-29: a notice when a model table needs a new check, changes no choice (SHIPPED)
+
+- `GET /api/models` answers `sizeTables` (API 2.69), shown on Agents, Models. `packages/core/src/size-tables/recheck.ts` compares each row with its `checked` record: another model was served, a newer version of the same line is offered, the model is gone, or the check is over 60 days old. Nothing that chooses a model reads it, and a table still changes only in a pull request.
+- It asks no provider. Only runs since the check count, and only runs that asked for the row's own model. What the records do not show is `unknown`, never "fine".
+- Two facts stay unknown here for now. Codex does not report the model it served, on either transport. Claude Code lists only the aliases `opus`, `sonnet`, `haiku`, so a newer Claude shows only once a run was served by it.
+- The operator's own rows (`models.taskSizes`) have no check record and are not judged.
+- `AA_MODEL_MAP` got no Opus 5.6 or Sonnet 5.6 rows: their ids were not readable from the build environment. It loses nothing, because `deriveClaudeEntry` maps a new Claude release by its creator, slug and name.
