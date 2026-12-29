@@ -112,3 +112,23 @@ python3 signs.py pack /tmp/signs ../src/assets/chapters
 | `look`, `change`, `run`, `check`, `ask` | What the agent read, changed, ran, checked and asked, 240 px, about 10 KB each |
 | `fail` | A check that failed, or an error |
 | `think` | What the agent thought or wrote between its steps, on the details page's tube |
+
+## The Lab's test tubes
+
+`tubes.py` draws a glass test tube, clear and frosted, the liquid in three colours and a cork. `../src/assets/lab/` holds
+the results.
+
+```bash
+python3 tubes.py draw /tmp/tubes          # a few minutes on four cores
+python3 tubes.py pack /tmp/tubes ../src/assets/lab
+```
+
+| File | What it is |
+|---|---|
+| `tube-clear.webp`, `tube-fog.webp` | The empty tube, and the frosted one for a study whose results are elsewhere, 320 by 960 |
+| `tube-*-light.webp` | The same two for the light themes |
+| `liquid-*.webp`, `surface-*.webp` | A full tube's liquid, cut by the page at the level, and its round top |
+| `cork.webp` | In place on the tube, for a study that is over |
+
+**The level is shared.** `CAMERA`, `SCALE` and the tube's size decide where a level sits, and `tubeTop` in
+`../src/shell/provider-lab.ts` holds the same line. Change both.
