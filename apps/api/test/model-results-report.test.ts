@@ -90,12 +90,19 @@ describe("the label changes nothing under any routing setting", () => {
 });
 
 describe("a bug described earlier in the conversation", () => {
+  /** The last message of the mission's run, as an agent that only looked would write it. */
+  const says = (taskId: string, text: string) => rig!.db.prepare(`INSERT INTO events (run_id, seq, ts, type, summary, payload)
+    SELECT id, 9999, '2030-01-01', 'message', ?, '{}' FROM runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1`).run(text, taskId);
   it("makes the follow-up clear, and the same words alone are not", async () => {
     await boot();
     const FIX = "Fix the bug in parseDate";
     expect((await explained(task(FIX))).taskClear).toMatchObject({ clear: false, signals: { thinking: { rule: "bug-not-described" } } });
     const root = task("Check the date form, parseDate returns yesterday instead of today");
     await run(root);
+    // The fake agent says "Done, change applied", so the bug may be gone.
+    const maybe = await post("/api/tasks", { goal: FIX, repoPath: rig!.repo, conversationId: root });
+    expect((await explained(maybe.taskId)).taskClear).toMatchObject({ clear: false, signals: { thinking: { rule: "bug-not-described" } } });
+    says(root, "It reads UTC.");
     const follow = await post("/api/tasks", { goal: FIX, repoPath: rig!.repo, conversationId: root });
     const e = await explained(follow.taskId);
     expect(e.taskClear).toMatchObject({ clear: true, shadow: true, signals: { thinking: { ok: true, rule: "bug-described-earlier" } } });

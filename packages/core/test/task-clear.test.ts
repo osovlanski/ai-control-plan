@@ -131,6 +131,28 @@ describe("which tasks are clear (task-clear-v1)", () => {
     "Fix src/api/users.ts: `/api/users` returns 500 when the name is empty",
   ])("stays clear: %s", (goal) => { expect(failing(goal)).toEqual([]); });
 
+  // Round 3 of the review of #702.
+  const HELPERS = "Update the pagination helper, the sorting helper, the parsing helper and the export helper";
+  it.each<[string, ClearSignalName, string]>([
+    ...[". See README.md.", ". Follow src/style.ts.", " as described in README.md", " like the one in src/a.ts", " to match the pattern in src/a.ts", " and mention it in src/log.ts"].map((t): [string, ClearSignalName, string] => [HELPERS + t, "scope", "many-places"]),
+    ["Update parseDate, readUser, saveUser, formatTime. See src/user.ts.", "scope", "many-places"],
+    ["עדכן את רכיב הדפדוף, רכיב המיון, רכיב הניתוח ורכיב הייצוא. ראה README.md", "scope", "many-places"],
+    ["עדכן את parseDate, readUser, saveUser, formatTime לפי src/style.ts", "scope", "many-places"],
+    ...["Do not execute any commands.", "Do not run any commands.", "Run no commands.", "Don't use the terminal.", "Never execute shell commands.", "Edit only, without running any commands.", "Commands must not be run.", "אל תריץ פקודות.", "בלי להריץ שום פקודה", "אל תריץ commands"].map((t): [string, ClearSignalName, string] => [`Fix the typo in src/a.ts. ${t}`, "checks", "check-forbidden"]),
+    ...["Update the absolute file /api/config.ts on disk.", "Update /api/settings.py", "Fix the typo in the folder /api/config", "תקן שגיאת כתיב בקובץ /api/config", "תקן שגיאת כתיב ב/api/config.ts"].map((t): [string, ClearSignalName, string] => [t, "environment", "path-outside-the-repository"]),
+  ])("not clear: %s", (goal, signal, rule) => {
+    expect(read(goal, ["tests", "lint", "typecheck"]).signals[signal]).toEqual({ ok: false, rule });
+  });
+  it.each([
+    "Rename the arguments of parseDate, readUser, saveUser and formatTime in src/user.ts",
+    "Update src/user.ts so parseDate, readUser, saveUser and formatTime return null",
+    "Fix the typo in src/a.ts. The callers are parseDate, readUser, saveUser and formatTime.",
+    "שנה את parseDate, readUser, saveUser ו-formatTime ב-src/user.ts",
+    "Fix the typo that GET /api/openapi.json returns",
+    "Fix the typo in src/a.ts. Do not run the server script.",
+    "תקן שגיאת כתיב ב-src/a.ts. אל תריץ lint.",
+  ])("stays clear: %s", (goal) => { expect(failing(goal)).toEqual([]); });
+
   it("takes no place from a constraint", () => {
     expect(failing("Fix it", { constraints: ["Do not use src/old.ts"] })).toContain("target: no-named-place");
     expect(failing("Fix it", { constraints: ["Follow src/style.ts"] })).toContain("target: no-named-place");
@@ -243,6 +265,63 @@ describe("which tasks are clear (task-clear-v1)", () => {
       expect(failing(goal)).toEqual([]);
     });
 
+    // Round 3 of the review of #702: only positive evidence counts.
+    const CONNECT = said("פונקציית החיבור קורסת כשהקלט ריק.", "בדוק");
+    const later = (text: string, asked = "Check again"): EarlierMission => ({ asked, said: text, completed: true });
+    it.each<[string, EarlierMission[]]>([
+      ...["Fixed parseDate.", "I updated parseDate.", "I rewrote parseDate.", "Done.", "The fix is in.", "I've taken care of parseDate.", "It works now.", "parseDate no longer crashes on Sundays.", "Partially fixed parseDate.", "I could not reproduce it."]
+        .map((t): [string, EarlierMission[]] => [`a later look says: ${t}`, [DATES, later(t)]]),
+      ["a later mission may have done it", [DATES, later("ok", "Go ahead")]],
+      ["a later request asks for it", [DATES, later("Done.", "Can you do it?")]],
+      ["one of two in the same place was fixed", [said("parseDate crashes on Sundays and returns the wrong month on Mondays."), later("Fixed parseDate.")]],
+      ...["parseDate crashes on Sundays and throws whenever input is empty.", "parseDate crashes on Sundays. Another bug in parseDate is still open.", "parseDate crashes on Sundays and gets stuck whenever the input is empty.", "parseDate throws a TypeError on Sundays and throws a RangeError on Mondays.", "parseDate crashes on Sundays. It fails if the month is 13.", "parseDate crashes on Sundays. The menu is broken too.", "parseDate crashes on Sundays. On Mondays the month is wrong.", "1. parseDate crashes on Sundays\n2. parseDate returns null on Mondays", "parseDate crashes on Sundays, and there is also another issue.", "- parseDate crashes on Sundays - it returns null on Mondays"]
+        .map((t): [string, EarlierMission[]] => [`it tells a second one: ${t}`, [said(t)]]),
+      ...["Check whether parseDate returns the wrong day.", "parseDate crashes on Sundays?", "Investigate if parseDate returns the wrong day", "I think parseDate crashes on Sundays.", "Someone said parseDate crashes on Sundays", "Is parseDate returning the wrong day"]
+        .map((t): [string, EarlierMission[]] => [`nobody saw it: ${t}`, [said("I didn't check.", t)]]),
+      ["the agent only guesses", [said("parseDate probably crashes on Sundays.")]],
+    ])("is not clear when %s", (_why, missions) => {
+      expect(after(EN, missions).signals.thinking).toEqual({ ok: false, rule: "bug-not-described" });
+    });
+    it.each<[string, EarlierMission[]]>([
+      ["it was reported fixed", [CONNECT, later("תיקנתי את פונקציית החיבור.", "בדוק שוב")]],
+      ["it was reported fixed, in two languages", [CONNECT, later("I fixed פונקציית החיבור.")]],
+      ["it no longer happens", [CONNECT, later("פונקציית החיבור כבר לא קורסת.", "בדוק שוב")]],
+      ["there is one more bug", [said("פונקציית החיבור קורסת כשהקלט ריק. יש שם עוד באג.")]],
+      ["there is one more bug, in two languages", [said("פונקציית החיבור crashes on empty input. Another bug נשאר.")]],
+      ["the next sentence tells a second", [said("פונקציית החיבור קורסת כשהקלט ריק. בנוסף היא מחזירה הפרש.")]],
+      ["it was only asked about", [said("לא בדקתי.", "תבדוק אם פונקציית החיבור קורסת כשהקלט ריק")]],
+      ["it was only guessed", [said("לא בדקתי.", "אולי פונקציית החיבור קורסת כשהקלט ריק")]],
+    ])("is not clear in Hebrew when %s", (_why, missions) => {
+      expect(after(HE, missions).signals.thinking).toEqual({ ok: false, rule: "bug-not-described" });
+    });
+    it.each<[string, string, EarlierMission[]]>([
+      ["the fix failed", EN, [DATES, fixed(EN, "I could not fix it.")]],
+      ["the fix failed, in Hebrew", HE, [CONNECT, fixed(HE, "לא הצלחתי לתקן.")]],
+      ["it came back after a reported fix", EN, [DATES, later("Fixed parseDate."), later("parseDate still crashes on Sundays.")]],
+      ["the agent fixed another place", EN, [DATES, later("Fixed the menu component.")]],
+      ["another file was fixed", EN, [DATES, fixed("Fix the typo in src/menu.ts")]],
+      ["a reported fix left one of two", "Fix the bug", [DATES, MENU, later("Fixed parseDate.")]],
+      ["the answer confirms what was asked", EN, [said("parseDate returns the wrong day because it reads UTC.", "Check whether parseDate returns the wrong day.")]],
+      ["the answer confirms what was asked, in Hebrew", HE, [said("פונקציית החיבור קורסת כשהקלט ריק.", "תבדוק אם פונקציית החיבור קורסת כשהקלט ריק")]],
+      ["the person stated it while asking for a look", HE, [said("כן.", "תבדוק את פונקציית החיבור, היא מחזירה הפרש במקום סכום")]],
+    ])("is clear when %s", (_why, goal, missions) => { expect(after(goal, missions).clear).toBe(true); });
+
+    it("infers no bug from a conversation that was cut, and still reads a request that tells its own", () => {
+      expect(after(EN, [said("parseDate crashes on Sundays. Another problem is…")], false).signals.thinking.rule).toBe("bug-not-described");
+      expect(after(EN, [DATES], false).signals.thinking.rule).toBe("bug-not-described");
+      expect(after(`${EN} when the input is empty`, [DATES], false).clear).toBe(true);
+    });
+    it("reads the form that loses the time zone as two bugs, because nothing says that one explains the other", () => {
+      expect(after(EN, [said("The form shows the wrong day. It loses the time zone.")]).clear).toBe(false);
+    });
+    it.each([" when time permits", " when the sprint ends", " whenever it suits you", " when the office opens", " when CI is green", " if there is budget", " first", " tonight", " because it gives us trouble", ". This must ship tomorrow.", " כשיגיע יום ראשון", " כשתגיע הביתה", " כשהספרינט יסתיים", " אם יש תקציב", " לפני הדמו"])("takes no other condition for a description: %s", (tail) => {
+      expect(read(EN + tail).signals.thinking.rule).toBe("bug-not-described");
+      expect(read(HE + tail).signals.thinking.rule).toBe("bug-not-described");
+    });
+    it.each([`${EN} if the list is empty`, `${EN} when the month is 13`, `${EN}: it crashes on Sundays`, `${EN}: the last day is skipped`, `${EN}. Empty strings must produce null.`, `${EN}. ${"The form sends an empty string for an optional date. ".repeat(76)}Empty strings must produce null.`, `${HE} אם הרשימה ריקה`, `${HE} when the input is empty`, `${HE}. מחרוזת ריקה צריכה להחזיר null.`])("takes a state of the input or an expected result for one: %s", (goal) => {
+      expect(failing(goal)).toEqual([]);
+    });
+
     it("counts the difficulty, place and risk that the earlier description tells", () => {
       expect(after(EN, [said("parseDate returns yesterday instead of today because of a race condition.")]).signals.thinking).toEqual({ ok: false, rule: "hard-work" });
       expect(after(EN, [said("parseDate returns the wrong day only on the production server.")]).signals.environment.ok).toBe(false);
@@ -252,7 +331,7 @@ describe("which tasks are clear (task-clear-v1)", () => {
     });
 
     it("answers quickly on a hostile conversation", () => {
-      for (const piece of ["bug ", "it fails. ", "the a function ", "wrong when ", "- ", "באג כשהוא ", "a", " ", "a crashes and ", "קורסת ו", "should but ", "when if "]) {
+      for (const piece of ["bug ", "it fails. ", "the a function ", "wrong when ", "- ", "באג כשהוא ", "a", " ", "a crashes and ", "קורסת ו", "should but ", "when if ", "another ", "? ", "x is "]) {
         const text = piece.repeat(4_000).slice(0, 4_000);
         const started = performance.now();
         after(EN, Array.from({ length: 5 }, (_, i) => said(`${i} ${text.slice(0, 600)}`, text.slice(0, 300))));
@@ -263,7 +342,7 @@ describe("which tasks are clear (task-clear-v1)", () => {
 
   it("does not read a text that is too long, and answers quickly on hostile ones", () => {
     expect(read(`Fix src/a.ts ${"x ".repeat(MAX_CLEAR_TASK_CHARS)}`)).toMatchObject({ clear: false, signals: { target: { rule: "too-long-to-read" } } });
-    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a", "../", "/tmp/", "a/", "~", "without ", "do not run ", "אל ", "ללא ", "fix it. ", "fix a. ", "also ", "please also ", "fix the bug ", "fix a", "תקן את ", "so it works ", "when ", "when you ", "skip ", "do not run ", "tests not ", "ב/", "אם ", "abcde. ", "\\\\"]) {
+    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a", "../", "/tmp/", "a/", "~", "without ", "do not run ", "אל ", "ללא ", "fix it. ", "fix a. ", "also ", "please also ", "fix the bug ", "fix a", "תקן את ", "so it works ", "when ", "when you ", "skip ", "do not run ", "tests not ", "ב/", "אם ", "in a.ts ", "file /api/", "when the ", "run no ", "must be ", "abcde. ", "\\\\"]) {
       const started = performance.now();
       read(piece.repeat(MAX_CLEAR_TASK_CHARS).slice(0, MAX_CLEAR_TASK_CHARS));
       expect(performance.now() - started, JSON.stringify(piece)).toBeLessThan(500);

@@ -1,7 +1,11 @@
 /**
  * What a request to fix something means: whether it says what is wrong, and if not, which known bug of its
- * conversation it speaks of. Word rules for English and Hebrew, no model. In doubt a bug is not known, because
- * a wrong "clear" costs more than a missed one.
+ * conversation it speaks of. Word rules for English and Hebrew, no model.
+ *
+ * One idea decides every doubt: only positive evidence counts. A bug is known when somebody stated that they saw
+ * it, exactly one candidate is left, and nothing said later may have changed it. A question, a guess, a second
+ * bug that nobody described, a fix that may have been of this one, and a conversation that was cut all leave it
+ * unknown. A wrong "clear" costs more than a missed one.
  */
 import { EXACT_ERROR, he, PART, placesIn, speaksOf, withoutPlaces } from "./task-clear-places.js";
 
@@ -14,53 +18,49 @@ export interface EarlierMission {
 }
 export interface EarlierConversation {
   missions: readonly EarlierMission[];
-  /** False when older missions are missing here. Then "the only bug" cannot be known. */
+  /** False when something was left out or cut. Then no bug of the conversation can be known to be the only one. */
   whole: boolean;
 }
 
 const BUG = "bug|issue|problem|defect|error|glitch|fault";
 const BUG_HE = "באג|בעיה|תקלה|שגיאה";
-export const ASKS_FIX = new RegExp(String.raw`\b(?:fix|repair|correct|resolve|solve)\b|${he("(?:ל|ת)?תקן")}`, "i");
+const ASKS_FIX = new RegExp(String.raw`\b(?:fix|repair|correct|resolve|solve)\b|${he("(?:ל|ת)?תקן")}`, "i");
 
 // What went wrong, as somebody saw it. "wrong" and "broken" alone tell nothing.
-const BREAKS = "crash(?:es|ed|ing)?|throws?|threw|fail(?:s|ed)?|breaks|broke|hangs?|freezes?|los(?:es?|t)|drops?|skips?|ignores?|duplicates?|truncates?|corrupts?|miscounts?|leaks?";
+const BREAKS = "crash(?:es|ed|ing)?|throws?|threw|fail(?:s|ed)?|breaks|broke|hangs?|freezes?|los(?:es?|t)|drop(?:s|ped)?|skip(?:s|ped)?|ignore[sd]?|duplicate[sd]?|truncate[sd]?|corrupt(?:s|ed)?|miscount(?:s|ed)?|leak(?:s|ed)?";
 const BREAKS_HE = "קורסת?|קרסה?|נכשלת?|נכשלה|נתקעת?|זורקת?|מאבדת?|מדלגת?|מתעלמת?|מכפילה?";
-const ACTS = "returns?|gives?|shows?|prints?|displays?|sends?|rounds?|counts?";
+const ACTS = "returns?|gives?(?! (?:me|us|you|time)\\b)|shows?|prints?|displays?|sends?|rounds?|counts?|produces?|yields?";
 const ACTS_HE = "מחזירה?|נותנת?|מציגה?|מדפיסה?|שולחת?|מעגלת?|סופרת?";
-const NOT = "does not|doesn['’]?t|cannot|can['’]?t|is not|isn['’]?t|no longer|never|not|without|didn['’]?t|did not";
 const FAILURE = new RegExp(String.raw`\b(?:${BREAKS}|(?:wrong|incorrect|unexpected)\s+(?!and\b|so\b|but\b)\w+|instead of|rather than|(?:does not|doesn['’]?t|cannot|can['’]?t)\s+(?!work|need|matter|yet)\w+)\b|${he(`${BREAKS_HE}|במקום|לא נכון|לא נכונה|[א-ת]{2,20}\\s+שגויה?`)}`, "i");
-const HARD_STOP = new RegExp(String.raw`\b(?:crash|throw|fail)\w*\b|${he("קורסת?|זורקת?|נכשלת?")}`, "i");
-const BEHAVES = new RegExp(String.raw`\b(?:${ACTS}|(?<!\b(?:i|we|you) )should\s+(?!work|be (?:fixed|done|ready|quick|easy|simple|fast)|(?:not )?take|pass)\w+)\b|${he(`${ACTS_HE}|ש[ית](?:חזיר|ציג|דפיס|עגל|ספור)|ש[ית]יתן|אמורה? ל[א-ת]{2,20}|צריכה? ל(?!עבוד)[א-ת]{2,20}`)}`, "i");
-const ON_CONDITION = /\b(?:when|whenever)\s+\w+|(?<![א-ת])(?:כש[א-ת]{2,20}|כאשר)(?![א-ת])/i;
+const DOES = new RegExp(String.raw`\b(?:${ACTS})\b|${he(ACTS_HE)}`, "i");
 
-/** What should happen, what might, and what does not: none of them was seen to go wrong. */
-const NOT_SEEN = [
-  new RegExp(String.raw`\b(?:should|must|will|would|could|might|may|shall|expected to|supposed to|needs? to)\b[^]*|${he("אמורה?|צריכה?|עלולה?|עשויה?|יכולה?")}[^]*`, "i"),
-  new RegExp(String.raw`\b(?:${NOT})\s+(?:\w+\s+)?(?:${BREAKS})\b|(?<![א-ת])(?:לא|אינה?|בלי ש)\s*(?:[א-ת]+\s+)?(?:${BREAKS_HE})(?![א-ת])`, "gi"),
-  new RegExp(String.raw`\b(?:when|if|whenever|whether|unless|in case|until|how)\s+(?:[\w.'’()-]+\s+){0,3}?(?:${BREAKS})\b|(?<![א-ת])(?:האם|אם|כאשר|כש)[א-ת]*\s+(?:\S+\s+)?(?:${BREAKS_HE})(?![א-ת])`, "gi"),
-];
-const YES_OR_NO = /^(?:does|do|did|is|are|can|could|will|has|have|האם)(?![\wא-ת])/i;
-/** "should return today but returns yesterday" was seen, and is one bug. */
-const SHOULD_BUT = new RegExp(String.raw`\b(?:should|supposed to|expected to)\b[^.;\n]{0,200}?\b(?:but|yet)\s+(?:it\s+)?(?:actually\s+|currently\s+)?(?=(?:${ACTS}|${BREAKS})\b)|(?<![א-ת])(?:אמורה?|צריכה?)(?![א-ת])[^.;\n]{0,200}?(?<![א-ת])(?:אבל|אך)\s+(?:היא\s+|הוא\s+)?(?=(?:${ACTS_HE}|${BREAKS_HE})(?![א-ת]))`, "gi");
-const seenToFail = (clause: string): boolean => FAILURE.test(NOT_SEEN.reduce((c, p) => c.replace(p, " "), clause));
+/** A state of a value or an input, which only a program meets. */
+const STATE = String.raw`empty|blank|null|undefined|missing|absent|zero|negative|invalid|malformed|nan|duplicated?`;
+const STATE_HE = "ריקה?|ריקים|ריקות|חסרה?|חסרים|שלילית?|אפס|null|undefined";
+/** What it should do: a program's own verb, or a value. "It should be easy" says nothing about it. */
+const EXPECTED = new RegExp(String.raw`(?<!\b(?:i|we|you) )\b(?:should|must)\s+(?:not\s+)?(?:(?:${ACTS})\b|(?:${BREAKS})\b|(?:accept|reject|equal|keep|include)\b|(?:be|become)\s+(?:${STATE}|["'\d]))|${he(`ש[ית](?:חזיר|ציג|דפיס|עגל|ספור)|ש[ית]יתן|(?:אמורה?|צריכה?|אמורים|צריכים) ל(?:החזיר|הציג|הדפיס|עגל|ספור|תת|היות (?:${STATE_HE}|\\d))`)}`, "i");
+/** "when the input is empty": a condition that a value or an action in the program meets, not a time in somebody's day. */
+const CONDITION = new RegExp([
+  String.raw`\b(?:when|whenever|if)\s+(?!(?:i|we|you|my|our|your)\b)(?:[\w.()'"-]+\s+){1,4}?(?:${STATE})\b`,
+  String.raw`\b(?:when|whenever|if)\s+(?:the|an?)\s+(?!time|clock|hour|date\b)[\w-]+\s+(?:is|equals|has|contains)\s+["'\d]`,
+  String.raw`(?<![א-ת])(?:כש[א-ת]{2,20}|(?:כאשר|אם)\s+[א-ת\w]{2,20})\s+(?:הוא |היא )?(?:${STATE_HE})(?![\wא-ת])`,
+].join("|"), "i");
+/** Any other "when", "after" or "if": when to do the work, or something that cannot be told from it. */
+const SOME_TIME = /(?:\b(?:when|whenever|once|if|as soon as|after|before|until)\b|(?<![א-ת])(?:כש[א-ת]*|כאשר|אם|אחרי|לפני|ברגע|עד)(?![א-ת]))[^.,;:\n]{0,300}/gi;
 
-/** Clauses about when to do the work, or why it is wanted. They say nothing about the bug. */
-const PLANNING = new RegExp([
-  String.raw`\b(?:when|whenever|once|if|as soon as|after|before|by|until|because|since|so)\b[^.,;:\n]{0,200}?\b(?:(?:you|we|i)(?:['’](?:re|m|ve|d|ll))?\s+(?:have|can|could|get|are|am|do|want|feel|like|find|wish|need|finish|may)|(?:have|has|is|be|got)\s+(?:\w+\s+){0,2}time|free|convenient|possible|able|needed|necessary|ready|later|chance|moment|trouble|urgent|busy|available|release|merged?|ship|deadline|meeting|tomorrow)\b[^.,;:\n]{0,200}`,
-  "(?<![א-ת])(?:אם|כש[א-ת]*|כאשר|ברגע ש[א-ת]*|אחרי ש[א-ת]*|לפני ש[א-ת]*|כי|בגלל)(?![א-ת])[^.,;:\\n]{0,200}?(?<![א-ת])(?:זמן|פנוי|פנויה|אפשר|אפשרי|נוח|תוכלי?|יכולה?|צורך|דחוף|הזדמנות|רגע|מתאים|בא לך)(?![א-ת])[^.,;:\\n]{0,200}",
-  "(?<![א-ת])כש(?:תוכלי?|נוכל|תתפנה|תתפני|תסיימי?|תרצה|תרצי|יתאפשר|אפשר|נוח)(?![א-ת])",
-].join("|"), "gi");
-
-const EMPTY_WORDS = new Set(`PLACE the a an this that it its any some one last remaining known same small minor annoying nasty weird strange important critical urgent other new old big quickly properly again ${BUG.replaceAll("|", " ")} bugs issues problems errors ${PART.replaceAll("|", " ")} את זה זאת ${BUG_HE.replaceAll("|", " ")}`.split(/\s+/).map((w) => w.toLowerCase()));
-const PHRASE_ENDS = /^(?:in|of|on|at|for|from|to|by|before|after|when|whenever|if|so|because|and|or|but|please|today|tomorrow|now|later|soon|asap|with|without|as|once|while|until|there|מחר|היום|עכשיו|בבקשה|מהר|דחוף|בדחיפות|שוב|אם|כאשר|לפני|עד|אחרי|של|על|או|גם|וגם|כש.*|ב-?[א-ת]{3,}|ב)$/i;
+const EMPTY_WORDS = new Set(`PLACE the a an any some one last remaining known same small minor annoying nasty weird strange important critical urgent other new old big quickly properly again ${PART.replaceAll("|", " ")} את זה זאת ${BUG_HE.replaceAll("|", " ")}`.split(/\s+/).map((w) => w.toLowerCase()));
+/** "the bug" and what follows it name no fault. "the rounding bug" has named it before. */
+const NAMES_NOTHING = new RegExp(`^(?:it|this|that|its|everything|(?:${BUG})s?|ה(?:${BUG_HE}))$`);
+const PHRASE_ENDS = /^(?:in|of|on|at|for|from|to|by|so|because|and|or|but|please|today|tonight|tomorrow|now|later|soon|asap|first|next|with|without|as|while|over|during|there|מחר|היום|הלילה|עכשיו|בבקשה|מהר|דחוף|בדחיפות|שוב|קודם|של|על|או|גם|וגם|ב-?[א-ת]{3,}|ב)$/i;
 /** What the fix is of: "the typo", "the rounding bug", "שגיאת הכתיב". Not the place, and not just "the bug". */
 function namesTheFault(words: string): boolean {
   for (const [, after] of withoutPlaces(words).matchAll(/(?:\b(?:fix|repair|correct|resolve|solve)|(?<![א-ת])[לת]?תקן)\s+((?:[\wא-ת'’׳"-]+[ \t]*){1,6})/gi)) {
     for (const word of after!.toLowerCase().trim().split(/\s+/)) {
-      if (new RegExp(`^ה(?:${BUG_HE})$`).test(word)) break;
-      if (EMPTY_WORDS.has(word)) continue;
-      if (PHRASE_ENDS.test(word)) break;
-      return true;
+      if (NAMES_NOTHING.test(word) || PHRASE_ENDS.test(word)) {
+        if (/^(?:this|that)$/.test(word)) continue;
+        break;
+      }
+      if (!EMPTY_WORDS.has(word)) return true;
     }
   }
   return false;
@@ -68,103 +68,150 @@ function namesTheFault(words: string): boolean {
 
 /** Whether a request asks to fix something and does not say what is wrong. `words` has no paths and no "add a test". */
 export function fixesUnsaid(goal: string, words: string): boolean {
-  if (!ASKS_FIX.test(words) || EXACT_ERROR.test(goal)) return false;
-  const told = words.replace(PLANNING, " ");
-  return !(FAILURE.test(told) || BEHAVES.test(told) || ON_CONDITION.test(told) || namesTheFault(told));
+  if (!ASKS_FIX.test(words) || EXACT_ERROR.test(goal) || CONDITION.test(words)) return false;
+  const told = words.replace(SOME_TIME, " ");
+  return !(FAILURE.test(told) || DOES.test(told) || EXPECTED.test(told) || namesTheFault(told));
 }
 
-/** One bug that the conversation told. `doubtful` when it may be gone, or may be more than one. */
-interface KnownBug { clause: string; sentence: string; source: string; names: string[]; doubtful: boolean }
+/** One bug that the conversation told. */
+interface KnownBug {
+  sentence: string;
+  /** The whole message that told it. */
+  source: string;
+  names: string[];
+  stems: Set<string>;
+  /** Somebody stated it, and nothing since may have changed it. Otherwise it only stands in the way of being sure. */
+  sure: boolean;
+}
 
-const MANY = new RegExp(String.raw`\b(?:${BUG})s\b|${he("(?:ה)?(?:באגים|בעיות|תקלות|שגיאות)")}`, "i");
+/** A request to look at something. It changes nothing, and what it asks about was not seen yet. */
+const LOOKS = /^(?:(?:please|now|then|and|also|can you|could you),?\s+){0,3}(?:check|look|see|inspect|investigate|examine|review|verify|test|analy[sz]e|explain|describe|find|show|tell|list|read|diagnose|debug|reproduce|confirm|why|what|where|which|who|how|does|do|did|is|are|was|has|have)\b|^(?:(?:אנא|בבקשה|עכשיו)\s+)?(?:ת?בדוק|ת?בדקי|תסתכלי?|הסתכל|ת?חקור|למה|מדוע|מה|איפה|איך|האם|הסבר|תסביר|מצא|תמצא|ודא|תוודא|תראה|קרא|תקרא|נתח)(?![א-ת])/i;
+/** A question, a guess, a wish, or a failure that does not happen. */
+const NOT_STATED = new RegExp([
+  String.raw`\?\s*$|\b(?:whether|should|must|will|would|could|might|may|expected to|supposed to|maybe|perhaps|probably|possibly|apparently|suspect|think|guess|assume|seems?|suppose|not sure|unclear|unverified|said|says that|told|reported|reportedly|heard|claims?|no longer|never|stopped)\b`,
+  String.raw`\b(?:not|didn['’]?t|doesn['’]?t|did not|does not)\s+(?:\w+\s+)?(?:${BREAKS})\b`,
+  String.raw`(?<![א-ת])(?:האם|אולי|אמורה?|צריכה?|עלולה?|עשויה?|יכולה?|כנראה|ייתכן|נראה|חושבת?|מניחה?|חושדת?|לא בטוחה?|תבדוק אם|בדוק אם)(?![א-ת])|(?<![א-ת])(?:לא|אינה?|בלי ש|כבר לא)\s*(?:[א-ת]+\s+)?(?:${BREAKS_HE})(?![א-ת])`,
+].join("|"), "i");
+/** "should return today but returns yesterday" was seen, and is one bug. */
+const SHOULD_BUT = new RegExp(String.raw`\b(?:should|supposed to|expected to)\b[^.;\n]{0,200}?\b(?:but|yet)\s+(?:it\s+)?(?:actually\s+|currently\s+)?(?=(?:${ACTS}|${BREAKS})\b)|(?<![א-ת])(?:אמורה?|צריכה?)(?![א-ת])[^.;\n]{0,200}?(?<![א-ת])(?:אבל|אך)\s+(?:היא\s+|הוא\s+)?(?=(?:${ACTS_HE}|${BREAKS_HE})(?![א-ת]))`, "gi");
+
+/** The agent says it changed something. */
+const CHANGED = /(?<!\b(?:not|be|to|never) )\b(?:fixed|resolved|solved|corrected|repaired|patched|changed|updated|removed|replaced|rewrote|rewritten|added|handled|adjusted|done|works now|now works)\b|(?<!לא )(?<![א-ת])(?:תוקנה?|תיקנתי|תיקנו|נפתרה?|פתרתי|סידרתי|שיניתי|עדכנתי|הוספתי|הסרתי|החלפתי|טיפלתי|טופלה?|בוצעה?|עובדת? עכשיו)(?![א-ת])/i;
+const FIXED = /(?<!\b(?:not|be|to|never) )\b(?:fixed|resolved|solved|corrected|repaired|patched)\b|(?<!לא )(?<![א-ת])(?:תוקנה?|תיקנתי|תיקנו|נפתרה?|פתרתי)(?![א-ת])/i;
+/** It says that nothing was fixed. The bug is as open as it was. */
+const NOT_FIXED = /\b(?:could ?n['’]?t|could not|cannot|can['’]?t|did ?n['’]?t|did not|unable to|failed to)\s+(?:fix|repair|solve|resolve|correct)\b|\bnot (?:fixed|resolved|solved)\b|(?<![א-ת])לא (?:הצלחתי ל(?:תקן|פתור)|תוקנה?|תיקנתי|נפתרה?)(?![א-ת])/i;
+/** It did not look, or did not see it: what was only told to it stays unconfirmed. */
+const NOT_SEEN = /\b(?:not|\w+n['’]t|unable to|never)\s+(?:\w+\s+)?(?:check|checked|verify|verified|look|looked|reproduce|reproduced|confirm|confirmed|test|tested|see|find|found)\b|(?<![א-ת])לא (?:בדקתי|אימתתי|הסתכלתי|ראיתי|מצאתי|הצלחתי לשחזר|שחזרתי)(?![א-ת])/i;
+const NOT_ALL = /\b(?:not|\w+n['’]t|unable|still|partly|partial(?:ly)?|most(?:ly)?|half|some|except|only|workaround|temporar(?:y|ily))\b|(?<![א-ת])(?:לא|עדיין|חלקית?|רוב|חוץ|רק|זמנית?)(?![א-ת])/i;
+const ALL_WELL = /\b(?:everything|all|it)\s+(?:works|is (?:fine|ok|okay|correct)|looks (?:good|fine|correct))\b|\bas (?:specified|expected|designed|intended)\b|(?<![א-ת])הכ[ו]?ל (?:תקין|עובד|בסדר)(?![א-ת])/i;
+
 const NO_BUGS = new RegExp(String.raw`\b(?:no|without|any)\s+(?:\w+\s+)?(?:${BUG})s?\b|(?<![א-ת])(?:אין|בלי|ללא|לא מצאתי)\s+(?:שום\s+)?(?:${BUG_HE}|באגים|בעיות)`, "gi");
-const ALL_WELL = /\b(?:everything|all|it)\s+(?:works|is (?:fine|ok|okay|correct)|looks (?:good|fine|correct))\b|\bas (?:specified|expected|designed|intended)\b|\b(?:no|not an?y?)\s+(?:bugs?|issues?|problems?)\b|(?<![א-ת])(?:הכ[ו]?ל (?:תקין|עובד|בסדר)|אין (?:שום )?(?:באג|בעיה)|לא מצאתי (?:שום )?(?:באג|בעיה))/i;
-const SAID_FIXED = /(?<!\b(?:not|be|to|never) )\b(?:fixed|resolved|solved|corrected|repaired)\b|\bworks now\b|(?<![א-ת])(?:תוקנה?|תיקנתי|נפתרה?|פתרתי|סידרתי)(?![א-ת])/i;
-const NOT_DONE = /\b(?:not|could ?n['’]?t|can['’]?t|did ?n['’]?t|unable|still|partly|partially)\b|(?<![א-ת])(?:לא|עדיין|חלקית)(?![א-ת])/i;
-const ONE_UNTOLD = new RegExp(String.raw`\b(?:an?|another|one)\s+(?:\w+\s+)?(?:${BUG})\b|(?<![א-ת])(?:יש|מצאתי|קיימת?)\s+(?:שם\s+)?(?:עוד\s+)?(?:${BUG_HE})(?![א-ת])`, "i");
+/** More than one bug, or one beside those that were described. */
+const MORE_BUGS = new RegExp([
+  String.raw`\b(?:${BUG})s\b|\b(?:another|second|third|other|more|additional|further|different|separate|also an?)\s+(?:\w+\s+)?(?:${BUG})\b|\b(?:something|anything) else\b`,
+  `(?<![א-ת])(?:ה)?(?:באגים|בעיות|תקלות|שגיאות)(?![א-ת])|(?<![א-ת])(?:עוד|גם)\\s+(?:${BUG_HE})(?![א-ת])|(?<![א-ת])(?:${BUG_HE})\\s+(?:נוספת?|אחרת?|שניי?ה?|שני)(?![א-ת])|משהו (?:אחר|נוסף)`,
+].join("|"), "i");
+/** A bug that is spoken of. It counts when its own sentence does not describe it. */
+const A_BUG = new RegExp(String.raw`\b(?:an?|one)\s+(?:\w+\s+)?(?:${BUG})\b|\b(?:broken|(?:not|n['’]t) work(?:ing)?|(?:is|are|looks?|things?) (?:also )?(?:wrong|incorrect|bad))\b|(?<![א-ת])(?:יש|מצאתי|קיימת?)\s+(?:שם\s+)?(?:${BUG_HE})(?![א-ת])|(?<![א-ת])(?:שבורה?|לא עובדת?)(?![א-ת])`, "i");
 
-const SENTENCE_END = /[.;!?](?=\s|$)|\n|\s(?:[-*•]|\d{1,2}[.)])\s/;
-const GOES_ON = new RegExp(String.raw`^(?:(?:also|and|additionally|גם|וגם),?\s+)?(?:it|this|that|because|${ACTS}|${BREAKS}|הוא|היא|זה|זאת|כי|${ACTS_HE}|${BREAKS_HE})(?![\wא-ת])`, "i");
-const CLAUSE_END = new RegExp(String.raw`[,:()–—]|\b(?:and|or|but|while|also|plus|then|as well as|along with|besides)\b|(?<![א-ת])(?:אבל|וגם|גם|או)(?![א-ת])|\sו(?=(?:${ACTS_HE}|${BREAKS_HE}|לא)(?![א-ת]))`, "i");
+const SENTENCE = /(?:[^.;!?\n]|[.;!?](?!\s|$))+[.;!?]?/g;
+/** A sentence that speaks on of the place named before it: "It also returns…". */
+const GOES_ON = new RegExp(String.raw`^(?:(?:also|and|additionally|גם|וגם),?\s+)?(?:it|this|that|because|${ACTS}|${BREAKS}|הוא|היא|זה|זאת|כי|${ACTS_HE}|${BREAKS_HE})(?![\wא-ת])|^(?:\S+\s+){1,3}(?:it|היא|הוא)\s`, "i");
+const CLAUSE_END = new RegExp(String.raw`[,:()–—]|\s[-*•]\s|\b(?:and|or|but|while|also|plus|then|as well as|along with|besides)\b|(?<![א-ת])(?:אבל|וגם|גם|או)(?![א-ת])|\sו(?=(?:${ACTS_HE}|${BREAKS_HE}|לא)(?![א-ת]))`, "i");
+/** "throws a TypeError", and nothing more: how the failure before it shows. Its own condition would make it another one. */
+const ONLY_HOW = /^(?:(?:it|this|that|היא|הוא)\s+)?(?:throws?|threw|fails? with|crashes with|זורקת?|נכשלת? עם)\s+(?:an?\s+)?(?:\w*error|exception|שגיאה|\w*Error)\.?$/i;
+const OWN_CONDITION = /\S\s+(?:when|whenever|if|כש[א-ת]*|כאשר|אם)(?![\wא-ת])/i;
 
-/** Each thing that a text says went wrong. Two failures in one sentence are two bugs, unless the second only tells how it failed. */
+const FILLER = new Set("the and why does when with for that this its because instead has was are not but from than into some check whether please still היא הוא את של כי למה במקום אם תבדוק בדוק האם עדיין".split(" "));
+const stemsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(/[a-z]\w{2,40}|\d+|[א-ת]{2,40}/g) ?? []).filter((w) => !FILLER.has(w))
+  .map((w) => (/[א-ת]/.test(w) ? w.replace(/^[והלבמשכ](?=[א-ת]{3})/, "").slice(0, 4) : w.slice(0, 5))));
+
+/** Everything that a text says goes wrong, one entry for each failure. */
 function bugsIn(text: string): KnownBug[] {
-  const units: string[][] = [];
-  for (const raw of text.replace(SHOULD_BUT, " instead of that ").split(SENTENCE_END)) {
+  const found: KnownBug[] = [];
+  const anyFails = FAILURE.test(text);
+  let context = { names: [] as string[], sentence: "", failed: false };
+  for (const [raw] of text.replace(SHOULD_BUT, " instead of that ").matchAll(SENTENCE)) {
     const sentence = raw.trim();
-    if (!sentence || YES_OR_NO.test(sentence)) continue;
-    if (units.length > 0 && GOES_ON.test(sentence)) units.at(-1)!.push(sentence); else units.push([sentence]);
-  }
-  const doubtful = ALL_WELL.test(text) || SAID_FIXED.test(text) || MANY.test(text.replace(NO_BUGS, " "));
-  return units.flatMap((unit) => {
-    const sentence = unit.join(". ");
-    const clauses = unit.flatMap((s) => s.split(CLAUSE_END)).map((c) => c.trim()).filter(Boolean);
-    if (!clauses.some(seenToFail)) return [];
-    const found: KnownBug[] = [];
-    for (const clause of clauses) {
-      // Beside a failure, any other behaviour that is told may be a second one.
-      if (!seenToFail(clause) && !(new RegExp(String.raw`\b(?:${ACTS})\b|${he(ACTS_HE)}`, "i").test(clause) && !NOT_SEEN[0]!.test(clause))) continue;
-      const how = HARD_STOP.test(clause) && found.some((b) => HARD_STOP.test(b.clause)) && !/\b(?:when|on|if|for|at|in)\b|(?<![א-ת])כש/i.test(clause);
-      const own = placesIn(clause).names;
-      if (!how) found.push({ clause, sentence, source: text, names: own.length > 0 ? own : placesIn(sentence).names, doubtful });
+    if (!sentence) continue;
+    const own = placesIn(sentence).names;
+    const goesOn = GOES_ON.test(sentence);
+    context = goesOn ? { ...context, names: own.length > 0 ? own : context.names, sentence: `${context.sentence} ${sentence}`.trim() } : { names: own, sentence, failed: false };
+    const clauses = sentence.split(CLAUSE_END).map((c) => c.trim()).filter(Boolean);
+    // The request "check it, it returns the wrong day" states what comes after the comma.
+    let looking = false;
+    for (const [i, clause] of clauses.entries()) {
+      looking = i === 0 ? LOOKS.test(sentence) : looking && /\b(?:whether|if|that)\b|(?<![א-ת])(?:אם|ש[א-ת]+)(?![א-ת])/i.test(clauses[0]!);
+      // In a message that tells a failure, another behaviour or another condition may be a second one.
+      const beside = anyFails && (DOES.test(clause) || OWN_CONDITION.test(clause));
+      if (!FAILURE.test(clause) && !beside) continue;
+      if (context.failed && ONLY_HOW.test(clause)) continue;
+      context.failed = true;
+      const names = placesIn(clause).names;
+      found.push({ sentence: context.sentence, source: text, names: names.length > 0 ? names : context.names, stems: stemsOf(clause), sure: !looking && !NOT_STATED.test(sentence) });
     }
-    return found;
-  });
+  }
+  return found;
 }
 
-const FILLER = new Set("the and why does when with for that this its because instead has was are not but from than into some היא הוא את של כי למה במקום".split(" "));
-const stemsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(/[a-z]\w{2,40}|\d+|[א-ת]{3,40}/g) ?? []).filter((w) => !FILLER.has(w))
-  .map((w) => (/[א-ת]/.test(w) ? w.replace(/^[והלבמשכ](?=[א-ת]{3})/, "").slice(0, 4) : w.slice(0, 5))));
 /** The same bug told twice: one telling holds every word of the other. Anything less counts as two. */
 function sameBug(a: KnownBug, b: KnownBug): boolean {
   if (a.names.length > 0 && b.names.length > 0 && !a.names.some((n) => b.names.includes(n))) return false;
-  const [small, large] = [stemsOf(a.clause), stemsOf(b.clause)].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>];
+  const [small, large] = a.stems.size < b.stems.size ? [a.stems, b.stems] : [b.stems, a.stems];
   return small.size > 1 && [...small].every((w) => large.has(w));
 }
 
-/** Goes through the missions in order: what each one told is known, and what a completed fix was about is gone. */
-function openBugs(earlier: EarlierConversation, asksForChange: (text: string) => boolean): { bugs: KnownBug[]; untold: boolean } {
+/** With more candidates than this nothing can be told apart, so the rest is not read. */
+const MAX_BUGS = 12;
+
+/** Goes through the missions in order. Undefined when somebody spoke of a bug that nobody described. */
+function openBugs(missions: readonly EarlierMission[], asksForChange: (text: string) => boolean): KnownBug[] | undefined {
   let bugs: KnownBug[] = [];
-  /** Somebody spoke of a bug without telling it, so the known ones may not be all. */
-  let untold = false;
-  const learn = (found: KnownBug[]) => {
-    for (const bug of found) {
+  const learn = (told: KnownBug[]) => {
+    for (const bug of told) {
       const known = bugs.find((b) => sameBug(b, bug));
-      bugs = [...bugs.filter((b) => b !== known), known && known.source !== bug.source ? { ...bug, names: [...new Set([...known.names, ...bug.names])] } : bug];
+      // Stated again after a fix: open again. Only asked about again: as it was.
+      const now = known && !bug.sure ? known : known ? { ...bug, names: [...new Set([...known.names, ...bug.names])] } : bug;
+      bugs = [...bugs.filter((b) => b !== known), now];
     }
   };
-  const doubt = (which: (b: KnownBug) => boolean) => { bugs = bugs.map((b) => (which(b) ? { ...b, doubtful: true } : b)); };
+  const doubt = (which: readonly KnownBug[]) => { bugs = bugs.map((b) => (which.includes(b) ? { ...b, sure: false } : b)); };
+  const unsure = (told: KnownBug[]) => told.map((b) => ({ ...b, sure: false }));
 
-  for (const { asked, said = "", completed } of earlier.missions) {
-    const { names, words } = placesIn(asked);
+  for (const { asked, said = "", completed } of missions) {
+    const place = placesIn(asked);
     const [told, answered] = [bugsIn(asked), bugsIn(said)];
-    const here = bugs.filter((b) => speaksOf(b.clause, names) || b.names.some((n) => names.includes(n)));
-    if (ASKS_FIX.test(asked)) {
-      const vague = fixesUnsaid(asked, words);
-      const all = MANY.test(asked);
-      const meant = told.length > 0 ? bugs.filter((b) => told.some((t) => sameBug(t, b))) : all ? (here.length > 0 ? here : bugs) : vague ? (here.length > 0 ? here : bugs.length === 1 ? bugs : []) : [];
-      if (!completed) {
-        learn(told);
-        untold ||= vague && meant.length === 0;
-      } else {
-        // One bug, or all of them: gone. One of several, the only known one but at another place, or a fix that
-        // says it is not done: nobody knows, so it is in doubt.
-        const sure = told.length > 0 || all || (meant.length === 1 && (here.length > 0 || names.length === 0));
-        if (sure && !NOT_DONE.test(said)) bugs = bugs.filter((b) => !meant.includes(b));
-        doubt((b) => meant.includes(b) || here.includes(b));
-        learn(answered.filter((b) => !speaksOf(b.sentence, names) && ![...meant, ...told].some((m) => sameBug(m, b))).map((b) => ({ ...b, doubtful: true })));
-      }
+    if (told.length + answered.length + bugs.length > MAX_BUGS) return undefined;
+    const fixes = ASKS_FIX.test(asked);
+    const vague = fixes && fixesUnsaid(asked, place.words);
+    const names = [...place.names, ...placesIn(said).names];
+    const here = bugs.filter((b) => b.names.some((n) => names.includes(n)) || speaksOf(b.sentence, names));
+
+    const all = `${asked}\n${said}`.replace(NO_BUGS, " ");
+    if (MORE_BUGS.test(all) || (all.match(SENTENCE) ?? []).some((s) => A_BUG.test(s) && !FAILURE.test(s))) return undefined;
+
+    // Only a look, or a statement, is known to change nothing. Any other mission may have handled what was open.
+    const onlyLooked = !fixes && !asksForChange(asked) && (LOOKS.test(asked.trim()) || told.length > 0);
+    const acted = !NOT_FIXED.test(said) && (CHANGED.test(said) || (completed && !onlyLooked));
+    if (!acted) {
+      if (vague && here.length === 0 && bugs.length !== 1) return undefined;
+      // A later look at the same place, or at nothing named, that does not state the bug again leaves it in doubt.
+      if (completed && !NOT_FIXED.test(said)) doubt(here.length > 0 ? here : names.length === 0 && told.length + answered.length === 0 ? bugs : []);
+      const well = ALL_WELL.test(said);
+      learn(well || NOT_SEEN.test(said) ? unsure(told) : told);
+      learn(well ? unsure(answered) : answered);
       continue;
     }
-    const changed = completed && asksForChange(asked);
-    if (changed || SAID_FIXED.test(said)) doubt((b) => here.includes(b));
-    if (ALL_WELL.test(said)) doubt((b) => names.length === 0 || here.includes(b));
-    learn(told.map((b) => ({ ...b, doubtful: b.doubtful || changed || ALL_WELL.test(said) || SAID_FIXED.test(said) })));
-    learn(answered);
-    const all = `${asked}\n${said}`.replace(NO_BUGS, " ");
-    untold ||= MANY.test(all) || (ONE_UNTOLD.test(all) && told.length + answered.length === 0);
+    // Which bugs it was about: those it described, those at its place, or, when it named nothing, any of them.
+    const same = bugs.filter((b) => told.some((t) => sameBug(t, b)));
+    const meant = same.length > 0 ? same : here.length > 0 ? here : names.length === 0 || vague ? bugs : [];
+    const sure = completed && (fixes || FIXED.test(said)) && !NOT_ALL.test(said) && (same.length > 0 || (told.length === 0 && meant.length === 1 && (here.length > 0 || names.length === 0)));
+    doubt([...meant, ...here]);
+    if (sure) bugs = bugs.filter((b) => ![...same, ...told].some((t) => sameBug(t, b)) && !(meant.length === 1 && sameBug(b, meant[0]!)));
+    else learn(unsure(told));
+    learn(unsure(answered));
   }
-  return { bugs, untold };
+  return bugs;
 }
 
 /**
@@ -172,11 +219,11 @@ function openBugs(earlier: EarlierConversation, asksForChange: (text: string) =>
  * is (itay, 2026-12-29). Undefined when there is none, or when it cannot be told which.
  */
 export function knownBug(earlier: EarlierConversation | undefined, names: readonly string[], asksForChange: (text: string) => boolean): { rule: string; sentence: string; source: string } | undefined {
-  if (!earlier) return undefined;
-  const { bugs, untold } = openBugs(earlier, asksForChange);
-  const here = bugs.filter((b) => b.names.some((n) => names.includes(n)) || speaksOf(b.clause, names));
-  const [meant] = here.length > 0 ? here : bugs;
-  if (!meant || meant.doubtful || (here.length > 0 ? here : bugs).length > 1) return undefined;
-  if (here.length === 0 && (untold || !earlier.whole)) return undefined;
-  return { rule: here.length > 0 ? "bug-described-earlier" : "only-bug-in-conversation", sentence: meant.sentence, source: meant.source };
+  if (!earlier?.whole) return undefined;
+  const bugs = openBugs(earlier.missions, asksForChange) ?? [];
+  const here = bugs.filter((b) => b.names.some((n) => names.includes(n)) || speaksOf(b.sentence, names));
+  const candidates = here.length > 0 ? here : bugs;
+  const [meant] = candidates;
+  if (candidates.length !== 1 || !meant!.sure) return undefined;
+  return { rule: here.length > 0 ? "bug-described-earlier" : "only-bug-in-conversation", sentence: meant!.sentence, source: meant!.source };
 }

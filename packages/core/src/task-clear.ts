@@ -110,7 +110,9 @@ const OUTSIDE = new RegExp([
 /** A path that leaves the repository, or may: a parent step, an absolute path, a home, a Windows or network path. */
 const OUTSIDE_PATH = new RegExp([
   String.raw`(?:^|[^\w.])\.\.[\\/]|[\w.-][\\/]\.\.[\\/]`,
-  String.raw`(?<![\w./])\/(?!api\/)[\w@.-]{1,100}(?:\/[\w@.-]{1,100}){0,30}\.[a-z]\w{0,9}\b`,
+  // `/api/users` is a route, and `/api/config.ts` is a file on the disk, unless a method comes before it.
+  String.raw`(?<![\w./])(?<!\b(?:GET|POST|PUT|PATCH|DELETE) )\/[\w@.-]{1,100}(?:\/[\w@.-]{1,100}){0,30}\.[a-z]\w{0,9}\b`,
+  String.raw`(?:\b(?:file|folder|directory|path|disk)|(?<![א-ת])[והלבמשכ]{0,3}(?:קובץ|תיקייה|תיקיית|נתיב))\s+["'\x60]?\/[\w@.-]|(?<![\w./])\/[\w@./-]{1,200}["'\x60]?\s+(?:(?:file|folder|directory)\b|on (?:the )?disk\b|בדיסק)`,
   String.raw`(?<![\w./])\/(?:tmp|etc|var|usr|home|users|opt|root|mnt|srv|dev|proc|private|volumes)(?![\w-])`,
   String.raw`(?:^|[^\w])[a-z]:[\\/]|\\\\[\w.-]|(?:^|[^\w])~[\\/]|\$(?:HOME|\{HOME\}|TMPDIR)\b|%[a-z]{3,20}%[\\/]|\bfile:\/\/`,
 ].join("|"), "i");
@@ -120,14 +122,15 @@ const LEAVE_ALONE = /(?:\b(?:do not|don['’]?t|never|without|except(?: for)?|av
 
 /** The start of a clause that forbids running something. What it forbids is every check named up to its end. */
 const FORBIDS = new RegExp([
-  String.raw`\b(?:do not|don['’]?t|never|no need to|must not|should not|not to)\s+(?:re-?)?(?:run|execute|perform|start|launch|use)\b`,
-  String.raw`\b(?:skip|omit|without|no|avoid|disable)\s+(?:(?:running|executing|run|the|any|all|every|project|unit|automated|p?npm|yarn|npx)\s+){0,4}(?=tests?\b|lint|type|tsc|checks?\b|verif|validat|CI\b)`,
-  String.raw`\b(?:tests?|lint\w*|type-?\s?check\w*|checks?)\b[^.;\n]{0,60}?\b(?:not|never)\s+(?:be\s+)?(?=run\b|executed\b)`,
+  String.raw`\b(?:do not|don['’]?t|never|no need to|must not|should not|not to)\s+(?:re-?)?(?:run|execute|perform|start|launch|use)\b|\b(?:forbid\w*|prohibit\w*|refrain from)\s+(?:run|execut|us)\w*`,
+  String.raw`\b(?:skip|omit|without|no|avoid|disable)\s+(?:(?:running|executing|run|the|any|all|every|other|shell|project|unit|automated|p?npm|yarn|npx)\s+){0,4}(?=tests?\b|lint|type|tsc|checks?\b|verif|validat|CI\b|commands?\b|פקוד)`,
+  String.raw`\b(?:tests?|lint\w*|type-?\s?check\w*|checks?|commands?)\b[^.;\n]{0,60}?\b(?:not|never)\s+(?:be\s+)?(?=run\b|executed\b)`,
   "(?<![א-ת])(?:אל|לא|בלי|ללא|אין צורך|אסור)\\s+(?:ש)?(?:[לת]?הריץ|תריץ|תריצי|הרצת|מריצים|להפעיל|תפעילי?|לבצע|תבצעי?)(?![א-ת])",
-  "(?<![א-ת])(?:בלי|ללא|אין צורך ב|(?:דלג|תדלג|לדלג)\\s+על)\\s*(?:כל\\s+)?(?:ה)?(?=בדיק|טסט|לינט|lint|test|type|tsc)",
+  "(?<![א-ת])(?:בלי|ללא|אין צורך ב|(?:דלג|תדלג|לדלג)\\s+על)\\s*(?:כל\\s+)?(?:ה)?(?=בדיק|טסט|לינט|פקוד|lint|test|type|tsc|command)",
 ].map((p) => `(?:${p})`).join("|"), "gi");
 const CHECK_KINDS: ReadonlyArray<readonly [string, RegExp]> = [["tests", /\b(?:unit\s+)?tests?\b|טסט/i], ["lint", /\blint\w*|לינט/i], ["typecheck", /\btype-?\s?check\w*|\btsc\b|\btypes\b/i]];
-const ANY_CHECK = /\b(?:checks?|verifications?|validations?|CI|them|these|those|anything)\b|בדיק/i;
+/** Every check, or every command: a check is a command too. */
+const ANY_CHECK = /\b(?:checks?|verifications?|validations?|CI|them|these|those|anything|commands?|shell|terminal|(?:any|all)\s+(?:\w+\s+)?(?:scripts?|code|programs?|tools?))\b|בדיק|פקוד|טרמינל|שום דבר/i;
 /** The checks that a request forbids. It cannot be judged by them, even though the plane may still run them. */
 const forbiddenChecks = (text: string): Set<string> => new Set([...text.matchAll(FORBIDS)].flatMap((m) => {
   // From the start of the match, so that "tests must not be run" counts as well.
@@ -135,6 +138,23 @@ const forbiddenChecks = (text: string): Set<string> => new Set([...text.matchAll
   const named = CHECK_KINDS.filter(([, p]) => p.test(clause)).map(([k]) => k);
   return ANY_CHECK.test(clause.replace(/type-?\s?check\w*/gi, " ")) ? CHECK_KINDS.map(([k]) => k) : named;
 }));
+
+/**
+ * How many places the request names, beside files. Names inside a file that it changes are details of that file:
+ * "rename a, b, c and d in src/user.ts". A file that is only a reference ("see README.md") contains nothing.
+ */
+const REFERS = /\b(?:see|follow\w*|like|as|match\w*|similar|pattern|style|examples?|per|according|based|described|documented|rules?)\b|(?<![א-ת])[והלבמשכ]{0,3}(?:ראה|ראי|כמו|לפי|בהתאם|מתוארת?|כפי|בדומה|דוגמה|מוסבר)(?![א-ת])/i;
+const CHANGES_FILE = new RegExp(String.raw`(?<!\b(?:it|this|that|them|these|those|changes?) )\b(?:in|inside|within)\s+["'\x60]?FILE\b|\b(?:${VERB_EN})\s+(?:the\s+)?(?:file\s+)?["'\x60]?FILE\b|(?:\b(?:${VERB_EN})\s[^]{0,200}\s(?:of|from)\s+FILE\b)|(?<![א-ת])(?:ב|בתוך|בקובץ|את)[-־\s]{0,2}(?:הקובץ\s+)?["'\x60]?FILE\b`, "i");
+function placesBeside(asked: string): number {
+  const jobs: string[] = [], details: string[] = [];
+  let anchored = false;
+  for (const sentence of asked.split(/[.;!?](?=\s|$)|\n/)) {
+    // A document holds no helper.
+    if (CHANGES_FILE.test(sentence.replace(/[\w@./-]{1,200}\.(?:md|txt)\b/gi, " ").replace(FILE, " FILE ")) && !REFERS.test(sentence)) anchored = true;
+    else (INSTRUCTION.test(sentence.trim()) ? jobs : details).push(sentence);
+  }
+  return placesIn([...jobs, ...(anchored ? [] : details)].join("\n")).count;
+}
 
 /** "Return null.": the result of the change that was asked for, when it is short and names no place. */
 const ONLY_A_RESULT = /^(?:return|throw|respond with|החזר|תחזיר)(?:\s+\S+){1,5}$/i;
@@ -197,8 +217,7 @@ export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks 
   const { files, count, target } = here.target === undefined && described ? placesIn(described.sentence) : here;
   const wide = first([
     ["everywhere", () => EVERYWHERE.test(words)],
-    // Inside named files the other names are details. Without a file they are the places.
-    ["many-places", () => (files.size > 0 ? files.size : count) > MAX_NAMED_PLACES],
+    ["many-places", () => Math.max(files.size, files.size > 0 && count > MAX_NAMED_PLACES ? placesBeside(asked) : count) > MAX_NAMED_PLACES],
     ["many-steps", () => (own.match(LIST_ITEM) ?? []).length > MAX_LIST_ITEMS],
     ["several-jobs", () => NEXT_JOB.test(askedWords) || AFTERWARDS.test(askedWords) || anotherJob(askedWords)],
     ["open-ended", () => (target === "named-part" || target === undefined) && OPEN_ENDED.test(askedWords)],
