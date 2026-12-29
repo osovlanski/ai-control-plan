@@ -2018,3 +2018,10 @@ now closed on arrival. The link to it is on a phone too. `LiveStep.at` is the on
 ## 2026-12-26: small-task shadow trial (task titles) — SHIPPED, off
 
 The owner approved a shadow trial on real tasks and let Claude build it in place of Codex. The plane makes no small-task model call, so the trial defines one: a title of each new task, stored and never shown (migration 078, `docs/small-task-shadow.md`). Enabling it needs a new OpenRouter key and the owner's explicit go; a pass routes nothing.
+
+## 2026-12-29: installed agents match Hebrew requests — SHIPPED
+
+- `intentTags` in `contracts/installed-agent/v1` may hold Hebrew letters beside `a-z0-9`. It is a widening inside v1, so a reader that vendors the older schema refuses such a manifest until it takes this one. Cockpit does that in its Zuzim change.
+- No stemming and no prefix guessing, by itay's decision: "הוצאות" does not match "ההוצאות". An agent lists the forms it needs.
+- A change of script starts a new word. Without that, "בDIY" would stop matching DIY, which it did while Hebrew was dropped.
+- The Registry schema puts no limit on the letters of an asset's tags, and the web app does not check tags, so neither changed.
