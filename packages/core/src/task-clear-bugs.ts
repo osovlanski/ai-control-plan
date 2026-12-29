@@ -120,6 +120,7 @@ const GOES_ON = new RegExp(String.raw`^(?:(?:also|and|additionally|גם|וגם),
 const CLAUSE_END = new RegExp(String.raw`[,:()–—]|\s[-*•]\s|\b(?:and|or|but|while|also|plus|then|as well as|along with|besides)\b|(?<![א-ת])(?:אבל|וגם|גם|או)(?![א-ת])|\sו(?=(?:${ACTS_HE}|${BREAKS_HE}|לא)(?![א-ת]))`, "i");
 /** "throws a TypeError", and nothing more: how the failure before it shows. Its own condition would make it another one. */
 const ONLY_HOW = /^(?:(?:it|this|that|היא|הוא)\s+)?(?:throws?|threw|fails? with|crashes with|זורקת?|נכשלת? עם)\s+(?:an?\s+)?(?:\w*error|exception|שגיאה|\w*Error)\.?$/i;
+const INSIDE = /(?:\b(?:in|inside|within)\s+|(?<![א-ת])ב[-־]?\s?(?=\w))([^]*)/i;
 const OWN_CONDITION = /\S\s+(?:when|whenever|if|כש[א-ת]*|כאשר|אם)(?![\wא-ת])/i;
 
 const FILLER = new Set("the and why does when with for that this its because instead has was are not but from than into some check whether please still היא הוא את של כי למה במקום אם תבדוק בדוק האם עדיין".split(" "));
@@ -138,7 +139,7 @@ function bugsIn(text: string): KnownBug[] {
     if (!sentence) continue;
     const own = placesIn(sentence).names;
     const goesOn = GOES_ON.test(sentence);
-    context = goesOn ? { ...context, names: own.length > 0 ? own : context.names, sentence: `${context.sentence} ${sentence}`.trim() } : { names: own, sentence, failed: false };
+    context = goesOn ? { ...context, sentence: `${context.sentence} ${sentence}`.trim() } : { names: [], sentence, failed: false };
     const clauses = sentence.split(CLAUSE_END).map((c) => c.trim()).filter(Boolean);
     // The request "check it, it returns the wrong day" states what comes after the comma.
     let looking = false;
@@ -146,11 +147,16 @@ function bugsIn(text: string): KnownBug[] {
       looking = i === 0 ? LOOKS.test(sentence) : looking && /\b(?:whether|if|that)\b|(?<![א-ת])(?:אם|ש[א-ת]+)(?![א-ת])/i.test(clauses[0]!);
       // In a message that tells a failure, another behaviour or another condition may be a second one.
       const fails = FAILURE.test(clause);
+      // What fails is named before the verb, or after "in". Without either it is what the text spoke of last.
+      const verb = Math.min(...[FAILURE, DOES].map((p) => p.exec(clause)?.index ?? Infinity));
+      const subject = verb === Infinity && goesOn && i === 0 ? [] : placesIn(clause.slice(0, verb)).names;
+      if (subject.length > 0) context.names = subject;
       if (!fails && !(anyFails && (DOES.test(clause) || OWN_CONDITION.test(clause)))) continue;
       if (context.failed && ONLY_HOW.test(clause)) continue;
       context.failed ||= fails;
-      const names = placesIn(clause).names;
-      const bug: KnownBug = { sentence: context.sentence, source: text, names: names.length > 0 ? names : context.names, stems: stemsOf(clause), sure: fails && !looking && !NOT_STATED.test(sentence) };
+      const inside = placesIn(INSIDE.exec(clause.slice(verb))?.[1] ?? "").names;
+      const names = inside.length > 0 ? [...subject, ...inside] : context.names.length > 0 ? context.names : own;
+      const bug: KnownBug = { sentence: context.sentence, source: text, names, stems: stemsOf(clause), sure: fails && !looking && !NOT_STATED.test(sentence) };
       found.push(bug);
       if (!fails) beside.add(bug);
     }
@@ -166,6 +172,9 @@ function sameBug(a: KnownBug, b: KnownBug): boolean {
   const [small, large] = a.stems.size < b.stems.size ? [a.stems, b.stems] : [b.stems, a.stems];
   return small.size > 1 && [...small].every((w) => large.has(w));
 }
+
+/** Whether a bug is at one of these places. Its sentence is asked only when the failure names no place: it may name others that work. */
+const isAt = (bug: KnownBug, names: readonly string[]): boolean => (bug.names.length > 0 ? bug.names.some((n) => names.includes(n)) : speaksOf(bug.sentence, names));
 
 /** With more candidates than this nothing can be told apart, so the rest is not read. */
 const MAX_BUGS = 12;
@@ -191,7 +200,7 @@ function openBugs(missions: readonly EarlierMission[], asksForChange: (text: str
     const fixes = ASKS_FIX.test(asked);
     const vague = fixes && fixesUnsaid(asked, place.words);
     const names = [...place.names, ...placesIn(said).names];
-    const here = bugs.filter((b) => b.names.some((n) => names.includes(n)) || speaksOf(b.sentence, names));
+    const here = bugs.filter((b) => isAt(b, names));
 
     const all = `${asked}\n${said}`.replace(NO_BUGS, " ");
     if (MORE_BUGS.test(all) || (all.match(SENTENCE) ?? []).some((s) => A_BUG.test(s) && !FAILURE.test(s))) return undefined;
@@ -227,7 +236,7 @@ function openBugs(missions: readonly EarlierMission[], asksForChange: (text: str
 export function knownBug(earlier: EarlierConversation | undefined, names: readonly string[], asksForChange: (text: string) => boolean): { rule: string; sentence: string; source: string } | undefined {
   if (!earlier?.whole) return undefined;
   const bugs = openBugs(earlier.missions, asksForChange) ?? [];
-  const here = bugs.filter((b) => b.names.some((n) => names.includes(n)) || speaksOf(b.sentence, names));
+  const here = bugs.filter((b) => isAt(b, names));
   const candidates = here.length > 0 ? here : bugs;
   const [meant] = candidates;
   if (candidates.length !== 1 || !meant!.sure) return undefined;

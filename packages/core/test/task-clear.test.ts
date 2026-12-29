@@ -315,6 +315,13 @@ describe("which tasks are clear (task-clear-v1)", () => {
       ["what works is told last", EN, `${SAVE} ${LOAD} ${WORKS}`],
       ["what works is told between", EN, `${SAVE} ${WORKS} ${LOAD}`],
       ["what works is told in the same sentence", EN, "parseDate returns the correct date, but saveUser crashes on empty input and loadUser crashes on startup."],
+      ["it works beside one failure, and the other is told apart", EN, `parseDate returns the correct date, but saveUser crashes on empty input. ${LOAD}`],
+      ["the same, the other one first", EN, `${LOAD} saveUser crashes on empty input, but parseDate returns the correct date.`],
+      ["the same in two languages, told apart", EN, "parseDate מחזירה תאריך תקין, אבל saveUser קורסת כשהקלט ריק. loadUser נתקעת בהפעלה."],
+      ["the same in Hebrew, told apart", HE, "פונקציית החיבור מחזירה סכום תקין, אבל פונקציית השמירה קורסת כשהקלט ריק. פונקציית הטעינה נתקעת בהפעלה."],
+      ["it works beside one that fails in two ways", EN, `parseDate returns the correct date, but saveUser crashes on empty input and loses data. ${LOAD}`],
+      ["it works beside one whose failure names it after the verb", EN, `parseDate returns the correct date, but the export fails in saveUser. ${LOAD}`],
+      ["it fails twice, once by the value that breaks it", EN, "parseDate crashes on Sundays and crashes when userId is empty."],
       ["nothing fails", EN, WORKS],
       ["nothing fails, in Hebrew", HE, "פונקציית החיבור מחזירה סכום תקין."],
       ["two others fail", EN, `${SAVE} ${LOAD}`],
@@ -324,10 +331,29 @@ describe("which tasks are clear (task-clear-v1)", () => {
     it.each<[string, string, string, string]>([
       ["it fails beside others that work", EN, "saveUser returns the new id. parseDate crashes on Sundays. loadUser shows the profile.", "bug-described-earlier"],
       ["the same in Hebrew", HE, "פונקציית השמירה מחזירה מזהה תקין. פונקציית החיבור קורסת כשהקלט ריק.", "bug-described-earlier"],
+      ["the failure names a value and not another place", EN, `parseDate crashes when userId is empty. ${SAVE}`, "bug-described-earlier"],
+      ["the failure names no place of its own", EN, `parseDate opens the file, but crashes on empty input. ${LOAD}`, "bug-described-earlier"],
       ["the only bug is elsewhere, beside something that works", "Fix the bug in readUser", `${WORKS} ${SAVE}`, "only-bug-in-conversation"],
       ["the next sentence tells how it fails", EN, "parseDate crashes on Sundays. It throws a TypeError.", "bug-described-earlier"],
     ])("is clear when %s", (_why, goal, text, rule) => {
       expect(after(goal, [said(text)])).toMatchObject({ clear: true, signals: { thinking: { ok: true, rule } } });
+    });
+
+    it("keeps every failure at its own place, in any order and with any joint", () => {
+      const NAMES = ["parseDate", "saveUser", "loadUser"] as const;
+      const TELLS = [
+        [["parseDate returns the correct date", "parseDate shows today"], ["saveUser crashes on empty input", "saveUser returns the wrong id"], ["loadUser fails on startup"]],
+        [["parseDate מחזירה תאריך תקין"], ["saveUser קורסת כשהקלט ריק", "saveUser מחזירה מזהה במקום שם"], ["loadUser נתקעת בהפעלה"]],
+      ];
+      const JOINTS = [". ", ", but ", " and ", ", ", "; ", " while ", ", אבל ", "\n"];
+      const wrong: string[] = [];
+      for (const [works, save, load] of TELLS) for (const w of works!) for (const s of save!) for (const l of load!) for (const j1 of JOINTS) for (const j2 of JOINTS) {
+        for (const order of [[w, s, l], [w, l, s], [s, w, l], [l, w, s], [s, l, w], [l, s, w]]) {
+          const text = `${order[0]}${j1}${order[1]}${j2}${order[2]}.`;
+          for (const name of NAMES) if (after(`Fix the bug in ${name}`, [said(text, "Check")]).clear !== (name !== "parseDate")) wrong.push(`${name}: ${text}`);
+        }
+      }
+      expect(wrong).toEqual([]);
     });
 
     it("infers no bug from a conversation that was cut, and still reads a request that tells its own", () => {
