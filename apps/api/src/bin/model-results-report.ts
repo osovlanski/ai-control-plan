@@ -43,6 +43,8 @@ interface Mission {
   assistant: string; model: string; modelRequested: string; effort: string; size: string; clear: string; clearVersion: string;
   firstCheck: FirstCheck; movedUp: string[]; reviews: number; findings: Record<Severity, number>;
   tokens: number | null; durationMs: number | null; costUsd: number | null; costMethod: CostMethod;
+  /** The provider confirmed the model of every run, and not only of the first. */
+  modelsConfirmed: boolean;
 }
 
 const median = (values: number[]): number | null => {
@@ -128,6 +130,7 @@ export function readMissions(db: Db, config: ResolvedConfig): { missions: Missio
       durationMs: wholeSum(all.map((r) => { const ms = Date.parse(r.ended_at!) - Date.parse(r.started_at); return Number.isFinite(ms) && ms >= 0 ? ms : null; })),
       costUsd: wholeSum(costs.map((c) => c?.usd ?? null)),
       costMethod: methods.has(UNKNOWN) ? UNKNOWN : methods.size > 1 ? "mixed" : [...methods][0]!,
+      modelsConfirmed: all.every((r) => r.model !== null),
     });
   }
   return { missions, stillRunning };
@@ -177,7 +180,7 @@ function savings(db: Db, config: ResolvedConfig, missions: Mission[]): Record<st
     // The provider reports an exact id (`claude-sonnet-5-6`), the row names the alias.
     const light = clear.filter((m) => m.model === model || m.model.split(/[-.:/[]/).includes(model));
     const other = clear.filter((m) => m.model !== UNKNOWN && !light.includes(m));
-    const why = clear.some((m) => m.model === UNKNOWN) ? "a clear mission has no confirmed model"
+    const why = clear.some((m) => !m.modelsConfirmed) ? "a clear mission has no confirmed model"
       : Math.min(light.length, other.length) < MIN_MISSIONS_FOR_SAVING ? `fewer than ${MIN_MISSIONS_FOR_SAVING} clear missions on ${model} or on another model`
       : clear.some((m) => m.costUsd === null) ? "a clear mission has no known cost"
       : clear.some((m) => m.costMethod !== clear[0]!.costMethod || m.costMethod === "mixed") ? "the costs are not all of one kind (measured or estimated)" : undefined;

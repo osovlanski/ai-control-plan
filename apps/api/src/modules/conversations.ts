@@ -28,7 +28,7 @@ export function earlierOf(digest: string | null | undefined): EarlierConversatio
     else if (last && line.startsWith("  Asked: ")) last.asked = line.slice(9);
     else if (last && line.startsWith("  Last agent message: ")) last.said = line.slice(22);
   }
-  return { missions, whole: !/^\(\d+ earlier mission\(s\) not shown\)$/m.test(digest) && !digest.endsWith("…") };
+  return { missions, whole: !/^\(\d+ earlier mission\(s\) not shown\)$/m.test(digest) && !/…$/m.test(digest) };
 }
 
 export class ConversationError extends Error {

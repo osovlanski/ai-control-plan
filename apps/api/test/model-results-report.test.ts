@@ -100,6 +100,10 @@ describe("a bug described earlier in the conversation", () => {
     const e = await explained(follow.taskId);
     expect(e.taskClear).toMatchObject({ clear: true, shadow: true, signals: { thinking: { ok: true, rule: "bug-described-earlier" } } });
     expect(e.modelSelection).toMatchObject({ selector: "opus", source: "default" });
+    // That mission fixes it, so the same request again has no open bug to speak of.
+    await run(follow.taskId);
+    const again = await post("/api/tasks", { goal: FIX, repoPath: rig!.repo, conversationId: root });
+    expect((await explained(again.taskId)).taskClear).toMatchObject({ clear: false, signals: { thinking: { rule: "bug-not-described" } } });
   });
   it("reads a stored digest back, and knows when it is not whole", () => {
     const line = "Earlier in this conversation (newest last):\n- Mission t1 · COMPLETED · fake-a · branch b\n  Asked: Why?\n  Last agent message: Because.\n- Mission t2 · WAITING_INPUT\n  Asked: And now?";
@@ -188,6 +192,16 @@ describe("the model results report", () => {
     }
     spend(ids[0]!, 1);
     expect(saving()).toMatchObject({ usdPerMission: 2 });
+
+    // A later run whose model nobody confirmed blocks the saving, and its measured cost stays in the report.
+    const later = { ...(db.prepare("SELECT * FROM runs WHERE task_id = ?").get(ids[1]) as Record<string, unknown>), id: "later", attempt: 2, started_at: "2031-01-01T00:00:00.000Z", ended_at: "2031-01-01T00:01:00.000Z", model_resolved: null, model_requested: "sonnet", execution_request_id: null };
+    insert("runs", later);
+    db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES ('later', 1, '2031-01-01', 'usage.updated', '', ?)").run(JSON.stringify({ costUsd: 1 }));
+    insert("execution_results", { session_id: "later", terminal_state: "COMPLETED", outcome: "completed", at: "2031-01-01", result: JSON.stringify({ usage: { inputTokens: 5, outputTokens: 5, accounting: "cumulative" } }) });
+    expect(saving()).toMatchObject({ usdPerMission: "unknown", why: "a clear mission has no confirmed model" });
+    expect(buildModelResultsReport(db, rig!.config).rows.reduce((n, r) => n + (r.costUsd.methods.measured ?? 0), 0)).toBe(10);
+    db.prepare("UPDATE runs SET model_resolved = 'claude-sonnet-5-6' WHERE id = 'later'").run();
+    expect(saving()).toMatchObject({ usdPerMission: 1.8 });
 
     // A later run without a cost makes its whole mission unknown.
     insert("runs", { ...(db.prepare("SELECT * FROM runs WHERE task_id = ?").get(ids[0]) as Record<string, unknown>), id: "retry", execution_request_id: null, attempt: 2, started_at: "2031-01-01T00:00:00.000Z", ended_at: "2031-01-01T00:01:00.000Z", usage: null });

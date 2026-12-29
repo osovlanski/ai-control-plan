@@ -13,6 +13,7 @@ export * from "./effort.js";
 export * from "./model-precedence.js";
 export * from "./task-size.js";
 export * from "./task-clear.js";
+export type { EarlierConversation, EarlierMission } from "./task-clear-bugs.js";
 export * from "./adapter.js";
 export * from "./redaction.js";
 export * from "./contracts.js";
