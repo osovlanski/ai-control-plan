@@ -1,4 +1,4 @@
-import { computeAssetDigest } from "../src/registry-contract.js";
+import { computeAssetDigest, computeSnapshotDigest, validateSnapshot } from "../src/registry-contract.js";
 import { bootRig, SKILL_BODY } from "./helpers/composer-cockpit.js";
 import { expect, it, vi } from "vitest";
 import { reviewedAgentForAsset, type AssistantId, type RegistryAsset, type Schedule } from "@agent-plane/core";
@@ -131,4 +131,17 @@ it("composes both pinned DIY assets on a strict profiled Codex route without lau
     await rig.built.orchestrator.shutdown();
     await rig.close();
   }
+});
+
+it("reads Hebrew intent tags through the Registry snapshot, and keeps tool names ASCII", () => {
+  const withManifest = (change: object) => fixture("read").map(asset => {
+    const pair = asset.installedAgent as { manifest: object };
+    return { ...asset, tags: ["shelf", "מדף"], installedAgent: { ...pair, manifest: { ...pair.manifest, ...change } } };
+  }).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const hebrew = withManifest({ intentTags: ["מדף", "shelf"] });
+  const snapshot = { schemaVersion: "1.1", generatedAt: "2026-12-29T10:00:00Z", assets: hebrew };
+  expect(validateSnapshot({ ...snapshot, snapshotDigest: computeSnapshotDigest(hebrew) })).toMatchObject({ ok: true });
+  expect(installedAsset(hebrew[0]!, installedPairs(hebrew), true)).toMatchObject({ tags: ["מדף", "shelf"] });
+  for (const bad of [{ intentTags: ["מַדָּף"] }, { tools: [{ name: "diy.מדף", effect: "read", description: "Plan", examples: [], params: { type: "object", properties: {} } }] }])
+    expect(installedPairs(withManifest(bad)).size).toBe(0);
 });

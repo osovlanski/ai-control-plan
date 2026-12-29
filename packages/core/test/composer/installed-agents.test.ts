@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import * as releases from "../../src/installed-agents.js";
-import { assetsStage } from "../../src/composer/assets.js";
+import { assetsStage, installedIntentMatches } from "../../src/composer/assets.js";
 import { runComposer } from "../../src/composer/pipeline.js";
 import { baseInputs, deps, projection, digestOf, fakeBundle, fakeHarnessModel, skill, stageOf } from "./helpers.js";
 
@@ -95,4 +95,38 @@ it("keeps reviewed pairs independent through exclusions, pin drift and overrides
     input.registry.stale = true;
     expect(select()).toEqual([]);
   } finally { review.mockRestore(); }
+});
+
+it("attaches a Hebrew request to the agent tagged for it, and not to DIY", () => {
+  const input = baseInputs();
+  if (input.registry.status !== "ok") throw Error();
+  const spending = pair(tally).map(asset => ({ ...asset, tags: ["הוצאות"] }));
+  const assets = [...pair(installed).map(asset => ({ ...asset, tags: ["home project", "shelf"] })), ...spending];
+  input.registry.assets = assets;
+  input.config.allowlist = assets.map(({id, digest}) => ({id, digest}));
+  const select = (goal: string) => {
+    input.task.goal = goal;
+    return assetsStage(input, {...intent, domains: []}, "claude-code", []).stage.chosen;
+  };
+  expect(select("סיכום הוצאות החודש")).toEqual(spending.map(a => a.id).sort());
+  expect(select("סיכום ההוצאות")).toEqual([]);
+  expect(select("build a shelf")).toEqual([installed.serverId, installed.skillId]);
+});
+
+it.each([
+  ["whole Hebrew word", ["הוצאות"], "סיכום הוצאות החודש", ["הוצאות"]],
+  ["prefixed word is another word", ["הוצאות"], "סיכום ההוצאות", []],
+  ["inside a longer word", ["צאות"], "סיכום הוצאות", []],
+  ["Hebrew phrase", ["תיק השקעות"], "מה מצב תיק השקעות?", ["תיק השקעות"]],
+  ["part of a phrase", ["תיק השקעות"], "מה מצב התיק", []],
+  ["maqaf and hyphen separate words", ["תיק-השקעות"], "תיק־השקעות", ["תיק-השקעות"]],
+  ["vowel points", ["הוצאות"], "סִכּוּם הוֹצָאוֹת", ["הוצאות"]],
+  ["precomposed points", ["שלום"], "\uFB2Aלום", ["שלום"]],
+  ["both languages", ["bank statement", "הוצאות", "shelf"], "סיכום הוצאות from my Bank Statement", ["bank statement", "הוצאות"]],
+  ["Hebrew prefix on a Latin word", ["diy"], "עזור לי בDIY", ["diy"]],
+  ["Hebrew between two English words", ["home project"], "home של project", []],
+  ["English phrase", ["home project"], "My Home-Project, please", ["home project"]],
+  ["English inside a longer word", ["shelf"], "shelfish", []],
+] as const)("matches intent tags: %s", (_name, tags, goal, expected) => {
+  expect(installedIntentMatches(tags, goal)).toEqual(expected);
 });
