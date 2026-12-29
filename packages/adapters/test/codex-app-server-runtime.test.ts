@@ -292,6 +292,22 @@ describe("profiled Codex", () => {
     expect(requests.some(r => r.method === "turn/start")).toBe(kind === "exact");
   });
 
+  it("allows ahead only Zuzim's read tools, and nothing of DIY", () => {
+    const config = (id: string, packageDigest: string) => {
+      const settings = profileSettingsFor({...spec, profile: {...profile!, launch: {
+        harness:"codex", config:{developer_instructions:"x"}, mcpServers: {
+          ["installed_" + id + "_server"]: {asset:{id:"installed." + id + ".server",digest:"fixture"}, command:"node", args:["launch",packageDigest], envRefs:{}},
+        },
+      }}});
+      return Buffer.from(settings.prelude, "base64").toString().split("\n").filter(line => line.includes("approval_mode"));
+    };
+    const zuzim = reviewedAgentForAsset("installed.zuzim.server")!;
+    expect(config("zuzim", zuzim.packageDigest)).toEqual(["spending_summary", "cash_flow", "portfolio", "market_snapshot", "news", "brief_data"]
+      .map(tool => `mcp_servers.installed_zuzim_server.tools."zuzim.${tool}".approval_mode="approve"`));
+    expect(config("diy", reviewedAgentForAsset("installed.diy.server")!.packageDigest)).toEqual([]);
+    expect(() => config("zuzim", "sha256:" + "0".repeat(64))).toThrow("reviewed local package");
+  });
+
   it.each(["sandbox","inventory"])("stops before the turn on unexpected %s", async kind => {
     if (kind === "inventory") {
       threadFields = approved;

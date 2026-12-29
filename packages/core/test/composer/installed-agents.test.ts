@@ -113,6 +113,37 @@ it("attaches a Hebrew request to the agent tagged for it, and not to DIY", () =>
   expect(select("build a shelf")).toEqual([installed.serverId, installed.skillId]);
 });
 
+const zuzim = releases.reviewedAgentForAsset("installed.zuzim.server")!;
+it.each(["claude-code", "codex"] as const)("%s attaches Zuzim or DIY by the request, and never both", harness => {
+  const input = baseInputs();
+  if (input.registry.status !== "ok") throw Error();
+  const assets = [
+    ...pair(installed).map(asset => ({ ...asset, tags: ["home project", "shelf"] })),
+    ...pair(zuzim).map(asset => ({ ...asset, tags: ["הוצאות", "spending"] })),
+  ];
+  input.registry.assets = assets;
+  input.config.allowlist = assets.map(({id, digest}) => ({id, digest}));
+  const select = (goal: string) => {
+    input.task.goal = goal;
+    return assetsStage(input, {...intent, domains: []}, harness, []).stage.chosen;
+  };
+  const both = ["installed.skill:zuzim", "installed.zuzim.server"];
+  expect(select("סיכום הוצאות החודש")).toEqual(both);
+  expect(select("Summarize my spending this month")).toEqual(both);
+  expect(select("build a shelf")).toEqual([installed.serverId, installed.skillId]);
+  if (harness === "codex") {
+    assets[3]!.mcp!.args = ["launch", digestOf("another zuzim")];
+    expect(select("סיכום הוצאות החודש")).toEqual([]);
+  }
+});
+
+it("lets only Zuzim's read tools skip the question", () => {
+  expect(zuzim.tools.filter(tool => !zuzim.readTools!.includes(tool)))
+    .toEqual(["zuzim.import_statement", "zuzim.import_holdings", "zuzim.save_brief"]);
+  expect(zuzim.readTools!.every(tool => zuzim.tools.includes(tool))).toBe(true);
+  expect(releases.reviewedAgentForAsset("installed.skill:diy")!.readTools).toBeUndefined();
+});
+
 it.each([
   ["whole Hebrew word", ["הוצאות"], "סיכום הוצאות החודש", ["הוצאות"]],
   ["prefixed word is another word", ["הוצאות"], "סיכום ההוצאות", []],

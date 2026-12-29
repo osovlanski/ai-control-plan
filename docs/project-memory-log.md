@@ -2039,3 +2039,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The Codex `hard` row is `gpt-6.2-sol`/high, no longer `gpt-6.3-astra`/low (`task-size-v3`). On Artificial Analysis (read 2026-12-28) Sol at high is above Astra 6.3 at low on all three measures itay compared. They measure writing code, not reviewing it, and Sol at high costs more per task there ($0.65 against $0.41).
 - Codex only reviews on the server, so this changes reviews of hard and high-risk work alone. Astra stays available by hand and through `models.taskSizes`.
 - The tables live in `packages/core/src/size-tables/`, one file per harness, each with a `checked` record.
+
+## 2026-12-29: Zuzim is a reviewed agent, and its read tools run without a question — SHIPPED
+
+- `releases` in `packages/core/src/installed-agents.ts` holds Zuzim at the digest computed from Cockpit main `1630752`, with its nine tools. A later Zuzim change in Cockpit needs a new digest here, or Codex refuses the package and Claude Code asks about each call.
+- `tools` alone never removed the question. It only removes the extra package review on Claude Code; the CLI still asked before every call. On Codex it was worse: Codex asks before every MCP call, the plane answers no MCP question, so every installed tool was refused in every approval mode, DIY's too.
+- `readTools` is the new, separate list of tools that may run without a question. The host writes it by hand, never from the manifest's `effect`. On Claude Code the PreToolUse hook answers "allow" (a deny rule still wins); on profiled Codex each tool gets `approval_mode="approve"`. It holds in a read-only run too.
+- Only Zuzim has `readTools`. DIY is unchanged by itay's limits, so its tools still ask on Claude Code and still fail on Codex. Zuzim's three write tools also fail on Codex until the plane can relay an MCP question.

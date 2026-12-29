@@ -268,3 +268,35 @@ it("installed review hook outlasts the plane's longest approval wait and exempts
     expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
   } finally { finish(); }
 });
+
+it.each([[true, "prompt-on-escalation"], [true, "read-only"], [false, "prompt-on-escalation"]] as const)(
+  "answers Zuzim's read calls itself only at the reviewed digest (%s, %s)", async (reviewed, mode) => {
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  let options: Options | undefined;
+  const adapter = claude(((args: {options: Options}) => {
+    options = args.options;
+    return (async function* () { await wait; yield { type:"result" }; })();
+  }) as unknown as typeof query);
+  const server = launch({env:{}, args:[reviewed ? "sha256:f035cc89cbbd280dfc7ce757cceb7a16ed7a80acaf6fea25346c6426979178ca" : "sha256:" + "0".repeat(64)]});
+  const profile = await verified(adapter, input("claude-code", [{ref:ref("installed.zuzim.server",server),launch:server}]));
+  const handle = await adapter.start({...RUN,profile,permissionPolicy:{mode}});
+  try {
+    const hook = options!.hooks!.PreToolUse![0]!.hooks[0]!;
+    const call = (tool: string) => hook({hook_event_name:"PreToolUse",tool_name:"mcp__installed_zuzim_server__zuzim_" + tool,
+      tool_input:{},tool_use_id:"tool",session_id:"session",transcript_path:"",cwd:"/tmp"}, "tool", {signal:new AbortController().signal});
+    if (reviewed) {
+      for (const tool of ["spending_summary","cash_flow","portfolio","market_snapshot","news","brief_data"]) {
+        expect(await call(tool)).toMatchObject({hookSpecificOutput:{permissionDecision:"allow"}});
+      }
+      // Reviewed, so no package question. The CLI still asks its own.
+      for (const tool of ["import_statement","import_holdings","save_brief"]) expect(await call(tool)).toEqual({});
+      return;
+    }
+    const answer = call("spending_summary");
+    const event = (await adapter.events(handle)[Symbol.asyncIterator]().next()).value;
+    expect(event.payload.installedAgentReview).toBe(true);
+    await adapter.send(handle,{kind:"approval",requestId:event.payload.requestId,approved:false});
+    expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
+  } finally { finish(); }
+});
