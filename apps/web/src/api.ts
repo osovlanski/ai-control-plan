@@ -304,7 +304,7 @@ export interface RoutingExplanation {
   /** K13 model recommendation, recorded on the decision (§4.4.3). */
   modelRecommendation?: ModelRecommendation;
   /** The task's size (API 2.62; `size` since 2.63, `effort` since 2.64). With a selector, an unpinned run uses that model. */
-  taskSize?: { small: boolean; size?: TaskSizeName; rule: string; selector?: string; effort?: string };
+  taskSize?: { small: boolean; size?: TaskSizeName; rule: string; selector?: string; effort?: string; notCounted?: string };
 }
 
 export interface TaskEvent {

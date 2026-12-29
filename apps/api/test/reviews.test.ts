@@ -426,6 +426,7 @@ describe("a review runs on the model its work's size names (API 2.65)", () => {
   it.each([
     ["small work, but never the lightest model", "Fix the typo in feature.txt", "gpt-6.2-sol", "medium", "review"],
     ["hard work", "Investigate the race condition", "gpt-6.2-sol", "high", "hard-work"],
+    ["high-risk work, whose writer runs at the normal size", "Drop the staging analytics table", "gpt-6.2-sol", "high", "high-risk"],
   ])("%s", async (_what, words, model, effort, rule) => {
     await boot({ assistants: sized(), configure: applied });
     const target = await finished(`${words} [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${report()}]`);

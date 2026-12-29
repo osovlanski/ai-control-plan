@@ -495,14 +495,23 @@ export function harnessIdOf(provider: string, manifest: Pick<CapabilityManifest,
 /**
  * What this task's own work already showed: it failed the plane's checks, filled its context, or is a fix
  * round that a review asked for. Each one moves the task up one size.
+ *
+ * Only a required check that ran and failed counts. A run refused because its checks were blocked or skipped
+ * (no dependencies, a rejected command) shows a broken environment, not a hard task: `notCounted` keeps that
+ * for the explanation. A check from before statuses existed has only `passed`.
  */
-function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): TaskHistory | undefined {
-  if (origin === "context-yield") return "context-full";
-  if (fixBaseCommit(deps.db, taskId)) return "review-asked";
-  return deps.db.prepare(
-    `SELECT 1 FROM verification_runs v JOIN runs r ON r.id = v.session_id
-     WHERE r.task_id = ? AND v.state = 'completed' AND json_extract(v.evaluation, '$.passed') = 0 LIMIT 1`,
-  ).get(taskId) !== undefined ? "checks-failed" : undefined;
+function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): { history?: TaskHistory; notCounted?: TaskSizeDecision["notCounted"] } {
+  if (origin === "context-yield") return { history: "context-full" };
+  if (fixBaseCommit(deps.db, taskId)) return { history: "review-asked" };
+  const refused = deps.db.prepare(
+    `SELECT EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
+       WHERE json_extract(c.value, '$.required') IS NOT 0
+         AND COALESCE(json_extract(c.value, '$.status'), CASE json_extract(c.value, '$.passed') WHEN 0 THEN 'failed' END) = 'failed') AS failed
+     FROM verification_runs v JOIN runs r ON r.id = v.session_id
+     WHERE r.task_id = ? AND v.state = 'completed' AND json_extract(v.evaluation, '$.passed') = 0`,
+  ).all(taskId) as Array<{ failed: number }>;
+  if (refused.some((run) => run.failed === 1)) return { history: "checks-failed" };
+  return refused.length > 0 ? { notCounted: "checks-could-not-run" } : {};
 }
 
 /**
@@ -510,7 +519,7 @@ function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteO
  * owns the model or the text says too little: cost routing, a fix round of a review, and the agent user's
  * unattended work. A review is sized by the work it reads.
  */
-function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskSizeDecision | undefined {
+function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, { history, notCounted }: ReturnType<typeof taskHistory>): TaskSizeDecision | undefined {
   const { taskId, needsAgentUser } = inputs.request;
   if (deps.config.models.smallTaskRule === false || deps.config.models.costRouting || needsAgentUser) return undefined;
   if (inputs.intent.overrides?.model || fixBaseCommit(deps.db, taskId)) return undefined;
@@ -522,7 +531,7 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
   const level = !reviewed ? modelEffortLevel(manifest, inputs.intent, history) : manifest.harness?.modelEffort === true ? "medium" : undefined;
   return decideTaskSize({
     intent: inputs.intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
-    ...(history ? { history } : {}), ...(reviewed ? { reviewed } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
+    ...(history ? { history } : {}), ...(notCounted ? { notCounted } : {}), ...(reviewed ? { reviewed } : {}), ...(own ? { own } : {}), ...(level ? { level } : {}),
   });
 }
 
@@ -555,13 +564,13 @@ export function explainRoute(
   // of `RunSpec.model` (CR-33).
   const chosenCost = base.candidates.find(c => c.assistantId === base.chosen)?.cost;
   const costModel = chosenCost?.estimate ? chosenCost.selector : undefined;
-  const history = taskHistory(deps, inputs.request.taskId, origin);
+  const past = taskHistory(deps, inputs.request.taskId, origin);
   const recommendation = deps.catalog
-    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen, history)
+    ? modelRecommendation(deps, deps.catalog, intent, base.candidates, costModel ? undefined : base.chosen, past.history)
     : undefined;
   const candidate = inputs.candidates.find(c => c.id === base.chosen);
   const accountModel = candidate?.accountModel;
-  const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, history) : undefined;
+  const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, past) : undefined;
   const picked = pickModel({
     "task-override": intent.overrides?.model,
     "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen

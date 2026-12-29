@@ -23,6 +23,12 @@ const run = async (id: string) => {
   await rig!.built.orchestrator.waitForSettled(id);
   return rig!.db.prepare("SELECT model_requested AS model, model_requested_source AS source FROM runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1").get(id);
 };
+const check = (status: "passed" | "failed" | "blocked" | "skipped", required = true) =>
+  ({ name: `check ${status}`, kind: "tests", required, status, passed: status === "passed", summary: "" });
+/** The plane's checks of this task's runs, as a refusal with these results. */
+const refused = (id: string, checks: object[]) =>
+  expect(rig!.db.prepare("UPDATE verification_runs SET evaluation = ? WHERE session_id IN (SELECT id FROM runs WHERE task_id = ?)")
+    .run(JSON.stringify({ passed: false, checks }), id).changes).toBe(1);
 
 describe("small, low-risk tasks run on the lighter model", () => {
   it.each([true, false])("requests Sonnet for a small task and the default for the rest (composer %s)", async (enabled) => {
@@ -31,7 +37,7 @@ describe("small, low-risk tasks run on the lighter model", () => {
     const route = await call("POST", `/api/tasks/${small}/route`, {});
     expect(route.body.explanation ?? route.body).toMatchObject({
       modelSelection: { selector: "sonnet", source: "task-size" },
-      taskSize: { version: "task-size-v3", small: true, rule: "mechanical-edit", selector: "sonnet" },
+      taskSize: { version: "task-size-v4", small: true, rule: "mechanical-edit", selector: "sonnet" },
     });
     if (enabled) {
       const composed = await call("POST", `/api/tasks/${small}/compose`, {});
@@ -74,7 +80,7 @@ describe("small, low-risk tasks run on the lighter model", () => {
     expect(session).toBeDefined();
     const before = await call("GET", `/api/tasks/${id}/estimate`);
     expect(before.body.routing.modelSelection.selector).toBe("sonnet");
-    db.prepare("UPDATE verification_runs SET evaluation = json_set(evaluation, '$.passed', json('false')) WHERE id = ?").run(session!.id);
+    refused(id, [check("failed")]);
     expect((await call("GET", `/api/tasks/${id}/estimate`)).body.routing.modelSelection).toMatchObject({ selector: "opus", source: "default" });
   });
 
@@ -118,9 +124,35 @@ describe("small, low-risk tasks run on the lighter model", () => {
     await run(id);
     await call("POST", `/api/tasks/${id}/route`, {});
     expect(effortOf(id)).toMatchObject({ effort: "medium", size: "normal" });
-    rig!.db.prepare("UPDATE verification_runs SET evaluation = json_set(evaluation, '$.passed', json('false'))").run();
+    refused(id, [check("failed")]);
     await call("POST", `/api/tasks/${id}/route`, {});
     expect(effortOf(id)).toMatchObject({ effort: "high", size: "hard" });
+  });
+
+  it.each([
+    ["a blocked check", [check("blocked")], "small", "checks-could-not-run"],
+    ["a skipped required check", [check("passed"), check("skipped")], "small", "checks-could-not-run"],
+    ["a failed check that was not required", [check("blocked"), check("failed", false)], "small", "checks-could-not-run"],
+    ["one failed and one blocked check", [check("blocked"), check("failed")], "normal", undefined],
+    ["a failed check from before statuses", [{ name: "tests", kind: "tests", required: true, passed: false, summary: "" }], "normal", undefined],
+  ])("after %s, moves the size only when a check ran and failed", async (_what, checks, size, notCounted) => {
+    await boot({ configure: (c) => { c.execution.harnessModes.single = true; } });
+    const id = task(SMALL);
+    await run(id);
+    refused(id, checks);
+    const { explanation, ...rest } = (await call("POST", `/api/tasks/${id}/route`, {})).body;
+    const { taskSize } = explanation ?? rest;
+    expect(taskSize.size).toBe(size);
+    expect(taskSize.notCounted).toBe(notCounted);
+    expect(taskSize.rule).toBe(size === "small" ? "mechanical-edit" : "checks-failed");
+    const row = rig!.db.prepare("SELECT explanation FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(id) as { explanation: string };
+    expect(JSON.parse(row.explanation).taskSize).toEqual(taskSize);
+  });
+
+  it("runs high-risk work like any other, at the default model and level", async () => {
+    await boot();
+    expect(await routed("Drop the staging analytics table")).toEqual({ effort: "medium", size: "normal", selector: undefined });
+    expect(await routed("Debug the race in the scheduler")).toEqual({ effort: "high", size: "hard", selector: undefined });
   });
 
   it("shows on a plan's part the effort the part then starts at", async () => {
