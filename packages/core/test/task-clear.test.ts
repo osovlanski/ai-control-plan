@@ -306,6 +306,30 @@ describe("which tasks are clear (task-clear-v1)", () => {
       ["the person stated it while asking for a look", HE, [said("כן.", "תבדוק את פונקציית החיבור, היא מחזירה הפרש במקום סכום")]],
     ])("is clear when %s", (_why, goal, missions) => { expect(after(goal, missions).clear).toBe(true); });
 
+    // Round 4 of the review of #702: what works beside a failure is no failure.
+    const WORKS = "parseDate returns the correct date.", SAVE = "saveUser crashes on empty input.", LOAD = "loadUser crashes on startup.";
+    it.each<[string, string, string]>([
+      ["it works and two others fail", EN, `${WORKS} ${SAVE} ${LOAD}`],
+      ["the same in two languages", EN, "parseDate מחזירה תאריך תקין. saveUser קורסת כשהקלט ריק. loadUser נתקעת בהפעלה."],
+      ["the same in Hebrew", HE, "פונקציית החיבור מחזירה סכום תקין. פונקציית השמירה קורסת כשהקלט ריק. פונקציית הטעינה נתקעת בהפעלה."],
+      ["what works is told last", EN, `${SAVE} ${LOAD} ${WORKS}`],
+      ["what works is told between", EN, `${SAVE} ${WORKS} ${LOAD}`],
+      ["what works is told in the same sentence", EN, "parseDate returns the correct date, but saveUser crashes on empty input and loadUser crashes on startup."],
+      ["nothing fails", EN, WORKS],
+      ["nothing fails, in Hebrew", HE, "פונקציית החיבור מחזירה סכום תקין."],
+      ["two others fail", EN, `${SAVE} ${LOAD}`],
+    ])("is not clear when %s", (_why, goal, text) => {
+      expect(after(goal, [said(text)]).signals.thinking).toEqual({ ok: false, rule: "bug-not-described" });
+    });
+    it.each<[string, string, string, string]>([
+      ["it fails beside others that work", EN, "saveUser returns the new id. parseDate crashes on Sundays. loadUser shows the profile.", "bug-described-earlier"],
+      ["the same in Hebrew", HE, "פונקציית השמירה מחזירה מזהה תקין. פונקציית החיבור קורסת כשהקלט ריק.", "bug-described-earlier"],
+      ["the only bug is elsewhere, beside something that works", "Fix the bug in readUser", `${WORKS} ${SAVE}`, "only-bug-in-conversation"],
+      ["the next sentence tells how it fails", EN, "parseDate crashes on Sundays. It throws a TypeError.", "bug-described-earlier"],
+    ])("is clear when %s", (_why, goal, text, rule) => {
+      expect(after(goal, [said(text)])).toMatchObject({ clear: true, signals: { thinking: { ok: true, rule } } });
+    });
+
     it("infers no bug from a conversation that was cut, and still reads a request that tells its own", () => {
       expect(after(EN, [said("parseDate crashes on Sundays. Another problem is…")], false).signals.thinking.rule).toBe("bug-not-described");
       expect(after(EN, [DATES], false).signals.thinking.rule).toBe("bug-not-described");

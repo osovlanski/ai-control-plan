@@ -130,6 +130,8 @@ const stemsOf = (text: string): Set<string> => new Set((text.toLowerCase().match
 function bugsIn(text: string): KnownBug[] {
   const found: KnownBug[] = [];
   const anyFails = FAILURE.test(text);
+  /** Behaviour told beside a failure. It may be a second bug, and is never known to be one. */
+  const beside = new Set<KnownBug>();
   let context = { names: [] as string[], sentence: "", failed: false };
   for (const [raw] of text.replace(SHOULD_BUT, " instead of that ").matchAll(SENTENCE)) {
     const sentence = raw.trim();
@@ -143,15 +145,19 @@ function bugsIn(text: string): KnownBug[] {
     for (const [i, clause] of clauses.entries()) {
       looking = i === 0 ? LOOKS.test(sentence) : looking && /\b(?:whether|if|that)\b|(?<![א-ת])(?:אם|ש[א-ת]+)(?![א-ת])/i.test(clauses[0]!);
       // In a message that tells a failure, another behaviour or another condition may be a second one.
-      const beside = anyFails && (DOES.test(clause) || OWN_CONDITION.test(clause));
-      if (!FAILURE.test(clause) && !beside) continue;
+      const fails = FAILURE.test(clause);
+      if (!fails && !(anyFails && (DOES.test(clause) || OWN_CONDITION.test(clause)))) continue;
       if (context.failed && ONLY_HOW.test(clause)) continue;
-      context.failed = true;
+      context.failed ||= fails;
       const names = placesIn(clause).names;
-      found.push({ sentence: context.sentence, source: text, names: names.length > 0 ? names : context.names, stems: stemsOf(clause), sure: !looking && !NOT_STATED.test(sentence) });
+      const bug: KnownBug = { sentence: context.sentence, source: text, names: names.length > 0 ? names : context.names, stems: stemsOf(clause), sure: fails && !looking && !NOT_STATED.test(sentence) };
+      found.push(bug);
+      if (!fails) beside.add(bug);
     }
   }
-  return found;
+  // What another place does, while this one fails, says nothing about a bug.
+  const failing = new Set(found.filter((b) => !beside.has(b)).flatMap((b) => b.names));
+  return found.filter((b) => !beside.has(b) || b.names.length === 0 || b.names.some((n) => failing.has(n)));
 }
 
 /** The same bug told twice: one telling holds every word of the other. Anything less counts as two. */
