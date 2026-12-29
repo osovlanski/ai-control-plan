@@ -2059,3 +2059,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The size rule now also reads the high-risk words in Hebrew (`HIGH_RISK_HE`), which `classifyIntentRisk` does not. That raises only the review of such work. Approval risk still reads English alone.
 - Only a required check that ran and failed moves a task up. A run refused by blocked or skipped checks leaves the size, and the decision says `taskSize.notCounted: "checks-could-not-run"` (API 2.67). A command that exits non-zero because the tool itself is missing still counts as failed.
 - K20: 14 of 243 goals go from hard to normal as missions, none gets another review row for that. 3 Hebrew goals get the hard review row.
+
+## 2026-12-29: the nightly backup also copies the installed agents' stores (SHIPPED)
+
+- `pnpm --filter @agent-plane/api backup` copies every `~/.cockpit/installed-agents/<id>/*.sqlite`, found by folder, and `backup -- restore-agent` puts one back. A failed store never fails the command, because `setup/aos-backup` would then skip the off-host step.
+- The JSON keeps one line `"path":`, the plane's copy: `setup/aos-backup` and `setup/aos-deploy` both read it. The agents' entries use `name`.
+- better-sqlite3 reports the backup of a locked database as finished with 0 pages, and writes no file. Check the page count before trusting a copy.
+- Not done: the off-host hook gets the plane's copy only. The timer runs from the checkout named in `backup.env`, which the automatic installs do not update.

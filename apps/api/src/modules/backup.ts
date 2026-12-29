@@ -41,7 +41,8 @@ export interface BackupDestination {
   get(name: string, intoDir: string): Promise<string>;
 }
 
-export function directoryDestination(dir: string): BackupDestination {
+/** `nameRe`: which copies this destination lists and hands back. The installed agents' stores have their own. */
+export function directoryDestination(dir: string, nameRe: RegExp = NAME_RE): BackupDestination {
   if (!isAbsolute(dir)) throw new Error("a dir: backup destination must be an absolute path");
   return {
     label: `dir:${dir}`,
@@ -50,10 +51,10 @@ export function directoryDestination(dir: string): BackupDestination {
       for (const src of [localDb, localManifest]) atomicCopy(src, join(dir, basename(src)));
     },
     async list() {
-      return existsSync(dir) ? readdirSync(dir).filter((n) => NAME_RE.test(n)).sort() : [];
+      return existsSync(dir) ? readdirSync(dir).filter((n) => nameRe.test(n)).sort() : [];
     },
     async get(name, intoDir) {
-      if (!NAME_RE.test(name)) throw new Error(`not a backup name: ${name}`);
+      if (!nameRe.test(name)) throw new Error(`not a backup name: ${name}`);
       mkdirSync(intoDir, { recursive: true, mode: 0o700 });
       for (const n of [name, manifestName(name)]) atomicCopy(join(dir, n), join(intoDir, n));
       return join(intoDir, name);
@@ -62,27 +63,29 @@ export function directoryDestination(dir: string): BackupDestination {
 }
 
 /** `dir:/abs/path` → a destination. Unknown schemes are refused, never ignored. */
-export function parseDestination(spec: string): BackupDestination {
+export function parseDestination(spec: string, nameRe?: RegExp): BackupDestination {
   const m = /^([a-z]+):(.+)$/.exec(spec);
-  if (m?.[1] === "dir") return directoryDestination(m[2]!);
+  if (m?.[1] === "dir") return directoryDestination(m[2]!, nameRe);
   throw new Error(`unknown backup destination ${JSON.stringify(spec)}: only dir:/absolute/path is built (the off-host bucket is D-11, not yet built)`);
 }
 
-const manifestName = (dbName: string) => dbName.replace(/\.db$/, ".json");
-const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+export const manifestName = (copyName: string) => copyName.replace(/\.(db|sqlite)$/, ".json");
+export const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+/** The time in a name that `stamp` made, in ms. */
+export const stampTime = (s: string) => Date.parse(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(9, 11)}:${s.slice(11, 13)}:${s.slice(13, 15)}Z`);
+export const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-function fsyncPath(path: string): void {
+export function fsyncPath(path: string): void {
   const fd = openSync(path, constants.O_RDONLY);
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
-function atomicWrite(path: string, data: string): void {
+export function atomicWrite(path: string, data: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try { writeSync(fd, data); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(tmp, path);
 }
-function atomicCopy(src: string, dest: string): void {
+export function atomicCopy(src: string, dest: string): void {
   const tmp = `${dest}.tmp-${process.pid}`;
   copyFileSync(src, tmp, constants.COPYFILE_EXCL);
   chmodSync(tmp, 0o600);
@@ -141,9 +144,7 @@ export function pruneLocal(localDir: string, keepDays: number, at: Date): string
   for (const n of readdirSync(localDir)) {
     const m = NAME_RE.exec(n);
     if (!m) continue;
-    const s = m[1]!;
-    const taken = Date.parse(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(9, 11)}:${s.slice(11, 13)}:${s.slice(13, 15)}Z`);
-    if (!(taken < cutoff)) continue;
+    if (!(stampTime(m[1]!) < cutoff)) continue;
     rmSync(join(localDir, n), { force: true });
     rmSync(join(localDir, manifestName(n)), { force: true });
     removed.push(n);
