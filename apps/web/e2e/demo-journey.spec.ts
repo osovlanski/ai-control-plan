@@ -282,7 +282,7 @@ test("demo journey: goal to verified outcome, Web and CLI, fakes only", async ({
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   const shell = await openShell(page);
   await shell.getByRole("combobox", { name: "Repository", exact: true }).selectOption(repo);
-  const cmd = shell.getByRole("textbox", { name: /agentic-os/ });
+  const cmd = shell.getByRole("textbox", { name: "New goal or command" });
   const goal1 = "Add a changelog entry for the retry fix [FAKE:APPROVAL]";
   await cmd.fill(goal1);
   await cmd.press("Tab");

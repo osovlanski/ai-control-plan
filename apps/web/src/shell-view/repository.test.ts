@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { readRepository, writeRepository, REPOSITORY_KEY } from "./repository.js";
+import { readRepository, repositoryName, writeRepository, REPOSITORY_KEY } from "./repository.js";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("repository preference", () => {
@@ -23,4 +23,9 @@ describe("repository preference", () => {
     expect(readRepository()).toBe("");
     expect(() => writeRepository("/scratch/repo")).not.toThrow();
   });
+});
+
+it("names a repository by its folder, and by its path where two share the name", () => {
+  expect(repositoryName("/home/me/ai-control-plan", ["/home/me/ai-control-plan", "/home/me/other"])).toBe("ai-control-plan");
+  expect(repositoryName("/a/app", ["/a/app", "/b/app"])).toBe("/a/app");
 });

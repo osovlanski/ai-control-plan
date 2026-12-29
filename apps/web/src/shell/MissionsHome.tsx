@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { useEffect, useRef, useState } from "react";
 import still from "../assets/orbit/still.webp";
 import { missionState, type Mission } from "../board/execution.js";
@@ -60,8 +61,8 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
     {active && task && (needsYou.length
       ? <HomeAsk key={task.id} task={task} onChanged={onChanged} onAnswered={answered} />
       : <HomeResult key={task.id} task={task} onSeen={() => { update(p => markSeen(p, task.id, task.updatedAt)); answered(); }} />)}
-    {then && <button type="button" className="shell-home-then" onClick={() => setFirst(then.id)}>
-      <span>Then:</span> <strong dir="auto">{then.goal}</strong></button>}
+    {then && <button type="button" className="shell-home-then" title={then.goal} onClick={() => setFirst(then.id)}>
+      <span>Then:</span> <strong dir="auto">{goalTitle(then.goal)}</strong></button>}
   </div>;
 }
 
@@ -75,7 +76,7 @@ function HomeAsk({ task, onChanged, onAnswered }: { task: Mission; onChanged: ()
   const said = asks.notice || (ask ? "" : asks.sent);
   return <section className="shell-home-card" aria-label="Needs you">
     <p className="shell-home-state"><span className="status-dot status-waiting" aria-hidden="true" />{waitingFor(state)}</p>
-    <h2 dir="auto" title={task.goal}>{task.goal}</h2>
+    <h2 dir="auto" title={task.goal}>{goalTitle(task.goal)}</h2>
     {ask && <div className="shell-approval" role="group" aria-label="Mission approval">
       {snapshot ? <ApprovalCard event={asks.requestOf(ask.providerRequestId)} assistantId={ask.assistantId} rememberable={ask.rememberable} busy={asks.busy}
         onAnswer={answer => void asks.respond(ask.providerRequestId, answer).then(ok => { if (ok) onAnswered(); })} /> : <p>Reading what the agent asks…</p>}
@@ -98,7 +99,7 @@ function HomeResult({ task, onSeen }: { task: Mission; onSeen: () => void }) {
   return <section className="shell-home-card" aria-label="New result">
     <p className="shell-home-state"><span className={`chat-status-dot tone-${describeState(state).tone}`} aria-hidden="true" />
       {[nextStep(state, describeState(state).label), who ? agentName(who) : "", askedAt(task.updatedAt)].filter(Boolean).join(" · ")}</p>
-    <h2 dir="auto" title={task.goal}>{task.goal}</h2>
+    <h2 dir="auto" title={task.goal}>{goalTitle(task.goal)}</h2>
     {reply && <div ref={text} className={cut ? "shell-home-answer is-cut" : "shell-home-answer"}><RichText text={reply.text} /></div>}
     {/* The buttons come with the answer, so they never move from under a finger. */}
     {(snapshot || error) && <div className="ask-actions">

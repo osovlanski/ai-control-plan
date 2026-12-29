@@ -1,3 +1,5 @@
+import { goalTitle } from "../goal-title.js";
+import { FoldedRequest } from "./RichText.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   MISSION_IDEA_STAGES, filterMissionIdeas, previewMissionIdea, type MissionIdea, type MissionIdeaDraft,
@@ -140,13 +142,13 @@ function IdeaPanel({ idea, links, onClose, onEdit, onSaved, onReload, onOpenInSh
       <header><span>{labels[idea.stage]}</span>
         <button type="button" className="agent-round" aria-label="Close" onClick={onClose}><Icon d={CLOSE} /></button></header>
       <h2 dir="auto">{idea.title}</h2>
-      <p className="idea-goal" dir="auto">{preview.goal}</p>
+      <div className="idea-goal"><FoldedRequest text={preview.goal} /></div>
       {preview.question && <p className="idea-question" dir="auto"><span className="sr-only">Open question: </span>{preview.question}</p>}
       <p className="idea-done"><span>Done when</span>{preview.success ? <bdi>{preview.success}</bdi> : "Not written yet"}</p>
       {links.length > 0 && <section className="idea-links" aria-label="Linked missions">
         <h3>{links.length === 1 ? "One mission came from this" : `${links.length} missions came from this`}</h3>
         <ul>{links.map(link => <li key={link.taskId}>
-          <a dir="auto" href={`#/missions/${encodeURIComponent(link.taskId)}`}>{link.goal}</a>
+          <a dir="auto" href={`#/missions/${encodeURIComponent(link.taskId)}`} title={link.goal}>{goalTitle(link.goal)}</a>
           {link.revision !== idea.revision && <small>From revision {link.revision}</small>}
         </li>)}</ul>
       </section>}

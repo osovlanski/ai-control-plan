@@ -1,3 +1,4 @@
+import { goalTitle } from "./goal-title.js";
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
 import { messageText } from "./shell/ProjectPlan.js";
@@ -355,7 +356,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? detail.verification : null, pending: approval ? 1 : 0 });
   const decision = routing.at(-1);
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
-  const title = detail.goal.trim().split("\n", 1)[0]!;
+  const title = goalTitle(detail.goal);
   // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
   const compared = comparison && comparison.competitors.length >= 2 ? comparison : null;
   const comparisonView = compared && (
@@ -451,7 +452,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
           <p className="fine-print">Mission ID <span className="task-detail-id">{detail.id}</span></p>
         </MoreActions>
       </div>
-      {detail.goal.trim() !== title || title.length > 140 ? (
+      {detail.goal.trim() !== title ? (
         <Fold title="Full request"><FoldedRequest text={detail.goal} /></Fold>
       ) : null}
       {state === "CREATED" && <TaskPlan taskId={taskId} />}

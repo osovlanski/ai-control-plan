@@ -26,36 +26,25 @@
 .sv-muted { color: var(--sv-dim); }
 .sv-error { color: var(--sv-err); margin: 0; padding: 2px 0; }
 
-/* The line under the command line: the repository, the agents' quota and the shell's own shortcuts. */
+/* The line under the command line: what the agents have left and the shell's own shortcuts. */
 .sv-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; font-size: 13px; color: var(--sv-dim); }
-.sv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; min-width: 0; }
 .sv-quota li { white-space: nowrap; }
 .sv-quota { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 0; padding: 0; flex: 1; }
-/* Drawn, not typed: the ▮▯ glyphs rendered as empty boxes in headless Chromium. */
-.sv-bar {
-  display: inline-block;
-  width: 4ch;
-  height: 0.7em;
-  vertical-align: baseline;
-  border: 1px solid var(--sv-accent);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.sv-bar-fill { display: block; height: 100%; background: var(--sv-accent); }
 .sv-flag { color: var(--sv-human); }
 
 .sv-procs { flex: 1.7 1 0; min-height: 150px; overflow: auto; outline: none; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .sv-procs:focus-visible { border-radius: 16px; box-shadow: inset 0 0 0 2px var(--sv-accent); }
-/* One line for each mission: its name, its tube, its context and its checks. The axis uses the same columns. */
-.sv-axis, .sv-mission { display: grid; grid-template-columns: minmax(150px, 300px) minmax(0, 1fr) 54px 92px; column-gap: 18px; align-items: center; width: 100%; padding: 0 14px; }
+/* One line for each mission: its name, its tube and, where any ran, its checks. The axis uses the same columns. */
+.sv-tubes { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.sv-axis, .sv-mission { display: grid; grid-template-columns: minmax(150px, 340px) minmax(0, 1fr); column-gap: 18px; align-items: center; width: 100%; padding: 0 14px; }
 .sv-procs.is-tubes { display: flex; flex-direction: column; overflow: hidden; }
 .sv-axis { flex: none; grid-template-rows: 26px; font-size: 13px; color: var(--sv-dim); }
 .sv-axis > * { grid-row: 1; font-weight: 400; }
 .sv-axis span { grid-column: 2; }
 .sv-axis span:nth-child(2) { justify-self: center; }
 .sv-axis span:nth-child(3) { justify-self: end; }
-.sv-axis b { grid-column: 3; justify-self: center; font-weight: 400; }
-.sv-axis b:last-child { grid-column: 4; justify-self: start; }
+[data-checked] > .sv-axis, [data-checked] .sv-mission { grid-template-columns: minmax(150px, 340px) minmax(0, 1fr) 104px; }
+.sv-axis b { grid-column: 3; }
 .sv-missions { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .sv-mission { min-height: 54px; border: 0; border-radius: 16px; background: none; color: var(--sv-fg); font: inherit; text-align: left; cursor: pointer; }
 .sv-mission:hover { background: var(--surface); }
@@ -85,20 +74,9 @@
 .sv-track i[data-cut] { border-top-left-radius: 0; border-bottom-left-radius: 0; -webkit-mask: linear-gradient(to right, transparent, currentColor 40px); mask: linear-gradient(to right, transparent, currentColor 40px); }
 .sv-end { position: absolute; top: -2px; width: 26px; height: 26px; margin-right: -2px; }
 .sv-end .bead { width: 26px; height: 26px; }
-.sv-gauge { position: relative; justify-self: center; display: block; width: 18px; height: 30px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 5px 5px 7px 7px; }
-.sv-gauge:not([role]) { opacity: .4; }
-.sv-gauge i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--accent) 60%, var(--text)), var(--accent) 5px); }
-.sv-gauge[data-high] i { background: var(--status-waiting); }
-.sv-gauge[data-stale] i { opacity: .45; }
-.sv-dots { display: flex; flex-wrap: wrap; gap: 4px; }
-.sv-dots i { width: 8px; height: 8px; border-radius: 50%; }
-.sv-dots i[data-check="passed"] { background: var(--sv-ok); }
-.sv-dots i[data-check="failed"] { background: var(--sv-err); }
-.sv-dots i[data-check="blocked"] { background: var(--sv-human); }
-.sv-dots b { font-size: 14px; }
-.sv-dots b[data-check="passed"] { color: var(--sv-ok); }
-.sv-dots b[data-check="failed"] { color: var(--sv-err); }
-.sv-dots b[data-check="blocked"] { color: var(--sv-human); }
+.sv-checked { display: grid; font-size: 13px; line-height: 1.35; color: var(--sv-dim); }
+.sv-checked [data-check="failed"] { color: var(--sv-err); }
+.sv-checked [data-check="blocked"] { color: var(--sv-human); }
 
 /* The numbers: the same missions as a table. */
 .sv-procs table { width: 100%; border-collapse: collapse; font: 13px/1.5 var(--font-mono); }
@@ -176,8 +154,7 @@
 /* The Inspector keeps its own console styling inside the pane. */
 .sv-detail .inspector { margin-top: 6px; font-family: var(--font-ui); }
 
-.sv-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 50px; padding: 6px 18px; border: 1px solid var(--sv-line); border-radius: 17px; background: var(--bg-rail); font: 14px/1.5 var(--font-mono); }
-.sv-cmd label { max-width: 100%; color: var(--accent); overflow-wrap: anywhere; }
+.sv-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 50px; padding: 6px 18px; border: 1px solid var(--sv-line); border-radius: 17px; background: var(--bg-rail); font: 15px/1.5 var(--font-ui); }
 .sv-cmd input {
   flex: 1 1 12ch;
   min-width: 0;
@@ -190,7 +167,8 @@
 }
 .sv-cmd input::placeholder { color: var(--sv-dim); }
 .sv-cmd:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.sv-hint { color: var(--sv-dim); }
+.sv-hint { font: 13px/1.5 var(--font-ui); color: var(--sv-dim); }
+.sv-hint kbd { font: 12px/1 var(--font-mono); }
 .sv-preview, .sv-status { margin: 0; font: 13px/1.6 var(--font-mono); overflow-wrap: anywhere; }
 .sv-status { color: var(--sv-dim); }
 .sv-status:empty { display: none; }
@@ -220,19 +198,22 @@
 .sv-shortcuts button { min-height: 32px; padding: 2px 12px; border: 0; border-radius: 16px; background: none; color: var(--sv-dim); font: inherit; cursor: pointer; }
 .sv-shortcuts button:hover:not(:disabled) { background: var(--surface-2); color: var(--sv-fg); }
 .sv-shortcuts button:focus-visible { outline: 2px solid var(--sv-accent); outline-offset: 1px; }
-.sv-repository { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.sv-repository select { max-width: min(320px, 100%); min-width: 0; min-height: 32px; padding: 2px 8px; border: 1px solid var(--sv-line); border-radius: 11px; background: var(--sv-panel); color: var(--sv-fg); font: inherit; }
+.sv-repository { max-width: min(240px, 100%); min-width: 0; min-height: 36px; margin-left: -8px; padding: 2px 10px; border: 1px solid var(--sv-line); border-radius: 12px; background: var(--sv-panel); color: var(--sv-fg); font: 14px/1.5 var(--font-ui); text-overflow: ellipsis; }
+.sv-repository:focus-visible { outline: 2px solid var(--sv-accent); outline-offset: 1px; }
 .sv-preview-pane { flex: 0 1 auto; max-height: 40vh; padding: 10px 18px; border: 1px solid var(--sv-line); border-radius: 17px; overflow: auto; }
 .sv-preview-pane section { padding: 8px 0; }
 
-@media (max-width: 900px) { .sv-axis, .sv-mission { grid-template-columns: minmax(120px, 220px) minmax(0, 1fr) 44px 70px; column-gap: 12px; } }
+@media (max-width: 900px) {
+  .sv-axis, .sv-mission { grid-template-columns: minmax(120px, 220px) minmax(0, 1fr); column-gap: 12px; }
+  [data-checked] > .sv-axis, [data-checked] .sv-mission { grid-template-columns: minmax(120px, 220px) minmax(0, 1fr) 92px; }
+}
 @media (max-width: 640px) {
   .shell-view { height: auto; min-height: 0; }
   .sv-procs { flex: none; max-height: 40vh; }
   .sv-axis { padding: 0; }
-  .sv-axis, .sv-mission { grid-template-columns: minmax(0, 1fr); }
+  .sv-axis, .sv-mission, [data-checked] > .sv-axis, [data-checked] .sv-mission { grid-template-columns: minmax(0, 1fr); }
   .sv-axis span { grid-column: 1; }
-  .sv-axis b, .sv-gauge, .sv-dots { display: none; }
+  .sv-axis b, .sv-checked, .sv-memory { display: none; }
   .sv-mission { row-gap: 5px; padding: 9px 8px; }
   .sv-name { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
   .sv-name strong { flex: 1 1 auto; min-width: 0; }
@@ -251,7 +232,7 @@
   .sv-detail .sv-meta { display: flex; flex-wrap: wrap; }
   .sv-shortcuts { width: 100%; }
   .sv-shortcuts button { min-height: 44px; flex: 1 0 calc(25% - 6px); padding-inline: 8px; }
-  .sv-repository, .sv-repository select { min-height: 44px; }
+  .sv-repository { flex: 1 1 100%; max-width: none; min-height: 44px; margin-left: 0; font-size: 16px; }
   .sv-help { left: 0; right: 0; top: 8px; max-width: none; max-height: 75vh; }
   .sv-help dl div { grid-template-columns: minmax(8ch, 15ch) 1fr; }
 }

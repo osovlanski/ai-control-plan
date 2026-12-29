@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import still from "../assets/orbit/still.webp";
 import turnLarge0 from "../assets/orbit/turn-large-0.webp";
@@ -383,6 +384,6 @@ export function Orbit({ tasks, selectedId, onSelect, readAvailable, avoid }: {
     })}
     {bodies.map(({ task, group }) => <span key={task.id} aria-hidden="true" dir="auto"
       ref={el => { if (el) labels.current.set(task.id, el); else labels.current.delete(task.id); }}
-      className={`body-label no-room group-${group}${selectedId === task.id ? " selected" : ""}`}>{task.goal}</span>)}
+      className={`body-label no-room group-${group}${selectedId === task.id ? " selected" : ""}`}>{goalTitle(task.goal)}</span>)}
   </div>;
 }

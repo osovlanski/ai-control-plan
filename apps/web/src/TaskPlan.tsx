@@ -8,6 +8,7 @@
  * API 2.53: the plan also says who does what. When a second vendor is worth it, the same approval can attach the
  * review loop, and a mission that is not split gets that one choice on its own. A mission that needs neither shows nothing.
  */
+import { goalTitle } from "./goal-title.js";
 import { useCallback, useEffect, useState } from "react";
 import { HeldPartOf } from "./HeldPart.js";
 import { StartRound } from "./TaskReviews.js";
@@ -192,7 +193,7 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
       <ol>{plan.subtaskIds.map(id => {
         const child = children.find(c => c.id === id);
         return <li key={id}>
-          <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto">{child?.goal ?? id}</a>
+          <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto" title={child?.goal}>{child ? goalTitle(child.goal) : id}</a>
           {child && <StateBadge state={child.state} />}
           {child?.state === "WAITING_INPUT" && <HeldPartOf taskId={id} onStarted={reread} />}
         </li>;

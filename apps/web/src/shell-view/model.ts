@@ -1,6 +1,7 @@
 import type { Assistant, CompositionBudget, SessionDetail, TaskContext, TaskDetail, TaskEvent } from "../api.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { verificationCheckView } from "../orbital.js";
+import { agentName } from "../shell/chat-turn.js";
 
 /** Presentation vocabulary for the process list. It maps the plane's state; it adds none. */
 export type ProcessState = "NEEDS-YOU" | "RUNNING" | "WAITING" | "UNKNOWN" | (string & {});
@@ -298,11 +299,6 @@ export function quotaPercent(a: Assistant): number | null {
   return limits.length ? Math.max(...limits.map(l => l.usedPercent)) : null;
 }
 
-/** The CSS quota bar's fill, 0–100. The old glyph bar rendered as empty boxes in headless Chromium, so the bar is drawn, not typed. */
-export function quotaFill(percent: number): number {
-  return Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : 0;
-}
-
 /**
  * The strip's one-word standing. Sign-in comes from the same source as the Agents page's connection
  * chip (`connectionChip`): the served lifecycle's auth wins over the manifest's, so the two screens
@@ -314,6 +310,26 @@ export function assistantStatus(a: Assistant, cooldowns: Array<{ assistantId: st
   const auth = a.lifecycle?.auth.state ?? a.manifest?.core.auth.state;
   if (auth !== undefined && auth !== "ok") return `auth ${auth}`;
   return "ready";
+}
+
+const STANDING: Record<string, string> = { cooling: "resting", "auth expired": "sign-in expired", "auth unknown": "" };
+export interface StripSeat { id: string; name: string; left: number | null; standing: string }
+/**
+ * The agents a new mission could get, with what is left of their tightest quota window, as on the
+ * Agents page. An agent nobody signed in to is left out, and so is one with nothing to say.
+ */
+export function agentStrip(assistants: Assistant[], cooldowns: Array<{ assistantId: string; until: string }>, now: number): StripSeat[] {
+  const names = assistants.map(a => agentName(a.id));
+  return assistants.flatMap((a, i) => {
+    const status = assistantStatus(a, cooldowns, now);
+    if (status === "off" || status === "auth missing") return [];
+    const used = quotaPercent(a);
+    const seat = {
+      id: a.id, name: names.filter(n => n === names[i]).length > 1 ? a.id : names[i]!,
+      left: used === null ? null : Math.max(0, Math.min(100, 100 - Math.round(used))), standing: STANDING[status] ?? "",
+    };
+    return seat.left === null && !seat.standing ? [] : [seat];
+  });
 }
 
 const two = (n: number) => String(n).padStart(2, "0");

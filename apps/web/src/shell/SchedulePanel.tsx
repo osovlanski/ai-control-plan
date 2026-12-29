@@ -1,3 +1,4 @@
+import { goalTitle } from "../goal-title.js";
 import { useEffect, useRef, useState } from "react";
 import type { AutopilotStateV1, Schedule, ScheduleOccurrence } from "@agent-plane/core";
 import { api } from "../api.js";
@@ -70,7 +71,7 @@ export function SchedulePanel({ group, recent, tasks, now, linked, history, onHi
   const copies = group.members.length, enabled = group.members[0]!.enabled;
   return <section ref={panel} className="schedule-panel" aria-labelledby="schedule-goal">
     <p className="schedule-kind">{group.system ? "System schedule" : "Schedule"}{!enabled && ", paused"}</p>
-    <h2 id="schedule-goal" dir="auto" title={group.goal}>{group.goal}</h2>
+    <h2 id="schedule-goal" dir="auto" title={group.goal}>{goalTitle(group.goal)}</h2>
     <Cadence group={group} />
     <div className="schedule-chips">
       {group.activeTaskIds.length > 0 && <span className="schedule-chip chip-running">Running now</span>}
@@ -97,7 +98,7 @@ export function RecentRuns({ schedules, tasks }: { schedules: Schedule[]; tasks:
     <h2 id="schedules-recent">Recent runs</h2>
     {!runs.length ? <p className="schedule-fine">No schedule has run yet.</p>
       : <ol className="schedule-rows">{runs.map(r => <li key={r.schedule.scheduleId}>
-        <strong dir="auto" title={r.schedule.intent.goal}>{r.schedule.intent.goal}</strong>
+        <strong dir="auto" title={r.schedule.intent.goal}>{goalTitle(r.schedule.intent.goal)}</strong>
         <time dateTime={r.at}>{localTime(r.at)}</time>
         {r.taskId ? <MissionLink taskId={r.taskId} tasks={tasks} /> : <span className="schedule-fine">No mission started</span>}
       </li>)}</ol>}
@@ -109,7 +110,7 @@ export function PausedSchedules({ paused, onPick }: { paused: ScheduleGroup[]; o
     <h2 id="schedules-paused">Paused</h2>
     <p className="schedule-fine">Paused schedules start nothing. Identical copies are shown as one row.</p>
     <ul className="schedule-rows">{paused.map(g => <li key={g.key}>
-      <button type="button" className="schedule-name" dir="auto" title={g.goal} onClick={() => onPick(g.key)}>{g.goal}</button>
+      <button type="button" className="schedule-name" dir="auto" title={g.goal} onClick={() => onPick(g.key)}>{goalTitle(g.goal)}</button>
       {g.members.length > 1 && <span className="schedule-chip">{g.members.length} copies</span>}
       <Cadence group={g} />
       {g.last?.lastFiredAt && <span className="schedule-fine">Last ran {localTime(g.last.lastFiredAt)}</span>}
