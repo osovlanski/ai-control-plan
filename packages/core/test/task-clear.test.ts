@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CLEAR_TASK_CHARS, readTaskClear, shadowTaskClear, type ClearSignalName } from "../src/task-clear.js";
+import { MAX_CLEAR_TASK_CHARS, readTaskClear, shadowTaskClear, type ClearSignalName, type EarlierMission } from "../src/task-clear.js";
 import { CLEAR_TASK_ROWS } from "../src/size-tables/index.js";
 
 const CHECKS = ["typecheck", "tests"];
@@ -14,11 +14,11 @@ describe("which tasks are clear (task-clear-v1)", () => {
     ["Remove the deprecated harnessSingleMode config key", "named-symbol"],
     ["Make GET /api/tasks/:id return 404 for an unknown id", "named-route"],
     ['Fix the crash that says "Cannot read properties of undefined"', "exact-error"],
-    ["תקן את הבאג בפונקציית החיבור", "named-part"],
+    ["תקן את הבאג בפונקציית החיבור: היא מחזירה הפרש במקום סכום", "named-part"],
     ["תקן את parseDate כך שיחזיר null על מחרוזת ריקה", "named-symbol"],
-    ["תקן את הבאג בפונקציית הניתוח של התאריכים והוסף בדיקה שמכסה אותו.", "named-part"],
+    ["תקן את הבאג בפונקציית הניתוח של התאריכים כשהיום חסר והוסף בדיקה שמכסה אותו.", "named-part"],
     // A test for the change is part of it.
-    ["Fix parseDate in src/date.ts and add a regression test", "named-file"],
+    ["Fix the rounding in parseDate in src/date.ts and add a regression test", "named-file"],
     // One word of a sensitive area or of wide work says nothing by itself.
     ["Make parsePlan in src/plan.ts return all rows", "named-file"],
     ["Fix the label of the permission badge in src/Badge.tsx", "named-file"],
@@ -141,9 +141,62 @@ describe("which tasks are clear (task-clear-v1)", () => {
     }
   });
 
+  describe("a bug that the request does not describe (itay, 2026-12-29)", () => {
+    const HE = "תקן את הבאג בפונקציית החיבור", EN = "Fix the bug in parseDate";
+    const after = (goal: string, missions: EarlierMission[], whole = true) => readTaskClear(work(goal), { kinds: CHECKS }, { missions, whole });
+    const said = (text: string, asked = "Check the form"): EarlierMission => ({ asked, said: text, completed: true });
+    const YESTERDAY = "parseDate returns yesterday instead of today.";
+
+    it.each([HE, EN, "תקן את הבאג בפונקציית הניתוח של התאריכים והוסף בדיקה שמכסה אותו.", "Fix the bug in parseDate so it works", "Fix src/a.ts", "Fix the pagination helper", "תקן את parseDate"])("is not clear alone: %s", (goal) => {
+      expect(read(goal)).toMatchObject({ clear: false, signals: { thinking: { ok: false, rule: "bug-not-described" } } });
+    });
+    it.each(["Fix the bug in parseDate: it skips the last day", "Fix the rounding bug in formatPercent", "Fix the off-by-one error in the pagination helper", "Fix the typo in src/a.ts"])("needs no conversation when the request tells it: %s", (goal) => {
+      expect(failing(goal)).toEqual([]);
+    });
+
+    it.each<[string, string, EarlierMission[], string]>([
+      ["it was described for the same place", EN, [said(`The menu crashes when it is empty. ${YESTERDAY}`)], "bug-described-earlier"],
+      ["the same in Hebrew", HE, [said("פונקציית החיבור מחזירה הפרש במקום סכום.")], "bug-described-earlier"],
+      ["the person described it and the run stopped", EN, [{ asked: "Fix parseDate: it crashes when the text is empty", said: "Stopped.", completed: false }], "bug-described-earlier"],
+      ["it is the only bug spoken of", EN, [said("The form shows the wrong day. It loses the time zone.")], "only-bug-in-conversation"],
+      ["the only bug also says where it is", "תקן את הבאג", [said(YESTERDAY)], "only-bug-in-conversation"],
+    ])("is clear when %s", (_why, goal, missions, rule) => {
+      expect(after(goal, missions)).toMatchObject({ clear: true, signals: { thinking: { ok: true, rule } } });
+    });
+
+    it.each<[string, EarlierMission[], boolean?]>([
+      ["there is no earlier mission", []],
+      ["the conversation speaks of no bug", [said("Done. The endpoint returns ok when the plane is up.", "Add a health endpoint")]],
+      ["it speaks of two and names neither place", [said("The form shows the wrong day. The menu crashes when it is empty.")]],
+      ["it speaks of two in the same place", [said(`${YESTERDAY} parseDate crashes when the month is 13.`)]],
+      ["it counts several", [said("I found three bugs and the menu crashes when empty.")]],
+      ["the bug was already fixed", [{ asked: `Fix it: ${YESTERDAY}`, said: "Fixed.", completed: true }]],
+      ["older missions are not shown, so it may not be the only one", [said("The form shows the wrong day.")], false],
+    ])("is not clear when %s", (_why, missions, whole) => {
+      expect(after(EN, missions, whole).signals.thinking).toEqual({ ok: false, rule: "bug-not-described" });
+    });
+
+    it("counts the difficulty, place and risk that the earlier description tells", () => {
+      expect(after(EN, [said("parseDate returns yesterday instead of today because of a race condition.")]).signals.thinking).toEqual({ ok: false, rule: "hard-work" });
+      expect(after(EN, [said("parseDate returns the wrong day only on the production server.")]).signals.environment.ok).toBe(false);
+      expect(after("Fix the bug", [said("The page shows yesterday instead of today.")]).signals.target).toEqual({ ok: false, rule: "no-named-place" });
+      // Text about a bug does not reach a request for something else.
+      expect(after("Rename the variable `x` to `count` in src/a.ts", [said("There is a race condition.")]).clear).toBe(true);
+    });
+
+    it("answers quickly on a hostile conversation", () => {
+      for (const piece of ["bug ", "it fails. ", "the a function ", "wrong when ", "- ", "באג כשהוא ", "a", " "]) {
+        const text = piece.repeat(4_000).slice(0, 4_000);
+        const started = performance.now();
+        after(EN, [said(text, text)]);
+        expect(performance.now() - started, JSON.stringify(piece)).toBeLessThan(500);
+      }
+    });
+  });
+
   it("does not read a text that is too long, and answers quickly on hostile ones", () => {
     expect(read(`Fix src/a.ts ${"x ".repeat(MAX_CLEAR_TASK_CHARS)}`)).toMatchObject({ clear: false, signals: { target: { rule: "too-long-to-read" } } });
-    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a", "../", "/tmp/", "a/", "~", "without ", "do not run ", "אל ", "ללא ", "fix it. ", "fix a. ", "also ", "please also ", "abcde. ", "\\\\"]) {
+    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a", "../", "/tmp/", "a/", "~", "without ", "do not run ", "אל ", "ללא ", "fix it. ", "fix a. ", "also ", "please also ", "fix the bug ", "fix a", "תקן את ", "so it works ", "abcde. ", "\\\\"]) {
       const started = performance.now();
       read(piece.repeat(MAX_CLEAR_TASK_CHARS).slice(0, MAX_CLEAR_TASK_CHARS));
       expect(performance.now() - started, JSON.stringify(piece)).toBeLessThan(500);

@@ -9,6 +9,9 @@
  *
  * The place must be named by what the request asks to change. A file it says to leave alone names nothing.
  *
+ * A fix must say what is wrong. "Fix the bug in the login function" is clear only when the bug is described:
+ * in the request, earlier in the same conversation, or as the only bug that conversation speaks of.
+ *
  * All six signals must hold, and each one names its rule. What the text does not show, and what the plane does
  * not know, counts as not clear. Deterministic, reads English and Hebrew, asks no model. Every pattern runs on
  * text a person typed and stays linear.
@@ -37,6 +40,19 @@ export interface ProjectChecks {
   kinds: readonly string[];
   /** Set when a declared check is not known to be able to run: the rule that says why. */
   held?: "checks-blocked-last-time" | "checks-not-proven-to-run";
+}
+
+/** One earlier mission of the same conversation, as the digest that the agent also gets tells it. */
+export interface EarlierMission {
+  asked: string;
+  /** The agent's last message. */
+  said?: string;
+  completed: boolean;
+}
+export interface EarlierConversation {
+  missions: readonly EarlierMission[];
+  /** False when older missions are missing here. Then "the only bug" cannot be known. */
+  whole: boolean;
 }
 
 /** What a routing decision records. A shadow: `wouldChoose` ran nowhere because of this. */
@@ -166,52 +182,130 @@ function anotherJob(text: string): boolean {
   return false;
 }
 
+const BUG = String.raw`(?:bug|issue|problem|defect|error|glitch|fault)s?`;
+const BUG_HE = "(?:באג|בעיה|תקלה|שגיאה)";
+const FIX = new RegExp(String.raw`\b(?:fix|repair|correct|resolve|solve)\b|${he("(?:ל|ת)?תקן")}`, "i");
+/** "the bug", with no word on which. "the rounding bug" says which. */
+const BARE_BUG = new RegExp(String.raw`\b(?:fix|repair|correct|resolve|solve)\s+(?:(?:the|an?|this|that|any|some|one|last|remaining|known|same|small|minor|annoying)\s+){0,3}${BUG}\b|(?<![א-ת])(?:ל|ת)?תקן\s+(?:את\s+)?(?:ה${BUG_HE}(?![א-ת])|${BUG_HE}(?=\s+ב|\s*(?:$|[.,;:])))`, "i");
+/** Words that sound like a description and tell nothing. */
+const SAYS_NOTHING = new RegExp(String.raw`\b(?:so (?:that )?it works(?: again)?|if (?:possible|needed|you can)|(?:does not|doesn['’]?t|is not|isn['’]?t) work(?:ing)?|when you can|as it should|there is an? ${BUG}|quickly|urgently|asap|properly|again|please|now)\b|${he("(?:כך )?ש(?:זה )?יעבוד|לא עובדת?|אם אפשר|כמו שצריך|יש שם באג|יש באג|מהר|בדחיפות|בבקשה|עכשיו|שוב")}`, "gi");
+/** Behaviour: what happens, when, or what should happen instead. */
+const BEHAVIOUR = new RegExp(String.raw`\b(?:when|whenever|where|if|so|should|instead|because|returns?|gives?|shows?|throws?|crash(?:es|ed)?|fails?|expected|currently|rounds?|drops?|skips?|ignores?|loses?|duplicates?|missing|wrong|incorrect|cannot|can['’]?t|(?:does not|doesn['’]?t|is not|isn['’]?t)\s+\w+)\b|${he("כש[א-ת]{2,20}|כאשר|אם|כך ש[א-ת]{2,20}|במקום|מחזירה?|נותנת?|מציגה?|קורסת?|נכשלת?|צריכה?|אמורה?|שגויה?|חסרה?|מתעלמת?|מדלגת?|מאבדת?")}`, "i");
+/** A sentence speaks of something wrong, and not only of how a thing works. */
+const WRONG = new RegExp(String.raw`\b(?:${BUG}|wrong|incorrect|broken|instead|crash(?:es|ed)?|fails?|throws?|should|expected|loses?|drops?)\b|${he("(?:ה|ב|ש)?(?:באג|באגים|בעיה|תקלה|שגיאה)|שגויה?|במקום|קורסת?|נכשלת?|אמורה?|צריכה? ל[א-ת]{2,20}")}`, "i");
+/** "two bugs", "several issues": more than one, whatever the sentences say. */
+const MANY_BUGS = new RegExp(String.raw`\b(?:bugs|issues|problems|defects|errors)\b|${he("(?:ה)?(?:באגים|בעיות|תקלות|שגיאות)")}`, "i");
+
+const describes = (text: string): boolean => EXACT_ERROR.test(text) || BEHAVIOUR.test(text.replace(SAYS_NOTHING, " "));
+
+/** Whether a request asks to fix something and does not say what is wrong. `words` has no paths and no "add a test". */
+function fixesUnsaid(goal: string, words: string): boolean {
+  if (!FIX.test(words) || EXACT_ERROR.test(goal) || describes(words)) return false;
+  if (BARE_BUG.test(words)) return true;
+  // "Fix parseDate in src/date.ts": when nothing is left but the place, nothing was said about it.
+  const left = words.replace(SAYS_NOTHING, " ").replace(/\bFILE\b/g, " ").replace(new RegExp(NAMED_PART, "gi"), " ").replace(new RegExp(NAMED_PART_HE, "g"), " ").replace(/(?<![א-ת])של\s+[א-ת]{2,40}/g, " ")
+    .replace(new RegExp(ROUTE, "g"), " ").replace(new RegExp(SYMBOL, "g"), " ").replace(new RegExp(FIX, "gi"), " ")
+    .replace(new RegExp(String.raw`\b(?:the|an?|in|of|at|on|for|and|it|this|that|with|to|there|is|${BUG}|${PART})\b|(?<![א-ת])(?:את|של|זה|זאת|שם|יש|ו|ב|ה?${BUG_HE})(?![א-ת])`, "gi"), " ");
+  return !/[a-z\d]{2}|[א-ת]{2}/i.test(left);
+}
+
+/** The descriptions of something wrong in one text. "It ..." goes on about the sentence before it. */
+function wrongs(text: string): string[] {
+  const units: string[] = [];
+  for (const raw of text.split(/[.;!?](?=\s|$)|\n|\s(?:[-*•]|\d{1,2}[.)])\s/)) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    if (units.length > 0 && /^(?:it|this|that|because|הוא|היא|זה|זאת|כי)(?![\wא-ת])/i.test(sentence)) units[units.length - 1] += `. ${sentence}`;
+    else units.push(sentence);
+  }
+  return units.filter((u) => WRONG.test(u) && describes(u));
+}
+
+/**
+ * The earlier description of the bug that a request speaks of: the one about the same place, or the only one in
+ * the conversation. Undefined when there is none, or when it cannot be told which.
+ */
+function describedEarlier(earlier: EarlierConversation | undefined, places: readonly string[]): { rule: string; text: string } | undefined {
+  if (!earlier) return undefined;
+  // A mission that already fixed its bug describes one that is gone.
+  const open = earlier.missions.filter((m) => !(m.completed && FIX.test(m.asked)));
+  // The answer speaks of the same thing as its question, so only one of them counts.
+  const found = open.flatMap((m) => { const said = wrongs(m.said ?? ""); return said.length > 0 ? said : wrongs(m.asked); });
+  const here = found.filter((u) => { const low = u.toLowerCase(); return places.some((p) => low.includes(p)); });
+  if (here.length === 1 && !MANY_BUGS.test(here[0]!)) return { rule: "bug-described-earlier", text: here[0]! };
+  const several = found.length !== 1 || open.some((m) => MANY_BUGS.test(`${m.asked}\n${m.said ?? ""}`));
+  return several || !earlier.whole ? undefined : { rule: "only-bug-in-conversation", text: found[0]! };
+}
+
+/** The places a text names, and the first rule that finds one. `words` is the text without paths and "add a test". */
+function placesIn(text: string) {
+  const files = new Set((text.match(FILE) ?? []).map((f) => f.toLowerCase()));
+  const words = text.replace(FILE, " FILE ").replace(ITS_TEST, " ");
+  const symbols = new Set((words.match(SYMBOL) ?? []).filter((s) => !PRODUCT.test(s)));
+  const routes = new Set(words.match(new RegExp(ROUTE.source, "g")) ?? []);
+  const target = first([
+    ["named-file", () => files.size > 0],
+    ["named-route", () => routes.size > 0],
+    ["exact-error", () => EXACT_ERROR.test(words)],
+    ["named-symbol", () => symbols.size > 0],
+    ["named-part", () => NAMED_PART.test(words) || NAMED_PART_HE.test(words)],
+  ]);
+  return { files, words, symbols, routes, target };
+}
+
+/** The names a request gives for its place, in lower case, to look for in earlier text. */
+const placeNames = (names: Iterable<string>, words: string): string[] => [
+  ...[...names].flatMap((n) => [n, n.split("/").at(-1)!]),
+  ...[...words.matchAll(new RegExp(NAMED_PART, "gi")), ...words.matchAll(new RegExp(NAMED_PART_HE, "g"))]
+    .map(([m]) => m.trim().split(/\s+/)).map((w) => (/[א-ת]/.test(w.at(-1)!) ? w.at(-1)!.replace(/^ה(?=[א-ת]{3})/, "") : w.at(-2)!)),
+].map((n) => n.toLowerCase()).filter((n) => n.length > 2);
+
 const first = (rules: ReadonlyArray<readonly [string, () => boolean]>): string | undefined => rules.find(([, holds]) => holds())?.[0];
 
-/** Reads the six signals. `projectChecks` is undefined when the plane could not look. */
-export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks | undefined): TaskClear {
+/**
+ * Reads the six signals. `projectChecks` is undefined when the plane could not look, `earlier` when the task
+ * follows no other mission. Earlier text is read only to learn which
+ * bug a request to fix one means, and where it is when the request itself does not say.
+ */
+export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks | undefined, earlier?: EarlierConversation): TaskClear {
   const goal = intent.goal.trim();
   // Risk reads every constraint, as the size does. The rest leaves out what the plane wrote for a plan's part.
   const allConstraints = intent.constraints ?? [];
   const constraints = ownConstraints(intent);
-  const text = [goal, ...constraints].join("\n");
-  const riskText = [goal, ...allConstraints].join("\n");
+  const own = [goal, ...constraints].join("\n");
   const answer = (signals: Record<ClearSignalName, ClearSignal>): TaskClear =>
     ({ version: TASK_CLEAR_VERSION, clear: Object.values(signals).every((s) => s.ok), signals });
-  if (riskText.length > MAX_CLEAR_TASK_CHARS) {
+  if ([goal, ...allConstraints].join("\n").length > MAX_CLEAR_TASK_CHARS) {
     const unread: ClearSignal = { ok: false, rule: "too-long-to-read" };
     return answer({ target: unread, scope: unread, checks: unread, thinking: unread, environment: unread, risk: unread });
   }
-  // A path is a name, not a description: `src/restore.ts` does not say that data is restored.
-  const words = text.replace(FILE, " FILE ");
   // Only what the goal asks to change names a place.
   const asked = goal.replace(LEAVE_ALONE, " ");
-  const files = new Set((asked.match(FILE) ?? []).map((f) => f.toLowerCase()));
-  const askedWords = asked.replace(FILE, " FILE ").replace(ITS_TEST, " ");
-  const symbols = new Set((askedWords.match(SYMBOL) ?? []).filter((s) => !PRODUCT.test(s)));
-  const routes = new Set(askedWords.match(new RegExp(ROUTE.source, "g")) ?? []);
-  const namedPart = NAMED_PART.test(askedWords) || NAMED_PART_HE.test(askedWords);
+  const here = placesIn(asked);
+  const askedWords = here.words;
+  const unsaid = fixesUnsaid(goal, [askedWords, ...constraints.map((c) => c.replace(LEAVE_ALONE, " ").replace(FILE, " FILE "))].join("\n"));
+  const described = unsaid ? describedEarlier(earlier, placeNames([...here.files, ...here.symbols, ...here.routes], askedWords.replace(/\bFILE\b/g, " "))) : undefined;
+  // What was said earlier about the bug is part of the request, so its risk and difficulty count too.
+  const text = described ? `${own}\n${described.text}` : own;
+  const riskText = [goal, ...allConstraints, ...(described ? [described.text] : [])].join("\n");
+  // A path is a name, not a description: `src/restore.ts` does not say that data is restored.
+  const words = text.replace(FILE, " FILE ");
 
-  const target = first([
-    ["named-file", () => files.size > 0],
-    ["named-route", () => routes.size > 0],
-    ["exact-error", () => EXACT_ERROR.test(askedWords)],
-    ["named-symbol", () => symbols.size > 0],
-    ["named-part", () => namedPart],
-  ]);
+  // "Fix the bug" after one known bug: the place is where that bug was said to be.
+  const { files, symbols, routes, target } = here.target === undefined && described ? placesIn(described.text) : here;
   const wide = first([
     ["everywhere", () => EVERYWHERE.test(words)],
     // Inside named files the other names are details. Without a file they are the places.
     ["many-places", () => (files.size > 0 ? files.size : routes.size + symbols.size) > MAX_NAMED_PLACES],
-    ["many-steps", () => (text.match(LIST_ITEM) ?? []).length > MAX_LIST_ITEMS],
+    ["many-steps", () => (own.match(LIST_ITEM) ?? []).length > MAX_LIST_ITEMS],
     ["several-jobs", () => NEXT_JOB.test(askedWords) || AFTERWARDS.test(askedWords) || anotherJob(askedWords)],
     ["open-ended", () => (target === "named-part" || target === undefined) && OPEN_ENDED.test(askedWords)],
   ]);
   const kind = classifyTaskV2({ goal, constraints });
-  const forbidden = new Set(FORBIDDEN_CHECKS.flatMap(([pattern, kinds]) => (pattern.test(text) ? kinds : [])));
+  const forbidden = new Set(FORBIDDEN_CHECKS.flatMap(([pattern, kinds]) => (pattern.test(own) ? kinds : [])));
   const kinds = projectChecks?.kinds.filter((k) => !forbidden.has(k)) ?? [];
   const noCheck = first([
-    ["no-change-asked", () => kind.readOnly || READS_ONLY.test(text) || kind.kind === "review" || kind.kind === "research" || !ASKS_FOR_CHANGE.test(goal)],
+    ["no-change-asked", () => kind.readOnly || READS_ONLY.test(own) || kind.kind === "review" || kind.kind === "research" || !ASKS_FOR_CHANGE.test(goal)],
     ["checks-unknown", () => projectChecks === undefined],
     ["no-project-check", () => projectChecks!.kinds.length === 0],
     ["check-forbidden", () => kinds.length === 0],
@@ -222,14 +316,15 @@ export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks 
     ["stored-data", () => DATA_DESIGN.test(words)],
     ["sensitive-mechanism", () => MECHANISM.test(words) && STRUCTURAL.test(words) && !COSMETIC.test(words)],
     ["unknown-cause", () => UNKNOWN_CAUSE.test(words)],
+    ["bug-not-described", () => unsaid && !described],
   ]);
   const outside = OUTSIDE_PATH.test(text) ? "path-outside-the-repository" : OUTSIDE.test(words) ? "outside-the-repository" : undefined;
-  const risky = isHighRisk(goal, allConstraints) || saysHighRiskHebrew(riskText) || highStakesIn(riskText) !== undefined;
+  const risky = isHighRisk(goal, described ? [...allConstraints, described.text] : allConstraints) || saysHighRiskHebrew(riskText) || highStakesIn(riskText) !== undefined;
   return answer({
     target: { ok: target !== undefined, rule: target ?? "no-named-place" },
     scope: { ok: wide === undefined, rule: wide ?? (files.size > 1 ? "few-named-places" : "one-change") },
     checks: { ok: noCheck === undefined, rule: noCheck ?? `project-${kinds.join("-")}` },
-    thinking: { ok: thought === undefined, rule: thought ?? "no-hard-work" },
+    thinking: { ok: thought === undefined, rule: thought ?? described?.rule ?? "no-hard-work" },
     environment: { ok: outside === undefined, rule: outside ?? "inside-the-repository" },
     risk: risky ? { ok: false, rule: "high-risk" } : { ok: true, rule: "no-high-risk" },
   });
@@ -242,11 +337,12 @@ export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks 
 export function shadowTaskClear(input: {
   intent: SizedIntent;
   projectChecks: ProjectChecks | undefined;
+  earlier?: EarlierConversation;
   harness: string | undefined;
   offered: readonly string[];
   free: boolean;
 }): TaskClearShadow {
-  const read = readTaskClear(input.intent, input.projectChecks);
+  const read = readTaskClear(input.intent, input.projectChecks, input.earlier);
   const row = input.harness !== undefined && Object.hasOwn(CLEAR_TASK_ROWS, input.harness) ? CLEAR_TASK_ROWS[input.harness] : undefined;
   const applies = read.clear && input.free && input.intent.profile !== "best-quality" && row?.model !== undefined && input.offered.includes(row.model);
   return { ...read, shadow: true, ...(applies ? { wouldChoose: { selector: row.model!, ...(row.effort ? { effort: row.effort } : {}) } } : {}) };

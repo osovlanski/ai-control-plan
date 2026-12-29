@@ -14,7 +14,7 @@ import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
-import { ConversationService } from "./conversations.js";
+import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
 import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
@@ -550,6 +550,7 @@ function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCand
     intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
     // The plane runs project checks only under the harness.
     projectChecks: intent.repository && repoPathAllowed && deps.config.execution.harnessModes.single ? projectChecksOf(deps.db, intent.repository.path) : undefined,
+    earlier: earlierOf((deps.db.prepare("SELECT conversation_digest AS digest FROM tasks WHERE id = ?").get(taskId) as { digest: string | null } | undefined)?.digest),
     free: !intent.overrides?.model && !history,
   });
 }

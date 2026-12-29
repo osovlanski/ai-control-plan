@@ -7,6 +7,7 @@ import { settleSession } from "@agent-plane/core";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedConfig } from "../src/config.js";
+import { earlierOf } from "../src/modules/conversations.js";
 import { buildModelResultsReport, knownCost } from "../src/bin/model-results-report.js";
 import { bootRig, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
 
@@ -85,6 +86,27 @@ describe("the label changes nothing under any routing setting", () => {
     // The first run in a new plane gives the existing model suggestion its history, for either label.
     await decide(true);
     expect(await decide(true)).toEqual(await decide(false));
+  });
+});
+
+describe("a bug described earlier in the conversation", () => {
+  it("makes the follow-up clear, and the same words alone are not", async () => {
+    await boot();
+    const FIX = "Fix the bug in parseDate";
+    expect((await explained(task(FIX))).taskClear).toMatchObject({ clear: false, signals: { thinking: { rule: "bug-not-described" } } });
+    const root = task("Check the date form, parseDate returns yesterday instead of today");
+    await run(root);
+    const follow = await post("/api/tasks", { goal: FIX, repoPath: rig!.repo, conversationId: root });
+    const e = await explained(follow.taskId);
+    expect(e.taskClear).toMatchObject({ clear: true, shadow: true, signals: { thinking: { ok: true, rule: "bug-described-earlier" } } });
+    expect(e.modelSelection).toMatchObject({ selector: "opus", source: "default" });
+  });
+  it("reads a stored digest back, and knows when it is not whole", () => {
+    const line = "Earlier in this conversation (newest last):\n- Mission t1 · COMPLETED · fake-a · branch b\n  Asked: Why?\n  Last agent message: Because.\n- Mission t2 · WAITING_INPUT\n  Asked: And now?";
+    expect(earlierOf(line)).toEqual({ whole: true, missions: [{ asked: "Why?", said: "Because.", completed: true }, { asked: "And now?", completed: false }] });
+    expect(earlierOf(line.replace("- Mission t1", "(3 earlier mission(s) not shown)\n- Mission t1"))!.whole).toBe(false);
+    expect(earlierOf(`${line}…`)!.whole).toBe(false);
+    expect(earlierOf(null)).toBeUndefined();
   });
 });
 

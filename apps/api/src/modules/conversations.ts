@@ -1,4 +1,4 @@
-import { redactText } from "@agent-plane/core";
+import { redactText, type EarlierConversation } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 
 /**
@@ -16,6 +16,20 @@ const SUMMARY_MAX = 600;
 export const CONVERSATION_PAGE = 20;
 export const CONVERSATION_PAGE_MAX = 100;
 export const CONVERSATION_MISSIONS_MAX = 200;
+
+/** Reads a stored digest back: what each shown mission asked and what its agent said last. */
+export function earlierOf(digest: string | null | undefined): EarlierConversation | undefined {
+  if (!digest) return undefined;
+  const missions: Array<{ asked: string; said?: string; completed: boolean }> = [];
+  for (const line of digest.split("\n")) {
+    const state = /^- Mission \S+ · ([A-Z_]+)/.exec(line)?.[1];
+    const last = missions.at(-1);
+    if (state) missions.push({ asked: "", completed: state === "COMPLETED" });
+    else if (last && line.startsWith("  Asked: ")) last.asked = line.slice(9);
+    else if (last && line.startsWith("  Last agent message: ")) last.said = line.slice(22);
+  }
+  return { missions, whole: !/^\(\d+ earlier mission\(s\) not shown\)$/m.test(digest) && !digest.endsWith("…") };
+}
 
 export class ConversationError extends Error {
   constructor(readonly status: number, readonly reason: string, message: string) { super(message); }
