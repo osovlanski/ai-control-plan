@@ -51,6 +51,9 @@
 .model-table > tbody > tr:not(.model-detail) > th { padding-left: 0; }
 .model-table .agent-toggle { font-weight: 600; }
 .model-table .model-outdated { color: var(--tone-human); }
+.size-tables ul { display: grid; gap: 0.7rem; margin: 0.3rem 0 0; padding: 0; list-style: none; }
+.size-tables li > div { color: var(--text-2); }
+.size-recheck { margin-left: 0.35rem; color: var(--tone-human); }
 .model-none { color: var(--text-3); }
 .model-detail > td { padding: 0.2rem 0 1rem 1.4rem; color: var(--text-2); }
 .model-detail p { margin-top: 0.6rem; }

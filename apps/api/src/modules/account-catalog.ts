@@ -35,17 +35,17 @@ export function freshAccountCatalog(config: ResolvedConfig, id: string, lane: Ru
   if (Date.parse(catalog.observedAt) <= now.getTime() && now.getTime() < Date.parse(catalog.expiresAt)) return catalog;
 }
 
-const DENIAL = "e.type = 'error' AND json_extract(e.payload, '$.code') = 'model_not_in_accessible_catalog'";
+export const CATALOG_DENIAL = "e.type = 'error' AND json_extract(e.payload, '$.code') = 'model_not_in_accessible_catalog'";
 
 export function hadCatalogDenial(db: Db, runId: string): boolean {
-  return !!db.prepare(`SELECT 1 FROM events e WHERE e.run_id = ? AND ${DENIAL} LIMIT 1`).get(runId);
+  return !!db.prepare(`SELECT 1 FROM events e WHERE e.run_id = ? AND ${CATALOG_DENIAL} LIMIT 1`).get(runId);
 }
 
 export function catalogDenials(db: Db, taskId: string): Array<{ assistant_id: string; model_requested: string | null }> {
   return db.prepare(`
     SELECT DISTINCT r.assistant_id, r.model_requested FROM runs r
     JOIN events e ON e.run_id = r.id
-    WHERE r.task_id = ? AND ${DENIAL}
+    WHERE r.task_id = ? AND ${CATALOG_DENIAL}
   `).all(taskId) as ReturnType<typeof catalogDenials>;
 }
 

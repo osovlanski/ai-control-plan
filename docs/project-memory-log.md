@@ -2053,6 +2053,13 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `readTools` is the new, separate list of tools that may run without a question. The host writes it by hand, never from the manifest's `effect`. On Claude Code the PreToolUse hook answers "allow" (a deny rule still wins); on profiled Codex each tool gets `approval_mode="approve"`. It holds in a read-only run too.
 - Only Zuzim has `readTools`. DIY is unchanged by itay's limits, so its tools still ask on Claude Code and still fail on Codex. Zuzim's three write tools also fail on Codex until the plane can relay an MCP question.
 
+## 2026-12-29: the nightly backup also copies the installed agents' stores (SHIPPED)
+
+- `pnpm --filter @agent-plane/api backup` copies every `~/.cockpit/installed-agents/<id>/*.sqlite`, found by folder, and `backup -- restore-agent` puts one back. A failed store never fails the command, because `setup/aos-backup` would then skip the off-host step.
+- The JSON keeps one line `"path":`, the plane's copy: `setup/aos-backup` and `setup/aos-deploy` both read it. The agents' entries use `name`.
+- better-sqlite3 reports the backup of a locked database as finished with 0 pages, and writes no file. Check the page count before trusting a copy.
+- Not done: the off-host hook gets the plane's copy only. The timer runs from the checkout named in `backup.env`, which the automatic installs do not update.
+
 ## 2026-12-29: risk is not difficulty, and a check that could not run is not a failure (SHIPPED)
 
 - `task-size-v4`: high-risk words and `highStakes` no longer make a mission `hard`. It is still never `small`, and hard when its text also says hard work. A review of high-risk work keeps the `hard` row: risk buys a stronger check, not a stronger writer. Approvals read `classifyIntentRisk` as before.
@@ -2070,9 +2077,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The report trusts only a model the provider confirmed (`model_resolved`). Settlement prices a run without usage at an estimated 0, and the report counts that as unknown.
 - `apps/api/src/bin/model-results-report.ts` counts missions by the model, effort, size and label of their first run. It has no `pnpm` script on purpose: a changed `package.json` puts a deploy in a class that needs a manual install.
 
-## 2026-12-29: the nightly backup also copies the installed agents' stores (SHIPPED)
+## 2026-12-29: a notice when a model table needs a new check, changes no choice (SHIPPED)
 
-- `pnpm --filter @agent-plane/api backup` copies every `~/.cockpit/installed-agents/<id>/*.sqlite`, found by folder, and `backup -- restore-agent` puts one back. A failed store never fails the command, because `setup/aos-backup` would then skip the off-host step.
-- The JSON keeps one line `"path":`, the plane's copy: `setup/aos-backup` and `setup/aos-deploy` both read it. The agents' entries use `name`.
-- better-sqlite3 reports the backup of a locked database as finished with 0 pages, and writes no file. Check the page count before trusting a copy.
-- Not done: the off-host hook gets the plane's copy only. The timer runs from the checkout named in `backup.env`, which the automatic installs do not update.
+- `GET /api/models` answers `sizeTables` (API 2.69), shown on Agents, Models. `packages/core/src/size-tables/recheck.ts` compares each row with its `checked` record: another model was served, a newer version of the same line is offered, the model is gone, or the check is over 60 days old. Nothing that chooses a model reads it, and a table still changes only in a pull request.
+- It asks no provider. Only runs since the check count, and only runs that asked for the row's own model. What the records do not show is `unknown`, never "fine".
+- A refusal by the account holds until a later run of the same model works (`run.ended` with `ok`), also when nobody says what was served. An account list that is empty means the account offers nothing; only a missing one falls back to the assistant's list.
+- Two facts stay unknown here for now. Codex does not report the model it served, on either transport. Claude Code lists only the aliases `opus`, `sonnet`, `haiku`, so a newer Claude shows only once a run was served by it.
+- The operator's own rows (`models.taskSizes`) have no check record and are not judged.
+- `AA_MODEL_MAP` got no Opus 5.6 or Sonnet 5.6 rows: their ids were not readable from the build environment. It loses nothing, because `deriveClaudeEntry` maps a new Claude release by its creator, slug and name.
