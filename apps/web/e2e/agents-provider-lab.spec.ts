@@ -5,22 +5,17 @@ let h: Harness;
 test.beforeEach(async () => { h = await boot(4289, "agents-provider-lab", { [A]: { provider: "fake" } }); });
 test.afterEach(async () => { await h.close(); });
 
-test("Provider Lab is a read-only Agents tab with explicit approval status", async ({ context }, info) => {
+const saved = (decisions: object[]) => ({ schemaVersion: "1", state: "available", updatedAt: new Date(Date.now() - 3_600_000).toISOString(), decisions });
+const elsewhere = [["Gemini, By hand", "The evidence file on GitHub"], ["Ergo, Amazon", "The Ergo report on GitHub"], ["Ollama, On a Mac", "How to run it, on GitHub"], ["Jev, TypeSafe", "The project log on GitHub"]] as const;
+
+test("the Lab is a rack of test tubes: each says what was asked and what came out, and nothing can be switched on from it", async ({ context }, info) => {
   const page = await h.openApp(context);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.route("**/api/provider-lab/status", (route) => route.fulfill({ json: {
-    schemaVersion: "1",
-    state: "available",
-    updatedAt: "2026-12-07T16:00:00.000Z",
-    decisions: [{
-      model: "gemini-3.6-flash", status: "recommend", attempts: 3, blockers: [],
-      evidenceCount: 3, deferredCount: 0, recommendation: "operator_approval_required",
-    }, {
-      // fake-1 is the model the configured fake runtime serves; gemini-3.6-flash is Lab evidence only.
-      model: "fake-1", status: "eligible", attempts: 1, blockers: [],
-      evidenceCount: 1, deferredCount: 0, recommendation: null,
-    }],
-  } }));
+  await page.route("**/api/provider-lab/status", (route) => route.fulfill({ json: saved([
+    { model: "gemini-3.6-flash", status: "recommend", attempts: 3, blockers: [], evidenceCount: 3, deferredCount: 0, recommendation: "operator_approval_required" },
+    // fake-1 is the model the configured fake runtime serves; gemini-3.6-flash is Lab evidence only.
+    { model: "fake-1", status: "eligible", attempts: 1, blockers: [], evidenceCount: 1, deferredCount: 0, recommendation: null },
+  ]) }));
   await page.goto(`${h.origin}/#/agents`);
 
   const tabs = page.getByRole("tablist", { name: "Agents workspace" });
@@ -34,44 +29,68 @@ test("Provider Lab is a read-only Agents tab with explicit approval status", asy
   await expect(providerLab).toBeFocused();
   await expect(providerLab).toHaveAttribute("aria-selected", "true");
 
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("One study passed.");
   const panel = page.getByRole("tabpanel", { name: "Lab" });
-  await expect(panel.getByRole("heading", { name: "Scheduled study", exact: true })).toBeVisible();
-  await expect(panel).toContainText("Recommendation · operator approval required");
-  await expect(panel).toContainText("This recommendation does not enable a model or alter routing.");
-  await expect(panel.getByRole("button", { name: /Run|Apply|Enable/ })).toHaveCount(0);
-  // Grouped by brand: the brand is the heading, the exact model ID sits behind the detail disclosure.
-  const gemini = panel.getByRole("region", { name: "Gemini study" });
-  const other = panel.getByRole("region", { name: "Other models study" });
-  await expect(gemini.getByRole("heading", { name: "Gemini", exact: true })).toBeVisible();
-  await expect(gemini.getByText("gemini-3.6-flash", { exact: true })).toBeHidden();
-  await gemini.getByText("Model and study detail").click();
-  await expect(gemini.getByText("gemini-3.6-flash", { exact: true })).toBeVisible();
-  // A Lab candidate no configured runtime serves is marked as evidence only, never as runnable.
-  await expect(gemini.locator(".provider-lab-runtime")).toHaveText("Lab evidence. Not a configured runtime");
-  await expect(other.locator(".provider-lab-runtime")).toHaveText("Served by a configured runtime");
-  // The other providers we tested are named honestly: no read route, and where the evidence is.
-  const unread = panel.getByRole("region", { name: "Also tested, not shown here" });
-  await expect(unread.getByRole("listitem")).toHaveCount(4);
-  for (const brand of ["Gemini (manual runs)", "Ergo (Amazon)", "Ollama (local)", "Jev (TypeSafe)"]) {
-    const item = unread.getByRole("listitem").filter({ hasText: brand });
-    await expect(item.getByText("No read route yet")).toBeVisible();
-    await expect(item.getByRole("link")).toHaveAttribute("href", /^https:\/\/github\.com\/osovlanski\/ai-control-plan\/blob\/main\/docs\//);
+  const tubes = panel.getByRole("group", { name: "Studies" }).getByRole("button");
+  const study = panel.locator("#lab-study");
+  await expect(tubes).toHaveCount(6);
+  await expect(panel.getByRole("button", { name: /Run|Apply|Enable|Use/ })).toHaveCount(0);
+  // It opens on the study that passed, and says that passing switched nothing on.
+  await expect(tubes.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(study).toContainText("It passed, on 3 tries that counted.");
+  await expect(study).toContainText("Nothing is switched on yet.");
+  await expect(study.getByText("gemini-3.6-flash", { exact: true })).toBeHidden();
+  await study.getByText("Details").click();
+  await expect(study.getByText("gemini-3.6-flash", { exact: true })).toBeVisible();
+  await expect(study).toContainText("No agent here runs it.");
+  await panel.getByRole("button", { name: "Other model, Try 2 of 6. 1 of 6 tries counted, 0 put off" }).click();
+  await expect(study).toContainText("1 try counted.");
+  await study.getByText("Details").click();
+  await expect(study).toContainText("An agent here can run it.");
+  // The studies this Plane does not read say so, and where their results are.
+  for (const [name, link] of elsewhere) {
+    await panel.getByRole("button", { name: `${name}. Its results are kept elsewhere` }).click();
+    await expect(study.getByRole("link", { name: link })).toHaveAttribute("href", /^https:\/\/github\.com\/osovlanski\/ai-control-plan\/blob\/main\/docs\//);
   }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("agents-provider-lab-390.png"), fullPage: true });
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`agents-lab-${width}.png`), fullPage: true });
+  }
 });
 
-test("Provider Lab distinguishes no saved status from a passing study", async ({ context }) => {
+test("six tries that were put off read as no answer, with the reason behind Details", async ({ context }, info) => {
   const page = await h.openApp(context);
-  await page.route("**/api/provider-lab/status", (route) => route.fulfill({ json: {
-    schemaVersion: "1", state: "not-configured", updatedAt: null, decisions: [],
-  } }));
+  const why = "Inconclusive. 0 of 6 attempts usable. Provider throttled 6 (HTTP 429).";
+  await page.route("**/api/provider-lab/status", (route) => route.fulfill({ json: saved([
+    { model: "gemini-3.5-flash-lite", status: "concluded", attempts: 6, blockers: [why], evidenceCount: 0, deferredCount: 6, recommendation: null }]) }));
+  await page.goto(`${h.origin}/#/agents`);
+  await page.getByRole("tab", { name: "Lab" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("One study ended without an answer.");
+  const study = page.locator("#lab-study");
+  await expect(study).toContainText("All 6 tries were put off, so there is nothing to judge by.");
+  await expect(study.getByText(why)).toBeHidden();
+  await study.getByText("Details").click();
+  await expect(study.getByText(why)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("agents-lab-put-off.png"), fullPage: true });
+});
+
+test("no saved status and a failed read are not a passing study", async ({ context }) => {
+  const page = await h.openApp(context);
+  let fail = false;
+  await page.route("**/api/provider-lab/status", (route) => fail
+    ? route.fulfill({ status: 500, json: { error: "Provider Lab status is invalid or unavailable" } })
+    : route.fulfill({ json: { schemaVersion: "1", state: "not-configured", updatedAt: null, decisions: [] } }));
   await page.goto(`${h.origin}/#/agents`);
   await page.getByRole("tab", { name: "Lab" }).click();
   const panel = page.getByRole("tabpanel", { name: "Lab" });
-  await expect(panel).toContainText("No scheduled study report is available on this Plane.");
-  await expect(panel).not.toContainText("Study concluded");
-  await expect(panel).not.toContainText("Recommendation");
-  // The providers without a read route are still listed when no scheduled report exists.
-  await expect(panel.getByRole("region", { name: "Also tested, not shown here" }).getByRole("listitem")).toHaveCount(4);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No study is scheduled.");
+  await expect(panel.getByRole("link", { name: "the Lab’s runbook" })).toBeVisible();
+  // The studies without a read route are still on the rack.
+  await expect(panel.getByRole("group", { name: "Studies" }).getByRole("button")).toHaveCount(4);
+  fail = true;
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("tab", { name: "Lab" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Lab can’t be read.");
+  await expect(panel.getByRole("alert")).toContainText("Could not read the saved Lab status.");
 });

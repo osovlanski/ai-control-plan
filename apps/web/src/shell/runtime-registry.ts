@@ -139,11 +139,10 @@ export function noReadingText(reportsLimits: boolean, probe: QuotaProbeEvidence 
 }
 
 /**
- * Whether a Provider Lab candidate model is one a configured runtime serves. `null` models means the
- * assistant list could not be read, so the answer is unknown rather than "not configured".
+ * Whether an agent here runs the model of a Lab study. `null` models means the assistant list could not be read,
+ * so the answer is unknown rather than "no agent".
  */
-export function labCandidateStanding(model: string, configuredModels: ReadonlySet<string> | null): Chip {
-  if (!configuredModels) return { label: "Configured runtime unknown", tone: "muted" };
-  if (configuredModels.has(model)) return { label: "Served by a configured runtime", tone: "muted" };
-  return { label: "Lab evidence. Not a configured runtime", tone: "warn" };
+export function modelServed(model: string, configuredModels: ReadonlySet<string> | null): string {
+  if (!configuredModels) return "Whether an agent here runs it can’t be read.";
+  return configuredModels.has(model) ? "An agent here can run it." : "No agent here runs it.";
 }

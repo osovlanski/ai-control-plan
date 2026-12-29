@@ -47,8 +47,8 @@ const NOT_RUNTIME_ACTIONS: Readonly<Record<string, string>> = {
 };
 
 const ID = "fake-a";
-/** The Agents app: the screen and the model catalog it shows. */
-const AGENTS = ["Agents.tsx", "ModelCatalog.tsx"].map((file) => join(dirname(fileURLToPath(import.meta.url)), "../../web/src/shell", file));
+/** The Agents app: the screen, and the Lab and the model catalog it shows. */
+const AGENTS = ["Agents.tsx", "Lab.tsx", "ModelCatalog.tsx"].map((file) => join(dirname(fileURLToPath(import.meta.url)), "../../web/src/shell", file));
 const routeKey = (method: string, path: string) => `${method} ${path.replace(`/api/assistants/${ID}/`, "/api/assistants/:id/")}`;
 
 let plane: Plane | undefined;
