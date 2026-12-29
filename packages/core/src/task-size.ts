@@ -80,8 +80,10 @@ const HARD = new RegExp([
   String.raw`^(?:please\s+)?design\s`,
   he("עיצוב מחדש|ארכיטקטור|חקור|תחקור|לחקור|חקיר|דבג|מרוץ|לפעמים|ביצועים|איטי|לאט|אופטימיזצ|דליפ|בכל המערכת|בכל הקוד|מורכב|מסובך|אסטרטגי|תכנן"),
 ].join("|"), "i");
-/** Whether a text says its work needs more thinking, by the same words that make a task `hard`. */
-export const saysHardWork = (text: string): boolean => HARD.test(text.slice(0, HARD_READS_CHARS));
+/** Whether a text says its work needs more thinking, by the same words that make a task `hard`. Reads all of it. */
+export const saysHardWork = (text: string): boolean => HARD.test(text);
+/** Whether a text names a high-risk act in Hebrew. Reads all of it. */
+export const saysHighRiskHebrew = (text: string): boolean => HIGH_RISK_HE.test(text);
 /** The start of a request says what it is. The rest of a long one is not read for this. */
 const HARD_READS_CHARS = 4_096;
 

@@ -7,14 +7,16 @@
  * Clear is not small. A long, precise request for one change is clear, and so is one that touches a sensitive
  * area by a single word. A vague one-liner is small enough and still not clear.
  *
+ * The place must be named by what the request asks to change. A file it says to leave alone names nothing.
+ *
  * All six signals must hold, and each one names its rule. What the text does not show, and what the plane does
  * not know, counts as not clear. Deterministic, reads English and Hebrew, asks no model. Every pattern runs on
  * text a person typed and stays linear.
  */
 import type { TaskEffortLevel } from "./effort.js";
 import { CLEAR_TASK_ROWS } from "./size-tables/index.js";
-import { classifyTaskV2 } from "./task-classifier.js";
-import { isHighRisk, ownConstraints, saysHardWork, type SizedIntent } from "./task-size.js";
+import { classifyTaskV2, highStakesIn } from "./task-classifier.js";
+import { isHighRisk, ownConstraints, saysHardWork, saysHighRiskHebrew, type SizedIntent } from "./task-size.js";
 
 /** Bump on any change to a pattern or a limit here, or to a row in `CLEAR_TASK_ROWS`. */
 export const TASK_CLEAR_VERSION = "task-clear-v1";
@@ -29,6 +31,14 @@ export interface TaskClear {
   signals: Record<ClearSignalName, ClearSignal>;
 }
 
+/** The project's own checks as the plane forecasts them for a run of this task. */
+export interface ProjectChecks {
+  /** `tests`, `typecheck`, `lint`: what the project declares. */
+  kinds: readonly string[];
+  /** Set when a declared check is not known to be able to run: the rule that says why. */
+  held?: "checks-blocked-last-time" | "checks-not-proven-to-run";
+}
+
 /** What a routing decision records. A shadow: `wouldChoose` ran nowhere because of this. */
 export interface TaskClearShadow extends TaskClear {
   shadow: true;
@@ -38,8 +48,8 @@ export interface TaskClearShadow extends TaskClear {
 
 /** A longer request is not read to its end, so it is not called clear. */
 export const MAX_CLEAR_TASK_CHARS = 8_192;
-/** "A few named places": more files than this is wide work. */
-const MAX_NAMED_FILES = 3;
+/** "A few named places": more files, or without a file more names, than this is wide work. */
+const MAX_NAMED_PLACES = 3;
 /** A list this long is a plan with steps, not one change. */
 const MAX_LIST_ITEMS = 3;
 
@@ -52,10 +62,11 @@ const SYMBOL = /(?<![\w/.-])(?:[a-z][a-z0-9]{0,60}[A-Z]\w{0,60}|[A-Z][a-z0-9]{1,
 const PRODUCT = /^(?:git(?:hub|lab)|(?:type|java|coffee)script|(?:postgre|my|no)sql|sqlite|open(?:ai|router|api|telemetry)|oauth\d?|websockets?|web(?:view|gl|gpu)|iphone|ipad|ios|macos|youtube|linkedin|whatsapp|chatgpt|deepseek|claudecode|graphql|json|devops|node_modules)$/i;
 /** An error as the person saw it: its class, its code, or its quoted words. */
 const EXACT_ERROR = /\b(?:[A-Z][a-z]{1,30}Error|E[A-Z]{4,20}|TS\d{4,5})\b|\b(?:error|fails? with|throws|says|message|שגיאה|נכשל עם|הודעה):?\s{1,3}["'`“][^"'`”\n]{6,200}["'`”]/;
-const PART = "function|helper|method|class|hook|component|endpoint|route|module|file|script|test";
+/** A test is not here: "the auth test" says an area, not which test. A named test has a file or a name of its own. */
+const PART = "function|helper|method|class|hook|component|endpoint|route|module|file|script";
 /** "the pagination helper": an existing part, by its name. "the new helper" and "a helper" name nothing. */
 const NAMED_PART = new RegExp(String.raw`\bthe\s+(?:[\w-]{1,40}\s+){0,2}?(?!(?:the|a|an|new|old|same|other|first|last|main|whole|entire|failing|flaky|broken|unit|regression|missing|this|that)\s)[a-z][\w-]{1,40}\s+(?:${PART})\b`, "i");
-const NAMED_PART_HE = /(?:^|[^א-ת])[והלבמשכ]{0,3}(?:פונקציית|מתודת|מחלקת|רכיב|מודול|קובץ|סקריפט|בדיקת|נתיב)\s+(?!ה?(?:חדש|חדשה|אחר|אחרת|זה|זו|זאת)(?![א-ת])|את )(?:ה)?[א-ת\w-]{2,40}/;
+const NAMED_PART_HE = /(?:^|[^א-ת])[והלבמשכ]{0,3}(?:פונקציית|מתודת|מחלקת|רכיב|מודול|קובץ|סקריפט|נתיב)\s+(?!ה?(?:חדש|חדשה|אחר|אחרת|זה|זו|זאת)(?![א-ת])|את )(?:ה)?[א-ת\w-]{2,40}/;
 
 const VERB_EN = "add|allow|build|change|convert|correct|create|delete|develop|disable|drop|enable|expose|extract|fix|handle|hide|implement|improve|make|migrate|modify|move|port|refactor|remove|rename|repair|replace|return|rewrite|show|simplify|sort|split|support|update|use|validate|write";
 const VERB_HE = "(?:ת|ל)?הוסיף|הוסף|(?:ת)?בנה|לבנות|(?:ת)?שנה|לשנות|צור|תיצור|ליצור|(?:ל|ת)?תקן|(?:ל|ת)?ממש|(?:ל|ת)?שפר|העבר|(?:ת|ל)?העביר|הסר|(?:ת|ל)?הסיר|תסיר|תוסיף|תחליף|תעביר|תעדכן|תכתוב|תחזיר|החלף|(?:ל)?החליף|עדכן|לעדכן|כתוב|לכתוב|הפוך|תהפוך|החזר";
@@ -67,8 +78,14 @@ const READS_ONLY = /\b(?:read[- ]only|(?:do not|don['’]?t|without) (?:change|m
 const ITS_TEST = /[,;.]?\s{0,3}(?:\b(?:and|then|also|plus)\s+){0,2}\b(?:add|write|update|extend)\s+(?:(?:an?|the|its|one|two|some)\s+)?(?:(?:unit|regression|matching|small|failing|new|missing)\s+){0,2}(?:tests?|test cases?)\b|(?:[,;.]\s{0,3}|\s)ו?(?:הוסף|תוסיף|כתוב|תכתוב)\s+(?:לזה\s+)?(?:בדיקה|בדיקות|טסט|טסטים)(?![א-ת])/gi;
 /** Another job in the same breath: "and build", "then update". */
 const NEXT_JOB = new RegExp(String.raw`(?:\b(?:and|then|also|plus)|,)\s+(?:(?:and|then|also)\s+){0,2}(?:${VERB_EN}|test|run|deploy|publish|review|check)\b|(?:[,;.\n]\s{0,5}|\s)ו(?:אז |גם )?(?:${VERB_HE})(?![א-ת])`, "i");
-/** A new sentence that starts with an instruction. Normal in a precise request about one place. */
-const NEXT_SENTENCE = new RegExp(String.raw`[.;\n]\s{1,5}(?:${VERB_EN})\b|[.;\n]\s{1,5}(?:${VERB_HE})(?![א-ת])`, "i");
+const AFTERWARDS = new RegExp(String.raw`\b(?:after that|afterwards)\b|${he("לאחר מכן|אחר כך|אחרי זה")}`, "i");
+/** Verbs that start something of its own. The others can also give a detail of the change that was just asked for. */
+const STARTS_A_JOB = new RegExp(String.raw`^(?:build|create|develop|implement|migrate|port|refactor|rewrite|write)\b|^(?:(?:ת)?בנה|לבנות|צור|תיצור|ליצור|(?:ל|ת)?ממש|תכתוב|כתוב|לכתוב)(?![א-ת])`, "i");
+const LEAD_IN = String.raw`(?:[-*•]\s+|\d{1,2}[.)]\s+)?(?:(?:please|also|next|finally|now|you|we|i|should|must|need to|want to|have to|want you to),?\s+){0,3}`;
+const INSTRUCTION = new RegExp(String.raw`^${LEAD_IN}((?:${VERB_EN}|test|run|deploy|publish|review|check)\b[^]*|(?:${VERB_HE})(?![א-ת])[^]*)`, "i");
+const POINTS_BACK = /\b(?:it|its|this|that|these|those|same|instead)\b|(?<![א-ת])(?:אותו|אותה|זה|זו|זאת|במקום|שלו|שלה)(?![א-ת])/i;
+/** A request to change how a part is built, with no single result to check. */
+const OPEN_ENDED = new RegExp(String.raw`\b(?:refactor|rewrite|re-?design|rework|improve|clean ?up|simplify|moderni[sz]e)\b|${he("(?:ל|ת)?שפר|(?:ל|ת)?שכתב|רפקטור|לפשט|תפשט|תסדר|לסדר")}`, "i");
 /** Many places or a long run of work. "all" and "every" alone say nothing: "return all rows" is one change. */
 const EVERYWHERE = new RegExp([
   String.raw`\b(?:everywhere|across|end[- ]to[- ]end|throughout|one by one|page by page|file by file|over the next \w+|each day|step by step)\b`,
@@ -83,6 +100,10 @@ const DATA_DESIGN = new RegExp([
   String.raw`\b(?:migrations?|migrat(?:e|es|ing)|backfill\w*|backups?|restor(?:e|es|ing)|data[- ]loss|(?:alter|drop) table|schema (?:change|design))\b`,
   he("מיגרצי(?:ה|ות|ית)|גיבוי|גיבויים|שחזור|אובדן (?:ה)?(?:מידע|נתונים)|סכמ(?:ה|ת)"),
 ].join("|"), "i");
+/** Changing how access or money works is design. Fixing or rewording something there is not. */
+const MECHANISM = new RegExp(String.raw`\b(?:auth\w*|oauth|jwt|sso|sign-?in|log-?in|permissions?|encrypt\w*|payments?|billing)\b|${he("אימות|התחברות|הרשא(?:ה|ות)|הצפנה|תשלום|תשלומים|חיוב")}`, "i");
+const STRUCTURAL = new RegExp(String.raw`\b(?:refactor|rewrite|re-?design|rework|replace|switch|convert|implement|move|port|support|use)\b|${he("(?:ל|ת)?שכתב|רפקטור|(?:ל|ת)?החליף|תחליף|החלף|(?:ל|ת)?ממש|העבר|תעביר|שיעבוד עם|שתעבוד עם|תמיכה")}`, "i");
+const COSMETIC = new RegExp(String.raw`\b(?:labels?|text|typos?|wording|titles?|tooltips?|icons?|colou?rs?|spacing|padding|comments?|log messages?)\b|${he("טקסט|כיתוב|כותרת|ניסוח|צבע|סמל|רווח|הערה|הערות|שגיאת כתיב")}`, "i");
 const UNKNOWN_CAUSE = new RegExp([
   String.raw`\b(?:why|find out|figure out|look into|not sure|no idea|for some reason|somehow|whatever (?:breaks|is broken)|unknown cause|the cause|or something|maybe)\b`,
   he("למה|מדוע|לא (?:ברור|ידוע|יודע|יודעת|בטוח|בטוחה)|משום מה|תבדוק מה|מה הסיבה|את הסיבה|אולי"),
@@ -90,7 +111,7 @@ const UNKNOWN_CAUSE = new RegExp([
 
 /** Work that leaves the repository, or that no local check can show. */
 const OUTSIDE = new RegExp([
-  String.raw`https?:\/\/(?!localhost\b|127\.0\.0\.1\b)|(?<![\w/])~\/|\bssh\b|\bsudo\b|\bterraform\b|\bkubectl\b|\bsystemctl\b`,
+  String.raw`https?:\/\/(?!localhost\b|127\.0\.0\.1\b)|\bssh\b|\bsudo\b|\bterraform\b|\bkubectl\b|\bsystemctl\b`,
   String.raw`\b(?:live|remote|running|production|prod|staging)\s+(?:[\w-]{1,40}\s+)?(?:server|box|machine|host|database|db|environment|site|system|service|workspace)\b|\bon (?:the )?(?:server|box|prod|production|staging)\b`,
   String.raw`\b(?:api|access|refresh|auth|bearer|session)[- ](?:keys?|tokens?)\b|\bpasswords?\b|\bcredentials?\b|\bsecrets?\b|\.env\b`,
   String.raw`\b(?:pull requests?|PRs?\s+#?\d{1,6}|CI (?:job|run)|release tag|github (?:release|issue|actions?|repo\w*))\b|\b(?:push|merge|rebase|squash|tag|cherry-pick)\s+(?:it|this|the|to|directly|pr|branch|onto|origin)\b|\bpublish\w*\b`,
@@ -98,59 +119,119 @@ const OUTSIDE = new RegExp([
   he("שרת חי|השרת החי|בשרת|בענן|סיסמ(?:ה|ת|אות)|מפתח(?:ות)? API|טוקן|טוקנים|דחוף|תדחוף|לדחוף|התקן|תתקין|להתקין|שדרג|תשדרג|שלח|תשלח|לשלוח|בסטייג['׳]?ינג|מזג|תמזג|למזג"),
 ].join("|"), "i");
 
-const first = (rules: ReadonlyArray<readonly [string, () => boolean]>): string | undefined => rules.find(([, holds]) => holds())?.[0];
+/** A path that leaves the repository, or may: a parent step, an absolute path, a home, a Windows or network path. */
+const OUTSIDE_PATH = new RegExp([
+  String.raw`(?:^|[^\w.])\.\.[\\/]|[\w.-][\\/]\.\.[\\/]`,
+  String.raw`(?:^|[\s"'\x60(=:,\[-])\/(?!api\/)[\w@.-]{1,100}(?:\/[\w@.-]{1,100}){0,30}\.[a-z]\w{0,9}\b`,
+  String.raw`(?:^|[\s"'\x60(=:,\[-])\/(?:tmp|etc|var|usr|home|users|opt|root|mnt|srv|dev|proc|private|volumes)(?![\w-])`,
+  String.raw`(?:^|[^\w])[a-z]:[\\/]|\\\\[\w.-]|(?:^|[^\w])~[\\/]|\$(?:HOME|\{HOME\}|TMPDIR)\b|%[a-z]{3,20}%[\\/]|\bfile:\/\/`,
+].join("|"), "i");
+
+/** What the request says to leave alone. Its words name no target and count as no place. */
+const LEAVE_ALONE = /(?:\b(?:do not|don['’]?t|never|without|except(?: for)?|avoid|leave|other than|not in)\b|(?<![א-ת])(?:אל|בלי|ללא|חוץ מ|מלבד|למעט)(?![א-ת]))(?:[^.;\n]|\.(?=\w)){0,400}/gi;
+
+const FORBIDS = String.raw`(?:do not|don['’]?t|never|without|skip|no need to)\s+(?:(?:run|running|execute|executing|the|any|project)\s+){0,3}`;
+const FORBIDS_HE = "(?:(?:אל|בלי|ללא|לא צריך)\\s+(?:ש)?(?:ל|ת)?(?:הריץ|הרצת|ריץ|הפעיל|פעיל)?\\s{0,3}(?:את\\s+)?(?:ה)?)";
+/** A request that forbids a check cannot be judged by it, even though the plane may still run it. */
+const FORBIDDEN_CHECKS: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+  [new RegExp(String.raw`\b${FORBIDS}(?:unit\s+)?tests?\b|${FORBIDS_HE}(?:בדיקות|טסטים)(?![א-ת])`, "i"), ["tests"]],
+  [new RegExp(String.raw`\b${FORBIDS}lint\w*\b|${FORBIDS_HE}lint`, "i"), ["lint"]],
+  [new RegExp(String.raw`\b${FORBIDS}type-?\s?check\w*\b|${FORBIDS_HE}type-?check`, "i"), ["typecheck"]],
+  [new RegExp(String.raw`\b${FORBIDS}(?:checks|verification)\b`, "i"), ["tests", "lint", "typecheck"]],
+];
+
+const A_VERB = new RegExp(`^(?:${VERB_EN})$`);
+const COMMON_WORDS = new Set("with that from should when then into must have will only also there where which what their file make change update".split(" "));
+/** Word stems, so that "the rounding" points back to "it rounds". */
+const stems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[a-z][\w-]{3,40}|[א-ת]{3,40}/g) ?? [])
+  .filter((w) => !COMMON_WORDS.has(w) && !A_VERB.test(w))
+  .map((w) => (/[א-ת]/.test(w) ? w.replace(/^[והלבמשכ](?=[א-ת]{3})/, "").slice(0, 4) : w.slice(0, 5))));
 
 /**
- * Reads the six signals. `projectChecks` are the project's own test, type and lint checks that a run of this
- * task gets, as the plane found them; undefined when it could not look.
+ * Whether a later sentence asks for another job. An instruction is a detail of the first change when it points
+ * back to it or speaks of the same things. One that starts something new, or speaks of nothing said before, is a job.
  */
-export function readTaskClear(intent: SizedIntent, projectChecks: readonly string[] | undefined): TaskClear {
+function anotherJob(text: string): boolean {
+  let before = new Set<string>();
+  let asked = false;
+  for (const raw of text.split(/[.;!?](?=\s|$)|\n/)) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    const words = stems(sentence);
+    const instruction = INSTRUCTION.exec(sentence)?.[1];
+    if (instruction && asked && (STARTS_A_JOB.test(instruction) || !(POINTS_BACK.test(instruction) || [...words].some((w) => before.has(w))))) return true;
+    asked ||= instruction !== undefined;
+    before = new Set([...before, ...words]);
+  }
+  return false;
+}
+
+const first = (rules: ReadonlyArray<readonly [string, () => boolean]>): string | undefined => rules.find(([, holds]) => holds())?.[0];
+
+/** Reads the six signals. `projectChecks` is undefined when the plane could not look. */
+export function readTaskClear(intent: SizedIntent, projectChecks: ProjectChecks | undefined): TaskClear {
   const goal = intent.goal.trim();
+  // Risk reads every constraint, as the size does. The rest leaves out what the plane wrote for a plan's part.
+  const allConstraints = intent.constraints ?? [];
   const constraints = ownConstraints(intent);
   const text = [goal, ...constraints].join("\n");
+  const riskText = [goal, ...allConstraints].join("\n");
   const answer = (signals: Record<ClearSignalName, ClearSignal>): TaskClear =>
     ({ version: TASK_CLEAR_VERSION, clear: Object.values(signals).every((s) => s.ok), signals });
-  if (text.length > MAX_CLEAR_TASK_CHARS) {
+  if (riskText.length > MAX_CLEAR_TASK_CHARS) {
     const unread: ClearSignal = { ok: false, rule: "too-long-to-read" };
     return answer({ target: unread, scope: unread, checks: unread, thinking: unread, environment: unread, risk: unread });
   }
-  const files = new Set((text.match(FILE) ?? []).map((f) => f.toLowerCase()));
   // A path is a name, not a description: `src/restore.ts` does not say that data is restored.
   const words = text.replace(FILE, " FILE ");
-  const goalWords = goal.replace(FILE, " FILE ").replace(ITS_TEST, " ");
-  const symbols = new Set((words.match(SYMBOL) ?? []).filter((s) => !PRODUCT.test(s)));
+  // Only what the goal asks to change names a place.
+  const asked = goal.replace(LEAVE_ALONE, " ");
+  const files = new Set((asked.match(FILE) ?? []).map((f) => f.toLowerCase()));
+  const askedWords = asked.replace(FILE, " FILE ").replace(ITS_TEST, " ");
+  const symbols = new Set((askedWords.match(SYMBOL) ?? []).filter((s) => !PRODUCT.test(s)));
+  const routes = new Set(askedWords.match(new RegExp(ROUTE.source, "g")) ?? []);
+  const namedPart = NAMED_PART.test(askedWords) || NAMED_PART_HE.test(askedWords);
 
   const target = first([
     ["named-file", () => files.size > 0],
-    ["named-route", () => ROUTE.test(words)],
-    ["exact-error", () => EXACT_ERROR.test(words)],
+    ["named-route", () => routes.size > 0],
+    ["exact-error", () => EXACT_ERROR.test(askedWords)],
     ["named-symbol", () => symbols.size > 0],
-    ["named-part", () => NAMED_PART.test(goalWords) || NAMED_PART_HE.test(goalWords)],
+    ["named-part", () => namedPart],
   ]);
   const wide = first([
     ["everywhere", () => EVERYWHERE.test(words)],
-    ["many-files", () => files.size > MAX_NAMED_FILES],
+    // Inside named files the other names are details. Without a file they are the places.
+    ["many-places", () => (files.size > 0 ? files.size : routes.size + symbols.size) > MAX_NAMED_PLACES],
     ["many-steps", () => (text.match(LIST_ITEM) ?? []).length > MAX_LIST_ITEMS],
-    ["several-jobs", () => NEXT_JOB.test(goalWords) || (files.size > 1 && NEXT_SENTENCE.test(goalWords))],
+    ["several-jobs", () => NEXT_JOB.test(askedWords) || AFTERWARDS.test(askedWords) || anotherJob(askedWords)],
+    ["open-ended", () => (target === "named-part" || target === undefined) && OPEN_ENDED.test(askedWords)],
   ]);
   const kind = classifyTaskV2({ goal, constraints });
+  const forbidden = new Set(FORBIDDEN_CHECKS.flatMap(([pattern, kinds]) => (pattern.test(text) ? kinds : [])));
+  const kinds = projectChecks?.kinds.filter((k) => !forbidden.has(k)) ?? [];
   const noCheck = first([
     ["no-change-asked", () => kind.readOnly || READS_ONLY.test(text) || kind.kind === "review" || kind.kind === "research" || !ASKS_FOR_CHANGE.test(goal)],
     ["checks-unknown", () => projectChecks === undefined],
-    ["no-project-check", () => projectChecks!.length === 0],
+    ["no-project-check", () => projectChecks!.kinds.length === 0],
+    ["check-forbidden", () => kinds.length === 0],
+    [projectChecks?.held ?? "", () => projectChecks?.held !== undefined],
   ]);
   const thought = first([
     ["hard-work", () => saysHardWork(words)],
     ["stored-data", () => DATA_DESIGN.test(words)],
+    ["sensitive-mechanism", () => MECHANISM.test(words) && STRUCTURAL.test(words) && !COSMETIC.test(words)],
     ["unknown-cause", () => UNKNOWN_CAUSE.test(words)],
   ]);
+  const outside = OUTSIDE_PATH.test(text) ? "path-outside-the-repository" : OUTSIDE.test(words) ? "outside-the-repository" : undefined;
+  const risky = isHighRisk(goal, allConstraints) || saysHighRiskHebrew(riskText) || highStakesIn(riskText) !== undefined;
   return answer({
     target: { ok: target !== undefined, rule: target ?? "no-named-place" },
     scope: { ok: wide === undefined, rule: wide ?? (files.size > 1 ? "few-named-places" : "one-change") },
-    checks: { ok: noCheck === undefined, rule: noCheck ?? `project-${projectChecks!.join("-")}` },
+    checks: { ok: noCheck === undefined, rule: noCheck ?? `project-${kinds.join("-")}` },
     thinking: { ok: thought === undefined, rule: thought ?? "no-hard-work" },
-    environment: OUTSIDE.test(words) ? { ok: false, rule: "outside-the-repository" } : { ok: true, rule: "inside-the-repository" },
-    risk: isHighRisk(goal, constraints) ? { ok: false, rule: "high-risk" } : { ok: true, rule: "no-high-risk" },
+    environment: { ok: outside === undefined, rule: outside ?? "inside-the-repository" },
+    risk: risky ? { ok: false, rule: "high-risk" } : { ok: true, rule: "no-high-risk" },
   });
 }
 
@@ -160,7 +241,7 @@ export function readTaskClear(intent: SizedIntent, projectChecks: readonly strin
  */
 export function shadowTaskClear(input: {
   intent: SizedIntent;
-  projectChecks: readonly string[] | undefined;
+  projectChecks: ProjectChecks | undefined;
   harness: string | undefined;
   offered: readonly string[];
   free: boolean;

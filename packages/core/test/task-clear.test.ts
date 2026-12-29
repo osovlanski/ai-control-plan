@@ -4,7 +4,7 @@ import { CLEAR_TASK_ROWS } from "../src/size-tables/index.js";
 
 const CHECKS = ["typecheck", "tests"];
 const work = (goal: string, more: object = {}) => ({ goal, constraints: [] as string[], profile: "auto" as const, ...more });
-const read = (goal: string, checks: readonly string[] | undefined = CHECKS, more: object = {}) => readTaskClear(work(goal, more), checks);
+const read = (goal: string, kinds: readonly string[] = CHECKS, more: object = {}) => readTaskClear(work(goal, more), { kinds });
 const failing = (goal: string, more: object = {}) => Object.entries(read(goal, CHECKS, more).signals).filter(([, s]) => !s.ok).map(([name, s]) => `${name}: ${s.rule}`);
 
 describe("which tasks are clear (task-clear-v1)", () => {
@@ -42,7 +42,7 @@ describe("which tasks are clear (task-clear-v1)", () => {
     ["Write the integration with GitHub and TypeScript", "target", "no-named-place"],
     ["Rename userId in src/user.ts everywhere", "scope", "everywhere"],
     ["תחליף את userId בכל הקבצים", "scope", "everywhere"],
-    ["Fix the import in a.ts, b.ts, c.ts and d.ts", "scope", "many-files"],
+    ["Fix the import in a.ts, b.ts, c.ts and d.ts", "scope", "many-places"],
     ["Change src/a.ts:\n- one\n- two\n- three\n- four", "scope", "many-steps"],
     ["Fix the typo in src/a.ts and build a settings screen", "scope", "several-jobs"],
     ["תקן את src/a.ts ותוסיף מסך הגדרות", "scope", "several-jobs"],
@@ -77,12 +77,73 @@ describe("which tasks are clear (task-clear-v1)", () => {
   it("reads the constraints too, unless the plane wrote them for a plan's part", () => {
     const constraints = ["Then deploy it to production"];
     expect(failing("Fix the typo in src/a.ts", { constraints })).toContain("risk: high-risk");
-    expect(failing("Fix the typo in src/a.ts", { constraints, planPart: true })).toEqual([]);
+    // Risk is the exception: it reads what the plane wrote as well, as the size does.
+    expect(failing("Fix the typo in src/a.ts", { constraints: ["Do it on the server"], planPart: true })).toEqual([]);
+    expect(failing("Fix the typo in src/a.ts", { constraints: ["Do it on the server"] })).toContain("environment: outside-the-repository");
+  });
+
+  // Found by the review of #702.
+  it.each<[string, ClearSignalName, string]>([
+    ["Fix the failing auth test quickly", "target", "no-named-place"],
+    ["Refactor the auth module to use JWT", "thinking", "sensitive-mechanism"],
+    ["Refactor את מודול ה-auth כך שיעבוד עם JWT", "thinking", "sensitive-mechanism"],
+    ["Improve the login component", "scope", "open-ended"],
+    ["תשפר את פונקציית ההתחברות", "scope", "open-ended"],
+    ["Fix ../other/src/date.ts", "environment", "path-outside-the-repository"],
+    ["Fix src/../../other/date.ts", "environment", "path-outside-the-repository"],
+    ["תקן את /tmp/options.json", "environment", "path-outside-the-repository"],
+    ["Fix ~/notes/a.ts", "environment", "path-outside-the-repository"],
+    ["Fix C:\\other\\date.ts", "environment", "path-outside-the-repository"],
+    ["Fix file:///srv/a.ts", "environment", "path-outside-the-repository"],
+    ["Fix the thing, but leave src/old.ts alone", "target", "no-named-place"],
+    ["תתקן את זה אבל אל תיגע ב-src/old.ts", "target", "no-named-place"],
+    ["Update parseDate, readUser, saveUser, formatTime", "scope", "many-places"],
+    ["Fix parseDate. Build a dashboard.", "scope", "several-jobs"],
+    ["Fix parseDate. After that change the menu colors.", "scope", "several-jobs"],
+    ["Fix parseDate.\n- Change the menu colors", "scope", "several-jobs"],
+    ["תקן את parseDate. תבנה מסך הגדרות.", "scope", "several-jobs"],
+    ["תקן את src/a.ts ולאחר מכן עדכן את התפריט", "scope", "several-jobs"],
+    ["Fix src/a.ts. Do not run tests, lint or typecheck. Skip all verification: without running checks.", "checks", "check-forbidden"],
+  ])("not clear: %s", (goal, signal, rule) => {
+    expect(read(goal).signals[signal]).toEqual({ ok: false, rule });
+  });
+
+  it.each([
+    "Fix the login function in src/login.ts so an empty name gives an error. Add a test for it.",
+    "תקן את parseDate ב-src/date.ts כך שיחזיר null. תוסיף בדיקה למחרוזת ריקה.",
+    "Fix src/api/users.ts: `/api/users` returns 500 when the name is empty",
+  ])("stays clear: %s", (goal) => { expect(failing(goal)).toEqual([]); });
+
+  it("takes no place from a constraint", () => {
+    expect(failing("Fix it", { constraints: ["Do not use src/old.ts"] })).toContain("target: no-named-place");
+    expect(failing("Fix it", { constraints: ["Follow src/style.ts"] })).toContain("target: no-named-place");
+  });
+
+  it("reads risk and hard work to the end of an accepted text, and a precise long one stays clear", () => {
+    const en = `Fix parseDate in src/date.ts. ${"The value has six digits after the point. ".repeat(110)}`;
+    const he = `תקן את parseDate ב-src/date.ts. ${"הערך מגיע מהטופס ויש בו שש ספרות. ".repeat(130)}`;
+    expect(Math.min(en.length, he.length)).toBeGreaterThan(4_096);
+    expect(failing(en)).toEqual([]);
+    expect(failing(he)).toEqual([]);
+    expect(failing(`${en} There is a race condition.`)).toContain("thinking: hard-work");
+    expect(failing(`${he} מחק שורות`)).toContain("risk: high-risk");
+    expect(failing(`${he} truncate table logs`)).toContain("risk: high-risk");
+    expect(failing("Fix src/a.ts", { constraints: ["truncate table logs"], planPart: true })).toContain("risk: high-risk");
+  });
+
+  it("is not clear when the request forbids the only check, or the check is not known to run", () => {
+    const goal = "Fix the typo in src/a.ts. Do not run tests.";
+    expect(read(goal, ["tests"]).signals.checks).toEqual({ ok: false, rule: "check-forbidden" });
+    expect(read("תקן את src/a.ts בלי להריץ בדיקות", ["tests"]).signals.checks).toEqual({ ok: false, rule: "check-forbidden" });
+    expect(read(goal, ["tests", "lint"]).signals.checks).toEqual({ ok: true, rule: "project-lint" });
+    for (const held of ["checks-blocked-last-time", "checks-not-proven-to-run"] as const) {
+      expect(readTaskClear(work("Fix the typo in src/a.ts"), { kinds: CHECKS, held })).toMatchObject({ clear: false, signals: { checks: { ok: false, rule: held } } });
+    }
   });
 
   it("does not read a text that is too long, and answers quickly on hostile ones", () => {
     expect(read(`Fix src/a.ts ${"x ".repeat(MAX_CLEAR_TASK_CHARS)}`)).toMatchObject({ clear: false, signals: { target: { rule: "too-long-to-read" } } });
-    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a"]) {
+    for (const piece of ["the a ", "a", "a_", "aB", "/a.", " ", ", ", "and ", "- ", "\n", "live a ", "all the a ", "error: \"", "ותוסיף ", "כל ה", "the the-", "GET /a", "../", "/tmp/", "a/", "~", "without ", "do not run ", "אל ", "ללא ", "fix it. ", "fix a. ", "also ", "please also ", "abcde. ", "\\\\"]) {
       const started = performance.now();
       read(piece.repeat(MAX_CLEAR_TASK_CHARS).slice(0, MAX_CLEAR_TASK_CHARS));
       expect(performance.now() - started, JSON.stringify(piece)).toBeLessThan(500);
@@ -91,7 +152,7 @@ describe("which tasks are clear (task-clear-v1)", () => {
 });
 
 describe("the clear label in a routing decision", () => {
-  const input = { intent: work("Fix the typo in src/a.ts"), projectChecks: CHECKS, harness: "claude-code", offered: ["opus", "sonnet"], free: true };
+  const input = { intent: work("Fix the typo in src/a.ts"), projectChecks: { kinds: CHECKS }, harness: "claude-code", offered: ["opus", "sonnet"], free: true };
   it("is a shadow that says what the clear rule would have asked for", () => {
     expect(CLEAR_TASK_ROWS).toEqual({ "claude-code": { model: "sonnet", effort: "medium" } });
     expect(shadowTaskClear(input)).toMatchObject({ clear: true, shadow: true, wouldChoose: { selector: "sonnet", effort: "medium" } });

@@ -1,10 +1,13 @@
 /** The clear label in a routing decision (API 2.68), and the report that counts by it. */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { settleSession } from "@agent-plane/core";
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedConfig } from "../src/config.js";
-import { buildModelResultsReport } from "../src/bin/model-results-report.js";
+import { buildModelResultsReport, knownCost } from "../src/bin/model-results-report.js";
 import { bootRig, type Rig, type RigOptions } from "./helpers/composer-cockpit.js";
 
 const ID = "personal-claude";
@@ -14,12 +17,15 @@ const CLEAR = `Fix parseDate in src/date.ts so an empty string gives null. ${"Th
 const VAGUE = "Add a dark mode";
 
 let rig: Rig | undefined;
+const commit = (message: string) => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+  git("add", "-A"); git("commit", "-qm", message);
+};
 afterEach(async () => { await rig?.built.orchestrator.shutdown(); await rig?.close(); rig = undefined; });
 const boot = async (options: RigOptions = {}) => {
   rig = await bootRig({ enabled: true, assistants, configure: (c) => { c.execution.harnessModes.single = true; }, ...options });
   writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "true" } }));
-  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
-  git("add", "-A"); git("commit", "-qm", "checks");
+  commit("checks");
 };
 const post = async (url: string, payload: object = {}) => {
   const res = await rig!.built.app.inject({ method: "POST", url, headers: rig!.auth(), payload });
@@ -58,7 +64,169 @@ describe("the clear label is recorded and changes no choice", () => {
   });
 });
 
+describe("the label changes nothing under any routing setting", () => {
+  it.each<[string, RigOptions["configure"]]>([
+    ["the defaults", undefined],
+    ["the small-task rule off", (c) => { c.models.smallTaskRule = false; }],
+    ["effort applied", (c) => { c.models.selection.applyEffort = true; }],
+  ])("with %s, a clear task and the same task without a check get the same decision and approvals", async (_name, configure) => {
+    await boot({ configure: (c) => { c.execution.harnessModes.single = true; configure?.(c); } });
+    const decide = async (clear: boolean) => {
+      // Same checks either way. Only the lockfile's missing proof takes the label away.
+      if (!clear) { writeFileSync(join(rig!.repo, "package-lock.json"), "{}"); commit("lock"); }
+      const id = task(CLEAR);
+      const { taskClear, ...rest } = await explained(id);
+      expect(taskClear.clear).toBe(clear);
+      await run(id);
+      const launched = rig!.db.prepare("SELECT assistant_id, model, policy FROM execution_requests WHERE task_id = ?").all(id);
+      expect(launched).toHaveLength(1);
+      return { modelSelection: rest.modelSelection, taskSize: rest.taskSize, chosen: rest.chosen, launched };
+    };
+    // The first run in a new plane gives the existing model suggestion its history, for either label.
+    await decide(true);
+    expect(await decide(true)).toEqual(await decide(false));
+  });
+});
+
+describe("whether the project's checks can run", () => {
+  const checksRule = async () => (await explained(task(CLEAR))).taskClear.signals.checks;
+  it("wants proof when a new worktree would lack the dependencies, and reads the last run for it", async () => {
+    await boot();
+    writeFileSync(join(rig!.repo, "package-lock.json"), "{}");
+    commit("lock");
+    expect(await checksRule()).toEqual({ ok: false, rule: "checks-not-proven-to-run" });
+    const id = task(VAGUE);
+    await run(id);
+    const project = (status: string) => ({ ...check(status), checkId: "project:tests" });
+    settle(id, [project("passed")]);
+    expect(await checksRule()).toEqual({ ok: true, rule: "project-tests" });
+    settle(id, [project("failed")]);
+    expect(await checksRule()).toEqual({ ok: true, rule: "project-tests" });
+    settle(id, [project("blocked")]);
+    expect(await checksRule()).toEqual({ ok: false, rule: "checks-blocked-last-time" });
+    // A run that changed nothing skipped its checks and proves neither.
+    settle(id, [project("skipped")]);
+    expect(await checksRule()).toEqual({ ok: false, rule: "checks-not-proven-to-run" });
+  });
+  it("is not clear when the plane runs no project checks", async () => {
+    await boot({ configure: (c) => { c.execution.harnessModes.single = false; } });
+    expect(await checksRule()).toEqual({ ok: false, rule: "checks-unknown" });
+  });
+});
+
 describe("the model results report", () => {
+  /** Ten finished clear missions, five on each model, all with tokens and a confirmed model. */
+  const tenMissions = async () => {
+    await boot();
+    const { db } = rig!;
+    const first = task(CLEAR);
+    await run(first);
+    const row = db.prepare("SELECT * FROM runs WHERE task_id = ?").get(first) as Record<string, unknown>;
+    const decision = db.prepare("SELECT explanation FROM routing_decisions WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(first) as { explanation: string };
+    const ids = [first];
+    for (let i = 1; i < 10; i++) {
+      const id = task(CLEAR);
+      ids.push(id);
+      const ref = db.prepare("INSERT INTO routing_decisions (task_id, chosen_assistant_id, explanation, at) VALUES (?, ?, ?, ?)").run(id, ID, decision.explanation, "2030-01-01T00:00:00.000Z").lastInsertRowid;
+      const request = db.prepare("SELECT * FROM execution_requests WHERE id = ?").get(row.execution_request_id) as Record<string, unknown>;
+      insert("execution_requests", { ...request, id: `req-${i}`, task_id: id, routing_decision_ref: String(ref) });
+      insert("runs", { ...row, id: `run-${i}`, task_id: id, execution_request_id: `req-${i}`, dispatch_id: null });
+    }
+    ids.forEach((id, i) => { db.prepare("UPDATE runs SET model_resolved = ? WHERE task_id = ?").run(i < 5 ? "claude-sonnet-5-6" : "claude-opus-5-6", id); spend(id, i < 5 ? 1 : 3); });
+    return ids;
+  };
+  /** What the provider reported for a mission's run: its tokens in the result, its cost on the usage event. */
+  const spend = (id: string, costUsd: number | undefined, tokens = 100) => {
+    const { db } = rig!;
+    const r = db.prepare("SELECT id FROM runs WHERE task_id = ? AND execution_request_id IS NOT NULL").get(id) as { id: string };
+    db.prepare("INSERT OR REPLACE INTO execution_results (session_id, terminal_state, outcome, result, at) VALUES (?, 'COMPLETED', 'completed', ?, '2030-01-01')")
+      .run(r.id, JSON.stringify({ usage: { inputTokens: tokens, outputTokens: tokens, accounting: "cumulative" } }));
+    db.prepare("DELETE FROM events WHERE run_id = ? AND type = 'usage.updated'").run(r.id);
+    if (costUsd !== undefined) db.prepare("INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES (?, 9999, '2030-01-01', 'usage.updated', '', ?)").run(r.id, JSON.stringify({ costUsd }));
+    return r.id;
+  };
+  const insert = (table: string, row: Record<string, unknown>) => rig!.db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
+  const saving = () => buildModelResultsReport(rig!.db, rig!.config).savingOnClearMissions[ID];
+
+  it("shows a saving only when every cost is known, of one kind, and on a confirmed model", async () => {
+    const ids = await tenMissions();
+    const { db } = rig!;
+    expect(saving()).toEqual({ usdPerMission: 2, costMethod: "measured", missions: { sonnet: 5, other: 5 } });
+
+    db.prepare("UPDATE runs SET model_resolved = NULL, model_requested = 'sonnet' WHERE task_id = ?").run(ids[0]);
+    expect(saving()).toMatchObject({ usdPerMission: "unknown", why: "a clear mission has no confirmed model" });
+    expect(buildModelResultsReport(db, rig!.config).rows).toContainEqual(expect.objectContaining({ model: "unknown", modelRequested: "sonnet", missions: 1 }));
+    db.prepare("UPDATE runs SET model_resolved = 'claude-sonnet-5-6' WHERE task_id = ?").run(ids[0]);
+    expect(saving()).toMatchObject({ usdPerMission: 2 });
+
+    // Tokens without a price, or nothing at all, are an unknown cost.
+    for (const tokens of [0, 100]) {
+      spend(ids[0]!, undefined, tokens);
+      expect(saving()).toMatchObject({ usdPerMission: "unknown", why: "a clear mission has no known cost" });
+    }
+    spend(ids[0]!, 1);
+    expect(saving()).toMatchObject({ usdPerMission: 2 });
+
+    // A later run without a cost makes its whole mission unknown.
+    insert("runs", { ...(db.prepare("SELECT * FROM runs WHERE task_id = ?").get(ids[0]) as Record<string, unknown>), id: "retry", execution_request_id: null, attempt: 2, started_at: "2031-01-01T00:00:00.000Z", ended_at: "2031-01-01T00:01:00.000Z", usage: null });
+    expect(saving()).toMatchObject({ usdPerMission: "unknown", why: "a clear mission has no known cost" });
+  });
+
+  it("does not compare a measured cost with an estimated one", async () => {
+    const ids = await tenMissions();
+    const { db } = rig!;
+    const runId = spend(ids[0]!, undefined);
+    insert("usage_records", { provider: "fake", event_id: "e1", body_digest: "d", run_id: runId, session_ref: null, source: "t", assistant_id: ID, model: "claude-sonnet-5-6", accounting: "delta",
+      tokens_in: 100, tokens_out: 100, cached_tokens: 0, cost_usd: null, api_equivalent_usd: 0.5, pricing_version: "v", observed_at: "2030-01-01", received_at: "2030-01-01" });
+    expect(saving()).toMatchObject({ usdPerMission: "unknown", why: expect.stringContaining("not all of one kind") });
+    db.prepare("UPDATE runs SET model_resolved = NULL WHERE id = ?").run(runId);
+    expect(buildModelResultsReport(db, rig!.config).rows.find((r) => r.model === "unknown")!.costUsd).toEqual({ median: "unknown", missionsUnknown: 1, methods: { unknown: 1 } });
+  });
+
+  it("does not take a list price for a cost that happened", () => {
+    const price = { inputPerMtok: 10, outputPerMtok: 10 } as Parameters<typeof settleSession>[0]["price"];
+    const settled = (tokens: number, costUsd?: number) => settleSession({ inRun: { input: tokens, output: 0, ...(costUsd === undefined ? {} : { costUsd }) }, records: [], price });
+    // Accounting itself still answers an estimated 0 here, and is not changed.
+    expect(settled(0).cost).toMatchObject({ method: "estimated", usd: 0 });
+    expect(knownCost(settled(0), "claude-sonnet-5-6")).toBeNull();
+    expect(knownCost(settled(1_000_000), null)).toBeNull();
+    expect(knownCost(settled(1_000_000), "claude-sonnet-5-6")).toEqual({ usd: 10, method: "estimated" });
+    expect(knownCost(settled(0, 2), null)).toEqual({ usd: 2, method: "measured" });
+    expect(knownCost(undefined, "claude-sonnet-5-6")).toBeNull();
+  });
+
+  it("reads a real database file that is opened read-only, and leaves it as it was", async () => {
+    await tenMissions();
+    const file = join(rig!.repo, "..", "copy.db");
+    await rig!.db.backup(file);
+    const digest = () => createHash("sha256").update(readFileSync(file)).digest("hex");
+    const before = digest();
+    const db = new Database(file, { readonly: true, fileMustExist: true });
+    try { expect(buildModelResultsReport(db, rig!.config)).toMatchObject({ missions: 10 }); } finally { db.close(); }
+    expect(digest()).toBe(before);
+  });
+
+  it("calls a check failed only when it is recorded as failed", async () => {
+    await boot();
+    const id = task(VAGUE);
+    await run(id);
+    const of = (checks: unknown, passed = false) => {
+      rig!.db.prepare("UPDATE verification_runs SET evaluation = ? WHERE session_id IN (SELECT id FROM runs WHERE task_id = ?)").run(JSON.stringify({ passed, checks }), id);
+      const [[name] = []] = Object.entries(buildModelResultsReport(rig!.db, rig!.config).rows[0]!.checksFirstTime).filter(([, n]) => n === 1);
+      return name;
+    };
+    const bare = { name: "tests", required: true };
+    expect(of([{ ...bare, status: "failed" }])).toBe("failed");
+    expect(of([{ ...bare, passed: false }])).toBe("failed");
+    expect(of([{ ...bare, passed: true }], true)).toBe("passed");
+    expect(of([bare])).toBe("unknown");
+    expect(of([bare], true)).toBe("unknown");
+    expect(of(undefined)).toBe("unknown");
+    expect(of([{ ...bare, status: "blocked", passed: false }])).toBe("couldNotRun");
+    expect(of([{ ...bare, status: "skipped", passed: false }])).toBe("couldNotRun");
+    expect(of([])).toBe("noProjectCheck");
+  });
+
   it("counts missions by what their first run used, and says unknown for what is missing", async () => {
     await boot();
     const [good, blocked, vague] = [task(CLEAR), task(CLEAR), task(VAGUE)];

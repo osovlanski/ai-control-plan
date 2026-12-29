@@ -548,7 +548,8 @@ function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCand
   if (!manifest) return undefined;
   return shadowTaskClear({
     intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
-    projectChecks: intent.repository && repoPathAllowed ? projectChecksOf(intent.repository.path) : undefined,
+    // The plane runs project checks only under the harness.
+    projectChecks: intent.repository && repoPathAllowed && deps.config.execution.harnessModes.single ? projectChecksOf(deps.db, intent.repository.path) : undefined,
     free: !intent.overrides?.model && !history,
   });
 }

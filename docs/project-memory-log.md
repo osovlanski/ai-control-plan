@@ -2058,5 +2058,7 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 
 - `packages/core/src/task-clear.ts` (`task-clear-v1`) reads six signals: target, scope, checks, thinking, environment, risk. All must hold. Unknown counts as not clear. A long text, or one sensitive word, does not count against a task.
 - The routing decision stores it as `taskClear` with `shadow: true` and `wouldChoose` (API 2.68). Nothing reads it to choose a model. Sonnet first on clear tasks is a later change, off by default, and only itay turns it on.
-- Whether a repository has a project check is read from its checkout's `package.json`. A run starts from origin's commit, so this is a forecast.
+- Whether a repository has a project check is read from its checkout's `package.json`. A run starts from origin's commit, so this is a forecast. Declared is not enough: a mission's new worktree has no `node_modules`, so with a lockfile the checks count only when the repository's last run with project checks due really ran them. Nothing is installed to find out.
+- The place must come from what the goal asks to change, not from a constraint or a "do not touch" clause. Risk and hard work are read to the end of an accepted text here, while the size still reads only its first 4,096 characters.
+- The report trusts only a model the provider confirmed (`model_resolved`). Settlement prices a run without usage at an estimated 0, and the report counts that as unknown.
 - `apps/api/src/bin/model-results-report.ts` counts missions by the model, effort, size and label of their first run. It has no `pnpm` script on purpose: a changed `package.json` puts a deploy in a class that needs a manual install.
