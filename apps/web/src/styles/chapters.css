@@ -83,9 +83,12 @@
 .chapter-asked small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
 .chapter-asked pre { margin: 8px 0 0; }
 
-/* ---- the chat around them: the words stay in one column, the chapters may be wider ---- */
-.shell-chat { max-width: 1036px; }
-.shell-chat > .shell-mission-bar, .shell-chat > :is(.shell-dock, .shell-followup-off), .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note,
+/* ---- the chat around them: the words stay in one column, the chapters may be wider, and the box to write in is as wide
+   as the page, in the same place as on the home ---- */
+.shell-chat { max-width: none; }
+.shell-chat > .shell-chat-turns { width: 100%; max-width: 1036px; margin-inline: auto; box-sizing: border-box; }
+.shell-chat > .shell-dock { width: 100%; box-sizing: border-box; }
+.shell-chat > .shell-mission-bar, .shell-chat > .shell-followup-off, .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note,
   .mission-conversation.is-chat > :not(.chapters-box) { width: 100%; max-width: 780px; margin-inline: auto; box-sizing: border-box; }
 .chat-reply.has-lead { display: grid; gap: 12px; width: fit-content; max-width: 100%; min-width: 0; }
 .chat-reply.has-lead:has(.rich-code), .chat-reply.has-lead > .rich-text { width: auto; }

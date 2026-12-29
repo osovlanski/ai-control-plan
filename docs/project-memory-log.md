@@ -1974,6 +1974,14 @@ New on it: `shell/Tube.tsx`, every step in order, a piece as long as the step to
 the page did stays: Restart, Run now, Cancel, hand-off, checkpoint, plan, held part, comparison and the six tiles, which are
 now closed on arrival. The link to it is on a phone too. `LiveStep.at` is the only new field, read from the event.
 
+## 2026-12-29: the box to write in runs across the page, over the globe
+
+- itay asked for the box along the whole page, fitted to the glass globe behind it, and chose the version where the globe rises behind it like a planet over the horizon.
+- One place for it: the foot of the page, as wide as the page, on the home and in a conversation. The words of a conversation stay in their column of 780 px.
+- On the home the box is glass, so its text sits on a moving mix of colours. `--box-glass` keeps it readable: 82% solid on a dark theme and 74% on a light one. Do not go lower without measuring the small text.
+- `.shell-home-sky` holds the globe and cuts it at the foot of the screen, so it never adds scroll. It undoes the bottom padding of `.is-shell-mode .os-main`; change both.
+- A route preview still takes the place of the home, in a solid box.
+
 ## 2026-12-27: the phone's menu is at the foot of the screen (Glass PR 10)
 
 - itay chose it: the glass mockups drew it there, and the app had it as a row above the page that scrolled away. Same five links, same side menu on a desktop.
