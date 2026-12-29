@@ -425,7 +425,7 @@ describe("a review runs on the model its work's size names (API 2.65)", () => {
 
   it.each([
     ["small work, but never the lightest model", "Fix the typo in feature.txt", "gpt-6.2-sol", "medium", "review"],
-    ["hard work", "Investigate the race condition", "gpt-6.3-astra", "low", "hard-work"],
+    ["hard work", "Investigate the race condition", "gpt-6.2-sol", "high", "hard-work"],
   ])("%s", async (_what, words, model, effort, rule) => {
     await boot({ assistants: sized(), configure: applied });
     const target = await finished(`${words} [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${report()}]`);
@@ -437,9 +437,12 @@ describe("a review runs on the model its work's size names (API 2.65)", () => {
     expect(JSON.parse(row.explanation).taskSize).toMatchObject({ rule, selector: model, effort });
   });
 
-  it("keeps the assistant's own default when it offers no model of the table, and says it asked for none", async () => {
-    await boot({ assistants: sized(["default"]), configure: applied });
-    const r = await reviewed(await finished(), { assistantId: CODEX });
+  it.each([
+    ["offers no model of the table", ["default"], undefined],
+    ["does not offer Sol, for hard work", ["default", "gpt-6-luna", "gpt-6.3-astra"], "Investigate the race condition"],
+  ])("keeps the assistant's own default when it %s, and says it asked for none", async (_what, models, words) => {
+    await boot({ assistants: sized(models), configure: applied });
+    const r = await reviewed(await finished(words && `${words} [FAKE:WRITE:feature.txt] [FAKE:REVIEW:${report()}]`), { assistantId: CODEX });
     expect(r.requested).toEqual({ assistantId: CODEX, model: null, effort: null });
     expect(runs.find((v) => v.assistant === CODEX)!.run.effort).toBeUndefined();
   });

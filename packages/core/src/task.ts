@@ -136,7 +136,7 @@ export interface RoutingExplanation {
   /** First configured selector eligible in the chosen assistant’s fresh account catalog. */
   accountModel?: string;
   /**
-   * The task's size (`task-size-v2`, API 2.62, 2.63). Present only when the chosen assistant offers a
+   * The task's size (`TASK_SIZE_VERSION`, API 2.62, 2.63). Present only when the chosen assistant offers a
    * model that its size table names and nothing else decides the model. With a `selector`, an unpinned run requests it.
    */
   taskSize?: TaskSizeDecision;

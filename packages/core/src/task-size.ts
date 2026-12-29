@@ -1,5 +1,5 @@
 /**
- * How big a task is (`task-size-v2`): small, normal or hard (itay, 2026-12-25). The size is read once and
+ * How big a task is (`task-size-v3`): small, normal or hard (itay, 2026-12-25). The size is read once and
  * knows no vendor. A table per harness (`size-tables/`) turns it into a model and an effort: small, low-risk
  * work runs on a lighter model, hard work at a higher effort, and unsure is always `normal`.
  *
@@ -23,7 +23,7 @@ import { SIZE_TABLES, sizeRow, TASK_SIZES, type SizeTableOverrides, type TaskSiz
 export * from "./size-tables/index.js";
 
 /** Bump on any change to a pattern, a limit or a table in `size-tables/`. */
-export const TASK_SIZE_VERSION = "task-size-v2";
+export const TASK_SIZE_VERSION = "task-size-v3";
 
 /** A longer request carries more than one small job, or context that shows it is not one. */
 export const MAX_SMALL_TASK_CHARS = 400;

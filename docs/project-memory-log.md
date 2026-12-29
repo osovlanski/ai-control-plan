@@ -2033,3 +2033,9 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - No stemming and no prefix guessing, by itay's decision: "הוצאות" does not match "ההוצאות". An agent lists the forms it needs.
 - A change of script starts a new word. Without that, "בDIY" would stop matching DIY, which it did while Hebrew was dropped.
 - The Registry schema puts no limit on the letters of an asset's tags, and the web app does not check tags, so neither changed.
+
+## 2026-12-29: a Codex review of hard work runs on Sol at high (SHIPPED)
+
+- The Codex `hard` row is `gpt-6.2-sol`/high, no longer `gpt-6.3-astra`/low (`task-size-v3`). On Artificial Analysis (read 2026-12-28) Sol at high is above Astra 6.3 at low on all three measures itay compared. They measure writing code, not reviewing it, and Sol at high costs more per task there ($0.65 against $0.41).
+- Codex only reviews on the server, so this changes reviews of hard and high-risk work alone. Astra stays available by hand and through `models.taskSizes`.
+- The tables live in `packages/core/src/size-tables/`, one file per harness, each with a `checked` record.
