@@ -106,6 +106,146 @@ items:
   # itay chooses these. The three V1 trial items left the list on 2026-12-29: they shipped as
   # #477 (Autopilot), #681 and #683 (ordinary branches). The dispatcher reads "done" only from a
   # merged os/<id> PR, so work done outside Autopilot must remove its item in the same PR.
+  # One per night, in this order: the dispatcher takes the first eligible item in file order, and
+  # itay books each window with maxItems 1.
+  - id: aos-parity-command-groups
+    title: "aos parity doc: list the run and operator command groups"
+    phase: "Autopilot nights (chosen by itay 2026-12-29)"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["docs/cli/aos-parity.md"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "apps/cli/src/main.ts handles the run and operator groups; the Status line of docs/cli/aos-parity.md omits both (checked at 92369f3)"
+    notes: "Docs only: edit only the sentence in docs/cli/aos-parity.md that starts 'The current command groups are'. Take the group list from apps/cli/src/main.ts and keep the sentence on its line. Change nothing else. Full gates: a window of at least 120 minutes."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "grep -F 'current command groups' docs/cli/aos-parity.md | grep -F '`run`' | grep -Fq '`operator`'"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The list of command groups names run and operator."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: docs/cli/aos-parity.md
+
+
+  - id: morning-report-tests
+    title: "Tests for scripts/morning-report.mjs"
+    phase: "Autopilot nights (chosen by itay 2026-12-29)"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["apps/api/test/morning-report.test.ts"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "scripts/morning-report.mjs has no test (checked at 92369f3)"
+    notes: "Tests only: add one new file and do not change the script. Run the script as a child process (asynchronously, so the test's own server can answer) against a local HTTP server on 127.0.0.1 with a free port. Cover: usage errors exit 2 (unknown argument, missing value, no credential); --token-file and AGENT_PLANE_TOKEN are sent as the bearer and never printed; a text and a --json report exit 0; --window becomes windowId; an error answer exits 1; --scope prints the report first and exits 1 when the scope cannot be read. Use FAKE-*-not-real tokens. If the script behaves differently, test what it does and say so in the PR body. Full gates: a window of at least 120 minutes."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "test -f apps/api/test/morning-report.test.ts"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The new test file exists."
+        - run: "pnpm --filter @agent-plane/api exec vitest run test/morning-report.test.ts"
+          replaySafe: true
+          timeoutSec: 600
+          criterion: "The new tests run and pass."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: apps/api/test/morning-report.test.ts
+
+
+  - id: mission-ideas-api-tests
+    title: "API tests for saving mission ideas"
+    phase: "Autopilot nights (chosen by itay 2026-12-29)"
+    repo: ai-control-plan
+    size: S
+    depends_on: []
+    files: ["apps/api/test/mission-ideas.test.ts"]
+    lane: oci-loop
+    profile: auto
+    night: true
+    source: "apps/api/src/modules/mission-ideas.ts has no API test of its own; only browser and CLI tests reach it (checked at 92369f3)"
+    notes: "Tests only: add one new file and change nothing under apps/api/src. Drive the real server routes. Cover: create with expectedRevision 0 then edit; the same save sent twice answers the same idea; a stale expectedRevision answers 409; a bad id, an empty title, a non-HTTP link and a link with credentials answer 400; a FAKE-*-not-real secret in a field is stored redacted; GET /api/mission-ideas/task-links answers 403 without tasks.read. If the code behaves differently, test what it does and say so in the PR body. Full gates: a window of at least 120 minutes."
+    acceptance:
+      commands:
+        - run: "pnpm install --offline --frozen-lockfile"
+          replaySafe: true
+          timeoutSec: 900
+          criterion: "Dependencies install offline from the pre-filled store."
+        - run: "pnpm typecheck"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace type-checks."
+        - run: "pnpm lint"
+          replaySafe: true
+          timeoutSec: 1800
+          criterion: "The workspace lints clean."
+        - run: "pnpm test"
+          replaySafe: true
+          timeoutSec: 5400
+          criterion: "Every unit test passes."
+        - run: "test -f apps/api/test/mission-ideas.test.ts"
+          replaySafe: true
+          timeoutSec: 15
+          criterion: "The new test file exists."
+        - run: "pnpm --filter @agent-plane/api exec vitest run test/mission-ideas.test.ts"
+          replaySafe: true
+          timeoutSec: 600
+          criterion: "The new tests run and pass."
+      writable:
+        - "node_modules"
+        - "apps/api/node_modules"
+        - "apps/web/node_modules"
+        - "packages/core/node_modules"
+        - "packages/adapters/node_modules"
+        - "eval/node_modules"
+        - file: apps/api/test/mission-ideas.test.ts
 
   # ── Stage 5: make it an Agentic OS ──────────────────────────────────────────────────
   - id: p1-0-codex-fallback
