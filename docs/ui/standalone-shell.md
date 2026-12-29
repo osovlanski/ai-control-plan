@@ -52,7 +52,16 @@ Scheduled are short lists there, and what you pick opens in the main area
 (`#/missions/board/ideas/:id`, `#/missions/board/scheduled/:id`). The column starts closed on the
 home and open beside a mission, and each stays the way you left it in this browser
 (`agentic-os.mission-history-panel.v1`). At 760px and under it is a sheet over the page that
-Escape, or going somewhere, puts away. The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Open all.
+Escape, or going somewhere, puts away.
+
+Since 2026-12-29 the column has a search and a foot with three words. **Find a mission** takes words in any order from the goal, or
+the ID, and searches the archive when that is open. **Select** turns the rows into tick boxes, and a mission that runs or waits for you
+has none. **Clean up** is the same with the old ones already ticked: a month and older, or never started and cancelled, never a
+pinned one, so you see what goes before it goes. **Archived** opens the archive in place of the list, and gives missions back.
+Pins and the archive are kept in this browser only, and the menu says so where you archive. Nothing here deletes a mission or
+tells the plane anything. [Pictures](assets/missions-menu/README.md).
+
+The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Open all.
 
 Since Glass PR 7 (2026-12-26) **Mission ideas** is three rows of glass drops, one drop for each idea. An idea
 is small and frosted at first, clearer while it needs clarification, and large, clear and lit when it is ready
@@ -107,7 +116,7 @@ this workspace. That is read from the plane once, when the page opens, wherever 
 
 | Surface | First step | Later boundary |
 | --- | --- | --- |
-| History | Existing tasks: what needs you and what runs first, then by day, then those never started. A finished row is its title alone; task IDs are not shown | Pagination/search API when scale warrants it |
+| History | Existing tasks: what needs you and what runs first, then by day, then those never started. A finished row is its title alone; task IDs are not shown. Search runs over the list that the board already read | Pagination/search API when scale warrants it |
 | Transcript | Persisted goal, readable normalized events, session ownership and timestamps; bounded recent window with full evidence link; flag-gated follow-ups read back from the input ledger with their delivery state | Attachments and a delivery receipt per provider turn |
 | Updates | Existing authenticated SSE invalidates canonical reads; periodic reconciliation and reconnect refresh | Resumable event cursor and heartbeat protocol |
 | Composer | Shared goal form, automatic routing, preview then start; persistent draft within mounted mode; flag-gated session-addressed send reusing one client message id | Attachments; a finished conversation experience |

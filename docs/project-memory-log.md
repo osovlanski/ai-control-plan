@@ -1942,6 +1942,14 @@ A new repository-bound `runAs: agent` task (`AG-mxj42pck5`) routed to Claude, co
 - Kept: Refresh, History, every mission link, paused schedules, copies with their count, Autopilot windows, the scheduler-off banner and the once-a-minute read. Still no writes.
 - The picture comes from `apps/web/orbit/ring.py`. Its `RADIUS / SCALE` and `RING` in `day-clock.ts` are one number.
 
+## 2026-12-29: the Missions menu finds, ticks and puts away
+
+- itay asked for a side menu that can select, group in projects and clean up old missions. He said yes to the part that needs no server change: search, select and clean-up. Projects, new names, one archive for every device and delete need the plane, and stay a mockup.
+- Clean up is not a screen of its own. It is Select with the old rows already ticked, so there is one panel and one action, and you see what goes. `picksOf` in `missionMenu.ts` decides what one press ticks: never a mission that runs or waits for you, and never a pinned one except under All.
+- The archive is still `historyPrefs.ts`: per browser, a hidden row and nothing more. The words say so where you archive ("in this browser only. Nothing is deleted."), because a clean-up reads like a delete. Keep them until the plane holds the archive.
+- The archive opens in place of the list. It was a group at the end of a long list, where nobody found it.
+- Escape takes one step back: out of picking, out of the search, then out of the menu.
+
 ## 2026-12-26: Processes is a tube of light for each mission (Glass PR 8)
 
 - itay said yes to it as one of the last three pages of the glass design. No plane change: a tube is drawn from the runs' own start and end, which Processes already reads.
