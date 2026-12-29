@@ -38,7 +38,7 @@ export interface SizeTableEvidence {
 /** The id without what is not the version: a release date at its end, and the long-context mark. */
 const plainId = (id: string) => id.trim().toLowerCase().replace(/\[1m\]$/, "").replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
 /** An id that carries its version. An alias, or a runtime that only answers "default", says nothing about it. */
-const isExact = (id: string) => /\d/.test(id);
+const isExact = (id: string) => /\d/.test(plainId(id));
 
 const VERSIONED = /^([a-z]+(?:-[a-z]+)*)-(\d{1,3})(?:[.-](\d{1,2}))?((?:-[a-z][a-z0-9]*)*)$/;
 /** `claude-opus-5-6` and `gpt-6.2-sol`: the line is everything but the version. */

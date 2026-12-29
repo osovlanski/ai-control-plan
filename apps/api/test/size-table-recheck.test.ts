@@ -23,10 +23,13 @@ async function boot(assistants: Record<string, AssistantConfig>) {
   db.prepare("INSERT INTO tasks (id, goal, envelope, created_at, updated_at) VALUES ('t', 'g', '{}', ?, ?)").run(ON, ON);
 }
 const FAKE_CLAUDE: AssistantConfig = { provider: "fake", options: { harness: "claude-code", models: [{ id: "opus" }, { id: "sonnet" }] } };
-function run(assistant: string, requested: string | null, served: string | null, when: Date, refused = false) {
+function run(assistant: string, requested: string | null, served: string | null, when: Date, outcome?: "refused" | "worked" | "failed") {
   const id = `r${++runs}`;
   db.prepare("INSERT INTO runs(id, task_id, assistant_id, state, started_at, model_requested, model_resolved) VALUES (?, 't', ?, 'COMPLETED', ?, ?, ?)").run(id, assistant, when.toISOString(), requested, served);
-  if (refused) db.prepare("INSERT INTO events(run_id, seq, ts, type, payload) VALUES (?, 1, ?, 'error', ?)").run(id, when.toISOString(), JSON.stringify({ code: "model_not_in_accessible_catalog" }));
+  const event = (seq: number, type: string, payload: object) =>
+    db.prepare("INSERT INTO events(run_id, seq, ts, type, payload) VALUES (?, ?, ?, ?, ?)").run(id, seq, when.toISOString(), type, JSON.stringify(payload));
+  if (outcome === "refused") event(1, "error", { code: "model_not_in_accessible_catalog" });
+  if (outcome) event(2, "run.ended", { ok: outcome === "worked" });
 }
 async function tables(): Promise<SizeTableRecheck[]> {
   const res = await built.app.inject({ method: "GET", url: "/api/models", headers: { authorization: `Bearer ${readCredential(credentialPath(config.dir)).secrets.at(-1)!.secret}` } });
@@ -64,11 +67,20 @@ it("reads what the latest run of each row was served, and not a run from before 
 
 it("marks a fixed Codex id that the account refused or that left the list", async () => {
   await boot({ x: { provider: "fake", options: { harness: "codex", models: [{ id: "gpt-6.2-sol" }, { id: "gpt-6.3-sol" }] } } });
-  run("x", "gpt-6.2-sol", null, at(1), true);
+  run("x", "gpt-6.2-sol", null, at(1), "refused");
   const all = await tables();
   expect(all.map((t) => t.harness)).toEqual(["codex"]);
   expect(row(all, "codex", "small").recheck).toEqual([{ reason: "model-gone" }]);
   expect(row(all, "codex", "normal").recheck).toEqual([{ reason: "newer-version-offered", model: "gpt-6.3-sol" }, { reason: "model-gone" }]);
+
+  run("x", "gpt-6.2-sol", null, at(1.2), "failed"); // failed for another reason: it proves nothing
+  expect(row(await tables(), "codex", "hard").recheck.map((r) => r.reason)).toContain("model-gone");
+  run("x", "gpt-6.2-sol", null, at(1.4), "worked"); // Codex never says what it served
+  for (const size of ["normal", "hard"]) {
+    expect(row(await tables(), "codex", size)).toMatchObject({ recheck: [{ reason: "newer-version-offered" }], unknown: ["served-model"] });
+  }
+  run("x", "gpt-6.2-sol", null, at(1.6), "refused");
+  expect(row(await tables(), "codex", "hard").recheck.map((r) => r.reason)).toContain("model-gone");
 });
 
 it("takes the operator's record of the account's list while it is fresh", async () => {
@@ -76,6 +88,8 @@ it("takes the operator's record of the account's list while it is fresh", async 
     accountCatalog: { account: "own", accountKind: "subscription", runAs: "plane", observedAt: at(0).toISOString(), expiresAt: at(3).toISOString(), models: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.4-sol"] } } });
   config.accounts = { ...DEFAULT_ACCOUNTS, groups: { own: { provider: "openai", limit: 1, members: [{ assistant: "x", runAs: "plane" }] } } };
   const normal = row(await tables(), "codex", "normal");
+  config.assistants.x!.accountCatalog!.models = [];
+  for (const r of (await tables())[0]!.rows) expect(r.recheck).toEqual([{ reason: "model-gone" }]); // the account offers nothing
   clock = at(4);
   const later = row(await tables(), "codex", "normal");
   expect([normal.recheck, later.recheck, later.unknown]).toEqual([[{ reason: "newer-version-offered", model: "gpt-6.4-sol" }], [], ["served-model", "newer-version"]]);

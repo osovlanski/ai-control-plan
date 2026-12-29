@@ -40,7 +40,9 @@ describe("which rows of a size table need a new check", () => {
   });
 
   it("does not learn a model from an answer without a version", () => {
-    expect(read("claude-code", [claude({ latest: { small: { served: "sonnet" } }, served: ["sonnet"] })]).small!.unknown).toContain("served-model");
+    for (const served of ["sonnet", "sonnet[1m]"]) {
+      expect(read("claude-code", [claude({ latest: { small: { served } }, served: [served] })]).small, served).toEqual({ recheck: [], unknown: ["served-model", "newer-version"] });
+    }
   });
 
   it("marks a newer version of the same line, also when only a run shows it", () => {
@@ -58,6 +60,7 @@ describe("which rows of a size table need a new check", () => {
   it("marks a model that left the list, or that the account refused", () => {
     expect(read("codex", [codex({ listed: ["gpt-6.2-sol"] })])).toEqual({ small: { recheck: ["model-gone"], unknown: [] }, normal: CLEAN, hard: CLEAN });
     expect(read("codex", [codex({ listed: ["gpt-6.2-sol"] }), codex()]).small).toEqual(CLEAN); // another assistant still lists it
+    expect(read("codex", [codex({ listed: [] })]).small!.recheck).toEqual(["model-gone"]); // an account that offers nothing
     expect(read("codex", [codex({ latest: { small: { refused: true } } })]).small).toEqual({ recheck: ["model-gone"], unknown: ["served-model"] });
   });
 
