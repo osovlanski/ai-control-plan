@@ -4,7 +4,7 @@ import { decideTaskSize, MAX_SMALL_TASK_CHARS, readTaskSize, sizeOf, sizeRow } f
 const read = (goal: string, more: Partial<Parameters<typeof readTaskSize>[0]> = {}) =>
   readTaskSize({ goal, constraints: [], profile: "auto", ...more });
 
-describe("which tasks are small and low-risk (task-size-v2)", () => {
+describe("which tasks are small and low-risk (task-size-v3)", () => {
   it.each([
     ["Fix the typo in the header", "mechanical-edit"],
     ["Rename getUser to fetchUser in the profile card", "mechanical-edit"],
@@ -69,14 +69,14 @@ describe("the rule on one assistant", () => {
   const intent = { goal: "Fix the typo in the header", constraints: [], profile: "auto" as const };
   const offered = ["opus", "sonnet", "haiku"];
   it("names the small-task model only where the harness has one and the assistant offers it", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v2", size: "small", small: true, rule: "mechanical-edit", selector: "sonnet" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v3", size: "small", small: true, rule: "mechanical-edit", selector: "sonnet" });
     expect(decideTaskSize({ intent, harness: "claude-code", offered: ["opus"] })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "codex", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "constructor", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: undefined, offered })).toBeUndefined();
   });
   it("goes back to the default once the work showed it was not small", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v2", size: "normal", small: false, rule: "checks-failed" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v3", size: "normal", small: false, rule: "checks-failed" });
   });
   it("uses the operator's own rows over the table, and only for a model the assistant offers", () => {
     const own = { small: { model: "haiku" }, hard: { model: "fable" } };
@@ -88,15 +88,17 @@ describe("the rule on one assistant", () => {
     expect(sizeRow("cursor", "hard", own)).toEqual({ effort: "high" });
   });
   it("gives a Codex level only together with the model it belongs to", () => {
-    const codex = { harness: "codex", offered: ["default", "gpt-6-luna", "gpt-6.3-astra"], level: "medium" as const };
+    const codex = { harness: "codex", offered: ["default", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"], level: "medium" as const };
     const hard = { ...intent, goal: "Investigate why the page loads slowly" };
     expect(decideTaskSize({ intent, ...codex })).toMatchObject({ size: "small", selector: "gpt-6-luna", effort: "high" });
-    expect(decideTaskSize({ intent: hard, ...codex, level: "high" })).toMatchObject({ size: "hard", selector: "gpt-6.3-astra", effort: "low" });
-    // The model of a normal task is not offered: the default runs, at its own level.
-    const normal = decideTaskSize({ intent: { ...intent, goal: "Refactor the parser module" }, ...codex });
-    expect(normal).toMatchObject({ size: "normal" });
-    expect(normal).not.toHaveProperty("selector");
-    expect(normal).not.toHaveProperty("effort");
+    expect(decideTaskSize({ intent: hard, ...codex, level: "high" })).toMatchObject({ size: "hard", selector: "gpt-6.2-sol", effort: "high" });
+    // Sol is not offered: the default runs normal and hard work, at its own level.
+    for (const [goal, size] of [["Refactor the parser module", "normal"], [hard.goal, "hard"]] as const) {
+      const other = decideTaskSize({ intent: { ...intent, goal }, ...codex, offered: ["default", "gpt-6-luna", "gpt-6.3-astra"] });
+      expect(other).toMatchObject({ size });
+      expect(other).not.toHaveProperty("selector");
+      expect(other).not.toHaveProperty("effort");
+    }
     // An adapter that takes no level with the model still gets the model.
     expect(decideTaskSize({ intent, harness: "codex", offered: codex.offered })).not.toHaveProperty("effort");
     // Another profile, and a request for speed, say the level themselves. An operator's row comes before the table.

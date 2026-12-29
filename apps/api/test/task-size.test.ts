@@ -31,7 +31,7 @@ describe("small, low-risk tasks run on the lighter model", () => {
     const route = await call("POST", `/api/tasks/${small}/route`, {});
     expect(route.body.explanation ?? route.body).toMatchObject({
       modelSelection: { selector: "sonnet", source: "task-size" },
-      taskSize: { version: "task-size-v2", small: true, rule: "mechanical-edit", selector: "sonnet" },
+      taskSize: { version: "task-size-v3", small: true, rule: "mechanical-edit", selector: "sonnet" },
     });
     if (enabled) {
       const composed = await call("POST", `/api/tasks/${small}/compose`, {});
@@ -143,7 +143,7 @@ describe("small, low-risk tasks run on the lighter model", () => {
 
   it("starts Codex on the model of the size, at the level of that model", async () => {
     await boot({ assistants: codex(), configure: on });
-    for (const [goal, model, effort] of [[SMALL, "gpt-6-luna", "high"], [LARGE, "gpt-6.2-sol", "medium"], ["Investigate why the page loads slowly", "gpt-6.3-astra", "low"]] as const) {
+    for (const [goal, model, effort] of [[SMALL, "gpt-6-luna", "high"], [LARGE, "gpt-6.2-sol", "medium"], ["Investigate why the page loads slowly", "gpt-6.2-sol", "high"]] as const) {
       const id = task(goal);
       await run(id);
       expect(launched(id), goal).toEqual({ model, effort, source: "applied" });
