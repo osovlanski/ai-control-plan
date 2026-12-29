@@ -64,9 +64,25 @@ export function assetSurfaceProblem(asset: Pick<ComposerAsset, "kind" | "compati
   return undefined;
 }
 
+// Hebrew vowel points and accents sit inside a word, so they are dropped. The marks between them in the
+// block (maqaf, paseq, sof pasuq, nun hafukha) are punctuation and split words like any other.
+const HEBREW_POINTS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g;
+
+/** Space-separated words of a-z, 0-9 and Hebrew letters. A change of script is a word boundary, so "ה-DIY" and "הDIY" read alike. */
+function intentWords(text: string) {
+  return " " + text
+    .replace(/[\uFB1D-\uFB4F]/g, form => form.normalize("NFKD")) // letters stored together with their points
+    .replace(HEBREW_POINTS, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u05D0-\u05EA]+/g, " ")
+    .replace(/(?<=[a-z0-9])(?=[\u05D0-\u05EA])|(?<=[\u05D0-\u05EA])(?=[a-z0-9])/g, " ")
+    .trim() + " ";
+}
+
+/** Whole words and phrases only: no stemming and no Hebrew prefix guessing. An agent lists the forms it needs. */
 export function installedIntentMatches(tags: readonly string[], goal: string) {
-  const words = " " + goal.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
-  return sortedUnique(tags.filter(tag => words.includes(" " + tag.replace(/-/g, " ") + " ")));
+  const words = intentWords(goal);
+  return sortedUnique(tags.filter(tag => words.includes(intentWords(tag))));
 }
 
 function hardFilter(asset: ComposerAsset, inputs: ComposerInputs, harness: Harness): { filter?: AssetFilterName; detail: string[]; allowlisted: boolean; optIn?: ComposerOptIn } {

@@ -11,7 +11,11 @@ agent = dict(id='diy', name='DIY', version='1.0.0', intentTags=['home project'],
              askFirst=[], settings={}, secretRefs=[], storage=dict(engine='sqlite', migrations=['projects']),
              schedules=[dict(cron='0 9 * * *', prompt='Review')], surfaces=['project-plan'])
 check.validate(agent)
-for bad in [dict(id='../escape'), dict(tools=[dict(tool, effect='exec')]),
+check.validate({**agent, 'intentTags': ['הוצאות', 'תיק השקעות', 'עובר-ושב', 'etf ישראלי', 'א' * 80]})
+for tag in ['הוֹצאות', 'הוצאות ', 'תיק  השקעות', 'תיק־השקעות', 'расходы', 'Home', 'א' * 81]:
+    assert not check.is_valid({**agent, 'intentTags': [tag]}), tag
+for bad in [dict(id='הוצאות'), dict(tools=[dict(tool, name='diy.הוצאות')]), dict(surfaces=['הוצאות']),
+            dict(id='../escape'), dict(tools=[dict(tool, effect='exec')]),
             dict(secretRefs=[dict(type='env', name='KEY', value='FAKE-key-not-real')]),
             dict(storage=dict(engine='sqlite', migrations=['DROP TABLE x']))]:
     assert not check.is_valid({**agent, **bad})

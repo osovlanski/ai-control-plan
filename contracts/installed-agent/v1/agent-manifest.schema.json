@@ -8,7 +8,7 @@
     "id": {"$ref":"#/$defs/id"},
     "name": {"$ref":"#/$defs/text"},
     "version": {"type":"string","pattern":"^[0-9]+[.][0-9]+[.][0-9]+$","maxLength":32},
-    "intentTags": {"type":"array","uniqueItems":true,"minItems":1,"maxItems":32,"items":{"type":"string","pattern":"^[a-z0-9]+(?:[ -][a-z0-9]+)*$","maxLength":80}},
+    "intentTags": {"type":"array","uniqueItems":true,"minItems":1,"maxItems":32,"items":{"type":"string","pattern":"^[a-z0-9\u05D0-\u05EA]+(?:[ -][a-z0-9\u05D0-\u05EA]+)*$","maxLength":80}},
     "tools": {"type":"array","minItems":1,"maxItems":64,"items":{
       "type":"object","additionalProperties":false,
       "required":["name","description","params","examples","effect"],
