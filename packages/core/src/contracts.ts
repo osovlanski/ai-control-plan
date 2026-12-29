@@ -298,7 +298,10 @@
 // blocked or skipped and did not move the size. High-risk work is no longer `hard` by itself (`task-size-v4`); its review is.
 // 2.68 (additive, no migration): the routing explanation may carry `taskClear` (`task-clear-v1`): whether the task is clear, each
 // of its six signals with the rule that read it, and the model a clear rule would have asked for. A shadow: it changes no choice.
-export const CONTROL_PLANE_API_VERSION = "2.68";
+// 2.69 (additive, no migration): `GET /api/models` also answers `sizeTables`: for each table that names a model by task size, the
+// date of its last check, and for each row why it needs a new one (`recheck`) and what the stored records do not show
+// (`unknown`). It reads stored records only and changes no choice.
+export const CONTROL_PLANE_API_VERSION = "2.69";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

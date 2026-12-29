@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
-import { api, type CatalogModel, type ModelPriceProposal } from "../api.js";
+import { api, type CatalogModel, type ModelPriceProposal, type SizeTableRecheck } from "../api.js";
 import { Button, Card } from "../ui.jsx";
-import { currentScores, latestPrice, modelName, priceText, scoreCredits, scoresByEffort, scoreText, splitCatalog } from "./model-catalog.js";
+import { currentScores, latestPrice, modelName, priceText, scoreCredits, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
 
 const day = (iso: string) => iso.slice(0, 10);
 const None = ({ what }: { what: string }) => <span className="model-none"><span aria-hidden="true">—</span><span className="sr-only">{what}</span></span>;
@@ -136,15 +136,36 @@ function ModelTable({ models, label }: { models: CatalogModel[]; label: string }
   );
 }
 
+/** Which models the plane picks by task size, and which of those picks a person should check again. Open only when one needs it. */
+function SizeTables({ tables }: { tables: SizeTableRecheck[] }) {
+  const rows = sizeRows(tables);
+  const stale = rows.filter((row) => row.recheck).length;
+  if (!rows.length) return null;
+  return (
+    <details className="catalog-disclosure size-tables" open={stale > 0}>
+      <summary>Models by task size{stale > 0 && ` · ${stale} to recheck`}</summary>
+      <ul>
+        {rows.map((row) => (
+          <li key={row.key}>
+            <strong>{row.name}</strong>{row.recheck && <> <span className="size-recheck">Recheck</span></>}
+            <div>Checked with <code>{row.checkedModel}</code> on {row.checkedOn}. {row.note}</div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** The one read of the model catalog. The page holds it, so prices that wait for a person show on every visit. */
 export function useModelCatalog() {
   const [proposals, setProposals] = useState<ModelPriceProposal[]>([]);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
+  const [sizeTables, setSizeTables] = useState<SizeTableRecheck[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = () => {
-    void api.models().then((r) => { setModels(r.models); setProposals(r.priceProposals ?? []); setError(null); })
+    void api.models().then((r) => { setModels(r.models); setProposals(r.priceProposals ?? []); setSizeTables(r.sizeTables ?? []); setError(null); })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   };
   useEffect(load, []);
@@ -156,14 +177,14 @@ export function useModelCatalog() {
     finally { setBusy(false); }
   };
   const approved = (next: ModelPriceProposal[]) => { setProposals(next); load(); };
-  return { models, proposals, error, busy, refresh, approved };
+  return { models, proposals, sizeTables, error, busy, refresh, approved };
 }
 
 /**
  * K7 model catalog: evidence, never a ranking. One line per model; the scores by effort and every stored record with
  * its provenance open from that line. Provider discovery remains the authority for which assistant can serve a model.
  */
-export function ModelCatalogCard({ catalog: { models, error, busy, refresh } }: { catalog: ReturnType<typeof useModelCatalog> }) {
+export function ModelCatalogCard({ catalog: { models, sizeTables, error, busy, refresh } }: { catalog: ReturnType<typeof useModelCatalog> }) {
   const { current, earlier } = splitCatalog(models ?? []);
   const credits = scoreCredits(models ?? []);
 
@@ -177,6 +198,7 @@ export function ModelCatalogCard({ catalog: { models, error, busy, refresh } }: 
         {error && <p>Catalog unavailable: {error}. Routing is unaffected.</p>}
         {!error && models === null && <p role="status">Reading model catalog…</p>}
         {!error && models?.length === 0 && <p>No models yet. Refresh to collect them from your agents and this workspace’s own runs.</p>}
+        <SizeTables tables={sizeTables} />
         {current.length > 0 && <ModelTable models={current} label="Models" />}
         {earlier.length > 0 && (
           <details className="catalog-disclosure">

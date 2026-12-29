@@ -1,4 +1,5 @@
-import type { CatalogModel } from "../api.js";
+import type { CatalogModel, SizeTableRecheck } from "../api.js";
+import { RUNTIMES } from "./app-reach.js";
 
 /** What the model table shows of `GET /api/models`. It groups and formats served facts; it never ranks a model. */
 type Prior = NonNullable<CatalogModel["benchmarkPriors"]>[number];
@@ -77,4 +78,29 @@ export function scoresByEffort(model: CatalogModel): Array<{ effort: string } & 
 /** Every publisher credited by a score in the catalog, once each. */
 export function scoreCredits(models: CatalogModel[]): string[] {
   return [...new Set(models.flatMap((m) => m.benchmarkPriors ?? []).flatMap((p) => p.provenance.attribution ?? []))];
+}
+
+type SizeRow = SizeTableRecheck["rows"][number];
+const UNKNOWN: Record<SizeRow["unknown"][number], string> = {
+  "served-model": "which model it really ran on", "newer-version": "whether a newer version is out", "still-offered": "whether the model is still offered",
+};
+
+/** Why a row needs a new check, in words, or what is not known about it. The plane decides both. */
+export function sizeRowNote(row: SizeRow): string {
+  const why = row.recheck.map(({ reason, model }) => ({
+    "served-model-changed": `It now runs ${model}.`,
+    "newer-version-offered": `${model} is out.`,
+    "model-gone": "The model is no longer offered.",
+    "check-too-old": "That check is over 60 days old.",
+  })[reason]);
+  const unknown = row.unknown.map((fact) => UNKNOWN[fact]);
+  return [...why, unknown.length ? `Unknown: ${unknown.join(", ")}.` : ""].filter(Boolean).join(" ") || "Nothing changed.";
+}
+
+/** Every row of every table, the ones that need a new check first. */
+export function sizeRows(tables: SizeTableRecheck[]) {
+  return tables.flatMap(({ harness, checkedOn, rows }) => rows.map((row) => ({
+    key: `${harness}:${row.size}`, name: `${RUNTIMES[harness] ?? harness}, ${row.size} tasks`, checkedModel: row.checkedModel, checkedOn,
+    recheck: row.recheck.length > 0, note: sizeRowNote(row),
+  }))).sort((a, b) => Number(b.recheck) - Number(a.recheck));
 }

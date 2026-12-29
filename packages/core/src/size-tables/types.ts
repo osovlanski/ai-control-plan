@@ -9,7 +9,7 @@ export type SizeTable = Readonly<Record<TaskSizeName, Readonly<SizeRow>>>;
 /** The rows an operator changed for one assistant (`models.taskSizes`). */
 export type SizeTableOverrides = Partial<Record<TaskSizeName, Partial<SizeRow>>>;
 
-/** When a table was last checked, and the exact model each of its rows ran on then. A record only: it decides nothing. */
+/** When a table was last checked, and the exact model each of its rows ran on then. A record only: it decides nothing (`recheck.ts` compares it with what runs). */
 export interface SizeTableCheck {
   /** `YYYY-MM-DD`. */
   on: string;

@@ -53,3 +53,33 @@ test("one line per model, with effort scores, sources and earlier models on dema
     await page.screenshot({ path: info.outputPath(`catalog-${width}.png`), fullPage: true });
   }
 });
+
+test("a row of the model table that needs a new check says so, and the rest stays folded away", async ({ context }, info) => {
+  const clock = new Clock();
+  clock.current = new Date("2026-12-30T07:00:00Z");
+  const rig = await boot(4403, "size-tables", { [A]: { provider: "fake", options: { harness: "claude-code", models: [{ id: "opus" }, { id: "sonnet" }] } } }, clock, undefined, undefined, []);
+  try {
+    const page = await rig.openApp(context);
+    const open = async () => {
+      await page.getByRole("link", { name: "Agents", exact: true }).click();
+      await page.getByRole("tab", { name: "Models", exact: true }).click();
+    };
+    await showDiagnostics(page);
+    await open();
+    const tables = page.locator(".size-tables");
+    await expect(tables.locator("summary")).toHaveText("Models by task size");
+    await expect(tables.getByRole("listitem").first()).toBeHidden();
+
+    rig.db.prepare("INSERT INTO tasks (id, goal, envelope, created_at, updated_at) VALUES ('AG-9','g','{}','t','t')").run();
+    rig.db.prepare("INSERT INTO runs (id, task_id, assistant_id, state, started_at, model_requested, model_resolved) VALUES ('r9','AG-9',?,'COMPLETED','2026-12-30T06:00:00Z','sonnet','claude-sonnet-5-7')").run(A);
+    await page.reload();
+    await open();
+    await expect(tables.locator("summary")).toHaveText("Models by task size · 1 to recheck");
+    await expect(tables.getByRole("listitem").first()).toContainText("Claude Code, small tasks RecheckChecked with claude-sonnet-5-6 on 2026-12-29. It now runs claude-sonnet-5-7.");
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`size-tables-${width}.png`), fullPage: true });
+    }
+  } finally { await rig.close(); }
+});

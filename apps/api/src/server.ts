@@ -65,6 +65,7 @@ import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
+import { sizeTableRechecks } from "./modules/size-table-recheck.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
 import { TaskStatusReader, type TaskStatusInput } from "./modules/task-status.js";
@@ -734,6 +735,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     models: modelCatalog.list(),
     refreshes: modelCatalog.refreshes(10),
     priceProposals: modelCatalog.priceProposals(),
+    sizeTables: sizeTableRechecks({ db, config, registry, now }),
   }));
 
   // Provider Lab is read-only here: the UI reads the scheduled experiment summary;

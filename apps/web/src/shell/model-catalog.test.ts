@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogModel } from "../api.js";
-import { currentScores, latestPrice, modelName, priceText, scoresByEffort, scoreText, splitCatalog } from "./model-catalog.js";
+import { currentScores, latestPrice, modelName, priceText, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
 
 type Prior = NonNullable<CatalogModel["benchmarkPriors"]>[number];
 const at = (observedAt: string) => ({ source: "manual", tier: "manual" as const, observedAt });
@@ -52,5 +52,20 @@ describe("model catalog view", () => {
       { effort: "max", general: "65", coding: null, speed: null },
     ]);
     expect(scoresByEffort(model("x", { benchmarkPriors: [prior("general", 40)] }))[0]!.effort).toBe("not stated");
+  });
+});
+
+describe("models by task size", () => {
+  const row = (size: "small" | "normal" | "hard", over: object = {}) => ({ size, selector: null, checkedModel: "claude-opus-5-6", recheck: [], unknown: [], ...over });
+  it("puts the rows to recheck first, and says why or what is unknown", () => {
+    const rows = sizeRows([{ harness: "claude-code", checkedOn: "2026-12-29", rows: [
+      row("small"), row("normal", { unknown: ["newer-version", "still-offered"] }),
+      row("hard", { recheck: [{ reason: "served-model-changed", model: "claude-opus-5-7" }, { reason: "check-too-old" }], unknown: ["newer-version"] }),
+    ] }]);
+    expect(rows.map((r) => [r.name, r.recheck, r.note])).toEqual([
+      ["Claude Code, hard tasks", true, "It now runs claude-opus-5-7. That check is over 60 days old. Unknown: whether a newer version is out."],
+      ["Claude Code, small tasks", false, "Nothing changed."],
+      ["Claude Code, normal tasks", false, "Unknown: whether a newer version is out, whether the model is still offered."],
+    ]);
   });
 });
