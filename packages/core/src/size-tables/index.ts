@@ -8,7 +8,7 @@
  * - A new assistant needs more than a file here: a runtime row (`runtime-kinds.ts`), an adapter, an effort
  *   ladder (`effort.ts`) and the check in `resolveTaskSizes` (`apps/api/src/config.ts`).
  */
-import { CLAUDE_CODE_SIZES } from "./claude-code.js";
+import { CLAUDE_CODE_CLEAR, CLAUDE_CODE_SIZES } from "./claude-code.js";
 import { CODEX_SIZES } from "./codex.js";
 import type { SizeRow, SizeTable, SizeTableCheck, SizeTableOverrides, TaskSizeName } from "./types.js";
 
@@ -17,6 +17,8 @@ export * from "./types.js";
 export const SIZE_TABLES: Readonly<Record<string, SizeTable>> = Object.freeze({ "claude-code": CLAUDE_CODE_SIZES.rows, codex: CODEX_SIZES.rows });
 /** When each of those tables was checked, by the same key. */
 export const SIZE_TABLE_CHECKS: Readonly<Record<string, Readonly<SizeTableCheck>>> = Object.freeze({ "claude-code": CLAUDE_CODE_SIZES.checked, codex: CODEX_SIZES.checked });
+/** The row for a clear task, by the same key. Read only by the shadow in `task-clear.ts`. */
+export const CLEAR_TASK_ROWS: Readonly<Record<string, SizeRow>> = Object.freeze({ "claude-code": CLAUDE_CODE_CLEAR });
 /** A harness without a table of its own: an effort, and no model. */
 export const PLAIN_TABLE: SizeTable = Object.freeze({ small: { effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
 

@@ -7,15 +7,16 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
+import { classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
 import { ConversationService } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
+import { projectChecksOf } from "./project-verification.js";
 import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
@@ -535,6 +536,23 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
   });
 }
 
+/**
+ * Whether the task is clear, for the record only: no choice reads it. Left out where the clear rule would not
+ * apply at all: a review, a fix round of one, the agent user's work and cost routing.
+ */
+function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskClearShadow | undefined {
+  const { taskId, needsAgentUser, repoPathAllowed } = inputs.request;
+  const { intent } = inputs;
+  if (deps.config.models.costRouting || needsAgentUser || fixBaseCommit(deps.db, taskId) || reviewedIntent(deps.db, taskId)) return undefined;
+  const manifest = candidate.manifest;
+  if (!manifest) return undefined;
+  return shadowTaskClear({
+    intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
+    projectChecks: intent.repository && repoPathAllowed ? projectChecksOf(intent.repository.path) : undefined,
+    free: !intent.overrides?.model && !history,
+  });
+}
+
 /** The level the profile rule picks, for an adapter that takes its effort with the model. Undefined for any other. */
 export function modelEffortLevel(manifest: Pick<CapabilityManifest, "harness">, intent: Pick<TaskIntent, "goal" | "constraints" | "profile" | "planPart">, history?: TaskHistory): TaskEffortLevel | undefined {
   return manifest.harness?.modelEffort === true ? effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), sizeOf(intent, history)).level : undefined;
@@ -571,6 +589,7 @@ export function explainRoute(
   const candidate = inputs.candidates.find(c => c.id === base.chosen);
   const accountModel = candidate?.accountModel;
   const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, past) : undefined;
+  const taskClear = candidate ? taskClearFor(deps, inputs, candidate, past.history) : undefined;
   const picked = pickModel({
     "task-override": intent.overrides?.model,
     "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen
@@ -590,6 +609,7 @@ export function explainRoute(
     ...(inputs.remainingUsd !== undefined ? { remainingUsd: inputs.remainingUsd } : {}),
     ...(accountModel ? { accountModel } : {}),
     ...(taskSize ? { taskSize } : {}),
+    ...(taskClear ? { taskClear } : {}),
     ...(recommendation ? { modelRecommendation: recommendation } : {}),
     ...(dispatch ? { dispatchId: options.dispatchId, continuation: dispatch.checkpoint_id ? { kind: 'checkpoint', checkpointId: dispatch.checkpoint_id } : { kind: 'fresh' } } : {}),
     ...(continuation ? { contextContinuation: {

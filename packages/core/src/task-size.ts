@@ -80,6 +80,8 @@ const HARD = new RegExp([
   String.raw`^(?:please\s+)?design\s`,
   he("עיצוב מחדש|ארכיטקטור|חקור|תחקור|לחקור|חקיר|דבג|מרוץ|לפעמים|ביצועים|איטי|לאט|אופטימיזצ|דליפ|בכל המערכת|בכל הקוד|מורכב|מסובך|אסטרטגי|תכנן"),
 ].join("|"), "i");
+/** Whether a text says its work needs more thinking, by the same words that make a task `hard`. */
+export const saysHardWork = (text: string): boolean => HARD.test(text.slice(0, HARD_READS_CHARS));
 /** The start of a request says what it is. The rest of a long one is not read for this. */
 const HARD_READS_CHARS = 4_096;
 
@@ -130,7 +132,7 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
   if (goal.length > MAX_SMALL_TASK_CHARS) return no("long-request");
   const constraints = intent.constraints ?? [];
   const everything = [goal, ...constraints].join("\n");
-  if (highRisk(goal, constraints)) return no("high-risk");
+  if (isHighRisk(goal, constraints)) return no("high-risk");
   if (SENSITIVE.test(everything)) return no("sensitive-area");
   if (WIDE.test(intent.planPart ? goal : everything)) return no("wide-or-hard");
   if (SEVERAL.test(goal)) return no("several-jobs");
@@ -144,7 +146,7 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
   return no("not-shown-small");
 }
 
-type SizedIntent = Parameters<typeof readTaskSize>[0];
+export type SizedIntent = Parameters<typeof readTaskSize>[0];
 
 /**
  * The high-risk words of `classifyIntentRisk` in Hebrew, which it does not read. For the model and effort only:
@@ -152,11 +154,12 @@ type SizedIntent = Parameters<typeof readTaskSize>[0];
  */
 const HIGH_RISK_HE = new RegExp(
   he("(?:ת|נ)?פרוס|פריס(?:ה|ת)|פרודקשן|(?:סביבת |שרת |מסד )(?:ה)?ייצור|(?:ת|נ)?מחק|מחוק|מוחק|מחיק(?:ה|ת)|מיגרציית (?:ה)?נתונים|דחיפה בכוח|(?:ת)?דחוף בכוח|סוד(?:ות)?|(?:פרטי|אישורי) (?:ה)?גישה") + HE_END, "i");
-const highRisk = (goal: string, constraints: readonly string[]): boolean =>
+/** A high-risk word or a high-stakes act in the request, in English or Hebrew. */
+export const isHighRisk = (goal: string, constraints: readonly string[]): boolean =>
   classifyIntentRisk(goal, [...constraints], classifyTaskV1(goal)).risk === "high" || classifyTaskV2({ goal }).highStakes !== undefined
   || HIGH_RISK_HE.test([goal, ...constraints].join("\n").slice(0, HARD_READS_CHARS));
 /** A plan's part is read by its goal alone: its constraints quote the whole request. */
-const ownConstraints = (intent: SizedIntent): string[] => (intent.planPart ? [] : (intent.constraints ?? []));
+export const ownConstraints = (intent: SizedIntent): string[] => (intent.planPart ? [] : (intent.constraints ?? []));
 
 /**
  * The size of a task. Hard work is `hard`; a task that shows it is small is `small`; the rest is `normal`,
@@ -181,7 +184,7 @@ export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
 export function sizeOfReview(work: SizedIntent): SizedTask {
   const read = sizeOf(work);
   if (read.size === "hard") return read;
-  return highRisk(work.goal.trim(), ownConstraints(work)) ? { size: "hard", rule: "high-risk" } : { size: "normal", rule: "review" };
+  return isHighRisk(work.goal.trim(), ownConstraints(work)) ? { size: "hard", rule: "high-risk" } : { size: "normal", rule: "review" };
 }
 
 /**

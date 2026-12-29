@@ -1,3 +1,4 @@
+import type { TaskClearShadow } from "./task-clear.js";
 import type { TaskSizeDecision } from "./task-size.js";
 import type { AssistantId, TaskId } from "./ids.js";
 import type { ModelRecommendation } from "./model-selection.js";
@@ -140,6 +141,11 @@ export interface RoutingExplanation {
    * model that its size table names and nothing else decides the model. With a `selector`, an unpinned run requests it.
    */
   taskSize?: TaskSizeDecision;
+  /**
+   * Whether the task is clear (`TASK_CLEAR_VERSION`, API 2.68): each signal with its rule. A shadow that no
+   * choice reads. Absent for a review, a fix round, the agent user's work and under cost routing.
+   */
+  taskClear?: TaskClearShadow;
   /** The selector priced by the routing decision, when it had a comparable estimate. */
   costModel?: string;
   remainingUsd?: number | null;

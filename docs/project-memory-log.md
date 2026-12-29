@@ -2053,3 +2053,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The size rule now also reads the high-risk words in Hebrew (`HIGH_RISK_HE`), which `classifyIntentRisk` does not. That raises only the review of such work. Approval risk still reads English alone.
 - Only a required check that ran and failed moves a task up. A run refused by blocked or skipped checks leaves the size, and the decision says `taskSize.notCounted: "checks-could-not-run"` (API 2.67). A command that exits non-zero because the tool itself is missing still counts as failed.
 - K20: 14 of 243 goals go from hard to normal as missions, none gets another review row for that. 3 Hebrew goals get the hard review row.
+
+## 2026-12-29: a "clear task" label and a results report, both change no choice (SHIPPED)
+
+- `packages/core/src/task-clear.ts` (`task-clear-v1`) reads six signals: target, scope, checks, thinking, environment, risk. All must hold. Unknown counts as not clear. A long text, or one sensitive word, does not count against a task.
+- The routing decision stores it as `taskClear` with `shadow: true` and `wouldChoose` (API 2.68). Nothing reads it to choose a model. Sonnet first on clear tasks is a later change, off by default, and only itay turns it on.
+- Whether a repository has a project check is read from its checkout's `package.json`. A run starts from origin's commit, so this is a forecast.
+- `apps/api/src/bin/model-results-report.ts` counts missions by the model, effort, size and label of their first run. It has no `pnpm` script on purpose: a changed `package.json` puts a deploy in a class that needs a manual install.

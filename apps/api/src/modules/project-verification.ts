@@ -1,9 +1,11 @@
+import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   planVerification,
   type VerificationCapability,
   type VerificationPlan,
 } from "@agent-plane/core";
-import type { WorkspaceAuthority } from "./harness/workspace-authority.js";
+import { WorkspaceAuthority } from "./harness/workspace-authority.js";
 
 /** The quick ones first: a run that ends during the tests still has their results. */
 const SCRIPT_KINDS = ["typecheck", "lint", "test"] as const;
@@ -117,4 +119,18 @@ export function planProjectVerification(
     }),
     warnings: discovery.warnings,
   };
+}
+
+/**
+ * The checks a run in this repository would get, by kind, read from its checkout. A run starts from origin's
+ * current commit, which may differ, so this is a forecast. Undefined when the metadata cannot be read.
+ */
+export function projectChecksOf(repoPath: string): string[] | undefined {
+  try {
+    const authority = new WorkspaceAuthority({ repoAllowlist: [repoPath], worktreeRoot: dirname(realpathSync(repoPath)) });
+    const { capabilities, warnings } = discoverProjectVerificationCapabilities(snapshotProjectVerification(authority, repoPath));
+    return capabilities.length === 0 && warnings.length > 0 ? undefined : capabilities.map(({ kind }) => kind);
+  } catch {
+    return undefined;
+  }
 }
