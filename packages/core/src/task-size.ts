@@ -1,6 +1,6 @@
 /**
  * How big a task is (`task-size-v2`): small, normal or hard (itay, 2026-12-25). The size is read once and
- * knows no vendor. A table per harness (`SIZE_TABLES`) turns it into a model and an effort: small, low-risk
+ * knows no vendor. A table per harness (`size-tables/`) turns it into a model and an effort: small, low-risk
  * work runs on a lighter model, hard work at a higher effort, and unsure is always `normal`.
  *
  * The line follows the vendors' own guidance. Anthropic: Sonnet for "lighter, well-scoped tasks", a
@@ -18,37 +18,12 @@ import { classifyIntentRisk } from "./composer/intent.js";
 import type { TaskIntent } from "./scheduler.js";
 import type { TaskEffortLevel } from "./effort.js";
 import { classifyTaskV1, classifyTaskV2 } from "./task-classifier.js";
+import { SIZE_TABLES, sizeRow, TASK_SIZES, type SizeTableOverrides, type TaskSizeName } from "./size-tables/index.js";
 
-/** Bump on any change to a pattern, a limit or the model table below. */
+export * from "./size-tables/index.js";
+
+/** Bump on any change to a pattern, a limit or a table in `size-tables/`. */
 export const TASK_SIZE_VERSION = "task-size-v2";
-
-export const TASK_SIZES = ["small", "normal", "hard"] as const;
-export type TaskSizeName = (typeof TASK_SIZES)[number];
-
-/** What one size runs on. A row without a model keeps the assistant's default one. */
-export interface SizeRow { model?: string; effort: TaskEffortLevel }
-export type SizeTable = Readonly<Record<TaskSizeName, Readonly<SizeRow>>>;
-/** The rows an operator changed for one assistant (`models.taskSizes`). */
-export type SizeTableOverrides = Partial<Record<TaskSizeName, Partial<SizeRow>>>;
-
-/**
- * One table per harness, because a level means something else at each vendor. Anthropic: start Opus and
- * Sonnet at medium, and raise it where checking the work matters. Nothing here goes above high: both
- * vendors keep the levels over it for a person's own choice. OpenAI: a small model at a high effort, a large
- * one at a low effort. So a Codex level belongs to its own model, and `decideTaskSize` hands both or neither.
- */
-const CLAUDE_TABLE: SizeTable = Object.freeze({ small: { model: "sonnet", effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
-const CODEX_TABLE: SizeTable = Object.freeze({
-  small: { model: "gpt-6-luna", effort: "high" }, normal: { model: "gpt-6.2-sol", effort: "medium" }, hard: { model: "gpt-6.3-astra", effort: "low" },
-});
-export const SIZE_TABLES: Readonly<Record<string, SizeTable>> = Object.freeze({ "claude-code": CLAUDE_TABLE, codex: CODEX_TABLE });
-const PLAIN_TABLE: SizeTable = Object.freeze({ small: { effort: "medium" }, normal: { effort: "medium" }, hard: { effort: "high" } });
-
-/** The row one assistant uses for a size: its harness's table, with the operator's own changes over it. */
-export function sizeRow(harness: string | undefined, size: TaskSizeName, own?: SizeTableOverrides): SizeRow {
-  const table = harness !== undefined && Object.hasOwn(SIZE_TABLES, harness) ? SIZE_TABLES[harness]! : undefined;
-  return table ? { ...table[size], ...own?.[size] } : PLAIN_TABLE[size];
-}
 
 /** A longer request carries more than one small job, or context that shows it is not one. */
 export const MAX_SMALL_TASK_CHARS = 400;
