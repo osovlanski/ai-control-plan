@@ -1,7 +1,8 @@
 /**
- * How big a task is (`task-size-v3`): small, normal or hard (itay, 2026-12-25). The size is read once and
+ * How big a task is (`task-size-v4`): small, normal or hard (itay, 2026-12-25). The size is read once and
  * knows no vendor. A table per harness (`size-tables/`) turns it into a model and an effort: small, low-risk
- * work runs on a lighter model, hard work at a higher effort, and unsure is always `normal`.
+ * work runs on a lighter model, hard work at a higher effort, and unsure is always `normal`. Risk is not
+ * difficulty: high-risk work is never small, and is hard only when it also says it is hard.
  *
  * The line follows the vendors' own guidance. Anthropic: Sonnet for "lighter, well-scoped tasks", a
  * larger model for subtle bugs, unfamiliar ground and architecture. So a task must SAY it is small:
@@ -23,7 +24,7 @@ import { SIZE_TABLES, sizeRow, TASK_SIZES, type SizeTableOverrides, type TaskSiz
 export * from "./size-tables/index.js";
 
 /** Bump on any change to a pattern, a limit or a table in `size-tables/`. */
-export const TASK_SIZE_VERSION = "task-size-v3";
+export const TASK_SIZE_VERSION = "task-size-v4";
 
 /** A longer request carries more than one small job, or context that shows it is not one. */
 export const MAX_SMALL_TASK_CHARS = 400;
@@ -39,6 +40,11 @@ export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTa
 
 /** What a routing decision records when the chosen assistant's table names a model it offers. */
 export interface TaskSizeDecision extends SizedTask {
+  /**
+   * The plane's checks refused earlier work only because required checks could not run (blocked or skipped).
+   * That says nothing about how hard the task is, so it did not move the size.
+   */
+  notCounted?: "checks-could-not-run";
   version: typeof TASK_SIZE_VERSION;
   small: boolean;
   /** The model this size runs on. Absent: the assistant's default. */
@@ -124,7 +130,7 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
   if (goal.length > MAX_SMALL_TASK_CHARS) return no("long-request");
   const constraints = intent.constraints ?? [];
   const everything = [goal, ...constraints].join("\n");
-  if (classifyIntentRisk(goal, constraints, classifyTaskV1(goal)).risk === "high" || classifyTaskV2({ goal }).highStakes) return no("high-risk");
+  if (highRisk(goal, constraints)) return no("high-risk");
   if (SENSITIVE.test(everything)) return no("sensitive-area");
   if (WIDE.test(intent.planPart ? goal : everything)) return no("wide-or-hard");
   if (SEVERAL.test(goal)) return no("several-jobs");
@@ -141,8 +147,20 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
 type SizedIntent = Parameters<typeof readTaskSize>[0];
 
 /**
- * The size of a task. High stakes and hard work are `hard`; a task that shows it is small is `small`; the
- * rest is `normal`. Work that was already tried and fell short moves up one size. A plan's part is read by
+ * The high-risk words of `classifyIntentRisk` in Hebrew, which it does not read. For the model and effort only:
+ * the risk that approvals read is not changed here.
+ */
+const HIGH_RISK_HE = new RegExp(
+  he("(?:ת|נ)?פרוס|פריס(?:ה|ת)|פרודקשן|(?:סביבת |שרת |מסד )(?:ה)?ייצור|(?:ת|נ)?מחק|מחוק|מוחק|מחיק(?:ה|ת)|מיגרציית (?:ה)?נתונים|דחיפה בכוח|(?:ת)?דחוף בכוח|סוד(?:ות)?|(?:פרטי|אישורי) (?:ה)?גישה") + HE_END, "i");
+const highRisk = (goal: string, constraints: readonly string[]): boolean =>
+  classifyIntentRisk(goal, [...constraints], classifyTaskV1(goal)).risk === "high" || classifyTaskV2({ goal }).highStakes !== undefined
+  || HIGH_RISK_HE.test([goal, ...constraints].join("\n").slice(0, HARD_READS_CHARS));
+/** A plan's part is read by its goal alone: its constraints quote the whole request. */
+const ownConstraints = (intent: SizedIntent): string[] => (intent.planPart ? [] : (intent.constraints ?? []));
+
+/**
+ * The size of a task. Hard work is `hard`; a task that shows it is small is `small`; the rest is `normal`,
+ * high-risk work too: risk asks for approvals and a stronger review, not for a stronger writer. Work that was already tried and fell short moves up one size. A plan's part is read by
  * its goal alone, so that it starts at the size its plan showed.
  */
 export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
@@ -151,20 +169,19 @@ export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
   if (small && !history) return { size: "small", rule: read.rule };
   if (small) return { size: "normal", rule: history! };
   const goal = intent.goal.trim();
-  const constraints = intent.planPart ? [] : (intent.constraints ?? []);
-  const text = [goal, ...constraints].join("\n").slice(0, HARD_READS_CHARS);
-  if (classifyIntentRisk(goal, constraints, classifyTaskV1(goal)).risk === "high" || classifyTaskV2({ goal }).highStakes) return { size: "hard", rule: "high-risk" };
+  const text = [goal, ...ownConstraints(intent)].join("\n").slice(0, HARD_READS_CHARS);
   if (HARD.test(text)) return { size: "hard", rule: "hard-work" };
   return history ? { size: "hard", rule: history } : { size: "normal", rule: read.rule };
 }
 
 /**
- * The size of a review of this work: `hard` for hard or high-stakes work, `normal` for all the rest. A review
+ * The size of a review of this work: `hard` for hard or high-risk work, `normal` for all the rest. A review
  * is never `small`: the lightest model does not judge another model's work.
  */
 export function sizeOfReview(work: SizedIntent): SizedTask {
   const read = sizeOf(work);
-  return read.size === "hard" ? read : { size: "normal", rule: "review" };
+  if (read.size === "hard") return read;
+  return highRisk(work.goal.trim(), ownConstraints(work)) ? { size: "hard", rule: "high-risk" } : { size: "normal", rule: "review" };
 }
 
 /**
@@ -177,6 +194,8 @@ export function decideTaskSize(input: {
   /** The selectors the assistant offers this task now, its default first. */
   offered: readonly string[];
   history?: TaskHistory;
+  /** Earlier checks that could not run. Kept in the answer, and never moves the size. */
+  notCounted?: TaskSizeDecision["notCounted"];
   /** Set for a review: the work it reads. The size comes from that work, because a review's own goal names only a commit. */
   reviewed?: SizedIntent;
   /** The operator's own rows for this assistant. */
@@ -194,5 +213,5 @@ export function decideTaskSize(input: {
   const selector = offers(sized.size);
   // Like `ownEffort`: another profile, and a request for speed or low cost, says the level directly.
   const effort = input.level && (input.intent.profile !== "auto" || input.level === "low" ? input.level : sizeRow(input.harness, sized.size, input.own).effort);
-  return { version: TASK_SIZE_VERSION, ...sized, small: sized.size === "small", ...(selector ? { selector, ...(effort ? { effort } : {}) } : {}) };
+  return { version: TASK_SIZE_VERSION, ...sized, small: sized.size === "small", ...(input.notCounted ? { notCounted: input.notCounted } : {}), ...(selector ? { selector, ...(effort ? { effort } : {}) } : {}) };
 }

@@ -294,7 +294,9 @@
 // 2.66 (additive, no migration): `GET /api/schedules/runs?timezone=<IANA zone>` (schedules.read) answers seven calendar days
 // from today in that zone: for each schedule the instants still planned, from the same rule that fires them, and the
 // recorded occurrences, plus each schedule's last seven. At most 96 a day of one schedule, then `more`. Stores nothing.
-export const CONTROL_PLANE_API_VERSION = "2.66";
+// 2.67 (additive, no migration): `taskSize.notCounted: "checks-could-not-run"` says that required checks of earlier work were
+// blocked or skipped and did not move the size. High-risk work is no longer `hard` by itself (`task-size-v4`); its review is.
+export const CONTROL_PLANE_API_VERSION = "2.67";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

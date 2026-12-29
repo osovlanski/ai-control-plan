@@ -2046,3 +2046,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `tools` alone never removed the question. It only removes the extra package review on Claude Code; the CLI still asked before every call. On Codex it was worse: Codex asks before every MCP call, the plane answers no MCP question, so every installed tool was refused in every approval mode, DIY's too.
 - `readTools` is the new, separate list of tools that may run without a question. The host writes it by hand, never from the manifest's `effect`. On Claude Code the PreToolUse hook answers "allow" (a deny rule still wins); on profiled Codex each tool gets `approval_mode="approve"`. It holds in a read-only run too.
 - Only Zuzim has `readTools`. DIY is unchanged by itay's limits, so its tools still ask on Claude Code and still fail on Codex. Zuzim's three write tools also fail on Codex until the plane can relay an MCP question.
+
+## 2026-12-29: risk is not difficulty, and a check that could not run is not a failure (SHIPPED)
+
+- `task-size-v4`: high-risk words and `highStakes` no longer make a mission `hard`. It is still never `small`, and hard when its text also says hard work. A review of high-risk work keeps the `hard` row: risk buys a stronger check, not a stronger writer. Approvals read `classifyIntentRisk` as before.
+- The size rule now also reads the high-risk words in Hebrew (`HIGH_RISK_HE`), which `classifyIntentRisk` does not. That raises only the review of such work. Approval risk still reads English alone.
+- Only a required check that ran and failed moves a task up. A run refused by blocked or skipped checks leaves the size, and the decision says `taskSize.notCounted: "checks-could-not-run"` (API 2.67). A command that exits non-zero because the tool itself is missing still counts as failed.
+- K20: 14 of 243 goals go from hard to normal as missions, none gets another review row for that. 3 Hebrew goals get the hard review row.

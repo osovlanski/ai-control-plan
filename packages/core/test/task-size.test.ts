@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { decideTaskSize, MAX_SMALL_TASK_CHARS, readTaskSize, sizeOf, sizeRow } from "../src/task-size.js";
+import { decideTaskSize, MAX_SMALL_TASK_CHARS, readTaskSize, sizeOf, sizeOfReview, sizeRow } from "../src/task-size.js";
 
 const read = (goal: string, more: Partial<Parameters<typeof readTaskSize>[0]> = {}) =>
   readTaskSize({ goal, constraints: [], profile: "auto", ...more });
 
-describe("which tasks are small and low-risk (task-size-v3)", () => {
+describe("which tasks are small and low-risk (task-size-v4)", () => {
   it.each([
     ["Fix the typo in the header", "mechanical-edit"],
     ["Rename getUser to fetchUser in the profile card", "mechanical-edit"],
@@ -28,7 +28,7 @@ describe("which tasks are small and low-risk (task-size-v3)", () => {
     ["Fix a small bug in the login form", "sensitive-area"],
     ["Rename a column in the schema", "sensitive-area"],
     ["תיקון קטן בהרשאות", "sensitive-area"],
-    ["שינוי קטן בפריסה", "sensitive-area"],
+    ["שינוי קטן בפריסה", "high-risk"], ["שינוי קטן בתשלום", "sensitive-area"],
     ["Rename the helper everywhere", "wide-or-hard"],
     ["Fix the race in src/queue.ts", "wide-or-hard"],
     ["Why does the page load slowly?", "wide-or-hard"],
@@ -69,14 +69,17 @@ describe("the rule on one assistant", () => {
   const intent = { goal: "Fix the typo in the header", constraints: [], profile: "auto" as const };
   const offered = ["opus", "sonnet", "haiku"];
   it("names the small-task model only where the harness has one and the assistant offers it", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v3", size: "small", small: true, rule: "mechanical-edit", selector: "sonnet" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered })).toEqual({ version: "task-size-v4", size: "small", small: true, rule: "mechanical-edit", selector: "sonnet" });
     expect(decideTaskSize({ intent, harness: "claude-code", offered: ["opus"] })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "codex", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: "constructor", offered })).toBeUndefined();
     expect(decideTaskSize({ intent, harness: undefined, offered })).toBeUndefined();
   });
   it("goes back to the default once the work showed it was not small", () => {
-    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v3", size: "normal", small: false, rule: "checks-failed" });
+    expect(decideTaskSize({ intent, harness: "claude-code", offered, history: "checks-failed" })).toEqual({ version: "task-size-v4", size: "normal", small: false, rule: "checks-failed" });
+  });
+  it("keeps in its answer that earlier checks could not run, without moving the size", () => {
+    expect(decideTaskSize({ intent, harness: "claude-code", offered, notCounted: "checks-could-not-run" })).toMatchObject({ size: "small", selector: "sonnet", notCounted: "checks-could-not-run" });
   });
   it("uses the operator's own rows over the table, and only for a model the assistant offers", () => {
     const own = { small: { model: "haiku" }, hard: { model: "fable" } };
@@ -115,7 +118,9 @@ describe("the size of a task", () => {
     ["Refactor the parser module", "normal"], ["Add a dark mode", "normal"], ["תקן את הבאג בכפתור השליחה", "normal"], ["", "normal"],
     ["Fix the failing test", "normal"], ["Review the parser", "normal"],
     ["Investigate why the page loads slowly", "hard"], ["Design the backup architecture", "hard"], ["Debug the race in the scheduler", "hard"],
-    ["Rename the field everywhere in the API", "hard"], ["Delete the production database backups", "hard"],
+    ["Rename the field everywhere in the API", "hard"], ["Delete the production database backups", "normal"],
+    ["Drop the staging analytics table", "normal"], ["Fix the typo in the deploy script", "normal"], ["Investigate the failed production deploy", "hard"],
+    ["תמחק את גיבויי הייצור", "normal"], ["תחקור למה הפריסה לייצור נכשלה", "hard"],
     ["למה הדף נטען לאט?", "hard"], ["תחקור את הבעיה בצ'אט", "hard"], ["תכנן ארכיטקטורה לגיבוי", "hard"],
   ])("%s: %s", (goal, expected) => expect(size(goal)).toBe(expected));
 
@@ -126,6 +131,26 @@ describe("the size of a task", () => {
       expect(size("Investigate the crash", history)).toBe("hard");
     }
   });
+  it("keeps risk out of a mission's size, and gives a review of high-risk work the hard row", () => {
+    const work = (goal: string, more: object = {}) => ({ goal, constraints: [], profile: "auto" as const, ...more });
+    for (const goal of ["Drop the staging analytics table", "Deploy the api", "npm publish the core package", "Fix the typo in the deploy script", "תמחק את טבלת הסטטיסטיקה", "פרוס את הגרסה לפרודקשן", "תיקון קטן בסביבת הייצור", "תחליף את הסודות הישנים"]) {
+      expect(sizeOf(work(goal)), goal).toEqual({ size: "normal", rule: "high-risk" });
+      expect(sizeOfReview(work(goal)), goal).toEqual({ size: "hard", rule: "high-risk" });
+    }
+    // Hard work stays hard, for the reason that it is hard.
+    expect(sizeOf(work("Investigate the failed production deploy"))).toEqual({ size: "hard", rule: "hard-work" });
+    expect(sizeOf(work("תחקור למה הפריסה נכשלה"))).toEqual({ size: "hard", rule: "hard-work" });
+    for (const goal of ["תוסיף מסך הגדרות", "תפרוס את הרשימה בשתי עמודות", "תעשה פריסה דו-טורית"]) expect(sizeOf(work(goal)).size, goal).toBe("normal");
+    expect(sizeOfReview(work("תוסיף מסך הגדרות"))).toEqual({ size: "normal", rule: "review" });
+    expect(sizeOfReview(work("Debug the race in the scheduler"))).toEqual({ size: "hard", rule: "hard-work" });
+    // Risk is found also where another rule answered first: a long request, best quality, a constraint.
+    expect(sizeOfReview(work(`Deploy the api. ${"Keep the page as it is. ".repeat(30)}`))).toEqual({ size: "hard", rule: "high-risk" });
+    expect(sizeOfReview(work("Deploy the api", { profile: "best-quality" }))).toEqual({ size: "hard", rule: "high-risk" });
+    expect(sizeOfReview(work("Add a dark mode", { constraints: ["Then deploy it"] }))).toEqual({ size: "hard", rule: "high-risk" });
+    expect(sizeOfReview(work("Add a dark mode"))).toEqual({ size: "normal", rule: "review" });
+    // A failed try still moves risky work up.
+    expect(sizeOf(work("Drop the staging analytics table"), "checks-failed")).toEqual({ size: "hard", rule: "checks-failed" });
+  });
   it("reads a plan's part by its goal alone, so it starts at the size its plan showed", () => {
     const constraints = ['This is part 2 of 2 of a larger request: "Investigate the race, add tests". Do only this part.'];
     expect(size("add tests for the parser", undefined, { constraints })).toBe("hard");
@@ -133,7 +158,7 @@ describe("the size of a task", () => {
   });
   it("answers quickly on a long hostile request", () => {
     const started = performance.now();
-    for (const piece of ["design ", "race ", "memory ", "בכל ", "a".repeat(50) + " "]) size(piece.repeat(20_000));
+    for (const piece of ["design ", "race ", "memory ", "בכל ", "מחק", "סביבת ", "a".repeat(50) + " "]) size(piece.repeat(20_000));
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
