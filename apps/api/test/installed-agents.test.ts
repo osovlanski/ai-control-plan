@@ -6,16 +6,16 @@ import { AdmissionBlocked } from "../src/modules/task-admission.js";
 import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
-function fixture(effect: string, packageDigest = digest) {
+function fixture(effect: string, packageDigest = digest, id = "diy") {
   const pair = {
-    packageDigest, skillId:"installed.skill:diy", serverId:"installed.diy.server",
-    manifest: {id:"diy",name:"DIY",version:"1.0.0",intentTags:["floating shelf"],
-      tools:[{name:"diy.plan",effect,description:"Plan",examples:[],params:{type:"object",properties:{}}}],
+    packageDigest, skillId:"installed.skill:" + id, serverId:"installed." + id + ".server",
+    manifest: {id,name:"DIY",version:"1.0.0",intentTags:["floating shelf"],
+      tools:[{name:id + ".plan",effect,description:"Plan",examples:[],params:{type:"object",properties:{}}}],
       settings:{},secretRefs:[],storage:{engine:"sqlite",migrations:[]},askFirst:[],
       schedules:[{cron:"0 9 * * *",prompt:"Review DIY projects"}],surfaces:[]},
   };
-  return [pair.skillId,pair.serverId].map((id,i): RegistryAsset => ({
-    id, digest, kind:i ? "mcp_server" : "skill",nativeKind:"installed-agent",installedAgent:pair,
+  return [pair.skillId,pair.serverId].map((assetId,i): RegistryAsset => ({
+    id:assetId, digest, kind:i ? "mcp_server" : "skill",nativeKind:"installed-agent",installedAgent:pair,
     enabled:true,installedAt:"2026-12-18T10:00:00Z",name:"DIY",description:"Plan",tags:[],targets:[],
     compatibility:{assistants:["claude"]},requirements:{secretRefs:[]},conflicts:[],lineage:{origin:"library"},
     ...(i ? {mcp:{transport:"stdio",command:"node",args:[packageDigest],env:{}}} : {}),
@@ -84,10 +84,10 @@ it("projects one card per complete pair with support and both exact pins", () =>
   expect(installedAppCards(assets.slice(0, 1), assets, harnesses)).toEqual([]);
 });
 
-it("advertises Codex only for the reviewed local release", () => {
-  const reviewed = reviewedAgentForAsset("installed.skill:diy")!;
+it.each(["diy", "zuzim"])("advertises Codex only for the reviewed local release of %s", id => {
+  const reviewed = reviewedAgentForAsset("installed.skill:" + id)!;
   const runtimes = (effect: string, pin: string) => {
-    const assets = fixture(effect, pin).map(a => ({ ...a, compatibility: {assistants:["codex"]} }));
+    const assets = fixture(effect, pin, id).map(a => ({ ...a, compatibility: {assistants:["codex"]} }));
     return installedAppCards(assets, assets, ["codex"])[0]!.runtimes;
   };
   expect(runtimes("read", reviewed.packageDigest)).toEqual(["codex"]);

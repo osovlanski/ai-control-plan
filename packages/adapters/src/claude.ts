@@ -250,7 +250,11 @@ export class ClaudeAdapter implements AgentAdapter {
       if (!match) return {};
       const [name, server] = match;
       const tool = input.tool_name.slice(("mcp__" + name + "__").length);
-      if (reviewedServer(server)?.tools.some(t => t.replace(".", "_") === tool)) return {};
+      const release = reviewedServer(server);
+      const reviewed = (tools?: readonly string[]) => tools?.some(t => t.replace(".", "_") === tool);
+      // Skips the CLI's own question. Its deny rules still win over a hook's "allow".
+      if (reviewed(release?.readTools)) return {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"allow" as const}};
+      if (reviewed(release?.tools)) return {};
       const deny = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"deny" as const}};
       if (signal.aborted || run.permissionPolicy.mode === "read-only") return deny;
       const answer = await this.onPermissionRequest(runId, input.tool_name,

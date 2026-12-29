@@ -2033,3 +2033,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - No stemming and no prefix guessing, by itay's decision: "הוצאות" does not match "ההוצאות". An agent lists the forms it needs.
 - A change of script starts a new word. Without that, "בDIY" would stop matching DIY, which it did while Hebrew was dropped.
 - The Registry schema puts no limit on the letters of an asset's tags, and the web app does not check tags, so neither changed.
+
+## 2026-12-29: Zuzim is a reviewed agent, and its read tools run without a question — SHIPPED
+
+- `releases` in `packages/core/src/installed-agents.ts` holds Zuzim at the digest computed from Cockpit main `1630752`, with its nine tools. A later Zuzim change in Cockpit needs a new digest here, or Codex refuses the package and Claude Code asks about each call.
+- `tools` alone never removed the question. It only removes the extra package review on Claude Code; the CLI still asked before every call. On Codex it was worse: Codex asks before every MCP call, the plane answers no MCP question, so every installed tool was refused in every approval mode, DIY's too.
+- `readTools` is the new, separate list of tools that may run without a question. The host writes it by hand, never from the manifest's `effect`. On Claude Code the PreToolUse hook answers "allow" (a deny rule still wins); on profiled Codex each tool gets `approval_mode="approve"`. It holds in a read-only run too.
+- Only Zuzim has `readTools`. DIY is unchanged by itay's limits, so its tools still ask on Claude Code and still fail on Codex. Zuzim's three write tools also fail on Codex until the plane can relay an MCP question.
