@@ -1,8 +1,10 @@
 """Draws the glass globe of the Orbit and the beads that stand for missions.
 
     python3 globe.py turn OUT_DIR [FIRST LAST STEP]   the 48 frames of one full turn
+    python3 globe.py horizon OUT_DIR                  the first frame, twice as large, for the Missions home
     python3 globe.py beads OUT_DIR                    one bead for each kind of mission state
     python3 globe.py pack IN_DIR ../src/assets/orbit  cleans, resizes and packs both into WebP
+    python3 globe.py pack-horizon IN_DIR ../src/assets/orbit
     python3 globe.py drops OUT_DIR                    the ideas: the same globe, clearer at each stage
     python3 globe.py pack-drops IN_DIR ../src/assets/ideas
 
@@ -132,8 +134,8 @@ def silk_globe(s, root, frost=0, glow=1, folds=5, heart=.16):
     area((-5,-4,6),4,300,(1,.97,.92)); area((6,-1,1),3,170,(1,.62,.42)); area((0,6,3),5,220,(.5,.85,1)); area((-3,-6,-4),4,90,(.6,.9,1))
 
 
-def globe():
-    s, root = reset(WIDTH, 32, 10); camera(DISTANCE, ELEVATION, FOV); s.render.resolution_y=int(WIDTH*.72)
+def globe(width=WIDTH, samples=32):
+    s, root = reset(width, samples, 10); camera(DISTANCE, ELEVATION, FOV); s.render.resolution_y=int(width*.72)
     silk_globe(s, root)
     k = .5/math.tan(math.radians(FOV/2))/DISTANCE; half = RADIUS*k*MARGIN; tall = s.render.resolution_x/s.render.resolution_y
     s.render.use_border = s.render.use_crop_to_border = True
@@ -182,6 +184,10 @@ if __name__ == '__main__':
         from pack import pack
         pack(out, sys.argv[3])
         raise SystemExit
+    if mode == 'pack-horizon':
+        from pack import pack_horizon
+        pack_horizon(out, sys.argv[3])
+        raise SystemExit
     if mode == 'pack-drops':
         pack_drops(out, sys.argv[3])
         raise SystemExit
@@ -190,6 +196,8 @@ if __name__ == '__main__':
     os.makedirs(out, exist_ok=True)
     if mode == 'beads':
         for name, args in BEADS.items(): bead(args[0], f'{out}/bead-{name}.png', *args[1:])
+    elif mode == 'horizon':
+        globe(2*WIDTH, 64); render(f'{out}/horizon.png')
     elif mode == 'drops':
         for stage in DROPS:
             for look, turn in (('a', 0), ('b', 1.9)): drop(stage, turn, f'{out}/drop-{stage}-{look}.png')

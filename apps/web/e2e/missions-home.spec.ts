@@ -215,3 +215,39 @@ test("the box asks nothing until you write, and Hebrew missions read right to le
     await box.fill("");
   }
 });
+
+test("the box to write in runs across the page, in the same place on the home and in a conversation, over the globe", async ({ context }, info) => {
+  const id = await finish("Collect the open questions");
+  const page = await h.openApp(context);
+  await openMissions(page);
+  await openHistory(page);
+  await page.getByRole("button", { name: "Close history" }).click();
+  await expect(missionsHome(page)).toHaveText("All clear.");
+  const box = async (form: string) => (await page.locator(".shell-dock").filter({ has: page.getByRole("form", { name: form }) }).boundingBox())!;
+  for (const [name, width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${h.origin}/#/shell`);
+    await expect(missionsHome(page)).toHaveText("All clear.");
+    const main = (await page.getByRole("region", { name: "Mission workspace" }).boundingBox())!;
+    const home = await box("Command");
+    expect(Math.abs(home.x - main.x)).toBeLessThan(2);
+    expect(Math.abs(home.width - main.width)).toBeLessThan(2);
+    // The globe is the background: it never makes the page longer or takes a press.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
+    await fits(page);
+    const globe = (await page.locator(".shell-home-globe").boundingBox())!;
+    expect(globe.y).toBeLessThan(home.y);
+    expect(globe.y).toBeGreaterThan((await missionsHome(page).boundingBox())!.y);
+    await page.screenshot({ path: info.outputPath(`horizon-${name}.png`) });
+    await page.goto(`${h.origin}/#/shell/${id}`);
+    await expect(page.getByRole("form", { name: "Continue this chat" })).toBeVisible();
+    // On a desktop the history opens beside a conversation until it is closed there.
+    if (name === "desktop") await page.getByRole("button", { name: "Close history" }).click();
+    await expect(history(page)).toBeHidden();
+    const chat = await box("Continue this chat");
+    expect(Math.abs(chat.x - home.x)).toBeLessThan(2);
+    expect(Math.abs(chat.width - home.width)).toBeLessThan(2);
+    expect(Math.abs(chat.y + chat.height - home.y - home.height)).toBeLessThan(4);
+    await page.screenshot({ path: info.outputPath(`horizon-chat-${name}.png`) });
+  }
+});

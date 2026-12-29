@@ -23,6 +23,13 @@ machines can share one.
 | `turn-small-0.webp` | All 48 frames at 288 px, 8 by 6 | After the page settles, on small ones |
 | `bead-*.webp` | One mission bead per kind of state, 96 px | At once |
 
+`horizon.webp` is the first frame again, at 1280 px, because the Missions home shows it more than a thousand pixels wide:
+
+```bash
+python3 globe.py horizon /tmp/horizon     # about ten minutes on four cores
+python3 globe.py pack-horizon /tmp/horizon ../src/assets/orbit
+```
+
 **The camera is shared.** `DISTANCE`, `ELEVATION`, `FOV` and `RADIUS` at the top of `globe.py` are the
 same numbers as in `../src/orbit-scene.ts`, which places the rings and the missions. Change both or
 the missions leave their rings.

@@ -1,6 +1,6 @@
 import { goalTitle } from "../goal-title.js";
 import { useEffect, useRef, useState } from "react";
-import still from "../assets/orbit/still.webp";
+import globe from "../assets/orbit/horizon.webp";
 import { missionState, type Mission } from "../board/execution.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { describeState } from "../orbital.js";
@@ -32,7 +32,7 @@ export function homeHeadline({ loading, error, total, needs, results }: {
 }
 
 /**
- * The Missions home: one sentence, and at most one card. What waits on you comes first and is answered right
+ * The Missions home: one sentence, and at most one card, with the globe rising behind the box to write in. What waits on you comes first and is answered right
  * here, with the whole request in view; then what finished and was not opened yet; then nothing. It sorts the
  * list Missions already reads (the plane's own stage, as in the top bar) and reads one mission, the one it shows.
  */
@@ -53,7 +53,7 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
   // Answering takes the card away: the sentence that replaces it gets the focus, not the page body.
   const answered = () => heading.current?.focus();
   return <div className={`shell-home${task ? " has-card" : ""}`}>
-    <img className="shell-home-globe" src={still} alt="" aria-hidden="true" width="640" height="640" />
+    <span className="shell-home-sky" aria-hidden="true"><img className="shell-home-globe" src={globe} alt="" width="1280" height="1280" /></span>
     <h1 ref={heading} tabIndex={-1} className={known ? undefined : "is-unread"}>{headline}</h1>
     {error && !loading && <p role="alert">{error}. Nothing here can say what needs you until the next good read.</p>}
     {known && !tasks.length && <p className="shell-home-line">Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p>}
