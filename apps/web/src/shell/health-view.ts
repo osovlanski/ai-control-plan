@@ -15,7 +15,7 @@ export type Asked = CockpitHealth | null | undefined;
 
 const PART: Record<Part["id"], string> = { tools: "Tool list", memory: "Memory", usage: "Usage", search: "Tool search", sources: "Sources", jobs: "Daily jobs" };
 export const STATE_WORD: Record<PartState, string> = { ok: "Working", look: "Needs a look", stopped: "Stopped", off: "Off", unknown: "Not known" };
-const JOB: Record<string, string> = { "proposals-archive": "Old finds put away", "context-check": "Instruction files checked", "ai-sync": "Tools copied to each agent" };
+const JOB: Record<string, string> = { "proposals-archive": "Old finds put away", "context-check": "Instruction files checked", "ai-sync": "Tools copied to each agent", "self-update": "Cockpit updated from what you merged" };
 const SOURCE = { github: "GitHub", youtube: "YouTube", reddit: "Reddit" } as const;
 const FINDING: Record<string, string> = { stale: "Not touched for months", orphan: "No other note links to it", ghost: "Linked, but nobody wrote it", duplicate: "Two notes that say the same", unindexed: "Missing from the index", oversized: "Too long" };
 export const things = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

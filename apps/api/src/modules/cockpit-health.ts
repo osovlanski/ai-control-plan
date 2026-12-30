@@ -7,7 +7,7 @@
 import { readBounded } from "./registry-federation.js";
 
 export interface CockpitJob {
-  name: "ai-trends-scan" | "proposals-archive" | "context-check" | "ai-sync";
+  name: "ai-trends-scan" | "proposals-archive" | "context-check" | "ai-sync" | "self-update";
   installed: boolean;
   /** The last run ended with an error code. Null when the system keeps none. */
   failed: boolean | null;
@@ -25,7 +25,7 @@ export interface CockpitHealth {
 }
 export const FINDINGS = ["orphan", "ghost", "stale", "unindexed", "duplicate", "oversized"] as const;
 export type MemoryFinding = typeof FINDINGS[number];
-const JOBS: ReadonlyArray<CockpitJob["name"]> = ["ai-trends-scan", "proposals-archive", "context-check", "ai-sync"];
+const JOBS: ReadonlyArray<CockpitJob["name"]> = ["ai-trends-scan", "proposals-archive", "context-check", "ai-sync", "self-update"];
 const SOURCES = ["github", "youtube", "reddit"] as const;
 const SOURCE_STATE = { ok: "ok", warn: "limited", disabled: "off" } as const;
 

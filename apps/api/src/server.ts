@@ -89,6 +89,7 @@ import { readBounded, RegistryFederation } from "./modules/registry-federation.j
 import { isFindId, readCockpitFind, readCockpitFinds } from "./modules/cockpit-finds.js";
 import { KeptRead, readCockpitHealth } from "./modules/cockpit-health.js";
 import { readCockpitInstructions } from "./modules/cockpit-instructions.js";
+import { CockpitManager, isToolAction, isToolId, type ManageResult } from "./modules/cockpit-manage.js";
 import { readCockpitMemory } from "./modules/cockpit-memory.js";
 import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
@@ -290,7 +291,7 @@ const TICKETED = new Set([
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
   "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
   "POST /api/autopilot/publications/:id/resolve",
-  "POST /api/assistants/:id/test", "POST /api/assistants/:id/sync", "POST /api/installed-agents/:id/:action", "POST /api/models/refresh",
+  "POST /api/assistants/:id/test", "POST /api/assistants/:id/sync", "POST /api/installed-agents/:id/:action", "POST /api/cockpit/tools/:id/:action", "POST /api/cockpit/trash/:id/restore", "POST /api/models/refresh",
 ]);
 
 export function buildServer(deps: ServerDeps): BuiltServer {
@@ -805,6 +806,42 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.get("/api/cockpit/instructions", registryRead, async (_req, reply) => {
     if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
     return await readCockpitInstructions(config.registry.cockpit.baseUrl, now()) ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+
+  // API 2.77: a person turns a tool off or on, removes it, or puts it back. Cockpit does it, behind a token that only this uses.
+  const manager = config.registry.cockpit.enabled && config.registry.cockpit.manageTokenPath
+    ? new CockpitManager(config.registry.cockpit.baseUrl, config.registry.cockpit.manageTokenPath) : null;
+  const manageOff = (reply: FastifyReply) => reply.code(503).send({ error: "Changing tools is not set up on this server" });
+  app.get("/api/cockpit/tools", registryRead, async (_req, reply) => {
+    if (!manager) return manageOff(reply);
+    return await manager.powers() ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+  const manageTool = async (req: FastifyRequest, reply: FastifyReply, what: string, work: () => Promise<ManageResult>) => {
+    let result: ManageResult;
+    try { result = await work(); } catch { return reply.code(502).send({ error: "Could not reach Cockpit" }); }
+    req.log.info({ kid: operatorKid(req), what, result }, "tool change");
+    // Also after a refusal: the page shows the plane's copy, and that copy may be why Cockpit refused.
+    const synced = await registryFederation.sync();
+    if (result === "changed") return reply.code(409).send({ error: "It changed since you read it. Nothing was done." });
+    if (result === "gone") return reply.code(404).send({ error: "Cockpit no longer has it" });
+    if (result === "refused") return reply.code(502).send({ error: "Cockpit refused the change" });
+    return synced.ok ? { ok: true } : reply.code(502).send({ error: "Cockpit did it, but the list could not be read again" });
+  };
+  app.post<{ Params: { id: string; action: string }; Body: { digest?: unknown } | null }>("/api/cockpit/tools/:id/:action", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
+    const { id, action } = req.params;
+    const digest = req.body?.digest;
+    if (!isToolAction(action) || !isToolId(id)) return reply.code(404).send({ error: "Unknown tool or action" });
+    if (typeof digest !== "string") return reply.code(400).send({ error: "digest must name the version you were shown" });
+    if (!manager) return manageOff(reply);
+    return manageTool(req, reply, `${action} ${id}`, () => manager.act(id, action, digest));
+  });
+  app.post<{ Params: { id: string } }>("/api/cockpit/trash/:id/restore", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
+    const { id } = req.params;
+    if (!isToolId(id)) return reply.code(404).send({ error: "Not in the trash" });
+    if (!manager) return manageOff(reply);
+    return manageTool(req, reply, `restore ${id}`, () => manager.restore(id));
   });
 
   // API 2.74: missions beside the Claude Code sessions that ran outside the plane. Counts of what was used, so `telemetry.read`.

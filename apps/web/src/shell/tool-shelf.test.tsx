@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Tools } from "./Tools.js";
-import { appOf, assistants, beadLayout, failureText, freshChanges, onShelf, toolLabel, toolOrigin, toolReach, toolsHeadline, toolState, type Tool } from "./tool-shelf.js";
+import { appOf, assistants, beadLayout, changeFacts, failureText, freshChanges, onShelf, toolLabel, toolOrigin, toolReach, toolsHeadline, toolState, trashKind, type Tool } from "./tool-shelf.js";
 
 const NOW = Date.parse("2026-12-30T08:00:00Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
@@ -49,6 +49,24 @@ describe("what one tool says", () => {
     expect(appOf(tool("a", { installedAgent: { manifest: { name: "DIY" } } }))).toBe("DIY");
     expect(toolOrigin(tool("a"))).toBeNull();
     expect(toolOrigin(tool("a", { lineage: { origin: "proposal", sourceUrl: "https://github.com/x/y" } }))).toBe("A proposal you accepted, github.com");
+  });
+});
+
+describe("what a change does, before it is made", () => {
+  it("says who loses it, whose copy stays, and that a removal can be taken back", () => {
+    const skill = tool("a", { targets: ["claude", "cursor", "codex"] });
+    expect(changeFacts(skill, "disable", ["codex"])).toEqual(["Claude Code, Cursor will not use it from the next session.", "Codex keeps its own copy on."]);
+    expect(changeFacts(skill, "remove", ["codex"])).toEqual(["It leaves Claude Code, Cursor, Codex.", "It goes to the trash on your server, and you can put it back here."]);
+    expect(changeFacts(skill, "enable", [])).toEqual(["Claude Code, Cursor, Codex can use it from the next session."]);
+  });
+  it("warns that a hook can be a safety check, and what starts running", () => {
+    const hook = tool("claude-hooks:guard", { kind: "hook" });
+    for (const action of ["disable", "remove"] as const) expect(changeFacts(hook, action, []).join(" ")).toContain("safety check");
+    expect(changeFacts(hook, "enable", []).join(" ")).toContain("runs code on your server");
+    expect(changeFacts(mcp({ transport: "remote", url: "https://x.example.com" }), "enable", []).join(" ")).toContain("connects to an address outside");
+  });
+  it("uses the shelves' words in the trash", () => {
+    expect(["instruction", "hook", "something"].map(trashKind)).toEqual(["Rule", "Hook", "Tool"]);
   });
 });
 

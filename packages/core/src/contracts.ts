@@ -321,7 +321,10 @@
 // decided on, and `GET /api/cockpit/finds/:id` says in short plain words what one is, why it may fit and what to look out for.
 // 2.76 (additive, no migration): `GET /api/cockpit/instructions` (`registry.read`) lists the parts of the shared instructions and,
 // for each place, the file every agent reads them from and whether it is up to date.
-export const CONTROL_PLANE_API_VERSION = "2.76";
+// 2.77 (additive, no migration): `GET /api/cockpit/tools` (`registry.read`) says which tools can be turned off, on or removed, and
+// what waits in Cockpit's trash. `POST /api/cockpit/tools/:id/(enable|disable|remove)`, by the digest that was shown, and
+// `POST /api/cockpit/trash/:id/restore` do it (`commands.write`). All answer 503 until `registry.cockpit.manageTokenPath` is set.
+export const CONTROL_PLANE_API_VERSION = "2.77";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
