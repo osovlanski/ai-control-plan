@@ -447,7 +447,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         )}
         <MoreActions>
           <button type="button" disabled={busy} onClick={() => act(api.checkpoint(taskId))}>Save a checkpoint</button>
-          <button type="button" disabled={busy || finished || ["WAITING_RESOURCE", "ROUTING"].includes(state)}
+          <button type="button" disabled={busy || finished || state === "ROUTING" || (state === "WAITING_RESOURCE" && !detail.handoffFromWait)}
             onClick={() => act(api.handoff(taskId))}>Hand off to another agent</button>
           <p className="fine-print">Mission ID <span className="task-detail-id">{detail.id}</span></p>
         </MoreActions>

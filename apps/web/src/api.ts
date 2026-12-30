@@ -367,6 +367,8 @@ export interface TaskDetail {
   schedulerEvents?: Array<{ id: number; at: string; type: string; payload: Record<string, unknown> }>;
   dispatches?: Dispatch[];
   wait?: TaskWait;
+  /** API 2.70: this scheduler wait can be handed to another assistant. */
+  handoffFromWait?: boolean;
   /** K4b: why this task waits on a pool, and the slot it holds. */
   resourceWait?: ResourceWaitStatus | null;
   resourceClaim?: ResourceClaim | null;

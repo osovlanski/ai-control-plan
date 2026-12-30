@@ -332,7 +332,7 @@ export interface RouteDeps {
   approvalMode?: ApprovalMode;
 }
 
-export interface RouteOptions { exclude?: string; /** A person moved the task away from `exclude`. */ handedOff?: boolean; override?: AssistantId; dispatchId?: string; modelOverride?: string; maxCostUsd?: number; approvalMode?: ApprovalMode; risk?: IntentRisk }
+export interface RouteOptions { exclude?: string; /** A person moved the task away from `exclude`. */ handedOff?: boolean; /** This start already holds its place on this assistant: only its model and effort are decided again. */ heldOn?: string; override?: AssistantId; dispatchId?: string; modelOverride?: string; maxCostUsd?: number; approvalMode?: ApprovalMode; risk?: IntentRisk }
 
 /**
  * Everything `route()` needs for one task, plus the durable facts the explanation
@@ -451,6 +451,9 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     const next = CLEAR_TASK_ROWS[harnessIdOf(candidate.manifest?.provider ?? "", candidate.manifest) ?? ""]?.next.model;
     if (candidate.id !== moveUp.assistantId) candidate.policyFailures!.push(`the next try of this clear task stays on ${moveUp.assistantId}`);
     else if (!next || !candidate.manifest!.core.models.some((m) => m.id === next)) candidate.policyFailures!.push(`${next ?? "the stronger model"}, which takes over this clear task, is not available`);
+  }
+  if (options.heldOn) for (const candidate of candidates) {
+    if (candidate.id !== options.heldOn) candidate.policyFailures!.push(`this start already has its place on ${options.heldOn}`);
   }
   const conversation = continuation ? undefined : new ConversationService(deps.db).previous(row);
   const request: RouteRequest = {

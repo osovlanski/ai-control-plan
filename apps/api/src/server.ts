@@ -1405,6 +1405,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       })),
       active: orchestrator.isActive(req.params.id),
       wait,
+      /** API 2.70: this wait can be handed to another assistant (`POST /handoff`); any other scheduler wait takes run-now. */
+      ...(orchestrator.moveUpWait(req.params.id) ? { handoffFromWait: true } : {}),
       /** K4b: derived pool truth for the Orbital Inspector; null unless the task waits on one. */
       resourceWait: resourceWait ?? null,
       resourceClaim: scheduler.claim(req.params.id) ?? null,

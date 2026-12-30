@@ -6,7 +6,10 @@ import { FakeAdapter } from "@agent-plane/adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildModelResultsReport } from "../src/bin/model-results-report.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
+import { configureExitProofs } from "../src/modules/attempts.js";
 import { clearTaskStatus, clearTrial, failedFirstTry } from "../src/modules/clear-trial.js";
+import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { plannedEffortForRequest } from "../src/modules/model-selection.js";
 import { route, routeInputs, type RouteOptions } from "../src/modules/router.js";
 import { buildServer } from "../src/server.js";
@@ -34,17 +37,24 @@ beforeEach(() => {
 });
 afterEach(async () => { vi.restoreAllMocks(); await rig?.built.orchestrator.shutdown(); await rig?.close(); rig = undefined; });
 /** `checks`: whether the project's tests pass, fail once and then pass, or always fail. */
-const boot = async (checks: "pass" | "fail-once" | "fail" = "pass", configure: (c: ResolvedConfig) => void = () => {}, models = ["opus", "sonnet"]) => {
+const boot = async (checks: "pass" | "fail-once" | "fail" = "pass", configure: (c: ResolvedConfig) => void = () => {}, models = ["opus", "sonnet"], guarded = false) => {
   writes = checks !== "pass";
-  rig = await bootRig({ enabled: true, assistants: { [ID]: fake("claude-code", models) } as unknown as ResolvedConfig["assistants"],
+  rig = await bootRig({ enabled: true, guarded, assistants: { [ID]: fake("claude-code", models) } as unknown as ResolvedConfig["assistants"],
     configure: (c) => { c.execution.harnessModes.single = true; c.models.clearTaskRule = true; c.models.selection.applyEffort = true; configure(c); } });
   const marker = JSON.stringify(join(rig.root, "ran-once"));
+  if (guarded) { move("initialize"); move("reopen"); }
   const script = { pass: "", fail: "process.exit(1)",
     "fail-once": `const fs = require('fs'); if (!fs.existsSync(${marker})) { fs.writeFileSync(${marker}, ''); process.exit(1); }` }[checks];
   writeFileSync(join(rig.repo, "checks.cjs"), script);
   writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "node checks.cjs" } }));
   const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
   git("add", "-A"); git("commit", "-qm", "checks");
+};
+let operations = 0;
+/** What the workspace custodian writes. */
+const move = (action: "initialize" | "close" | "settle" | "reopen") => {
+  const { db, config } = rig!; const base = { workspace: config.workspace, operation: `op-${++operations}`, actor: "operator", reason: "test" };
+  recordAdmission(db, action === "initialize" ? { ...base, action, prior: "open", expected: null } : { ...base, action, expected: readAdmission(db, config.workspace) });
 };
 const post = async (url: string) => {
   const res = await rig!.built.app.inject({ method: "POST", url, headers: rig!.auth(), payload: {} });
@@ -339,5 +349,238 @@ describe("the stop", () => {
       { taskId: reviewed, state: "COMPLETED", movedUp: [], codexReview: [{ state: "completed", findings: { blocking: 0, major: 1, minor: 0 } }] },
       { taskId: other, state: "COMPLETED", movedUp: [], codexReview: "none" },
     ]);
+  });
+});
+
+describe("an escalation that waits for a blocked Claude (review round 2, R2-1)", () => {
+  const withCodex = (c: ResolvedConfig) => { (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]); };
+  const later = () => new Date(Date.now() + 3_600_000).toISOString();
+  const handoff = (id: string, payload: object = {}) => rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/handoff`, headers: rig!.auth(), payload });
+  const wait = (id: string) => rig!.built.scheduler.condition(id);
+  const page = async (id: string) => (await rig!.built.app.inject({ method: "GET", url: `/api/tasks/${id}`, headers: rig!.auth() })).json();
+  /** Sonnet's work failed its checks, and Claude ran out of quota meanwhile. */
+  const waiting = async (configure: (c: ResolvedConfig) => void = withCodex, checks: "fail-once" | "fail" = "fail-once", guarded = false) => {
+    await boot(checks, configure, undefined, guarded);
+    onStart = () => { onStart = undefined; rig!.built.cooldowns.penalize(ID, "limit", "out of quota", later()); };
+    const id = (await rig!.built.app.inject({ method: "POST", url: "/api/tasks", headers: rig!.auth(), payload: { goal: CLEAR, repoPath: rig!.repo } })).json().taskId as string;
+    await post(`/api/tasks/${id}/start`);
+    await expect.poll(() => started.length === 1 && stateOf(id).state === "WAITING_RESOURCE" && decided(id).chosen === undefined, { timeout: 25_000 }).toBe(true);
+    return id;
+  };
+  const ended = async (id: string) => { await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/); await rig!.built.orchestrator.waitForSettled(id); };
+
+  it.each([["the assistant they name", { to: CODEX }], ["whoever is free", {}]])("goes to %s at the person's word, once, and Claude's return starts nothing more", async (_who, payload) => {
+    const id = await waiting();
+    expect((await page(id)).handoffFromWait).toBe(true);
+    // Run-now alone keeps it where it was.
+    await rig!.built.scheduler.runNow(id);
+    expect([stateOf(id).state, started.length]).toEqual(["WAITING_RESOURCE", 1]);
+
+    const res = await handoff(id, payload);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ assistantId: CODEX });
+    await ended(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(rig!.db.prepare("SELECT trigger, to_run_id FROM handoffs WHERE task_id = ? AND trigger = 'manual'").all(id)).toEqual([{ trigger: "manual", to_run_id: runsOf(id)[1]!.id }]);
+
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.tick();
+    await rig!.built.scheduler.grantPass();
+    expect(started.map((s) => s.assistant)).toEqual([ID, CODEX]);
+    expect(runsOf(id)).toHaveLength(2);
+    expect(wait(id)?.state).toBe("consumed");
+  });
+
+  it.each([["two handoffs at once", false, [200, 409]], ["a run-now that came first", true, [409, 409]]] as const)("starts one successor for %s", async (_what, runNow, codes) => {
+    const id = await waiting();
+    rig!.built.cooldowns.clear(ID); // the automatic try could start now as well
+    const { scheduler } = rig!.built;
+    const answers = await Promise.all([...(runNow ? [scheduler.runNow(id)] : []), handoff(id, { to: CODEX }), handoff(id, { to: CODEX }), scheduler.tick()]);
+    expect(answers.flatMap((a) => a && typeof a === "object" && "statusCode" in a ? [a.statusCode] : []).sort()).toEqual(codes);
+    await ended(id);
+    await scheduler.tick();
+    expect(started.map((s) => s.assistant)).toEqual([ID, runNow ? ID : CODEX]);
+  });
+
+  it("does not follow the handed-over run with Opus when that fails its checks too", async () => {
+    const id = await waiting(withCodex, "fail");
+    expect((await handoff(id, { to: CODEX })).statusCode).toBe(200);
+    await ended(id);
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.tick();
+    expect(stateOf(id)).toEqual({ state: "WAITING_INPUT", pause: "verification_failed" });
+    expect(started.map((s) => s.assistant)).toEqual([ID, CODEX]);
+  });
+
+  it("refuses without touching the wait when nobody can take it, and the task still goes on to Opus", async () => {
+    const id = await waiting();
+    rig!.built.cooldowns.penalize(CODEX, "limit", "out of quota", later());
+    const before = wait(id);
+    for (const payload of [{ to: CODEX }, {}, { to: ID }, { to: "nobody" }]) expect((await handoff(id, payload)).statusCode).toBe(409);
+    expect(wait(id)).toEqual(before);
+    expect(stateOf(id).state).toBe("WAITING_RESOURCE");
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.runNow(id);
+    await ended(id);
+    expect(started.map((s) => [s.assistant, s.model])).toEqual([[ID, "sonnet"], [ID, "opus"]]);
+  });
+
+  it("starts nothing for a cancelled task, and nothing after a cancel", async () => {
+    const id = await waiting();
+    await rig!.built.scheduler.cancel(id);
+    expect((await handoff(id, { to: CODEX })).statusCode).toBe(409);
+    await rig!.built.scheduler.tick();
+    expect(stateOf(id).state).toBe("CANCELLED");
+    expect(started).toHaveLength(1);
+  });
+
+  it("changes nothing while the workspace is closed, and goes ahead under a new request after it reopens", async () => {
+    const id = await waiting(withCodex, "fail-once", true);
+    const before = wait(id);
+    move("close"); move("settle");
+    expect((await handoff(id, { to: CODEX })).statusCode).toBeGreaterThanOrEqual(400);
+    // Also when the close lands between the first look and the commit that replaces the wait.
+    const blocked = vi.spyOn(rig!.built.scheduler, "blocked").mockReturnValue(false);
+    await expect(rig!.built.orchestrator.handoff(id, CODEX as never)).rejects.toThrow();
+    blocked.mockRestore();
+    expect(wait(id)).toEqual(before);
+    expect(rig!.db.prepare("SELECT 1 FROM handoffs WHERE task_id = ? AND trigger = 'manual'").all(id)).toEqual([]);
+    move("reopen");
+    expect((await handoff(id, { to: CODEX })).statusCode).toBe(200);
+    await ended(id);
+    expect(started.map((s) => s.assistant)).toEqual([ID, CODEX]);
+  });
+
+  it("still refuses every other scheduler wait", async () => {
+    await boot("pass", withCodex);
+    const id = task(CLEAR);
+    rig!.built.scheduler.attach(id, { kind: "time", notBefore: later(), reason: "tonight" });
+    const res = await handoff(id, { to: CODEX });
+    expect([res.statusCode, res.json().error]).toEqual([409, "Scheduler owns task; use run-now"]);
+    expect(await page(id)).not.toHaveProperty("handoffFromWait");
+    expect(wait(id)).toMatchObject({ generation: 1, state: "active" });
+  });
+
+  it("waits for a person when the rule goes off before Claude is back", async () => {
+    const id = await waiting();
+    delete rig!.config.models.clearTaskRule;
+    rig!.built.cooldowns.clear(ID);
+    const later = wait(id)!;
+    rig!.db.prepare("UPDATE wait_conditions SET not_before = '2020-01-01T00:00:00.000Z' WHERE task_id = ? AND generation = ?").run(id, later.generation);
+    await rig!.built.scheduler.tick();
+    await expect.poll(() => stateOf(id), { timeout: 25_000 }).toEqual({ state: "WAITING_INPUT", pause: "verification_failed" });
+    expect(started).toHaveLength(1);
+  });
+
+  it("still goes on at a person's run-now after the rule went off, as an ordinary start", async () => {
+    const id = await waiting();
+    delete rig!.config.models.clearTaskRule;
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.runNow(id);
+    await ended(id);
+    expect(started).toHaveLength(2);
+    expect(runsOf(id)[1]!.source).not.toBe("task-clear");
+  });
+});
+
+describe("a clear task that queued before a setting changed (review round 2, R2-2)", () => {
+  const ACCOUNT = "account:acct";
+  const claims = (id: string) => (rig!.db.prepare("SELECT COUNT(*) AS n FROM resource_claims WHERE task_id = ? AND resource = ? AND released_at IS NULL").get(id, ACCOUNT) as { n: number }).n;
+  const proofs = () => {
+    for (const a of rig!.built.registry.list()) Object.defineProperty(rig!.built.registry.adapter(a.id as never), "scopedSpawn", { value: true, configurable: true });
+    setExitEvidence(rig!.db, new FakeExitEvidence()); configureExitProofs(rig!.db, { watchMs: 5 });
+  };
+  /** One place on the account, taken by a run that waits for an approval, and a clear task behind it that was routed to Sonnet. */
+  const queued = async (body: object = {}) => {
+    await boot("pass", (c) => {
+      c.policy.approvalMode = "prompt-on-escalation";
+      c.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3, groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: ID as never, runAs: "plane" }] } } };
+    });
+    proofs();
+    const holder = task("Hold the account [FAKE:APPROVAL]");
+    await post(`/api/tasks/${holder}/start`);
+    await expect.poll(() => rig!.db.prepare("SELECT 1 FROM approvals WHERE state = 'pending'").get(), { timeout: 25_000 }).toBeTruthy();
+    const id = task(CLEAR);
+    const res = await rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig!.auth(), payload: body });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
+    started = [];
+    return { holder, id };
+  };
+  /** The plane stops, its file changes, and it comes back on the same database. The holder's place is free after that. */
+  const restart = async (change: (c: ResolvedConfig) => void, holder?: string) => {
+    const old = rig!.built;
+    old.scheduler.stop();
+    await old.orchestrator.shutdown();
+    await old.app.close();
+    change(rig!.config);
+    const built = buildServer({ config: rig!.config, db: rig!.db });
+    rig!.built = built;
+    built.registry.init(); await built.registry.syncAll();
+    proofs();
+    built.scheduler.holdBoot();
+    await built.orchestrator.reconcileOnBoot();
+    await built.scheduler.reconcileOnBoot();
+    if (holder) await built.scheduler.cancel(holder).catch(() => undefined);
+    await built.scheduler.grantPass();
+  };
+  const done = async (id: string) => { await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/); await rig!.built.orchestrator.waitForSettled(id); };
+
+  it("keeps its choice when nothing changed", async () => {
+    const { holder, id } = await queued();
+    await restart(() => {}, holder);
+    await done(id);
+    expect(started.map((s) => [s.model, s.effort])).toEqual([["sonnet", "medium"]]);
+  });
+
+  it.each<[string, (c: ResolvedConfig) => void]>([
+    ["the rule went off", (c) => { delete c.models.clearTaskRule; }],
+    ["the effort setting went off", (c) => { delete c.models.selection.applyEffort; }],
+  ])("starts once on the default model, in its own place, after %s", async (_what, change) => {
+    const { holder, id } = await queued();
+    const attempt = rig!.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ?").all(id);
+    await restart(change, holder);
+    await done(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(started.map((s) => s.model)).toEqual(["opus"]);
+    expect(runsOf(id)).toMatchObject([{ model: "opus" }]);
+    expect(runsOf(id)[0]!.source).not.toBe("task-clear");
+    // The same place in the queue and one claim, now released; the run names the decision that was made again.
+    expect(rig!.db.prepare("SELECT attempt_id FROM execution_attempts WHERE task_id = ?").all(id)).toEqual(attempt);
+    await expect.poll(() => claims(id), { timeout: 25_000 }).toBe(0);
+    const last = rig!.db.prepare("SELECT MAX(id) AS id FROM routing_decisions WHERE task_id = ?").get(id) as { id: number };
+    expect(rig!.db.prepare("SELECT routing_decision_id AS id FROM execution_attempts WHERE task_id = ?").get(id)).toEqual(last);
+    expect(decided(id).taskClear?.choice).toBeUndefined();
+    expect(clearTrial(rig!.db).missions).toEqual([]);
+  });
+
+  it("does not replay a request that was written for Sonnet before the plane stopped", async () => {
+    await boot("pass");
+    proofs();
+    const id = task(CLEAR);
+    const { scheduler } = rig!.built;
+    scheduler.attach(id, { kind: "time", notBefore: new Date().toISOString(), reason: "now" });
+    // The plane stops after the request is written, before the provider is entered.
+    (scheduler as unknown as { d: { boundary: (phase: string) => Promise<void> } }).d.boundary = async (phase) => { if (phase === "materialized") throw new Error("stopped"); };
+    await scheduler.tick().catch(() => undefined);
+    const request = () => rig!.db.prepare("SELECT json_extract(request_json, '$.model.id') AS model, superseded FROM execution_requests WHERE task_id = ? ORDER BY rowid").all(id);
+    await expect.poll(request, { timeout: 25_000 }).toEqual([{ model: "sonnet", superseded: 0 }]);
+    await restart((c) => { delete c.models.clearTaskRule; });
+    await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toBe("WAITING_RESOURCE");
+    expect(request()).toEqual([{ model: "sonnet", superseded: 1 }]);
+    expect(started).toEqual([]);
+    await rig!.built.scheduler.runNow(id);
+    await done(id);
+    expect(started.map((s) => s.model)).toEqual(["opus"]);
+  });
+
+  it("starts nothing that a person confirmed as something else", async () => {
+    const { holder, id } = await queued();
+    rig!.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE task_id = ?")
+      .run(JSON.stringify({ confirm: { assistantId: ID, compositionDigest: `sha256:${"0".repeat(64)}` } }), id);
+    await restart((c) => { delete c.models.clearTaskRule; }, holder);
+    await expect.poll(() => stateOf(id), { timeout: 25_000 }).toEqual({ state: "WAITING_INPUT", pause: "intervention_required" });
+    expect(started).toEqual([]);
+    await expect.poll(() => claims(id), { timeout: 25_000 }).toBe(0);
   });
 });

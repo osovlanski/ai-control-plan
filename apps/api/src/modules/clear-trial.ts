@@ -6,7 +6,7 @@
  * A mission needed the stronger model when a required check ran on its first try and failed, or when a completed
  * review of it found a blocking problem. A check that could not run says nothing about the model.
  */
-import { TASK_CLEAR_VERSION, type ClearHold, type TaskIntent } from "@agent-plane/core";
+import { TASK_CLEAR_VERSION, type ClearHold, type RoutingExplanation, type TaskIntent } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { Registry } from "./registry.js";
@@ -52,10 +52,11 @@ function failedChecks(evaluation: string | null): FailedCheck[] {
 }
 const isFirstTry = (run: RunRow): boolean => run.source === "task-clear" && run.step === "first" && run.version === TASK_CLEAR_VERSION;
 
+const lastRun = (db: Db, taskId: string): RunRow | undefined => (db.prepare(`${RUNS} AND r.task_id = ? ORDER BY r.rowid DESC LIMIT 1`).all(taskId) as RunRow[])[0];
+
 /** The task's last try, when it was this rule version's first one and the checks refused its work. Any later try, however it ended, used the move up. */
 export function failedFirstTry(db: Db, taskId: string): { runId: string; assistantId: string; model: string; checks: FailedCheck[] } | undefined {
-  const runs = db.prepare(`${RUNS} AND r.task_id = ? ORDER BY r.rowid DESC LIMIT 1`).all(taskId) as RunRow[];
-  const last = runs[0]; const checks = failedChecks(last?.evaluation ?? null);
+  const last = lastRun(db, taskId); const checks = failedChecks(last?.evaluation ?? null);
   return last && isFirstTry(last) && checks.length > 0 ? { runId: last.id, assistantId: last.assistantId, model: last.model ?? "the lighter model", checks } : undefined;
 }
 
@@ -70,6 +71,19 @@ export function clearMoveUp(db: Db, config: ResolvedConfig, taskId: string, inte
   if (!config.models.clearTaskRule || config.models.costRouting || intent.overrides?.model || clearSetupHold(config)) return undefined;
   const failed = failedFirstTry(db, taskId);
   return failed && (intent.overrides?.assistantId ?? failed.assistantId) === failed.assistantId ? failed : undefined;
+}
+
+/** The task still stands after its first try, and no stronger model may follow it by itself now: a setting or the rule version changed since. */
+export function clearMoveUpEnded(db: Db, config: ResolvedConfig, taskId: string, intent: Pick<TaskIntent, "overrides">): boolean {
+  const last = lastRun(db, taskId);
+  return last?.source === "task-clear" && last.step === "first" && !clearMoveUp(db, config, taskId, intent);
+}
+
+/** Whether a stored decision that no provider has seen may still start: one that this rule chose stands only while the rule would choose it now. */
+export function clearChoiceStands(db: Db, config: ResolvedConfig, taskId: string, intent: Pick<TaskIntent, "overrides">, { chosen, taskClear }: Pick<RoutingExplanation, "chosen" | "taskClear">): boolean {
+  if (!taskClear?.choice) return true;
+  if (!config.models.clearTaskRule || config.models.costRouting || clearSetupHold(config) || taskClear.version !== TASK_CLEAR_VERSION) return false;
+  return taskClear.choice.step === "first" ? !clearTrial(db).stopped : clearMoveUp(db, config, taskId, intent)?.assistantId === chosen;
 }
 
 export function clearTrial(db: Db): ClearTrial {
