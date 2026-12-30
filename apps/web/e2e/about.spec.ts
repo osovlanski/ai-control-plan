@@ -130,3 +130,22 @@ test("About never shows a failed read as on or off", async ({ context }) => {
   await expect(kernel.getByRole("button", { name: "Autopilot, Can't be read" })).toBeVisible();
   await expect(kernel.getByRole("button", { name: "Approvals, On" })).toBeVisible();
 });
+
+// TEMPORARY, not for merge: prints pictures of the new view into the log of this branch's own run.
+test("TEMP pictures", async ({ browser }) => {
+  for (const [name, width, height, scale, scheme, way] of [["desktop", 1440, 1250, 1, "dark", "Kernel"], ["phone", 390, 1900, 2, "dark", "Harness"], ["tablet", 760, 1500, 1, "light", "Kernel"], ["narrow", 320, 2100, 1, "light", "Autopilot"], ["default", 1100, 1250, 1, "light", ""]] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: scheme });
+    const page = await h.openApp(context);
+    await page.evaluate(s => { localStorage.setItem("agentic-os.theme", "device"); window.location.hash = "#/about"; void s; }, scheme);
+    await page.reload();
+    await page.getByRole("button", { name: "Why use it" }).click();
+    const signs = page.getByRole("list", { name: "Who does it here" });
+    if (way) await signs.getByRole("button", { name: new RegExp("^" + way) }).click();
+    const first = page.locator("#about-helper .about-parts button").first();
+    if (way) await first.click();
+    await page.waitForTimeout(700);
+    const b = (await page.screenshot({ fullPage: true, type: "jpeg", quality: 78 })).toString("base64");
+    for (let i = 0; i * 6000 < b.length; i++) console.log(`SHOT|${name}|${i}|${b.slice(i * 6000, (i + 1) * 6000)}|`);
+    await context.close();
+  }
+});
