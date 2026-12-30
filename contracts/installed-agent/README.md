@@ -19,4 +19,7 @@ a gated call without a kernel approval bound to that call. Reject unsupported ha
 Settings are public scalar defaults. Supply credentials by reference only.
 Cockpit owns one private SQLite file per id. Migrations are ordered, append-only
 host migration identifiers, never paths or package SQL. Validate cron with the
-plane scheduler. Surfaces are card identifiers, never HTML or executable UI.
+plane scheduler. A manifest's cron is read in the workspace's own time zone,
+`scheduling.timezone` on the Plane (Asia/Jerusalem by default in the personal
+workspace), and keeps its local time across clock changes. A schedule keeps the zone
+it was created in. Surfaces are card identifiers, never HTML or executable UI.

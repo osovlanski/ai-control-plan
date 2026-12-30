@@ -13,6 +13,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
+import type { Schedule } from "@agent-plane/core";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
 import { generateOperateSecret, workspaceSecretPath, writeOperateSecretHash } from "../src/auth/operate-secret.js";
 import { runWorkspaceCommand } from "../src/bin/workspace.js";
@@ -187,8 +188,16 @@ describe("a closed workspace", () => {
     expect(rows("SELECT 1 FROM registry_assets").length + rows("SELECT 1 FROM registry_snapshot_assets").length).toBeGreaterThan(0);
     expect(rows("SELECT 1 FROM schedules")).toEqual([]);
     move("reopen"); await (await boot()).stop();
-    expect(rows("SELECT enabled FROM schedules")).toEqual([{ enabled: 0 }]);
+    expect(rows("SELECT enabled, timezone FROM schedules")).toEqual([{ enabled: 0, timezone: "Asia/Jerusalem" }]);
   });
+});
+
+it("reads an agent's schedule in the zone the workspace is set to", async () => {
+  configure({ ...await startCockpit(), scheduling: { timezone: "America/New_York" } }); set("open");
+  await boot();
+  const list = async () => (await http("GET", "/api/schedules")).body as unknown as Schedule[];
+  await until(async () => (await list()).length > 0, "the agent's schedule");
+  expect(await list()).toMatchObject([{ enabled: false, cron: "0 9 * * *", timezone: "America/New_York" }]);
 });
 
 it("a crash during a close: the next plane records what happened, and the operator finishes the close", async () => {
