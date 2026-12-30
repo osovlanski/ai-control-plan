@@ -16,6 +16,7 @@ import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
 import { failureWhy, useRunResult } from "../failure-why.js";
 import { runModelWhy } from "../model-why.js";
+import { FollowTrack } from "./FollowTrack.js";
 import { RouteChip } from "./RouteChip.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
@@ -141,6 +142,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
             : waits ? null
             : paused ? <PausedNote paused={paused} />
             : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+          <FollowTrack taskId={detail.id} state={detail.state} changed={detail.envelope.artifacts.changedFiles.length} />
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
       </div>
