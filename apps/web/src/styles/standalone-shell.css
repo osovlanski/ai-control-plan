@@ -30,22 +30,42 @@
 .shell-history-group h3 { margin: 0; padding: 4px 10px 2px; font-size: 13px; font-weight: 500; color: var(--text-3); }
 .shell-history-needs-you h3 { color: var(--status-waiting); }
 .shell-history-count { margin-left: 4px; font-family: var(--font-mono); color: var(--text-3); }
-/* Pin and archive: a quiet menu button per row, shown on hover or focus on a wide screen with a mouse, always on touch or a phone width. */
+/* Later, Done and the menu: quiet buttons per row, shown on hover or focus on a wide screen with a mouse, always on touch or a phone width. */
 .shell-history-row { position: relative; }
-.shell-history-row strong { padding-right: 32px; }
-.shell-history-menu { position: absolute; top: 4px; right: 4px; }
+.shell-history nav .shell-history-row > a { padding-right: calc(8px + 32px * var(--row-buttons, 1)); }
+.shell-history-row:has(.shell-history-more + .shell-history-more) { --row-buttons: 2; }
+.shell-history-row:has(.shell-history-more + .shell-history-more + .shell-history-more) { --row-buttons: 3; }
+.shell-history-menu { position: absolute; top: 4px; right: 4px; display: flex; }
+.shell-history-more path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.shell-history-group h3:has(> .shell-history-fold) { padding: 0; }
+.shell-history-fold { display: flex; align-items: center; gap: 4px; min-height: 36px; width: 100%; padding: 0 10px 0 6px; border: 0; border-radius: 10px; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
+.shell-history-fold:hover { background: var(--surface); }
+.shell-history-fold svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.shell-history-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
 .shell-history-more { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); fill: currentColor; cursor: pointer; }
 .shell-history-more:hover, .shell-history-more[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .shell-history-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
 @media (hover: hover) and (pointer: fine) and (min-width: 761px) {
   .shell-history-more { opacity: 0; }
+  .shell-history-group.shell-history-later .shell-history-more { opacity: 1; }
+  .shell-history nav .shell-history-later .shell-history-row > a { padding-right: 40px; }
+  .shell-history nav .shell-history-group:not(.shell-history-later) .shell-history-row:not(:hover, :focus-within) > a { padding-right: 10px; }
   .shell-history-row:is(:hover, :focus-within) .shell-history-more, .shell-history-more[aria-expanded="true"] { opacity: 1; }
 }
-.shell-history-popup { position: fixed; z-index: 30; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid); box-shadow: 0 12px 32px var(--shadow); }
-.shell-history-popup [role="menuitem"] { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.shell-history-popup [role="menuitem"]:is(:hover, :focus-visible) { background: var(--surface-2); outline: none; }
-.shell-history-popup [role="menuitem"][disabled] { color: var(--text-3); cursor: default; background: transparent; }
+.shell-history-popup { position: fixed; z-index: 40; box-sizing: border-box; display: grid; min-width: 200px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid); box-shadow: 0 12px 32px var(--shadow); }
+.shell-history-popup > button { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.shell-history-popup > button:is(:hover, :focus-visible) { background: var(--surface-2); outline: none; }
+.shell-history-popup > button[disabled] { color: var(--text-3); cursor: default; background: transparent; }
 .shell-history-popup kbd { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.shell-history-popup small { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.shell-history-popup[role="dialog"] { width: 264px; }
+.shell-history-popup[role="dialog"] > button { min-height: 40px; font-size: 14px; }
+.later-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; margin-top: 4px; padding: 8px 6px 6px 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.later-pick label { display: grid; gap: 4px; min-width: 0; }
+.later-pick input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 38px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.later-pick .btn { min-height: 38px; }
+.shell-home-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.shell-home-foot .shell-home-open { margin: 0; }
 .shell-workspace { min-width: 0; max-width: 1000px; width: 100%; padding: 0; margin: 0 auto; }
 
 /* ---- the Missions home: one sentence, one card, and the box to write in across the foot of the page. The globe rises
@@ -155,6 +175,9 @@
   /* On a phone the history is a sheet over the page, above the bottom row. */
   .shell-history { z-index: 30; left: 0; width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border: 0; background: var(--bg-1); }
   .shell-history nav:not(.mission-views) a { padding-block: 10px; }
+  .shell-history-popup[role="dialog"] { width: 300px; }
+  .shell-history-popup > button { min-height: 44px; font-size: 15px; }
+  .later-pick input { font-size: 16px; }
   /* The top bar, the page's end and the menu bar take 164px: with nothing long to show, a Missions page does not scroll. */
   .standalone-shell { min-height: 0; }
   .shell-new-mission { --dock-rest: 110px; justify-content: flex-start; min-height: calc(100dvh - 166px); }

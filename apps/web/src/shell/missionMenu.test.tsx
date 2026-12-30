@@ -68,8 +68,8 @@ describe("what one press ticks", () => {
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(html).toContain("on every device. Nothing is deleted.");
   });
-  it("does nothing with no ticks, and restores in the archive", () => {
-    expect(picker([])).toMatch(/disabled="">Archive</);
-    expect(picker(["old"], true)).toContain(">Restore</button>");
+  it("does nothing with no ticks, and brings back from Done", () => {
+    expect(picker([])).toMatch(/disabled="">Done</);
+    expect(picker(["old"], true)).toContain(">Bring back</button>");
   });
 });

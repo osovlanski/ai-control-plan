@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { WaitingPull } from "../api.js";
+import { LaterButton } from "./Popup.js";
 import { apiUrl } from "../api-origin.js";
 
 const SHOWN = 3;
@@ -14,7 +15,7 @@ const reasonLabel = (name: string) => (Object.hasOwn(LABELS, name) ? LABELS[name
  * A pull request that waits for a click on GitHub: its picture, why the merge rule left it, and the way there. It is
  * merged there, never here. Everything GitHub says is shown as text.
  */
-export function WaitingPullCard({ pull, onLater }: { pull: WaitingPull; onLater: () => void }) {
+export function WaitingPullCard({ pull, onLater }: { pull: WaitingPull; /** Absent for a session that may not change the list. */ onLater?: (until: string) => void }) {
   const whole = useRef<HTMLDialogElement>(null);
   const name = pull.repo.split("/")[1] ?? pull.repo;
   const picture = pull.hasPicture ? apiUrl(`/api/pull-requests/${encodeURIComponent(name)}/${pull.number}/${pull.head}/picture.png`) : null;
@@ -34,7 +35,7 @@ export function WaitingPullCard({ pull, onLater }: { pull: WaitingPull; onLater:
       <p className="pull-checks"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>All checks passed</p>
       <div className="ask-actions pull-actions">
         <a className="btn btn-primary" href={pull.url} target="_blank" rel="noopener noreferrer">Open on GitHub</a>
-        <button type="button" className="btn" onClick={onLater}>Later</button>
+        {onLater && <LaterButton words what={pull.title} onLater={onLater} />}
       </div>
     </div>
     {picture && <dialog ref={whole} className="pull-whole" aria-label={`Card of pull request ${pull.number}`} onClick={() => whole.current?.close()}>

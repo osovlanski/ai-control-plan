@@ -21,7 +21,9 @@ export const HISTORY_PREFS_CAP = 1000;
  * the whole history. Absent until that first read. Both are plane times, never this browser's clock,
  * so a phone with a skewed clock compares like with like.
  */
-export interface HistoryPrefs { pinned: string[]; archived: string[]; seen: Record<string, string>; since?: string; /** The offer to bring these over was answered. */ asked?: true }
+export interface HistoryPrefs { pinned: string[]; archived: string[]; seen: Record<string, string>; since?: string; /** The offer to bring these over was answered. */ asked?: true;
+  /** From the plane alone, never kept here: until when a mission is put off, when it came back by itself, and when it was marked done. */
+  later?: Record<string, string>; back?: Record<string, string>; doneAt?: Record<string, string> }
 export const EMPTY_PREFS: HistoryPrefs = { pinned: [], archived: [], seen: {} };
 /** Same-tab change notice: the `storage` event only reaches other tabs. */
 export const HISTORY_PREFS_EVENT = "agentic-os.mission-history.changed";
@@ -85,7 +87,7 @@ export function markSeen(prefs: HistoryPrefs, id: string, at: string): HistoryPr
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /**
- * Finished, not opened yet: a terminal mission whose last update is after the time it was last opened
+ * Finished, not opened yet, and neither put off nor marked done since. One that came back from Later counts again. A terminal mission whose last update is after the time it was last opened
  * here (or that was never opened and finished after this browser first read the list). Information
  * only: it is not a needs-you state, never reaches the notifier, and uses only the task list the web
  * already reads. Empty until the first read has set `since`.
@@ -95,7 +97,10 @@ export function unseenFinished<T extends Pick<Mission, "id" | "state" | "updated
   const since = Date.parse(prefs.since);
   return tasks.filter(t => {
     if (!TERMINAL.has(t.state)) return false;
+    if (prefs.later?.[t.id]) return false;
+    if (prefs.back?.[t.id]) return true;
     const updated = Date.parse(t.updatedAt);
+    if (Date.parse(prefs.doneAt?.[t.id] ?? "") >= updated) return false;
     if (!Number.isFinite(updated)) return false;
     const seen = prefs.seen[t.id];
     return seen ? updated > Date.parse(seen) : updated > since;
@@ -111,12 +116,12 @@ export function neverStarted(task: Pick<Mission, "state" | "wait">): boolean {
 }
 
 /** Settled missions are listed by day, and the ones that never started apart: "Other" said neither. */
-export type HistoryGroupKey = "pinned" | Exclude<OverviewGroup, "other"> | "paused" | "today" | "yesterday" | "earlier" | "never-started" | "archived";
+export type HistoryGroupKey = "pinned" | Exclude<OverviewGroup, "other"> | "paused" | "today" | "yesterday" | "earlier" | "never-started" | "later" | "archived";
 export const HISTORY_GROUP_LABELS: Record<HistoryGroupKey, string> = {
   "pinned": "Pinned", "needs-you": "Needs you", "running": "Running", "paused": "Paused", "today": "Today", "yesterday": "Yesterday",
-  "earlier": "Earlier", "never-started": "Never started", "archived": "Archived",
+  "earlier": "Earlier", "never-started": "Never started", "later": "Later", "archived": "Done",
 };
-const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "paused", "today", "yesterday", "earlier", "never-started", "archived"];
+const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "paused", "today", "yesterday", "earlier", "never-started", "later", "archived"];
 
 /** The day group of a settled mission, by its last update in this browser's time zone. */
 export function settledGroup(task: Pick<Mission, "state" | "wait" | "updatedAt">, now: Date): HistoryGroupKey {
@@ -127,7 +132,7 @@ export function settledGroup(task: Pick<Mission, "state" | "wait" | "updatedAt">
   return at >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() ? "yesterday" : "earlier";
 }
 
-export interface HistoryRow { task: Mission; group: OverviewGroup; pinned: boolean; archived: boolean }
+export interface HistoryRow { task: Mission; group: OverviewGroup; pinned: boolean; archived: boolean; /** Put off until then. */ later?: string }
 export interface HistoryView {
   groups: Array<{ key: HistoryGroupKey; rows: HistoryRow[] }>;
   archivedCount: number;
@@ -137,7 +142,7 @@ export interface HistoryView {
  * Group the board's missions for the rail. Attention wins over preference: a pinned mission that
  * needs you stays in Needs you, and archive only hides settled missions (finished, cancelled or
  * not started), so a mission that is running or waiting on you is never hidden. With `inArchive` the
- * list is the archive and nothing else.
+ * list is the archive and nothing else. What was put off waits in Later whatever its state: only the plane brings it back.
  */
 export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, inArchive: boolean, now = new Date()): HistoryView {
   const pinned = new Set(prefs.pinned), archived = new Set(prefs.archived);
@@ -148,12 +153,15 @@ export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, inAr
     const row: HistoryRow = { task, group, pinned: pinned.has(task.id), archived: group === "other" && archived.has(task.id) };
     if (row.archived) archivedCount++;
     if (row.archived !== inArchive) continue;
+    const later = prefs.later?.[task.id];
+    if (later && !inArchive) { buckets.get("later")!.push({ ...row, later }); continue; }
     if (inArchive) { buckets.get("archived")!.push(row); continue; }
-    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group !== "other" ? group : pausedLine(task, now) ? "paused" : settledGroup(task, now))!.push(row);
+    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group !== "other" ? group : pausedLine(task, now) ? "paused" : settledGroup(prefs.back?.[task.id] ? { ...task, updatedAt: prefs.back[task.id]! } : task, now))!.push(row);
   }
   // Pinned keeps the order the user pinned in, newest pin first.
   const rank = new Map(prefs.pinned.map((id, i) => [id, i]));
   buckets.get("pinned")!.sort((a, b) => (rank.get(b.task.id) ?? 0) - (rank.get(a.task.id) ?? 0));
+  buckets.get("later")!.sort((a, b) => a.later!.localeCompare(b.later!));
   return { groups: ORDER.map(key => ({ key, rows: buckets.get(key)! })).filter(g => g.rows.length > 0), archivedCount };
 }
 

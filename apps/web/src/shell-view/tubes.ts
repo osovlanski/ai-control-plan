@@ -92,7 +92,7 @@ const WORDS = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "E
 /** The page's title: what needs you, else what runs. Null while nobody can say. */
 export function processesHeadline(tasks: readonly Mission[], known: boolean): string | null {
   if (!known) return null;
-  const count = (state: string) => tasks.filter(t => processState(t) === state).length;
+  const count = (state: string) => tasks.filter(t => processState(t) === state && !(state === "NEEDS-YOU" && t.place?.laterUntil)).length;
   const needs = count("NEEDS-YOU"), running = count("RUNNING");
   if (needs) return `${WORDS[needs] ?? needs} ${needs === 1 ? "needs" : "need"} you.`;
   if (running) return `${WORDS[running] ?? running} running.`;

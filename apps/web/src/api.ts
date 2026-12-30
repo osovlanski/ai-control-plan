@@ -431,6 +431,8 @@ export interface WaitingPull {
   card: { changed: string; feel: string; risk: string } | null;
   summary: string;
   hasPicture: boolean;
+  /** Put off until then (API 2.79). */
+  laterUntil?: string;
 }
 export interface WaitingPulls {
   configured: boolean;
@@ -964,6 +966,8 @@ export const api = {
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
   cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
   cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
+  /** Until when a waiting pull request is put off, or null to bring it back. GitHub is never told. */
+  pullLater: (name: string, number: number, laterUntil: string | null) => write<{ laterUntil: string | null }>(`/api/pull-requests/${encodeURIComponent(name)}/${number}/later`, { method: "PUT", keepalive: true, body: JSON.stringify({ laterUntil }) }, true),
   waitingPulls: () => req<WaitingPulls>("/api/pull-requests/waiting"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
