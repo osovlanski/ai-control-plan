@@ -12,13 +12,14 @@ import { Vessel } from "./Vessel.js";
 
 /**
  * Pages that are off the rail. Their URLs keep working; this list and Spotlight reach them.
- * A page is listed once it shows real records. Memory and Routing only describe a plan, so they stay
+ * A page is listed once it shows real records. Routing only describes a plan, so it stays
  * out of the list, and Traces joins it while delivery records exist. Tools is a tab of Apps.
  */
 function morePages(workspace: Workspace | null) {
   const delivery = !!workspace?.sessionInput?.enabled;
   return [
     { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result." },
+    { href: "#/memory", label: "Memory", text: "The notes your agents keep, and new ones that wait for you." },
     { href: "#/health", label: "Health", text: "What hangs on Cockpit, and what stopped." },
     ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
   ];

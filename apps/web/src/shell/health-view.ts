@@ -17,7 +17,7 @@ export const STATE_WORD: Record<PartState, string> = { ok: "Working", look: "Nee
 const JOB: Record<string, string> = { "proposals-archive": "Old finds put away", "context-check": "Instruction files checked", "ai-sync": "Tools copied to each agent" };
 const SOURCE = { github: "GitHub", youtube: "YouTube", reddit: "Reddit" } as const;
 const FINDING: Record<string, string> = { stale: "Not touched for months", orphan: "No other note links to it", ghost: "Linked, but nobody wrote it", duplicate: "Two notes that say the same", unindexed: "Missing from the index", oversized: "Too long" };
-const things = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const things = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function toolList(view: ToolRegistry, now: number): Omit<Part, "id" | "name"> {
   const link = { href: "#/tools", label: "Open Tools" };
@@ -93,7 +93,7 @@ export function healthParts(view: ToolRegistry, health: Asked, now: number): Par
   return parts.map(([id, part]) => ({ id, name: PART[id], ...part }));
 }
 
-const NUMBER = ["No", "One", "Two", "Three", "Four", "Five", "Six"];
+export const NUMBER = ["No", "One", "Two", "Three", "Four", "Five", "Six"];
 export function healthHeadline(view: ToolRegistry | undefined, health: Asked, parts: readonly Part[], failed: boolean): string {
   if (!view) return failed ? "Health can’t be read." : "Asking Cockpit";
   if (!view.enabled) return "The link to Cockpit is off.";

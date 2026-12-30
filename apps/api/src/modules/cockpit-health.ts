@@ -23,17 +23,17 @@ export interface CockpitHealth {
   memory: { findings: Record<MemoryFinding, number> | null } | null;
   usage: { on: boolean; waiting: number; lastSentAt: string | null; stopped: boolean } | null;
 }
-const FINDINGS = ["orphan", "ghost", "stale", "unindexed", "duplicate", "oversized"] as const;
+export const FINDINGS = ["orphan", "ghost", "stale", "unindexed", "duplicate", "oversized"] as const;
 export type MemoryFinding = typeof FINDINGS[number];
 const JOBS: ReadonlyArray<CockpitJob["name"]> = ["ai-trends-scan", "proposals-archive", "context-check", "ai-sync"];
 const SOURCES = ["github", "youtube", "reddit"] as const;
 const SOURCE_STATE = { ok: "ok", warn: "limited", disabled: "off" } as const;
 
-type Loose = Record<string, unknown>;
-const record = (v: unknown): Loose | null => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Loose : null;
-const rows = (v: unknown): Loose[] | null => Array.isArray(v) ? v.map(record).filter(row => row !== null) : null;
-const count = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
-const time = (v: unknown): string | null => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
+export type Loose = Record<string, unknown>;
+export const record = (v: unknown): Loose | null => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Loose : null;
+export const rows = (v: unknown): Loose[] | null => Array.isArray(v) ? v.map(record).filter(row => row !== null) : null;
+export const count = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+export const time = (v: unknown): string | null => typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
 
 export function readJobs(status: unknown): CockpitHealth["jobs"] {
   const jobs = rows(record(status)?.schedulerJobs);
@@ -74,6 +74,15 @@ export function readUsage(answer: unknown): CockpitHealth["usage"] {
   return { on: usage.enabled, waiting, lastSentAt: time(drain?.at), stopped: typeof drain?.stopped === "string" };
 }
 
+/** One read of Cockpit on loopback. Undefined for no answer, an error and an answer that is not JSON. */
+export async function askCockpit(baseUrl: string, path: string): Promise<unknown> {
+  try {
+    const response = await fetch(new URL(path, baseUrl), { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { accept: "application/json" } });
+    if (!response.ok) { await response.body?.cancel(); return undefined; }
+    return JSON.parse(await readBounded(response, 4 * 1024 * 1024)) as unknown;
+  } catch { return undefined; }
+}
+
 /** Cockpit's status can take 15 seconds the first time and holds up its other answers, so it is asked last, and one read serves everyone for a minute. */
 export class CockpitHealthReader {
   private last: { at: number; read: Promise<CockpitHealth | null> } | undefined;
@@ -91,21 +100,13 @@ export class CockpitHealthReader {
   }
 
   private async ask(): Promise<CockpitHealth | null> {
-    const [garden, usage] = await Promise.all([this.get("/api/memory/garden"), this.get("/api/control-plane/usage-import")]);
-    const status = await this.get("/api/status");
+    const get = (path: string) => askCockpit(this.baseUrl(), path);
+    const [garden, usage] = await Promise.all([get("/api/memory/garden"), get("/api/control-plane/usage-import")]);
+    const status = await get("/api/status");
     if ([garden, usage, status].every(answer => answer === undefined)) return null;
     return {
       checkedAt: this.now().toISOString(), jobs: readJobs(status), search: readSearch(status), sources: readSources(status),
       memory: readMemory(garden), usage: readUsage(usage),
     };
-  }
-
-  /** Undefined for no answer, an error and an answer that is not JSON. */
-  private async get(path: string): Promise<unknown> {
-    try {
-      const response = await fetch(new URL(path, this.baseUrl()), { redirect: "error", signal: AbortSignal.timeout(20_000), headers: { accept: "application/json" } });
-      if (!response.ok) { await response.body?.cancel(); return undefined; }
-      return JSON.parse(await readBounded(response, 4 * 1024 * 1024)) as unknown;
-    } catch { return undefined; }
   }
 }

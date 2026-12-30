@@ -57,7 +57,7 @@ test("Settings reads the workspace and links every page that left the rail, at 1
     // Local mode: there is no session to sign out of.
     await expect(settings.getByRole("button", { name: "Sign out" })).toHaveCount(0);
     const more = settings.getByRole("region", { name: "More pages" });
-    await expect(more.getByRole("link")).toHaveText(["About", "Health"]);
+    await expect(more.getByRole("link")).toHaveText(["About", "Memory", "Health"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`settings-${width}.png`), fullPage: true });
   }

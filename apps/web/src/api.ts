@@ -389,6 +389,25 @@ export interface CockpitHealth {
   memory: { findings: Record<string, number> | null } | null;
   usage: { on: boolean; waiting: number; lastSentAt: string | null; stopped: boolean } | null;
 }
+/**
+ * `GET /api/cockpit/memory` (API 2.73, `memory.read`): the notes Cockpit keeps and the proposals that wait there. A part it did
+ * not answer for is null. 502 when Cockpit is silent, 503 while the link is off.
+ */
+export interface CockpitMemory {
+  checkedAt: string;
+  notes: Array<{
+    name: string; about: string; project: string | null; kind: "index" | "note" | "missing"; changedAt: string | null; x: number; y: number;
+    tidy: Array<"orphan" | "ghost" | "stale" | "unindexed" | "duplicate" | "oversized">;
+  }> | null;
+  /** Pairs of places in `notes`. */
+  links: Array<[number, number]>;
+  more: number;
+  checked: boolean | null;
+  inbox: { on: boolean; waiting: Array<{
+    id: string; kind: "decision" | "gotcha" | "fact"; name: string; about: string; text: string; taskId: string; into: string | null;
+    replaces: string[]; checksPassed: boolean | null; at: string | null;
+  }> } | null;
+}
 /** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
@@ -844,6 +863,7 @@ export const api = {
   toolRegistry: () => req<ToolRegistry>("/api/registry/assets"),
   toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
   cockpitHealth: () => req<CockpitHealth>("/api/cockpit/health"),
+  cockpitMemory: () => req<CockpitMemory>("/api/cockpit/memory"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

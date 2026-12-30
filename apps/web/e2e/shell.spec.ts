@@ -89,7 +89,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
   }
   // The pages with nothing to show yet open by address, keep Settings marked, and lead back to it.
   const settings = page.getByRole("main").getByRole("region", { name: "Settings" });
-  for (const label of ["Memory", "Routing", "Traces"]) {
+  for (const label of ["Routing", "Traces"]) {
     await page.evaluate(path => { window.location.hash = `#/${path}`; }, label.toLowerCase());
     await expect(page).toHaveURL(`${h.origin}/#/${label.toLowerCase()}`);
     const workspace = page.getByRole("main").getByRole("region", { name: label });
@@ -114,7 +114,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
   await expect(goal).toHaveValue("Keep this private draft while I inspect my workspace");
   await page.goto(`${h.origin}/#/memory`);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Memory", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText("Memory. The link to Cockpit is off.");
   await page.goto(`${h.origin}/#/not-a-page`);
   await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
 });
