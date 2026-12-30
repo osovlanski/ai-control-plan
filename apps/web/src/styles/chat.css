@@ -68,6 +68,18 @@
 .rich-text .rich-code { margin: 0; padding: 12px 14px; border-radius: var(--r-2); background: var(--bg-0); border: 1px solid var(--line);
   overflow-x: auto; font-size: 13px; line-height: 1.55; }
 .rich-text .rich-code code { background: none; padding: 0; font-size: inherit; white-space: pre; }
+/* A table keeps its words whole and scrolls in its own frame, so it never widens the page. */
+.rich-text .rich-table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); }
+.rich-text .rich-table table { min-width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.5; overflow-wrap: break-word; }
+.rich-text .rich-table :is(th, td) { max-width: 24em; padding: 9px 14px; text-align: left; vertical-align: top; }
+.rich-text .rich-table th { color: var(--text-2); font-weight: 600; }
+.rich-text .rich-table td { border-top: 1px solid var(--line); }
+.rich-text .rich-table[dir="rtl"] :is(th, td), .rich-text .rich-table :is(th, td).is-right { text-align: right; }
+.rich-text .rich-table[dir] :is(th, td).is-left { text-align: left; }
+.rich-text .rich-table[dir] :is(th, td).is-center { text-align: center; }
+.rich-text .rich-table td.is-right { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rich-text .rich-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.shell-workspace .rich-text .rich-host, .rich-text .rich-host { display: inline; color: var(--text-2); font-size: .9em; }
 .chat-reply-earlier { max-height: 18em; overflow: hidden;
   mask-image: linear-gradient(#000 80%, transparent); -webkit-mask-image: linear-gradient(#000 80%, transparent); }
 
