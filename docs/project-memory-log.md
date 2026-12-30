@@ -2163,3 +2163,12 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A schedule from a manifest has no repository, and a run without one stops at `no_repository`. Give `repoPath` in the same `PATCH /api/schedules/:id` that turns it on, again after each package update.
 - Codex 0.179 runs an MCP server outside its command sandbox, so `network_access: false` does not stop the package's own requests. The agent Unix user's firewall would: it allows Anthropic only.
 - Cockpit leaves a skill that holds an absolute path or `~/` out of the bundle, and the pair is then dropped. Only the composition's assets stage says so.
+
+## 2026-12-30: Instructions shows which part goes to which agent's file, read only (SHIPPED)
+
+- `#/instructions` is the fourth tab of Apps, and the last of the read-only pages. `GET /api/cockpit/instructions` (API 2.76, `registry.read`) is Cockpit's `/api/context`. Nothing changed in Cockpit.
+- A place is every project, or one repository by its name. Cursor has a rule file for each part, so its files are one row in the state that most needs a person: edited by hand, then behind, not written, left over.
+- The text of a part or a file, its folder and Cockpit's own error text stay in Cockpit. An unreadable part goes by its file's name.
+- While no part is written, the plane also asks `/api/context/importable` and names the files the agents have now, so the empty page says where to start.
+- The lines are a picture. The buttons on both sides say the same: a file says what it is made of, and a part says who reads it.
+- Not here: the difference in a file, keeping an edit and writing a file. They wait for the management contract.

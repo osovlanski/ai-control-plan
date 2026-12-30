@@ -37,6 +37,7 @@ import "./styles/health.css";
 import "./styles/memory.css";
 import "./styles/usage.css";
 import "./styles/discover.css";
+import "./styles/instructions.css";
 import "./styles/settings.css";
 import "./styles/mission-shell.css";
 
