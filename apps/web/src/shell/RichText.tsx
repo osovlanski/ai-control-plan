@@ -1,13 +1,15 @@
 import { Fragment, useState, type ReactNode } from "react";
+import { AnswerLink, safeAddress, trimAddress } from "./rich-links.js";
+import { readTable, RichTable, type TableData } from "./rich-table.js";
 
 const BULLET = /^\s*[-*•]\s+/;
 const NUMBERED = /^\s*\d+[.)]\s+/;
 const HEADING = /^#{1,4}\s+/;
 
 /**
- * Chat text, drawn as a modern chat does: paragraphs, lists, headings, fenced code, inline `code` and
- * **bold**. Built as React elements only (never innerHTML), so agent text can never inject markup.
- * Anything it does not recognise stays plain text.
+ * Chat text, drawn as a modern chat does: paragraphs, lists, headings, fenced code, tables, links, inline
+ * `code` and **bold**. Built as React elements only (never innerHTML), so agent text can never inject markup.
+ * Anything it does not recognise stays plain text, and so does an image: an answer never calls another site.
  * Each paragraph and list takes its direction from its own first letter, so a Hebrew answer reads right to
  * left next to an English one. Code always reads left to right.
  */
@@ -38,16 +40,21 @@ function blocks(text: string): ReactNode[] {
     b.body.split(/\n{2,}/).forEach((para, j) => {
       // Consecutive list lines become one list, so "Next steps:" followed by "- a" / "- b" reads as a lead and a list.
       const lines = para.split("\n").filter(l => l.trim().length);
-      let run: { kind: "ul" | "ol" | "p"; lines: string[] } | null = null;
-      const groups: Array<{ kind: "ul" | "ol" | "p"; lines: string[] }> = [];
-      for (const l of lines) {
+      type Group = { kind: "ul" | "ol" | "p"; lines: string[] } | { kind: "table"; table: TableData };
+      let run: Group | null = null;
+      const groups: Group[] = [];
+      for (let at = 0; at < lines.length; at++) {
+        const l = lines[at]!;
+        const found = BULLET.test(l) || NUMBERED.test(l) ? null : readTable(lines, at);
+        if (found) { groups.push(run = { kind: "table", table: found.table }); at += found.length - 1; continue; }
         const kind = BULLET.test(l) ? "ul" : NUMBERED.test(l) ? "ol" : "p";
-        if (!run || run.kind !== kind) { run = { kind, lines: [] }; groups.push(run); }
+        if (!run || run.kind === "table" || run.kind !== kind) { run = { kind, lines: [] }; groups.push(run); }
         run.lines.push(l);
       }
       groups.forEach((g, k) => {
         const key = `t${i}-${j}-${k}`;
-        if (g.kind === "ul") nodes.push(<ul key={key} dir="auto">{g.lines.map((l, n) => <li key={n}>{inline(l.replace(BULLET, ""))}</li>)}</ul>);
+        if (g.kind === "table") nodes.push(<RichTable key={key} table={g.table} inline={inline} />);
+        else if (g.kind === "ul") nodes.push(<ul key={key} dir="auto">{g.lines.map((l, n) => <li key={n}>{inline(l.replace(BULLET, ""))}</li>)}</ul>);
         else if (g.kind === "ol") nodes.push(<ol key={key} dir="auto">{g.lines.map((l, n) => <li key={n}>{inline(l.replace(NUMBERED, ""))}</li>)}</ol>);
         else if (g.lines.length === 1 && HEADING.test(g.lines[0]!)) nodes.push(<p key={key} dir="auto" className="rich-heading">{inline(g.lines[0]!.replace(HEADING, ""))}</p>);
         else nodes.push(<p key={key} dir="auto">{g.lines.map((l, n) => <Fragment key={n}>{n > 0 && <br />}{inline(l)}</Fragment>)}</p>);
@@ -57,19 +64,41 @@ function blocks(text: string): ReactNode[] {
   return nodes;
 }
 
-/** `code` and **bold**; everything else is literal. */
+const TOKEN = new RegExp([
+  "`([^`\\n]+)`",
+  // An image, and a link whose address has not fully arrived, stay as they were written.
+  "(!\\[[^[\\]\\n]*\\]\\([^[)\\n]*\\)|\\[[^[\\]\\n]*\\]\\([^[\\s)]*$)",
+  "\\[([^[\\]\\n]+)\\]\\(((?:[^\\s()[]|\\([^\\s()[]*\\))+)\\)",
+  "\\*\\*([^*\\n]+)\\*\\*",
+  "((?<![\\p{L}\\p{N}])https://[^\\s<>\"`|]+)",
+].join("|"), "giu");
+
+/** `code`, **bold** and links; everything else is literal. */
 export function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const token = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g;
   let at = 0;
-  for (let m = token.exec(text); m; m = token.exec(text)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push(m[1] !== undefined ? <code key={m.index} dir="ltr">{m[1]}</code> : <strong key={m.index}>{m[2]}</strong>);
-    at = token.lastIndex;
+  for (const m of text.matchAll(TOKEN)) {
+    const [whole, code, literal, words, target, bold, bare] = m;
+    const key = m.index;
+    if (key < at) continue;
+    if (key > at) out.push(text.slice(at, key));
+    at = key + whole.length;
+    if (code !== undefined) out.push(<code key={key} dir="ltr">{code}</code>);
+    else if (bold !== undefined) out.push(<strong key={key}>{inline(bold)}</strong>);
+    else if (words !== undefined && safeAddress(target!)) out.push(<AnswerLink key={key} target={target!} words={words}>{styled(words)}</AnswerLink>);
+    else if (bare !== undefined && bare.length <= 2048 && safeAddress(trimAddress(bare))) {
+      const address = trimAddress(bare);
+      out.push(<AnswerLink key={key} target={address} words={address}>{address}</AnswerLink>);
+      at = key + address.length;
+    } else out.push(literal ?? whole);
   }
   if (at < text.length) out.push(text.slice(at));
   return out;
 }
+
+/** The words of a link: `code` and **bold** only, never a link in a link. */
+const styled = (words: string): ReactNode[] => words.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, i) =>
+  i % 2 === 0 ? part : part.startsWith("`") ? <code key={i} dir="ltr">{part.slice(1, -1)}</code> : <strong key={i}>{part.slice(2, -2)}</strong>);
 
 const FOLD_AT = 360;
 
