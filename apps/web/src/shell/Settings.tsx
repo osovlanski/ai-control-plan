@@ -12,8 +12,8 @@ import { Vessel } from "./Vessel.js";
 
 /**
  * Pages that are off the rail. Their URLs keep working; this list and Spotlight reach them.
- * A page is listed once it shows real records. Memory, Routing and Tools only describe a plan, so they stay
- * out of the list, and Traces joins it while delivery records exist.
+ * A page is listed once it shows real records. Memory and Routing only describe a plan, so they stay
+ * out of the list, and Traces joins it while delivery records exist. Tools is a tab of Apps.
  */
 function morePages(workspace: Workspace | null) {
   const delivery = !!workspace?.sessionInput?.enabled;
