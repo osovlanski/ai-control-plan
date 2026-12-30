@@ -9,6 +9,7 @@ import { MissionIdeas } from "./shell/MissionIdeas.js";
 import { ScheduledMissions } from "./shell/ScheduledMissions.js";
 import { Apps } from "./shell/Apps.js";
 import { Tools } from "./shell/Tools.js";
+import { Health } from "./shell/Health.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
 import { MissionsHistory } from "./shell/MissionsHistory.js";
@@ -119,10 +120,11 @@ export function App() {
       onBack={() => { window.location.hash = `/shell/${encodeURIComponent(route.taskId)}`; }} />}
     {route.screen === "apps" && <Apps />}
     {route.screen === "tools" && <Tools />}
+    {route.screen === "health" && <Health />}
     {route.screen === "agents" && <Catalog />}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
-    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "tools" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
+    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "tools" && route.screen !== "health" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
       <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
   </WorkspaceFrame>;
 }

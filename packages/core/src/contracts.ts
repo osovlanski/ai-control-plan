@@ -310,7 +310,10 @@
 // installed, or holds in a newer version. `POST /api/installed-agents/:id/install` and `/approve` (`commands.write`, body
 // `{ packageDigest }`) approve that one version for missions, `install` after Cockpit installed it; 409 when the app changed since it
 // was read. An app card also answers `packageDigest`. The approval counts beside `composer.assets.allowlist` and needs no restart.
-export const CONTROL_PLANE_API_VERSION = "2.71";
+// 2.72 (additive, no migration): `GET /api/cockpit/health` (`registry.read`) answers what Cockpit says about its own parts: its
+// jobs, the search for new tools, that search's sources, the memory check and the usage import. Known words, numbers and times
+// only, null for a part that could not be read, and 502 when Cockpit answers nothing.
+export const CONTROL_PLANE_API_VERSION = "2.72";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
