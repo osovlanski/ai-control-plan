@@ -50,11 +50,14 @@ async function launch() {
   return chromium.launch({ executablePath });
 }
 
-export async function draw(card, picture) {
+export const draw = (card, picture) => drawHtml(cardHtml(card, picture));
+
+/** A picture of the <main> of a page. */
+export async function drawHtml(html) {
   const browser = await launch();
   try {
     const page = await browser.newPage({ viewport: { width: 540, height: 400 }, deviceScaleFactor: 2 });
-    await page.setContent(cardHtml(card, picture), { waitUntil: "load" });
+    await page.setContent(html, { waitUntil: "load" });
     return await page.locator("main").screenshot({ type: "png" });
   } finally {
     await browser.close();
