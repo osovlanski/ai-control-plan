@@ -71,6 +71,33 @@ test("tables and links in an answer are drawn, and nothing in it widens the page
     await answer.locator(".rich-table").last().scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`answer-end-${name}.png`) });
   }
+
+  // The bars come from the same cells, one numeric column at a time.
+  for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${h.origin}/#/shell/${id}`);
+    const answer = page.getByRole("region", { name: "Mission workspace" }).locator(".chat-reply");
+    // The wide table with one row and no numbers has no switch.
+    const show = answer.getByRole("group", { name: "Show as" });
+    await expect(show).toHaveCount(2);
+    if (name === "desktop") for (const one of await show.all()) await one.getByRole("button", { name: "Chart" }).click();
+    await expect(answer.getByRole("table")).toHaveCount(1);
+    const first = answer.locator(".rich-chart").first(), row = (who: string) => first.getByRole("listitem").filter({ hasText: who });
+    const long = async (who: string) => (await row(who).locator("i b").boundingBox())!.width;
+    const pick = first.getByRole("group", { name: "Column" });
+    await pick.getByRole("button", { name: "Missions" }).click();
+    await expect(row("Claude, Opus")).toContainText("1,018");
+    expect(await long("Codex")).toBeLessThan(await long("Claude, Opus") / 50);
+    await pick.getByRole("button", { name: "Average minutes" }).click();
+    expect(await long("Claude, Sonnet") / await long("Claude, Opus")).toBeCloseTo(8 / 14, 1);
+    // Hebrew bars grow from the right.
+    const hebrew = answer.locator(".rich-chart").nth(1).locator("i");
+    const [box, bar] = [(await hebrew.nth(1).boundingBox())!, (await hebrew.nth(1).locator("b").boundingBox())!];
+    expect(bar.x + bar.width).toBeCloseTo(box.x + box.width, 0);
+    await fits(page);
+    await first.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`chart-${name}.png`) });
+  }
   const [opened] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "Traces, this week" }).click()]);
   await expect(opened).toHaveURL(/#\/traces$/);
   expect(await opened.evaluate(() => window.opener)).toBeNull();

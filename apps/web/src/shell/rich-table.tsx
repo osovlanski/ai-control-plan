@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export interface TableData { head: string[]; rows: string[][]; align: Array<"left" | "right" | "center" | undefined> }
 
@@ -49,12 +49,49 @@ const direction = ({ head, rows }: TableData) => {
   return first && /[\p{Script=Hebrew}\p{Script=Arabic}]/u.test(first) ? "rtl" : "ltr";
 };
 
+/**
+ * What a table can show as bars: the column that names each row, and the columns where every cell is a number of
+ * zero or more with the same unit. A mixed, partly empty or negative column gets no bars.
+ */
+export function chartOf({ head, rows }: TableData): { names: number; columns: Array<{ at: number; values: number[] }> } | null {
+  if (rows.length < 2 || rows.length > 20) return null;
+  const columns: Array<{ at: number; values: number[] }> = [];
+  let names = -1;
+  head.forEach((_, at) => {
+    const column = rows.map(r => r[at]!);
+    if (names < 0 && !isNumeric(column) && column.every(Boolean)) { names = at; return; }
+    const read = column.map(cellNumber);
+    if (read.every(n => n && n.value >= 0 && n.unit === read[0]!.unit) && read.some(n => n!.value > 0)) columns.push({ at, values: read.map(n => n!.value) });
+  });
+  return names >= 0 && columns.length ? { names, columns } : null;
+}
+
 export function RichTable({ table, inline }: { table: TableData; inline: (text: string) => ReactNode }) {
+  const [asChart, setAsChart] = useState(false), [picked, setPicked] = useState(0);
+  const chart = chartOf(table), dir = direction(table);
   const side = (i: number) => table.align[i] ? `is-${table.align[i]}` : undefined;
-  return <div className="rich-table" role="region" aria-label="Table" tabIndex={0} dir={direction(table)}>
+  const drawn = <div className="rich-table" role="region" aria-label="Table" tabIndex={0} dir={dir}>
     <table>
       <thead><tr>{table.head.map((c, i) => <th key={i} scope="col" dir="auto" className={side(i)}>{inline(c)}</th>)}</tr></thead>
       <tbody>{table.rows.map((r, n) => <tr key={n}>{r.map((c, i) => <td key={i} dir="auto" className={side(i)}>{inline(c)}</td>)}</tr>)}</tbody>
     </table>
+  </div>;
+  if (!chart) return drawn;
+  const shown = chart.columns[picked] ?? chart.columns[0]!, most = Math.max(...shown.values);
+  const plain = (cell: string) => cell.replace(/[*`]/g, "");
+  return <div className="rich-figure">
+    <div className="rich-switch" role="group" aria-label="Show as">
+      {["Table", "Chart"].map((name, i) => <button key={name} type="button" aria-pressed={asChart === (i === 1)} onClick={() => setAsChart(i === 1)}>{name}</button>)}
+    </div>
+    {!asChart ? drawn : <div className="rich-chart" dir={dir}>
+      {chart.columns.length > 1 ? <div className="rich-columns" role="group" aria-label="Column">
+        {chart.columns.map((c, i) => <button key={c.at} type="button" dir="auto" aria-pressed={c === shown} onClick={() => setPicked(i)}>{plain(table.head[c.at]!) || `Column ${c.at + 1}`}</button>)}
+      </div> : <p className="rich-measure" dir="auto">{plain(table.head[shown.at]!)}</p>}
+      <ul>{table.rows.map((r, n) => <li key={n}>
+        <span className="rich-bar-name" dir="auto">{inline(r[chart.names]!)}</span>
+        <i aria-hidden="true"><b style={{ width: `${shown.values[n]! / most * 100}%` }} /></i>
+        <span className="rich-bar-value" dir="auto">{plain(r[shown.at]!)}</span>
+      </li>)}</ul>
+    </div>}
   </div>;
 }
