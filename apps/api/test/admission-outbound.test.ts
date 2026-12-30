@@ -269,6 +269,7 @@ const NETWORK: Record<string, Site> = {
   "modules/registry-federation.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
   "modules/repository-base.ts": [1, "READ", "`git fetch` of one branch from the repository's own origin, before a start or a preview"],
   "modules/harness/install-rule.ts": [1, "READ", "`git fetch` of main from the repository's own origin, before the install rule compares with it"],
+  "modules/waiting-pull-requests.ts": [1, "READ", "GET only: the open pull requests of two repositories and their checks"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
   "server.ts": [2, "GUARDED", "every request to Cockpit about apps goes through one function, and the ones that change something ask first; the other is a type"],
 };
@@ -288,6 +289,7 @@ const PROCESSES: Record<string, Site> = {
   "modules/run-version.ts": [1, "LOCAL", "`--version` only"],
   "modules/task-diff.ts": [1, "LOCAL", "reads the local repository"],
   "modules/verification-coordinator.ts": [1, "SESSION", "verifies a running session's work"],
+  "modules/waiting-pull-requests.ts": [1, "READ", "`git fetch` of pull requests into a clone of its own, and the merge rule on them"],
   "packages/adapters/src/claude.ts": [2, "SESSION", "entered with an attempt permit (C2b-1)"],
   "packages/adapters/src/codex-app-server-history.ts": [1, "SESSION", "reads the thread of a session"],
   "packages/adapters/src/codex-app-server-runtime.ts": [2, "SESSION", "entered with an attempt permit (C2b-1)"],

@@ -355,6 +355,11 @@ export interface WorkspaceConfig {
   /** qcq-06 S1: bounds on subtask decomposition. Every key has a default. */
   subtasks?: { maxChildren?: number };
   /**
+   * 2.78: the pull requests that wait for itay's click, shown on Home. `tokenFile` holds a GitHub token that can only
+   * read (Contents, Pull requests and Actions), a 0600 file of the plane user. Absent = nothing is read or shown.
+   */
+  pullRequests?: { tokenFile: string };
+  /**
    * qcq-01: the operator's hours for ADVISORY run estimates and scheduling recommendations
    * (`GET /api/tasks/:id/estimate`). It changes no dispatch, schedule or limit. Every key has the
    * workspace default (personal: Asia/Jerusalem, Sun–Thu 09:00–18:00, evenings and weekends not
@@ -455,6 +460,15 @@ function resolveSubtasks(file: unknown, configPath: string): ResolvedSubtasksCon
     out.maxChildren = file.maxChildren;
   }
   return out;
+}
+
+function resolvePullRequests(file: unknown, configPath: string): { tokenFile: string } | undefined {
+  if (file === undefined) return undefined;
+  if (!isRecord(file)) throw new Error(`${configPath}: pullRequests must be a mapping`);
+  const unknown = Object.keys(file).filter((k) => k !== "tokenFile");
+  if (unknown.length > 0) throw new Error(`${configPath}: pullRequests has unknown key(s): ${unknown.join(", ")}`);
+  if (typeof file.tokenFile !== "string" || !isAbsolute(file.tokenFile)) throw new Error(`${configPath}: pullRequests.tokenFile must be an absolute path`);
+  return { tokenFile: file.tokenFile };
 }
 
 export const MCP_REPO_ALIAS = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -932,6 +946,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { checkOn
   validate(config, configPath);
   const mcp = resolveMcp(file.mcp, config.repoAllowlist, execution.agentUser !== undefined, configPath);
   const subtasks = resolveSubtasks(file.subtasks, configPath);
+  const pullRequests = resolvePullRequests(file.pullRequests, configPath);
+  if (pullRequests) config.pullRequests = pullRequests;
   validateModels(models, configPath);
   validateDecisions(decisions, configPath, workspace);
   const smallTaskShadow = resolveSmallTaskShadow(file.smallTaskShadow, configPath, workspace);

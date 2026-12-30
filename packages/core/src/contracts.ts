@@ -324,7 +324,10 @@
 // 2.77 (additive, no migration): `GET /api/cockpit/tools` (`registry.read`) says which tools can be turned off, on or removed, and
 // what waits in Cockpit's trash. `POST /api/cockpit/tools/:id/(enable|disable|remove)`, by the digest that was shown, and
 // `POST /api/cockpit/trash/:id/restore` do it (`commands.write`). All answer 503 until `registry.cockpit.manageTokenPath` is set.
-export const CONTROL_PLANE_API_VERSION = "2.77";
+// 2.78 (additive, no migration): `GET /api/pull-requests/waiting` (`tasks.read`) lists the ready pull requests that wait for itay's
+// click on GitHub, with the merge rule's own reasons, and `GET /api/pull-requests/:repo/:number/:head/picture.png` serves a card's
+// picture. Read only. `configured: false` until `pullRequests.tokenFile` is set.
+export const CONTROL_PLANE_API_VERSION = "2.78";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
