@@ -6,10 +6,14 @@ import services from "../assets/about/services.webp";
 import shell from "../assets/about/shell.webp";
 import claude from "../assets/apps/coral.webp";
 import codex from "../assets/apps/teal.webp";
+import look from "../assets/chapters/look.webp";
+import run from "../assets/chapters/run.webp";
+import think from "../assets/chapters/think.webp";
 import you from "../assets/orbit/bead-needs.webp";
 import globe from "../assets/orbit/still.webp";
+import clock from "../assets/schedule/day-ring-small.webp";
 import "../styles/about.css";
-import { LAYER_NAMES, PART_STATES, handParts, layerParts, stateWord, type LayerName, type Part, type PlaneReads } from "./about-layers.js";
+import { HELPER_NAMES, LAYER_NAMES, PART_STATES, helperParts, layerParts, stateWord, type HelperName, type LayerName, type Part, type PlaneReads } from "./about-layers.js";
 
 /** The steps of a mission: what happens in a line, and the whole of it. */
 const PATH = [
@@ -125,6 +129,35 @@ const WAYS: ReadonlyArray<{ id: string; name: string; stops: ReadonlyArray<reado
     line: "The same two agents, and the work moves between them by itself.",
     text: "One approval on a finished mission starts it. Codex reads that exact commit, Claude gets the findings, and it repeats, up to three reviews. It passes only when your checks pass too. Merging stays with you." },
 ];
+/** The parts of the system by the job they take over, each next to how it goes by hand. */
+const HELPERS: Record<HelperName, { picture: string; role: string; line: string }> = {
+  Operator: { picture: think, role: "Plans the job", line: "By hand you break up the job and guess what it costs. Here you get a plan first, and you approve it." },
+  Composer: { picture: look, role: "Prepares each run", line: "By hand you load the same instructions again and again. Here each run gets the ones that fit it." },
+  Kernel: { picture: globe, role: "Decides who and when", line: "By hand you pick the tool and come back when a limit ends. Here that is done for you." },
+  Harness: { picture: run, role: "Runs every agent alike", line: "By hand each tool has its own rules and its own log. Here one set holds for all of them." },
+  Autopilot: { picture: clock, role: "Works while you’re away", line: "By hand nothing moves until you ask. Here it can work through your list in hours you book." },
+  "Around you": { picture: you, role: "Keeps it in one place", line: "By hand every tool has its own app and history. Here it is one site, on your phone too." },
+};
+
+/** The six parts as glass signs, and what the chosen one takes off your hands. */
+function Helpers({ read }: { read: PlaneReads | null }) {
+  const [picked, setPicked] = useState<HelperName>("Operator");
+  return <section className="about-layer" aria-labelledby="about-hands" aria-busy={!read}>
+    <h2 id="about-hands">Off your hands</h2>
+    <ul className="about-helpers" aria-label="Who does it here">
+      {HELPER_NAMES.map(name => {
+        const off = read !== null && helperParts(name, read).every(p => p.state === "off");
+        return <li key={name} data-off={off || undefined}><button type="button" aria-pressed={name === picked} aria-controls="about-helper" onClick={() => setPicked(name)}>
+          <img src={HELPERS[name].picture} alt="" draggable={false} /><span>{name}</span><small>{HELPERS[name].role}{off && <em>Off here</em>}</small></button></li>;
+      })}
+    </ul>
+    <div id="about-helper" className="about-helper" role="group" aria-label={picked}>
+      <p>{HELPERS[picked].line}</p>
+      <Parts key={picked} parts={read && helperParts(picked, read)} hint="Press one to see what it does." />
+    </div>
+  </section>;
+}
+
 const yourStops = (way: (typeof WAYS)[number]) => way.stops.filter(([who]) => who === "you").length;
 
 /** The same job in one tool, in two by hand and here, and what else moves off your hands. */
@@ -149,10 +182,7 @@ export function Why({ read }: { read: PlaneReads | null }) {
       <h2 id="about-way-name"><span className="sr-only">{way.name}: </span>{way.line}</h2>
       <p>{way.text}</p>
     </section>
-    <section className="about-layer" aria-labelledby="about-hands" aria-busy={!read}>
-      <h2 id="about-hands">Off your hands</h2>
-      <Parts parts={read && handParts(read)} hint="Press one to see it next to the way by hand." />
-    </section>
+    <Helpers read={read} />
   </div>;
 }
 
