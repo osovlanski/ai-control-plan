@@ -287,6 +287,7 @@ const TICKETED = new Set([
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
   "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
+  "POST /api/installed-agents/:id/install", "POST /api/installed-agents/:id/approve",
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
   "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
   "POST /api/autopilot/publications/:id/resolve",

@@ -175,8 +175,9 @@ describe("installed-agent actions", () => {
 
   it("changes nothing in Cockpit under a hold, and does while open", async () => {
     await boot({ registryFederation });
-    // Without a management token there is nothing to call, held or not.
+    // Open, both tool routes pass the gate and stop only because no management token is set.
     expect((await post("/api/cockpit/tools/claude-skills:tdd/remove", { digest })).statusCode).toBe(503);
+    expect((await post("/api/cockpit/trash/claude-skills:tdd-1767000000000/restore")).statusCode).toBe(503);
     const sent = vi.fn(async () => new Response(null, { status: 200 })); vi.stubGlobal("fetch", sent);
     hold();
     refused(await post("/api/installed-agents/diy/disable"));
@@ -188,6 +189,18 @@ describe("installed-agent actions", () => {
     move("reopen");
     expect((await post("/api/installed-agents/diy/disable")).statusCode).toBe(200);
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+  it.each(["install", "approve"])("%s approves the shown version while open", async (action) => {
+    await boot({ registryFederation });
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? new Response(null, { status: 200 })
+      : Response.json([{ manifest: pair.manifest, digest, enabled: null }])));
+    const act = () => post(`/api/installed-agents/diy/${action}`, { packageDigest: digest });
+    hold();
+    refused(await act());
+    expect(db.prepare("SELECT count(*) n FROM app_approvals").get()).toEqual({ n: 0 });
+    move("reopen");
+    expect((await act()).json()).toEqual({ ok: true });
+    expect(db.prepare("SELECT app_id, package_digest FROM app_approvals").all()).toEqual([{ app_id: "diy", package_digest: digest }]);
   });
 });
 

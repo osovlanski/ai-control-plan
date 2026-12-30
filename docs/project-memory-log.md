@@ -2182,3 +2182,8 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Who changed what is a line in the plane's log (`tool change`, with the credential's id). There is no page for it.
 - Plugins, apps and Codex's own files can only be looked at here. Install, update and approving an MCP server that changed come next.
 - Health also shows Cockpit's own update job, `self-update` (osovlanski/cockpit#83).
+
+## 2026-12-30: Install and Approve on the Apps page work on a guarded plane (PROPOSED)
+
+- Since API 2.71 both always answered 409 `admission_blocked` on the plane that `index.ts` starts. A request takes its admission ticket by its route's exact pattern, and `TICKETED` named only `/:id/:action`, while these two are routes of their own. The tests ran without the guard, or only under a hold, where 409 is right.
+- A new route that calls `held(req)` or `guarded(req, …)` needs its own line in `TICKETED` and a test on `buildGuardedServer` with the workspace open.
