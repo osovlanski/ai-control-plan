@@ -2195,3 +2195,12 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Whether the checks passed is read from the workflow runs: a fine-grained personal token cannot read the Checks API.
 - The reasons are `laneOf` of the installed release, run by `scripts/waiting-pr.mjs` on the plane's own bare clone under `<config dir>/pull-requests`. It does not touch the release's own repository, which the deploy tool uses. A pull request's code is never run.
 - A repository that cannot be read keeps its last good list and its time, so a reader can say how old it is.
+
+## 2026-12-30: The plane keeps a mission's place in the list (PROPOSED)
+
+- Pinned, done, seen and "later until" are one row per mission in `mission_places` (migration 080, API 2.79). It is about the list only: nothing that runs work reads it, and it never writes to a task. The rows of `GET /api/tasks` carry it as `place`, so no page reads it on its own.
+- A mission that was put off comes back at its time, on the owner's press, or when it needs something it did not need when it was put off: an approval by its id, a pause by the run it followed, a failure. Finishing alone does not bring it back. The return is written down at the next read of the list, so it stays back after its question was answered, and it carries `backAt` until it is opened.
+- A waiting pull request is put off the same way and kept in `pull_request_later`. Only its time or the owner's press brings it back; GitHub is never told.
+- `need` on a row names what the mission needs now. A client sends it back with `laterUntil`, and a question that came up in between is refused (`need_changed`) instead of being put off unseen.
+- Changing it takes `tasks.arrange`, a new narrow grant that `commands.write` implies and that a remote session may hold. It opens these routes alone.
+- The notifier says nothing about a mission that is put off, and announces it when it is back.

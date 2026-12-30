@@ -127,7 +127,8 @@ export async function pollOnce(d: PollDeps): Promise<PollResult> {
   if (d.notify.needsYou) {
     const tasks = await d.plane.tasks();
     const needing = new Map<string, string>();
-    for (const t of tasks) if (t.stage?.value === "needs-you") needing.set(t.id, t.stage.rule);
+    // The plane takes `place.laterUntil` off when the time comes or the mission needs something new; then it is announced again.
+    for (const t of tasks) if (t.stage?.value === "needs-you" && !t.place?.laterUntil) needing.set(t.id, t.stage.rule);
     for (const key of Object.keys(d.state.sent)) {
       if (key.startsWith("task:") && !needing.has(key.slice(5))) { delete d.state.sent[key]; result.changed = true; }
     }

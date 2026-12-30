@@ -40,6 +40,8 @@ export interface WaitingPullRequest {
   /** The first lines of the description, for one without a card. */
   summary: string;
   hasPicture: boolean;
+  /** Put off until then (API 2.79). Absent when it is not. */
+  laterUntil?: string;
 }
 export interface WaitingPullRequests {
   /** False: no token file is configured, so nothing is known and nothing should be said. */

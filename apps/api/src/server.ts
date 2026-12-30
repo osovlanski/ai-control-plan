@@ -95,7 +95,7 @@ import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
-import { WaitingPullRequestsReader, type WaitingDeps, type WaitingPullRequests } from "./modules/waiting-pull-requests.js";
+import { WaitingPullRequestsReader, type WaitingDeps } from "./modules/waiting-pull-requests.js";
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
@@ -137,6 +137,7 @@ import { CredentialStore, credentialPath } from "./auth/credential-file.js";
 import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usage.js";
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
 import { registerMissionIdeas } from "./modules/mission-ideas.js";
+import { MissionPlaces, PullRequestsLater, registerMissionPlaces, registerPullRequestsLater } from "./modules/mission-places.js";
 import { registerLostAnswers } from "./modules/lost-answer.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
@@ -411,6 +412,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   registerAuth(app, { config, credentials, sessions: authSessions, db, now });
   registerLostAnswers(app);
   const missionIdeas = registerMissionIdeas(app, db, now);
+  const places = new MissionPlaces(db, stages, now);
+  registerMissionPlaces(app, places);
   for (const warning of config.warnings ?? []) app.log.warn(warning);
   const read = {
     tasks: { config: { auth: { require: "tasks.read" } } }, events: { config: { auth: { require: "events.read" } } },
@@ -1174,7 +1177,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   const waitingPulls = config.pullRequests
     ? new WaitingPullRequestsReader({ tokenFile: config.pullRequests.tokenFile, dir: join(config.dir, "pull-requests"), now, log: (m) => app.log.warn(m), ...deps.waitingPullRequests })
     : undefined;
-  app.get("/api/pull-requests/waiting", read.tasks, (): WaitingPullRequests => waitingPulls?.view() ?? { configured: false, repos: [], waiting: [] });
+  registerPullRequestsLater(app, new PullRequestsLater(db, now), () => waitingPulls?.view() ?? { configured: false, repos: [], waiting: [] });
   // The address names the commit, so a picture never changes behind it. Only a PNG that the card check accepted is kept.
   app.get<{ Params: { repo: string; number: string; head: string } }>("/api/pull-requests/:repo/:number/:head/picture.png", read.tasks, (req, reply) => {
     const png = waitingPulls?.picture(req.params.repo, Number(req.params.number), req.params.head);
@@ -1440,6 +1443,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       id: t.id, state: t.state, pauseKind: t.pause_kind, stage, wait,
       ...(wait?.state === "active" && wait.kind === "resource" ? queueAheadOf(scheduler.resourceWaitStatus(t.id)) : {}),
     })));
+    const placeOf = places.all((id) => stageOf.get(id));
     return rows.map(({ t, wait, stage }) => ({
       id: t.id,
       goal: t.goal,
@@ -1453,6 +1457,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       schedulerEnabled: scheduler.enabled,
       stage,
       status: statusOf.get(t.id),
+      ...(placeOf.has(t.id) ? { place: placeOf.get(t.id) } : {}),
+      ...(stage?.value === "needs-you" || t.state === "FAILED" ? { need: places.need(t.id, t, stage) } : {}),
     }));
   });
 
