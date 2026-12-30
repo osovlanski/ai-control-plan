@@ -2101,6 +2101,13 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `assertLaunchClaim` ignores an account that only an old wait names when account enforcement is off and the start owns no dispatch. Before, switching enforcement off left such a task unable to be handed over.
 - Before turning it on: Cockpit validates the run estimate at runtime with its vendored schema, and `modelSelection.source` gained `task-clear`. Pin it again there first, or Cockpit refuses the estimate of a clear task. It also needs `models.selection.applyEffort`, which is itay's to turn on.
 
+## 2026-12-30: two scripts prepare an agent's approval and its first install (PROPOSED)
+
+- `scripts/agent-release.mjs` writes the entry of an agent in `releases` and draws a permissions card in Hebrew. It reads the four package files from git at Cockpit's fetched `origin/main` and never runs them. The tools that skip the permission question come only from `--no-question`, typed after itay's answer. The spec's own list is printed as a request.
+- An approved agent keeps "no question" only for a tool whose description, params and effect are what they were in the approved package. That package is found in Cockpit's history by its digest; when it is not there, every such permission is dropped. Fields the script does not know stay as they are.
+- `scripts/agent-enable.mjs` replaces the one-time script that installed Zuzim. Without `--apply` it only checks. It covers a first install: an agent that is installed and pinned stops it. When Cockpit has the agent and config.yaml has no entry for it, an earlier run stopped halfway, and the next one adds only the entries.
+- Node's `fetch` puts a bad header value in its error, so a token file with a line break would have printed the token. The script checks the token's form first, and no error carries an answer's body.
+- Not done: updating an installed agent, with a copy of its store first. Nothing was run on the server.
 ## 2026-12-30: Cockpit's screens move into the plane, Tools first and read only (SHIPPED)
 
 - itay asked for pages in the plane's own design for everything Cockpit does, and chose the glass jars over a table for Tools. This replaces the roadmap's "do not duplicate Cockpit's tooling UI". Cockpit stays the one place that scans, installs, checks and removes; the plane shows its list and, in later changes, asks it to act.
