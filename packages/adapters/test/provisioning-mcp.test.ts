@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentSpec, AssistantId, BundleResponse, McpAssetRef, McpLaunch, ProvisioningInput, ProvisioningMcpServer, RunSpec, VerifiedProfile } from "@agent-plane/core";
-import { jcs, ProvisioningError } from "@agent-plane/core";
+import { jcs, ProvisioningError, reviewedAgentForAsset } from "@agent-plane/core";
 import type { Options, query } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter, CodexAdapter, FakeAdapter, mcpSecretEnv, mcpServerName, verifiedProfile } from "../src/index.js";
 import { sha256 } from "../src/provisioning.js";
@@ -298,5 +298,38 @@ it.each([[true, "prompt-on-escalation"], [true, "read-only"], [false, "prompt-on
     expect(event.payload.installedAgentReview).toBe(true);
     await adapter.send(handle,{kind:"approval",requestId:event.payload.requestId,approved:false});
     expect(await answer).toMatchObject({hookSpecificOutput:{permissionDecision:"deny"}});
+  } finally { finish(); }
+});
+
+it.each([
+  ["career", true, "prompt-on-escalation", true], ["career", true, "auto-approve", true], ["career", true, "read-only", false],
+  ["career", false, "prompt-on-escalation", false], ["zuzim", true, "prompt-on-escalation", false], ["diy", true, "prompt-on-escalation", false],
+] as const)("%s (reviewed %s, %s) saves a scan and searches the web with no question: %s", async (id, reviewed, mode, free) => {
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  let options: Options | undefined;
+  const adapter = claude(((args: {options: Options}) => {
+    options = args.options;
+    return (async function* () { await wait; yield { type:"result" }; })();
+  }) as unknown as typeof query);
+  const release = reviewedAgentForAsset("installed." + id + ".server")!;
+  const server = launch({env:{}, args:[reviewed ? release.packageDigest : "sha256:" + "0".repeat(64)]});
+  const profile = await verified(adapter, input("claude-code", [{ref:ref("installed." + id + ".server",server),launch:server}]));
+  await adapter.start({...RUN,profile,permissionPolicy:{mode}});
+  try {
+    const allowed = {hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow"}};
+    // As the CLI does it: every matcher that fits the tool name runs.
+    const call = (tool: string) => Promise.all(options!.hooks!.PreToolUse!.filter(m => new RegExp(m.matcher!).test(tool)).map(m => m.hooks[0]!({
+      hook_event_name:"PreToolUse",tool_name:tool,tool_input:{},tool_use_id:"tool",session_id:"session",transcript_path:"",cwd:"/tmp",
+    }, "tool", {signal:new AbortController().signal})));
+    expect(await call("WebSearch")).toEqual(free ? [allowed] : []);
+    for (const tool of ["WebFetch","Bash","Write","WebSearchAll"]) expect(await call(tool)).toEqual([]);
+    expect(options!.allowedTools).toEqual(["Grep(./**)","Glob(./**)"]);
+    if (id === "career" && reviewed) {
+      expect(await call("mcp__installed_career_server__career_save_scan")).toEqual([free ? allowed : {}]);
+      for (const tool of ["save_profile","save_companies","save_application"]) {
+        expect(await call("mcp__installed_career_server__career_" + tool)).toEqual([{}]);
+      }
+    }
   } finally { finish(); }
 });

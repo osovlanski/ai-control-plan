@@ -242,6 +242,12 @@ export class ClaudeAdapter implements AgentAdapter {
     const installed = run.profile?.launch.harness === "claude-code"
       ? Object.entries(run.profile.launch.mcpServers).filter(([,s]) => s.asset.id.startsWith("installed."))
       : [];
+    const allow = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"allow" as const}};
+    // What a reviewed package may do with nobody there, beyond reading. Never in a read-only run.
+    const unattended = run.permissionPolicy.mode !== "read-only";
+    const hostTools = unattended ? installed.flatMap(([,server]) => reviewedServer(server)?.unattendedHostTools ?? []) : [];
+    const allowHostTool: HookCallback = async input =>
+      input.hook_event_name === "PreToolUse" && hostTools.includes(input.tool_name) ? allow : {};
     // Only the host can exempt a tool. Unknown tools, revisions and packages still
     // require a human reply. The CLI replaces the tool name's dot with an underscore.
     const reviewCall: HookCallback = async (input, _id, {signal}) => {
@@ -253,7 +259,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const release = reviewedServer(server);
       const reviewed = (tools?: readonly string[]) => tools?.some(t => t.replace(".", "_") === tool);
       // Skips the CLI's own question. Its deny rules still win over a hook's "allow".
-      if (reviewed(release?.readTools)) return {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"allow" as const}};
+      if (reviewed(release?.readTools) || (unattended && reviewed(release?.unattendedWriteTools))) return allow;
       if (reviewed(release?.tools)) return {};
       const deny = {hookSpecificOutput:{hookEventName:"PreToolUse" as const, permissionDecision:"deny" as const}};
       if (signal.aborted || run.permissionPolicy.mode === "read-only") return deny;
@@ -312,7 +318,8 @@ export class ClaudeAdapter implements AgentAdapter {
           : this.options.profile
             ? { settings: profileSettings(this.options.profile), strictMcpConfig: true, mcpServers: this.options.profile.mcpServers }
             : {}),
-        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[reviewCall], timeout: REVIEW_HOOK_TIMEOUT_S }] } } : {}),
+        ...(installed.length ? { hooks: { PreToolUse: [{ matcher:"^mcp__", hooks:[reviewCall], timeout: REVIEW_HOOK_TIMEOUT_S },
+          ...hostTools.map(tool => ({ matcher:"^" + tool + "$", hooks:[allowHostTool] }))] } } : {}),
         allowedTools: [...SEARCH_TOOL_RULES],
         permissionMode: run.permissionPolicy.mode === "auto-approve" ? "bypassPermissions" : "default",
         allowDangerouslySkipPermissions: run.permissionPolicy.mode === "auto-approve" ? true : undefined,

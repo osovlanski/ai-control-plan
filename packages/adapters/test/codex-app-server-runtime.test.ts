@@ -292,9 +292,9 @@ describe("profiled Codex", () => {
     expect(requests.some(r => r.method === "turn/start")).toBe(kind === "exact");
   });
 
-  it("allows ahead only Zuzim's read tools, and nothing of DIY", () => {
-    const config = (id: string, packageDigest: string) => {
-      const settings = profileSettingsFor({...spec, profile: {...profile!, launch: {
+  it("allows ahead the reviewed read tools, Career's one unattended save, and nothing of DIY", () => {
+    const config = (id: string, packageDigest: string, mode: RunSpec["permissionPolicy"]["mode"] = "prompt-on-escalation") => {
+      const settings = profileSettingsFor({...spec, permissionPolicy: {mode}, profile: {...profile!, launch: {
         harness:"codex", config:{developer_instructions:"x"}, mcpServers: {
           ["installed_" + id + "_server"]: {asset:{id:"installed." + id + ".server",digest:"fixture"}, command:"node", args:["launch",packageDigest], envRefs:{}},
         },
@@ -305,7 +305,13 @@ describe("profiled Codex", () => {
     expect(config("zuzim", zuzim.packageDigest)).toEqual(["spending_summary", "cash_flow", "portfolio", "market_snapshot", "news", "brief_data"]
       .map(tool => `mcp_servers.installed_zuzim_server.tools."zuzim.${tool}".approval_mode="approve"`));
     expect(config("diy", reviewedAgentForAsset("installed.diy.server")!.packageDigest)).toEqual([]);
-    expect(() => config("zuzim", "sha256:" + "0".repeat(64))).toThrow("reviewed local package");
+    const career = reviewedAgentForAsset("installed.career.server")!;
+    const lines = (tools: readonly string[]) => tools.map(tool => `mcp_servers.installed_career_server.tools."${tool}".approval_mode="approve"`);
+    for (const mode of ["prompt-on-escalation", "auto-approve"] as const) {
+      expect(config("career", career.packageDigest, mode)).toEqual(lines([...career.readTools!, "career.save_scan"]));
+    }
+    expect(config("career", career.packageDigest, "read-only")).toEqual(lines(career.readTools!));
+    for (const id of ["zuzim", "career"]) expect(() => config(id, "sha256:" + "0".repeat(64))).toThrow("reviewed local package");
   });
 
   it.each(["sandbox","inventory"])("stops before the turn on unexpected %s", async kind => {

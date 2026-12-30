@@ -2155,6 +2155,15 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The score is the search's own, out of 15. It is not a safety check. Cockpit keeps no result of its check, so the page says that none was made.
 - Not here: Cockpit's search by a sentence (`POST /api/discover`), because it runs Claude and uses the plan's limit, and the check, install and dismiss buttons. They wait for the management contract.
 
+## 2026-12-30: Career is a reviewed agent, with two permissions that are not reads (PROPOSED)
+
+- `releases` holds an installed agent named Career at the digest of Cockpit main `a0056a0`. itay answered on 2026-12-30 that `career.save_scan` and Claude Code's `WebSearch` may run without a question, in every run that attaches it.
+- They stand in two lists of their own, `unattendedWriteTools` and `unattendedHostTools`, never in `readTools`. They hold only at the reviewed digest and never in a read-only run. A deny rule wins. Codex gets the one write tool; `WebSearch` there is not covered.
+- `scripts/agent-release.mjs` keeps both fields when it writes a newer digest, and its card does not show them. A test in `packages/core/test/composer/installed-agents.test.ts` names the digest, so a new release fails until someone asks itay again.
+- A schedule from a manifest has no repository, and a run without one stops at `no_repository`. Give `repoPath` in the same `PATCH /api/schedules/:id` that turns it on, again after each package update.
+- Codex 0.179 runs an MCP server outside its command sandbox, so `network_access: false` does not stop the package's own requests. The agent Unix user's firewall would: it allows Anthropic only.
+- Cockpit leaves a skill that holds an absolute path or `~/` out of the bundle, and the pair is then dropped. Only the composition's assets stage says so.
+
 ## 2026-12-30: Instructions shows which part goes to which agent's file, read only (SHIPPED)
 
 - `#/instructions` is the fourth tab of Apps, and the last of the read-only pages. `GET /api/cockpit/instructions` (API 2.76, `registry.read`) is Cockpit's `/api/context`. Nothing changed in Cockpit.

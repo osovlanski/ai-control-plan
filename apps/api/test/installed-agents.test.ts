@@ -112,7 +112,7 @@ it("projects one card per complete pair with support and both exact pins", () =>
   expect(installedAppCards(assets.slice(0, 1), assets, harnesses)).toEqual([]);
 });
 
-it.each(["diy", "zuzim"])("advertises Codex only for the reviewed local release of %s", id => {
+it.each(["diy", "zuzim", "career"])("advertises Codex only for the reviewed local release of %s", id => {
   const reviewed = reviewedAgentForAsset("installed.skill:" + id)!;
   const runtimes = (effect: string, pin: string) => {
     const assets = fixture(effect, pin, id).map(a => ({ ...a, compatibility: {assistants:["codex"]} }));
