@@ -373,7 +373,9 @@ export class Scheduler {
    * outside the pool's capacity.
    */
   assertLaunchClaim(taskId: string, dispatchId?: string): void {
-    const need = this.requirement(taskId);
+    // With enforcement off no start claims an account, so one that an earlier wait still names is history here. A
+    // dispatch still answers for every requirement of its own attempt, and so does the entry commit.
+    const need = this.accounts.enforce || dispatchId ? this.requirement(taskId) : this.poolRequirement(taskId);
     if (!need) return;
     // qcq-04a (packet 2.3.2): per attempt. The start's attempt is the one bound to its dispatch; it
     // must be `held` and hold a live claim for the requirement with at least the required units.

@@ -669,6 +669,24 @@ describe("a redirected next try under accounts and restarts (review round 3)", (
     expect(mine([HOLD])).toEqual([ID, CODEX]);
   });
 
+  it("hands over a task that once queued for an account after account enforcement went off", async () => {
+    await boot("fail", (c) => { setup(true)(c); delete c.models.clearTaskRule; }); proofs();
+    const holder = task(HOLD);
+    await begin(holder, ID); await holds(holder);
+    const id = task(CLEAR);
+    expect((await begin(id, ID)).statusCode).toBe(202);
+    await rig!.built.scheduler.cancel(holder);
+    await ended(id);
+    expect(stateOf(id).state).toBe("WAITING_INPUT");
+    expect(rig!.built.scheduler.requirement(id)).toEqual({ resource: "account:claude", units: 1 });
+    await restart((c) => { delete c.accounts; });
+    const res = await handoff(id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ assistantId: CODEX });
+    await ended(id);
+    expect(mine([HOLD])).toEqual([ID, CODEX]);
+  });
+
   /** Opus waits for a blocked Claude. */
   const blocked = async (enforce: boolean) => {
     await boot("fail-once", setup(enforce)); proofs();
