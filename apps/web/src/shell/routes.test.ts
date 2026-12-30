@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { APPLICATIONS, MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
 
 describe("application routes", () => {
-  it("opens Missions by default and round-trips all nine applications", () => {
+  it("opens Missions by default and round-trips all ten applications", () => {
     for (const hash of ["", "#", "#/", "#/missions", "#/missions/"]) expect(readRoute(hash)).toMatchObject({ screen: "shell", key: "shell" });
     expect(readRoute("#/shell")).not.toHaveProperty("taskId");
-    expect(APPLICATIONS).toHaveLength(9);
+    expect(APPLICATIONS).toHaveLength(10);
     for (const { screen } of APPLICATIONS) expect(readRoute(`#/${screen}`).screen).toBe(screen);
   });
   it("addresses Shell history and an existing mission without path traversal", () => {
