@@ -2060,6 +2060,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - better-sqlite3 reports the backup of a locked database as finished with 0 pages, and writes no file. Check the page count before trusting a copy.
 - Not done: the off-host hook gets the plane's copy only. The timer runs from the checkout named in `backup.env`, which the automatic installs do not update.
 
+## 2026-12-30: an installed agent's cron is read in the workspace's time zone (SHIPPED)
+
+- `reconcileAgentSchedules` creates a manifest's schedules in `scheduling.timezone`, no longer in UTC. The manifest schema has no zone and did not change. A schedule keeps the zone it was created in, also when the setting changes later; no agent had a schedule before this.
+
 ## 2026-12-29: risk is not difficulty, and a check that could not run is not a failure (SHIPPED)
 
 - `task-size-v4`: high-risk words and `highStakes` no longer make a mission `hard`. It is still never `small`, and hard when its text also says hard work. A review of high-risk work keeps the `hard` row: risk buys a stronger check, not a stronger writer. Approvals read `classifyIntentRisk` as before.

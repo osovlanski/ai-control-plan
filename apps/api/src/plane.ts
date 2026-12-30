@@ -1,6 +1,6 @@
 import { maintenanceEnabled, startPlaneWork } from "./maintenance.js";
 import { reconcileAgentSchedules } from "./modules/installed-agents.js";
-import { loadConfig } from "./config.js";
+import { defaultSchedulingPolicy, loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { admissionBootMode } from "./modules/admission-boot.js";
 import { admitted } from "./modules/task-admission.js";
@@ -65,7 +65,7 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
       const ticket = admission?.capture();
       const result = await registryFederation.sync();
       if (result.ok) {
-        try { reconcileAgentSchedules(registryFederation.read().assets, scheduler.schedules, config.composer.assets.allowlist, admission && (create => admitted(db, admission, ticket, create))); }
+        try { reconcileAgentSchedules(registryFederation.read().assets, scheduler.schedules, config.composer.assets.allowlist, (config.scheduling ?? defaultSchedulingPolicy(config.workspace)).timezone, admission && (create => admitted(db, admission, ticket, create))); }
         catch { app.log.warn("Installed agent schedule reconciliation failed"); }
       }
       return result;

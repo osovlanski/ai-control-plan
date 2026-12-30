@@ -6,13 +6,13 @@ import { AdmissionBlocked } from "../src/modules/task-admission.js";
 import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
-function fixture(effect: string, packageDigest = digest, id = "diy") {
+function fixture(effect: string, packageDigest = digest, id = "diy", cron = "0 9 * * *") {
   const pair = {
     packageDigest, skillId:"installed.skill:" + id, serverId:"installed." + id + ".server",
     manifest: {id,name:"DIY",version:"1.0.0",intentTags:["floating shelf"],
       tools:[{name:id + ".plan",effect,description:"Plan",examples:[],params:{type:"object",properties:{}}}],
       settings:{},secretRefs:[],storage:{engine:"sqlite",migrations:[]},askFirst:[],
-      schedules:[{cron:"0 9 * * *",prompt:"Review DIY projects"}],surfaces:[]},
+      schedules:[{cron,prompt:"Review DIY projects"}],surfaces:[]},
   };
   return [pair.skillId,pair.serverId].map((assetId,i): RegistryAsset => ({
     id:assetId, digest, kind:i ? "mcp_server" : "skill",nativeKind:"installed-agent",installedAgent:pair,
@@ -42,7 +42,7 @@ it("creates a reviewed schedule once, paused, and disables it on removal", () =>
       return row;
     },
     update:(_id,patch)=>Object.assign(rows[0]!,patch),
-  },assets);
+  },assets,"Asia/Jerusalem");
   sync(assets);
   sync(assets);
   expect(rows).toHaveLength(1);
@@ -52,14 +52,39 @@ it("creates a reviewed schedule once, paused, and disables it on removal", () =>
   expect(rows[0]!.enabled).toBe(false);
 });
 
+it("reads a manifest's 08:30 on Sunday in the workspace's zone, across both clock changes of 2027, and leaves user schedules alone", async () => {
+  let instant = "2027-03-15T00:00:00Z";
+  const rig = await bootRig({ now: () => new Date(instant) });
+  try {
+    const { schedules } = rig.built.scheduler;
+    const mine = schedules.create({ goal: "mine", cron: "30 8 * * 0", timezone: "UTC" });
+    const assets = fixture("read", digest, "diy", "30 8 * * 0");
+    const sync = () => reconcileAgentSchedules(assets, schedules, assets, rig.config.scheduling!.timezone);
+    sync(); sync();
+    const made = schedules.list().filter(s => s.scheduleId !== mine.scheduleId);
+    expect(made).toMatchObject([{ enabled: false, cron: "30 8 * * 0", timezone: "Asia/Jerusalem" }]);
+    // Israel is on UTC+2 until Friday 26 March 2027 and again from Sunday 31 October 2027 at 02:00.
+    for (const [now, next] of [
+      ["2027-03-15T00:00:00Z", "2027-03-21T06:30:00.000Z"], ["2027-03-22T00:00:00Z", "2027-03-28T05:30:00.000Z"],
+      ["2027-10-18T00:00:00Z", "2027-10-24T05:30:00.000Z"], ["2027-10-25T00:00:00Z", "2027-10-31T06:30:00.000Z"],
+    ] as const) {
+      instant = now;
+      const { nextFireAt } = schedules.update(made[0]!.scheduleId, { enabled: true });
+      expect(nextFireAt).toBe(next);
+      expect(new Date(nextFireAt!).toLocaleString("en-GB", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "2-digit", minute: "2-digit" })).toMatch(/Sun.*08:30/);
+    }
+    expect(schedules.list().find(s => s.scheduleId === mine.scheduleId)).toEqual(mine);
+  } finally { await rig.close(); }
+});
+
 it("adds no schedule while the workspace is held, and still disables a removed one", () => {
   const assets = fixture("read");
   const old = {scheduleId:"old",enabled:true,intent:{constraints:["Installed agent schedule gone 1 0"]}} as unknown as Schedule;
   const created: unknown[] = [];
   const schedules = {list:()=>[old], create:(input: unknown)=>{ created.push(input); return old; }, update:(_id: string,patch: object)=>Object.assign(old,patch)};
-  reconcileAgentSchedules(assets, schedules, assets, () => { throw new AdmissionBlocked(); });
+  reconcileAgentSchedules(assets, schedules, assets, "UTC", () => { throw new AdmissionBlocked(); });
   expect([created, old.enabled]).toEqual([[], false]);
-  expect(() => reconcileAgentSchedules(assets, schedules, assets, () => { throw new Error("disk"); })).toThrow("disk");
+  expect(() => reconcileAgentSchedules(assets, schedules, assets, "UTC", () => { throw new Error("disk"); })).toThrow("disk");
 });
 
 it("requires a needs-you decision even with auto approval, and preserves blocks", async () => {
