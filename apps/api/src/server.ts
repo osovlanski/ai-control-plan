@@ -95,6 +95,7 @@ import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
+import { WaitingPullRequestsReader, type WaitingDeps, type WaitingPullRequests } from "./modules/waiting-pull-requests.js";
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
 import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
@@ -179,6 +180,8 @@ export interface ServerDeps {
   autopilotDispatchGit?: DispatchGit;
   /** P0-7a: the heartbeat's HTTP call (tests). Defaults to global fetch with `redirect: "error"`. */
   autopilotHeartbeatFetch?: HeartbeatFetch;
+  /** 2.78: GitHub, the git remote and the repositories of the waiting pull requests (tests). */
+  waitingPullRequests?: Pick<WaitingDeps, "fetch" | "remote" | "repos">;
   /** P0-7b: GitHub reads for the restore reconciliation. Defaults like `autopilotReservationGitHub`. */
   autopilotReconcileGitHub?: ReconcileGitHub;
   /** P0-7b: the agent slice census the restore report shows. Defaults to the real slice when an agent user is configured. */
@@ -1167,6 +1170,17 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
   });
   app.get<{ Params: { id: string } }>("/api/autopilot/attempts/:id/acceptance", read.tasks, (req) => ({ runs: acceptance?.runs(req.params.id) ?? [] }));
+  // 2.78: what waits for itay's click on GitHub. The plane reads it on its own clock, so a page only gets what is kept.
+  const waitingPulls = config.pullRequests
+    ? new WaitingPullRequestsReader({ tokenFile: config.pullRequests.tokenFile, dir: join(config.dir, "pull-requests"), now, log: (m) => app.log.warn(m), ...deps.waitingPullRequests })
+    : undefined;
+  app.get("/api/pull-requests/waiting", read.tasks, (): WaitingPullRequests => waitingPulls?.view() ?? { configured: false, repos: [], waiting: [] });
+  // The address names the commit, so a picture never changes behind it. Only a PNG that the card check accepted is kept.
+  app.get<{ Params: { repo: string; number: string; head: string } }>("/api/pull-requests/:repo/:number/:head/picture.png", read.tasks, (req, reply) => {
+    const png = waitingPulls?.picture(req.params.repo, Number(req.params.number), req.params.head);
+    if (!png) return reply.code(404).send({ error: "no such picture" });
+    return reply.header("content-type", "image/png").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'").send(png);
+  });
   app.get("/api/autopilot/publications", read.tasks, () => ({ publications: publications.list(50) }));
   app.post<{ Params: { id: string }; Body: { action?: unknown } }>("/api/autopilot/publications/:id/resolve", operate, async (req, reply) => {
     try { const resolved = await publications.resolve(req.params.id, req.body?.action, operatorKid(req), tickets.get(req)); dispatcher.kick(); return resolved; } catch (err) {
@@ -2871,7 +2885,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   }, 60_000);
   publicationSweep.unref();
   if (!deps.maintenance) heartbeat?.start();
-  app.addHook("onClose", async () => { clearInterval(leaseSweep); clearInterval(publicationSweep); heartbeat?.stop(); dispatcher.stop(); scheduler.stop(); await dispatcher.idle(); });
+  if (!deps.maintenance) waitingPulls?.start();
+  app.addHook("onClose", async () => { clearInterval(leaseSweep); clearInterval(publicationSweep); heartbeat?.stop(); waitingPulls?.stop(); dispatcher.stop(); scheduler.stop(); await dispatcher.idle(); });
   // ---- Durable session-addressed conversational input (default OFF) ----
   //
   // The whole capability is behind `sessionInput.enabled`. While it is false

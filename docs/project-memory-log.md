@@ -2187,3 +2187,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 
 - Since API 2.71 both always answered 409 `admission_blocked` on the plane that `index.ts` starts. A request takes its admission ticket by its route's exact pattern, and `TICKETED` named only `/:id/:action`, while these two are routes of their own. The tests ran without the guard, or only under a hold, where 409 is right.
 - A new route that calls `held(req)` or `guarded(req, …)` needs its own line in `TICKETED` and a test on `buildGuardedServer` with the workspace open.
+
+## 2026-12-30: The plane reads the pull requests that wait for a click (PROPOSED)
+
+- `GET /api/pull-requests/waiting` (`tasks.read`, API 2.78) lists the ready pull requests of `ai-control-plan` and `cockpit` that itay has to merge, and `GET /api/pull-requests/:repo/:number/:head/picture.png` serves a card's picture. Read only, and there is no merge in the plane.
+- Off until `pullRequests.tokenFile` in `config.yaml` names a token file of mode 0600. The token is a fine-grained one for these two repositories with read access to Contents, Pull requests and Actions, nothing else. The Autopilot's token can write, so it is not used here.
+- Whether the checks passed is read from the workflow runs: a fine-grained personal token cannot read the Checks API.
+- The reasons are `laneOf` of the installed release, run by `scripts/waiting-pr.mjs` on the plane's own bare clone under `<config dir>/pull-requests`. It does not touch the release's own repository, which the deploy tool uses. A pull request's code is never run.
+- A repository that cannot be read keeps its last good list and its time, so a reader can say how old it is.
