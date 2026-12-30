@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,8 +32,9 @@ it("keeps known actions, ids and words, and says null for a version it does not 
 
 it("takes the token file as an absolute path that is not the registry's", () => {
   const home = folder();
+  mkdirSync(join(home, "personal"));
   const load = (path: string) => {
-    writeFileSync(join(home, "config.yaml"), `registry:\n  cockpit:\n    tokenPath: /srv/registry-token\n    manageTokenPath: ${path}\n`);
+    writeFileSync(join(home, "personal", "config.yaml"), `registry:\n  cockpit:\n    tokenPath: /srv/registry-token\n    manageTokenPath: ${path}\n`);
     return loadConfig({ AGENT_PLANE_HOME: home }).registry.cockpit.manageTokenPath;
   };
   expect(load("/srv/manage-token")).toBe("/srv/manage-token");
