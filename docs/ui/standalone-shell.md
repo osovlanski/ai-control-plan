@@ -47,6 +47,10 @@ mission, the one it shows. While the read is pending or failed the sentence says
 one still picture, rises behind it.
 Pictures: [Processes](assets/processes/README.md).
 
+Since API 2.78 a pull request that waits for itay's click on GitHub is counted there too, after the missions: its picture (press it for
+all of it), why the merge rule left it, and the way to GitHub. It is merged there and never here. When GitHub could not be read, the
+home does not say "All clear.", and an old read says how old it is. [Pictures](assets/waiting-pulls/waiting-desktop.png).
+
 **All missions**, at the start of the top bar, opens the history: a column between the rail and
 the page over the full height, which also holds Conversations, Ideas and Scheduled. Ideas and
 Scheduled are short lists there, and what you pick opens in the main area
