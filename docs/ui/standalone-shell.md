@@ -112,7 +112,8 @@ the same glasses as on their own page, the scheduler with the next run, and the 
 
 **About** shows one thing at a time: the four layers as sheets of glass with the chosen one's parts beside
 them, the five steps of a mission as one globe that clears on the way, or one job done three ways, in one tool,
-in two by hand and here, with every stop that needs you as an amber bead. Each part says whether it is on in
+in two by hand and here, with every stop that needs you as an amber bead.
+Under that, Operator, Composer, Kernel, Harness, Autopilot and what is around them, each next to the way by hand. Each part says whether it is on in
 this workspace. That is read from the plane once, when the page opens, wherever the plane serves it
 (`about-layers.ts`), and a read that failed is shown as one. Pictures: [About](assets/about/README.md).
 

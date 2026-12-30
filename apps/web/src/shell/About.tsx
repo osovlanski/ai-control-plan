@@ -131,7 +131,7 @@ const WAYS: ReadonlyArray<{ id: string; name: string; stops: ReadonlyArray<reado
 ];
 /** The parts of the system by the job they take over, each next to how it goes by hand. */
 const HELPERS: Record<HelperName, { picture: string; role: string; line: string }> = {
-  Operator: { picture: think, role: "Plans the job", line: "By hand you break up the job and guess what it costs. Here you get a plan first, and you approve it." },
+  Operator: { picture: think, role: "Plans the job", line: "By hand you break up the job and guess what it costs. Here you can get a plan first, and approve it." },
   Composer: { picture: look, role: "Prepares each run", line: "By hand you load the same instructions again and again. Here each run gets the ones that fit it." },
   Kernel: { picture: globe, role: "Decides who and when", line: "By hand you pick the tool and come back when a limit ends. Here that is done for you." },
   Harness: { picture: run, role: "Runs every agent alike", line: "By hand each tool has its own rules and its own log. Here one set holds for all of them." },
