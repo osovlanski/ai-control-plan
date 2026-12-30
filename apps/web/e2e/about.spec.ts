@@ -103,9 +103,14 @@ test("About reads what is on from the plane, and stays readable across desktop a
   }
   await article.getByRole("button", { name: "Why use it" }).click();
   const hands = article.getByRole("region", { name: "Off your hands" });
+  await expect(hands.getByRole("list", { name: "Who does it here" }).getByRole("button")).toHaveCount(6);
+  await hands.getByRole("button", { name: /^Kernel/ }).click();
   await hands.getByRole("button", { name: "Second reader, Off here" }).click();
   await expect(hands.getByRole("status")).toContainText("It needs Claude Code and Codex");
-  await hands.getByRole("button", { name: "Second reader, Off here" }).click();
+  // This plane has no Composer and no running Autopilot, and their signs say so.
+  await expect(hands.getByRole("button", { name: /^Autopilot.*Off here/ })).toBeVisible();
+  await hands.getByRole("button", { name: /^Composer.*Off here/ }).click();
+  await expect(hands.getByRole("button", { name: "Fitting skills, Off here" })).toBeVisible();
   for (const width of [1440, 900, 760, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

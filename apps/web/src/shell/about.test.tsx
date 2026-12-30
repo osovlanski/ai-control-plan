@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Assistant, AssistantLifecycle, RuntimeCatalog, Workspace } from "../api.js";
 import { About, LayerPanel, Why } from "./About.js";
-import { LAYER_NAMES, handParts, layerParts, type LayerName, type PlaneReads } from "./about-layers.js";
+import { HELPER_NAMES, LAYER_NAMES, helperParts, layerParts, type HelperName, type LayerName, type PlaneReads } from "./about-layers.js";
 
 const lifecycle = (auth: AssistantLifecycle["auth"]["state"], effective = true): AssistantLifecycle => ({
   schemaVersion: "1", catalogued: true, configured: true, installed: { state: "present" }, auth: { state: auth },
@@ -86,14 +86,25 @@ describe("The About page", () => {
 });
 
 describe("What moves off your hands", () => {
-  const hands = (from: PlaneReads) => Object.fromEntries(handParts(from).map(p => [p.name, p]));
+  const helper = (name: HelperName, from: PlaneReads) => Object.fromEntries(helperParts(name, from).map(p => [p.name, p]));
   it("calls the second reader on only when both vendors can work here", () => {
-    expect(hands(read)["Second reader"]).toMatchObject({ state: "off", text: expect.stringContaining("Codex can't work here now") });
-    expect(hands({ ...read, assistants: [agent("a", "anthropic", "ok"), agent("b", "openai", "ok")] })["Second reader"]).toEqual({ name: "Second reader", state: "on", text: "You approve once, and another vendor's agent reviews the finished work." });
-    expect(hands(none)["Second reader"]!.state).toBe("unread");
+    expect(helper("Kernel", read)["Second reader"]).toMatchObject({ state: "off", text: expect.stringContaining("Codex can't work here now") });
+    expect(helper("Kernel", { ...read, assistants: [agent("a", "anthropic", "ok"), agent("b", "openai", "ok")] })["Second reader"]).toEqual({ name: "Second reader", state: "on", text: "You approve once, and another vendor's agent reviews the finished work." });
+    expect(helper("Kernel", none)["Second reader"]!.state).toBe("unread");
   });
-  it("takes a limit and a later return from the plane", () => {
-    expect([hands(read)["Hitting a limit"]!.state, hands(read)["Coming back later"]!.state]).toEqual(["on", "on"]);
-    expect([hands(none)["Hitting a limit"]!.state, hands(none)["Coming back later"]!.state]).toEqual(["unread", "unread"]);
+  it("takes a limit, a later return, the Composer and Autopilot from the plane", () => {
+    const seen = (from: PlaneReads) => [helper("Kernel", from)["Hitting a limit"], helper("Kernel", from)["Coming back later"], helper("Composer", from).Context, helper("Autopilot", from)["Your list"]].map(p => p!.state);
+    expect(seen(read)).toEqual(["on", "on", "off", "off"]);
+    expect(seen({ ...read, workspace: { ...workspace, composer: { enabled: true, requireRevision: true } }, autopilot: { status: "running" } as PlaneReads["autopilot"] })).toEqual(["on", "on", "on", "on"]);
+    expect(seen(none)).toEqual(["unread", "unread", "unread", "unread"]);
+  });
+  it("names every part once, with a line about it, and says on its sign when a helper is off", () => {
+    for (const name of HELPER_NAMES) {
+      const parts = helperParts(name, read);
+      expect(new Set(parts.map(p => p.name)).size).toBe(parts.length);
+      expect(parts.every(p => p.text.endsWith("."))).toBe(true);
+    }
+    const signs = renderToStaticMarkup(<Why read={read} />).split('aria-label="Who does it here"')[1]!.split("</ul>")[0]!;
+    expect(signs.split("<li").slice(1).filter(li => li.includes("Off here")).map(li => /<span>([^<]+)/.exec(li)![1])).toEqual(["Composer", "Autopilot"]);
   });
 });
