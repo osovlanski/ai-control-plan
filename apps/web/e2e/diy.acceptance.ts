@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { pickRepository } from "./harness.js";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -197,8 +198,7 @@ test("a private mission renders the paired DIY server's project plan after reloa
     await expect(app).toContainText("On. Missions can use it.");
     await page.goto(rig.canonicalOrigin + "/#/shell");
     const shell = page.getByRole("form", { name: "Command" });
-    await shell.getByRole("button", { name: "Composer options" }).click();
-    await shell.getByRole("combobox", { name: "Repository" }).selectOption("shelf");
+    await pickRepository(shell, "shelf");
     await shell.getByRole("textbox").fill(goal);
     await shell.getByRole("textbox").press("Enter");
     await expect.poll(() => {

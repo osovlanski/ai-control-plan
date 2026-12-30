@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string;
@@ -84,8 +84,7 @@ const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal ==
 test("Enter sends: one mission, started on the proposed route, with a route chip saying why", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("Summarise the parser module");
   await page.screenshot({ path: info.outputPath("chat-send-ready.png"), fullPage: true });
   await goal.press("Enter");
@@ -109,16 +108,35 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
 
   // The repository is remembered for the next Send in this browser.
   await openMissions(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await expect(shell.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
+  await expect(shell.locator(".plus-chips")).toHaveText("repo");
   await api.dispose();
+});
+
+test("an app picked in the + menu is named in the request, and a mission that would run without it starts nothing", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  // This plane has no Cockpit, so it can't attach the app: exactly the case that must not start.
+  await page.route("**/api/installed-agents", route => route.fulfill({ json: [
+    { id: "diy", name: "DIY Agent", version: "1.0.0", enabled: true, pinned: true, runtimes: ["claude-code"], toolCount: 6, effects: ["read"], packageDigest: "d" },
+    { id: "trips", name: "Trips", version: "0.4.0", enabled: false, pinned: false, runtimes: [], toolCount: 1, effects: ["read"], packageDigest: "t" },
+  ] }));
+  await pickRepository(shell, repo);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("menuitem", { name: /^App/ }).click();
+  await expect(shell.getByRole("menuitemradio", { name: /^Trips Off/ })).toHaveAttribute("aria-disabled", "true");
+  await shell.getByRole("menuitemradio", { name: "DIY", exact: true }).click();
+  await goal.fill("Plan a shelf");
+  const asked = page.waitForRequest(r => r.url().endsWith("/api/tasks/preview"));
+  await goal.press("Enter");
+  expect((await asked).postDataJSON().goal).toBe("Plan a shelf\n\nUse the DIY agent.");
+  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("alert")).toContainText("You asked for DIY");
+  expect(writes).toEqual({ create: 0, start: 0 });
 });
 
 test("Shift+Enter adds a line and sends nothing", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("First line");
   await goal.press("Shift+Enter");
   await goal.pressSequentially("second line");
@@ -154,8 +172,7 @@ const forgiveLostAnswers = () => { consoleErrors = consoleErrors.filter((text) =
 test("A preview leaves no mission behind, however often it is read; Run creates the one it shows", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   const before = h.built.tasks.list().length;
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
@@ -184,8 +201,7 @@ test("A preview leaves no mission behind, however often it is read; Run creates 
 // and the second press created another one.
 test("A lost answer is repeated as the same request: one mission from Run, one mission and one run from Send", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   const lost = await loseAnswers(page, 1);
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
@@ -210,8 +226,7 @@ test("A lost answer is repeated as the same request: one mission from Run, one m
 // The 2026-12-25 report: the first press failed every time. Send asks for a preview first, and that one was never repeated.
 test("A lost preview answer is asked for again by itself, from one press", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   const lost = await loseAnswers(page, 2, "/api/tasks/preview");
   await goal.fill("Move the database");
   await goal.press("Enter");
@@ -223,8 +238,7 @@ test("A lost preview answer is asked for again by itself, from one press", async
 
 test("When every repeat is lost too, the message says what happened and another press resumes the same request", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   const lost = await loseAnswers(page, 3);
   await goal.fill("Move the database");
   await goal.press("Enter");
@@ -276,7 +290,9 @@ test("A question needs no repository: Enter sends it, and nothing asks where it 
   await expect(shell.getByText("Question, no repository", { exact: true })).toBeVisible();
   // The place it runs in is not one more thing to choose.
   await shell.getByRole("button", { name: "Composer options" }).click();
-  await expect(shell.getByRole("combobox", { name: "Repository" }).locator("option")).toHaveText(["No repository, just a question", "repo"]);
+  await shell.getByRole("menuitem", { name: /^Repository/ }).click();
+  await expect(shell.getByRole("menuitemradio").locator("strong")).toHaveText(["repo", "No repository"]);
+  await expect(shell.getByRole("menuitemradio", { name: /^No repository/ })).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: info.outputPath("question-options.png") });
   await shell.getByRole("button", { name: "Composer options" }).click();
   await goal.fill("1+2");
@@ -341,8 +357,7 @@ test("The preview names the model beside the agent, and an effort only when the 
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   const title = proposal.getByRole("heading", { name: /^Ready to send to / });
   await goal.fill("Refactor the parser across modules");
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await page.getByRole("button", { name: "Preview routing" }).click();
   await expect(proposal.getByRole("button", { name: "Run composed" })).toBeVisible();
   // The decision planned an effort, but this plane does not hand it over: it must not look decided.
@@ -358,8 +373,7 @@ test("The preview names the model beside the agent, and an effort only when the 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
   await goal.fill("Refactor the parser across modules again");
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await page.getByRole("button", { name: "Preview routing" }).click();
   await expect(title).toHaveText(/^Ready to send to fake-a · \S+ · (low|medium|high|xhigh|max) effort$/);
   await expect(proposal).not.toContainText("when it starts");
@@ -377,8 +391,7 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
     body.estimate.estimate.spend.billing = "api";
     await route.fulfill({ status: 200, json: body });
   });
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("Refactor the scheduler");
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
@@ -396,8 +409,7 @@ test("A route that changed before the start stops at a preview and starts nothin
   await page.route("**/api/tasks/*/start", (route) => route.fulfill({
     status: 409, json: { error: "the route changed since it was proposed; nothing started", reason: "route_changed" },
   }));
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("Tidy the CLI help text");
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });

@@ -207,11 +207,14 @@ test("the box asks nothing until you write, and Hebrew missions read right to le
     await box.fill("Check the release notes for broken links");
     await expect(form.getByRole("button", { name: "Preview routing" })).toBeVisible();
     await form.getByRole("button", { name: "Composer options" }).click();
-    await expect(form.getByRole("combobox", { name: "Repository", exact: true })).toBeVisible();
-    await form.getByRole("button", { name: "Composer options" }).scrollIntoViewIfNeeded();
+    const menu = form.getByRole("menu", { name: "Composer options" });
+    await expect(menu.getByRole("menuitem")).toHaveCount(4);
+    // The whole menu is on screen: the dock behind it scrolls, and does not cut it.
+    for (const row of await menu.getByRole("menuitem").all()) await expect(row).toBeInViewport({ ratio: 1 });
     await fits(page);
     await page.screenshot({ path: info.outputPath(`options-${name}.png`) });
-    await form.getByRole("button", { name: "Composer options" }).click();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
     await box.fill("");
   }
 });

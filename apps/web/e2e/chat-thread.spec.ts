@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
@@ -85,8 +85,7 @@ const assistantsOf = (taskId: string) =>
 test("a message to a finished mission continues its chat as a new mission on the same agent", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   // The first mission is pinned to fake-b, so staying on fake-b afterwards is the thread's doing.
   await goal.fill(`@${B} Add a health endpoint`);
   await goal.press("Enter");
@@ -98,7 +97,7 @@ test("a message to a finished mission continues its chat as a new mission on the
   const reply = shell.getByRole("form", { name: "Continue this chat" });
   await expect(reply).toBeVisible({ timeout: 15_000 });
   await reply.getByRole("button", { name: "Composer options" }).click();
-  await expect(reply.getByRole("combobox", { name: "Repository" })).toHaveValue(repo);
+  await expect(reply.getByRole("menuitem", { name: /^Repository/ })).toContainText("repo");
   await reply.getByRole("button", { name: "Keyboard shortcuts and send behavior" }).click();
   await expect(reply.getByText("A follow-up is a new mission in this chat")).toBeVisible();
   await reply.getByRole("textbox", { name: "Continue this chat" }).fill("Now add a test for it");
@@ -138,8 +137,7 @@ test("a message to a finished mission continues its chat as a new mission on the
 
 test("a running mission keeps the session follow-up line, not the chat composer", { tag: "@live-approval" }, async ({ context }) => {
   const { page, shell, goal } = await composer(context);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("Rename the config loader [FAKE:APPROVAL]");
   await goal.press("Enter");
   await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
