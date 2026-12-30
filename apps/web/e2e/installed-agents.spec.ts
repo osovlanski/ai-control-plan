@@ -52,7 +52,7 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   await expect(page.getByText("Specialists your missions can call on. Claude Code does the work.")).toBeVisible();
   await expect(app).toContainText("1.0.0");
   await expect(app).toContainText("Claude Code");
-  await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*pinned\s*1\.0\.0/);
+  await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*approved\s*1\.0\.0/);
   await expect(app).toContainText("On. Missions can use it.");
   await expect(app.getByRole("listitem")).toHaveText(["Reads","Writes on this computer","Not: Changes things outside","Not: Sends messages","Not: Spends money"]);
   await expect(toggle).toBeChecked();
@@ -68,7 +68,7 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   await tiles.getByRole("button",{name:/Trips/}).click();
   const trips = page.getByRole("article",{name:"Trips"});
   await expect(trips.getByRole("switch",{name:"Trips"})).not.toBeChecked();
-  await expect(trips).toContainText("not pinned");
+  await expect(trips).toContainText("not approved");
   await expect(trips.getByRole("listitem").last()).toHaveText("Spends money");
   await expect(app).toHaveCount(0);
   for (const width of [1440,1024,390]) {
@@ -107,6 +107,69 @@ test("Apps shows Cockpit state and Missions shows the attached app", async ({pag
   fixtures["/api/tasks/AG-test/routing"] = [{chosen:null,explanation:{ruleFired:"no-eligible-candidate",candidates:[]}}];
   await page.reload();
   await expect(page.locator(".mission-conversation")).toContainText("DIY needs a runtime with skill + MCP support. None is available now.");
+});
+
+test("Apps installs an app and approves a version, each only after a second press", async ({page}, info) => {
+  const digest = (c: string) => `sha256:${c.repeat(64)}`;
+  const zuzim = {id:"zuzim",name:"Zuzim",version:"0.2.0",enabled:true,pinned:false,runtimes:["claude-code"],toolCount:9,effects:["read","write_local"],packageDigest:digest("b")};
+  const career = {id:"career",name:"Career",version:"0.1.0",toolCount:7,effects:["read","write_local"],packageDigest:digest("c")};
+  let installed = [zuzim], offers: object[] = [{...career,secrets:[{type:"env",name:"SEARCH_KEY"}],schedules:1,update:false}];
+  let answer = 200;
+  const posts: Array<[string, unknown]> = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/installed-agents") return route.fulfill({json:installed});
+    if (pathname === "/api/installed-agents/available") return route.fulfill({json:offers});
+    if (route.request().method() === "POST" && pathname.startsWith("/api/installed-agents/")) {
+      posts.push([pathname,route.request().postDataJSON()]);
+      if (answer !== 200) return route.fulfill({status:answer,json:{error:"The app changed since you read it. Nothing was approved."}});
+      if (pathname.endsWith("/install")) { installed = [...installed,{...career,enabled:true,pinned:true,runtimes:["claude-code"]}]; offers = []; }
+      else installed = installed.map(a => a.id === "zuzim" ? {...a,pinned:true} : a);
+      return route.fulfill({json:{ok:true}});
+    }
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/apps");
+  const tiles = page.getByRole("group",{name:"Apps",exact:true});
+  const panel = (name: string) => page.getByRole("article",{name});
+  // Zuzim is installed and on, and nobody approved this version yet.
+  await expect(panel("Zuzim")).toContainText("this version is not approved for missions");
+  await panel("Zuzim").getByRole("button",{name:"Approve"}).click();
+  const ask = panel("Zuzim").getByRole("group",{name:"Approve Zuzim 0.2.0?"});
+  await expect(ask).toContainText("Only this version. The next one asks again.");
+  await expect(ask.getByRole("button",{name:"Not now"})).toBeFocused();
+  await ask.getByRole("button",{name:"Not now"}).click();
+  await expect(ask).toHaveCount(0);
+  expect(posts).toEqual([]);
+  // Career is only on offer. The first press says what comes with it.
+  await expect(tiles.getByRole("button",{name:/Career/})).toContainText("Not installed");
+  await tiles.getByRole("button",{name:/Career/}).click();
+  await expect(panel("Career").getByRole("switch")).toHaveCount(0);
+  await panel("Career").getByRole("button",{name:"Install"}).click();
+  await expect(panel("Career").getByRole("listitem").filter({hasText:/SEARCH_KEY|schedule/})).toHaveText([
+    "It needs SEARCH_KEY, set on the server.","It adds a schedule, paused until you turn it on."]);
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`apps-install-${width}.png`),fullPage:true});
+  }
+  // A version that changed meanwhile is refused, and the page says so and keeps the offer.
+  answer = 409;
+  await panel("Career").getByRole("group").getByRole("button",{name:"Install"}).click();
+  await expect(page.getByRole("alert")).toHaveText("Can't update Career: The app changed since you read it. Nothing was approved.");
+  answer = 200;
+  await panel("Career").getByRole("button",{name:"Install"}).click();
+  await panel("Career").getByRole("group").getByRole("button",{name:"Install"}).click();
+  await expect(panel("Career")).toContainText("On. Missions can use it.");
+  await expect(panel("Career").getByRole("switch",{name:"Career"})).toBeChecked();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await tiles.getByRole("button",{name:/Zuzim/}).click();
+  await panel("Zuzim").getByRole("button",{name:"Approve"}).click();
+  await ask.getByRole("button",{name:"Approve"}).click();
+  await expect(panel("Zuzim")).toContainText("On. Missions can use it.");
+  expect(posts).toEqual([["/api/installed-agents/career/install",{packageDigest:digest("c")}],["/api/installed-agents/career/install",{packageDigest:digest("c")}],
+    ["/api/installed-agents/zuzim/approve",{packageDigest:digest("b")}]]);
 });
 
 test("Tools shows what Cockpit installed, a jar for each kind, and changes nothing", async ({page}, info) => {

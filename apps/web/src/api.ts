@@ -356,6 +356,15 @@ export interface InstalledApp {
   runtimes: string[];
   toolCount: number;
   effects: string[];
+  /** The exact version. An approval names it, so it covers no other (API 2.71). */
+  packageDigest: string;
+}
+/** An app Cockpit holds and has not installed, or holds in a newer version (API 2.71). */
+export interface AvailableApp extends Pick<InstalledApp, "id" | "name" | "version" | "toolCount" | "effects" | "packageDigest"> {
+  /** Names only. The values stay on the server. */
+  secrets: Array<{ type: string; name: string }>;
+  schedules: number;
+  update: boolean;
 }
 
 /** `GET /api/registry/assets`: the plane's last copy of the tool list Cockpit keeps. Reading it never asks Cockpit. */
@@ -816,6 +825,10 @@ export const api = {
   installedAgents: () => req<InstalledApp[]>("/api/installed-agents"),
   setInstalledAgentEnabled: (id: string, enabled: boolean) =>
     req<{ ok: true }>(`/api/installed-agents/${encodeURIComponent(id)}/${enabled ? "enable" : "disable"}`, { method: "POST" }),
+  availableApps: () => req<AvailableApp[]>("/api/installed-agents/available"),
+  /** `install` has Cockpit install that version first. Both let missions use it, and no other version. */
+  approveApp: (id: string, packageDigest: string, action: "install" | "approve") =>
+    req<{ ok: true }>(`/api/installed-agents/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify({ packageDigest }) }),
   toolRegistry: () => req<ToolRegistry>("/api/registry/assets"),
   toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),

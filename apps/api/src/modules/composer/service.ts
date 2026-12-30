@@ -59,6 +59,8 @@ const COMMAND = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 
 export interface ComposerServiceDeps extends RouteDeps {
   federation: RegistryFederation;
+  /** The assets missions may use without asking. Default: the settings file's `composer.assets.allowlist`. */
+  pinnedAssets?: () => ReadonlyArray<{ id: string; digest: string }>;
   bundled: BundledComposition;
   runtimeLimitMs(capMs?: number): number;
   /** The machine's hostname, refused by the text guard. Defaults to `os.hostname()`. */
@@ -603,7 +605,7 @@ export class ComposerService implements DispatchComposer {
     const config: ComposerConfig = {
       maxSkills: composer.assets.maxSkills,
       maxMcpServers: composer.assets.maxMcpServers,
-      allowlist: composer.assets.allowlist.map(({ id, digest }) => ({ id, digest })),
+      allowlist: this.pinnedAssets(),
       fragments: [...new Set(fragments)],
       memoryBundles: composer.context.memoryBundles.map(({ id, digest, reason }) => ({ id, digest, reason })),
       charsPerToken,
@@ -662,7 +664,7 @@ export class ComposerService implements DispatchComposer {
     }
     let fresh = !view.lastFailure;
     if (view.assets.some(a => a.nativeKind === "installed-agent") ||
-        this.config.composer.assets.allowlist.some(pin => pin.id.startsWith("installed."))) {
+        this.pinnedAssets().some(pin => pin.id.startsWith("installed."))) {
       fresh = await this.deps.federation.refreshInstalled(view.snapshotDigest);
       view = this.deps.federation.read();
     }
@@ -673,6 +675,10 @@ export class ComposerService implements DispatchComposer {
       ...installedAsset(a, pairs, fresh),
     }));
     return { status: "ok", snapshotDigest: view.snapshotDigest!, observedAt: view.observedAt!, stale: view.stale, assets };
+  }
+
+  private pinnedAssets(): Array<{ id: string; digest: string }> {
+    return (this.deps.pinnedAssets?.() ?? this.config.composer.assets.allowlist).map(({ id, digest }) => ({ id, digest }));
   }
 
   /** Only the names the snapshot's assets require: never every env var name, never a value. */

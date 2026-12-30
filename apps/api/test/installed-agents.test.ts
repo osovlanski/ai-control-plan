@@ -3,7 +3,10 @@ import { bootRig, SKILL_BODY } from "./helpers/composer-cockpit.js";
 import { expect, it, vi } from "vitest";
 import { reviewedAgentForAsset, type AssistantId, type RegistryAsset, type Schedule } from "@agent-plane/core";
 import { AdmissionBlocked } from "../src/modules/task-admission.js";
-import { installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
+import { openDb } from "../src/db/index.js";
+import { AppApprovals } from "../src/modules/app-approvals.js";
+import type { RegistryFederation } from "../src/modules/registry-federation.js";
+import { availableApps, installedAppCards, installedAsset, installedPairs, reconcileAgentSchedules } from "../src/modules/installed-agents.js";
 
 const digest = "sha256:" + "a".repeat(64);
 function fixture(effect: string, packageDigest = digest, id = "diy", cron = "0 9 * * *") {
@@ -100,7 +103,7 @@ it("projects one card per complete pair with support and both exact pins", () =>
   const assets = fixture("read");
   const harnesses = ["claude-code", "codex"] as const;
   expect(installedAppCards(assets, assets, harnesses)).toEqual([{
-    id: "diy", name: "DIY", version: "1.0.0", enabled: true, pinned: true,
+    id: "diy", name: "DIY", version: "1.0.0", packageDigest: digest, enabled: true, pinned: true,
     runtimes: ["claude-code"], effects: ["read"], toolCount: 1,
   }]);
   const disabled = assets.map(asset => ({ ...asset, enabled: false }));
@@ -120,7 +123,7 @@ it.each(["diy", "zuzim"])("advertises Codex only for the reviewed local release 
   expect(runtimes("send", reviewed.packageDigest)).toEqual([]);
 });
 
-it("composes both pinned DIY assets on a strict profiled Codex route without launching a provider", async () => {
+it.each(["the settings file", "an approval"])("composes both DIY assets pinned by %s on a strict profiled Codex route without launching a provider", async from => {
   const reviewed = "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2";
   const skillDigest = computeAssetDigest([{ path: "SKILL.md", bytes: Buffer.from(SKILL_BODY) }]);
   const assets = fixture("read", reviewed).sort((a, b) => a.id.localeCompare(b.id)).map(asset => ({
@@ -134,10 +137,11 @@ it("composes both pinned DIY assets on a strict profiled Codex route without lau
       c.policy.approvalMode = "prompt-on-escalation";
       c.composer.policy.permitAmbient = false;
       c.composer.policy.permitPartial = false;
-      c.composer.assets.allowlist = assets.map(({ id, digest }) => ({ id, digest }));
+      c.composer.assets.allowlist = from === "an approval" ? [] : assets.map(({ id, digest }) => ({ id, digest }));
     },
   });
   try {
+    if (from === "an approval") expect(rig.built.appApprovals.approve(assets, "diy", reviewed, "itay")).toBe(true);
     const adapter = rig.built.registry.adapter(id);
     const manifest = await adapter.describe();
     // Supply only the fake login observation. Provisioning and relay come from the real descriptor.
@@ -169,4 +173,76 @@ it("reads Hebrew intent tags through the Registry snapshot, and keeps tool names
   expect(installedAsset(hebrew[0]!, installedPairs(hebrew), true)).toMatchObject({ tags: ["מדף", "shelf"] });
   for (const bad of [{ intentTags: ["מַדָּף"] }, { tools: [{ name: "diy.מדף", effect: "read", description: "Plan", examples: [], params: { type: "object", properties: {} } }] }])
     expect(installedPairs(withManifest(bad)).size).toBe(0);
+});
+
+const other = "sha256:" + "b".repeat(64);
+const manifestOf = (assets: RegistryAsset[]) => (assets[0]!.installedAgent as { manifest: Record<string, unknown> }).manifest;
+
+it("keeps one approved version per app beside the settings file, and refuses a package the registry does not hold", () => {
+  const db = openDb(":memory:");
+  const approvals = new AppApprovals(db, () => [{ id: "claude-skills:x", digest }], () => new Date("2026-12-30T10:00:00Z"));
+  const first = fixture("read"), second = fixture("read", other).map(a => ({ ...a, digest: other }));
+  expect(approvals.pins()).toEqual([{ id: "claude-skills:x", digest }]);
+  expect(approvals.approve(first, "diy", other, "itay")).toBe(false);
+  expect(approvals.approve(first, "zuzim", digest, "itay")).toBe(false);
+  expect(approvals.approve(first, "diy", digest, "itay")).toBe(true);
+  expect(installedAppCards(first, approvals.pins(), [])).toMatchObject([{ pinned: true }]);
+  // A new version is not covered by the approval of the old one, and replaces it once approved.
+  expect(installedAppCards(second, approvals.pins(), [])).toMatchObject([{ pinned: false }]);
+  expect(approvals.approve(second, "diy", other, "itay")).toBe(true);
+  expect(approvals.pins()).toEqual([{ id: "claude-skills:x", digest }, { id: "installed.skill:diy", digest: other }, { id: "installed.diy.server", digest: other }]);
+  expect(db.prepare("SELECT app_id, version, package_digest, approved_by FROM app_approvals ORDER BY id").all()).toEqual([
+    { app_id: "diy", version: "1.0.0", package_digest: digest, approved_by: "itay" }, { app_id: "diy", version: "1.0.0", package_digest: other, approved_by: "itay" }]);
+  db.close();
+});
+
+it("lists only what can be installed, and leaves out an entry it cannot vouch for", () => {
+  const manifest = { ...manifestOf(fixture("write_local")), secretRefs: [{ type: "env", name: "DIY_KEY" }] };
+  const app = { id: "diy", name: "DIY", version: "1.0.0", packageDigest: digest, toolCount: 1, effects: ["write_local"], secrets: [{ type: "env", name: "DIY_KEY" }], schedules: 1, update: false };
+  expect(availableApps([{ manifest, digest, enabled: null }])).toEqual([app]);
+  expect(availableApps([{ manifest, digest: other, enabled: null, installedDigest: digest }])).toEqual([{ ...app, packageDigest: other, update: true }]);
+  expect(availableApps([{ manifest, digest, enabled: true }, { manifest, digest, enabled: false }, { manifest, digest: "x", enabled: null }, { manifest: { id: "diy" }, digest, enabled: null }, null,
+    { manifest: { ...manifest, tools: [{ ...(manifest as unknown as { tools: object[] }).tools[0], name: "zuzim.plan" }] }, digest, enabled: null }])).toEqual([]);
+  expect(availableApps({ error: "Package unavailable" })).toEqual([]);
+});
+
+it("installs and approves the version that was shown, and nothing when it changed or Cockpit refuses", async () => {
+  const assets = fixture("read");
+  let served: RegistryAsset[] = [];
+  const registryFederation = { read: () => ({ enabled: true, stale: false, snapshotDigest: digest, assets: served }), sync: async () => ({ ok: true }), recentChanges: () => [] } as unknown as RegistryFederation;
+  const rig = await bootRig({ serverDeps: { registryFederation } });
+  const sent: Array<{ path: string; body: unknown }> = [];
+  let refuse = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: URL, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json([{ manifest: manifestOf(assets), digest, enabled: null }]);
+    sent.push({ path: url.pathname, body: JSON.parse(init.body as string) });
+    if (refuse) return Response.json({ error: "Agent change rejected" }, { status: 409 });
+    served = assets;
+    return Response.json({ enabled: true });
+  }));
+  try {
+    const call = (action: string, packageDigest?: unknown) => rig.built.app.inject({ method: "POST", url: `/api/installed-agents/diy/${action}`, headers: rig.auth(), payload: { packageDigest } });
+    const cards = async () => (await rig.built.app.inject({ url: "/api/installed-agents", headers: rig.auth() })).json() as unknown;
+    expect((await rig.built.app.inject({ url: "/api/installed-agents/available", headers: rig.auth() })).json()).toMatchObject([{ id: "diy", packageDigest: digest, update: false }]);
+    expect((await call("install")).statusCode).toBe(400);
+    expect((await call("install", other)).statusCode).toBe(409);
+    expect((await call("approve", digest)).statusCode).toBe(409);
+    refuse = true;
+    expect((await call("install", digest)).statusCode).toBe(502);
+    expect(rig.built.appApprovals.pins().some(pin => pin.id.startsWith("installed."))).toBe(false);
+    refuse = false; sent.length = 0;
+    expect((await call("install", digest)).json()).toEqual({ ok: true });
+    expect(sent).toEqual([{ path: "/api/installed-agents/diy/install", body: { digest, secretRefs: [] } }]);
+    expect(await cards()).toMatchObject([{ id: "diy", enabled: true, pinned: true }]);
+    // The schedule it brings is there at once, and paused.
+    expect(rig.built.scheduler.schedules.list()).toMatchObject([{ enabled: false, cron: "0 9 * * *" }]);
+    // The same package after a change on the server is a version nobody approved, until it is approved.
+    served = fixture("read", other);
+    expect((await call("approve", digest)).statusCode).toBe(409);
+    expect((await call("approve", other)).json()).toEqual({ ok: true });
+  } finally {
+    vi.unstubAllGlobals();
+    await rig.built.orchestrator.shutdown();
+    await rig.close();
+  }
 });

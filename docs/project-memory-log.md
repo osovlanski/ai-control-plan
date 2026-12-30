@@ -2107,3 +2107,9 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `#/tools` reads only `GET /api/registry/assets` and `/changes`, which are the plane's stored copy. Opening it never asks Cockpit, so it can show a list up to a day old and says when it was read. `#/apps` does sync on every read.
 - The registry carries no usage, no pending update and no MCP approval state, so the page has none of them. A blue bead means the content changed in the last seven days, not that an update waits.
 - Cockpit lists each installed app twice in the registry, its skill and its MCP server. Tools shows both and names the app.
+
+## 2026-12-30: an app is installed and approved from the Apps page (SHIPPED)
+
+- An approval is a row in `app_approvals` (migration 079, API 2.71) that names one package digest and the two registry digests it was serving. The newest row of an app counts, beside `composer.assets.allowlist`; both are read through `AppApprovals.pins()`. No settings file and no restart.
+- `install` and `approve` take the digest the person was shown and refuse any other (409). The approval is written after a fresh registry sync, so it is about what Cockpit serves then.
+- Cockpit drops an app from both of its lists when its own code carries a newer version than the one installed, so the plane cannot offer that update until Cockpit's list says `installedDigest`. Until then an app that vanished after a Cockpit update is waiting to be installed again.

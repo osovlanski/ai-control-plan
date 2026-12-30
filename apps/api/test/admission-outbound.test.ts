@@ -178,6 +178,8 @@ describe("installed-agent actions", () => {
     const sent = vi.fn(async () => new Response(null, { status: 200 })); vi.stubGlobal("fetch", sent);
     hold();
     refused(await post("/api/installed-agents/diy/disable"));
+    refused(await post("/api/installed-agents/diy/install"));
+    refused(await post("/api/installed-agents/diy/approve"));
     expect(sent).not.toHaveBeenCalled();
     move("reopen");
     expect((await post("/api/installed-agents/diy/disable")).statusCode).toBe(200);
