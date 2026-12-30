@@ -66,7 +66,7 @@ describe("what one press ticks", () => {
     expect(html).toContain("2 selected");
     expect(html).toMatch(/aria-pressed="true" aria-label="Older than 30 days"/);
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(html).toContain("in this browser only. Nothing is deleted.");
+    expect(html).toContain("on every device. Nothing is deleted.");
   });
   it("does nothing with no ticks, and restores in the archive", () => {
     expect(picker([])).toMatch(/disabled="">Archive</);

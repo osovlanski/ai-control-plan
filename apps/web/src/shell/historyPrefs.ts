@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 import { pausedLine } from "../orbital.js";
 import { overviewGroup, type Mission, type OverviewGroup } from "../board/execution.js";
 
 /**
- * Pin and archive for the Missions history rail.
+ * What one browser keeps about the Missions list, and the rules that sort the list.
  *
- * Per-browser preference only: the plane has no pin, archive or title field on a task, so nothing
- * here is sent to it and another browser or phone keeps its own list. Keyed per workspace so two
- * planes opened from one browser do not share a list. Archive only hides a row; it never cancels,
- * deletes or changes a mission.
+ * Since API 2.79 the plane keeps pins, the archive and what was opened (`missionPlaces.ts`). A browser that had its own
+ * from before keeps them here until they were brought over, and it always keeps `since`. Keyed per workspace so two
+ * planes opened from one browser do not share a list. Archive only hides a row; it never cancels, deletes or changes a
+ * mission.
  */
 export const HISTORY_PREFS_PREFIX = "agentic-os.mission-history.v1:";
 /** Each list keeps the newest ids; an id past the cap is dropped, which only un-pins or un-hides it. */
@@ -21,7 +21,7 @@ export const HISTORY_PREFS_CAP = 1000;
  * the whole history. Absent until that first read. Both are plane times, never this browser's clock,
  * so a phone with a skewed clock compares like with like.
  */
-export interface HistoryPrefs { pinned: string[]; archived: string[]; seen: Record<string, string>; since?: string }
+export interface HistoryPrefs { pinned: string[]; archived: string[]; seen: Record<string, string>; since?: string; /** The offer to bring these over was answered. */ asked?: true }
 export const EMPTY_PREFS: HistoryPrefs = { pinned: [], archived: [], seen: {} };
 /** Same-tab change notice: the `storage` event only reaches other tabs. */
 export const HISTORY_PREFS_EVENT = "agentic-os.mission-history.changed";
@@ -45,7 +45,7 @@ export function readHistoryPrefs(workspace: string, storage?: Pick<Storage, "get
     const raw = (storage ?? globalThis.localStorage)?.getItem(historyPrefsKey(workspace));
     if (!raw) return EMPTY_PREFS;
     const parsed = JSON.parse(raw) as Partial<Record<keyof HistoryPrefs, unknown>>;
-    return { pinned: ids(parsed?.pinned), archived: ids(parsed?.archived), seen: seenMap(parsed?.seen), since: isoOrUndefined(parsed?.since) };
+    return { pinned: ids(parsed?.pinned), archived: ids(parsed?.archived), seen: seenMap(parsed?.seen), since: isoOrUndefined(parsed?.since), ...(parsed?.asked === true ? { asked: true as const } : {}) };
   } catch {
     return EMPTY_PREFS;
   }
@@ -54,7 +54,7 @@ export function readHistoryPrefs(workspace: string, storage?: Pick<Storage, "get
 export function writeHistoryPrefs(workspace: string, prefs: HistoryPrefs, storage?: Pick<Storage, "setItem">) {
   try {
     (storage ?? globalThis.localStorage)?.setItem(historyPrefsKey(workspace), JSON.stringify({
-      pinned: ids(prefs.pinned), archived: ids(prefs.archived), seen: seenMap(prefs.seen), since: isoOrUndefined(prefs.since),
+      pinned: ids(prefs.pinned), archived: ids(prefs.archived), seen: seenMap(prefs.seen), since: isoOrUndefined(prefs.since), asked: prefs.asked,
     }));
     // Other views of the same tab (the rail count) follow; deferred so it never fires inside a render.
     if (typeof window !== "undefined") queueMicrotask(() => window.dispatchEvent(new Event(HISTORY_PREFS_EVENT)));
@@ -155,31 +155,6 @@ export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, inAr
   const rank = new Map(prefs.pinned.map((id, i) => [id, i]));
   buckets.get("pinned")!.sort((a, b) => (rank.get(b.task.id) ?? 0) - (rank.get(a.task.id) ?? 0));
   return { groups: ORDER.map(key => ({ key, rows: buckets.get(key)! })).filter(g => g.rows.length > 0), archivedCount };
-}
-
-/** The rail's preferences for one workspace; `null` until the workspace name is known. */
-export function useHistoryPrefs(workspace: string | null) {
-  const [prefs, setPrefs] = useState<HistoryPrefs>(EMPTY_PREFS);
-  useEffect(() => {
-    if (workspace === null) return;
-    const first = readHistoryPrefs(workspace);
-    setPrefs(first);
-    // Another tab or another view of this tab changed the list: follow it.
-    const reload = () => setPrefs(readHistoryPrefs(workspace));
-    const onStorage = (event: StorageEvent) => { if (event.key === historyPrefsKey(workspace)) reload(); };
-    window.addEventListener("storage", onStorage);
-    window.addEventListener(HISTORY_PREFS_EVENT, reload);
-    return () => { window.removeEventListener("storage", onStorage); window.removeEventListener(HISTORY_PREFS_EVENT, reload); };
-  }, [workspace]);
-  const update = useCallback((next: (current: HistoryPrefs) => HistoryPrefs) => {
-    if (workspace === null) return;
-    setPrefs(current => {
-      const value = next(current);
-      writeHistoryPrefs(workspace, value);
-      return value;
-    });
-  }, [workspace]);
-  return [prefs, update] as const;
 }
 
 /**

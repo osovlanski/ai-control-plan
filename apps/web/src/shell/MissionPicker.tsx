@@ -20,6 +20,6 @@ export function MissionPicker({ ticked, picks, inArchive, onPick, onCancel, onDo
     {older.length > 0 && <div className="mission-picks"><span>Older than</span>{older.map(chip)}</div>}
     <div className="mission-picks">{rest.map(chip)}</div>
     <button type="button" className="btn btn-primary" disabled={!chosen.size} onClick={onDone}>{inArchive ? "Restore" : "Archive"}</button>
-    <p className="mission-picker-note">{inArchive ? "They go back to the list in this browser." : "This hides them in this browser only. Nothing is deleted."}</p>
+    <p className="mission-picker-note">{inArchive ? "They go back to the list." : "This hides them from the list, on every device. Nothing is deleted."}</p>
   </div>;
 }

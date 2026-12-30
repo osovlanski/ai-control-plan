@@ -1,6 +1,7 @@
 import still from "../assets/orbit/still.webp";
 import { useBoard } from "../board/useBoard.js";
-import { unseenFinished, useHistoryPrefs } from "./historyPrefs.js";
+import { unseenFinished } from "./historyPrefs.js";
+import { useMissionPlaces } from "./missionPlaces.js";
 
 /**
  * The start of the top bar on every Missions page: the way home, as the small globe, and the way into the
@@ -10,7 +11,7 @@ export function MissionsLead({ home, workspace, historyOpen, onHistory }: {
   home: boolean; workspace: string | null; historyOpen: boolean; onHistory: () => void;
 }) {
   const { tasks } = useBoard(0, true);
-  const [prefs] = useHistoryPrefs(workspace);
+  const { prefs } = useMissionPlaces(workspace, tasks);
   const unseen = unseenFinished(tasks, prefs).length;
   return <div className="missions-lead">
     {!home && <a className="missions-pill missions-home-link" href="#/shell" aria-label="Missions home">

@@ -3,7 +3,8 @@ import { MISSIONS, NAVIGATION, navigationScreen, type Route } from "./routes.js"
 import { Spotlight, type SpotlightDestination } from "./Spotlight.js";
 import { UserMenu } from "./UserMenu.js";
 import { useBoard } from "../board/useBoard.js";
-import { unseenFinished, useHistoryPrefs, useSeenBaseline } from "./historyPrefs.js";
+import { unseenFinished, useSeenBaseline } from "./historyPrefs.js";
+import { useMissionPlaces } from "./missionPlaces.js";
 
 type NavItem = { screen: string; label: string; icon: string };
 const PUBLIC_DESTINATIONS = [{ label: MISSIONS.label, href: "#/shell", group: "Daily work", keywords: "home overview" }];
@@ -31,10 +32,9 @@ export function WorkspaceFrame({ route, label, main, topbar, lead, aside = false
   children: ReactNode;
   publicMode?: boolean;
 }) {
-  // Finished-not-seen count for Missions: the shared board read (no new request) and this browser's
-  // per-workspace "opened" times. Quiet by design: not a needs-you state, never a push.
+  // Finished-not-seen count for Missions: the shared board read, which also says what was opened on any device. Quiet by design: not a needs-you state, never a push.
   const { tasks, loading, error } = useBoard(0, !publicMode);
-  const [prefs, updatePrefs] = useHistoryPrefs(publicMode ? null : workspace);
+  const { prefs, update: updatePrefs } = useMissionPlaces(publicMode ? null : workspace, tasks);
   useSeenBaseline(publicMode ? null : workspace, !publicMode && !loading && !error, tasks, prefs, updatePrefs);
   const unseenCount = unseenFinished(tasks, prefs).length;
   const current = publicMode ? MISSIONS.screen : navigationScreen(route);
