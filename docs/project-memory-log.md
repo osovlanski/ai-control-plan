@@ -2146,3 +2146,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Cockpit reads Claude Code's records of its own Unix user. Missions that run as the agents' user are counted from the plane, but their skills are not in "Used most".
 - Cockpit's findings hold folders, branches and prompts. The plane keeps a known kind, a number and at most a repository's or a model's name, and says it in its own words. A finding that someone skipped in Cockpit is left out.
 - The mockup's "Make it a mission" and "Skip" wait for the management contract.
+
+## 2026-12-30: Discover shows what the search for new tools found, read only (SHIPPED)
+
+- `#/discover` is the third tab of Apps. `GET /api/cockpit/finds` (API 2.75, `registry.read`) is Cockpit's `/api/proposals` without what was accepted, rejected or is already installed, one row for a find that came on several days, the best score first. Nothing changed in Cockpit.
+- `GET /api/cockpit/finds/:id` gives the words of one find: what it is, why it may fit and what to look out for. An agent wrote them from pages on the web, so they are short plain text: no markup, no link, and a folder is cut to its last name. The id must have Cockpit's own form (day, kind, one name), so no other path of Cockpit can be asked for.
+- A find's page is a link only when it is https, and without its query.
+- The score is the search's own, out of 15. It is not a safety check. Cockpit keeps no result of its check, so the page says that none was made.
+- Not here: Cockpit's search by a sentence (`POST /api/discover`), because it runs Claude and uses the plan's limit, and the check, install and dismiss buttons. They wait for the management contract.

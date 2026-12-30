@@ -429,3 +429,63 @@ test("Usage sets missions beside the sessions outside, day by day, and starts no
   }
   await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Settings",exact:true})).toHaveAttribute("aria-current","page");
 });
+
+test("Discover shows what the search found, the best fit first, and installs nothing", async ({page}, info) => {
+  const day = (back: number) => { const d = new Date(Date.now() - back * 86_400_000); return [d.getFullYear(),d.getMonth() + 1,d.getDate()].map(n => String(n).padStart(2,"0")).join("-"); };
+  const find = (name: string, kind: string, score: number | null, back: number, over: Record<string,unknown> = {}) => ({id:`${day(back)}:claude-${kind}s:${name}`,name,kind,assistant:"claude",score,stars:1115,foundOn:day(back),url:`https://github.com/someone/${name}`,...over});
+  const finds = {checkedAt:new Date().toISOString(),more:0,finds:[find("changelog","skill",14,1),find("agent-browser","plugin",13,1),find("safety-net","hook",12,2,{stars:85_400}),find("mcp-builder","plugin",12,3),
+    find("tidy-rules","rule",11,3,{assistant:"cursor"}),find("planning-with-files","skill",10,4),find("a-very-long-name-that-someone-gave-to-a-small-agent","agent",9,5),find("session-report","plugin",9,5),find("web-performance","skill",8,6),find("no-score","skill",null,6,{url:null,stars:null})]};
+  const words: Record<string,unknown> = {what:"Writes a changelog from the commits since the last release.",why:"You write one by hand for each release, and the commits already say what changed.",watch:"It reads the whole history of the project. Check that nothing private is in it."};
+  let status = 200;
+  const calls: string[] = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname.startsWith("/api/cockpit")) calls.push(`${route.request().method()} ${decodeURIComponent(pathname)}`);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/cockpit/finds") return status === 200 ? route.fulfill({json:finds}) : route.fulfill({status,json:{error:"off"}});
+    if (pathname.startsWith("/api/cockpit/finds/")) return pathname.includes("no-score") ? route.fulfill({status:502,json:{error:"Cockpit did not answer"}}) : route.fulfill({json:words});
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/discover");
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading",{level:1});
+  const drops = main.getByRole("group",{name:"Finds"}).getByRole("button");
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  await expect(title).toHaveText("Discover. 10 tools may fit you.");
+  await expect(main).toContainText("The newest came yesterday.");
+  await expect(main.getByRole("navigation",{name:"Apps pages"}).getByRole("link",{name:"Discover"})).toHaveAttribute("aria-current","page");
+  await expect(drops).toHaveCount(8);
+  await expect(panel("changelog")).toContainText("You write one by hand for each release");
+  await expect(panel("changelog").locator("dl")).toHaveText("Fits you14 of 15Liked1115 starsFoundYesterdayPagegithub.com");
+  await expect(panel("changelog")).toContainText("Not checked for safety. Cockpit checks it when you install it there.");
+  await expect(panel("changelog").getByRole("link",{name:"github.com"})).toHaveAttribute("rel","noreferrer noopener");
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`discover-${width}.png`),fullPage:true});
+  }
+  // On a phone the panel is under the drops, and a press brings it into view.
+  await drops.nth(1).click();
+  await expect(panel("agent-browser").getByRole("heading",{level:2})).toBeInViewport();
+  await main.getByRole("button",{name:"Show all 10"}).click();
+  await expect(drops).toHaveCount(10);
+  await drops.last().click();
+  await expect(panel("no-score")).toContainText("Cockpit has no words about it.");
+  await expect(panel("no-score").getByRole("link")).toHaveCount(0);
+  await main.getByRole("searchbox",{name:"Find by name or kind"}).fill("plugin");
+  await expect(drops).toHaveCount(3);
+  await expect(panel("agent-browser")).toContainText("A plugin is installed from its assistant, not from here.");
+  await main.getByRole("searchbox",{name:"Find by name or kind"}).fill("nothing like this");
+  await expect(main).toContainText("No find fits that.");
+  expect(calls.every(c => c.startsWith("GET /api/cockpit/finds"))).toBe(true);
+  finds.finds = [find("old","skill",9,12)];
+  await page.reload();
+  await expect(title).toHaveText("Discover. One tool may fit you.");
+  await expect(main.getByRole("link",{name:"See in Health if the search runs"})).toHaveAttribute("href","#/health");
+  for (const [code,text] of [[502,"Discover. Cockpit does not answer."],[503,"Discover. The link to Cockpit is off."]] as const) {
+    status = code;
+    await page.reload();
+    await expect(title).toHaveText(text);
+  }
+  await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
+});

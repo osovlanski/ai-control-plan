@@ -86,6 +86,7 @@ import { harnessOf } from "./modules/composer/ports.js";
 import { AppApprovals } from "./modules/app-approvals.js";
 import { availableApps, installedAppCards, installedPairs, reconcileAgentSchedules } from "./modules/installed-agents.js";
 import { readBounded, RegistryFederation } from "./modules/registry-federation.js";
+import { isFindId, readCockpitFind, readCockpitFinds } from "./modules/cockpit-finds.js";
 import { KeptRead, readCockpitHealth } from "./modules/cockpit-health.js";
 import { readCockpitMemory } from "./modules/cockpit-memory.js";
 import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
@@ -785,6 +786,17 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.get("/api/cockpit/memory", memoryRead, async (_req, reply) => {
     if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
     return await readCockpitMemory(config.registry.cockpit.baseUrl, config.repoAllowlist, now()) ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+
+  // API 2.75: what Cockpit's search found and nobody decided on, and the words about one of them.
+  app.get("/api/cockpit/finds", registryRead, async (_req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    return await readCockpitFinds(config.registry.cockpit.baseUrl, now()) ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+  app.get<{ Params: { id: string } }>("/api/cockpit/finds/:id", registryRead, async (req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    if (!isFindId(req.params.id)) return reply.code(404).send({ error: "find not found" });
+    return await readCockpitFind(config.registry.cockpit.baseUrl, req.params.id) ?? reply.code(502).send({ error: "Cockpit did not answer" });
   });
 
   // API 2.74: missions beside the Claude Code sessions that ran outside the plane. Counts of what was used, so `telemetry.read`.

@@ -317,7 +317,9 @@
 // links, place on the map, what to tidy; never a note's text or path) and the memory proposals that wait there for a person.
 // 2.74 (additive, no migration): `GET /api/cockpit/usage` (`telemetry.read`) answers, for each of the last 14 days, the missions that
 // ran and the Claude Code sessions Cockpit saw outside the plane, with the tools used most and what slowed the sessions down.
-export const CONTROL_PLANE_API_VERSION = "2.74";
+// 2.75 (additive, no migration): `GET /api/cockpit/finds` (`registry.read`) lists the tools Cockpit's search found and nobody
+// decided on, and `GET /api/cockpit/finds/:id` says in short plain words what one is, why it may fit and what to look out for.
+export const CONTROL_PLANE_API_VERSION = "2.75";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

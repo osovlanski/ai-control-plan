@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { APPLICATIONS, MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH, NAVIGATION, navigationScreen, readRoute, screenLabel } from "./routes.js";
 
 describe("application routes", () => {
-  it("opens Missions by default and round-trips all eleven applications", () => {
+  it("opens Missions by default and round-trips all twelve applications", () => {
     for (const hash of ["", "#", "#/", "#/missions", "#/missions/"]) expect(readRoute(hash)).toMatchObject({ screen: "shell", key: "shell" });
     expect(readRoute("#/shell")).not.toHaveProperty("taskId");
-    expect(APPLICATIONS).toHaveLength(11);
+    expect(APPLICATIONS).toHaveLength(12);
     for (const { screen } of APPLICATIONS) expect(readRoute(`#/${screen}`).screen).toBe(screen);
   });
   it("addresses Shell history and an existing mission without path traversal", () => {
@@ -44,16 +44,17 @@ describe("application routes", () => {
   });
   it("puts five destinations on the rail and every other application behind Settings or Apps, each exactly once", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].map(n => n.screen);
-    expect(screens).toEqual(["shell", "apps", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "usage", "health", "about"]);
+    expect(screens).toEqual(["shell", "apps", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "discover", "usage", "health", "about"]);
     expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["shell", "apps", "overview"]);
     expect(NAVIGATION.system.map(n => n.screen)).toEqual(["agents", "settings"]);
-    expect(NAVIGATION.hidden.map(n => n.screen)).toEqual(["memory", "routing", "traces", "tools", "usage", "health", "about"]);
+    expect(NAVIGATION.hidden.map(n => n.screen)).toEqual(["memory", "routing", "traces", "tools", "discover", "usage", "health", "about"]);
     for (const { screen } of APPLICATIONS) expect(screens).toContain(screen);
     expect(navigationScreen(readRoute("#/shell/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions"))).toBe("shell");
     for (const hidden of ["#/memory", "#/routing", "#/traces", "#/about"]) expect(navigationScreen(readRoute(hidden))).toBe("settings");
     expect(navigationScreen(readRoute("#/tools"))).toBe("apps");
+    expect(navigationScreen(readRoute("#/discover"))).toBe("apps");
     expect(navigationScreen(readRoute("#/health"))).toBe("settings");
     expect(navigationScreen(readRoute("#/usage"))).toBe("settings");
     expect(navigationScreen(readRoute("#/nope"))).toBeUndefined();

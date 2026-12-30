@@ -422,6 +422,18 @@ export interface CockpitUsage {
   tools: Array<{ name: string; kind: "skill" | "plugin"; uses: number }> | null;
   findings: Array<{ kind: "repeats" | "denied" | "unused-tools" | "unused-servers" | "slow-hooks" | "long-instructions" | "instructions-differ" | "one-model"; n: number; name?: string }> | null;
 }
+/** `GET /api/cockpit/finds` (API 2.75): the tools Cockpit's search found and nobody decided on, the best fit first. 502 when Cockpit is silent, 503 while the link is off. */
+export interface CockpitFinds {
+  checkedAt: string;
+  finds: Array<{
+    id: string; name: string; kind: "skill" | "plugin" | "agent" | "hook" | "rule"; assistant: "claude" | "codex" | "cursor" | "copilot";
+    /** From 0 to 15. */
+    score: number | null; stars: number | null; foundOn: string; url: string | null;
+  }>;
+  more: number;
+}
+/** `GET /api/cockpit/finds/:id`: short plain text that Cockpit's agent wrote from pages on the web. */
+export interface FindWords { what: string | null; why: string | null; watch: string | null }
 /** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
@@ -878,6 +890,8 @@ export const api = {
   toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
   cockpitHealth: () => req<CockpitHealth>("/api/cockpit/health"),
   cockpitMemory: () => req<CockpitMemory>("/api/cockpit/memory"),
+  cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
+  cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
