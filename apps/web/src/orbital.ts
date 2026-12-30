@@ -1,4 +1,5 @@
 import type { ResourceWaitStatus, TaskEvent, TaskVerificationSummary, TaskWait, VerificationCheckView, VerificationView } from "./api.js";
+import { agentName } from "./agent-name.js";
 import { missionState, type ExecutionRead } from "./board/execution.js";
 import type { Ring } from "./orbit-scene.js";
 
@@ -250,10 +251,79 @@ export function resourceNextStep(status?: ResourceWaitStatus | null): string {
   return `Needs ${need}; the pool can satisfy it now, so the next wake claims the slot and dispatches.${also}`;
 }
 
+/** "at 2:05 PM" today, "tomorrow at 2:05 PM", "on Jan 3 at 2:05 PM"; the time in the format of this browser. */
+function whenAt(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const time = `at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  if (at.toDateString() === now.toDateString()) return time;
+  if (at.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toDateString()) return `tomorrow ${time}`;
+  return `on ${at.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+export const listed = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+type PausedWait = Pick<TaskWait, "kind" | "notBefore"> & Partial<Pick<TaskWait, "state" | "reason" | "autoWakes" | "history" | "blockers">>;
+export interface PausedInput {
+  state: string; wait?: PausedWait | null; schedulerEnabled?: boolean; pauseKind?: string | null;
+  /** The agent that ran last, for a pause that recorded no limit of its own. */
+  assistant?: string | null;
+}
+export interface PausedLine {
+  /** Why it stopped, then what happens next. Read together they are the whole sentence. */
+  lead: string; rest: string;
+  /** The same in a few words, for a list row. Absent when the mission needs you: its state already says so. */
+  row?: string;
+  /** The agents whose limit holds it. */
+  agents: string[];
+  /** When it continues by itself; absent when nothing is scheduled. */
+  until?: string;
+}
+
+/** The agents that hold a wait at a limit, or null for any other wait: a time you chose, another mission, a free slot. */
+function limitHolders(wait: PausedWait): { agents: string[]; down: boolean } | null {
+  // An agent that needs a sign-in is not at a limit. The plane lists it beside the ones that are.
+  const held = (wait.blockers ?? []).filter(b => b.kind !== "intervention-required");
+  // Unattended work waits for its own agent on a time wait. The plane names that agent in the reason only.
+  const same = wait.kind === "time" && wait.history?.at(-1)?.reason === "same-assistant quota resume";
+  if (wait.kind !== "quota" && !same && !(wait.kind === "time" && wait.reason === "no_candidate" && held.length)) return null;
+  const own = same ? /; resuming on (\S+) after its cooldown$/.exec(wait.reason ?? "")?.[1] : undefined;
+  return { agents: [...new Set([...(own ? [own] : []), ...held.map(b => b.assistantId)].map(agentName))], down: held.some(b => b.kind === "transient-unavailable") };
+}
+
+/**
+ * A mission that stopped at a usage limit, in one sentence: why, and when it continues or that it will not.
+ * Null for a mission that is not paused at a limit. After the wait the plane routes it again, so another agent
+ * may take it: the sentence says that the mission continues, never that the same agent does.
+ */
+export function pausedLine({ state, wait, schedulerEnabled, pauseKind, assistant }: PausedInput, now = new Date()): PausedLine | null {
+  const active = wait && (wait.state ?? "active") === "active" ? wait : null;
+  const held = active && (state === "WAITING_RESOURCE" || state === "LIMIT_PAUSED") ? limitHolders(active) : null;
+  if (active && held) {
+    const { agents, down } = held;
+    const be = agents.length === 1 ? "is" : "are";
+    const lead = !agents.length ? "It waits for a usage limit to reset."
+      : down ? `${listed(agents)} ${be} not available right now.` : `${listed(agents)} ${be} at ${agents.length === 1 ? "its limit" : "their limits"}.`;
+    if (schedulerEnabled === false) return { lead, rest: "Scheduling is off, so it does not continue by itself.", row: "Paused", agents };
+    if (!(Date.parse(active.notBefore) > now.getTime())) return { lead, rest: "It should continue any minute.", row: "Continues any minute", agents, until: active.notBefore };
+    const when = whenAt(active.notBefore, now);
+    return { lead, rest: `It continues by itself ${when}.`, row: `Continues ${when}`, agents, until: active.notBefore };
+  }
+  const agents = [...new Set((wait?.blockers ?? []).filter(b => b.kind !== "intervention-required").map(b => agentName(b.assistantId)))];
+  const who = agents.length ? agents : assistant ? [agentName(assistant)] : [];
+  const limit = (still: string) => who.length > 1 ? `${listed(who)} are ${still}at their limits` : `${who[0] ?? "The agent"} is ${still}at its limit`;
+  const tries = wait?.state === "expired" ? wait.autoWakes ?? 0 : 0;
+  const tried = `${tries} ${tries === 1 ? "try" : "tries"}`;
+  if (state === "WAITING_INPUT" && tries > 0 && (pauseKind === "limit" || pauseKind === "no_candidate"))
+    return { lead: pauseKind === "limit" ? `${limit("still ")} after ${tried}.` : `${agents.length ? `${listed(who)} ${agents.length === 1 ? "was at its limit" : "were at their limits"}, and no agent` : "No agent"} could continue it after ${tried}.`,
+      rest: "Nothing is scheduled now, so this one needs you.", agents: who };
+  if ((state === "LIMIT_PAUSED" && !active) || (state === "WAITING_INPUT" && pauseKind === "limit"))
+    return { lead: `${limit("")} and nothing is scheduled,`, rest: "so this one needs you.", agents: who };
+  return null;
+}
+
 /** "What happens next" — derived only from persisted K1–K3 truth. */
 export function nextStep(input: {
   state: string;
-  wait?: Pick<TaskWait, "kind" | "notBefore"> | null;
+  wait?: PausedWait | null;
   schedulerEnabled?: boolean;
   assistant?: string | null;
   pauseKind?: string | null;
@@ -261,6 +331,7 @@ export function nextStep(input: {
   resourceWait?: ResourceWaitStatus | null;
 }): string {
   const { state, wait } = input;
+  const paused = pausedLine(input);
   if (state === "AWAITING_APPROVAL") return "Waits for your approval. The agent is paused until you approve or deny.";
   if (state === "RUNTIME_UNKNOWN") return "Inspect full controls and recorded events; the next runtime action cannot be confirmed.";
   if (state === "WAITING_RESOURCE" && wait) {
@@ -269,15 +340,13 @@ export function nextStep(input: {
     // The requirement outlives one condition, so a pool prerequisite is reported
     // whenever the task has one — not only when `kind` happens to be "resource".
     if (wait.kind === "resource" || input.resourceWait) return resourceNextStep(input.resourceWait);
-    return wait.kind === "quota"
-      ? `Wakes at ${at}, revalidates quota evidence, then re-routes from its checkpoint.`
-      : `Scheduler wakes it at ${at} and dispatches once.`;
+    return paused ? `${paused.lead} ${paused.rest}` : `Scheduler wakes it at ${at} and dispatches once.`;
   }
+  if (paused) return `${paused.lead} ${paused.rest}`;
   if (state === "WAITING_INPUT")
     return input.pauseKind === "approval_pending"
       ? "Waits for your approval; nothing runs until you decide."
       : "Waits for your decision; the scheduler will not wake it.";
-  if (state === "LIMIT_PAUSED") return "Paused at a limit; inspect quota and recovery evidence for the next action.";
   if (state === "RUNNING") return `${input.assistant ?? "The chosen agent"} is working on it.`;
   if (state === "ROUTING") return "Picking the agent that fits this mission.";
   if (state === "HANDING_OFF") return "Control transfers to another execution environment.";

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import globe from "../assets/orbit/horizon.webp";
 import { missionState, type Mission } from "../board/execution.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
-import { describeState } from "../orbital.js";
+import { describeState, listed, pausedLine } from "../orbital.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { agentName, chatTurn } from "./chat-turn.js";
 import { markSeen, unseenFinished, useHistoryPrefs } from "./historyPrefs.js";
@@ -29,6 +29,18 @@ export function homeHeadline({ loading, error, total, needs, results }: {
   if (needs) return `${count(needs)} ${needs === 1 ? "thing needs" : "things need"} you.`;
   if (results) return `${count(results)} new ${results === 1 ? "result" : "results"}.`;
   return total ? "All clear." : "What are we working on?";
+}
+
+/** The missions that wait for a limit and continue by themselves, in one sentence. Empty when there are none. */
+export function pausedSummary(tasks: readonly Mission[], now = new Date()): string {
+  const waits = tasks.flatMap(t => { const p = pausedLine(t, now); return p?.until ? [p] : []; }).sort((a, b) => a.until!.localeCompare(b.until!));
+  if (!waits.length) return "";
+  const one = waits.length === 1;
+  const who = listed([...new Set(waits.flatMap(p => p.agents))]) || "a usage limit";
+  const rows = waits.map(p => p.row!.replace(/^Continues /, ""));
+  const same = rows.every(r => r === rows[0]), soon = rows[0] === "any minute";
+  return `${count(waits.length)} ${one ? "mission waits" : "missions wait"} for ${who} and ${
+    soon && same ? "should continue any minute" : `${one ? "continues by itself" : "continue by themselves"}${same ? " " : ", the first "}${rows[0]}`}.`;
 }
 
 /**
@@ -57,7 +69,7 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
     <h1 ref={heading} tabIndex={-1} className={known ? undefined : "is-unread"}>{headline}</h1>
     {error && !loading && <p role="alert">{error}. Nothing here can say what needs you until the next good read.</p>}
     {known && !tasks.length && <p className="shell-home-line">Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p>}
-    {known && tasks.length > 0 && !task && <p className="shell-home-line">{running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "Nothing is running."}</p>}
+    {known && tasks.length > 0 && !task && <p className="shell-home-line">{[running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "", pausedSummary(tasks)].filter(Boolean).join(" ") || "Nothing is running."}</p>}
     {active && task && (needsYou.length
       ? <HomeAsk key={task.id} task={task} onChanged={onChanged} onAnswered={answered} />
       : <HomeResult key={task.id} task={task} onSeen={() => { update(p => markSeen(p, task.id, task.updatedAt)); answered(); }} />)}
@@ -71,12 +83,15 @@ function HomeAsk({ task, onChanged, onAnswered }: { task: Mission; onChanged: ()
   const { snapshot, error } = useMissionSnapshot(task.id);
   const asks = useApprovals(task.id, snapshot, onChanged);
   const state = missionState(task);
+  const detail = snapshot?.detail;
+  const paused = detail && !detail.active ? pausedLine({ state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id }) : null;
   // One at a time: the next ask of the same mission follows its answer.
   const ask = asks.pending[0];
   const said = asks.notice || (ask ? "" : asks.sent);
   return <section className="shell-home-card" aria-label="Needs you">
-    <p className="shell-home-state"><span className="status-dot status-waiting" aria-hidden="true" />{waitingFor(state)}</p>
+    <p className="shell-home-state"><span className="status-dot status-waiting" aria-hidden="true" />{paused ? "Paused" : waitingFor(state)}</p>
     <h2 dir="auto" title={task.goal}>{goalTitle(task.goal)}</h2>
+    {paused && <p className="shell-home-paused">{paused.lead} {paused.rest}</p>}
     {ask && <div className="shell-approval" role="group" aria-label="Mission approval">
       {snapshot ? <ApprovalCard event={asks.requestOf(ask.providerRequestId)} assistantId={ask.assistantId} rememberable={ask.rememberable} busy={asks.busy}
         onAnswer={answer => void asks.respond(ask.providerRequestId, answer).then(ok => { if (ok) onAnswered(); })} /> : <p>Reading what the agent asks…</p>}

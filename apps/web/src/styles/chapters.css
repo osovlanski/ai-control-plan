@@ -88,7 +88,7 @@
 .shell-chat { max-width: none; }
 .shell-chat > .shell-chat-turns { width: 100%; max-width: 1036px; margin-inline: auto; box-sizing: border-box; }
 .shell-chat > .shell-dock { width: 100%; box-sizing: border-box; }
-.shell-chat > .shell-mission-bar, .shell-chat > .shell-followup-off, .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note,
+.shell-chat > .shell-mission-bar, .shell-chat > .shell-followup-off, .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note, .shell-chat-paused,
   .mission-conversation.is-chat > :not(.chapters-box) { width: 100%; max-width: 780px; margin-inline: auto; box-sizing: border-box; }
 .chat-reply.has-lead { display: grid; gap: 12px; width: fit-content; max-width: 100%; min-width: 0; }
 .chat-reply.has-lead:has(.rich-code), .chat-reply.has-lead > .rich-text { width: auto; }

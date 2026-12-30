@@ -59,6 +59,7 @@
 .shell-home h1 { margin: 0 0 22px; max-width: 9ch; font-size: clamp(44px, 5vw, 68px); font-weight: 600; line-height: 1.04; letter-spacing: -.025em; }
 .shell-home h1.is-unread { max-width: none; font-size: 28px; color: var(--text-2); letter-spacing: -.01em; }
 .shell-home h1:focus { outline: none; }
+.shell-home-paused { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
 .shell-home-line { margin: 0; font-size: 17px; color: var(--text-2); }
 /* The sky reaches the foot of the screen, past the page's own padding (.is-shell-mode .os-main), and cuts the globe there. */
 .shell-home-sky { position: absolute; z-index: 0; inset: 0 0 calc(-24px - var(--bar)); overflow-y: clip; pointer-events: none; }

@@ -3,6 +3,7 @@ import { describeIdeaStage, useMissionLists, type HistoryView } from "./missionL
 import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH } from "./routes.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { MissionStatus } from "../ui.js";
+import { pausedLine } from "../orbital.js";
 import { HISTORY_GROUP_LABELS, historyView, markSeen, neverStarted, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
 import { cleanUpPick, matchesMission, picksOf } from "./missionMenu.js";
 import { MissionPicker } from "./MissionPicker.js";
@@ -195,7 +196,7 @@ function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchiv
   const words: ReactNode = <>
       <strong dir="auto"><span>{task.goal}</span>{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
       {/* Done and never started are the quiet cases: the day or the group heading already says it. */}
-      {(error || !(task.state === "COMPLETED" || neverStarted(task))) && <MissionStatus state={missionState(task)} label={error ? "State unavailable" : undefined}>
+      {(error || !(task.state === "COMPLETED" || neverStarted(task))) && <MissionStatus state={missionState(task)} label={error ? "State unavailable" : pausedLine(task)?.row}>
         {row.pinned && row.group === "needs-you" && <span className="shell-history-id">· Pinned</span>}
       </MissionStatus>}
     </>;

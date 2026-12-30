@@ -147,7 +147,7 @@ describe("missions on Orbit", () => {
   it("derives 'what happens next' only from persisted K1-K3 truth", () => {
     const wait = { kind: "time" as const, notBefore: "2026-09-06T13:00:00.000Z" };
     expect(nextStep({ state: "WAITING_RESOURCE", wait })).toMatch(/Scheduler wakes it at .* and dispatches once/);
-    expect(nextStep({ state: "WAITING_RESOURCE", wait: { ...wait, kind: "quota" } })).toMatch(/revalidates quota evidence/);
+    expect(nextStep({ state: "WAITING_RESOURCE", wait: { ...wait, kind: "quota" } })).toBe("It waits for a usage limit to reset. It should continue any minute.");
     expect(nextStep({ state: "WAITING_RESOURCE", wait, schedulerEnabled: false })).toMatch(/disabled/);
     // K4b: a resource wait reports the pool, not a wake time it does not control.
     const resourceWait = { resource: "gpu", units: 1, capacity: 2, claimedUnits: 2, availableUnits: 0, queuePosition: 1, queueLength: 3, blockedBy: "capacity", waitKind: "resource" } as const;

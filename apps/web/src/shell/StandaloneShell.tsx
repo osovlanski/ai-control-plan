@@ -6,7 +6,7 @@ import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
 import { ContextReadout, QuotaReadout } from "../board/readouts.js";
-import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
+import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel, pausedLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED, noSteps } from "./chat-turn.js";
@@ -99,6 +99,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   const occupancy = context?.status === "known" && context.observation?.effectiveWindowSource !== "unavailable" && context.observation
     ? contextPercent(context.observation) : undefined;
   const state = describeState(missionState(task));
+  const paused = detail.active ? null : pausedLine({ state: detail.state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id });
   const agent = <div className="how-facts">
     <RouteChip route={route} />
     {identities.length ? identities.map(run => {
@@ -130,8 +131,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
             onToggleDetails={() => setDetails(open => !open)} />
           {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
-          {detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
-          {detail.state === "LIMIT_PAUSED" && <p className="shell-chat-note tone-limit" role="status">Paused at a usage limit. Open all shows when it can continue.</p>}
+          {paused ? <PausedNote paused={paused} />
+            : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
       </div>
@@ -148,6 +149,13 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       agent={agent} detailsHref={controls} onClose={closeDetails}
       usage={<><ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} /></>} />}
   </div>;
+}
+
+/** Why a mission stopped at a limit and when it continues, or that it needs you. */
+function PausedNote({ paused }: { paused: PausedLine }) {
+  return <p className={`shell-chat-paused tone-${paused.row ? "neutral" : "human"}`} role="status">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={paused.row ? "M12 7v5l3 2M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0" : "M12 7v6M12 17h.01M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0"} /></svg>
+    <span><b>{paused.lead}</b> {paused.rest}</span></p>;
 }
 
 /**
