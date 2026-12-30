@@ -1,4 +1,4 @@
-import { failedFirstTry } from "./clear-trial.js";
+import { clearMoveUp, failedFirstTry } from "./clear-trial.js";
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
@@ -497,8 +497,10 @@ export class Orchestrator {
     const intent = JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent;
     // The operator overlay removes a candidate here exactly as route() does, so a disabled
     // assistant never makes a task look runnable (or quota-blocked) on its behalf.
+    // A clear task that moves up runs on its own assistant only, so another one's free quota is no reason to wake it.
+    const moveUp = this.scheduler?.condition(taskId)?.continuation?.trigger === 'manual' ? undefined : clearMoveUp(this.db, this.config, taskId, intent);
     const candidates = this.registry.list().filter(a => a.enabled && a.operator_state !== 'disabled' && a.manifestParsed && !conformanceBlock(this.db, this.config, a) &&
-      (!intent.overrides?.assistantId || intent.overrides.assistantId === a.id) &&
+      (!moveUp || moveUp.assistantId === a.id) && (!intent.overrides?.assistantId || intent.overrides.assistantId === a.id) &&
       (!intent.repository || (a.manifestParsed.core.execution.filesystem && a.manifestParsed.core.execution.shell &&
         this.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)))));
     const eligible = candidates.filter(a => a.manifestParsed!.core.auth.state === 'ok');
@@ -1993,8 +1995,8 @@ export class Orchestrator {
    * the task waits for a person, as with the rule off.
    */
   private async moveUpFromClear(taskId: string, sessionId: string, result: ExecutionResult): Promise<boolean> {
-    if (!this.config.models.clearTaskRule || !this.scheduler) return false;
-    const failed = failedFirstTry(this.db, taskId);
+    if (!this.scheduler) return false;
+    const failed = clearMoveUp(this.db, this.config, taskId, JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent);
     if (failed?.runId !== sessionId) return false;
     const ticket = this.scheduler.ticketOf(sessionId);
     const checkpointId = result.checkpoint.checkpointId ?? (await this.checkpoints.create(taskId, sessionId, "handoff")).id;
@@ -2432,7 +2434,7 @@ export class Orchestrator {
     // single task from here: it routes and composes on the single path and settles as one run.
     if (this.tasks.get(taskId)!.mode !== "single") this.tasks.setMode(taskId, "single");
     // A manual handoff away from an assistant shouldn't immediately re-pick it.
-    const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: fromAssistantId, override: to });
+    const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: fromAssistantId, handedOff: true, override: to });
     if (!explanation.chosen) {
       attempt.pause = "no_candidate";
       throw new Error(`No eligible assistant for handoff. ${this.describeHandoffWaits(taskId, explanation, fromAssistantId)}`);
@@ -2574,7 +2576,7 @@ export class Orchestrator {
     }) + (source ? this.restartHint(taskId, source) : "");
   }
 
-  routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; override?: AssistantId; dispatchId?: string } = {}) {
+  routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; handedOff?: boolean; override?: AssistantId; dispatchId?: string } = {}) {
     return routeTask({ db: this.db, config: this.config, tasks: this.tasks, registry: this.registry, cooldowns: this.cooldowns, now: this.now, approvalMode: this.approvalBaseline(taskId), ...(this.modelCatalog ? { catalog: this.modelCatalog } : {}) }, taskId, origin, options);
   }
 

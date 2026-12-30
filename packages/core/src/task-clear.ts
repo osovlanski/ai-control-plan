@@ -45,7 +45,9 @@ export interface ProjectChecks {
 }
 
 /** Why a clear task keeps the model it has today although the clear rule is on. */
-export type ClearHold = "rule-stopped" | "small-task-rule" | "hard-task" | "own-size-row" | "low-effort-asked" | "plan-part" | "next-model-not-offered";
+export type ClearHold = "rule-stopped" | "small-task-rule" | "hard-task" | "own-size-row" | "low-effort-asked" | "plan-part" | "next-model-not-offered"
+  // The workspace could not keep the rule's promise: the next try would not start by itself, or not at the row's effort.
+  | "no-automatic-next-try" | "effort-not-applied";
 
 /** What the clear rule chose: the lighter model first, or the one that takes over after the checks failed. */
 export interface ClearChoice {

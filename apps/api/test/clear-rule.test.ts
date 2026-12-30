@@ -6,8 +6,9 @@ import { FakeAdapter } from "@agent-plane/adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildModelResultsReport } from "../src/bin/model-results-report.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
-import { clearTaskStatus, clearTrial } from "../src/modules/clear-trial.js";
+import { clearTaskStatus, clearTrial, failedFirstTry } from "../src/modules/clear-trial.js";
 import { plannedEffortForRequest } from "../src/modules/model-selection.js";
+import { route, routeInputs, type RouteOptions } from "../src/modules/router.js";
 import { buildServer } from "../src/server.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 
@@ -18,13 +19,15 @@ const SMALL_CLEAR = "Fix the typo in the label in src/date.ts";
 
 let rig: Rig | undefined;
 /** What each provider session was started with. A run that changes no file gets no project check. */
-let started: Array<{ model?: string; prompt: string }> = [];
+let started: Array<{ assistant: string; model?: string; effort?: string; prompt: string }> = [];
+let onStart: (() => void) | undefined;
 let writes = false;
 beforeEach(() => {
-  started = [];
+  started = []; onStart = undefined;
   const start = FakeAdapter.prototype.start;
   vi.spyOn(FakeAdapter.prototype, "start").mockImplementation(function (this: FakeAdapter, ...args) {
-    started.push({ model: args[0].model?.id, prompt: args[0].prompt });
+    started.push({ assistant: this.id, model: args[0].model?.id, effort: args[0].effort, prompt: args[0].prompt });
+    onStart?.();
     if (writes) writeFileSync(join(args[0].workdir, "note.txt"), `${started.length}\n`);
     return start.apply(this, args);
   });
@@ -34,7 +37,7 @@ afterEach(async () => { vi.restoreAllMocks(); await rig?.built.orchestrator.shut
 const boot = async (checks: "pass" | "fail-once" | "fail" = "pass", configure: (c: ResolvedConfig) => void = () => {}, models = ["opus", "sonnet"]) => {
   writes = checks !== "pass";
   rig = await bootRig({ enabled: true, assistants: { [ID]: fake("claude-code", models) } as unknown as ResolvedConfig["assistants"],
-    configure: (c) => { c.execution.harnessModes.single = true; c.models.clearTaskRule = true; configure(c); } });
+    configure: (c) => { c.execution.harnessModes.single = true; c.models.clearTaskRule = true; c.models.selection.applyEffort = true; configure(c); } });
   const marker = JSON.stringify(join(rig.root, "ran-once"));
   const script = { pass: "", fail: "process.exit(1)",
     "fail-once": `const fs = require('fs'); if (!fs.existsSync(${marker})) { fs.writeFileSync(${marker}, ''); process.exit(1); }` }[checks];
@@ -61,9 +64,9 @@ const run = async (id: string) => {
 };
 /** A mission whose first try the checks refused, or not, without the second run. */
 type Outcome = "passed" | "failed" | "blocked";
-const settleAs = (id: string, outcome: Outcome) => {
+const settleAs = (id: string, outcome: Outcome, run = 0) => {
   rig!.db.prepare("UPDATE verification_runs SET evaluation = ? WHERE session_id = ?")
-    .run(JSON.stringify({ passed: outcome === "passed", checks: [{ name: "tests", required: true, status: outcome, passed: outcome === "passed", summary: "" }] }), runsOf(id)[0]!.id);
+    .run(JSON.stringify({ passed: outcome === "passed", checks: [{ name: "tests", required: true, status: outcome, passed: outcome === "passed", summary: "" }] }), runsOf(id)[run]!.id);
   return id;
 };
 const mission = async (outcome: Outcome) => { const id = task(CLEAR); await run(id); return settleAs(id, outcome); };
@@ -164,8 +167,8 @@ describe("when the checks refuse the first try", () => {
     expect(decided(id)).toMatchObject({ chosen: ID, taskClear: { choice: { step: "after-failed-checks", selector: "opus", effort: "medium" } } });
     const requests = rig!.db.prepare("SELECT origin, routing_decision_ref AS ref FROM execution_requests WHERE task_id = ? ORDER BY attempt").all(id) as Array<{ origin: string; ref: string }>;
     expect(JSON.parse(requests[1]!.origin).kind).toBe("handoff");
-    // Two sessions, and neither continues the other.
-    expect(started.map((s) => s.model)).toEqual(["sonnet", "opus"]);
+    // Two sessions, and neither continues the other. The effort is what the adapter was handed.
+    expect(started.map((s) => [s.model, s.effort])).toEqual([["sonnet", "medium"], ["opus", "medium"]]);
     expect(started[1]!.prompt).toMatch(/parseDate[^]*The first try ran on sonnet[^]*project test: npm run test → exit 1[^]*Its changes are in this worktree/);
     expect(plannedEffortForRequest(rig!.db, { assistantId: ID, routingDecisionRef: requests[1]!.ref, model: { id: "opus" } } as never)).toBe("medium");
     const { envelope } = rig!.db.prepare("SELECT envelope FROM handoff_envelopes WHERE task_id = ?").get(id) as { envelope: string };
@@ -202,7 +205,97 @@ describe("when the checks refuse the first try", () => {
   });
 });
 
+describe("the move up is one start, on one assistant, for one rule version", () => {
+  it.each<Outcome>(["blocked", "passed"])("is used up by the Opus try, also when its own checks are %s", async (outcome) => {
+    await boot("fail-once");
+    const id = task(CLEAR);
+    await run(id);
+    expect(failedFirstTry(rig!.db, id)).toBeUndefined();
+    settleAs(id, outcome, 1);
+    const e = await explained(id);
+    expect(e.taskClear).not.toHaveProperty("choice");
+    expect(e.modelSelection.source).not.toBe("task-clear");
+  });
+
+  it("waits for its own assistant when that is out of quota, though Codex is free, and then runs on Opus", async () => {
+    await boot("fail-once", (c) => { (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]); });
+    onStart = () => { onStart = undefined; rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString()); };
+    const id = task(CLEAR);
+    await post(`/api/tasks/${id}/start`);
+    const last = () => decided(id) as { chosen?: string; candidates: Array<{ assistantId: string; filterFailures: string[] }> };
+    await expect.poll(() => started.length === 1 && stateOf(id).state === "WAITING_RESOURCE" && last().chosen === undefined, { timeout: 25_000 }).toBe(true);
+    expect(last().candidates.find((c) => c.assistantId === CODEX)!.filterFailures).toEqual([`the next try of this clear task stays on ${ID}`]);
+    // Free again: the same task goes on where it was meant to.
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.runNow(id);
+    await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toBe("COMPLETED");
+    expect(started.map((s) => [s.assistant, s.model, s.effort])).toEqual([[ID, "sonnet", "medium"], [ID, "opus", "medium"]]);
+  });
+
+  it("waits when the assistant no longer offers Opus, and lets a person hand the task to Codex", async () => {
+    await boot("pass", (c) => { (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]); });
+    const id = await mission("failed");
+    const asked = { db: rig!.db, config: rig!.config, tasks: rig!.built.tasks, registry: rig!.built.registry, cooldowns: rig!.built.cooldowns };
+    const pick = (options: RouteOptions) => { const i = routeInputs(asked, id, "failover", options); return route(i.request, i.candidates).chosen; };
+    expect(pick({})).toBe(ID);
+    expect(pick({ exclude: ID })).toBeUndefined(); // an automatic failover
+    expect(pick({ exclude: ID, handedOff: true })).toBe(CODEX);
+    expect(pick({ override: CODEX as never })).toBe(CODEX);
+    rig!.db.prepare("UPDATE assistants SET manifest = json_set(manifest, '$.core.models', json('[{\"id\":\"sonnet\"}]')) WHERE id = ?").run(ID);
+    expect(pick({})).toBeUndefined();
+  });
+
+  it("does not follow a first try of an older rule version", async () => {
+    await boot("fail");
+    // The plane was upgraded while the first try ran.
+    onStart = () => { onStart = undefined; rig!.db.prepare("UPDATE routing_decisions SET explanation = json_set(explanation, '$.taskClear.version', 'task-clear-v0')").run(); };
+    const id = task(CLEAR);
+    await run(id);
+    expect([stateOf(id).pause, started.map((s) => s.model)]).toEqual(["verification_failed", ["sonnet"]]);
+    expect((await explained(id)).taskClear).not.toHaveProperty("choice");
+  });
+});
+
+describe("a workspace that cannot keep the promise", () => {
+  it.each<[string, (c: ResolvedConfig) => void, string]>([
+    ["the scheduler is off", (c) => { c.scheduler!.enabled = false; }, "no-automatic-next-try"],
+    ["no effort is applied", (c) => { delete c.models.selection.applyEffort; }, "effort-not-applied"],
+  ])("chooses nothing when %s, and the preview and the status say so", async (_what, configure, held) => {
+    await boot("fail", configure);
+    const preview = (await rig!.built.app.inject({ method: "POST", url: "/api/tasks/preview", headers: rig!.auth(), payload: { goal: CLEAR, repoPath: rig!.repo } })).json();
+    expect(preview.explanation.taskClear).toMatchObject({ clear: true, shadow: true, held });
+    expect(preview.explanation.taskClear).not.toHaveProperty("choice");
+    expect(preview.explanation.modelSelection).toMatchObject({ selector: "opus", source: "default" });
+    expect(clearTaskStatus(rig!.db, rig!.config, rig!.built.registry)).toMatchObject({ on: true, held });
+    const id = task(CLEAR);
+    await run(id);
+    expect([stateOf(id).pause, started.map((s) => s.model)]).toEqual(["verification_failed", ["opus"]]);
+  });
+
+  it("starts no second try when the effort setting went off during the first", async () => {
+    await boot("fail");
+    onStart = () => { onStart = undefined; delete rig!.config.models.selection.applyEffort; };
+    const id = task(CLEAR);
+    await run(id);
+    expect([stateOf(id).pause, started.map((s) => s.model)]).toEqual(["verification_failed", ["sonnet"]]);
+  });
+});
+
 describe("the stop", () => {
+  it("gives no place to a mission that was refused before its provider started: the fourth of ten that ran still stops it", async () => {
+    await boot();
+    const entry = vi.spyOn(rig!.built.autopilot, "beforeProviderStart").mockReturnValue({ refuse: "test", detail: "refused before entry" } as never);
+    const refused = task(CLEAR);
+    await post(`/api/tasks/${refused}/start`).catch(() => undefined);
+    await expect.poll(() => rig!.db.prepare("SELECT ended_at FROM runs WHERE task_id = ?").get(refused), { timeout: 25_000 }).toMatchObject({ ended_at: expect.any(String) });
+    entry.mockRestore();
+    expect(runsOf(refused)).toMatchObject([{ model: "sonnet", source: "task-clear" }]);
+    expect(started).toEqual([]);
+    expect(clearTrial(rig!.db).missions).toEqual([]);
+    for (let i = 1; i <= 10; i++) await mission([2, 5, 8, 10].includes(i) ? "failed" : "passed");
+    expect(clearTaskStatus(rig!.db, rig!.config, rig!.built.registry)).toMatchObject({ stopped: true, first: { missions: 10, movedUp: 4 }, later: { missions: 0 } });
+  });
+
   it("stops on the fourth mission that needed Opus, by failed checks or a blocking review, and a restart keeps it", async () => {
     await boot();
     for (const outcome of ["failed", "passed", "failed", "blocked"] as const) await mission(outcome);

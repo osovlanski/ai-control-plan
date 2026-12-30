@@ -87,6 +87,7 @@ export function clearTaskNote(status: ClearTaskStatus | undefined): string | nul
   const tried = `${first.movedUp} of the first ${first.missions} needed Opus`;
   const state = status.stopped ? `Stopped by itself: ${tried}. New clear tasks run on the usual model.`
     : !status.on ? `Off. ${tried}.`
+    : status.held ? `On, but it chooses nothing: ${status.held === "effort-not-applied" ? "models.selection.applyEffort" : "the scheduler"} is off.`
     : first.missions === 0 ? "On: Sonnet tries first. No task yet." : `On: Sonnet tries first. ${tried}.`;
   return [state, first.missions ? `Codex reviewed ${first.withCodexReview} of them.` : "", later.missions ? `Later: ${later.movedUp} of ${later.missions}.` : ""].filter(Boolean).join(" ");
 }

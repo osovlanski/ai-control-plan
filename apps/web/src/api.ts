@@ -446,7 +446,7 @@ export type { ModelPriceProposal };
 export type { SizeTableRecheck };
 /** The clear-task rule (`models.clearTaskRule`, API 2.70): on or off, its first missions, and whether it stopped by itself. */
 export interface ClearTaskStatus {
-  on: boolean; version: string; stopped: boolean;
+  on: boolean; version: string; stopped: boolean; held?: "no-automatic-next-try" | "effort-not-applied";
   first: { of: number; missions: number; movedUp: number; maxMovedUp: number; withCodexReview: number };
   later: { missions: number; movedUp: number };
 }

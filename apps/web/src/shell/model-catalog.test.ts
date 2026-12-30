@@ -78,6 +78,8 @@ describe("the clear-task rule in one line", () => {
     ["off and never used", status({ on: false }, { missions: 0, movedUp: 0, withCodexReview: 0 }), null],
     ["on, no task yet", status({}, { missions: 0, movedUp: 0, withCodexReview: 0 }), "On: Sonnet tries first. No task yet."],
     ["on", status(), "On: Sonnet tries first. 2 of the first 7 needed Opus. Codex reviewed 1 of them."],
+    ["on, with effort off", status({ held: "effort-not-applied" }, { missions: 0 }), "On, but it chooses nothing: models.selection.applyEffort is off."],
+    ["on, with the scheduler off", status({ held: "no-automatic-next-try" }, { missions: 0 }), "On, but it chooses nothing: the scheduler is off."],
     ["stopped", status({ stopped: true }, { movedUp: 4 }), "Stopped by itself: 4 of the first 7 needed Opus. New clear tasks run on the usual model. Codex reviewed 1 of them."],
     ["after the first ten", status({ on: false, later: { missions: 5, movedUp: 1 } }, { missions: 10 }), "Off. 2 of the first 10 needed Opus. Codex reviewed 1 of them. Later: 1 of 5."],
   ])("%s", (_what, value, note) => expect(clearTaskNote(value)).toBe(note));

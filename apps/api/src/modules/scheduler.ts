@@ -1350,7 +1350,7 @@ export class Scheduler {
       // way `/start` routed its override; the router still applies its hard filters, so a disabled or ineligible
       // confirmation is not silently swapped for another assistant (the commit refuses `route_changed`).
       const confirmed = this.boundFor(current)?.assistantId as AssistantId | undefined;
-      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, override: intent?.to ?? confirmed });
+      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, handedOff: intent?.trigger === 'manual', override: intent?.to ?? confirmed });
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;

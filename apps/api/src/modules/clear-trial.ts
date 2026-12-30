@@ -6,7 +6,7 @@
  * A mission needed the stronger model when a required check ran on its first try and failed, or when a completed
  * review of it found a blocking problem. A check that could not run says nothing about the model.
  */
-import { TASK_CLEAR_VERSION } from "@agent-plane/core";
+import { TASK_CLEAR_VERSION, type ClearHold, type TaskIntent } from "@agent-plane/core";
 import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import type { Registry } from "./registry.js";
@@ -26,7 +26,12 @@ export interface ClearTrial {
   stopped: boolean;
 }
 
-/** A run with the routing decision it was launched on, joined as the task page joins it. */
+/**
+ * A run that reached its provider, with the routing decision it was launched on, joined as the task page joins it.
+ * Reached: the provider answered, or its start is still open. A session cancelled or refused before that is no try,
+ * and neither is a start that settled without an answer. So a run can leave this list only that way, which gives
+ * its place to a later one: a stop never undoes itself.
+ */
 const RUNS = `SELECT r.id, r.task_id AS taskId, r.assistant_id AS assistantId, r.model_requested AS model, r.model_requested_source AS source,
     json_extract(rd.explanation, '$.taskClear.version') AS version, json_extract(rd.explanation, '$.taskClear.choice.step') AS step,
     (SELECT v.evaluation FROM verification_runs v WHERE v.session_id = r.id AND v.state = 'completed' ORDER BY v.rowid DESC LIMIT 1) AS evaluation
@@ -35,7 +40,8 @@ const RUNS = `SELECT r.id, r.task_id AS taskId, r.assistant_id AS assistantId, r
   LEFT JOIN execution_attempts ea ON ea.session_id = r.id
   LEFT JOIN dispatches d ON d.dispatch_id = r.dispatch_id
   LEFT JOIN routing_decisions rd ON rd.id = COALESCE(NULLIF(CAST(req.routing_decision_ref AS INTEGER), 0), ea.routing_decision_id, d.routing_decision_id)
-    AND rd.task_id = r.task_id AND rd.chosen_assistant_id = r.assistant_id`;
+    AND rd.task_id = r.task_id AND rd.chosen_assistant_id = r.assistant_id
+  WHERE (r.provider_start_acked = 1 OR r.provider_session_ref IS NOT NULL OR (ea.entered_at IS NOT NULL AND ea.state NOT IN ('settled', 'dropped')))`;
 interface RunRow { id: string; taskId: string; assistantId: string; model: string | null; source: string | null; version: string | null; step: string | null; evaluation: string | null }
 
 /** The required checks that ran and failed. A blocked or skipped one is not here. */
@@ -44,18 +50,30 @@ function failedChecks(evaluation: string | null): FailedCheck[] {
   return (checks ?? []).filter((c) => c.required !== false && (c.status ?? (c.passed === false ? "failed" : undefined)) === "failed")
     .map((c) => ({ name: c.name ?? "check", summary: c.summary ?? "" }));
 }
-const isFirstTry = (run: RunRow): boolean => run.source === "task-clear" && run.step === "first";
+const isFirstTry = (run: RunRow): boolean => run.source === "task-clear" && run.step === "first" && run.version === TASK_CLEAR_VERSION;
 
-/** The first try on the lighter model whose work the checks refused, while no later run of the task was refused too. */
+/** The task's last try, when it was this rule version's first one and the checks refused its work. Any later try, however it ended, used the move up. */
 export function failedFirstTry(db: Db, taskId: string): { runId: string; assistantId: string; model: string; checks: FailedCheck[] } | undefined {
-  const runs = db.prepare(`${RUNS} WHERE r.task_id = ? ORDER BY r.rowid`).all(taskId) as RunRow[];
-  const last = runs.map((run) => ({ run, checks: failedChecks(run.evaluation) })).filter(({ checks }) => checks.length > 0).at(-1);
-  return last && isFirstTry(last.run) ? { runId: last.run.id, assistantId: last.run.assistantId, model: last.run.model ?? "the lighter model", checks: last.checks } : undefined;
+  const runs = db.prepare(`${RUNS} AND r.task_id = ? ORDER BY r.rowid DESC LIMIT 1`).all(taskId) as RunRow[];
+  const last = runs[0]; const checks = failedChecks(last?.evaluation ?? null);
+  return last && isFirstTry(last) && checks.length > 0 ? { runId: last.id, assistantId: last.assistantId, model: last.model ?? "the lighter model", checks } : undefined;
+}
+
+/** Why this workspace cannot run the rule as it promises: the next try starts through the scheduler, and an effort reaches the assistant only with `applyEffort`. */
+export function clearSetupHold({ scheduler, models, execution }: Pick<ResolvedConfig, "scheduler" | "models" | "execution">): Extract<ClearHold, "no-automatic-next-try" | "effort-not-applied"> | undefined {
+  if (scheduler?.enabled === false) return "no-automatic-next-try";
+  return models.selection.applyEffort === true && execution.harnessModes.single ? undefined : "effort-not-applied";
+}
+
+/** The first try that the stronger model has to follow now, on the same assistant. A model that a person picked ends it. */
+export function clearMoveUp(db: Db, config: ResolvedConfig, taskId: string, intent: Pick<TaskIntent, "overrides">): ReturnType<typeof failedFirstTry> {
+  if (!config.models.clearTaskRule || config.models.costRouting || intent.overrides?.model || clearSetupHold(config)) return undefined;
+  const failed = failedFirstTry(db, taskId);
+  return failed && (intent.overrides?.assistantId ?? failed.assistantId) === failed.assistantId ? failed : undefined;
 }
 
 export function clearTrial(db: Db): ClearTrial {
-  const runs = (db.prepare(`${RUNS} WHERE r.model_requested_source = 'task-clear' ORDER BY r.rowid`).all() as RunRow[])
-    .filter((run) => isFirstTry(run) && run.version === TASK_CLEAR_VERSION);
+  const runs = (db.prepare(`${RUNS} AND r.model_requested_source = 'task-clear' ORDER BY COALESCE(ea.entered_at, r.started_at), r.rowid`).all() as RunRow[]).filter(isFirstTry);
   const reviewsOf = db.prepare(`SELECT COALESCE((SELECT assistant_id FROM runs WHERE task_id = v.review_task_id ORDER BY rowid DESC LIMIT 1), v.requested_assistant_id) AS assistantId,
       v.state, v.report_json AS report FROM task_reviews v WHERE v.target_task_id = ? ORDER BY v.round`);
   const stateOf = db.prepare("SELECT state FROM tasks WHERE id = ?");
@@ -88,6 +106,8 @@ export interface ClearTaskStatus {
   version: string;
   /** It stays stopped for this rule version, whatever the setting says. */
   stopped: boolean;
+  /** On, and still choosing nothing: a setting that it needs is off. */
+  held?: ReturnType<typeof clearSetupHold>;
   first: { of: number; missions: number; movedUp: number; maxMovedUp: number; withCodexReview: number };
   later: { missions: number; movedUp: number };
 }
@@ -97,8 +117,10 @@ export function clearTaskStatus(db: Db, config: ResolvedConfig, registry: Pick<R
   const { missions, stopped } = clearTrial(db);
   const first = missions.slice(0, TRIAL_MISSIONS); const later = missions.slice(TRIAL_MISSIONS);
   const movedUp = (of: TrialMission[]) => of.filter((m) => m.movedUp.length > 0).length;
+  const on = config.models.clearTaskRule === true;
+  const held = on ? clearSetupHold(config) : undefined;
   return {
-    on: config.models.clearTaskRule === true, version: TASK_CLEAR_VERSION, stopped,
+    on, version: TASK_CLEAR_VERSION, stopped, ...(held ? { held } : {}),
     first: { of: TRIAL_MISSIONS, missions: first.length, movedUp: movedUp(first), maxMovedUp: MAX_MOVED_UP,
       withCodexReview: first.filter((m) => codexReviews(m, registry).some((r) => r.state === "completed")).length },
     later: { missions: later.length, movedUp: movedUp(later) },
