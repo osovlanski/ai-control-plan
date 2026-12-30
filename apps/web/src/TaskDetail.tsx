@@ -11,6 +11,7 @@ import { FINISHED, askedQuestions, chatTurn } from "./shell/chat-turn.js";
 import { missionTiles, timeSpent, duration, usageTotals, type TileName } from "./mission-tiles.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
+import { failureWhy, useRunResult } from "./failure-why.js";
 import { runModelWhy } from "./model-why.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
@@ -338,6 +339,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
     }
   };
 
+  const failedResult = useRunResult(detail?.runs.at(-1)?.id, detail?.state === "FAILED");
   if (!detail) return <div><Button variant="secondary" onClick={() => { window.location.hash = "/overview"; }}>Back to Overview</Button>
     <p role={readError ? "alert" : "status"} className={readError ? "error" : "muted"}>
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
@@ -356,6 +358,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const steps = liveSteps(events, finished);
   const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? detail.verification : null, pending: approval ? 1 : 0 });
   const decision = routing.at(-1);
+  const failure = state === "FAILED" ? failureWhy(failedResult, events, lastRun?.id, detail.attachedApps) : null;
   const modelReason = runModelWhy(lastRun, routing);
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
   const title = goalTitle(detail.goal);
@@ -496,6 +499,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       )}
 
       {compared && !compared.decided && <div className="task-tile-panel">{comparisonView}</div>}
+      {failure && <p className="chat-failure mission-failure">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p>}
       {reply && (
         <section className="task-answer" aria-label="Answer">
           <Answer key={reply} text={reply} />

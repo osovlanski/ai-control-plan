@@ -67,7 +67,7 @@ function Clock({ from }: { from: string }) {
  * steps in place, with the code. Folded until asked for; the choice is kept for later runs, and a finished
  * mission folds again so its answer comes first.
  */
-export function LiveSteps({ events, finished, running, waiting, shownAbove, since, facts, agent, why, reason, detailsOpen, onDetails }: {
+export function LiveSteps({ events, finished, running, waiting, shownAbove, since, facts, agent, why, reason, noSteps, detailsOpen, onDetails }: {
   events: readonly TaskEvent[]; finished: boolean; running: boolean;
   /** What an unfinished mission is doing when no step says it, such as "Waiting for your approval". */
   waiting: string;
@@ -79,7 +79,9 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
   agent: readonly string[];
   /** Why it runs on that model, in one line. Shown with the steps, but not while the mission waits for a person: the buttons come first on a phone. */
   why?: string;
-  reason?: string; detailsOpen: boolean; onDetails: () => void;
+  reason?: string;
+  /** Said in place of the steps when there are none. */
+  noSteps: string; detailsOpen: boolean; onDetails: () => void;
 }) {
   const [open, setOpen] = useState(() => !finished && remembered());
   const [flips, setFlips] = useState<Readonly<Record<string, boolean>>>({});
@@ -115,7 +117,7 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
       {steps.length > 0 ? <ol aria-label="Agent steps">{steps.slice(-SHOWN).map(s => {
         const shown = flips[s.id] ?? s.id === newest;
         return <Row key={s.id} step={s} open={shown} onFlip={() => setFlips(f => ({ ...f, [s.id]: !shown }))} />;
-      })}</ol> : <p className="live-note">{finished ? "It answered directly. No tools were used and no files changed." : "No steps yet."}</p>}
+      })}</ol> : <p className="live-note">{noSteps}</p>}
       <button type="button" className="live-details" aria-expanded={detailsOpen} aria-controls={detailsOpen ? HOW_PANEL_ID : undefined} onClick={onDetails}>
         {detailsOpen ? "Hide details" : "All details"}</button>
     </div>}

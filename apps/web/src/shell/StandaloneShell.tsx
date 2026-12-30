@@ -9,8 +9,9 @@ import { ContextReadout, QuotaReadout } from "../board/readouts.js";
 import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
-import { FINISHED } from "./chat-turn.js";
+import { FINISHED, noSteps } from "./chat-turn.js";
 import { MissionsHome } from "./MissionsHome.js";
+import { failureWhy, useRunResult } from "../failure-why.js";
 import { runModelWhy } from "../model-why.js";
 import { RouteChip } from "./RouteChip.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
@@ -61,6 +62,9 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   // Re-read when this mission changes state, so the chat around it never lags the badge below.
   const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
   const [details, setDetails] = useState(false);
+  const lastRun = snapshot?.detail.runs.at(-1);
+  const failed = snapshot?.detail.state === "FAILED";
+  const result = useRunResult(lastRun?.id, failed);
   const turn = useRef<HTMLDivElement>(null);
   const closeDetails = () => {
     setDetails(false);
@@ -84,6 +88,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
     <button className="btn" onClick={onChanged}>Refresh mission</button><a className="btn" href="#/shell">New mission</a></div>;
   if (!snapshot) return <p role="status">Reading mission…</p>;
   const { detail } = snapshot;
+  const failure = failed ? failureWhy(result, snapshot.events, lastRun?.id, detail.attachedApps) : null;
   const execution = executionRead(detail, snapshot.sessions);
   const task: Mission = { id: detail.id, goal: detail.goal, state: detail.state, phase: detail.activity_phase,
     profile: detail.profile, repoPath: detail.repo_path, createdAt: detail.created_at ?? "", updatedAt: "", execution };
@@ -121,7 +126,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       <div className="shell-chat-turns">
         <ChatTurns read={chat} taskId={detail.id} part="before" href={destination} />
         <div ref={turn} className="shell-current-turn">
-          <MissionConversation task={task} snapshot={snapshot} onChanged={onChanged} detailsOpen={details}
+          <MissionConversation task={task} snapshot={snapshot} failure={failure} onChanged={onChanged} detailsOpen={details}
             onToggleDetails={() => setDetails(open => !open)} />
           {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
@@ -138,7 +143,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
-    {details && <HowItGotHere events={snapshot.events} finished={!!finished} summary={detail.verification}
+    {details && <HowItGotHere events={snapshot.events} finished={!!finished} noSteps={noSteps(detail.state)} failure={failure} summary={detail.verification}
       verification={latestRunVerification(snapshot.events, detail.verification ?? null, detail.runs.at(-1)?.id)}
       agent={agent} detailsHref={controls} onClose={closeDetails}
       usage={<><ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} /></>} />}

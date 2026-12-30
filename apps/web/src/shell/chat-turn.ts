@@ -7,6 +7,10 @@ import { isReply, messageText, replyText } from "./ProjectPlan.js";
 
 export const FINISHED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
+/** What stands where the steps would, for a mission without any. Only one that completed answered. */
+export const noSteps = (state: string): string => state === "COMPLETED" ? "It answered directly. No tools were used and no files changed."
+  : FINISHED.has(state) ? "It ended before the agent took a step." : "No steps yet.";
+
 /** Events that are the agent's own work (shown as steps); everything else is run plumbing. */
 const STEP_EVENTS = /^(tool\.started|file\.|test\.|approval\.|error$)/;
 
