@@ -111,7 +111,8 @@ the same glasses as on their own page, the scheduler with the next run, and the 
 (remote mode) is in the account menu only. It reads each of these once, when it opens, and writes only the theme, in this browser.
 
 **About** shows one thing at a time: the four layers as sheets of glass with the chosen one's parts beside
-them, or the five steps of a mission as one globe that clears on the way. Each part says whether it is on in
+them, the five steps of a mission as one globe that clears on the way, or one job done three ways, in one tool,
+in two by hand and here, with every stop that needs you as an amber bead. Each part says whether it is on in
 this workspace. That is read from the plane once, when the page opens, wherever the plane serves it
 (`about-layers.ts`), and a read that failed is shown as one. Pictures: [About](assets/about/README.md).
 
