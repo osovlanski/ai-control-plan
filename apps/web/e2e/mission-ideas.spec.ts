@@ -153,6 +153,8 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     await (await openIdea("Ready to plan", draft.title)).click();
     await expect(goal).toBeFocused();
     await expect(goal).toHaveValue(draft.goal);
+    // What the idea said about success is in the box as limits; a press on them shows the words.
+    await shell.getByRole("button", { name: "3 limits", exact: true }).click();
     const constraints = shell.getByRole("textbox", { name: "Constraints (one per line)" });
     await expect(constraints).toHaveValue(`What success looks like: ${draft.success}\nOpen question: ${draft.question}\nReference: ${draft.referenceUrl}`);
     await goal.fill("Keep this change");

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions, openPanel } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
@@ -82,8 +82,7 @@ const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal ==
 test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you asked for it", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill(`@${B} Summarise the parser module`);
   await expect(shell.getByRole("status").filter({ hasText: `Asked for ${B}` })).toBeVisible();
   await goal.press("Enter");
@@ -102,11 +101,27 @@ test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you
   await expect(chip).toContainText(`You asked for ${B}`);
 });
 
+test("an agent picked in the + menu runs the message, the same as a mention, and the next message is automatic again", async ({ context }) => {
+  const { page, shell, goal } = await composer(context);
+  await pickRepository(shell, repo);
+  await shell.getByRole("button", { name: "Composer options" }).click();
+  await shell.getByRole("menuitem", { name: /^Agent/ }).click();
+  await shell.getByRole("menuitemradio", { name: new RegExp(`^${B} `) }).click();
+  await expect(shell.getByRole("button", { name: `Agent: ${B}` })).toBeVisible();
+  await goal.fill("Summarise the retry module");
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
+  const [task] = tasksWith("Summarise the retry module");
+  const runs = () => h.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(task!.id) as Array<{ assistant_id: string }>;
+  await expect.poll(() => runs().map(r => r.assistant_id)).toEqual([B]);
+  await openMissions(page);
+  await expect(shell.getByRole("button", { name: "Agent: Automatic" })).toBeVisible();
+});
+
 test("@fake-c, which fails a filter, stops at a preview with the plane's reason and no other agent runs", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill(`@${C} Refactor the scheduler`);
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
@@ -121,8 +136,7 @@ test("@fake-c, which fails a filter, stops at a preview with the plane's reason 
 test("An unknown mention is refused in the composer before any request", async ({ context }) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
-  await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+  await pickRepository(shell, repo);
   await goal.fill("@claude Explain the retry policy");
   await goal.press("Enter");
   await expect(shell.getByRole("alert")).toContainText("No agent is called @claude");

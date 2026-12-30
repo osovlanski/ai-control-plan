@@ -80,8 +80,10 @@ async function preview(page: Page, goal = GOAL) {
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goal);
   const shell = page.getByRole("region", { name: "Mission workspace" });
   await shell.getByRole("button", { name: "Composer options" }).click();
-  await shell.getByText("Context & constraints", { exact: true }).click();
+  await shell.getByRole("menuitem", { name: /^Repository/ }).click();
+  await shell.getByRole("menuitem", { name: "Another path" }).click();
   await shell.getByLabel(/^Repository path/).fill(repo);
+  await shell.getByLabel(/^Repository path/).press("Enter");
   await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
   await openTechnicalDetails(page);
 }

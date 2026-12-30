@@ -4,7 +4,7 @@
  * an injected clock and an injected K3 probe transport — deterministic, no
  * provider credentials, no wall-clock waits.
  */
-import { expect, request, type APIRequestContext, type BrowserContext, type ConsoleMessage, type Page } from "@playwright/test";
+import { expect, request, type APIRequestContext, type BrowserContext, type ConsoleMessage, type Locator, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +49,13 @@ export const agentsTitle = (page: Page) => page.getByRole("main").locator(".agen
 
 /** One agent's vessel on the Agents page. The panel under the vessels follows the chosen one. */
 export const agentVessel = (page: Page, id: string) => page.getByRole("group", { name: "Agents", exact: true }).locator(`[data-agent="${id}"]`);
+
+/** Picks where the next message works, in the + menu of the box. */
+export async function pickRepository(scope: Locator, entry: string) {
+  await scope.getByRole("button", { name: "Composer options" }).click();
+  await scope.getByRole("menuitem", { name: /^Repository/ }).click();
+  await scope.getByRole("menuitemradio", { name: new RegExp(`^${entry.split("/").at(-1)}( |$)`) }).click();
+}
 
 /** The history is closed on the home until it is opened. On a wide screen it then stays open. */
 export async function openHistory(page: Page) {

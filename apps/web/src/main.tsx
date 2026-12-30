@@ -40,6 +40,7 @@ import "./styles/discover.css";
 import "./styles/instructions.css";
 import "./styles/settings.css";
 import "./styles/mission-shell.css";
+import "./styles/plus-menu.css";
 
 import "./styles/standalone-shell.css";
 import "./styles/mission-menu.css";

@@ -1,14 +1,16 @@
 import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, failureText, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoChoices, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
 import { agentInitial } from "./shell/RichText.js";
-import { Button, Field, QuotaBar, tint, tokens } from "./ui.jsx";
+import { agentChoice, appDecision, appLabel, limitLines, profileName, withApp, type AskedApp } from "./plus-menu.js";
+import { PlusChip, PlusIcon, PlusMenu, type PlusLevel } from "./PlusMenu.js";
+import { Button, QuotaBar, tint, tokens } from "./ui.jsx";
 
 /**
  * The composition shown next to the route. `off` is advertised by the plane (or a legacy 404 `composer_disabled`),
@@ -56,17 +58,20 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 }) {
   const inputId = useId();
   const helpId = useId();
-  const optionsId = useId();
+  const menuId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const optionsButton = useRef<HTMLButtonElement>(null);
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  /** Where the + menu is open, or null while it is closed. */
+  const [menu, setMenu] = useState<PlusLevel | null>(null);
   const goalInput = useRef<HTMLTextAreaElement>(null);
-  const contextDetails = useRef<HTMLDetailsElement>(null);
   const [goal, setGoal] = useState("");
   const [constraints, setConstraints] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [profile, setProfile] = useState("auto");
+  /** The one agent picked in the + menu. A leading @mention outranks it. */
+  const [picked, setPicked] = useState("");
+  /** The installed app this message asked for. */
+  const [app, setApp] = useState<AskedApp | null>(null);
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
   /** One logical Send that passed the guard, kept across a retry so a lost response never makes a second task or run. */
   const cleared = useRef<{ draft: Draft; confirm: { assistantId: string; compositionDigest: string } } | undefined>(undefined);
@@ -100,20 +105,19 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setGoal(current => current + (current && !/\s$/.test(current) ? " " : "") + text);
     invalidatePreview();
   });
-  const reset = () => { setGoal(""); setSourceIdea(undefined); setOptionsOpen(false); setHelpOpen(false); invalidatePreview(); };
-  useEffect(() => {
-    if (!optionsOpen && !helpOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (!formRef.current?.contains(event.target as Node)) { setOptionsOpen(false); setHelpOpen(false); }
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [optionsOpen, helpOpen]);
+  const reset = () => { setGoal(""); setSourceIdea(undefined); setMenu(null); setPicked(""); setApp(null); invalidatePreview(); };
+  // A pick leads back to the message, except by touch, where that would open the keyboard.
+  const closeMenu = useCallback((why: "picked" | "dismissed" | "left") => {
+    setMenu(null);
+    if (why === "left") return;
+    const touch = window.matchMedia?.("(pointer: coarse)").matches;
+    (why === "picked" && !touch ? goalInput : optionsButton).current?.focus();
+  }, []);
 
   useImperativeHandle(draftHandle, () => ({
     loadDraft(nextGoal, nextConstraints, nextSourceIdea) {
       if (busy) return "busy";
-      const hasDraft = goal.trim() || constraints.trim() || repoPath.trim() || profile !== "auto" || taskId;
+      const hasDraft = goal.trim() || constraints.trim() || repoPath.trim() || profile !== "auto" || picked || app || taskId;
       if (hasDraft && !window.confirm("Replace the current Shell draft with this idea?")) return "cancelled";
       voice.abort();
       invalidatePreview();
@@ -123,8 +127,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       setConstraints(nextConstraints);
       setRepoPath("");
       setProfile("auto");
-      setOptionsOpen(Boolean(nextConstraints));
-      if (contextDetails.current) contextDetails.current.open = Boolean(nextConstraints);
+      setPicked("");
+      setApp(null);
+      setMenu(null);
       return "opened";
     },
     focusGoal() { goalInput.current?.focus(); },
@@ -150,18 +155,20 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   }, []);
   const mention = parseMention(goal, agents);
   const thread = conversation ? { conversationId: conversation.id } : {};
+  /** The one agent this message is for, or "" when the plane picks. */
+  const asked = mention.kind === "agent" ? mention.assistantId : picked;
   /** The goal and override a create sends; a mention error stops before any request. */
   const request = () => {
     if (mention.kind === "error") { setError(mention.message); return undefined; }
-    return { goal: mention.goal, ...(mention.kind === "agent" ? { overrides: { assistantId: mention.assistantId } } : {}) };
+    return { goal: withApp(mention.goal, app), ...(asked ? { overrides: { assistantId: asked } } : {}) };
   };
   const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
-  const requestFor = (asked: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
-    ...asked,
-    constraints: constraints.split("\n").map(c => c.trim()).filter(Boolean),
+  const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
+    ...wanted,
+    constraints: limitLines(constraints),
     repoPath: repo || undefined,
     profile,
     ...thread,
@@ -221,9 +228,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const send = async (chosen = repoPath.trim()) => {
     if (busy || !goal.trim() || taskId) return;
     voice.abort();
-    setOptionsOpen(false);
-    const asked = request();
-    if (!asked) return;
+    setMenu(null);
+    const wanted = request();
+    if (!wanted) return;
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -231,12 +238,14 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       const repo = await placeFor(chosen);
       if (repo === null) { setAskRepo(true); return; }
       if (!cleared.current) {
-        const mission: MissionRequest = { ...requestFor(asked, repo), ...(repo && agentLane ? { runAs: "agent" as const } : {}) };
+        const mission: MissionRequest = { ...requestFor(wanted, repo), ...(repo && agentLane ? { runAs: "agent" as const } : {}) };
         const previewed = await api.previewTask(mission);
-        // A named agent the plane did not choose stops first; then the same guard as automatic routing (paid, digest, estimate).
+        // A named agent the plane did not choose stops first, then an app the mission would run without; then the
+        // same guard as automatic routing (paid, digest, estimate).
         const decision = !repo
           ? { kind: "preview" as const, reason: "No repository is selected, so this stopped at a preview. Chat missions start directly only in an allowlisted repository." }
-          : (mention.kind === "agent" ? mentionDecision(mention.assistantId, previewed.explanation) : undefined) ?? sendDecision(previewed);
+          : (asked ? mentionDecision(asked, previewed.explanation) : undefined)
+            ?? appDecision(app, previewed.composition, previewed.explanation) ?? sendDecision(previewed);
         if (decision.kind === "preview") {
           show(previewed, mission);
           setNotice(decision.reason);
@@ -268,16 +277,17 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   const previewRoute = async () => {
     voice.abort();
-    setOptionsOpen(false);
+    setMenu(null);
     setError(null);
-    const asked = request();
-    if (!asked) return;
+    const wanted = request();
+    if (!wanted) return;
     setBusy(true);
     try {
       if (draft?.created) { await showCreated(draft); setNotice(null); return; }
-      const mission = requestFor(asked, await placeFor(repoPath.trim()) ?? "");
+      const mission = requestFor(wanted, await placeFor(repoPath.trim()) ?? "");
       const previewed = await api.previewTask(mission);
-      setNotice(null);
+      const without = appDecision(app, previewed.composition, previewed.explanation);
+      setNotice(without?.kind === "preview" ? without.reason : null);
       show(previewed, mission);
     } catch (e) {
       setError(`${failureText(e)} Nothing was created. Press Preview routing to try again.`);
@@ -287,6 +297,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
 
   const choices = (workspace?.repoAllowlist ?? []).slice(0, 6);
+  /** Who the box says will do it. */
+  const who = asked ? agentChoice(asked, agents) : profileName(profile);
+  const limits = limitLines(constraints).length;
   const eligible = explanation?.candidates.filter((c) => c.passedFilters) ?? [];
   const composed = composition.state === "ready" && composition.preview.outcome.status === "composed" ? composition.preview : null;
   // With composer.requireRevision the plane refuses a start that carries no revision (422), so a preview
@@ -369,14 +382,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   return (
     <div className="shell-intake">
-      <form ref={formRef} className={conversation ? "shell-composer shell-composer-thread" : "shell-composer"} aria-label={conversation ? "Continue this chat" : "Command"} onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}
-        onKeyDown={e => {
-          if (e.key === "Escape" && (optionsOpen || helpOpen)) {
-            e.preventDefault();
-            setOptionsOpen(false); setHelpOpen(false);
-            optionsButton.current?.focus();
-          }
-        }}>
+      <form ref={formRef} className={conversation ? "shell-composer shell-composer-thread" : "shell-composer"} aria-label={conversation ? "Continue this chat" : "Command"} onSubmit={e => { e.preventDefault(); if (!busy && goal.trim()) void previewRoute(); }}>
         <label className="shell-goal-label" htmlFor={inputId}>{conversation ? "Continue this chat" : "What should Agentic OS do?"}</label>
         <div className="shell-composer-pill">
           <textarea dir="auto" ref={goalInput} id={inputId} aria-describedby={helpId} disabled={busy} value={goal}
@@ -388,13 +394,22 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
               if (action === "send") { e.preventDefault(); if (!taskId) void send(); }
             }} />
           <div className="shell-composer-tools">
-            <button ref={optionsButton} className="shell-composer-icon" type="button" aria-label="Composer options"
-              aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
+            <button ref={optionsButton} className="shell-composer-icon plus-toggle" type="button" aria-label="Composer options" aria-haspopup="true"
+              aria-expanded={menu !== null} aria-controls={menu ? menuId : undefined} disabled={busy} onClick={() => setMenu(menu ? null : "root")}>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
             </button>
-            <button type="button" className="shell-repo-label" title={repoPath || undefined} aria-expanded={optionsOpen} aria-controls={optionsId} disabled={busy} onClick={() => { setOptionsOpen(!optionsOpen); setHelpOpen(false); }}>
-              {repoPath.trim() ? repoLabel(repoPath.trim()) : asksFreely ? "Question, no repository" : "No repository"}</button>
-            <span className="shell-auto" role="status">{mention.kind === "agent" ? `Asked for ${mention.assistantId}` : profile === "auto" ? "Automatic routing" : profile.replaceAll("-", " ")}</span>
+            <div className="plus-chips">
+              <PlusChip icon="repository" title={repoPath || undefined} disabled={busy} onOpen={() => setMenu("repository")}
+                label={repoPath.trim() ? repoLabel(repoPath.trim()) : asksFreely ? "Question, no repository" : "No repository"}
+                onRemove={repoPath.trim() ? () => { setRepoPath(""); invalidatePreview(); } : undefined} />
+              {app && <PlusChip icon="app" label={appLabel(app)} disabled={busy} onOpen={() => setMenu("app")} onRemove={() => { setApp(null); invalidatePreview(); }} />}
+              {who !== "Automatic" && <PlusChip className="plus-narrow" icon="agent" label={who} disabled={busy} onOpen={() => setMenu("agent")}
+                onRemove={mention.kind === "agent" ? undefined : () => { setProfile("auto"); setPicked(""); invalidatePreview(); }} />}
+              {limits > 0 && <PlusChip icon="limits" label={`${limits} ${limits === 1 ? "limit" : "limits"}`} disabled={busy} onOpen={() => setMenu("limits")}
+                onRemove={() => { setConstraints(""); invalidatePreview(); }} />}
+            </div>
+            <button type="button" className="plus-who" aria-label={`Agent: ${who}`} aria-haspopup="true" disabled={busy} onClick={() => setMenu("agent")}>{who}<PlusIcon name="down" /></button>
+            <span className="sr-only" role="status">{asked ? `Asked for ${asked}` : ""}</span>
             {/* Nothing to preview in an empty box, so the box stays quiet until you write. */}
             {(busy || taskId || goal.trim()) && <button className="shell-composer-link" type="submit" disabled={busy || !goal.trim()}>
               {busy ? "Preparing…" : taskId ? "Re-route" : "Preview routing"}
@@ -412,46 +427,19 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             </button>}
           </div>
         </div>
-        <div id={optionsId} className="shell-composer-options" hidden={!optionsOpen}>
-          <Field label="Repository">
-            <select disabled={busy} value={repoPath.trim()} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }}>
-              <option value="">{asksFreely ? "No repository, just a question" : "No repository"}</option>
-              {repoChoices(workspace?.repoAllowlist ?? [], repoPath).map(entry => <option key={entry} value={entry}>{repoLabel(entry)}</option>)}
-            </select>
-          </Field>
-          <Field label="Routing profile">
-            <select disabled={busy} value={profile} onChange={e => { setProfile(e.target.value); invalidatePreview(); }}>
-              <option value="auto">Auto</option><option value="preserve-quota">Preserve Quota</option>
-              <option value="fastest">Fastest (measured)</option><option value="best-quality">Best Quality (measured)</option><option value="lowest-tokens">Lowest Tokens (measured)</option>
-            </select>
-          </Field>
-          <details ref={contextDetails} className="shell-context">
-            <summary>Context &amp; constraints</summary>
-            <div className="shell-context-fields">
-              <Field label="Repository path (must be in the workspace allowlist)">
-                <input disabled={busy} value={repoPath} onChange={e => { setRepoPath(e.target.value); invalidatePreview(); }} placeholder="/path/to/your/repository" />
-              </Field>
-              <Field label="Constraints (one per line)">
-                <textarea dir="auto" disabled={busy} value={constraints} onChange={e => { setConstraints(e.target.value); invalidatePreview(); }} rows={2} placeholder="Keep the public API compatible" />
-              </Field>
-            </div>
-          </details>
-          {voice.supported && <Field label="Dictation language">
-            <select value={voice.language} disabled={busy || voice.listening} onChange={e => voice.setLanguage(e.target.value)}>
-              <option value="en-US">English</option><option value="he-IL">Hebrew / עברית</option>
-            </select>
-          </Field>}
-          <p className="fine-print">Image attachments are not available yet.</p>
-          <button className="shell-composer-link shell-help" type="button" aria-controls={helpId}
-            aria-expanded={helpOpen} title="Enter sends · Shift+Enter new line · Ctrl/⌘+Enter previews · @claude / @codex"
-            onClick={() => setHelpOpen(!helpOpen)}>Keyboard shortcuts and send behavior</button>
-          <div id={helpId} className="shell-composer-help fine-print" hidden={!helpOpen}>
+        <p id={helpId} hidden>Press Enter to send, or Shift and Enter for a new line.</p>
+        {menu && !busy && <PlusMenu id={menuId} level={menu} onLevel={setMenu} onClose={closeMenu} anchor={formRef} trigger={optionsButton}
+          repos={workspace?.repoAllowlist ?? []} repoPath={repoPath.trim()} asksFreely={asksFreely} onRepo={path => { setRepoPath(path); invalidatePreview(); }}
+          app={app} onApp={next => { setApp(next); invalidatePreview(); }}
+          agents={agents} asked={asked} profile={profile} onAgent={(nextProfile, agent) => { setProfile(nextProfile); setPicked(agent); invalidatePreview(); }}
+          limits={constraints} onLimits={text => { setConstraints(text); invalidatePreview(); }}
+          dictation={voice.supported ? { language: voice.language, disabled: voice.listening, onLanguage: voice.setLanguage } : undefined}
+          help={<>
             {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
             <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
             <p>{asksFreely ? "A question needs no repository. Paid and unconfirmable routes stop for review." : "Paid routes, unconfirmable routes and missions without a repository stop for review."} A preview creates nothing.</p>
             {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
-          </div>
-        </div>
+          </>} />}
         {voice.listening && <p className="shell-composer-voice-status fine-print" role="status">Listening… Dictation never sends automatically.</p>}
         {voice.error && <p role="alert" className="error">{voice.error}</p>}
         {error && <p role="alert" className="error">{error}</p>}

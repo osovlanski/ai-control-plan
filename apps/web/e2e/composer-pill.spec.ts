@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { A, boot, openMissions } from "./harness.js";
 
-test("composer options and help are keyboard usable, responsive and preview only", async ({ context }, info) => {
+test("the + menu is keyboard usable, stays on screen, and only sets up the next message", async ({ context }, info) => {
   const h = await boot(4391, "composer-pill", { [A]: { provider: "fake" } });
   try {
     const page = await h.openApp(context);
@@ -10,37 +10,57 @@ test("composer options and help are keyboard usable, responsive and preview only
     const goal = form.getByRole("textbox", { name: "What should Agentic OS do?" });
     const options = form.getByRole("button", { name: "Composer options" });
     const help = form.getByRole("button", { name: "Keyboard shortcuts and send behavior" });
+    const row = (name: RegExp) => form.getByRole("menuitem", { name });
     for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await expect.poll(() => page.locator("html").evaluate(el => getComputedStyle(el).colorScheme)).toBe(scheme);
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
         await goal.fill("Inspect the parser");
-        await expect(options).toBeVisible();
-        await expect(form.getByRole("combobox", { name: "Repository", exact: true })).toBeHidden();
+        await expect(form.getByRole("menu")).toHaveCount(0);
         await page.screenshot({ path: info.outputPath(`composer-${scheme}-${width}.png`) });
         await options.focus();
         await options.press("Enter");
         await expect(options).toHaveAttribute("aria-expanded", "true");
-        await expect(form.getByRole("combobox", { name: "Repository", exact: true })).toBeVisible();
-        await form.getByRole("combobox", { name: "Routing profile" }).selectOption("preserve-quota");
-        await form.getByText("Context & constraints", { exact: true }).click();
-        const constraints = form.getByRole("textbox", { name: "Constraints (one per line)" });
-        await constraints.fill("Keep API compatibility");
+        // The first row has the focus, the arrows go round, and each row says what it is for.
+        await expect(row(/^Repository/)).toBeFocused();
+        await page.keyboard.press("ArrowUp");
+        await expect(row(/^Limits/)).toBeFocused();
+        await page.keyboard.press("Home");
+        for (const name of [/^Repository Where the work happens/, /^App /, /^Agent /, /^Limits /]) await expect(row(name)).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath(`composer-options-${scheme}-${width}.png`) });
-        await constraints.press("Escape");
+        // Right goes in, Left comes back to the same row, and a pick closes the menu and shows in the box.
+        await row(/^Agent/).press("ArrowRight");
+        await expect(form.getByRole("menuitemradio", { name: /^Automatic/ })).toBeFocused();
+        await page.keyboard.press("ArrowLeft");
+        await expect(row(/^Agent/)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await form.getByRole("menuitemradio", { name: /^Save my quota/ }).click();
+        await expect(form.getByRole("menu")).toHaveCount(0);
+        await expect(goal).toBeFocused();
+        await expect(form.getByRole("button", { name: /Save my quota$/ }).filter({ visible: true }).first()).toBeVisible();
+        await options.click();
+        await row(/^Limits/).click();
+        await form.getByRole("textbox", { name: "Constraints (one per line)" }).fill("Keep API compatibility");
+        await page.screenshot({ path: info.outputPath(`composer-limits-${scheme}-${width}.png`) });
+        // Escape goes back one step, then closes.
+        await page.keyboard.press("Escape");
+        await expect(row(/^Limits/)).toBeFocused();
+        await expect(row(/^Limits/)).toContainText("1 set");
+        await page.keyboard.press("Escape");
         await expect(options).toBeFocused();
         await expect(options).toHaveAttribute("aria-expanded", "false");
-        // The help is the last line of the options.
-        await expect(help).toBeHidden();
         await options.click();
         await help.click();
         await expect(form.getByText(/Ctrl\/⌘\+Enter previews only/)).toBeVisible();
-        await help.click();
+        await page.keyboard.press("Escape");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        // Reset the nested disclosure for the next viewport.
-        await form.getByText("Context & constraints", { exact: true }).click();
+        // The box takes a pick off where it shows it.
+        await form.getByRole("button", { name: "Remove 1 limit" }).click();
+        await expect(form.getByRole("button", { name: "1 limit", exact: true })).toHaveCount(0);
         await options.click();
+        await row(/^Agent/).click();
+        await form.getByRole("menuitemradio", { name: /^Automatic/ }).click();
       }
     }
     expect(h.built.tasks.list()).toHaveLength(0);
