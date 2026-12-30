@@ -2172,3 +2172,8 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - While no part is written, the plane also asks `/api/context/importable` and names the files the agents have now, so the empty page says where to start.
 - The lines are a picture. The buttons on both sides say the same: a file says what it is made of, and a part says who reads it.
 - Not here: the difference in a file, keeping an edit and writing a file. They wait for the management contract.
+
+## 2026-12-30: Install and Approve on the Apps page work on a guarded plane (PROPOSED)
+
+- Since API 2.71 both always answered 409 `admission_blocked` on the plane that `index.ts` starts. A request takes its admission ticket by its route's exact pattern, and `TICKETED` named only `/:id/:action`, while these two are routes of their own. The tests ran without the guard, or only under a hold, where 409 is right.
+- A new route that calls `held(req)` or `guarded(req, …)` needs its own line in `TICKETED` and a test on `buildGuardedServer` with the workspace open.
