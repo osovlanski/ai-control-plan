@@ -23,6 +23,14 @@ describe("who would run it, before it starts", () => {
     const hard = { ...explain(planned), taskSize: { small: false, size: "hard" as const, rule: "hard-work", selector: "opus" } };
     expect(launchChoice(hard, "personal-claude", "opus", true).note).toBe("Hard task, so it runs on Opus.");
   });
+  it("says that Sonnet tries a clear task first and that Opus is next, and what took over after the checks failed", () => {
+    const clear = (choice: object) => ({ ...explain(planned), taskSize: { small: false, size: "hard" as const, rule: "checks-failed" }, taskClear: { clear: true, choice } }) as unknown as RoutingExplanation;
+    const first = clear({ step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
+    expect(launchChoice(first, "personal-claude", "sonnet", true)).toEqual({ headline: "Claude · Sonnet · medium effort", note: "Clear task, so Sonnet tries first. If the checks fail, Opus takes over." });
+    expect(launchChoice(first, "personal-claude", "opus", true).note).toBeNull(); // another rule outranked it
+    expect(launchChoice(clear({ step: "after-failed-checks", selector: "opus", effort: "medium" }), "personal-claude", "opus", true))
+      .toEqual({ headline: "Claude · Opus · medium effort", note: "The checks failed on the first try, so Opus takes over." });
+  });
   it("never shows a planned effort the plane does not hand over", () => {
     expect(launchChoice(explain(planned), "personal-claude", "opus", false)).toEqual({ headline: "Claude · Opus", note: "Claude picks the effort when it starts." });
     const codex = explain({ ...planned, ladder: "codex" });

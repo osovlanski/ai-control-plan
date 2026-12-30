@@ -937,6 +937,15 @@ export class Scheduler {
    * transaction: there is never a live predecessor and a live successor.
    */
   parkContextContinuation(taskId: string, checkpointId: string, reason: string): boolean {
+    return this.parkContinuation(taskId, checkpointId, reason, 'context-yield', 'context-yield');
+  }
+
+  /** A clear task's one move to the stronger model after the plane's checks failed: the same due wait, and an ordinary wake. */
+  parkClearMoveUp(taskId: string, checkpointId: string, reason: string): boolean {
+    return this.parkContinuation(taskId, checkpointId, reason, 'clear-task-rule');
+  }
+
+  private parkContinuation(taskId: string, checkpointId: string, reason: string, actor: 'context-yield' | 'clear-task-rule', origin?: DispatchOrigin): boolean {
     const parked = this.d.db.transaction(() => {
       if (!this.enabled || this.hasOwner(taskId)) return false;
       const row = this.d.tasks.get(taskId);
@@ -945,13 +954,13 @@ export class Scheduler {
       if (!row || row.mode !== 'single' || !canTransition(row.state as TaskState, 'WAITING_RESOURCE', row.pause_kind ?? undefined)) return false;
       this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
       const old = this.condition(taskId);
-      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason }, 'context-yield', 0, [], checkpointId, [], 'context-yield',
+      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason }, actor, 0, [], checkpointId, [], origin,
         { resource: old?.resource, units: old?.units });
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
-      this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { origin: 'context-yield', checkpointId, reason });
+      this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { origin: actor, checkpointId, reason });
       return true;
     })();
-    if (parked) { this.publish(taskId); this.arm(); this.releaseSoon(taskId, 'parked on context yield'); }
+    if (parked) { this.publish(taskId); this.arm(); this.releaseSoon(taskId, `parked on ${actor === 'context-yield' ? 'context yield' : actor}`); }
     return parked;
   }
 

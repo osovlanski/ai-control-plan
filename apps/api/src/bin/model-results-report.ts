@@ -14,6 +14,10 @@
  * price table, so an estimate is the one the provider's own usage record carries, and it counts only with tokens
  * and a confirmed model.
  *
+ * `clearTrial` is about the rule that runs clear tasks on the lighter model first: how many of its first ten missions
+ * needed the stronger one, and for each of them whether Codex reviewed it and what it found. A mission without such a
+ * review says so: the checks alone can miss a mistake. These missions count while they still run.
+ *
  * What the database does not hold is `unknown`, never zero. `clear` is unknown for a mission routed before the
  * label existed. A saving is shown only when every mission on both sides has a known
  * cost of the same kind and a confirmed model, each run of it included.
@@ -24,6 +28,7 @@ import Database from "better-sqlite3";
 import { CLEAR_TASK_ROWS, type RoutingExplanation, type SessionSettlement } from "@agent-plane/core";
 import { loadConfig, type ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
+import { clearTaskStatus, clearTrial, codexReviews, TRIAL_MISSIONS } from "../modules/clear-trial.js";
 import { TaskAccounting } from "../modules/composer/accounting.js";
 import { Registry } from "../modules/registry.js";
 import { harnessIdOf } from "../modules/router.js";
@@ -165,6 +170,18 @@ export function buildModelResultsReport(db: Db, config: ResolvedConfig) {
   return {
     missions: missions.length, stillRunning, clearVersions: tally(missions.map((m) => m.clearVersion)), rows,
     savingOnClearMissions: savings(db, config, missions),
+    clearTrial: trial(db, config),
+  };
+}
+
+function trial(db: Db, config: ResolvedConfig) {
+  const registry = new Registry(db, config);
+  return {
+    ...clearTaskStatus(db, config, registry),
+    firstMissions: clearTrial(db).missions.slice(0, TRIAL_MISSIONS).map((m) => {
+      const reviews = codexReviews(m, registry);
+      return { taskId: m.taskId, state: m.state, movedUp: m.movedUp, codexReview: reviews.length === 0 ? "none" : reviews.map(({ state, findings }) => ({ state, findings: findings ?? UNKNOWN })) };
+    }),
   };
 }
 
@@ -174,7 +191,7 @@ interface Saving { usdPerMission: number | typeof UNKNOWN; why?: string; costMet
 function savings(db: Db, config: ResolvedConfig, missions: Mission[]): Record<string, Saving> {
   return Object.fromEntries(new Registry(db, config).list().flatMap((a): Array<[string, Saving]> => {
     const harness = harnessIdOf(a.provider, a.manifestParsed);
-    const model = harness !== undefined && Object.hasOwn(CLEAR_TASK_ROWS, harness) ? CLEAR_TASK_ROWS[harness]!.model : undefined;
+    const model = harness !== undefined && Object.hasOwn(CLEAR_TASK_ROWS, harness) ? CLEAR_TASK_ROWS[harness]!.first.model : undefined;
     if (!model) return [];
     const clear = missions.filter((m) => m.assistant === a.id && m.clear === "clear");
     // The provider reports an exact id (`claude-sonnet-5-6`), the row names the alias.

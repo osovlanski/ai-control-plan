@@ -152,10 +152,10 @@ export type HarnessFilterName = (typeof HARNESS_FILTERS)[number];
 
 /**
  * Which rule chose stage 2's model, in `pickModel`'s order (`model-precedence.ts`, decision D2):
- * the task's override, the operator's stage-2 override, K13 applied, the task-size rule,
+ * the task's override, the operator's stage-2 override, K13 applied, the clear-task rule, the task-size rule,
  * the manifest's first model.
  */
-export type ModelSource = "intent-override" | "stage-override" | "k13-applied" | "task-size" | "manifest-first";
+export type ModelSource = "intent-override" | "stage-override" | "k13-applied" | "task-clear" | "task-size" | "manifest-first";
 
 export interface HarnessModelCandidate {
   assistantId: string;

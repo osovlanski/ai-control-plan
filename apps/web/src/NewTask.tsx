@@ -296,7 +296,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const noRepository = unrunnable?.status === "skipped" && unrunnable.reason === "no_repository";
   const runsOn = target ?? explanation?.chosen;
   const launch = explanation && runsOn
-    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? null, workspace?.routing?.appliesEffort === true) : null;
+    // A start without a composition still asks for the clear-task rule's model.
+    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true) : null;
   // Open the details by themselves only when they hold the reason nothing can run.
   const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);

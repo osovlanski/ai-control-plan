@@ -304,6 +304,8 @@ export interface RoutingExplanation {
   /** K13 model recommendation, recorded on the decision (§4.4.3). */
   modelRecommendation?: ModelRecommendation;
   /** The task's size (API 2.62; `size` since 2.63, `effort` since 2.64). With a selector, an unpinned run uses that model. */
+  /** Whether the task is clear (API 2.68). With a `choice` (2.70), the clear-task rule picked that model. */
+  taskClear?: { clear: boolean; choice?: { step: "first" | "after-failed-checks"; selector: string; effort: string; next?: { selector: string; effort: string } } };
   taskSize?: { small: boolean; size?: TaskSizeName; rule: string; selector?: string; effort?: string; notCounted?: string };
 }
 
@@ -442,6 +444,12 @@ type Attributed<T> = { value: T; provenance: Prov };
 export type { ModelPriceProposal };
 /** API 2.69: which model tables by task size need a new check, and why. */
 export type { SizeTableRecheck };
+/** The clear-task rule (`models.clearTaskRule`, API 2.70): on or off, its first missions, and whether it stopped by itself. */
+export interface ClearTaskStatus {
+  on: boolean; version: string; stopped: boolean;
+  first: { of: number; missions: number; movedUp: number; maxMovedUp: number; withCodexReview: number };
+  later: { missions: number; movedUp: number };
+}
 
 /** K7 catalog entry as served by `GET /api/models`. Evidence, never a score. */
 export interface CatalogModel {
@@ -901,7 +909,7 @@ export const api = {
       }>
     >(`/api/tasks/${id}/handoffs`),
   models: () =>
-    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[]; sizeTables?: SizeTableRecheck[] }>(
+    req<{ catalogRevision: string; models: CatalogModel[]; refreshes: Array<{ source: string; status: string; detail: string | null; finishedAt: string }>; priceProposals?: ModelPriceProposal[]; sizeTables?: SizeTableRecheck[]; clearTasks?: ClearTaskStatus }>(
       "/api/models",
     ),
   approvePrices: (proposals: string[]) =>

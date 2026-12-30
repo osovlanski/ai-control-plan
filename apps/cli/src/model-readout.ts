@@ -7,6 +7,7 @@ const sourceLabels: Record<ModelReadout["source"], string> = {
   "task-override": "pinned by you",
   "stage-override": "pinned by you",
   "k13-applied": "K13 choice applied",
+  "task-clear": "clear task",
   "task-size": "small, low-risk task",
   "cost-routing": "selected by cost routing",
   "account-catalog": "selected from the account catalog",

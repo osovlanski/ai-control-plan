@@ -1,3 +1,4 @@
+import { failedFirstTry } from "./clear-trial.js";
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
@@ -239,11 +240,11 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-clear' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
-  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-size': 'task-size', default: 'revision',
+  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-clear': 'task-clear', 'task-size': 'task-size', default: 'revision',
 };
 
 /** `composer.requireRevision` is on and a start that is not a review carries no revision. Nothing was started. */
@@ -354,7 +355,7 @@ export class Orchestrator {
    *  2. an operator's stage-2 model override;
    *  3. the model an ACTIVE K13 decision committed, read back from the durable
    *     routing decision this dispatch already owns;
-   *  4. the task-size rule's model, read back from the same routing decision;
+   *  4. the clear-task rule's model, then the task-size rule's, read back from the same routing decision;
    *  5. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
    *     failover recomposes, so its destination's own revision applies.
    *
@@ -384,10 +385,11 @@ export class Orchestrator {
         'task-override': taskOverride,
         'stage-override': revision.stageOverride,
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
+        'task-clear': routeModels?.clear !== undefined && routeModels.clear === revision.model ? routeModels.clear : undefined,
         'task-size': routeModels?.small !== undefined && routeModels.small === revision.model ? routeModels.small : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
+      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-clear': routeModels?.clear, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
     this.assertRoutingCost(taskId, routeModels, picked?.id, revision?.maxCostUsd);
     if (!picked) return undefined;
     const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
@@ -471,11 +473,11 @@ export class Orchestrator {
     const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
       .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
     if (row?.chosen_assistant_id !== assistantId) return undefined;
-    const { accountModel, costModel, remainingUsd, candidates, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const { accountModel, costModel, remainingUsd, candidates, taskClear, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
     const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
-    return { accountModel, applied, small: taskSize?.selector, costModel, remainingUsd, highUsd };
+    return { accountModel, applied, clear: taskClear?.choice?.selector, small: taskSize?.selector, costModel, remainingUsd, highUsd };
   }
 
   private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {
@@ -1050,7 +1052,7 @@ export class Orchestrator {
         if (options.continuation?.kind === 'checkpoint' && this.harnessRouting(taskId, options)) {
           // The checkpoint snapshot is the same immutable source the envelope is derived from.
           new HandoffService(this.db).bindSuccessor(options.continuation.checkpointId, request,
-            { reason: d.origin === 'context-yield' ? 'context continuation' : 'quota wake',
+            { reason: d.origin === 'context-yield' ? 'context continuation' : this.clearMoveUpReason(taskId, options.routingDecisionRef) ?? 'quota wake',
               fromAssistantId: this.lastAssistant(taskId) ?? assistantId, insertRequest: insert });
         } else { request.runSpec.prompt = this.dispatchPrompt(request, options); insert(); }
       })();
@@ -1921,6 +1923,7 @@ export class Orchestrator {
           // would hold the one slot for ever. It fails, and the per-item retry rule applies.
           tx("FAILED", verificationNotice(result.verification.checks));
         } else if (result.verification && !result.verification.passed) {
+          if (await this.moveUpFromClear(taskId, sessionId, result)) return;
           tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
         } else {
           tx("COMPLETED");
@@ -1981,6 +1984,35 @@ export class Orchestrator {
         return;
       }
     }
+  }
+
+  /**
+   * A clear task's first try on the lighter model was refused by the plane's own checks: the next one starts by
+   * itself, once, in a new session on the model that takes over. It goes through the scheduler's ordinary dispatch,
+   * so routing, admission, accounts and a cancel apply as for any start. Without a scheduler to take it, false:
+   * the task waits for a person, as with the rule off.
+   */
+  private async moveUpFromClear(taskId: string, sessionId: string, result: ExecutionResult): Promise<boolean> {
+    if (!this.config.models.clearTaskRule || !this.scheduler) return false;
+    const failed = failedFirstTry(this.db, taskId);
+    if (failed?.runId !== sessionId) return false;
+    const ticket = this.scheduler.ticketOf(sessionId);
+    const checkpointId = result.checkpoint.checkpointId ?? (await this.checkpoints.create(taskId, sessionId, "handoff")).id;
+    if (this.tasks.get(taskId)?.state !== "RUNNING") return true; // a cancel won while the checkpoint was written
+    if (!this.scheduler.parkClearMoveUp(taskId, checkpointId, `Clear task: the checks failed on ${failed.model}, so a stronger model takes over`)) return false;
+    this.notice(taskId, "info", `The checks failed on ${failed.model} (${failed.checks.map((c) => c.name).join(", ")}). A stronger model takes over in a new session.`);
+    await (ticket === undefined ? this.scheduler.runNow(taskId) : this.scheduler.runNow(taskId, undefined, false, ticket)).catch(() => undefined);
+    return true;
+  }
+
+  /** What the new session reads as the reason it starts: which model tried, and what failed. Undefined for any other start. */
+  private clearMoveUpReason(taskId: string, routingDecisionRef?: string): string | undefined {
+    const row = this.db.prepare("SELECT json_extract(explanation, '$.taskClear.choice.step') AS step FROM routing_decisions WHERE id = ? AND task_id = ?")
+      .get(Number(routingDecisionRef), taskId) as { step: string | null } | undefined;
+    const failed = row?.step === "after-failed-checks" ? failedFirstTry(this.db, taskId) : undefined;
+    return failed && [`The first try ran on ${failed.model}, and the project's checks failed on its work:`,
+      ...failed.checks.map((c) => `- ${c.name}: ${c.summary.trim().slice(0, 1_000)}`),
+      "Its changes are in this worktree. Find out why the checks fail, correct the work and finish the goal."].join("\n");
   }
 
   /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */

@@ -7,13 +7,14 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
 import { classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
+import { clearTrial, failedFirstTry } from "./clear-trial.js";
 import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
@@ -441,13 +442,15 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     : undefined;
   // conversation-v1: a follow-up prefers the agent the thread last ran on (D5a). A K11 continuation
   // of this same task is the stronger fact, so it wins when both exist.
+  // A clear task that moves to the stronger model stays on its assistant: only the model changes.
+  const movedUp = deps.config.models.clearTaskRule ? failedFirstTry(deps.db, taskId) : undefined;
   const conversation = continuation ? undefined : new ConversationService(deps.db).previous(row);
   const request: RouteRequest = {
     taskId, profile: intent.profile, needsRepo: !!intent.repository,
     ...(row.run_as === 'agent' ? { needsAgentUser: true } : {}),
     repoPathAllowed: !intent.repository || deps.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)),
     cooldowns: new Map(), scores, projections: new Map(deps.registry.list().map(a => [a.id, new QuotaProjection(deps.db, deps.now).for(a.id, a.manifestParsed)])), userOverride: options.override ?? intent.overrides?.assistantId,
-    preferSame: (continuation?.previousAssistantId ?? conversation?.previousAssistantId) as AssistantId | undefined,
+    preferSame: (continuation?.previousAssistantId ?? movedUp?.assistantId ?? conversation?.previousAssistantId) as AssistantId | undefined,
     preferLowerCost: costPolicy?.preferLowerCost,
   };
   let remainingUsd: number | null | undefined;
@@ -537,21 +540,34 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
 }
 
 /**
- * Whether the task is clear, for the record only: no choice reads it. Left out where the clear rule would not
+ * Whether the task is clear, and with `models.clearTaskRule` on, the model that follows from it. A pinned model,
+ * a size the operator set a row for, a request for low effort and a plan's part keep what they have. Left out where the clear rule would not
  * apply at all: a review, a fix round of one, the agent user's work and cost routing.
  */
-function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined): TaskClearShadow | undefined {
+function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandidate, history: TaskHistory | undefined, taskSize: TaskSizeDecision | undefined): TaskClearShadow | undefined {
   const { taskId, needsAgentUser, repoPathAllowed } = inputs.request;
   const { intent } = inputs;
   if (deps.config.models.costRouting || needsAgentUser || fixBaseCommit(deps.db, taskId) || reviewedIntent(deps.db, taskId)) return undefined;
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
+  // Through the reader, because a preview's mission has no stored row.
+  const task = deps.tasks.get(taskId);
+  const pinned = !!intent.overrides?.model;
+  const size = sizeOf(intent);
+  const failedFirst = deps.config.models.clearTaskRule && !pinned ? failedFirstTry(deps.db, taskId)?.assistantId === candidate.id : false;
+  const held = (): ClearHold | undefined => intent.planPart ? "plan-part"
+    : size.size === "hard" ? "hard-task"
+    : deps.config.models.taskSizes?.[candidate.id]?.[size.size] ? "own-size-row"
+    : taskSize?.selector ? "small-task-rule"
+    : effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), size).level === "low" ? "low-effort-asked"
+    : clearTrial(deps.db).stopped ? "rule-stopped" : undefined;
   return shadowTaskClear({
     intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
     // The plane runs project checks only under the harness.
     projectChecks: intent.repository && repoPathAllowed && deps.config.execution.harnessModes.single ? projectChecksOf(deps.db, intent.repository.path) : undefined,
-    earlier: earlierOf((deps.db.prepare("SELECT conversation_digest AS digest FROM tasks WHERE id = ?").get(taskId) as { digest: string | null } | undefined)?.digest),
-    free: !intent.overrides?.model && !history,
+    earlier: earlierOf(task?.conversation_digest),
+    free: !pinned && !history,
+    ...(deps.config.models.clearTaskRule && task?.mode === "single" ? { rule: { held: held(), failedFirst } } : {}),
   });
 }
 
@@ -591,11 +607,12 @@ export function explainRoute(
   const candidate = inputs.candidates.find(c => c.id === base.chosen);
   const accountModel = candidate?.accountModel;
   const taskSize = candidate && !costModel ? taskSizeFor(deps, inputs, candidate, past) : undefined;
-  const taskClear = candidate ? taskClearFor(deps, inputs, candidate, past.history) : undefined;
+  const taskClear = candidate ? taskClearFor(deps, inputs, candidate, past.history, taskSize) : undefined;
   const picked = pickModel({
     "task-override": intent.overrides?.model,
     "k13-applied": recommendation?.mode === "applied" && recommendation.applied?.assistantId === base.chosen
       ? recommendation.applied?.selector : undefined,
+    "task-clear": taskClear?.choice?.selector,
     "task-size": taskSize?.selector,
     default: costModel ?? accountModel ?? candidate?.manifest?.core.models[0]?.id,
   });

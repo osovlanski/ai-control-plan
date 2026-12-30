@@ -2078,3 +2078,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Two facts stay unknown here for now. Codex does not report the model it served, on either transport. Claude Code lists only the aliases `opus`, `sonnet`, `haiku`, so a newer Claude shows only once a run was served by it.
 - The operator's own rows (`models.taskSizes`) have no check record and are not judged.
 - `AA_MODEL_MAP` got no Opus 5.6 or Sonnet 5.6 rows: their ids were not readable from the build environment. It loses nothing, because `deriveClaudeEntry` maps a new Claude release by its creator, slug and name.
+
+## 2026-12-30: Sonnet first on clear tasks, off by default (SHIPPED, OFF)
+
+- `models.clearTaskRule` (API 2.70) is off unless it is `true`, and only itay turns it on (his brief, 2026-12-29). On, a clear task on Claude Code runs on Sonnet at medium. It is apart from the small-task rule, which keeps the tasks that it already sends to Sonnet, and those do not count in the trial.
+- When a required check ran and failed on that first try, the plane starts one more attempt by itself: Opus at medium, a new session, the same worktree, and a handoff that names the failed check. It takes the scheduler's ordinary dispatch path. A second failure waits for a person. Before this, a task that failed its checks waited for a person and had no way to try again on the same assistant, on or off the harness; with the rule off that is unchanged.
+- The rule stops by itself when more than 3 of its first 10 missions needed Opus: failed checks, or a completed review with a blocking finding. The count is read from the stored runs of the current `TASK_CLEAR_VERSION` (`apps/api/src/modules/clear-trial.ts`), so a restart or a toggle resets nothing, and a stopped rule returns only with a new version. After the first ten it only counts.
+- Before turning it on: Cockpit validates the run estimate at runtime with its vendored schema, and `modelSelection.source` gained `task-clear`. Pin it again there first, or Cockpit refuses the estimate of a clear task. The effort reaches Claude only with `models.selection.applyEffort`.
