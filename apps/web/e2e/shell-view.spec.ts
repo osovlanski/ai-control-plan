@@ -481,5 +481,6 @@ test("Missions in the rail keeps the legacy shell route and its alias", async ({
   await page.screenshot({ path: info.outputPath("mission-mode.png"), fullPage: true });
   await page.evaluate(() => { location.hash = "/shell"; });
   await expect(page.getByRole("region", { name: "Mission workspace" })).toBeVisible();
-  await expect(page).toHaveTitle("Missions · Agentic OS");
+  // One seeded mission waits for an approval, so the title carries its count once the list was read.
+  await expect(page).toHaveTitle("(1) Missions · Agentic OS");
 });
