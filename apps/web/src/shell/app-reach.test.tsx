@@ -1,11 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { InstalledApp } from "../api.js";
-import { appLine, appsHeadline, appWord, otherEffects, runtimeNames } from "./app-reach.js";
+import { appLine, approvalFacts, appsHeadline, appWord, otherEffects, runtimeNames } from "./app-reach.js";
 import { Apps } from "./Apps.js";
 
 const app = (over: Partial<InstalledApp> = {}): InstalledApp =>
-  ({ id: "diy", name: "DIY", version: "1.0.0", enabled: true, pinned: true, runtimes: ["claude-code"], toolCount: 6, effects: ["read", "write_local"], ...over });
+  ({ id: "diy", name: "DIY", version: "1.0.0", enabled: true, pinned: true, runtimes: ["claude-code"], toolCount: 6, effects: ["read", "write_local"], packageDigest: "sha256:0", ...over });
 
 describe("what an app can reach", () => {
   it("names the furthest thing it can do, in whatever order the plane lists the effects", () => {
@@ -23,13 +23,24 @@ describe("what an app can reach", () => {
   });
   it("says missions can use it only when it is on, pinned and has an agent to run it", () => {
     expect(appLine(app())).toBe("On. Missions can use it.");
-    expect(appLine(app({ pinned: false }))).toContain("not pinned");
+    expect(appLine(app({ pinned: false }))).toContain("not approved");
     expect(appLine(app({ runtimes: [] }))).toContain("no agent here can run it");
     expect(appLine(app({ enabled: false, pinned: false }))).toBe("Off. No mission can use it.");
   });
   it("names the agents that can run it, and keeps an id it does not know", () => {
     expect(runtimeNames(app({ runtimes: ["claude-code", "codex"] }))).toBe("Claude Code and Codex");
     expect(runtimeNames(app({ runtimes: ["other"] }))).toBe("other");
+  });
+});
+
+describe("what an approval lets in", () => {
+  it("says whether steps still ask, what it needs and what it adds", () => {
+    expect(approvalFacts(app())).toEqual(["Missions can use its tools. Your approval settings still decide which steps ask first.", "Only this version. The next one asks again."]);
+    const facts = approvalFacts({ effects: ["read", "send"], secrets: [{ type: "env", name: "MAIL_KEY" }], schedules: 2 });
+    expect(facts[0]).toContain("asks you");
+    expect(facts[1]).toBe("It needs MAIL_KEY, set on the server.");
+    expect(facts[2]).toBe("It adds 2 schedules, paused until you turn them on.");
+    expect(approvalFacts({ effects: ["teleport"] })[0]).toContain("reach outside");
   });
 });
 

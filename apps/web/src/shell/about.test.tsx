@@ -30,7 +30,7 @@ describe("What the four layers hold", () => {
     expect(states("Shell", read)).toMatchObject({ Missions: "on", Scheduled: "on", Apps: "off", "Phone alerts": "apart" });
     expect(states("Kernel", read)).toMatchObject({ Composer: "off", Scheduler: "on", "Handing over": "on", Autopilot: "off", "Model by scores": "trial" });
     expect(states("Kernel", { ...read, autopilot: { status: "running" } as PlaneReads["autopilot"] }).Autopilot).toBe("on");
-    expect(states("Shell", { ...read, apps: [{ id: "diy", name: "DIY", version: "1", enabled: true, pinned: true, runtimes: [], toolCount: 0, effects: [] }] }).Apps).toBe("on");
+    expect(states("Shell", { ...read, apps: [{ id: "diy", name: "DIY", version: "1", enabled: true, pinned: true, runtimes: [], toolCount: 0, effects: [], packageDigest: "sha256:0" }] }).Apps).toBe("on");
   });
 
   it("says of each agent whether it can work here, and why not", () => {

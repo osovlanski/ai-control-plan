@@ -11,11 +11,20 @@ interface Manifest {
   schedules: { cron: string; prompt: string }[];
   tools: { name: string; effect: string }[];
   askFirst: string[];
+  secretRefs: { type: string; name: string }[];
 }
 interface Pair { skillId: string; serverId: string; manifest: Manifest; packageDigest: string }
 const validate = new Ajv2020({ strict: false }).compile<Manifest>(
   JSON.parse(readFileSync(new URL("../../../../contracts/installed-agent/v1/agent-manifest.schema.json", import.meta.url), "utf8")),
 );
+
+const DIGEST = /^sha256:[a-f0-9]{64}$/;
+
+function soundTools(manifest: Manifest) {
+  const names = new Set(manifest.tools.map(t => t.name));
+  return names.size === manifest.tools.length && manifest.tools.every(t => t.name.startsWith(manifest.id + ".")) &&
+    manifest.askFirst.every(name => names.has(name));
+}
 
 // Reject incomplete, mismatched and unreviewed metadata without losing ordinary v1 assets.
 export function installedPairs(assets: readonly RegistryAsset[]) {
@@ -28,12 +37,10 @@ export function installedPairs(assets: readonly RegistryAsset[]) {
     const server = byId.get(serverId);
     if (skillId !== skill.id || skillId !== "installed.skill:" + manifest.id ||
         serverId !== "installed." + manifest.id + ".server" || server?.kind !== "mcp_server" ||
-        server.nativeKind !== "installed-agent" || !/^sha256:[a-f0-9]{64}$/.test(packageDigest) ||
+        server.nativeKind !== "installed-agent" || !DIGEST.test(packageDigest) ||
         server.mcp?.args?.at(-1) !== packageDigest ||
         JSON.stringify(server.installedAgent) !== JSON.stringify(pair)) continue;
-    const names = new Set(manifest.tools.map(t => t.name));
-    if (names.size !== manifest.tools.length || manifest.tools.some(t => !t.name.startsWith(manifest.id + ".")) ||
-        manifest.askFirst.some(name => !names.has(name))) continue;
+    if (!soundTools(manifest)) continue;
     pairs.set(skillId, pair);
     pairs.set(serverId, pair);
   }
@@ -44,6 +51,8 @@ function needsApproval(manifest: Manifest) {
   return !!manifest.askFirst.length || manifest.tools.some(t => !["read","write_local"].includes(t.effect));
 }
 
+const effectsOf = (manifest: Manifest) => [...new Set(manifest.tools.map(tool => tool.effect))].sort();
+
 export function installedAppCards(assets: readonly RegistryAsset[], allowlist: readonly { id: string; digest: string }[], harnesses: readonly Harness[]) {
   const byId = new Map(assets.map(asset => [asset.id, asset]));
   return [...new Set(installedPairs(assets).values())].map(({ manifest, skillId, serverId, packageDigest }) => {
@@ -51,15 +60,36 @@ export function installedAppCards(assets: readonly RegistryAsset[], allowlist: r
     const server = byId.get(serverId)!;
     const { id, name, version, tools } = manifest;
     return {
-      id, name, version,
+      id, name, version, packageDigest,
       enabled: skill.enabled && server.enabled,
       pinned: [skill, server].every(asset => allowlist.some(pin => pin.id === asset.id && pin.digest === asset.digest)),
       runtimes: harnesses.filter(harness => !assetSurfaceProblem(skill, harness) && !assetSurfaceProblem(server, harness) &&
         (harness !== "codex" || (reviewedAgentForAsset(skillId)?.packageDigest === packageDigest &&
           !needsApproval(manifest) && !Object.keys(server.mcp?.env ?? {}).length))),
       toolCount: tools.length,
-      effects: [...new Set(tools.map(tool => tool.effect))].sort(),
+      effects: effectsOf(manifest),
     };
+  });
+}
+
+export interface AvailableApp {
+  id: string; name: string; version: string; packageDigest: string; toolCount: number; effects: string[];
+  /** Secrets it needs, by name. Their values stay on the server. */
+  secrets: Manifest["secretRefs"];
+  /** Schedules it adds. They start paused. */
+  schedules: number;
+  /** An older version of it is installed. */
+  update: boolean;
+}
+
+/** The apps Cockpit holds and has not installed, or holds in a newer version. An entry this plane cannot vouch for is left out. */
+export function availableApps(body: unknown): AvailableApp[] {
+  if (!Array.isArray(body)) return [];
+  return body.flatMap((entry: { manifest?: unknown; digest?: unknown; enabled?: unknown; installedDigest?: unknown } | null) => {
+    const manifest = entry?.manifest;
+    if (!validate(manifest) || !soundTools(manifest) || typeof entry?.digest !== "string" || !DIGEST.test(entry.digest) || typeof entry.enabled === "boolean") return [];
+    return [{ id: manifest.id, name: manifest.name, version: manifest.version, packageDigest: entry.digest, toolCount: manifest.tools.length,
+      effects: effectsOf(manifest), secrets: manifest.secretRefs, schedules: manifest.schedules.length, update: typeof entry.installedDigest === "string" }];
   });
 }
 

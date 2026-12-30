@@ -65,7 +65,7 @@ export async function runPlane({ guarded }: { guarded: boolean }): Promise<void>
       const ticket = admission?.capture();
       const result = await registryFederation.sync();
       if (result.ok) {
-        try { reconcileAgentSchedules(registryFederation.read().assets, scheduler.schedules, config.composer.assets.allowlist, (config.scheduling ?? defaultSchedulingPolicy(config.workspace)).timezone, admission && (create => admitted(db, admission, ticket, create))); }
+        try { reconcileAgentSchedules(registryFederation.read().assets, scheduler.schedules, built.appApprovals.pins(), (config.scheduling ?? defaultSchedulingPolicy(config.workspace)).timezone, admission && (create => admitted(db, admission, ticket, create))); }
         catch { app.log.warn("Installed agent schedule reconciliation failed"); }
       }
       return result;

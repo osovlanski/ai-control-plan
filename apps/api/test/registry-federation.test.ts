@@ -382,7 +382,7 @@ describe("GET /api/registry/assets", () => {
 
   it("serves the cached snapshot under registry.read and advertises 2.5", async () => {
     const cfgDir = loadConfig({ AGENT_PLANE_HOME: home }).dir;
-    expect(CONTROL_PLANE_API_VERSION).toBe("2.70");
+    expect(CONTROL_PLANE_API_VERSION).toBe("2.71");
     expect(OBSERVABILITY_CAPABILITIES).toContain("registry.read");
     const ok = await built.app.inject({ method: "GET", url: "/api/registry/assets", headers: { authorization: `Bearer ${secretWith(cfgDir, ["registry.read"])}` } });
     expect(ok.statusCode).toBe(200);
@@ -406,6 +406,11 @@ describe("GET /api/registry/assets", () => {
     expect(denied.json()).toEqual({ error: "registry.read required" });
     expect((await built.app.inject({ method: "POST", url: list + "/diy/disable", headers: reader })).statusCode).toBe(403);
     expect((await built.app.inject({ method: "POST", url: list + "/diy/disable", headers: writer })).statusCode).toBe(404);
+    for (const action of ["install", "approve"]) {
+      expect((await built.app.inject({ method: "POST", url: `${list}/diy/${action}`, headers: reader, payload: {} })).statusCode).toBe(403);
+      expect((await built.app.inject({ method: "POST", url: `${list}/diy/${action}`, headers: writer, payload: {} })).statusCode).toBe(400);
+    }
+    expect((await built.app.inject({ url: `${list}/available`, headers: withoutRead })).statusCode).toBe(403);
   });
 
 });

@@ -37,6 +37,12 @@
 .app-switch[aria-checked="true"] i { translate: 24px 0; background: var(--accent-ink); }
 .app-switch:disabled { opacity: .55; cursor: default; }
 .app-line { margin-top: 2px; font-size: 15px; color: var(--text-2); }
+.app-tile small[data-news] { color: var(--status-scheduled); }
+.app-approve { min-height: 44px; margin-top: 14px; }
+.app-ask { margin-top: 14px; padding: 14px 16px; border-radius: 16px; background: var(--surface-2); box-shadow: inset 0 0 0 1.5px var(--status-scheduled); }
+.app-ask strong { font-size: 17px; font-weight: 600; }
+.app-ask ul { margin: 8px 0 12px; padding-left: 18px; font-size: 15px; line-height: 1.45; color: var(--text-2); }
+.app-ask .btn { min-height: 44px; margin-right: 8px; }
 .app-reach { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 18px 26px; margin: 20px 0; }
 .app-reach > svg { flex: none; width: 200px; height: 200px; }
 .app-reach circle { fill: none; stroke: var(--line-strong); stroke-width: .5; stroke-dasharray: 1.4 2.8; }

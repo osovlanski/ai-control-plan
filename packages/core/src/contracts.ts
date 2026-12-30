@@ -306,7 +306,11 @@
 // A model's `source` may be `task-clear` in every readout and in `runs.model_requested_source`. `GET /api/models` answers
 // `clearTasks`: whether the rule is on, its first ten missions, and whether it stopped by itself. A task that waits for that Opus try answers `handoffFromWait`, and takes
 // `POST /api/tasks/:id/handoff`, which any other scheduler wait refuses.
-export const CONTROL_PLANE_API_VERSION = "2.70";
+// 2.71 (additive, migration 079): `GET /api/installed-agents/available` (`registry.read`) lists the apps Cockpit holds and has not
+// installed, or holds in a newer version. `POST /api/installed-agents/:id/install` and `/approve` (`commands.write`, body
+// `{ packageDigest }`) approve that one version for missions, `install` after Cockpit installed it; 409 when the app changed since it
+// was read. An app card also answers `packageDigest`. The approval counts beside `composer.assets.allowlist` and needs no restart.
+export const CONTROL_PLANE_API_VERSION = "2.71";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

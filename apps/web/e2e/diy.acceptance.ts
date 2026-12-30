@@ -187,7 +187,7 @@ test("a private mission renders the paired DIY server's project plan after reloa
     await page.getByRole("button", { name: "Sign in with Google" }).click();
     const app = page.getByRole("article", { name: "DIY Agent" });
     const toggle = app.getByRole("switch", { name: "DIY Agent" });
-    await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*Claude Code\s*1.*pinned/);
+    await expect(app.locator(".app-numbers")).toHaveText(/tools\s*6.*Claude Code\s*1.*approved/);
     await expect(page.getByRole("button", { name: /DIY Agent/ })).toContainText("Stays here");
     await expect(app).toContainText("On. Missions can use it.");
     // Keep the rig clock frozen. Re-enabling returns to the first snapshot digest.

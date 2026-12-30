@@ -83,8 +83,9 @@ import { AbandonRefused, AutopilotDispatcher, type DispatchGit } from "./modules
 import { QuotaProbeService, type QuotaProbeFn } from "./modules/quota-probe.js";
 import { ModelCatalogService, CATALOG_REVISION, type CatalogSource } from "./modules/model-catalog.js";
 import { harnessOf } from "./modules/composer/ports.js";
-import { installedAppCards, installedPairs } from "./modules/installed-agents.js";
-import { RegistryFederation } from "./modules/registry-federation.js";
+import { AppApprovals } from "./modules/app-approvals.js";
+import { availableApps, installedAppCards, installedPairs, reconcileAgentSchedules } from "./modules/installed-agents.js";
+import { readBounded, RegistryFederation } from "./modules/registry-federation.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
@@ -247,6 +248,8 @@ export interface BuiltServer {
   quotaProbes: QuotaProbeService;
   modelCatalog: ModelCatalogService;
   registryFederation: RegistryFederation;
+  /** API 2.71: which version of each installed app missions may use. */
+  appApprovals: AppApprovals;
   /** O6 S3: Cockpit's memory bundle snapshot, synced beside the registry at boot and daily. */
   memoryFederation: MemoryFederation;
   /** Present only when `sessionInput.enabled` is true. */
@@ -768,6 +771,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.get("/api/registry/assets", registryRead, () => registryFederation.read());
   app.get("/api/registry/changes", registryRead, () => ({ changes: registryFederation.recentChanges() }));
 
+  const appApprovals = new AppApprovals(db, () => config.composer.assets.allowlist, now);
   const appCards = () => {
     const harnesses = registry.list().flatMap(assistant => {
       const manifest = assistant.manifestParsed;
@@ -776,7 +780,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       const harness = harnessOf(manifest);
       return harness ? [harness] : [];
     });
-    return installedAppCards(registryFederation.read().assets, config.composer.assets.allowlist, [...new Set(harnesses)].sort());
+    return installedAppCards(registryFederation.read().assets, appApprovals.pins(), [...new Set(harnesses)].sort());
   };
   app.get("/api/installed-agents", registryRead, async (_req, reply) => {
     const view = registryFederation.read();
@@ -787,6 +791,58 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     return appCards();
   });
+  const cockpitApps = (path = "", body?: object) => fetch(new URL(`/api/installed-agents${path}`, config.registry.cockpit.baseUrl), {
+    redirect: "error", signal: AbortSignal.timeout(5000),
+    ...(body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  /** What Cockpit could install. It answers 409 when it holds no app at all. */
+  const readAvailable = async () => {
+    const response = await cockpitApps();
+    if (response.status === 409) { await response.body?.cancel(); return []; }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return availableApps(JSON.parse(await readBounded(response, 1024 * 1024)));
+  };
+  app.get("/api/installed-agents/available", registryRead, async (_req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    try { return await readAvailable(); } catch { return reply.code(502).send({ error: "Could not read the apps Cockpit holds" }); }
+  });
+  // API 2.71: a person approves one version of an app, by the digest they were shown. `install` has Cockpit install it first.
+  // Only here does an app become usable by missions; everything else that reads the approval compares digests.
+  for (const action of ["install", "approve"] as const) {
+    app.post<{ Params: { id: string }; Body: { packageDigest?: unknown } | null }>(`/api/installed-agents/:id/${action}`, write, async (req, reply) => {
+      if (held(req)) return admissionRefused(reply);
+      const { id } = req.params;
+      const packageDigest = req.body?.packageDigest;
+      if (typeof packageDigest !== "string") return reply.code(400).send({ error: "packageDigest must name the version to approve" });
+      if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+      const changed = () => reply.code(409).send({ error: "The app changed since you read it. Nothing was approved." });
+      if (action === "install") {
+        try {
+          const wanted = (await readAvailable()).find(a => a.id === id && a.packageDigest === packageDigest);
+          if (!wanted) return changed();
+          if (held(req)) return admissionRefused(reply);
+          const response = await cockpitApps(`/${encodeURIComponent(id)}/install`, { digest: packageDigest, secretRefs: wanted.secrets });
+          await response.body?.cancel();
+          if (!response.ok) return reply.code(response.status === 403 ? 403 : 502).send({ error: `Cockpit refused to install the app (HTTP ${response.status})` });
+        } catch { return reply.code(502).send({ error: "Could not reach Cockpit" }); }
+      }
+      // The approval is written against what Cockpit serves now, not against a copy from before.
+      if (!(await registryFederation.sync()).ok) {
+        return reply.code(502).send({ error: action === "install" ? "Cockpit installed the app, but it is not approved yet: the registry could not be refreshed" : "Cockpit registry is unavailable" });
+      }
+      const { assets } = registryFederation.read();
+      try {
+        if (!guarded(req, () => appApprovals.approve(assets, id, packageDigest, operatorKid(req)))) return changed();
+      } catch (err) {
+        if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+        throw err;
+      }
+      // Its schedules appear now, paused, and not with the next daily sync. The approval stands without them.
+      try { reconcileAgentSchedules(assets, scheduler.schedules, appApprovals.pins(), (config.scheduling ?? defaultSchedulingPolicy(config.workspace)).timezone, (create) => guarded(req, create)); }
+      catch { req.log.warn("Installed agent schedule reconciliation failed"); }
+      return { ok: true };
+    });
+  }
   app.post<{ Params: { id: string; action: string } }>("/api/installed-agents/:id/:action", write, async (req, reply) => {
     if (held(req)) return admissionRefused(reply);
     const { id, action } = req.params;
@@ -795,8 +851,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return reply.code(404).send({ error: "App is not installed in Cockpit" });
     }
     try {
-      const url = new URL(`/api/installed-agents/${encodeURIComponent(id)}/${action}`, config.registry.cockpit.baseUrl);
-      const response = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000) });
+      const response = await cockpitApps(`/${encodeURIComponent(id)}/${action}`, {});
       await response.body?.cancel();
       if (!response.ok) return reply.code(response.status === 403 ? 403 : 502).send({ error: `Cockpit refused the app change (HTTP ${response.status})` });
     } catch {
@@ -1367,7 +1422,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return [id === "diy" ? "DIY" : pairs.get(skill.id)?.manifest.name ?? id];
     }) ?? [];
     const matchingApps = config.composer.enabled && !registryView.stale && !attachedApps.length
-      ? installedAppCards(registryView.assets, config.composer.assets.allowlist, []).filter(app =>
+      ? installedAppCards(registryView.assets, appApprovals.pins(), []).filter(app =>
         app.enabled && app.pinned && installedIntentMatches(pairs.get(`installed.skill:${app.id}`)!.manifest.intentTags, row.goal).length)
         .map(app => app.name)
       : [];
@@ -1572,6 +1627,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       plannedBase: (taskId) => orchestrator.plannedBase(taskId),
       newWorkBase: (repoPath) => orchestrator.newWorkBase(repoPath),
       federation: registryFederation,
+      pinnedAssets: () => appApprovals.pins(),
       bundled: new BundledComposition(db, new CockpitBundleClient(config.registry.cockpit.baseUrl, config.registry.cockpit.tokenPath), {
         enabled: config.registry.cockpit.enabled, logger: app.log,
       }),
@@ -2937,7 +2993,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, appApprovals, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {
