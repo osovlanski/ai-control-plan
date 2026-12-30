@@ -851,8 +851,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       return reply.code(404).send({ error: "App is not installed in Cockpit" });
     }
     try {
-      const url = new URL(`/api/installed-agents/${encodeURIComponent(id)}/${action}`, config.registry.cockpit.baseUrl);
-      const response = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000) });
+      const response = await cockpitApps(`/${encodeURIComponent(id)}/${action}`, {});
       await response.body?.cancel();
       if (!response.ok) return reply.code(response.status === 403 ? 403 : 502).send({ error: `Cockpit refused the app change (HTTP ${response.status})` });
     } catch {

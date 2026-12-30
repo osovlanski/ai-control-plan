@@ -251,7 +251,7 @@ const NETWORK: Record<string, Site> = {
   "modules/repository-base.ts": [1, "READ", "`git fetch` of one branch from the repository's own origin, before a start or a preview"],
   "modules/harness/install-rule.ts": [1, "READ", "`git fetch` of main from the repository's own origin, before the install rule compares with it"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
-  "server.ts": [2, "GUARDED", "the installed-agent action; the other is a type"],
+  "server.ts": [2, "GUARDED", "every request to Cockpit about apps goes through one function, and the ones that change something ask first; the other is a type"],
 };
 const PROCESSES: Record<string, Site> = {
   "auth/remote/index.ts": [1, "LOCAL", "the remote sign-in listener"],
@@ -293,7 +293,7 @@ const EFFECTS: Record<string, Site> = {
   "modules/scheduler.ts": [1, "GUARDED", "the wake's and the tick's quota probes"],
   "packages/adapters/src/openrouter.ts": [1, "PORT", "delegates to the Codex adapter"],
   "plane.ts": [5, "GUARDED", "D-3: the assistant sync at boot asks before each one; four snapshot reads from Cockpit on loopback go on"],
-  "server.ts": [5, "GUARDED", "assistant sync, model refresh, the shadow; the two registry syncs are loopback reads"],
+  "server.ts": [6, "GUARDED", "assistant sync, model refresh, the shadow; the three registry syncs are loopback reads"],
 };
 
 describe("every outbound call site is classified", () => {
