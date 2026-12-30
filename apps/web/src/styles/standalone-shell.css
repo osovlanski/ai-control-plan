@@ -87,7 +87,7 @@
 .shell-home-note button { min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 /* A pull request that waits for a click on GitHub: its own picture beside why it waits. */
 .pull-card.has-picture { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 26px; align-items: center; max-width: 860px; padding: 20px; }
-.pull-picture { display: block; width: 100%; height: min(380px, 46dvh); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #fff; cursor: zoom-in; }
+.pull-picture { display: block; width: 100%; height: min(380px, 46dvh); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; cursor: zoom-in; }
 .pull-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .pull-text { min-width: 0; }
 .pull-card h3 { margin: 0 0 4px; font-size: 14px; font-weight: 500; color: var(--text-2); }
@@ -100,7 +100,7 @@
 .pull-checks svg { fill: none; stroke: var(--status-running); stroke-width: 2; }
 /* A button like Later beside it, though it is a link. */
 .pull-actions a { text-decoration: none; }
-.pull-whole { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 0; overflow-y: auto; border: 0; border-radius: 20px; background: #fff; }
+.pull-whole { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 0; overflow-y: auto; border: 0; border-radius: 20px; background: white; }
 .pull-whole::backdrop { background: var(--scrim); }
 .pull-whole img { display: block; width: 100%; }
 .pull-whole .btn { position: sticky; top: 10px; float: left; margin: 10px 0 -54px 10px; background: var(--surface-solid); }
