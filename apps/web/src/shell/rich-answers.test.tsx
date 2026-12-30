@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RichText } from "./RichText.js";
-import { cellNumber } from "./rich-table.js";
+import { cellNumber, chartOf, readTable } from "./rich-table.js";
 
 const html = (text: string) => renderToStaticMarkup(<RichText text={text} />);
 const REL = 'target="_blank" rel="noopener noreferrer"';
@@ -51,10 +51,10 @@ const TABLE = "| Agent | Missions | Share |\n|---|---|---|\n| Claude, **Opus** |
 
 it("draws a pipe table, with numbers on the right", () => {
   const out = html(`Here it is:\n${TABLE}\nThat is all.`);
-  expect(out).toContain('<p dir="auto">Here it is:</p><div class="rich-table"');
+  expect(out).toContain('<p dir="auto">Here it is:</p><div class="rich-figure"');
   expect(out).toContain('<th scope="col" dir="auto">Agent</th><th scope="col" dir="auto" class="is-right">Missions</th>');
   expect(out).toContain('<td dir="auto">Claude, <strong>Opus</strong></td><td dir="auto" class="is-right">1,204</td><td dir="auto" class="is-right">87%</td>');
-  expect(out).toContain('</table></div><p dir="auto">That is all.</p>');
+  expect(out).toContain('</table></div></div><p dir="auto">That is all.</p>');
   const own = html("A | B\n:-: | :--\na \\| b | 3\nshort |");
   expect(own).toContain('<td dir="auto" class="is-center">a | b</td><td dir="auto" class="is-left">3</td>');
   expect(own).toContain('<td dir="auto" class="is-center">short</td><td dir="auto" class="is-left"></td>');
@@ -84,6 +84,20 @@ it("lays a Hebrew table out from the right, and lets each cell read in its own d
   expect(out).toContain('tabindex="0" dir="rtl"><table>');
   expect(out).toContain('<td dir="auto">Claude</td>');
   expect(html(TABLE)).toContain('tabindex="0" dir="ltr"><table>');
+});
+
+it("offers bars only for a table with names and whole numeric columns", () => {
+  const chart = (text: string) => { const found = readTable(text.split("\n"), 0); return found && chartOf(found.table); };
+  expect(chart(TABLE)).toEqual({ names: 0, columns: [{ at: 1, values: [1204, 7] }, { at: 2, values: [87, 5] }] });
+  expect(chart("| n | who | cost |\n|--|--|--|\n| 1 | a | $2 |\n| 2 | b | $0 |")).toEqual({ names: 1, columns: [{ at: 0, values: [1, 2] }, { at: 2, values: [2, 0] }] });
+  const one = (...cells: string[]) => chart(`| who | n |\n|---|---|\n${cells.map(c => `| x | ${c} |`).join("\n")}`);
+  expect(one("14 min", "8 min")).not.toBeNull();
+  for (const cells of [["1"], ["5%", "5"], ["5 min", "2 h"], ["1", ""], ["1", "-"], ["1", "many"], ["3", "-1"], ["0", "0"], Array<string>(21).fill("1")]) expect(one(...cells), cells.join()).toBeNull();
+  expect(chart("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |")).toBeNull();
+  const out = html(TABLE);
+  expect(out).toContain('<button type="button" aria-pressed="true">Table</button><button type="button" aria-pressed="false">Chart</button>');
+  expect(out).toContain("<table");
+  expect(html("| a | b |\n|---|---|\n| x | y |\n| z | w |")).not.toContain("<button");
 });
 
 it("reads the number and the unit of a cell", () => {

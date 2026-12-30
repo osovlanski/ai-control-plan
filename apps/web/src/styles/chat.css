@@ -56,7 +56,7 @@
 /* As wide as its text: a short Hebrew answer stays on the agent's side, a long one fills the column and
    aligns right. Code keeps the full column. */
 .rich-text { width: fit-content; max-width: 100%; }
-.rich-text:has(.rich-code) { width: auto; }
+.rich-text:has(.rich-code, .rich-figure) { width: auto; }
 /* A title takes its word order from its own language but stays in its place in the page. */
 :is(h1, h2, h3, strong, a, td, span, dd)[dir="auto"] { text-align: left; }
 .rich-text p, .rich-text ul, .rich-text ol { margin: 0; }
@@ -78,6 +78,26 @@
 .rich-text .rich-table[dir] :is(th, td).is-left { text-align: left; }
 .rich-text .rich-table[dir] :is(th, td).is-center { text-align: center; }
 .rich-text .rich-table td.is-right { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The same table as bars. One measure at a time in one colour, and every bar says its value. */
+.rich-text .rich-figure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.rich-text .rich-switch { display: flex; gap: 2px; width: fit-content; padding: 3px; border-radius: var(--r-pill); background: var(--surface-2); }
+.rich-text .rich-figure button { min-height: 32px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.rich-text .rich-figure button:hover { color: var(--text); }
+.rich-text .rich-switch button[aria-pressed="true"] { background: var(--surface-solid); color: var(--text); font-weight: 600; }
+.rich-text .rich-chart { padding: 14px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); }
+.rich-text .rich-columns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.rich-text .rich-columns button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.shell-workspace .shell-messages .rich-text .rich-measure, .rich-text .rich-measure { margin: 0 0 6px; color: var(--text-2); font-size: 13px; }
+/* The widest name and the widest value set their columns for every row. */
+.rich-text .rich-chart ul { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr) auto; gap: 0 12px; margin: 0; padding: 0; list-style: none; }
+.rich-text .rich-chart li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 36px; }
+.shell-workspace .rich-text .rich-chart li > span, .rich-text .rich-chart li > span { display: block; margin: 0; color: var(--text); font-size: 14px; line-height: 1.35; overflow-wrap: break-word; }
+.rich-text .rich-chart i { display: block; height: 16px; }
+.rich-text .rich-chart i b { display: block; height: 100%; background: var(--accent); border-start-end-radius: 4px; border-end-end-radius: 4px; }
+.rich-text .rich-chart .rich-bar-value { font-weight: 600; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Home shows the first lines of an answer; the choice is in the mission. */
+.shell-home-answer .rich-text .rich-switch { display: none; }
+@media (max-width: 700px) { .rich-text .rich-figure button { min-height: 40px; } }
 .rich-text .rich-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .shell-workspace .rich-text .rich-host, .rich-text .rich-host { display: inline; color: var(--text-2); font-size: .9em; }
 .chat-reply-earlier { max-height: 18em; overflow: hidden;
