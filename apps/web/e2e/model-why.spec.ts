@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { boot, openMissions, openTile, type Harness } from "./harness.js";
+import { boot, openMissions, openTile, type Harness, pickRepository } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string, repo: string, cockpit: FakeCockpit, h: Harness;
@@ -48,8 +48,7 @@ for (const [name, goalText, title, short, detail] of [
     await openMissions(page);
     const shell = page.getByRole("region", { name: "Mission workspace" });
     await shell.getByRole("textbox", { name: "What should Agentic OS do?" }).fill(goalText);
-    await shell.getByRole("button", { name: "Composer options" }).click();
-    await shell.getByRole("combobox", { name: "Repository" }).selectOption(repo);
+    await pickRepository(shell, repo);
     await page.getByRole("button", { name: "Preview routing" }).click();
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
     await expect(proposal.getByRole("heading", { level: 2 })).toHaveText(`Ready to send to ${title}`);

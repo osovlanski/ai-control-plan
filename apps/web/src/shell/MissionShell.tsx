@@ -1,5 +1,6 @@
 import { ProjectPlan } from "./ProjectPlan.js";
-import { FINISHED, agentName, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
+import type { FailureWhy } from "../failure-why.js";
+import { FINISHED, agentName, noSteps, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
 import { ApprovalCard, RememberedApprovals } from "./ApprovalCard.js";
 import { runModelWhy } from "../model-why.js";
 import { LiveSteps } from "./LiveSteps.js";
@@ -66,8 +67,8 @@ export const atChatEnd = (added = 0) => window.innerHeight + window.scrollY >= d
  * One mission as a chat turn: what you asked, its work in a few chapters, one line that says how it stands
  * (LiveSteps), then its answer. The steps in order and their code are one press away.
  */
-export function MissionConversation({ task, snapshot, onChanged, detailsOpen, onToggleDetails }: {
-  task: Mission; snapshot: Snapshot | null; onChanged: () => void; detailsOpen: boolean; onToggleDetails: () => void;
+export function MissionConversation({ task, snapshot, failure, onChanged, detailsOpen, onToggleDetails }: {
+  task: Mission; snapshot: Snapshot | null; failure: FailureWhy | null; onChanged: () => void; detailsOpen: boolean; onToggleDetails: () => void;
 }) {
   const { pending, requestOf, remembered, respond, forget, busy, loading, error, notice, setNotice, sent } = useApprovals(task.id, snapshot, onChanged);
   const effective = missionState(task);
@@ -136,12 +137,12 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         {switched && <p className="chat-takeover">{switched}</p>}
         {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
           <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
-            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing)?.short : undefined} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
+            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing)?.short : undefined} reason={state.reason} noSteps={noSteps(effective)} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
         <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
-            : reply ? <Reply text={reply.text} />
-            : finished && <p className="chat-waiting">No agent reply recorded.</p>}
+            : reply || failure ? <>{reply && <Reply text={reply.text} />}{failure && <p className="chat-failure">{failure.short}</p>}</>
+            : finished && effective !== "FAILED" && <p className="chat-waiting">No agent reply recorded.</p>}
         </div>
         {snapshot && <ProjectPlan events={snapshot.events} />}
       </div>

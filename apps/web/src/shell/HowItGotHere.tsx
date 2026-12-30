@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
+import type { FailureWhy } from "../failure-why.js";
 import { VerificationChecks } from "../VerificationChecks.js";
 import { chatTurn, checksLabel, stepLabel } from "./chat-turn.js";
 import { isReasoning, messageText, replyText } from "./ProjectPlan.js";
@@ -28,8 +29,10 @@ function Step({ event }: { event: TaskEvent }) {
  * Everything behind an answer, one press away: a column beside the chat on a wide screen, a sheet from the
  * bottom on a narrow one. It reads the snapshot the chat already holds and sends nothing.
  */
-export function HowItGotHere({ events, finished, verification, summary, agent, usage, detailsHref, onClose }: {
+export function HowItGotHere({ events, finished, noSteps, failure, verification, summary, agent, usage, detailsHref, onClose }: {
   events: readonly TaskEvent[]; finished: boolean;
+  /** Said in place of the steps when there are none. */
+  noSteps: string; failure: FailureWhy | null;
   verification: VerificationView | null; summary: TaskVerificationSummary | null | undefined;
   agent: ReactNode; usage: ReactNode; detailsHref: string; onClose: () => void;
 }) {
@@ -48,8 +51,9 @@ export function HowItGotHere({ events, finished, verification, summary, agent, u
     </div>
     <div className="how-body">
       {tab === "Steps" && <>
+        {failure && <p className="how-failure">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p>}
         {steps.length > 0 ? <ol className="how-steps" aria-label="Steps">{steps.slice(-SHOWN).map(e => <Step key={`${e.run_id}:${e.seq}`} event={e} />)}</ol>
-          : <p>{finished ? "It answered directly. No tools were used and no files changed." : "No steps yet."}</p>}
+          : <p>{noSteps}</p>}
         {steps.length > SHOWN && <p className="fine-print">Showing the latest {SHOWN} of {steps.length} steps. All details has the rest.</p>}
         {plumbing.length > 0 && <details className="how-plumbing">
           <summary>Run log · {plumbing.length} {plumbing.length === 1 ? "event" : "events"}</summary>
