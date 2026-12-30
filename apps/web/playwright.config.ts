@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
+  outputDir: `./test-results/${process.pid}`,
   workers: 1,
   reporter: "line",
   // The demo walkthroughs drive a real in-process API + several deterministic
