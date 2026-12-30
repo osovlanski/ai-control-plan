@@ -87,6 +87,7 @@ import { AppApprovals } from "./modules/app-approvals.js";
 import { availableApps, installedAppCards, installedPairs, reconcileAgentSchedules } from "./modules/installed-agents.js";
 import { readBounded, RegistryFederation } from "./modules/registry-federation.js";
 import { CockpitHealthReader } from "./modules/cockpit-health.js";
+import { readCockpitMemory } from "./modules/cockpit-memory.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
@@ -777,6 +778,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.get("/api/cockpit/health", registryRead, async (_req, reply) => {
     if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
     return await cockpitHealth.read() ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+
+  // API 2.73: the notes Cockpit keeps and the proposals that wait there. Notes are memory content, so this takes `memory.read`.
+  app.get("/api/cockpit/memory", memoryRead, async (_req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    return await readCockpitMemory(config.registry.cockpit.baseUrl, config.repoAllowlist, now()) ?? reply.code(502).send({ error: "Cockpit did not answer" });
   });
 
   const appApprovals = new AppApprovals(db, () => config.composer.assets.allowlist, now);

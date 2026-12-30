@@ -1,0 +1,36 @@
+/* Memory: the inbox, and the notes as beads on a map with their names under it. The frame is in apps.css, the panel and the names in tools.css. */
+.memory-body-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 36px; align-items: start; }
+.memory-notes { min-width: 0; }
+.memory-find { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.memory-find .input { flex: 1 1 200px; min-width: 0; min-height: 44px; font-size: 16px; }
+.memory-groups { display: flex; flex-wrap: wrap; gap: 6px; }
+.memory-groups button, .memory-acts button { min-height: 44px; padding: 0 15px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: 15px; cursor: pointer; }
+:is(.memory-groups, .memory-acts) button:hover { color: var(--text); }
+.memory-groups button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+:is(.memory-groups, .memory-acts) button:focus-visible, .memory-body:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.memory-why { margin-top: 10px; font-size: 15px; color: var(--text-2); }
+.memory-map { position: relative; width: 100%; aspect-ratio: 5 / 4; margin-top: 12px; }
+.memory-map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.memory-map line { stroke: var(--line-strong); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.memory-map line[data-on] { stroke: var(--accent); stroke-width: 2.5; }
+.memory-map button { position: absolute; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text); font: inherit; cursor: pointer; translate: -50% -50%; transition: opacity var(--t-fast) var(--ease); }
+.memory-map button img { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.memory-map button[data-kind="missing"] img { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.memory-map button[data-dim] { opacity: .2; }
+.memory-map button[data-on] { z-index: 2; outline: 2px solid var(--accent); outline-offset: 2px; }
+.memory-map button span { position: absolute; left: 50%; top: calc(100% + 3px); max-width: 150px; translate: -50% 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; text-shadow: 0 0 6px var(--bg-0), 0 0 6px var(--bg-0); pointer-events: none; }
+.memory-names { max-height: 286px; margin-top: 14px; }
+.memory-body { max-height: 220px; margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
+.memory-tidy { margin-top: 12px; font-size: 15px; line-height: 1.45; color: var(--text-2); }
+.memory-tidy b { color: var(--status-waiting); }
+.memory-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 14px; font-size: 16px; }
+.memory-acts a { display: inline-grid; align-items: center; min-height: 44px; color: var(--accent); }
+
+/* On a wide page the map comes first and the panel stays beside it. */
+@container (min-width: 820px) {
+  .memory-body-grid { grid-template-columns: minmax(0, 1fr) minmax(320px, 392px); }
+  .memory-side { grid-column: 2; grid-row: 1; }
+  .memory-body-grid > :not(.memory-side) { grid-column: 1; grid-row: 1; }
+}
+@media (max-width: 760px) { .memory-map { aspect-ratio: 1; } .memory-map button span { max-width: 110px; font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .memory-map button { transition: none; } }

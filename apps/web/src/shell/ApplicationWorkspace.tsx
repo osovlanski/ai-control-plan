@@ -3,12 +3,6 @@ import { DeliveryRecovery } from "./DeliveryRecovery.js";
 import type { Application } from "./routes.js";
 
 const WORKSPACES = {
-  memory: {
-    title: "Memory", intro: "Context with a source. Knowledge you can inspect.",
-    available: "Mission context observations and checkpoints are available in Overview. Cockpit provides durable memory graphs, Garden findings, context sources and knowledge search.",
-    planned: "Recall and a searchable memory list in this shell need the authenticated memory registry. Repository scope, source provenance, retention and redaction will travel with every entry. No memory entries have been loaded here.",
-    action: "Open Overview", href: "#/overview",
-  },
   routing: {
     title: "Routing", intro: "Automatic by default. Explainable at every decision.",
     available: "Preview a goal in Overview to see the selected environment and the rule that chose it. Mission evidence retains eligibility filters, quota observations and model recommendations. Advanced intake controls allow explicit overrides.",

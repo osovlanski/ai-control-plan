@@ -2128,3 +2128,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `/api/status` runs `cursor-agent status` and can hold Cockpit for 15 seconds, its other answers too. So it is asked last, with a 20 second limit, and one answer serves everyone for a minute.
 - "Its key is in place" is all Cockpit knows about a source. It does not say that the key works.
 - The page starts and repairs nothing. Running a search again or fixing a note waits for the management contract with its own token.
+
+## 2026-12-30: Memory shows the notes Cockpit keeps, read only (SHIPPED)
+
+- `#/memory` replaces the page that only described a plan. `GET /api/cockpit/memory` (API 2.73) asks Cockpit on loopback for three reads it already served: `/api/memory/graph`, `/garden` and `/proposals`. Nothing changed in Cockpit.
+- It takes `memory.read` and not `registry.read`, because a note's name and line are memory content. A remote browser session holds it only when `api.remote.grants` lists it, so the page says which grant is missing. Adding it is itay's to do, with a restart.
+- A note goes out by its name, its one line and its links. Its text, its file and its folder stay in Cockpit: the folder is turned into the repository's name first. Past 400 notes the indexes and the most linked are drawn, and the page says how many are not.
+- The map is a picture. The list of names under it does the same and is what a keyboard and a screen reader use.
+- Keeping a proposal or throwing it away stays in Cockpit until the management contract with its own token.

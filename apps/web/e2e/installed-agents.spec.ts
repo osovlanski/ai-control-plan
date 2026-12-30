@@ -309,3 +309,64 @@ test("Health shows the parts around Cockpit, says what stopped, and starts nothi
   expect([...new Set(calls)].sort()).toEqual(["GET /api/cockpit/health","GET /api/registry/assets"]);
   await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Settings",exact:true})).toHaveAttribute("aria-current","page");
 });
+
+test("Memory shows what waits and every note on a map, and changes nothing", async ({page}, info) => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const words = ["Build","Type check","Deploy steps","Login test","Database copy","Test data","Release day","Backups","Who approves","API version","Colours","Phone menu","Home page","Limits","Models","Prices"];
+  const place = (i: number, of: number, r: number) => ({x:.5 + Math.cos(i / of * 6.283) * r,y:.5 + Math.sin(i / of * 6.283) * r});
+  const note = (name: string, over: Record<string,unknown> = {}) => ({name,about:`What the agents learned about ${name.toLowerCase()}.`,project:"ai-control-plan",kind:"note",changedAt:ago(50),tidy:[],...over});
+  const notes = [note("ai-control-plan",{kind:"index",about:"",x:.5,y:.5}),
+    ...words.map((w,i) => note(w,{...place(i,words.length,i % 2 ? .5 : .32),tidy:i === 2 ? ["stale","orphan"] : i === 6 ? ["stale"] : []})),
+    note("Rollback",{kind:"missing",about:"",project:null,changedAt:null,x:.95,y:.05,tidy:["ghost"]})];
+  const waits = (id: string, name: string, over: Record<string,unknown> = {}) => ({id,kind:"gotcha",name,about:"The login test needs a fresh database.",text:"A shared one makes it fail about once in ten runs.",taskId:"AG-1",into:"ai-control-plan",replaces:[],checksPassed:true,at:ago(2),...over});
+  const memory: Record<string,unknown> = {checkedAt:ago(0),notes,links:[...words.map((_,i) => [0,i + 1]).filter(([,b]) => b !== 3),[1,17]],more:0,checked:true,
+    inbox:{on:true,waiting:[waits("p1","fresh-database"),waits("p2","type-check-alone",{kind:"decision",replaces:["Type check"],checksPassed:null,into:null})]}};
+  let status = 200;
+  const calls: string[] = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname.startsWith("/api/cockpit") || pathname.startsWith("/api/memory")) calls.push(`${route.request().method()} ${pathname}`);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/cockpit/memory") return status === 200 ? route.fulfill({json:memory}) : route.fulfill({status,json:{error:status === 403 ? "memory.read required" : "off"}});
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/memory");
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading",{level:1});
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  const names = main.getByRole("group",{name:"Notes",exact:true}).getByRole("button");
+  await expect(title).toHaveText("Memory. Two notes wait for you.");
+  await expect(main).toContainText("Your agents keep 16 notes. Read from Cockpit just now.");
+  await expect(panel("Inbox")).toContainText("1 of 2, from a mission");
+  await expect(panel("Inbox")).toContainText("A shared one makes it fail about once in ten runs.");
+  await expect(panel("Inbox").getByRole("link",{name:"Open the mission"})).toHaveAttribute("href","#/missions/AG-1");
+  await expect(names).toHaveCount(18);
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`memory-${width}.png`),fullPage:true});
+  }
+  await panel("Inbox").getByRole("button",{name:"Next"}).click();
+  await expect(panel("Inbox").locator("dl")).toHaveText("KindDecisionGoes intoA group you pickReplacesType checkChecksNone ran");
+  await main.getByRole("group",{name:"Notes to tidy"}).getByRole("button",{name:"Old 2"}).click();
+  await expect(names).toHaveText(["Deploy steps","Release day"]);
+  await names.first().click();
+  await expect(panel("Deploy steps")).toContainText("No note links to it");
+  await expect(panel("Deploy steps").locator("dl")).toHaveText("Kept inai-control-planLinked toNo other noteChanged2 days ago");
+  await main.getByRole("group",{name:"Notes to tidy"}).getByRole("button",{name:"Old 2"}).click();
+  await main.getByRole("searchbox",{name:"Find a note"}).fill("roll");
+  await names.click();
+  await expect(panel("Rollback")).toContainText("Nobody wrote it yet");
+  await panel("Rollback").getByRole("button",{name:"Back to the inbox"}).click();
+  await expect(panel("Inbox")).toBeVisible();
+  // A bead on the map opens its note too.
+  await main.locator(".memory-map button[title='Backups']").click();
+  await expect(panel("Backups")).toBeVisible();
+  expect([...new Set(calls)]).toEqual(["GET /api/cockpit/memory"]);
+  for (const [code,words] of [[403,"Memory. The notes can’t be read."],[502,"Memory. Cockpit does not answer."],[503,"Memory. The link to Cockpit is off."]] as const) {
+    status = code;
+    await page.reload();
+    await expect(title).toHaveText(words);
+    if (code === 403) await expect(main.getByRole("alert")).toContainText("Add memory.read to its grants");
+  }
+});
