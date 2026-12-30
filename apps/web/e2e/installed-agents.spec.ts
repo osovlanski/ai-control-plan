@@ -258,6 +258,82 @@ test("Tools shows what Cockpit installed, a jar for each kind, and changes nothi
   await expect(main.getByRole("region",{name:"Installed apps"})).toBeVisible();
 });
 
+test("a tool goes off, is removed and is put back, each after a press that says what it does", async ({page}, info) => {
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  const digest = `sha256:${"0".repeat(64)}`;
+  const asset = (id: string, kind: string, targets: string[], over: Record<string,unknown> = {}) => ({
+    id,digest,kind,nativeKind:id.split(":")[0],name:id.split(":")[1],description:"",tags:[],targets,compatibility:{assistants:["claude"]},
+    requirements:{secretRefs:[]},conflicts:[],lineage:{origin:"unknown"},enabled:true,installedAt:at,...over});
+  let assets = [asset("claude-skills:tdd","skill",["claude","cursor","codex"]),asset("claude-skills:ship","skill",["claude"]),
+    asset("claude-hooks:guard","hook",["claude"]),asset("claude-plugins:kit","plugin",["claude"])];
+  let trash: object[] = [], answer = 200, ready = true;
+  const posts: unknown[] = [];
+  const powers = () => ({trash,tools:assets.filter(a => a.kind !== "plugin").map(a => ({id:a.id,actions:[a.enabled ? "disable" : "enable","remove"],keepsOn:a.targets.includes("codex") ? ["codex"] : []}))});
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/registry/assets") return route.fulfill({json:{enabled:true,source:"cockpit",observedAt:at,stale:false,lastFailure:null,assets}});
+    if (pathname === "/api/registry/changes") return route.fulfill({json:{changes:[]}});
+    if (pathname === "/api/cockpit/tools") return ready ? route.fulfill({json:powers()}) : route.fulfill({status:503,json:{error:"Changing tools is not set up on this server"}});
+    if (route.request().method() === "POST") {
+      posts.push([decodeURIComponent(pathname),route.request().postDataJSON()]);
+      if (answer !== 200) return route.fulfill({status:answer,json:{error:"It changed since you read it. Nothing was done."}});
+      if (pathname.endsWith("/disable")) assets = assets.map(a => a.name === "tdd" ? {...a,enabled:false} : a);
+      if (pathname.endsWith("/remove")) { assets = assets.filter(a => a.name !== "guard"); trash = [{id:"claude-hooks:guard-1767000000000",name:"guard",kind:"hook",removedAt:at,assistants:["claude"]}]; }
+      if (pathname.endsWith("/restore")) { trash = []; assets = [...assets,asset("claude-hooks:guard","hook",["claude"])]; }
+      return route.fulfill({json:{ok:true}});
+    }
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/tools");
+  const main = page.getByRole("main");
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  const ask = main.getByRole("group",{name:/\?$/});
+  await main.getByRole("button",{name:"tdd",exact:true}).click();
+  await panel("tdd").getByRole("button",{name:"Turn off"}).click();
+  await expect(ask).toContainText("Turn off tdd?");
+  await expect(ask.getByRole("listitem")).toHaveText(["Claude Code, Cursor will not use it from the next session.","Codex keeps its own copy on."]);
+  await expect(ask.getByRole("button",{name:"Not now"})).toBeFocused();
+  expect(posts).toEqual([]);
+  // A tool that changed meanwhile stays as it is, and the page says so.
+  answer = 409;
+  await ask.getByRole("button",{name:"Turn off"}).click();
+  await expect(main.getByRole("alert")).toHaveText("Can’t turn off tdd: It changed since you read it. Nothing was done.");
+  answer = 200;
+  await panel("tdd").getByRole("button",{name:"Turn off"}).click();
+  await ask.getByRole("button",{name:"Turn off"}).click();
+  await expect(main.getByRole("status")).toHaveText("tdd is off.");
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  await expect(panel("tdd").getByRole("button")).toHaveText(["Turn on","Remove"]);
+
+  await main.getByRole("button",{name:/^Plugins/}).click();
+  await expect(panel("kit")).toContainText("It can’t be changed from here.");
+  await expect(panel("kit").getByRole("button")).toHaveCount(0);
+  await main.getByRole("button",{name:/^Hooks/}).click();
+  await panel("guard").getByRole("button",{name:"Remove"}).click();
+  await expect(ask).toContainText("A hook can be a safety check.");
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`tools-remove-${width}.png`),fullPage:true});
+  }
+  await ask.getByRole("button",{name:"Remove"}).click();
+  await expect(main.getByRole("status")).toHaveText("guard is in the trash.");
+  await expect(main.locator(".tool-trash summary")).toHaveText("In the trash: 1");
+  await expect(main.locator(".tool-trash li")).toContainText("Hook, 60 min ago");
+  await page.screenshot({path:info.outputPath("tools-trash-390.png"),fullPage:true});
+  await main.getByRole("button",{name:"Put guard back"}).click();
+  await expect(main.getByRole("status")).toHaveText("guard is back.");
+  await expect(main.locator(".tool-trash")).toHaveCount(0);
+  expect(posts).toEqual([["/api/cockpit/tools/claude-skills:tdd/disable",{digest}],["/api/cockpit/tools/claude-skills:tdd/disable",{digest}],
+    ["/api/cockpit/tools/claude-hooks:guard/remove",{digest}],["/api/cockpit/trash/claude-hooks:guard-1767000000000/restore",null]]);
+  // Until the server is set up for it, the page only looks.
+  ready = false;
+  await page.reload();
+  await expect(main).toContainText("Changes are made in Cockpit.");
+  await expect(main.getByRole("button",{name:"Turn off"})).toHaveCount(0);
+});
+
 test("Health shows the parts around Cockpit, says what stopped, and starts nothing", async ({page}, info) => {
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
   const job = (name: string, over: Record<string,unknown> = {}) => ({name,installed:true,failed:false,lastRunAt:ago(5),...over});

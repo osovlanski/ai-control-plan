@@ -175,11 +175,15 @@ describe("installed-agent actions", () => {
 
   it("changes nothing in Cockpit under a hold, and does while open", async () => {
     await boot({ registryFederation });
+    // Without a management token there is nothing to call, held or not.
+    expect((await post("/api/cockpit/tools/claude-skills:tdd/remove", { digest })).statusCode).toBe(503);
     const sent = vi.fn(async () => new Response(null, { status: 200 })); vi.stubGlobal("fetch", sent);
     hold();
     refused(await post("/api/installed-agents/diy/disable"));
     refused(await post("/api/installed-agents/diy/install"));
     refused(await post("/api/installed-agents/diy/approve"));
+    refused(await post("/api/cockpit/tools/claude-skills:tdd/remove", { digest }));
+    refused(await post("/api/cockpit/trash/claude-skills:tdd-1767000000000/restore"));
     expect(sent).not.toHaveBeenCalled();
     move("reopen");
     expect((await post("/api/installed-agents/diy/disable")).statusCode).toBe(200);
@@ -236,6 +240,7 @@ const NETWORK: Record<string, Site> = {
   "modules/autopilot-dispatcher.ts": [2, "PORT", "the Git port's own `fetch`"],
   "modules/autopilot-heartbeat.ts": [2, "READ", "says the plane is alive and nothing else; silence under a hold would raise a false alarm"],
   "modules/cockpit-health.ts": [1, "READ", "what Cockpit says about its own parts, on loopback"],
+  "modules/cockpit-manage.ts": [1, "GUARDED", "changes a tool in Cockpit on loopback; the server asks first"],
   "modules/bundle-request.ts": [2, "READ", "renders a bundle in Cockpit on loopback; the start it is for has its own ticket"],
   "modules/decision-model.ts": [1, "SESSION", "judges a tool call of a running session"],
   "modules/decision-typesafe.ts": [3, "SESSION", "judges a tool call of a running session"],
@@ -294,7 +299,7 @@ const EFFECTS: Record<string, Site> = {
   "modules/scheduler.ts": [1, "GUARDED", "the wake's and the tick's quota probes"],
   "packages/adapters/src/openrouter.ts": [1, "PORT", "delegates to the Codex adapter"],
   "plane.ts": [5, "GUARDED", "D-3: the assistant sync at boot asks before each one; four snapshot reads from Cockpit on loopback go on"],
-  "server.ts": [6, "GUARDED", "assistant sync, model refresh, the shadow; the three registry syncs are loopback reads"],
+  "server.ts": [7, "GUARDED", "assistant sync, model refresh, the shadow; the four registry syncs are loopback reads"],
 };
 
 describe("every outbound call site is classified", () => {

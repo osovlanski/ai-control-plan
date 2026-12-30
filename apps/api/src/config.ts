@@ -134,6 +134,8 @@ export interface WorkspaceConfig {
       baseUrl?: string;
       /** Absolute path of Cockpit's registry token file (0600, same uid, not a symlink). */
       tokenPath?: string;
+      /** Absolute path of Cockpit's management token file, with the same rules. Without it the Tools page only looks. */
+      manageTokenPath?: string;
       /** A cached snapshot older than this is reported stale. */
       maxCacheAgeHours?: number;
     };
@@ -694,7 +696,7 @@ export interface ResolvedDecisionsConfig {
 }
 
 export interface ResolvedRegistryConfig {
-  cockpit: { enabled: boolean; baseUrl: string; tokenPath: string; maxCacheAgeHours: number };
+  cockpit: { enabled: boolean; baseUrl: string; tokenPath: string; manageTokenPath?: string; maxCacheAgeHours: number };
 }
 
 export interface ResolvedComposerConfig {
@@ -1368,6 +1370,7 @@ function resolveRegistry(file: WorkspaceConfig["registry"], configPath: string):
     enabled: c.enabled === true,
     baseUrl: c.baseUrl ?? "http://127.0.0.1:8787",
     tokenPath: c.tokenPath ?? "",
+    ...(c.manageTokenPath ? { manageTokenPath: c.manageTokenPath } : {}),
     maxCacheAgeHours: c.maxCacheAgeHours ?? 48,
   };
   const problems: string[] = [];
@@ -1378,6 +1381,8 @@ function resolveRegistry(file: WorkspaceConfig["registry"], configPath: string):
   // Loopback is transport scope; the token is the authentication. Remote Cockpit is not a v1 deployment.
   if (url && (url.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))) problems.push("registry.cockpit.baseUrl must be an http loopback origin");
   if (cockpit.enabled && !isAbsolute(cockpit.tokenPath)) problems.push("registry.cockpit.tokenPath must be an absolute path when enabled");
+  if (cockpit.manageTokenPath && (typeof cockpit.manageTokenPath !== "string" || !isAbsolute(cockpit.manageTokenPath))) problems.push("registry.cockpit.manageTokenPath must be an absolute path");
+  else if (cockpit.manageTokenPath && cockpit.manageTokenPath === cockpit.tokenPath) problems.push("registry.cockpit.manageTokenPath must not be the registry's own token file");
   if (problems.length) throw new Error(`Invalid config at ${configPath}:\n  - ${problems.join("\n  - ")}`);
   return { cockpit };
 }

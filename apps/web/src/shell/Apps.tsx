@@ -6,6 +6,7 @@ import sand from "../assets/apps/sand.webp";
 import teal from "../assets/apps/teal.webp";
 import { api, type AvailableApp, type InstalledApp } from "../api.js";
 import { AppsTabs, registryError } from "./AppsTabs.js";
+import { AskFirst } from "./AskFirst.js";
 import { appLine, approvalFacts, appsHeadline, appWord, otherEffects, REACH, runtimeNames } from "./app-reach.js";
 
 /** The colour only tells neighbours apart. It says nothing about the app. */
@@ -22,18 +23,6 @@ function shelve(apps: readonly InstalledApp[], offers: readonly AvailableApp[]):
     ...offers.filter(o => !apps.some(a => a.id === o.id)).map(offer => ({ id: offer.id, name: offer.name, offer }))];
 }
 
-/** The one press that lets missions use a version: it opens what the press lets in, and the second press does it. */
-function Approve({ what, name, facts, busy, onYes }: { what: "Install" | "Update" | "Approve"; name: string; facts: string[]; busy: boolean; onYes: () => void }) {
-  const [asking, setAsking] = useState(false);
-  if (!asking) return <button type="button" className="btn app-approve" disabled={busy} onClick={() => setAsking(true)}>{busy ? "Working…" : what}</button>;
-  return <div className="app-ask" role="group" aria-label={`${what} ${name}?`}>
-    <strong>{what} {name}?</strong>
-    <ul>{facts.map(f => <li key={f}>{f}</li>)}</ul>
-    <button type="button" className="btn btn-primary" onClick={() => { setAsking(false); onYes(); }}>{what}</button>
-    <button type="button" className="btn" autoFocus onClick={() => setAsking(false)}>Not now</button>
-  </div>;
-}
-
 function AppPanel({ item, saving, busy, onToggle, onApprove }: {
   item: Shelved; saving: boolean; busy: boolean; onToggle: () => void; onApprove: (packageDigest: string, action: "install" | "approve") => void;
 }) {
@@ -47,8 +36,8 @@ function AppPanel({ item, saving, busy, onToggle, onApprove }: {
       {app && <button type="button" className="app-switch" role="switch" aria-checked={app.enabled} aria-label={app.name} disabled={busy} onClick={onToggle}><i aria-hidden="true" /></button>}
     </header>
     <p className="app-line" role="status">{saving ? "Saving…" : line}</p>
-    {offer ? <Approve key={offer.packageDigest} what={offer.update ? "Update" : "Install"} name={`${offer.name} ${offer.version}`} facts={approvalFacts(offer)} busy={busy} onYes={() => onApprove(offer.packageDigest, "install")} />
-      : app && app.enabled && !app.pinned && <Approve key={app.packageDigest} what="Approve" name={`${app.name} ${app.version}`} facts={approvalFacts(app)} busy={busy} onYes={() => onApprove(app.packageDigest, "approve")} />}
+    {offer ? <AskFirst key={offer.packageDigest} what={offer.update ? "Update" : "Install"} name={`${offer.name} ${offer.version}`} facts={approvalFacts(offer)} busy={busy} onYes={() => onApprove(offer.packageDigest, "install")} />
+      : app && app.enabled && !app.pinned && <AskFirst key={app.packageDigest} what="Approve" name={`${app.name} ${app.version}`} facts={approvalFacts(app)} busy={busy} onYes={() => onApprove(app.packageDigest, "approve")} />}
     <div className="app-reach">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         {REACH.map((r, i) => <circle key={r.effect} cx="50" cy="50" r={ring(i)} data-kind={shown.effects.includes(r.effect) ? r.kind : undefined} />).reverse()}

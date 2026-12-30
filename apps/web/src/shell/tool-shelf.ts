@@ -2,7 +2,7 @@
  * What the Tools page says about what Cockpit installed. It reads the plane's copy of Cockpit's list and adds nothing to it:
  * a fact the list does not carry (how often a tool was used, whether an update waits) is not on the page.
  */
-import type { ToolChange, ToolRegistry } from "../api.js";
+import type { ToolAction, ToolChange, ToolPowers, ToolRegistry } from "../api.js";
 
 export type Tool = ToolRegistry["assets"][number];
 export type ToolKind = Tool["kind"];
@@ -40,6 +40,30 @@ export const onShelf = (tools: readonly Tool[], kind: ToolKind, fresh: ReadonlyM
 const ASSISTANT: Record<string, string> = { claude: "Claude Code", "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", copilot: "Copilot" };
 /** The assistants a tool is installed for. Cockpit has two names for Claude Code, and an id this page does not know stays as it is. */
 export const assistants = (tool: Pick<Tool, "targets">): string => [...new Set(tool.targets.map((t) => ASSISTANT[t] ?? t))].join(", ");
+
+export const ACTION: Record<ToolAction, string> = { enable: "Turn on", disable: "Turn off", remove: "Remove" };
+/** What a change does, said before it is made. */
+export function changeFacts(tool: Pick<Tool, "kind" | "targets" | "mcp">, action: ToolAction, keepsOn: readonly string[]): string[] {
+  const stays = assistants({ targets: [...keepsOn] });
+  const loses = assistants({ targets: tool.targets.filter((t) => !keepsOn.includes(t)) }) || "The agents";
+  if (action === "remove") return [
+    `It leaves ${assistants(tool) || "the agents"}.`,
+    ...(tool.kind === "hook" ? ["A hook can be a safety check. What it stopped is no longer stopped."] : []),
+    "It goes to the trash on your server, and you can put it back here.",
+  ];
+  if (action === "disable") return [
+    `${loses} will not use it from the next session.`,
+    ...(stays ? [`${stays} keeps its own copy on.`] : []),
+    ...(tool.kind === "hook" ? ["A hook can be a safety check. What it stopped is no longer stopped."] : []),
+  ];
+  return [
+    `${loses} can use it from the next session.`,
+    ...(tool.mcp?.transport === "remote" ? ["It connects to an address outside."] : tool.kind === "hook" || tool.kind === "mcp_server" ? ["It runs code on your server."] : []),
+  ];
+}
+/** What the trash calls a kind, where the shelves have another word for it. */
+export const trashKind = (kind: string): string => kind === "instruction" ? "Rule" : SHELVES.find((s) => s.kind === kind)?.one ?? "Tool";
+export type Powers = ToolPowers["tools"][number];
 
 /** Two assistants can each have a tool of the same name. Only then the name says whose it is. */
 export const toolLabel = (tool: Tool, shelf: readonly Tool[]): string =>

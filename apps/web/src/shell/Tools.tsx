@@ -3,13 +3,16 @@ import changed from "../assets/orbit/bead-waiting.webp";
 import off from "../assets/orbit/bead-quiet.webp";
 import on from "../assets/orbit/bead-running.webp";
 import globe from "../assets/orbit/still.webp";
-import { api, type ToolRegistry } from "../api.js";
+import { api, type ToolAction, type ToolPowers, type ToolRegistry } from "../api.js";
 import { agoText } from "./agent-room.js";
 import { AppsTabs, registryError } from "./AppsTabs.js";
-import { appOf, assistants, beadLayout, failureText, freshChanges, onShelf, SHELVES, toolLabel, toolOrigin, toolReach, toolsHeadline, toolState, type Fresh, type Tool, type ToolKind, type ToolState } from "./tool-shelf.js";
+import { AskFirst } from "./AskFirst.js";
+import { ACTION, appOf, assistants, beadLayout, changeFacts, failureText, freshChanges, onShelf, SHELVES, toolLabel, toolOrigin, toolReach, toolsHeadline, toolState, trashKind, type Fresh, type Powers, type Tool, type ToolKind, type ToolState } from "./tool-shelf.js";
 
 const BEAD: Record<ToolState, string> = { fresh: changed, on, off };
 const LONG_SHELF = 12;
+/** The page works without the last two: without the changes no bead is blue, and without the powers it only looks. */
+const readAll = () => Promise.all([api.toolRegistry(), api.toolChanges().catch(() => []), api.toolPowers().catch(() => undefined)]);
 
 /** One kind of tool as a jar with a bead for each. What changed lately lies on top, and what is off at the bottom. */
 function Jar({ states }: { states: ToolState[] }) {
@@ -27,7 +30,10 @@ function Jar({ states }: { states: ToolState[] }) {
   </span>;
 }
 
-function ToolPanel({ tool, label, fresh, now }: { tool: Tool; label: string; fresh: Fresh | undefined; now: number }) {
+function ToolPanel({ tool, label, fresh, now, powers, canChange, busy, onChange }: {
+  tool: Tool; label: string; fresh: Fresh | undefined; now: number;
+  powers: Powers | undefined; canChange: boolean; busy: boolean; onChange: (action: ToolAction) => void;
+}) {
   const app = appOf(tool);
   const secrets = tool.requirements.secretRefs.map(s => s.name);
   const reach = toolReach(tool);
@@ -45,32 +51,66 @@ function ToolPanel({ tool, label, fresh, now }: { tool: Tool; label: string; fre
     {app ? <p className="tool-text">Part of the {app} app. <a href="#/apps">Open Apps</a></p>
       : tool.description && <p className="tool-text" dir="auto">{tool.description}</p>}
     <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-warn={v === reach || undefined}>{v}</dd></div>)}</dl>
-    <p className="tool-note">Changes are made in Cockpit.</p>
+    {powers ? <div className="tool-acts">
+      {powers.actions.map(a => <AskFirst key={a} what={ACTION[a]} name={tool.name} facts={changeFacts(tool, a, powers.keepsOn)} busy={busy} onYes={() => onChange(a)} />)}
+    </div> : !app && <p className="tool-note">{canChange ? "It can’t be changed from here." : "Changes are made in Cockpit."}</p>}
   </article>;
 }
 
-/** The Tools page: everything Cockpit installed for the agents, a jar for each kind. It only looks; nothing here changes a tool. */
+function Trash({ items, now, busy, open, onRestore }: { items: ToolPowers["trash"]; now: number; busy: boolean; open: boolean; onRestore: (item: ToolPowers["trash"][number]) => void }) {
+  return <details className="tool-trash" open={open || undefined}>
+    <summary>In the trash: {items.length}</summary>
+    <ul>{items.map(item => <li key={item.id}>
+      <span><bdi>{item.name}</bdi><small>{trashKind(item.kind)}, {agoText(item.removedAt, now)}</small></span>
+      <button type="button" className="btn" disabled={busy} aria-label={`Put ${item.name} back`} onClick={() => onRestore(item)}>Put it back</button>
+    </li>)}</ul>
+  </details>;
+}
+
+/** The Tools page: everything Cockpit installed for the agents, a jar for each kind. What can be changed asks first, and Cockpit does it. */
 export function Tools() {
   const [view, setView] = useState<ToolRegistry>();
   const [fresh, setFresh] = useState<ReadonlyMap<string, Fresh>>(new Map());
+  const [powers, setPowers] = useState<ToolPowers>();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const [removed, setRemoved] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState("");
   const [kind, setKind] = useState<ToolKind>();
   const [picked, setPicked] = useState<string>();
   const [word, setWord] = useState("");
   const names = useId();
+  const show = ([registry, changes, can]: Awaited<ReturnType<typeof readAll>>) => {
+    const at = Date.now();
+    setNow(at);
+    setFresh(freshChanges(changes, at));
+    setPowers(can);
+    setView(registry);
+  };
   useEffect(() => {
     let disposed = false;
-    // The page works without the changes, so a failed read of them only leaves the blue beads out.
-    void Promise.all([api.toolRegistry(), api.toolChanges().catch(() => [])]).then(([registry, changes]) => {
-      if (disposed) return;
-      const at = Date.now();
-      setNow(at);
-      setFresh(freshChanges(changes, at));
-      setView(registry);
-    }).catch((err: Error) => { if (!disposed) setError(registryError(err)); });
+    readAll().then(all => { if (!disposed) show(all); }).catch((err: Error) => { if (!disposed) setError(registryError(err)); });
     return () => { disposed = true; };
   }, []);
+
+  async function change(what: string, done: string, work: () => Promise<unknown>) {
+    setBusy(true);
+    setError("");
+    setSaid("");
+    let failed = "";
+    try { await work(); } catch (err) { failed = `Can’t ${what}: ${err instanceof Error ? err.message : String(err)}`; }
+    // Read again also after a failure: the tool may have changed since the page was opened.
+    try { show(await readAll()); } catch (err) { failed ||= registryError(err as Error); }
+    if (failed) setError(failed); else setSaid(done);
+    setBusy(false);
+  }
+  const changeTool = (tool: Tool, action: ToolAction) => {
+    setPicked(tool.id);
+    if (action === "remove") setRemoved(true);
+    void change(`${ACTION[action].toLowerCase()} ${tool.name}`, action === "remove" ? `${tool.name} is in the trash.` : `${tool.name} is ${action === "enable" ? "on" : "off"}.`,
+      () => api.changeTool(tool.id, action, tool.digest));
+  };
 
   const tools = view?.assets ?? [];
   const shelves = SHELVES.map(s => ({ ...s, tools: onShelf(tools, s.kind, fresh) }));
@@ -93,6 +133,7 @@ export function Tools() {
     </header>
     {error && <p role="alert" className="error">{error}</p>}
     {!view && !error && <p role="status" className="apps-note">Opening the last list from Cockpit.</p>}
+    {said && <p role="status" className="apps-note"><bdi>{said}</bdi></p>}
     {trouble && <p role="status" className="tools-trouble">{trouble}</p>}
     {view && !tools.length && <div className="apps-none"><img className="tools-globe" src={globe} alt="" draggable={false} />
       <p>{!view.enabled ? "Turn the link on in the settings file on your server." : view.observedAt ? "Tools are installed in Cockpit, and show up here." : "The list comes with the next read."}</p></div>}
@@ -124,8 +165,11 @@ export function Tools() {
           </div>
           {!listed.length && <p className="apps-note">No tool fits that.</p>}
         </div>
-        {chosen && <ToolPanel key={chosen.id} tool={chosen} label={toolLabel(chosen, shelf.tools)} fresh={fresh.get(chosen.id)} now={now} />}
+        {chosen && <ToolPanel key={chosen.id} tool={chosen} label={toolLabel(chosen, shelf.tools)} fresh={fresh.get(chosen.id)} now={now}
+          powers={powers?.tools.find(t => t.id === chosen.id)} canChange={!!powers} busy={busy} onChange={action => changeTool(chosen, action)} />}
       </div>}
     </>}
+    {!!powers?.trash.length && <Trash items={powers.trash} now={now} busy={busy} open={removed}
+      onRestore={item => void change(`put ${item.name} back`, `${item.name} is back.`, () => api.restoreTool(item.id))} />}
   </section>;
 }
