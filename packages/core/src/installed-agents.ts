@@ -4,8 +4,15 @@ export interface ReviewedAgent {
   packageDigest: string;
   /** Only reviewed read and write_local tools. Never populated from a manifest. */
   tools: readonly string[];
-  /** The part of `tools` that only reads saved data. These calls, and no others, skip the permission question. */
+  /** The part of `tools` that only reads: saved data, or public pages that the package's own code asks for. These calls skip the permission question. */
   readTools?: readonly string[];
+  /**
+   * The part of `tools` that saves and still skips the question, so that a scheduled run can end with nobody there.
+   * itay answers for each one. It holds for this `packageDigest` only, and never in a read-only run.
+   */
+  unattendedWriteTools?: readonly string[];
+  /** Claude Code's own tools that skip the question in a run that attaches this package. Same rule as `unattendedWriteTools`. */
+  unattendedHostTools?: readonly string[];
   continuesProject?: boolean;
 }
 
@@ -20,6 +27,13 @@ const releases: readonly ReviewedAgent[] = [{
   tools: ["zuzim.spending_summary", "zuzim.cash_flow", "zuzim.portfolio", "zuzim.market_snapshot", "zuzim.news", "zuzim.brief_data",
     "zuzim.import_statement", "zuzim.import_holdings", "zuzim.save_brief"],
   readTools: ["zuzim.spending_summary", "zuzim.cash_flow", "zuzim.portfolio", "zuzim.market_snapshot", "zuzim.news", "zuzim.brief_data"],
+}, {
+  id: "career",
+  packageDigest: "sha256:7807aa6dfbdbbacf2a04475119cc7e03eb1aa0e8f1fcd0c5af2132412ac49e2e",
+  tools: ["career.profile", "career.list_companies", "career.known_jobs", "career.list_applications", "career.search_boards", "career.job_details", "career.save_profile", "career.save_companies", "career.save_application", "career.save_scan"],
+  readTools: ["career.profile", "career.list_companies", "career.known_jobs", "career.list_applications", "career.search_boards", "career.job_details"],
+  unattendedWriteTools: ["career.save_scan"],
+  unattendedHostTools: ["WebSearch"],
 }];
 
 export function reviewedAgentForAsset(assetId: string): ReviewedAgent | undefined {

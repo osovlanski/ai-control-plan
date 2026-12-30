@@ -144,6 +144,19 @@ it("lets only Zuzim's read tools skip the question", () => {
   expect(releases.reviewedAgentForAsset("installed.skill:diy")!.readTools).toBeUndefined();
 });
 
+it("lets only Career save a scan and search the web with nobody there, at the digest itay answered for", () => {
+  const [diy, career] = ["diy", "career"].map(id => releases.reviewedAgentForAsset("installed.skill:" + id)!);
+  // agent-release.mjs keeps these two fields when it writes a newer digest. This line then fails:
+  // look at what changed in save_scan and in the package, ask itay again, and only then change it.
+  expect(career!.packageDigest).toBe("sha256:7807aa6dfbdbbacf2a04475119cc7e03eb1aa0e8f1fcd0c5af2132412ac49e2e");
+  expect(career!.unattendedWriteTools).toEqual(["career.save_scan"]);
+  expect(career!.unattendedHostTools).toEqual(["WebSearch"]);
+  expect(career!.tools).toHaveLength(10);
+  expect(career!.tools.filter(tool => !career!.readTools!.includes(tool)))
+    .toEqual(["career.save_profile", "career.save_companies", "career.save_application", "career.save_scan"]);
+  for (const other of [diy!, zuzim]) expect([other.unattendedWriteTools, other.unattendedHostTools]).toEqual([undefined, undefined]);
+});
+
 it.each([
   ["whole Hebrew word", ["הוצאות"], "סיכום הוצאות החודש", ["הוצאות"]],
   ["prefixed word is another word", ["הוצאות"], "סיכום ההוצאות", []],
