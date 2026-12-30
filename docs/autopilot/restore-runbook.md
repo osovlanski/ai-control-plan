@@ -23,6 +23,19 @@ The copy is integrity-checked and lands in `autopilot.backup.localDir` (default
 `<workspace>/backups`) with a sha256 manifest. Copies older than `keepDays` (7) are pruned. With
 `autopilot.backup.destination: dir:/abs/path` the copy is also put there.
 
+The same command copies the store of every installed agent
+(`~/.cockpit/installed-agents/<id>/*.sqlite`) to `installed-agent.<id>.<store>.<stamp>.sqlite` in the
+same folder and destination, with the same `keepDays`. The newest copy of each store is never pruned.
+A store that cannot be copied does not fail the command, and the unit stays green. It is named under
+`agents.failed` in the output and in an error line of its own:
+
+```sh
+journalctl --user -u aos-backup.service -p err --since -2d     # nothing listed: no store failed
+```
+
+The off-host hook gets the plane's copy only, so the agents' copies do not leave the box unless the
+hook is changed.
+
 ## 2. Restore
 
 1. Stop the plane (`systemctl --user stop agent-plane-operator`, or stop `pnpm dev`). The
@@ -83,3 +96,18 @@ curl -s -X POST -H "Authorization: Bearer $OP" localhost:<port>/api/autopilot/st
 
 The start clears the restore. Add a new window (`POST /api/autopilot/windows`) if the only open
 one is exhausted by the restore.
+
+## 6. Restore one installed agent's store
+
+The plane keeps running and its restore marker is not written. Turn the agent off in Cockpit first, so
+that no mission starts using it meanwhile.
+
+```sh
+pnpm --filter @agent-plane/api backup -- list
+pnpm --filter @agent-plane/api backup -- restore-agent --agent <id> --from latest    # or --from <copy.sqlite>
+```
+
+It refuses while a process holds the store open and when the copy does not match its manifest. The
+current file is moved aside as `<store>.sqlite.pre-restore-<stamp>`, never deleted. An agent with
+several stores needs `--store <name>`. On a new host, install the agent in Cockpit first. Then turn the
+agent on again.

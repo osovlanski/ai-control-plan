@@ -2053,6 +2053,13 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `readTools` is the new, separate list of tools that may run without a question. The host writes it by hand, never from the manifest's `effect`. On Claude Code the PreToolUse hook answers "allow" (a deny rule still wins); on profiled Codex each tool gets `approval_mode="approve"`. It holds in a read-only run too.
 - Only Zuzim has `readTools`. DIY is unchanged by itay's limits, so its tools still ask on Claude Code and still fail on Codex. Zuzim's three write tools also fail on Codex until the plane can relay an MCP question.
 
+## 2026-12-29: the nightly backup also copies the installed agents' stores (SHIPPED)
+
+- `pnpm --filter @agent-plane/api backup` copies every `~/.cockpit/installed-agents/<id>/*.sqlite`, found by folder, and `backup -- restore-agent` puts one back. A failed store never fails the command, because `setup/aos-backup` would then skip the off-host step.
+- The JSON keeps one line `"path":`, the plane's copy: `setup/aos-backup` and `setup/aos-deploy` both read it. The agents' entries use `name`.
+- better-sqlite3 reports the backup of a locked database as finished with 0 pages, and writes no file. Check the page count before trusting a copy.
+- Not done: the off-host hook gets the plane's copy only. The timer runs from the checkout named in `backup.env`, which the automatic installs do not update.
+
 ## 2026-12-29: risk is not difficulty, and a check that could not run is not a failure (SHIPPED)
 
 - `task-size-v4`: high-risk words and `highStakes` no longer make a mission `hard`. It is still never `small`, and hard when its text also says hard work. A review of high-risk work keeps the `hard` row: risk buys a stronger check, not a stronger writer. Approvals read `classifyIntentRisk` as before.
