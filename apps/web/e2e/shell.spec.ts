@@ -89,7 +89,7 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
   }
   // The pages with nothing to show yet open by address, keep Settings marked, and lead back to it.
   const settings = page.getByRole("main").getByRole("region", { name: "Settings" });
-  for (const label of ["Memory", "Routing", "Traces", "Tools"]) {
+  for (const label of ["Memory", "Routing", "Traces"]) {
     await page.evaluate(path => { window.location.hash = `#/${path}`; }, label.toLowerCase());
     await expect(page).toHaveURL(`${h.origin}/#/${label.toLowerCase()}`);
     const workspace = page.getByRole("main").getByRole("region", { name: label });
@@ -102,8 +102,13 @@ test("five destinations, keyboard focus, private draft retention, pages behind S
     await expect(settings.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   }
   await page.goBack();
-  await expect(page.getByRole("main").getByRole("heading", { name: "Tools", exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("heading", { name: "Traces", exact: true, level: 1 })).toBeVisible();
   await page.goForward();
+  // Tools is a tab of Apps. This plane has no Cockpit, and the page says so instead of showing an empty shelf.
+  await nav.getByRole("link", { name: "Apps", exact: true }).click();
+  await page.getByRole("navigation", { name: "Apps pages" }).getByRole("link", { name: "Tools" }).click();
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText("Tools. Cockpit is not connected.");
+  await expect(nav.getByRole("link", { name: "Apps", exact: true })).toHaveAttribute("aria-current", "page");
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   await nav.getByRole("link", { name: "Missions", exact: true }).click();
   await expect(goal).toHaveValue("Keep this private draft while I inspect my workspace");

@@ -30,8 +30,9 @@ describe("public console wiring", () => {
   });
   it("has no More menu and marks Settings while a page behind it is open", () => {
     expect(render("#/overview")).not.toContain("os-nav-more");
-    for (const path of ["#/settings", "#/tools", "#/memory", "#/about"]) expect(render(path)).toContain('href="#/settings" aria-current="page"');
+    for (const path of ["#/settings", "#/memory", "#/about"]) expect(render(path)).toContain('href="#/settings" aria-current="page"');
     expect(render("#/tools")).toContain("<strong>Tools</strong>");
+    expect(render("#/tools")).toContain('href="#/apps" aria-current="page"');
     expect(render("#/missions/AG-123")).toContain('href="#/shell" aria-current="page"');
   });
   it("renders a real Settings page, not the planned-integration placeholder", () => {

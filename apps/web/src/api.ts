@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -357,6 +357,19 @@ export interface InstalledApp {
   toolCount: number;
   effects: string[];
 }
+
+/** `GET /api/registry/assets`: the plane's last copy of the tool list Cockpit keeps. Reading it never asks Cockpit. */
+export interface ToolRegistry {
+  enabled: boolean;
+  /** When the copy was taken. Null while no copy exists. */
+  observedAt: string | null;
+  stale: boolean;
+  /** Why the last read of Cockpit failed, or null after one that worked. */
+  lastFailure: string | null;
+  assets: RegistryAsset[];
+}
+/** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
+export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
 export interface TaskDetail {
   attachedApps?: string[];
@@ -803,6 +816,8 @@ export const api = {
   installedAgents: () => req<InstalledApp[]>("/api/installed-agents"),
   setInstalledAgentEnabled: (id: string, enabled: boolean) =>
     req<{ ok: true }>(`/api/installed-agents/${encodeURIComponent(id)}/${enabled ? "enable" : "disable"}`, { method: "POST" }),
+  toolRegistry: () => req<ToolRegistry>("/api/registry/assets"),
+  toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

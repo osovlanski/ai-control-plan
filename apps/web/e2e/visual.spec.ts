@@ -225,7 +225,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   for (const name of ["Settings", "Memory", "Routing", "Traces", "Tools"]) {
     await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Settings", exact: true }).click();
     if (name !== "Settings") await page.evaluate(path => { window.location.hash = `#/${path}`; }, name.toLowerCase());
-    await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: name === "Tools" ? "Tools. Cockpit is not connected." : name, exact: true, level: 1 })).toBeVisible();
     await shot(`review-${name.toLowerCase()}`, page);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

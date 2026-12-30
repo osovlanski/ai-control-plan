@@ -21,12 +21,6 @@ const WORKSPACES = {
     planned: "A cross-mission timeline and unified external-session usage require correlation and ingestion contracts. Unknown cost and token usage will remain unknown.",
     action: "Choose a mission to trace", href: "#/shell",
   },
-  tools: {
-    title: "Tools", intro: "The capabilities your agents can use.",
-    available: "Cockpit manages installed skills (instructions), plugins (bundles), hooks (lifecycle automation), tools (callable actions) and MCP servers (tool connections). Agents here exposes discovered capability manifests.",
-    planned: "The authenticated capability registry will bring inventory, installation state, permissions, provenance and workspace compatibility into this application. Per-mission attachment and provisioning are not yet available.",
-    action: "Inspect agent capabilities", href: "#/agents",
-  },
 } as const;
 
 /** Where each workspace's primary action goes. Exported so a test can pin the table. */

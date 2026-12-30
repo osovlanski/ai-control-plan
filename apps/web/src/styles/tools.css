@@ -1,0 +1,50 @@
+/* Tools: a jar for each kind, the names in the chosen jar, and one panel. The page frame and its tabs are in apps.css. */
+.tool-jars { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.tool-jars button { --jar: min(118px, 13cqi); display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 10px 4px 12px; border: 0; border-radius: 24px; background: none; color: var(--text); font: inherit; text-align: center; cursor: pointer; transition: background var(--t-fast) var(--ease); }
+:is(.tool-jars, .tool-names) button:hover { background: var(--surface); }
+:is(.tool-jars, .tool-names) button[aria-pressed="true"] { background: var(--surface-2); }
+:is(.tool-jars, .tool-names) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tool-jar { position: relative; display: block; width: var(--jar); height: calc(var(--jar) * 4 / 3); }
+.tool-jar img { position: absolute; display: block; height: auto; aspect-ratio: 1; max-width: none; border-radius: 50%; }
+.tool-jars strong { margin-top: 4px; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.tool-jars small { font-size: 14px; color: var(--text-2); }
+.tool-jars small[data-news] { color: var(--status-scheduled); }
+/* A clear bead shows only by its rim. */
+:is(.tool-jar, .tool-names, .tool-what) img.is-off { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+
+.tools-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 36px; align-items: start; }
+.tool-shelf > .input { min-height: 44px; margin-bottom: 10px; font-size: 16px; }
+.tool-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 8px; max-height: 468px; overflow-y: auto; scrollbar-width: thin; }
+.tool-names button { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 13px; background: none; color: var(--text); font: inherit; font-size: 16px; text-align: start; cursor: pointer; }
+.tool-names button[aria-pressed="true"] { font-weight: 600; }
+.tool-names button:focus-visible { outline-offset: -2px; }
+.tool-names img, .tool-what img { flex: none; width: 20px; height: 20px; border-radius: 50%; }
+.tool-names button > span { min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+
+.tool-panel { padding: 20px 24px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); }
+.tool-what { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2); }
+.tool-panel h2 { margin-top: 4px; font-size: 24px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.tool-text { display: -webkit-box; margin-top: 6px; font-size: 16px; line-height: 1.45; color: var(--text-2); overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+.tool-text a { color: var(--accent); }
+.tool-panel dl { margin: 14px 0 0; }
+.tool-panel dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.4; }
+.tool-panel dt { color: var(--text-2); }
+.tool-panel dd { margin: 0; overflow-wrap: anywhere; }
+.tool-panel dd[data-warn] { color: var(--status-waiting); }
+.tool-note { margin-top: 10px; font-size: 14px; color: var(--text-3); }
+.tools-trouble { width: fit-content; max-width: 100%; padding: 9px 15px; border-radius: 14px; box-shadow: inset 0 0 0 1.5px var(--status-waiting); font-size: 15px; }
+.tools-globe { width: 190px; height: 190px; border-radius: 50%; opacity: .35; }
+
+/* The page's own width decides, not the window's. */
+@container (min-width: 820px) { .tools-body { grid-template-columns: minmax(0, 1fr) minmax(320px, 392px); } }
+@media (max-width: 760px) {
+  .tool-jars { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .tool-jars button { --jar: 84px; padding: 4px 2px 8px; border-radius: 20px; }
+  .tool-jars strong { font-size: 14px; }
+  .tool-jars small { font-size: 13px; }
+  .tool-names { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 4px; max-height: 286px; }
+  .tool-names button { gap: 8px; padding: 6px 8px; font-size: 15px; }
+  .tool-panel { padding: 16px 18px; border-radius: 22px; }
+  .tools-globe { width: 140px; height: 140px; }
+}
+@media (prefers-reduced-motion: reduce) { .tool-jars button { transition: none; } }

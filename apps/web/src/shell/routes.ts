@@ -17,16 +17,16 @@ export type Application = typeof APPLICATIONS[number]["screen"];
 export const MISSIONS = { screen: "shell", label: "Missions", icon: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1 1 21 12ZM8.5 10.5h7M8.5 14h4.5" } as const;
 const app = (screen: Application) => APPLICATIONS.find(a => a.screen === screen)!;
 /**
- * The rail starts with Missions, Apps and Overview, Agents and Settings second. Memory, Routing, Traces, Tools and About stay off the
- * rail: their URLs keep working, Settings links them and Spotlight lists them.
+ * The rail starts with Missions, Apps and Overview, Agents and Settings second. Tools is a tab of Apps. Memory, Routing, Traces
+ * and About stay off the rail too: their URLs keep working, Settings links them and Spotlight lists them.
  */
 export const NAVIGATION = {
   primary: [MISSIONS, app("apps"), app("overview")],
   system: [app("agents"), app("settings")],
   hidden: [app("memory"), app("routing"), app("traces"), app("tools"), app("about")],
 } as const;
-/** Pages that live behind Settings: the rail marks Settings while one of them is open. */
-const BEHIND_SETTINGS: readonly NavScreen[] = NAVIGATION.hidden.map(n => n.screen);
+/** The rail item to mark while a page that is off the rail is open. */
+const RAIL_ITEM = new Map<NavScreen, NavScreen>(NAVIGATION.hidden.map(n => [n.screen, n.screen === "tools" ? "apps" : "settings"]));
 export const MISSION_IDEAS_PATH = "missions/board/ideas";
 /** Recurring missions the plane starts on its own. Under `missions/board/`, so no mission ID is reserved. */
 export const MISSION_SCHEDULED_PATH = "missions/board/scheduled";
@@ -80,7 +80,7 @@ const isMissionsRoute = (route: Route) =>
 export function navigationScreen(route: Route): NavScreen | undefined {
   if (isMissionsRoute(route)) return "shell";
   if (route.screen === "unavailable") return undefined;
-  return BEHIND_SETTINGS.includes(route.screen) ? "settings" : route.screen;
+  return RAIL_ITEM.get(route.screen) ?? route.screen;
 }
 
 /** The page's own name, for the top bar and the document title. */

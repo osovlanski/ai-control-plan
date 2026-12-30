@@ -2096,3 +2096,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - An account belongs to the assistant an attempt was routed to, a pool to the task (`Scheduler.poolRequirement`). A wait that is routed again carries only the pool, and the new route resolves its own account. A start proven not to have entered its provider (a restart, or a refusal at the entry commit) still owes the continuation it carried: `writeReroute` and `parkEntryRefused` keep its target and excluded source.
 - `assertLaunchClaim` ignores an account that only an old wait names when account enforcement is off and the start owns no dispatch. Before, switching enforcement off left such a task unable to be handed over.
 - Before turning it on: Cockpit validates the run estimate at runtime with its vendored schema, and `modelSelection.source` gained `task-clear`. Pin it again there first, or Cockpit refuses the estimate of a clear task. It also needs `models.selection.applyEffort`, which is itay's to turn on.
+
+## 2026-12-30: Cockpit's screens move into the plane, Tools first and read only (SHIPPED)
+
+- itay asked for pages in the plane's own design for everything Cockpit does, and chose the glass jars over a table for Tools. This replaces the roadmap's "do not duplicate Cockpit's tooling UI". Cockpit stays the one place that scans, installs, checks and removes; the plane shows its list and, in later changes, asks it to act.
+- `#/tools` reads only `GET /api/registry/assets` and `/changes`, which are the plane's stored copy. Opening it never asks Cockpit, so it can show a list up to a day old and says when it was read. `#/apps` does sync on every read.
+- The registry carries no usage, no pending update and no MCP approval state, so the page has none of them. A blue bead means the content changed in the last seven days, not that an update waits.
+- Cockpit lists each installed app twice in the registry, its skill and its MCP server. Tools shows both and names the app.
