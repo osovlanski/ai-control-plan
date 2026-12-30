@@ -1,0 +1,36 @@
+/* Usage: fourteen days as columns, the skills used most, and what slowed the work down. The frame is in apps.css, the cards in tools.css.
+   Missions take the accent and the rest a quiet grey, so the two differ in lightness too and the words never carry a colour. */
+.usage-page { --usage-outside: color-mix(in srgb, var(--text-3) 60%, var(--bg-0)); }
+:is([data-theme="mist"], [data-theme="dawn"]) .usage-page { --usage-outside: color-mix(in srgb, var(--text-3) 72%, var(--bg-0)); }
+.usage-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 36px; align-items: start; }
+.usage-main { min-width: 0; }
+.usage-read { min-height: 28px; font-size: 18px; line-height: 1.5; color: var(--text-2); }
+.usage-read b { margin-right: 6px; font-weight: 600; color: var(--text); }
+.usage-plot { position: relative; margin-top: 10px; }
+.usage-top { position: absolute; right: 0; top: 2px; font-size: 14px; color: var(--text-3); }
+.usage-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 240px; padding-top: 22px; border-bottom: 1px solid var(--line-strong); background: linear-gradient(var(--line), var(--line)) 0 21px / 100% 1px no-repeat; }
+.usage-bars button { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 10px 10px 0 0; background: none; cursor: pointer; }
+.usage-bars button[aria-pressed="true"] { background: var(--surface-2); }
+.usage-bars button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.usage-bars i { display: block; flex: none; width: 56%; max-width: 24px; min-height: 3px; background: var(--accent); }
+.usage-bars i:first-child { border-radius: 4px 4px 0 0; }
+:is(.usage-bars, .usage-key) i[data-outside] { background: var(--usage-outside); }
+.usage-ends { display: flex; justify-content: space-between; margin-top: 6px; font-size: 14px; color: var(--text-3); }
+.usage-key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 12px; font-size: 15px; color: var(--text-2); }
+.usage-key span { display: flex; align-items: center; gap: 8px; }
+.usage-key i { flex: none; width: 12px; height: 12px; border-radius: 4px; background: var(--accent); }
+.usage-page h2 { font-size: 20px; font-weight: 600; }
+.usage-tools { margin-top: 30px; }
+.usage-tools ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.usage-tools li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; padding: 8px 0; font-size: 16px; }
+.usage-tools li > span { overflow-wrap: anywhere; }
+.usage-tools li > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-tools li > i { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-2); }
+.usage-tools u { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.usage-slow { display: grid; gap: 12px; }
+.usage-slow h3 { font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.usage-slow article p { margin-top: 5px; font-size: 16px; line-height: 1.45; color: var(--text-2); }
+.usage-slow article a { display: inline-grid; align-items: center; min-height: 44px; margin-bottom: -10px; color: var(--accent); font-size: 16px; }
+@container (min-width: 820px) { .usage-body { grid-template-columns: minmax(0, 1fr) minmax(320px, 392px); } }
+@media (max-width: 760px) { .usage-bars { height: 180px; } }
+@media (forced-colors: active) { .usage-bars i, .usage-key i, .usage-tools u { forced-color-adjust: none; } }

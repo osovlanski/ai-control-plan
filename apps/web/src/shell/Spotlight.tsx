@@ -25,7 +25,7 @@ const destinations: SpotlightDestination[] = [
   { label: "Scheduled missions", href: `#/${MISSION_SCHEDULED_PATH}`, group: "Daily work", keywords: "schedules recurring cron autopilot windows" },
   ...NAVIGATION.system.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System", keywords: "" })),
   ...NAVIGATION.hidden.map(item => ({ label: item.label, href: `#/${item.screen}`, group: "System",
-    keywords: item.screen === "tools" ? "apps cockpit skills plugins hooks mcp servers rules" : item.screen === "memory" ? "settings cockpit notes inbox learned" : item.screen === "health" ? "settings cockpit status connected stopped" : "settings" })),
+    keywords: item.screen === "tools" ? "apps cockpit skills plugins hooks mcp servers rules" : item.screen === "memory" ? "settings cockpit notes inbox learned" : item.screen === "usage" ? "settings cockpit statistics sessions skills slow" : item.screen === "health" ? "settings cockpit status connected stopped" : "settings" })),
 ];
 
 /** Shortcuts that work while Spotlight is open. Alt keeps them clear of typing into the search. */

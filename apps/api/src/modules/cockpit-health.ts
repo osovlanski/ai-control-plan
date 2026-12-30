@@ -83,30 +83,29 @@ export async function askCockpit(baseUrl: string, path: string): Promise<unknown
   } catch { return undefined; }
 }
 
-/** Cockpit's status can take 15 seconds the first time and holds up its other answers, so it is asked last, and one read serves everyone for a minute. */
-export class CockpitHealthReader {
-  private last: { at: number; read: Promise<CockpitHealth | null> } | undefined;
-  constructor(private readonly baseUrl: () => string, private readonly now: () => Date = () => new Date(), private readonly keepMs = 60_000) {}
+/** One answer of Cockpit for everyone, for a minute. Null, for no answer at all, is never kept, so the next page asks again. */
+export class KeptRead<T> {
+  private last: { at: number; read: Promise<T | null> } | undefined;
+  constructor(private readonly ask: () => Promise<T | null>, private readonly now: () => Date = () => new Date(), private readonly keepMs = 60_000) {}
 
-  /** Null when Cockpit answered nothing at all. That is never kept, so the next page asks again. */
-  read(): Promise<CockpitHealth | null> {
+  read(): Promise<T | null> {
     const at = this.now().getTime();
     if (this.last && at - this.last.at < this.keepMs && at >= this.last.at) return this.last.read;
     const entry = { at, read: this.ask() };
     this.last = entry;
     const drop = () => { if (this.last === entry) this.last = undefined; };
-    entry.read.then(health => { if (!health) drop(); }, drop);
+    entry.read.then(answer => { if (!answer) drop(); }, drop);
     return entry.read;
   }
+}
 
-  private async ask(): Promise<CockpitHealth | null> {
-    const get = (path: string) => askCockpit(this.baseUrl(), path);
-    const [garden, usage] = await Promise.all([get("/api/memory/garden"), get("/api/control-plane/usage-import")]);
-    const status = await get("/api/status");
-    if ([garden, usage, status].every(answer => answer === undefined)) return null;
-    return {
-      checkedAt: this.now().toISOString(), jobs: readJobs(status), search: readSearch(status), sources: readSources(status),
-      memory: readMemory(garden), usage: readUsage(usage),
-    };
-  }
+/** Cockpit's status can take 15 seconds the first time and holds up its other answers, so it is asked last. Null when Cockpit answered nothing at all. */
+export async function readCockpitHealth(baseUrl: string, now: Date): Promise<CockpitHealth | null> {
+  const [garden, usage] = await Promise.all([askCockpit(baseUrl, "/api/memory/garden"), askCockpit(baseUrl, "/api/control-plane/usage-import")]);
+  const status = await askCockpit(baseUrl, "/api/status");
+  if ([garden, usage, status].every(answer => answer === undefined)) return null;
+  return {
+    checkedAt: now.toISOString(), jobs: readJobs(status), search: readSearch(status), sources: readSources(status),
+    memory: readMemory(garden), usage: readUsage(usage),
+  };
 }
