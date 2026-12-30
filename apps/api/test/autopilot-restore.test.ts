@@ -90,7 +90,7 @@ describe("backup script module (D-11 local half)", () => {
     writeFileSync(join(local, "notes.txt"), "keep me");
 
     const taken = await takeBackup({ dbPath: rig.config.dbPath, localDir: local, keepDays: 7, destination: directoryDestination(offsite), now });
-    expect(taken.manifest).toMatchObject({ name: "agent-plane-20300101T230000Z.db", integrity: "ok", lastMigration: "081_result_decisions.sql" });
+    expect(taken.manifest).toMatchObject({ name: "agent-plane-20300101T230000Z.db", integrity: "ok", lastMigration: "082_mission_follows.sql" });
     expect(taken.pruned).toEqual(["agent-plane-20291201T000000Z.db"]);
     expect(readdirSync(local).sort()).toEqual(["agent-plane-20300101T230000Z.db", "agent-plane-20300101T230000Z.json", "notes.txt"]);
     expect(readdirSync(offsite).sort()).toEqual(["agent-plane-20300101T230000Z.db", "agent-plane-20300101T230000Z.json"]);
@@ -239,6 +239,9 @@ describe("a restored database fails closed (§C.5)", () => {
     gh.pr(102, "os/gamma", "pub-gamma-lost");
     gh.branches.set("os/delta", gh.commit("someone's branch", base));
     gh.pr(103, "os/delta", null);
+    // A followed mission's own branch is no backlog item: not reported, and never written down as someone else's.
+    gh.branches.set("os/mission-AG-1", gh.commit("a mission's work", base));
+    gh.pr(104, "os/mission-AG-1", null);
     mkdirSync(join(agentRoot, "task_lost"));
     writeFileSync(join(agentRoot, "task_lost", "work.txt"), "unsaved work");
     mkdirSync(join(agentRoot, "acceptance", "acr_leftover"));

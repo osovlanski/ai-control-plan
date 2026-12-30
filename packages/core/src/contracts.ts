@@ -336,7 +336,10 @@
 // (`{ runId }`) completes the mission and keeps that it was taken with failed checks; `POST /api/tasks/:id/result/fix` (`{ runId, note }`) continues
 // the same work with what to fix (`commands.write`, and only for the pause `verification_failed`). `GET /api/tasks/:id` gains `resultDecisions`, and
 // for a credential with `approvals.read` `approvalAnswers`: how each thing the agent asked for was answered.
-export const CONTROL_PLANE_API_VERSION = "2.81";
+// 2.82 (additive, migration 082): following a mission until its pull request is merged, off until a person turns it on.
+// `GET /api/tasks/:id/follow` (`tasks.read`), `POST /api/tasks/:id/follow` and `POST /api/tasks/:id/follow/stop` (`commands.write`).
+// When the mission ended and its own checks passed, the plane pushes `os/mission-<id>` and opens a draft pull request. It never merges.
+export const CONTROL_PLANE_API_VERSION = "2.82";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -466,6 +469,32 @@ export interface InstalledVersion {
   newest: VersionChange | null;
   /** Null where no automatic update is set up. */
   updates: VersionUpdates | null;
+}
+
+/**
+ * Why a followed mission waits for the owner (2.82). `unsure`: a pull request was asked for and GitHub's answer was lost;
+ * it is never asked for again, only looked for.
+ */
+export type MissionFollowReason =
+  | "mission_failed" | "own_checks_failed" | "not_checked" | "no_changes" | "workflow_files" | "other_start" | "not_set_up"
+  | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure";
+/** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
+export interface MissionFollow {
+  state: "waiting" | "opening" | "checks" | "fixing" | "your-turn" | "merged" | "closed" | "stopped";
+  /** Only with `your-turn`. */
+  reason?: MissionFollowReason;
+  pullRequest?: { repo: string; number: number; url: string };
+  startedAt: string;
+  updatedAt: string;
+}
+export interface MissionFollowView {
+  canFollow: boolean;
+  /** Why it cannot be followed: no repository, the server is not set up for that repository, or the mission is not work of its own. */
+  why?: "no_repository" | "not_set_up" | "autopilot" | "review";
+  /** Whether whoever reads this may turn it on and off. */
+  canChange: boolean;
+  /** Null: nobody turned it on. */
+  follow: MissionFollow | null;
 }
 
 /** The credential the MCP service holds (docs/adr/mcp-connector.md D-C): read, create, start. Nothing else. */
