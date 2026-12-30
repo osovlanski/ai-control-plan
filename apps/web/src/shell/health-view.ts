@@ -2,8 +2,9 @@
  * What the Health page says about each part that hangs on Cockpit. A part it has no answer for is "unknown", never fine,
  * and a key that is only in place is not called working: nobody tried it.
  */
-import type { CockpitHealth, ToolRegistry } from "../api.js";
+import { ApiError, type CockpitHealth, type ToolRegistry } from "../api.js";
 import { agoText } from "./agent-room.js";
+import { registryError } from "./AppsTabs.js";
 import { failureText } from "./tool-shelf.js";
 
 export type PartState = "ok" | "look" | "stopped" | "off" | "unknown";
@@ -115,3 +116,15 @@ export const ringSpot = (i: number, of: number, radius: number): { x: number; y:
   const angle = (i / of) * 2 * Math.PI - Math.PI / 2;
   return { x: 50 + Math.cos(angle) * radius, y: 48 + Math.sin(angle) * radius };
 };
+
+/** The headline of a page that Cockpit left without an answer, or undefined when something else went wrong. */
+export const cockpitDown = (error: Error): string | undefined => !(error instanceof ApiError) ? undefined
+  : error.status === 503 ? "The link to Cockpit is off." : error.status === 502 ? "Cockpit does not answer." : undefined;
+/** What to do about a page of Cockpit's that could not be read, or null when the headline says it all. */
+export function cockpitTrouble(error: Error, grant: string, what: string): string | null {
+  if (!(error instanceof ApiError)) return registryError(error);
+  if (error.status === 502) return null;
+  if (error.status === 503) return "It is turned on in the settings file on your server.";
+  if (error.status === 403 && error.message === `${grant} required`) return `This sign-in may not read ${what}. Add ${grant} to its grants in the settings file on your server, and restart.`;
+  return registryError(error);
+}

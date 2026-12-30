@@ -168,7 +168,7 @@ test.describe("with the capability off", () => {
     const page = await h.openApp(context);
     // Nothing to show, so Settings does not offer the page; its address still works.
     await page.goto(`${h.origin}/#/settings`);
-    await expect(page.getByRole("region", { name: "More pages" }).getByRole("link")).toHaveText(["About", "Memory", "Health"]);
+    await expect(page.getByRole("region", { name: "More pages" }).getByRole("link")).toHaveText(["About", "Memory", "Usage", "Health"]);
     await page.goto(`${h.origin}/#/traces`);
     await expect(page.getByRole("heading", { name: "Traces" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Delivery recovery" })).toHaveCount(0);

@@ -408,6 +408,20 @@ export interface CockpitMemory {
     replaces: string[]; checksPassed: boolean | null; at: string | null;
   }> } | null;
 }
+/**
+ * `GET /api/cockpit/usage` (API 2.74): the last 14 days, oldest first, in the workspace's own days. `outside` counts Claude Code
+ * sessions that the plane did not start. A part Cockpit did not answer for is null. 502 when it is silent, 503 while the link is off.
+ */
+export interface CockpitUsage {
+  checkedAt: string;
+  days: Array<{ date: string; missions: number; outside: number | null }>;
+  missions: number;
+  outside: number | null;
+  /** More ran outside than Cockpit gives. */
+  atLeast: boolean;
+  tools: Array<{ name: string; kind: "skill" | "plugin"; uses: number }> | null;
+  findings: Array<{ kind: "repeats" | "denied" | "unused-tools" | "unused-servers" | "slow-hooks" | "long-instructions" | "instructions-differ" | "one-model"; n: number; name?: string }> | null;
+}
 /** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
@@ -864,6 +878,7 @@ export const api = {
   toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
   cockpitHealth: () => req<CockpitHealth>("/api/cockpit/health"),
   cockpitMemory: () => req<CockpitMemory>("/api/cockpit/memory"),
+  cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

@@ -370,3 +370,62 @@ test("Memory shows what waits and every note on a map, and changes nothing", asy
     if (code === 403) await expect(main.getByRole("alert")).toContainText("Add memory.read to its grants");
   }
 });
+
+test("Usage sets missions beside the sessions outside, day by day, and starts nothing", async ({page}, info) => {
+  const counts = [[1,0],[2,1],[0,0],[3,2],[4,1],[2,0],[1,3],[0,1],[5,2],[3,1],[2,0],[4,2],[6,1],[2,1]] as const;
+  const days = counts.map(([missions,outside],i) => ({date:new Date(Date.UTC(2026,11,17 + i)).toISOString().slice(0,10),missions,outside}));
+  const usage: Record<string,unknown> = {checkedAt:new Date().toISOString(),days,missions:31,outside:15,atLeast:false,
+    tools:[["review","plugin",31],["plan-first","skill",22],["ship","skill",14],["debug","skill",9],["write-tests","skill",6],["a-very-long-skill-name-that-someone-gave-to-a-small-skill","skill",2]].map(([name,kind,uses]) => ({name,kind,uses})),
+    findings:[{kind:"repeats",n:11,name:"shop"},{kind:"denied",n:6},{kind:"unused-tools",n:8},{kind:"one-model",n:88,name:"claude-opus-4"}]};
+  let status = 200;
+  const calls: string[] = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname.startsWith("/api/cockpit")) calls.push(`${route.request().method()} ${pathname}`);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/cockpit/usage") return status === 200 ? route.fulfill({json:usage}) : route.fulfill({status,json:{error:status === 403 ? "telemetry.read required" : "off"}});
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/usage");
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading",{level:1});
+  const chart = main.getByRole("region",{name:"Day by day"});
+  const bars = chart.getByRole("group",{name:"Days"}).getByRole("button");
+  await expect(title).toHaveText("Usage. 31 missions, and 15 sessions outside.");
+  await expect(main).toContainText("The last 14 days. Read from Cockpit just now.");
+  await expect(bars).toHaveCount(14);
+  await expect(chart).toContainText("Today 2 missions, 1 session outside.");
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // The fullest day is higher than the first, and no column leaves the chart.
+    const box = async (i: number) => (await bars.nth(i).locator("i").first().boundingBox())!;
+    const [first,fullest,plot] = [await box(0),await box(12),(await bars.nth(12).boundingBox())!];
+    expect(fullest.y).toBeLessThan(first.y);
+    expect(fullest.y).toBeGreaterThanOrEqual(plot.y - 3);
+    await page.screenshot({path:info.outputPath(`usage-${width}.png`),fullPage:true});
+  }
+  await bars.nth(3).click();
+  await expect(chart).toContainText("Sunday 20 Dec 3 missions, 2 sessions outside.");
+  await page.keyboard.press("ArrowLeft");
+  await expect(bars.nth(2)).toBeFocused();
+  await expect(chart).toContainText("Saturday 19 Dec Nothing ran.");
+  await expect(main.getByRole("region",{name:"Used most"}).getByRole("listitem").first()).toHaveText("review31 uses");
+  const slow = main.getByRole("region",{name:"What slowed you down"}).getByRole("article");
+  await expect(slow.getByRole("heading")).toHaveText(["A session in shop kept failing","6 steps were refused","8 skills never used","claude-opus-4 did 88% of the work"]);
+  await expect(slow.getByRole("link",{name:"Open Tools"})).toHaveAttribute("href","#/tools");
+  await expect(main.getByRole("article").getByRole("button")).toHaveCount(0);
+  Object.assign(usage,{outside:null,days:days.map(d => ({...d,outside:null})),tools:null,findings:[]});
+  await page.reload();
+  await expect(title).toHaveText("Usage. 31 missions ran.");
+  await expect(main).toContainText("Cockpit did not give its sessions, so only missions are here.");
+  await expect(main).toContainText("Cockpit did not say which skills ran.");
+  expect([...new Set(calls)]).toEqual(["GET /api/cockpit/usage"]);
+  for (const [code,words] of [[403,"Usage. The numbers can’t be read."],[502,"Usage. Cockpit does not answer."],[503,"Usage. The link to Cockpit is off."]] as const) {
+    status = code;
+    await page.reload();
+    await expect(title).toHaveText(words);
+    if (code === 403) await expect(main.getByRole("alert")).toContainText("Add telemetry.read to its grants");
+  }
+  await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Settings",exact:true})).toHaveAttribute("aria-current","page");
+});

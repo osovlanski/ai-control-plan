@@ -20,6 +20,7 @@ function morePages(workspace: Workspace | null) {
   return [
     { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result." },
     { href: "#/memory", label: "Memory", text: "The notes your agents keep, and new ones that wait for you." },
+    { href: "#/usage", label: "Usage", text: "What ran as missions, what ran outside, and what slowed it down." },
     { href: "#/health", label: "Health", text: "What hangs on Cockpit, and what stopped." },
     ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
   ];

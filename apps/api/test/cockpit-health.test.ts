@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CockpitHealthReader, readJobs, readMemory, readSearch, readSources, readUsage } from "../src/modules/cockpit-health.js";
+import { KeptRead, readCockpitHealth, readJobs, readMemory, readSearch, readSources, readUsage } from "../src/modules/cockpit-health.js";
 import type { RegistryFederation } from "../src/modules/registry-federation.js";
 import { bootRig } from "./helpers/composer-cockpit.js";
 
@@ -44,7 +44,7 @@ it("asks Cockpit once a minute, and again at once after no answer", async () => 
     if (!up) throw new TypeError("fetch failed");
     return url.pathname === "/api/status" ? new Response("busy", { status: 503 }) : Response.json(url.pathname === "/api/memory/garden" ? garden : usage);
   }));
-  const reader = new CockpitHealthReader(() => "http://127.0.0.1:4100", () => new Date(at));
+  const reader = new KeptRead(() => readCockpitHealth("http://127.0.0.1:4100", new Date(at)), () => new Date(at));
   expect(await reader.read()).toBeNull();
   up = true;
   const [one, two] = await Promise.all([reader.read(), reader.read()]);

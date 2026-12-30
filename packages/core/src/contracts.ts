@@ -315,7 +315,9 @@
 // only, null for a part that could not be read, and 502 when Cockpit answers nothing.
 // 2.73 (additive, no migration): `GET /api/cockpit/memory` (`memory.read`) answers the notes Cockpit keeps (name, description,
 // links, place on the map, what to tidy; never a note's text or path) and the memory proposals that wait there for a person.
-export const CONTROL_PLANE_API_VERSION = "2.73";
+// 2.74 (additive, no migration): `GET /api/cockpit/usage` (`telemetry.read`) answers, for each of the last 14 days, the missions that
+// ran and the Claude Code sessions Cockpit saw outside the plane, with the tools used most and what slowed the sessions down.
+export const CONTROL_PLANE_API_VERSION = "2.74";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

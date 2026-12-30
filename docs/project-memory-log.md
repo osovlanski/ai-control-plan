@@ -2136,3 +2136,13 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A note goes out by its name, its one line and its links. Its text, its file and its folder stay in Cockpit: the folder is turned into the repository's name first. Past 400 notes the indexes and the most linked are drawn, and the page says how many are not.
 - The map is a picture. The list of names under it does the same and is what a keyboard and a screen reader use.
 - Keeping a proposal or throwing it away stays in Cockpit until the management contract with its own token.
+
+## 2026-12-30: Usage sets missions beside the sessions outside them, read only (SHIPPED)
+
+- `#/usage` is reached from Settings. `GET /api/cockpit/usage` (API 2.74) puts the plane's own runs beside three reads that Cockpit already served: `/api/retro/sessions`, `/skills` and `/summary`, each for 14 days. Nothing changed in Cockpit.
+- It takes `telemetry.read`, because it says what was used and how much. A remote browser session holds it only when `api.remote.grants` lists it, like `memory.read` for Memory. The page names the missing grant.
+- The two are counts, not hours: a session's length holds the time it stood idle. A mission counts once on each day a run of it started. A session is not outside when it is a run's own (`provider_session_ref`) or worked in one of the plane's folders, so reviews and judges are left out.
+- Cockpit gives at most 200 sessions, those with the most trouble first. At 200 the page says that more ran.
+- Cockpit reads Claude Code's records of its own Unix user. Missions that run as the agents' user are counted from the plane, but their skills are not in "Used most".
+- Cockpit's findings hold folders, branches and prompts. The plane keeps a known kind, a number and at most a repository's or a model's name, and says it in its own words. A finding that someone skipped in Cockpit is left out.
+- The mockup's "Make it a mission" and "Skip" wait for the management contract.

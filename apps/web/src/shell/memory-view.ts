@@ -1,7 +1,6 @@
 /** What the Memory page says about the notes Cockpit keeps. A read that failed is said, never shown as an empty shelf. */
-import { ApiError, type CockpitMemory } from "../api.js";
-import { registryError } from "./AppsTabs.js";
-import { NUMBER, things } from "./health-view.js";
+import type { CockpitMemory } from "../api.js";
+import { cockpitDown, cockpitTrouble, NUMBER, things } from "./health-view.js";
 
 export type Note = NonNullable<CockpitMemory["notes"]>[number];
 export type Waiting = NonNullable<CockpitMemory["inbox"]>["waiting"][number];
@@ -24,7 +23,7 @@ export function fits(notes: readonly Note[], word: string, group: Tidy | undefin
 }
 
 export function memoryHeadline(memory: CockpitMemory | undefined, error: Error | undefined): string {
-  if (error) return error instanceof ApiError && error.status === 503 ? "The link to Cockpit is off." : error instanceof ApiError && error.status === 502 ? "Cockpit does not answer." : "The notes can’t be read.";
+  if (error) return cockpitDown(error) ?? "The notes can’t be read.";
   if (!memory) return "Asking Cockpit";
   const n = memory.inbox?.waiting.length ?? 0;
   if (n) return `${NUMBER[n] ?? n} ${n === 1 ? "note waits" : "notes wait"} for you.`;
@@ -33,14 +32,7 @@ export function memoryHeadline(memory: CockpitMemory | undefined, error: Error |
   return kept === undefined ? "Cockpit did not give its notes." : kept ? `${things(kept, "note")} kept.` : "No notes yet.";
 }
 
-/** What to do about a page that could not be read, or null when the headline says it all. */
-export function memoryTrouble(error: Error): string | null {
-  if (!(error instanceof ApiError)) return registryError(error);
-  if (error.status === 502) return null;
-  if (error.status === 503) return "It is turned on in the settings file on your server.";
-  if (error.status === 403 && error.message === "memory.read required") return "This sign-in may not read notes. Add memory.read to its grants in the settings file on your server, and restart.";
-  return registryError(error);
-}
+export const memoryTrouble = (error: Error): string | null => cockpitTrouble(error, "memory.read", "notes");
 
 /** Beads on the map: smaller when there are many, and an index is larger than its notes. */
 export const beadSize = (kind: Note["kind"], of: number): number => {
