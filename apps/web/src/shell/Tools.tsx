@@ -95,7 +95,7 @@ export function Tools() {
     {!view && !error && <p role="status" className="apps-note">Opening the last list from Cockpit.</p>}
     {trouble && <p role="status" className="tools-trouble">{trouble}</p>}
     {view && !tools.length && <div className="apps-none"><img className="tools-globe" src={globe} alt="" draggable={false} />
-      <p>{!view.enabled ? "The link is switched on in the settings file on your server." : view.observedAt ? "Tools are installed in Cockpit, and show up here." : "The list comes with the next read."}</p></div>}
+      <p>{!view.enabled ? "Turn the link on in the settings file on your server." : view.observedAt ? "Tools are installed in Cockpit, and show up here." : "The list comes with the next read."}</p></div>}
     {tools.length > 0 && <>
       <div className="tool-jars" role="group" aria-label="Kinds of tools">
         {shelves.map(s => {
