@@ -17,15 +17,19 @@ export function profileSettingsFor(run: RunSpec) {
     : codexPermissions(run.permissionPolicy);
   const config = codexProfileConfig(undefined, p.launch, p.root);
   // Codex asks before every MCP call and this path relays no MCP question, so it refuses them all.
-  // Only host-reviewed read tools are allowed ahead. Quoted, because the tool name holds a dot.
-  const readTools = Object.entries(p.launch.mcpServers ?? {}).flatMap(([name, server]) =>
-    (codexInstalledServer(server)?.readTools ?? []).map(tool => `mcp_servers.${name}.tools.${JSON.stringify(tool)}.approval_mode="approve"`));
+  // Only host-reviewed tools are allowed ahead: the read tools, and outside a read-only run the few
+  // that save with nobody there. Quoted, because the tool name holds a dot.
+  const allowedAhead = Object.entries(p.launch.mcpServers ?? {}).flatMap(([name, server]) => {
+    const release = codexInstalledServer(server);
+    return [...release?.readTools ?? [], ...(run.permissionPolicy.mode === "read-only" ? [] : release?.unattendedWriteTools ?? [])].map(tool =>
+      `mcp_servers.${name}.tools.${JSON.stringify(tool)}.approval_mode="approve"`);
+  });
   const lines = codexConfigArgs({ ...config, cli_auth_credentials_store: "file", forced_login_method: "chatgpt",
     // ChatGPT login otherwise adds codex_apps outside the pinned MCP inventory.
     features: { apps: false },
     approval_policy: approvalPolicy, approvals_reviewer: "user", sandbox_mode: sandboxMode,
     sandbox_workspace_write: { network_access: false } })
-    .filter((_, i) => i % 2 === 1).concat(readTools);
+    .filter((_, i) => i % 2 === 1).concat(allowedAhead);
   return {
     prelude: Buffer.from(lines.join("\n") + "\n").toString("base64") + "\n",
     params: { sandbox: sandboxMode, approvalPolicy, approvalsReviewer: "user", ephemeral: true },
