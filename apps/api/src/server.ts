@@ -88,6 +88,7 @@ import { availableApps, installedAppCards, installedPairs, reconcileAgentSchedul
 import { readBounded, RegistryFederation } from "./modules/registry-federation.js";
 import { isFindId, readCockpitFind, readCockpitFinds } from "./modules/cockpit-finds.js";
 import { KeptRead, readCockpitHealth } from "./modules/cockpit-health.js";
+import { readCockpitInstructions } from "./modules/cockpit-instructions.js";
 import { readCockpitMemory } from "./modules/cockpit-memory.js";
 import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
@@ -797,6 +798,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
     if (!isFindId(req.params.id)) return reply.code(404).send({ error: "find not found" });
     return await readCockpitFind(config.registry.cockpit.baseUrl, req.params.id) ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
+
+  // API 2.76: the instructions a person wrote once, and the file each agent reads them from.
+  app.get("/api/cockpit/instructions", registryRead, async (_req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    return await readCockpitInstructions(config.registry.cockpit.baseUrl, now()) ?? reply.code(502).send({ error: "Cockpit did not answer" });
   });
 
   // API 2.74: missions beside the Claude Code sessions that ran outside the plane. Counts of what was used, so `telemetry.read`.

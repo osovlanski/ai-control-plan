@@ -2154,3 +2154,12 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A find's page is a link only when it is https, and without its query.
 - The score is the search's own, out of 15. It is not a safety check. Cockpit keeps no result of its check, so the page says that none was made.
 - Not here: Cockpit's search by a sentence (`POST /api/discover`), because it runs Claude and uses the plan's limit, and the check, install and dismiss buttons. They wait for the management contract.
+
+## 2026-12-30: Instructions shows which part goes to which agent's file, read only (SHIPPED)
+
+- `#/instructions` is the fourth tab of Apps, and the last of the read-only pages. `GET /api/cockpit/instructions` (API 2.76, `registry.read`) is Cockpit's `/api/context`. Nothing changed in Cockpit.
+- A place is every project, or one repository by its name. Cursor has a rule file for each part, so its files are one row in the state that most needs a person: edited by hand, then behind, not written, left over.
+- The text of a part or a file, its folder and Cockpit's own error text stay in Cockpit. An unreadable part goes by its file's name.
+- While no part is written, the plane also asks `/api/context/importable` and names the files the agents have now, so the empty page says where to start.
+- The lines are a picture. The buttons on both sides say the same: a file says what it is made of, and a part says who reads it.
+- Not here: the difference in a file, keeping an edit and writing a file. They wait for the management contract.
