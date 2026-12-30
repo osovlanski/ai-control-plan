@@ -39,6 +39,17 @@ test("About supports keyboard navigation, history and direct reload without star
   await expect(path.getByRole("button")).toHaveText(["Prompt", "Routing", "Execution", "Verification", "Result"]);
   await path.getByRole("button", { name: "Result" }).click();
   await expect(main.getByRole("region", { name: /^Result: / })).toContainText("skipped checks are not passing checks");
+  await main.getByRole("button", { name: "Why use it" }).click();
+  await expect(title).toHaveText("About Agentic OS. Same agents, fewer handovers.");
+  const ways = main.getByRole("list", { name: "One job, three ways" });
+  await expect(ways.getByRole("button")).toHaveText(["One tool2 stops for you", "Two tools, by hand5 stops for you", "With Agentic OS3 stops for you"]);
+  await expect(main.getByRole("region", { name: /^With Agentic OS: / })).toContainText("Merging stays with you.");
+  await ways.getByRole("button", { name: /^One tool/ }).press("Enter");
+  await expect(main.getByRole("region", { name: /^One tool: / })).toContainText("Enough for a question or a small change.");
+  // The whole row takes the press, its pictures too.
+  const box = (await ways.getByRole("list", { name: "Two tools, by hand, stop by stop" }).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(main.getByRole("region", { name: /^Two tools, by hand: / })).toBeVisible();
   await page.reload();
   await expect(title).toHaveText("About Agentic OS. Four layers.");
   await page.getByRole("navigation", { name: "System", exact: true }).getByRole("link", { name: "Agents", exact: true }).click();
@@ -89,6 +100,21 @@ test("About reads what is on from the plane, and stays readable across desktop a
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
     await page.screenshot({ path: info.outputPath(`about-${width}.png`), fullPage: true });
+  }
+  await article.getByRole("button", { name: "Why use it" }).click();
+  const hands = article.getByRole("region", { name: "Off your hands" });
+  await expect(hands.getByRole("list", { name: "Who does it here" }).getByRole("button")).toHaveCount(6);
+  await hands.getByRole("button", { name: /^Kernel/ }).click();
+  await hands.getByRole("button", { name: "Second reader, Off here" }).click();
+  await expect(hands.getByRole("status")).toContainText("It needs Claude Code and Codex");
+  // This plane has no Composer and no running Autopilot, and their signs say so.
+  await expect(hands.getByRole("button", { name: /^Autopilot.*Off here/ })).toBeVisible();
+  await hands.getByRole("button", { name: /^Composer.*Off here/ }).click();
+  await expect(hands.getByRole("button", { name: "Fitting skills, Off here" })).toBeVisible();
+  for (const width of [1440, 900, 760, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`about-why-${width}.png`), fullPage: true });
   }
   expect(errors).toEqual([]);
 });

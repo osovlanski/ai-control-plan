@@ -32,6 +32,7 @@ if (!publicReadOnlyMode) registerAppShell();
 import "./styles/applications.css";
 import "./styles/agents.css";
 import "./styles/apps.css";
+import "./styles/tools.css";
 import "./styles/settings.css";
 import "./styles/mission-shell.css";
 

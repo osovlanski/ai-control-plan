@@ -42,7 +42,7 @@ describe("application routes", () => {
     expect(screenLabel(scheduled)).toBe("Missions");
     expect(readRoute("#/missions/scheduled")).toMatchObject({ screen: "mission", taskId: "scheduled" });
   });
-  it("puts five destinations on the rail and every other application behind Settings, each exactly once", () => {
+  it("puts five destinations on the rail and every other application behind Settings or Apps, each exactly once", () => {
     const screens = [...NAVIGATION.primary, ...NAVIGATION.system, ...NAVIGATION.hidden].map(n => n.screen);
     expect(screens).toEqual(["shell", "apps", "overview", "agents", "settings", "memory", "routing", "traces", "tools", "about"]);
     expect(NAVIGATION.primary.map(n => n.screen)).toEqual(["shell", "apps", "overview"]);
@@ -52,7 +52,8 @@ describe("application routes", () => {
     expect(navigationScreen(readRoute("#/shell/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions/AG-123"))).toBe("shell");
     expect(navigationScreen(readRoute("#/missions"))).toBe("shell");
-    for (const hidden of ["#/memory", "#/routing", "#/traces", "#/tools", "#/about"]) expect(navigationScreen(readRoute(hidden))).toBe("settings");
+    for (const hidden of ["#/memory", "#/routing", "#/traces", "#/about"]) expect(navigationScreen(readRoute(hidden))).toBe("settings");
+    expect(navigationScreen(readRoute("#/tools"))).toBe("apps");
     expect(navigationScreen(readRoute("#/nope"))).toBeUndefined();
   });
   it("names each page by itself, not by the rail item that is marked", () => {

@@ -7,7 +7,6 @@ const TABLE: Array<[Application, string, string]> = [
   ["memory", "Open Overview", "#/overview"],
   ["routing", "Preview a mission route", "#/shell"],
   ["traces", "Choose a mission to trace", "#/shell"],
-  ["tools", "Inspect agent capabilities", "#/agents"],
 ];
 
 describe("system screen action buttons", () => {

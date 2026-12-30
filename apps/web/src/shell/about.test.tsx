@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Assistant, AssistantLifecycle, RuntimeCatalog, Workspace } from "../api.js";
-import { About, LayerPanel } from "./About.js";
-import { LAYER_NAMES, layerParts, type LayerName, type PlaneReads } from "./about-layers.js";
+import { About, LayerPanel, Why } from "./About.js";
+import { HELPER_NAMES, LAYER_NAMES, helperParts, layerParts, type HelperName, type LayerName, type PlaneReads } from "./about-layers.js";
 
 const lifecycle = (auth: AssistantLifecycle["auth"]["state"], effective = true): AssistantLifecycle => ({
   schemaVersion: "1", catalogued: true, configured: true, installed: { state: "present" }, auth: { state: auth },
@@ -73,5 +73,38 @@ describe("The About page", () => {
     expect(html).toContain('aria-label="Autopilot, Off here"');
     expect(html).toContain("</i>Only watches</li>");
     expect(html).not.toContain("Not built yet");
+  });
+
+  it("counts your stops from the stops it draws, and keeps the reviewer unnamed where the plane picks it", () => {
+    const html = renderToStaticMarkup(<Why read={read} />);
+    const rows = html.split('<button type="button" aria-pressed=').slice(1, 4).map(row => row.split("</ol>")[0]!);
+    expect(rows.map(row => [/<small>(\d+) stops for you/.exec(row)?.[1], row.split('data-who="you"').length - 1])).toEqual([["2", 2], ["5", 5], ["3", 3]]);
+    expect(rows[1]).toContain("Astra reviews");
+    expect(rows[2]).not.toMatch(/Astra|Opus/);
+    expect(rows[2]!.split('data-loops="true"').length - 1).toBe(3);
+  });
+});
+
+describe("What moves off your hands", () => {
+  const helper = (name: HelperName, from: PlaneReads) => Object.fromEntries(helperParts(name, from).map(p => [p.name, p]));
+  it("calls the second reader on only when both vendors can work here", () => {
+    expect(helper("Kernel", read)["Second reader"]).toMatchObject({ state: "off", text: expect.stringContaining("Codex can't work here now") });
+    expect(helper("Kernel", { ...read, assistants: [agent("a", "anthropic", "ok"), agent("b", "openai", "ok")] })["Second reader"]).toEqual({ name: "Second reader", state: "on", text: "You approve once, and another vendor's agent reviews the finished work." });
+    expect(helper("Kernel", none)["Second reader"]!.state).toBe("unread");
+  });
+  it("takes a limit, a later return, the Composer and Autopilot from the plane", () => {
+    const seen = (from: PlaneReads) => [helper("Kernel", from)["Hitting a limit"], helper("Kernel", from)["Coming back later"], helper("Composer", from).Context, helper("Autopilot", from)["Your list"]].map(p => p!.state);
+    expect(seen(read)).toEqual(["on", "on", "off", "off"]);
+    expect(seen({ ...read, workspace: { ...workspace, composer: { enabled: true, requireRevision: true } }, autopilot: { status: "running" } as PlaneReads["autopilot"] })).toEqual(["on", "on", "on", "on"]);
+    expect(seen(none)).toEqual(["unread", "unread", "unread", "unread"]);
+  });
+  it("names every part once, with a line about it, and says on its sign when a helper is off", () => {
+    for (const name of HELPER_NAMES) {
+      const parts = helperParts(name, read);
+      expect(new Set(parts.map(p => p.name)).size).toBe(parts.length);
+      expect(parts.every(p => p.text.endsWith("."))).toBe(true);
+    }
+    const signs = renderToStaticMarkup(<Why read={read} />).split('aria-label="Who does it here"')[1]!.split("</ul>")[0]!;
+    expect(signs.split("<li").slice(1).filter(li => li.includes("Off here")).map(li => /<span>([^<]+)/.exec(li)![1])).toEqual(["Composer", "Autopilot"]);
   });
 });

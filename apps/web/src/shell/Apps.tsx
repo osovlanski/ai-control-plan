@@ -4,7 +4,8 @@ import coral from "../assets/apps/coral.webp";
 import rose from "../assets/apps/rose.webp";
 import sand from "../assets/apps/sand.webp";
 import teal from "../assets/apps/teal.webp";
-import { api, ApiError, type InstalledApp } from "../api.js";
+import { api, type InstalledApp } from "../api.js";
+import { AppsTabs, registryError } from "./AppsTabs.js";
 import { appLine, appsHeadline, appWord, otherEffects, REACH, runtimeNames } from "./app-reach.js";
 
 /** The colour only tells neighbours apart. It says nothing about the app. */
@@ -51,10 +52,7 @@ export function Apps() {
     void api.installedAgents().then(result => {
       if (!disposed) setApps(result);
     }).catch((err: Error) => {
-      if (disposed) return;
-      const reason = err instanceof ApiError && err.status === 403 && err.message === "registry.read required"
-        ? "missing registry.read grant" : err.message;
-      setError(`Can't read the registry: ${reason}`);
+      if (!disposed) setError(registryError(err));
     });
     return () => { disposed = true; };
   }, []);
@@ -75,9 +73,14 @@ export function Apps() {
 
   const chosen = apps?.find(a => a.id === picked) ?? apps?.find(a => a.enabled) ?? apps?.[0];
   return <section className="apps-page" aria-label="Installed apps">
-    <h1><span className="sr-only">Apps. </span>{appsHeadline(apps, !!error)}</h1>
-    {/* Codex is left out on purpose: the plane cannot answer its question before a tool call, so DIY's tools and Zuzim's writes fail there. */}
-    {!!apps?.length && <p className="apps-what">Specialists your missions can call on. Claude&nbsp;Code does the work.</p>}
+    <header className="apps-head">
+      <div>
+        <h1><span className="sr-only">Apps. </span>{appsHeadline(apps, !!error)}</h1>
+        {/* Codex is left out on purpose: the plane cannot answer its question before a tool call, so DIY's tools and Zuzim's writes fail there. */}
+        {!!apps?.length && <p className="apps-what">Specialists your missions can call on. Claude&nbsp;Code does the work.</p>}
+      </div>
+      <AppsTabs current="apps" />
+    </header>
     {error && <p role="alert" className="error">{error}</p>}
     {!apps && !error && <p role="status" className="apps-note">Reading them from Cockpit.</p>}
     {apps?.length === 0 && <div className="apps-none"><span className="app-cube is-off" aria-hidden="true"><img src={teal} alt="" /></span>

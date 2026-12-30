@@ -40,5 +40,6 @@
 
 - Replacing telemetry-fed routing with public leaderboards (external evidence never grants eligibility), or introducing Redis/Postgres/queues for the Scheduler.
 - Promising exactly-once provider execution, lossless clean-session continuation, or "never starts into an exhausted quota window" — the kernel-services document states the truthful bounds.
-- Duplicating Cockpit's tooling-management UI or building a generalized multi-tenant cloud before local reliability is proven.
+- A second tooling manager beside Cockpit. The plane's pages show what Cockpit holds and ask Cockpit to change it; scanning, installing and safety checks stay there (itay, 2026-12-30).
+- Building a generalized multi-tenant cloud before local reliability is proven.
 - Decide whether to merge `docs/agentic-os-plan.md` into the primary repository documentation.

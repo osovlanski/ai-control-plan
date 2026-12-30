@@ -2108,3 +2108,9 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `scripts/agent-enable.mjs` replaces the one-time script that installed Zuzim. Without `--apply` it only checks. It covers a first install: an agent that is installed and pinned stops it. When Cockpit has the agent and config.yaml has no entry for it, an earlier run stopped halfway, and the next one adds only the entries.
 - Node's `fetch` puts a bad header value in its error, so a token file with a line break would have printed the token. The script checks the token's form first, and no error carries an answer's body.
 - Not done: updating an installed agent, with a copy of its store first. Nothing was run on the server.
+## 2026-12-30: Cockpit's screens move into the plane, Tools first and read only (SHIPPED)
+
+- itay asked for pages in the plane's own design for everything Cockpit does, and chose the glass jars over a table for Tools. This replaces the roadmap's "do not duplicate Cockpit's tooling UI". Cockpit stays the one place that scans, installs, checks and removes; the plane shows its list and, in later changes, asks it to act.
+- `#/tools` reads only `GET /api/registry/assets` and `/changes`, which are the plane's stored copy. Opening it never asks Cockpit, so it can show a list up to a day old and says when it was read. `#/apps` does sync on every read.
+- The registry carries no usage, no pending update and no MCP approval state, so the page has none of them. A blue bead means the content changed in the last seven days, not that an update waits.
+- Cockpit lists each installed app twice in the registry, its skill and its MCP server. Tools shows both and names the app.
