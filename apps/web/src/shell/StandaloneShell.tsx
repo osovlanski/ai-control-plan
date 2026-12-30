@@ -11,6 +11,7 @@ import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED, noSteps } from "./chat-turn.js";
 import { MissionsHome } from "./MissionsHome.js";
+import { useWaitingPulls } from "./waiting-pulls.js";
 import { failureWhy, useRunResult } from "../failure-why.js";
 import { runModelWhy } from "../model-why.js";
 import { RouteChip } from "./RouteChip.js";
@@ -32,6 +33,7 @@ export function StandaloneShell({ active, taskId, workspace, draftHandle }: {
 }) {
   const [revision, setRevision] = useState(0);
   const { tasks, error, loading } = useBoard(revision, active);
+  const pulls = useWaitingPulls(active && !taskId);
   const refresh = () => setRevision(n => n + 1);
   // Capability discovery, not a guess: a plane with the session-input contract
   // disabled (the default) leaves the composer exactly as it shipped.
@@ -47,7 +49,7 @@ export function StandaloneShell({ active, taskId, workspace, draftHandle }: {
   return <div className={`standalone-shell${taskId ? " has-mission" : ""}`}>
     <section className="shell-workspace" aria-label="Mission workspace">
       <div hidden={!!taskId} className="shell-new-mission">
-        <MissionsHome tasks={tasks} loading={loading} error={error} active={active && !taskId} workspace={workspace} onChanged={refresh} />
+        <MissionsHome tasks={tasks} loading={loading} error={error} active={active && !taskId} workspace={workspace} onChanged={refresh} pulls={pulls} />
         <div className="shell-dock"><NewTask active={active && !taskId} draftHandle={draftHandle} onPreviewed={refresh} onStarted={id => { refresh(); window.location.hash = destination(id); }} /></div>
       </div>
       {active && taskId && <ShellMission key={taskId} taskId={taskId} revision={revision} onChanged={refresh} sessionInput={sessionInput} />}

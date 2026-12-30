@@ -11,6 +11,8 @@ import { askedAt, nextStep } from "./MissionShell.js";
 import { needsYouCounts } from "./NeedsYouBadge.js";
 import { RichText } from "./RichText.js";
 import { useApprovals } from "./useApprovals.js";
+import { nextMorning, pullKey, pullsView, returnsAt, useLater, type PullsRead } from "./waiting-pulls.js";
+import { WaitingPullCard } from "./WaitingPullCard.js";
 
 const missionHref = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 const WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
@@ -21,14 +23,16 @@ const ATTENTION = new Set(["AWAITING_APPROVAL", "WAITING_INPUT", "LIMIT_PAUSED"]
 const waitingFor = (state: string) => ATTENTION.has(state) ? nextStep(state, "Needs you") : "Needs you";
 
 /** The one sentence of the home. A pending or failed read never says that nothing needs you. */
-export function homeHeadline({ loading, error, total, needs, results }: {
+export function homeHeadline({ loading, error, total, needs, results, unread }: {
   loading: boolean; error: string | null; total: number; needs: number; results: number;
+  /** Pull requests that could not be read: then only the missions are known to be clear. */
+  unread?: boolean;
 }): string {
   if (loading) return "Reading missions…";
   if (error) return "Missions can't be read.";
   if (needs) return `${count(needs)} ${needs === 1 ? "thing needs" : "things need"} you.`;
   if (results) return `${count(results)} new ${results === 1 ? "result" : "results"}.`;
-  return total ? "All clear." : "What are we working on?";
+  return total ? unread ? "No mission needs you." : "All clear." : "What are we working on?";
 }
 
 /** The missions that wait for a limit and continue by themselves, in one sentence. Empty when there are none. */
@@ -48,33 +52,45 @@ export function pausedSummary(tasks: readonly Mission[], now = new Date()): stri
  * here, with the whole request in view; then what finished and was not opened yet; then nothing. It sorts the
  * list Missions already reads (the plane's own stage, as in the top bar) and reads one mission, the one it shows.
  */
-export function MissionsHome({ tasks, loading, error, active, workspace, onChanged }: {
+export function MissionsHome({ tasks, loading, error, active, workspace, onChanged, pulls = "off" }: {
   tasks: readonly Mission[]; loading: boolean; error: string | null; active: boolean; workspace: string | null; onChanged: () => void;
+  /** The pull requests that wait for a click on GitHub. */
+  pulls?: PullsRead;
 }) {
   const [prefs, update] = useHistoryPrefs(workspace);
   const [first, setFirst] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const known = !loading && !error;
+  const [later, putOff] = useLater(workspace);
+  const [put, setPut] = useState<string | null>(null);
+  const known = !loading && !error && pulls !== "reading";
   const { needsYou, running } = needsYouCounts(known ? tasks : []);
+  const { waiting, unread, note } = pullsView(known ? pulls : "off", later);
   const results = known ? unseenFinished(tasks, prefs).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
-  const queue = needsYou.length ? needsYou : results;
-  const at = Math.max(0, queue.findIndex(t => t.id === first));
-  const task = queue[at];
+  // Missions first, then pull requests, oldest first.
+  const needs = [...needsYou.map(task => ({ key: task.id, title: goalTitle(task.goal), full: task.goal, task, pull: null })),
+    ...waiting.map(pull => ({ key: pullKey(pull), title: pull.title, full: pull.title, task: null, pull }))];
+  const queue = needs.length ? needs : results.map(task => ({ key: task.id, title: goalTitle(task.goal), full: task.goal, task, pull: null }));
+  const at = Math.max(0, queue.findIndex(item => item.key === first));
+  const now = queue[at];
   const then = queue.length > 1 ? queue[(at + 1) % queue.length] : undefined;
-  const headline = homeHeadline({ loading, error, total: tasks.length, needs: needsYou.length, results: results.length });
+  const headline = homeHeadline({ loading: !known && !error, error, total: tasks.length, needs: needs.length, results: results.length, unread });
   // Answering takes the card away: the sentence that replaces it gets the focus, not the page body.
   const answered = () => heading.current?.focus();
-  return <div className={`shell-home${task ? " has-card" : ""}`}>
+  return <div className={`shell-home${now ? " has-card" : ""}`}>
     <span className="shell-home-sky" aria-hidden="true"><img className="shell-home-globe" src={globe} alt="" width="1280" height="1280" /></span>
     <h1 ref={heading} tabIndex={-1} className={known ? undefined : "is-unread"}>{headline}</h1>
     {error && !loading && <p role="alert">{error}. Nothing here can say what needs you until the next good read.</p>}
     {known && !tasks.length && <p className="shell-home-line">Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p>}
-    {known && tasks.length > 0 && !task && <p className="shell-home-line">{[running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "", pausedSummary(tasks)].filter(Boolean).join(" ") || "Nothing is running."}</p>}
-    {active && task && (needsYou.length
-      ? <HomeAsk key={task.id} task={task} onChanged={onChanged} onAnswered={answered} />
-      : <HomeResult key={task.id} task={task} onSeen={() => { update(p => markSeen(p, task.id, task.updatedAt)); answered(); }} />)}
-    {then && <button type="button" className="shell-home-then" title={then.goal} onClick={() => setFirst(then.id)}>
-      <span>Then:</span> <strong dir="auto">{goalTitle(then.goal)}</strong></button>}
+    {known && tasks.length > 0 && !now && <p className="shell-home-line">{[running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "", pausedSummary(tasks)].filter(Boolean).join(" ") || "Nothing is running."}{note && ` ${note}`}</p>}
+    {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={() => { putOff(now.key, nextMorning().toISOString()); setPut(now.key); answered(); }} />}
+    {active && now?.task && (needs.length
+      ? <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} />
+      : <HomeResult key={now.key} task={now.task} onSeen={() => { update(p => markSeen(p, now.task.id, now.task.updatedAt)); answered(); }} />)}
+    {then && <button type="button" className="shell-home-then" title={then.full} onClick={() => setFirst(then.key)}>
+      <span>Then:</span> <strong dir="auto">{then.title}</strong></button>}
+    {now?.pull && note && <p className="shell-home-note">{note}</p>}
+    {known && put && later[put] && <p className="shell-home-note" role="status">Put off until {returnsAt(later[put])}.
+      <button type="button" onClick={() => { putOff(put, null); setFirst(put); setPut(null); answered(); }}>Undo</button></p>}
   </div>;
 }
 

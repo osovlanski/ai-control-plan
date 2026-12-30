@@ -418,6 +418,23 @@ export interface CockpitMemory {
   }> } | null;
 }
 /**
+ * `GET /api/pull-requests/waiting` (API 2.78): the ready pull requests that wait for a click on GitHub, oldest first, as
+ * the plane last read them. `reasons` are the merge rule's own; a repository without the rule has none.
+ */
+export interface WaitingPull {
+  repo: string; number: number; title: string; url: string; head: string; createdAt: string;
+  reasons: Array<{ name: string; detail: string }>;
+  card: { changed: string; feel: string; risk: string } | null;
+  summary: string;
+  hasPicture: boolean;
+}
+export interface WaitingPulls {
+  configured: boolean;
+  repos: Array<{ repo: string; readAt: string | null; failing: boolean }>;
+  waiting: WaitingPull[];
+}
+
+/**
  * `GET /api/cockpit/usage` (API 2.74): the last 14 days, oldest first, in the workspace's own days. `outside` counts Claude Code
  * sessions that the plane did not start. A part Cockpit did not answer for is null. 502 when it is silent, 503 while the link is off.
  */
@@ -939,6 +956,7 @@ export const api = {
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
   cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
   cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
+  waitingPulls: () => req<WaitingPulls>("/api/pull-requests/waiting"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
