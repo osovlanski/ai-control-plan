@@ -329,7 +329,7 @@ export class Scheduler {
    * as before.
    */
   continuesThroughWait(taskId: string): boolean {
-    if (this.requirement(taskId)) return true;
+    if (this.poolRequirement(taskId)) return true;
     return this.accounts.enforce && this.d.tasks.get(taskId)?.mode === 'single';
   }
 
@@ -343,6 +343,15 @@ export class Scheduler {
   requirement(taskId: string): { resource: string; units: number } | undefined {
     const c = this.condition(taskId);
     return c?.resource ? { resource: c.resource, units: c.units ?? 1 } : undefined;
+  }
+
+  /**
+   * The part of the requirement that outlives a route: a shared pool. An account belongs to the assistant an
+   * attempt was routed to, so a wait that is routed again names none; the new route resolves its own.
+   */
+  poolRequirement(taskId: string): { resource: string; units: number } | undefined {
+    const need = this.requirement(taskId);
+    return need?.resource.startsWith('account:') ? undefined : need;
   }
 
   /**
@@ -434,7 +443,7 @@ export class Scheduler {
    */
   async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void; ticket?: TaskTicket;
     /** The wait (its generation) that an operator redirects: it is replaced here, with its queued attempt, or nothing changes. */ redirect?: number }): Promise<WakeResult | undefined> {
-    const need = this.requirement(taskId);
+    const need = this.poolRequirement(taskId);
     if (!need && options.redirect === undefined && !this.continuesThroughWait(taskId)) return undefined;
     // The predecessor's claim ends with the predecessor. `releaseIfIdle` is the
     // same ownership test the sweep and every settle path use, so this releases
@@ -742,7 +751,9 @@ export class Scheduler {
     // "carried forward ... including a resource_wait re-park"). `null` drops it explicitly.
     const window = carry?.window === null ? null : carry?.window ?? this.inheritedWindow(taskId, previous);
     const generation = (previous?.generation ?? 0) + 1;
-    const resource = (input.kind === 'resource' ? input.resource : carry?.resource) ?? null;
+    // A carried account is kept only with the attempt that was routed to it (`poolRequirement`).
+    const carried = carry?.resource?.startsWith('account:') && !carry.attemptId ? undefined : carry?.resource;
+    const resource = (input.kind === 'resource' ? input.resource : carried) ?? null;
     const units = resource === null ? null : input.kind === 'resource' ? input.units ?? 1 : carry?.units ?? 1;
     // Seniority is the REQUIREMENT's, not the row's: the same pool and the same
     // units means the same requirement, still waiting, so it keeps the age it has
@@ -2050,7 +2061,8 @@ export class Scheduler {
    * attempt is already `dropped` with its claims released). `account_changed` re-routes: a time wait
    * for now that spends one wake (the next wake routes and reserves under the live configuration),
    * and a hold for an operator (`intervention_required`) when the wake budget is spent. A task that
-   * owed a pool keeps owing it (a resource wait with its age), the autopilot's included.
+   * owed a pool keeps owing it (a resource wait with its age), the autopilot's included. Nothing ran, so
+   * a continuation it carried is still owed too, with its target and excluded source.
    */
   parkEntryRefused(taskId: string, reason: ParkedEntryRefusal): void {
     this.d.db.transaction(() => {
@@ -2077,7 +2089,7 @@ export class Scheduler {
       // the pool again with the age it had, instead of running unpooled on a bare time wait.
       const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
       this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: `entry_refused: ${reason}`, ...pool } : { kind: 'time', notBefore: this.iso(), reason: `entry_refused: ${reason}` },
-        'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
+        'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin, { ...pool, queuedAt: pool && old?.resourceQueuedAt, continuation: old?.continuation });
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     })();
     this.publish(taskId);
@@ -2287,7 +2299,9 @@ export class Scheduler {
     const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
     const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'start_not_entered' }].slice(-10);
     this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: 'start_not_entered', ...pool } : { kind: 'time', notBefore: this.iso(), reason: 'start_not_entered' },
-      'scheduler', count, history, old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
+      'scheduler', count, history, old?.checkpointId, [], old?.origin, { ...pool, queuedAt: pool && old?.resourceQueuedAt,
+        // This dispatch never entered, so a continuation it was carrying is still owed: its target and excluded source with it.
+        continuation: old?.continuation });
     this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', detail: why, autoWakes: count });
   }

@@ -2160,7 +2160,7 @@ export class Orchestrator {
     const fromRunId = this.latestRunId(taskId) ?? null;
     const checkpointId = options.checkpointId ?? (await this.checkpoints.create(taskId, fromRunId, 'handoff')).id;
     const wake = await this.scheduler.deferForResource(taskId, {
-      reason: (() => { const need = this.scheduler!.requirement(taskId); return need ? `Continuation waiting for ${need.units} unit(s) of ${need.resource}` : "Continuation recorded; its account is decided at the grant"; })(),
+      reason: (() => { const need = this.scheduler!.poolRequirement(taskId); return need ? `Continuation waiting for ${need.units} unit(s) of ${need.resource}` : "Continuation recorded; its account is decided at the grant"; })(),
       intent: { trigger: options.trigger, to: options.to, from, reason: options.reason },
       // Manual is an operator decision; quota/failure is the scheduler's own work.
       actor: options.trigger === 'manual' ? 'operator' : 'event',

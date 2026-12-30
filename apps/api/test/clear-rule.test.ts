@@ -352,6 +352,28 @@ describe("the stop", () => {
   });
 });
 
+const proofs = () => {
+  for (const a of rig!.built.registry.list()) Object.defineProperty(rig!.built.registry.adapter(a.id as never), "scopedSpawn", { value: true, configurable: true });
+  setExitEvidence(rig!.db, new FakeExitEvidence()); configureExitProofs(rig!.db, { watchMs: 5 });
+};
+/** The plane stops, its file changes, and it comes back on the same database. The holder's place is free after that. */
+const restart = async (change: (c: ResolvedConfig) => void, holder?: string, crashed = false) => {
+  const old = rig!.built;
+  old.scheduler.stop();
+  // A crashed plane ends nothing on its way out.
+  if (!crashed) { await old.orchestrator.shutdown(); await old.app.close(); }
+  change(rig!.config);
+  const built = buildServer({ config: rig!.config, db: rig!.db });
+  rig!.built = built;
+  built.registry.init(); await built.registry.syncAll();
+  proofs();
+  built.scheduler.holdBoot();
+  await built.orchestrator.reconcileOnBoot();
+  await built.scheduler.reconcileOnBoot();
+  if (holder) await built.scheduler.cancel(holder).catch(() => undefined);
+  await built.scheduler.grantPass();
+};
+
 describe("an escalation that waits for a blocked Claude (review round 2, R2-1)", () => {
   const withCodex = (c: ResolvedConfig) => { (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]); };
   const later = () => new Date(Date.now() + 3_600_000).toISOString();
@@ -486,10 +508,6 @@ describe("an escalation that waits for a blocked Claude (review round 2, R2-1)",
 describe("a clear task that queued before a setting changed (review round 2, R2-2)", () => {
   const ACCOUNT = "account:acct";
   const claims = (id: string) => (rig!.db.prepare("SELECT COUNT(*) AS n FROM resource_claims WHERE task_id = ? AND resource = ? AND released_at IS NULL").get(id, ACCOUNT) as { n: number }).n;
-  const proofs = () => {
-    for (const a of rig!.built.registry.list()) Object.defineProperty(rig!.built.registry.adapter(a.id as never), "scopedSpawn", { value: true, configurable: true });
-    setExitEvidence(rig!.db, new FakeExitEvidence()); configureExitProofs(rig!.db, { watchMs: 5 });
-  };
   /** One place on the account, taken by a run that waits for an approval, and a clear task behind it that was routed to Sonnet. */
   const queued = async (body: object = {}) => {
     await boot("pass", (c) => {
@@ -506,23 +524,6 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
     started = [];
     return { holder, id };
-  };
-  /** The plane stops, its file changes, and it comes back on the same database. The holder's place is free after that. */
-  const restart = async (change: (c: ResolvedConfig) => void, holder?: string) => {
-    const old = rig!.built;
-    old.scheduler.stop();
-    await old.orchestrator.shutdown();
-    await old.app.close();
-    change(rig!.config);
-    const built = buildServer({ config: rig!.config, db: rig!.db });
-    rig!.built = built;
-    built.registry.init(); await built.registry.syncAll();
-    proofs();
-    built.scheduler.holdBoot();
-    await built.orchestrator.reconcileOnBoot();
-    await built.scheduler.reconcileOnBoot();
-    if (holder) await built.scheduler.cancel(holder).catch(() => undefined);
-    await built.scheduler.grantPass();
   };
   const done = async (id: string) => { await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/); await rig!.built.orchestrator.waitForSettled(id); };
 
@@ -582,5 +583,142 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     await expect.poll(() => stateOf(id), { timeout: 25_000 }).toEqual({ state: "WAITING_INPUT", pause: "intervention_required" });
     expect(started).toEqual([]);
     await expect.poll(() => claims(id), { timeout: 25_000 }).toBe(0);
+  });
+});
+
+describe("a redirected next try under accounts and restarts (review round 3)", () => {
+  type Phase = "start_attempted" | "materialized";
+  const boundary = (at: (phase: Phase) => Promise<void> | void) => { (rig!.built.scheduler as unknown as { d: { boundary: unknown } }).d.boundary = at; };
+  const accounts = () => ({ enforce: true, defaultLimit: null, maxInheritedKeys: 3, groups: {
+    claude: { provider: "fake", limit: 1, members: [{ assistant: ID as never, runAs: "plane" as const }] },
+    codex: { provider: "fake", limit: 1, members: [{ assistant: CODEX as never, runAs: "plane" as const }] } } });
+  const setup = (enforce: boolean) => (c: ResolvedConfig) => {
+    (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]);
+    c.policy.approvalMode = "prompt-on-escalation";
+    c.scheduler = { ...c.scheduler!, resources: { slot: 1 } };
+    if (enforce) c.accounts = accounts();
+  };
+  const begin = (id: string, assistantId: string) => rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig!.auth(), payload: { assistantId } });
+  const handoff = (id: string, payload: object = { to: CODEX }) => rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/handoff`, headers: rig!.auth(), payload });
+  const wait = (id: string) => rig!.built.scheduler.condition(id);
+  const claimsOf = (id: string) => (rig!.db.prepare("SELECT c.resource, a.assistant_id AS assistant, c.released_at IS NULL AS live FROM resource_claims c JOIN execution_attempts a ON a.attempt_id = c.attempt_id WHERE c.task_id = ? ORDER BY c.claim_id").all(id) as Array<{ resource: string; assistant: string; live: number }>);
+  const pending = (id: string) => rig!.db.prepare("SELECT a.provider_request_id AS id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ? AND a.state = 'pending'").get(id) as { id: string } | undefined;
+  const holds = async (id: string) => { await expect.poll(() => pending(id), { timeout: 25_000 }).toBeTruthy(); };
+  const ended = async (id: string) => { await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/); await rig!.built.orchestrator.waitForSettled(id); };
+  const mine = (holders: string[]) => started.filter((s) => !holders.some((h) => s.prompt.includes(h))).map((s) => s.assistant);
+  const HOLD = "Hold the account [FAKE:APPROVAL]";
+  /** Sonnet's checks failed while another task was next on Claude's account, so Opus queues behind it. */
+  const queuedOpus = async (slot = false) => {
+    await boot("fail-once", setup(true)); proofs();
+    const id = task(CLEAR);
+    if (slot) { rig!.built.scheduler.attach(id, { kind: "resource", resource: "slot", units: 1, reason: "needs the slot" }); void rig!.built.scheduler.runNow(id); await expect.poll(() => started.length, { timeout: 25_000 }).toBe(1); }
+    else expect((await begin(id, ID)).statusCode).toBe(200);
+    const holder = task(HOLD);
+    // Sonnet's place may be free already while its checks still run.
+    expect([200, 202]).toContain((await begin(holder, ID)).statusCode);
+    await holds(holder);
+    await expect.poll(() => [stateOf(id).state, rig!.db.prepare("SELECT state, account_key FROM execution_attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1").get(id)], { timeout: 25_000 })
+      .toEqual(["WAITING_RESOURCE", { state: "queued", account_key: "account:claude" }]);
+    return { id, holder };
+  };
+
+  it.each([["only Claude's account", false], ["a pool of its own as well", true]])("starts Codex once on its own account while Claude's stays taken, for a task that owes %s", async (_what, slot) => {
+    const { id, holder } = await queuedOpus(slot);
+    const res = await handoff(id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ assistantId: CODEX });
+    await ended(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(pending(holder)).toBeTruthy();
+    // Codex held its own account, and the task's own pool where it owes one; never Claude's.
+    expect(claimsOf(id).filter((c) => c.assistant === CODEX).map((c) => c.resource).sort()).toEqual(["account:codex", ...(slot ? ["slot"] : [])]);
+    await expect.poll(() => claimsOf(id).filter((c) => c.live), { timeout: 25_000 }).toEqual([]);
+    await rig!.built.scheduler.cancel(holder);
+    await rig!.built.scheduler.tick(); await rig!.built.scheduler.grantPass();
+    expect(mine([HOLD])).toEqual([ID, CODEX]);
+    expect(rig!.db.prepare("SELECT state FROM execution_attempts WHERE task_id = ? AND state IN ('queued', 'held')").all(id)).toEqual([]);
+  });
+
+  it("waits for Codex's account when that is taken too, and starts once when it is free", async () => {
+    const { id } = await queuedOpus();
+    const other = task(`${HOLD} of Codex`);
+    expect((await begin(other, CODEX)).statusCode).toBe(200);
+    await holds(other);
+    expect((await handoff(id)).json()).toEqual({ deferred: "resource", resource: "account:codex", units: 1 });
+    expect(wait(id)).toMatchObject({ resource: "account:codex", continuation: { trigger: "manual", to: CODEX, from: ID } });
+    await rig!.built.scheduler.cancel(other);
+    await ended(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(mine([HOLD])).toEqual([ID, CODEX]);
+  });
+
+  it("does the same for an ordinary handoff of a task that once queued for Claude's account", async () => {
+    await boot("fail", (c) => { setup(true)(c); delete c.models.clearTaskRule; }); proofs();
+    const holder = task(HOLD);
+    await begin(holder, ID); await holds(holder);
+    const id = task(CLEAR);
+    expect((await begin(id, ID)).statusCode).toBe(202);
+    await rig!.built.scheduler.cancel(holder);
+    await ended(id);
+    const next = task(HOLD);
+    await expect.poll(async () => (await begin(next, ID)).statusCode, { timeout: 25_000 }).toBe(200);
+    const res = await handoff(id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ assistantId: CODEX });
+    await ended(id);
+    expect(mine([HOLD])).toEqual([ID, CODEX]);
+  });
+
+  /** Opus waits for a blocked Claude. */
+  const blocked = async (enforce: boolean) => {
+    await boot("fail-once", setup(enforce)); proofs();
+    onStart = () => { onStart = undefined; rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString()); };
+    const id = task(CLEAR);
+    expect((await begin(id, ID)).statusCode).toBe(200);
+    await expect.poll(() => started.length === 1 && stateOf(id).state === "WAITING_RESOURCE" && decided(id).chosen === undefined, { timeout: 25_000 }).toBe(true);
+    return id;
+  };
+
+  it.each([["off", false], ["on", true]])("still goes to Codex, once, when the plane stops at start_attempted with account enforcement %s", async (_what, enforce) => {
+    const id = await blocked(enforce);
+    let reached = false;
+    boundary((phase) => { if (phase !== "start_attempted") return; reached = true; return new Promise<void>(() => {}); });
+    void handoff(id).catch(() => undefined);
+    await expect.poll(() => reached, { timeout: 25_000 }).toBe(true);
+    const cut = rig!.built.scheduler.dispatches(id).find((d) => d.phase === "start_attempted")!;
+    const asked = wait(id)!;
+    expect(asked.continuation).toMatchObject({ trigger: "manual", to: CODEX, from: ID });
+    expect(runsOf(id)).toHaveLength(1);
+    rig!.built.cooldowns.clear(ID); // Claude is free again, so only the person's word sends the task to Codex
+
+    await restart(() => {}, undefined, true);
+    await ended(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(rig!.db.prepare("SELECT continuation, checkpoint_id FROM wait_conditions WHERE task_id = ? AND generation > ?").all(id, asked.generation))
+      .toEqual([{ continuation: JSON.stringify(asked.continuation), checkpoint_id: asked.checkpointId }]);
+    expect(rig!.db.prepare("SELECT superseded FROM execution_requests WHERE id = ?").get(cut.dispatch_id)).toEqual({ superseded: 1 });
+    expect(rig!.db.prepare("SELECT to_run_id FROM handoffs WHERE task_id = ? AND trigger = 'manual'").all(id)).toEqual([{ to_run_id: runsOf(id)[1]!.id }]);
+    await rig!.built.scheduler.tick(); await rig!.built.scheduler.grantPass();
+    expect(started.map((s) => s.assistant)).toEqual([ID, CODEX]);
+    await expect.poll(() => claimsOf(id).filter((c) => c.live), { timeout: 25_000 }).toEqual([]);
+  });
+
+  it("still goes to Codex, once, when its start is refused at the commit because its account changed", async () => {
+    const id = await blocked(true);
+    let changed = false;
+    boundary((phase) => {
+      if (phase !== "start_attempted" || changed) return;
+      changed = true;
+      const { codex, ...others } = rig!.config.accounts!.groups;
+      rig!.config.accounts!.groups = { ...others, codexNew: codex! };
+      rig!.built.cooldowns.clear(ID);
+    });
+    await handoff(id);
+    await expect.poll(async () => { await rig!.built.scheduler.tick(); return stateOf(id).state; }, { timeout: 25_000 }).toBe("COMPLETED");
+    await rig!.built.orchestrator.waitForSettled(id);
+    expect(changed).toBe(true);
+    // Each run a handoff led to is on record, the refused one too, and none is left waiting for a run.
+    expect(rig!.db.prepare("SELECT to_run_id FROM handoffs WHERE task_id = ? AND trigger = 'manual' ORDER BY rowid").all(id)).toEqual(runsOf(id).slice(1).map((r) => ({ to_run_id: r.id })));
+    expect(started.map((s) => s.assistant)).toEqual([ID, CODEX]);
   });
 });
