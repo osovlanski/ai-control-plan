@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Assistant, AssistantLifecycle, RuntimeCatalog, Workspace } from "../api.js";
-import { About, LayerPanel } from "./About.js";
-import { LAYER_NAMES, layerParts, type LayerName, type PlaneReads } from "./about-layers.js";
+import { About, LayerPanel, Why } from "./About.js";
+import { LAYER_NAMES, handParts, layerParts, type LayerName, type PlaneReads } from "./about-layers.js";
 
 const lifecycle = (auth: AssistantLifecycle["auth"]["state"], effective = true): AssistantLifecycle => ({
   schemaVersion: "1", catalogued: true, configured: true, installed: { state: "present" }, auth: { state: auth },
@@ -73,5 +73,27 @@ describe("The About page", () => {
     expect(html).toContain('aria-label="Autopilot, Off here"');
     expect(html).toContain("</i>Only watches</li>");
     expect(html).not.toContain("Not built yet");
+  });
+
+  it("counts your stops from the stops it draws, and keeps the reviewer unnamed where the plane picks it", () => {
+    const html = renderToStaticMarkup(<Why read={read} />);
+    const rows = html.split('<button type="button" aria-pressed=').slice(1, 4).map(row => row.split("</ol>")[0]!);
+    expect(rows.map(row => [/<small>(\d+) stops for you/.exec(row)?.[1], row.split('data-who="you"').length - 1])).toEqual([["2", 2], ["5", 5], ["3", 3]]);
+    expect(rows[1]).toContain("Astra reviews");
+    expect(rows[2]).not.toMatch(/Astra|Opus/);
+    expect(rows[2]!.split('data-loops="true"').length - 1).toBe(3);
+  });
+});
+
+describe("What moves off your hands", () => {
+  const hands = (from: PlaneReads) => Object.fromEntries(handParts(from).map(p => [p.name, p]));
+  it("calls the second reader on only when both vendors can work here", () => {
+    expect(hands(read)["Second reader"]).toMatchObject({ state: "off", text: expect.stringContaining("Codex can't work here now") });
+    expect(hands({ ...read, assistants: [agent("a", "anthropic", "ok"), agent("b", "openai", "ok")] })["Second reader"]).toEqual({ name: "Second reader", state: "on", text: "You approve once, and another vendor's agent reviews the finished work." });
+    expect(hands(none)["Second reader"]!.state).toBe("unread");
+  });
+  it("takes a limit and a later return from the plane", () => {
+    expect([hands(read)["Hitting a limit"]!.state, hands(read)["Coming back later"]!.state]).toEqual(["on", "on"]);
+    expect([hands(none)["Hitting a limit"]!.state, hands(none)["Coming back later"]!.state]).toEqual(["unread", "unread"]);
   });
 });

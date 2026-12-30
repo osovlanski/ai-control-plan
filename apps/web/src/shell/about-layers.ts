@@ -97,3 +97,20 @@ export function layerParts(layer: LayerName, read: PlaneReads): Part[] {
     ];
   }
 }
+
+/** What Agentic OS takes off your hands, next to moving work between the tools yourself. Its states follow the same rule. */
+export function handParts(read: PlaneReads): Part[] {
+  const { workspace } = read;
+  const agents = ([["anthropic", "Claude Code"], ["openai", "Codex"]] as const).map(([id, label]) => driver(id, label, false, read.assistants));
+  const missing = agents.filter((a) => a.state === "off").map((a) => a.name);
+  return [
+    part("Second reader", agents.some((a) => a.state === "unread") ? "unread" : onOff(!missing.length),
+      `You approve once, and another vendor's agent reviews the finished work.${missing.length ? ` It needs Claude Code and Codex, and ${missing.join(" and ")} can't work here now.` : ""}`),
+    part("Choosing the agent", "on", "By hand you decide each time. Here the router picks the agent and the model, and tells you why."),
+    part("Its own copy", "on", "By hand two tools can change the same folder. Here each mission on a repository works in a copy of its own."),
+    part("Proof", "on", "By hand, what passed is somewhere in a chat. Here it stays with the mission, and so does what was skipped."),
+    part("One history", "on", "By hand each tool keeps its own. Here every agent's goals, answers and approvals are in one place."),
+    part("Hitting a limit", onOff(workspace?.failover?.auto), "By hand you move the work to another tool. Here another agent can go on from the last saved point."),
+    part("Coming back later", onOff(workspace?.scheduler?.enabled), "By hand you return when a limit resets. Here the mission waits, and goes on by itself."),
+  ];
+}
