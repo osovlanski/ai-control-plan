@@ -15,7 +15,7 @@ import { StartRound } from "./TaskReviews.js";
 import { api, ApiError, failureText, type OperatorPlan, type OperatorPlanPart, type TaskSummary } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
-import { modelName } from "./launch-choice.js";
+import { modelName } from "./model-why.js";
 import { Button, StateBadge } from "./ui.jsx";
 
 /** The parts run one after another for minutes at a time, so their states are re-read slowly. */
