@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { pausedLine } from "../orbital.js";
 import { overviewGroup, type Mission, type OverviewGroup } from "../board/execution.js";
 
 /**
@@ -110,12 +111,12 @@ export function neverStarted(task: Pick<Mission, "state" | "wait">): boolean {
 }
 
 /** Settled missions are listed by day, and the ones that never started apart: "Other" said neither. */
-export type HistoryGroupKey = "pinned" | Exclude<OverviewGroup, "other"> | "today" | "yesterday" | "earlier" | "never-started" | "archived";
+export type HistoryGroupKey = "pinned" | Exclude<OverviewGroup, "other"> | "paused" | "today" | "yesterday" | "earlier" | "never-started" | "archived";
 export const HISTORY_GROUP_LABELS: Record<HistoryGroupKey, string> = {
-  "pinned": "Pinned", "needs-you": "Needs you", "running": "Running", "today": "Today", "yesterday": "Yesterday",
+  "pinned": "Pinned", "needs-you": "Needs you", "running": "Running", "paused": "Paused", "today": "Today", "yesterday": "Yesterday",
   "earlier": "Earlier", "never-started": "Never started", "archived": "Archived",
 };
-const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "today", "yesterday", "earlier", "never-started", "archived"];
+const ORDER: readonly HistoryGroupKey[] = ["pinned", "needs-you", "running", "paused", "today", "yesterday", "earlier", "never-started", "archived"];
 
 /** The day group of a settled mission, by its last update in this browser's time zone. */
 export function settledGroup(task: Pick<Mission, "state" | "wait" | "updatedAt">, now: Date): HistoryGroupKey {
@@ -148,7 +149,7 @@ export function historyView(tasks: readonly Mission[], prefs: HistoryPrefs, inAr
     if (row.archived) archivedCount++;
     if (row.archived !== inArchive) continue;
     if (inArchive) { buckets.get("archived")!.push(row); continue; }
-    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group === "other" ? settledGroup(task, now) : group)!.push(row);
+    buckets.get(row.pinned && group !== "needs-you" ? "pinned" : group !== "other" ? group : pausedLine(task, now) ? "paused" : settledGroup(task, now))!.push(row);
   }
   // Pinned keeps the order the user pinned in, newest pin first.
   const rank = new Map(prefs.pinned.map((id, i) => [id, i]));

@@ -11,7 +11,7 @@ import { useApprovals } from "./useApprovals.js";
 import { useEffect, useRef } from "react";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
-import { describeState, latestRunVerification, observedModel } from "../orbital.js";
+import { describeState, latestRunVerification, observedModel, pausedLine } from "../orbital.js";
 import { FoldedRequest, RichText } from "./RichText.js";
 
 /** What the mission is doing, said as the next thing that happens. The full state reason stays on the badge tooltip. */
@@ -97,7 +97,8 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
       onAnswer={answer => void respond(a.providerRequestId, answer)} /> : <p>Reading what the agent asks…</p>}
   </div>);
   const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
-  const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer" : nextStep(effective, state.label);
+  const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer"
+    : snapshot && pausedLine({ ...snapshot.detail, state: effective, pauseKind: snapshot.detail.pause_kind }) ? "Paused" : nextStep(effective, state.label);
   const finished = FINISHED.has(effective);
   const { reply } = chatTurn(snapshot?.events ?? [], finished);
   const runs = snapshot?.detail.runs ?? [];

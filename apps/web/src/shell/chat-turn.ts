@@ -1,4 +1,6 @@
 import type { TaskDetail, TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
+export { agentName } from "../agent-name.js";
+import { agentName } from "../agent-name.js";
 import { modelIdentityView, verificationCheckView, verificationVerdict } from "../orbital.js";
 import { modelName } from "./model-catalog.js";
 import { isReply, messageText, replyText } from "./ProjectPlan.js";
@@ -26,15 +28,6 @@ export function chatTurn(events: readonly TaskEvent[], finished: boolean): ChatT
   const reply = finished ? messages.at(-1) : undefined;
   const isStep = (e: TaskEvent) => e.type === "message" || STEP_EVENTS.test(e.type);
   return { reply, steps: events.filter(e => e !== reply?.event && isStep(e)), plumbing: events.filter(e => !isStep(e)) };
-}
-
-/** An agent's everyday name; the exact assistant id is on the Agent tab. */
-export function agentName(assistantId: string | null | undefined): string {
-  const id = (assistantId ?? "").toLowerCase();
-  if (id.includes("claude")) return "Claude";
-  if (id.includes("codex")) return "Codex";
-  if (id.includes("cursor")) return "Cursor";
-  return assistantId || "Agent";
 }
 
 /** The model and effort a run really has, such as ["Opus 5.6", "high effort"]. What nobody reported is left out, never guessed from the plan. */
