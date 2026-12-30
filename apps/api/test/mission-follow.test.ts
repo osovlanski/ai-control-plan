@@ -11,10 +11,15 @@ import { rotateNamedCredential } from "../src/auth/credential-file.js";
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
 import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest } from "../src/modules/publications.js";
 import type { TaskTicket } from "../src/modules/task-admission.js";
+import { FOLLOW_READ_MS } from "../src/modules/mission-follow.js";
+import type { ReadFetch } from "../src/modules/waiting-pull-requests.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
 import { eventually } from "./helpers/wait.js";
 
 const WORKER = "impl" as AssistantId, REPO = "osovlanski/demo";
+
+/** When GitHub says that a pull request was opened. */
+let opened = 0;
 
 class FakeGitHub implements PublicationGitHub {
   prs: PullRequest[] = [];
@@ -30,6 +35,7 @@ class FakeGitHub implements PublicationGitHub {
     const number = 41 + this.prs.length + 1;
     const pr: PullRequest = { number, url: `https://github.invalid/${REPO}/pull/${number}`, state: "open", merged: false, draft: true, body: input.body, headRef: input.head, headSha: ref(this.bare(), input.head)!, headRepo: REPO, baseRef: input.base };
     this.prs.push(pr);
+    opened = Date.now();
     return pr;
   }
   async createPull(_repo: string, input: { title: string; head: string; base: string; body: string; draft: boolean }) {
@@ -42,7 +48,9 @@ class FakeGitHub implements PublicationGitHub {
   }
 }
 
-let rig: Rig, github: FakeGitHub, bare: string, ticket: TaskTicket, pushes: number, beforePush: (() => void) | undefined, losePush: boolean;
+let rig: Rig, github: FakeGitHub, bare: string, ticket: TaskTicket, pushes: number, beforePush: (() => void) | undefined, losePush: boolean, clock: number;
+/** GitHub as the read-only token sees it. */
+let reads: { runs: object[]; jobs: object[]; status: number; asked: string[] };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 const ref = (repo: string, branch: string) => { try { return git(repo, "rev-parse", "--verify", `refs/heads/${branch}`); } catch { return null; } };
 
@@ -59,10 +67,23 @@ async function boot({ guarded = false, configured = true, script = "node -e 0" }
     pushWithLease: async (...a) => { pushes++; beforePush?.(); await real.pushWithLease(...a); if (losePush) { losePush = false; throw new Error("git push: connection reset"); } },
   };
   github = new FakeGitHub(() => bare);
+  clock = 0;
+  reads = { runs: [], jobs: [], status: 200, asked: [] };
+  const fetch: ReadFetch = async (url, init) => {
+    expect(init.headers.authorization).toBe("Bearer FAKE-read-token-not-real");
+    const path = url.slice(`https://api.github.com/repos/${REPO}`.length);
+    reads.asked.push(path);
+    const pr = github.prs.find((p) => path === `/pulls/${p.number}`);
+    const body = pr ? { state: pr.state, merged: pr.merged, head: { sha: ref(bare, pr.headRef) }, created_at: new Date(opened).toISOString() }
+      : path.startsWith("/actions/runs?") ? { workflow_runs: reads.runs.map((r, i) => ({ id: i + 1, workflow_id: i, head_sha: /head_sha=(\w+)/.exec(path)![1], ...r })) }
+      : { jobs: reads.jobs };
+    return { status: reads.status, json: async () => body };
+  };
   rig = await bootRig({
     guarded, enabled: false, assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
-    configure: (c) => { if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
-    serverDeps: { autopilotGitHub: github, autopilotGit: port },
+    now: () => new Date(Date.now() + clock),
+    configure: (c) => { c.pullRequests = { tokenFile: join(c.dir, "read-token") }; writeFileSync(c.pullRequests.tokenFile, "FAKE-read-token-not-real\n", { mode: 0o600 }); if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
+    serverDeps: { autopilotGitHub: github, autopilotGit: port, waitingPullRequests: { fetch, repos: [] } },
   });
   bare = join(rig.root, "origin.git");
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
@@ -291,5 +312,79 @@ describe("following a mission", () => {
     await sweep();
     expect((await call("GET", id)).body.follow).toMatchObject({ state: "checks" });
     expect([pushes, github.creates.length]).toEqual([1, 1]);
+  });
+});
+
+describe("what GitHub says about its pull request", () => {
+  /** Two minutes later, and one more look. */
+  const later = async (id: string, ms = FOLLOW_READ_MS) => { clock += ms; await sweep(); return (await call("GET", id)).body.follow!; };
+  const done = (conclusion: string, name = "CI") => ({ name, status: "completed", conclusion });
+
+  it("waits for the checks, says which one failed, and that it is ready once they pass", async () => {
+    await boot();
+    const id = await finished();
+    expect(await follow(id)).toMatchObject({ state: "checks" });
+    reads.runs = [{ name: "CI", status: "in_progress", conclusion: null }];
+    expect(await later(id)).toMatchObject({ state: "checks" });
+    reads.runs = [done("failure"), done("success", "Docs")];
+    reads.jobs = [{ id: 7, ...done("failure", "web <b>tests</b>") }, { id: 8, ...done("success", "lint") }];
+    const failed = await later(id);
+    expect(failed).toMatchObject({ state: "your-turn", reason: "checks_failed", failed: [{ name: "web <b>tests</b>", url: `https://github.com/${REPO}/actions/runs/1/job/7` }] });
+    // Someone runs it again on GitHub.
+    reads.runs = [done("success"), done("skipped", "Docs")];
+    const ready = await later(id);
+    expect(ready).toMatchObject({ state: "your-turn", reason: "ready", pullRequest: { number: 42 } });
+    expect(ready.failed).toBeUndefined();
+    // Read, never written: the pull request is still the draft it was.
+    expect(github.prs[0]).toMatchObject({ draft: true, state: "open" });
+  });
+
+  it("reads one pull request at most every two minutes, and none that is not followed", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    const asked = reads.asked.length;
+    await sweep(); await sweep();
+    expect(reads.asked.length).toBe(asked);
+    await later(id);
+    expect(reads.asked.length).toBe(asked + 2);
+    await call("POST", id, "/stop");
+    await later(id);
+    expect(reads.asked.length).toBe(asked + 2);
+  });
+
+  it("ends when it is merged or closed on GitHub, and reads it no more", async () => {
+    await boot();
+    for (const [end, state] of [[{ state: "closed", merged: true }, "merged"], [{ state: "closed" }, "closed"]] as const) {
+      const id = await finished();
+      await follow(id);
+      Object.assign(github.prs.at(-1)!, end);
+      expect(await later(id)).toMatchObject({ state });
+      const asked = reads.asked.length;
+      await later(id);
+      expect(reads.asked.length).toBe(asked);
+      expect((await call("POST", id, "/stop")).status).toBe(409);
+    }
+  });
+
+  it("is the owner's turn when someone else pushed there, when no check ever starts, and when the token is refused", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    expect(await later(id)).toMatchObject({ state: "checks" });
+    expect(await later(id, 20 * 60_000)).toMatchObject({ state: "your-turn", reason: "no_github_checks" });
+    reads.status = 403;
+    rig.db.prepare("UPDATE autopilot_state SET status = 'running', stop_reason = NULL WHERE id = 1").run();
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "github_refused" });
+    // The reading token is not the Autopilot's, so the Autopilot goes on.
+    expect(rig.db.prepare("SELECT status FROM autopilot_state").get()).toEqual({ status: "running" });
+    // GitHub is down for a while: what was known stays.
+    reads.status = 502;
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "github_refused" });
+    reads.status = 200;
+    reads.runs = [done("success")];
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "ready" });
+    git(rig.repo, "push", "-qf", "origin", `main:refs/heads/os/mission-${id}`);
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "branch_moved" });
   });
 });

@@ -270,7 +270,7 @@ const NETWORK: Record<string, Site> = {
   "modules/registry-federation.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
   "modules/repository-base.ts": [1, "READ", "`git fetch` of one branch from the repository's own origin, before a start or a preview"],
   "modules/harness/install-rule.ts": [1, "READ", "`git fetch` of main from the repository's own origin, before the install rule compares with it"],
-  "modules/waiting-pull-requests.ts": [1, "READ", "GET only: the open pull requests of two repositories and their checks"],
+  "modules/waiting-pull-requests.ts": [2, "READ", "GET only: the open pull requests of two repositories and their checks, and the one of a followed mission"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
   "server.ts": [2, "GUARDED", "every request to Cockpit about apps goes through one function, and the ones that change something ask first; the other is a type"],
 };
