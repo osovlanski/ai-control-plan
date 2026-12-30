@@ -77,7 +77,7 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
   facts: readonly string[];
   /** Who works on it: the agent, its model and its effort. */
   agent: readonly string[];
-  /** Why it runs on that model, in one line. Shown with the steps. */
+  /** Why it runs on that model, in one line. Shown with the steps, but not while the mission waits for a person: the buttons come first on a phone. */
   why?: string;
   reason?: string; detailsOpen: boolean; onDetails: () => void;
 }) {

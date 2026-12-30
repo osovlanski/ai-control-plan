@@ -136,7 +136,7 @@ export function MissionConversation({ task, snapshot, onChanged, detailsOpen, on
         {switched && <p className="chat-takeover">{switched}</p>}
         {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
           <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
-            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={runModelWhy(run, snapshot.routing)?.short} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
+            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing)?.short : undefined} reason={state.reason} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
         <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
