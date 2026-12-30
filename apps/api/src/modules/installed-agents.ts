@@ -83,9 +83,10 @@ interface Schedules {
 
 // Never let untrusted cron text start work. Create once, paused for owner review.
 // The marker binds a schedule to the package revision. User schedules are untouched.
+// The cron is read in `timezone`, the workspace's own zone: 08:30 in a manifest is 08:30 for the owner, summer and winter.
 // A new schedule is new demand, so a guarded plane proves its ticket in `create`. Turning one off is always allowed.
 export function reconcileAgentSchedules(assets: RegistryAsset[], schedules: Schedules,
-  pins: readonly {id: string; digest: string}[], create: (work: () => unknown) => unknown = work => work()) {
+  pins: readonly {id: string; digest: string}[], timezone: string, create: (work: () => unknown) => unknown = work => work()) {
   const prefix = "Installed agent schedule ";
   const existing = schedules.list().filter(s => s.intent.constraints?.[0]?.startsWith(prefix));
   const wanted = new Set<string>();
@@ -96,7 +97,7 @@ export function reconcileAgentSchedules(assets: RegistryAsset[], schedules: Sche
       const marker = prefix + pair.manifest.id + " " + pair.packageDigest + " " + index;
       wanted.add(marker);
       if (!existing.some(s => s.intent.constraints?.[0] === marker)) {
-        try { create(() => schedules.create({goal:entry.prompt, cron:entry.cron, timezone:"UTC", constraints:[marker], enabled:false})); }
+        try { create(() => schedules.create({goal:entry.prompt, cron:entry.cron, timezone, constraints:[marker], enabled:false})); }
         catch (err) { if (!(err instanceof AdmissionBlocked)) throw err; } // the next daily sync creates it
       }
     }
