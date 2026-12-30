@@ -257,3 +257,55 @@ test("Tools shows what Cockpit installed, a jar for each kind, and changes nothi
   await main.getByRole("navigation",{name:"Apps pages"}).getByRole("link",{name:"Apps"}).click();
   await expect(main.getByRole("region",{name:"Installed apps"})).toBeVisible();
 });
+
+test("Health shows the parts around Cockpit, says what stopped, and starts nothing", async ({page}, info) => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const job = (name: string, over: Record<string,unknown> = {}) => ({name,installed:true,failed:false,lastRunAt:ago(5),...over});
+  const view = {enabled:true,source:"cockpit",observedAt:ago(1.5),stale:false,lastFailure:null,assets:[]};
+  const health = {checkedAt:ago(0),jobs:[job("ai-trends-scan",{failed:true}),job("proposals-archive"),job("context-check"),job("ai-sync",{installed:false})],
+    search:{logErrors:true,emptyInARow:1,waiting:4},sources:[{id:"github",state:"ok"},{id:"youtube",state:"off"},{id:"reddit",state:"limited"}],
+    memory:{findings:{stale:3,ghost:2,orphan:0}},usage:{on:false,waiting:0,lastSentAt:null,stopped:false}};
+  let answers = true;
+  const calls: string[] = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (/^\/api\/(registry|cockpit|installed-agents)/.test(pathname)) calls.push(`${route.request().method()} ${pathname}`);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/registry/assets") return route.fulfill({json:view});
+    if (pathname === "/api/cockpit/health") return answers ? route.fulfill({json:health}) : route.fulfill({status:502,json:{error:"Cockpit did not answer"}});
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/health");
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading",{level:1});
+  const ring = main.getByRole("group",{name:"Parts around Cockpit"});
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  await expect(title).toHaveText("Health. One part stopped.");
+  // What stopped is open first, and its state is in words too.
+  await expect(panel("Tool search")).toContainText("Failed, 5 h ago. 4 finds wait for you in Cockpit.");
+  await expect(ring.getByRole("button")).toHaveText(["Tool list, working","Memory, working","Usage, off","Tool search, stopped","Sources, needs a look","Daily jobs, working"]);
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // No part covers another, or leaves the picture.
+    const boxes = await ring.getByRole("button").evaluateAll(all => all.map(b => { const {left,right,top,bottom} = b.getBoundingClientRect(); return {left,right,top,bottom}; }));
+    const outer = (await main.boundingBox())!;
+    for (const [i,a] of boxes.entries()) {
+      expect(a.left >= outer.x && a.right <= outer.x + outer.width).toBe(true);
+      for (const b of boxes.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+    }
+    await page.screenshot({path:info.outputPath(`health-${width}.png`),fullPage:true});
+  }
+  await ring.getByRole("button",{name:/^Sources/}).click();
+  await expect(panel("Sources").getByRole("listitem")).toHaveText(["GitHubIts key is in place","YouTubeOff, it has no key","RedditNo key, so it may refuse"]);
+  await ring.getByRole("button",{name:/^Daily jobs/}).click();
+  await expect(panel("Daily jobs")).toContainText("2 of 3 jobs run by themselves.");
+  answers = false;
+  await page.reload();
+  await expect(title).toHaveText("Health. Cockpit does not answer.");
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  // The plane's own copy still counts, and the rest is not known.
+  await expect(ring.getByRole("button")).toHaveText(["Tool list, working",...["Memory","Usage","Tool search","Sources","Daily jobs"].map(name => `${name}, not known`)]);
+  expect([...new Set(calls)].sort()).toEqual(["GET /api/cockpit/health","GET /api/registry/assets"]);
+  await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Settings",exact:true})).toHaveAttribute("aria-current","page");
+});

@@ -19,6 +19,7 @@ function morePages(workspace: Workspace | null) {
   const delivery = !!workspace?.sessionInput?.enabled;
   return [
     { href: "#/about", label: "About", text: "How Agentic OS works, from goal to verified result." },
+    { href: "#/health", label: "Health", text: "What hangs on Cockpit, and what stopped." },
     ...(delivery ? [{ href: "#/traces", label: "Traces", text: "Messages that could not be delivered to a running mission, and their retry." }] : []),
   ];
 }

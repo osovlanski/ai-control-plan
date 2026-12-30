@@ -235,6 +235,7 @@ const NETWORK: Record<string, Site> = {
   "modules/artificial-analysis.ts": [1, "PORT", "a catalog source; `modelCatalog.refresh` asks before each one"],
   "modules/autopilot-dispatcher.ts": [2, "PORT", "the Git port's own `fetch`"],
   "modules/autopilot-heartbeat.ts": [2, "READ", "says the plane is alive and nothing else; silence under a hold would raise a false alarm"],
+  "modules/cockpit-health.ts": [1, "READ", "what Cockpit says about its own parts, on loopback"],
   "modules/bundle-request.ts": [2, "READ", "renders a bundle in Cockpit on loopback; the start it is for has its own ticket"],
   "modules/decision-model.ts": [1, "SESSION", "judges a tool call of a running session"],
   "modules/decision-typesafe.ts": [3, "SESSION", "judges a tool call of a running session"],

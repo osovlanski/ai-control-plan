@@ -20,6 +20,7 @@ describe("Settings", () => {
     expect(html).toContain('href="#/agents"');
     expect(html).toContain('href="#/missions/board/scheduled"');
     expect(html).toContain('href="#/about"');
+    expect(html).toContain('href="#/health"');
     // Pages that only describe a plan are not offered.
     for (const href of ["#/memory", "#/routing", "#/traces", "#/tools"]) expect(html).not.toContain(`href="${href}"`);
     expect(html).not.toContain("Planned integration");

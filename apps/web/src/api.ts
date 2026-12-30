@@ -377,6 +377,18 @@ export interface ToolRegistry {
   lastFailure: string | null;
   assets: RegistryAsset[];
 }
+/**
+ * `GET /api/cockpit/health` (API 2.72): what Cockpit says about its own parts, asked at most once a minute. A part it did not
+ * answer for is null. It answers 502 when Cockpit is silent and 503 while the link is off.
+ */
+export interface CockpitHealth {
+  checkedAt: string;
+  jobs: Array<{ name: string; installed: boolean; failed: boolean | null; lastRunAt: string | null }> | null;
+  search: { logErrors: boolean; emptyInARow: number; waiting: number } | null;
+  sources: Array<{ id: "github" | "youtube" | "reddit"; state: "ok" | "limited" | "off" }> | null;
+  memory: { findings: Record<string, number> | null } | null;
+  usage: { on: boolean; waiting: number; lastSentAt: string | null; stopped: boolean } | null;
+}
 /** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
@@ -831,6 +843,7 @@ export const api = {
     req<{ ok: true }>(`/api/installed-agents/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify({ packageDigest }) }),
   toolRegistry: () => req<ToolRegistry>("/api/registry/assets"),
   toolChanges: async () => (await req<{ changes: ToolChange[] }>("/api/registry/changes")).changes,
+  cockpitHealth: () => req<CockpitHealth>("/api/cockpit/health"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

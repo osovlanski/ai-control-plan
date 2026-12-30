@@ -86,6 +86,7 @@ import { harnessOf } from "./modules/composer/ports.js";
 import { AppApprovals } from "./modules/app-approvals.js";
 import { availableApps, installedAppCards, installedPairs, reconcileAgentSchedules } from "./modules/installed-agents.js";
 import { readBounded, RegistryFederation } from "./modules/registry-federation.js";
+import { CockpitHealthReader } from "./modules/cockpit-health.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
@@ -770,6 +771,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // nothing here is attached to a run.
   app.get("/api/registry/assets", registryRead, () => registryFederation.read());
   app.get("/api/registry/changes", registryRead, () => ({ changes: registryFederation.recentChanges() }));
+
+  // API 2.72: what Cockpit says about its own parts. A read of Cockpit, and nothing of its text is passed on.
+  const cockpitHealth = new CockpitHealthReader(() => config.registry.cockpit.baseUrl, now);
+  app.get("/api/cockpit/health", registryRead, async (_req, reply) => {
+    if (!config.registry.cockpit.enabled) return reply.code(503).send({ error: "Cockpit registry federation is disabled" });
+    return await cockpitHealth.read() ?? reply.code(502).send({ error: "Cockpit did not answer" });
+  });
 
   const appApprovals = new AppApprovals(db, () => config.composer.assets.allowlist, now);
   const appCards = () => {

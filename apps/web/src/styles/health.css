@@ -1,0 +1,38 @@
+/* Health: Cockpit in the middle and its parts on a ring. The page frame is in apps.css, the panel in tools.css. */
+.health-back { display: grid; place-items: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--text-2); font-size: 14px; text-decoration: none; }
+.health-back:hover { color: var(--text); }
+.health-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 36px; align-items: center; }
+.health-ring { position: relative; width: 100%; max-width: 600px; aspect-ratio: 59 / 54; margin-inline: auto; }
+.health-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.health-ring line { stroke: var(--line-strong); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.health-ring line[data-on] { stroke-width: 4; }
+.health-ring line.is-stopped { stroke: var(--status-failed); stroke-dasharray: 6 8; }
+.health-ring line:is(.is-off, .is-unknown) { stroke-dasharray: 2 7; }
+.health-core { position: absolute; left: 50%; top: 48%; display: grid; place-items: center; width: 35%; aspect-ratio: 1; translate: -50% -50%; }
+.health-core img { grid-area: 1 / 1; width: 100%; height: 100%; border-radius: 50%; }
+/* The name lies on the picture, which is the same in every theme, so it takes one theme's colours (data-theme in Health.tsx). */
+.health-core b { grid-area: 1 / 1; z-index: 1; padding: 14px 24px; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg-0) 62%, transparent), transparent); font-size: clamp(17px, 3.6cqi, 24px); font-weight: 600; color: var(--text); text-shadow: 0 1px 4px var(--shadow), 0 0 16px var(--bg-0); }
+.health-ring button { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 130px; padding: 7px 4px 9px; border: 0; border-radius: 20px; background: none; color: var(--text); font: inherit; text-align: center; cursor: pointer; translate: -50% -50%; transition: background var(--t-fast) var(--ease); }
+.health-ring button:hover { background: var(--surface); }
+.health-ring button[aria-pressed="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.health-ring button:focus-visible, .health-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.health-ring button img { width: 46px; height: 46px; border-radius: 50%; }
+.health-ring strong { font-size: 16px; font-weight: 600; line-height: 1.3; }
+.health-page img:is(.is-off, .is-unknown) { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.health-page img.is-unknown { opacity: .5; }
+.health-panel ul { margin: 14px 0 0; padding: 0; list-style: none; }
+.health-panel li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 1px 11px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.4; }
+.health-panel li img { grid-row: 1 / 3; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; }
+.health-panel li b { font-weight: 600; }
+.health-panel li span { grid-column: 2; color: var(--text-2); }
+.health-go { margin-top: 12px; font-size: 16px; }
+.health-go a { display: inline-grid; align-items: center; min-height: 44px; color: var(--accent); }
+
+@container (min-width: 820px) { .health-body { grid-template-columns: minmax(0, 1fr) minmax(320px, 392px); } }
+@media (max-width: 760px) {
+  .health-ring { aspect-ratio: 36 / 37; }
+  .health-ring button { width: 96px; }
+  .health-ring button img { width: 34px; height: 34px; }
+  .health-ring strong { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .health-ring button { transition: none; } }

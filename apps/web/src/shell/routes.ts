@@ -9,6 +9,7 @@ export const APPLICATIONS = [
   { screen: "traces", label: "Traces", icon: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" },
   { screen: "tools", label: "Tools", icon: "m14 6 4 4 4-4a7 7 0 0 1-9 9l-6 6a3 3 0 0 1-4-4l6-6a7 7 0 0 1 9-9Z" },
   { screen: "settings", label: "Settings", icon: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6" },
+  { screen: "health", label: "Health", icon: "M3 12h4l3 8 4-16 3 8h4" },
   { screen: "about", label: "About", icon: "M12 8h.01M11 12h1v5m9-5a9 9 0 1 1-18 0 9 9 0 0 1 18 0" },
 ] as const;
 export type Application = typeof APPLICATIONS[number]["screen"];
@@ -17,13 +18,13 @@ export type Application = typeof APPLICATIONS[number]["screen"];
 export const MISSIONS = { screen: "shell", label: "Missions", icon: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1 1 21 12ZM8.5 10.5h7M8.5 14h4.5" } as const;
 const app = (screen: Application) => APPLICATIONS.find(a => a.screen === screen)!;
 /**
- * The rail starts with Missions, Apps and Overview, Agents and Settings second. Tools is a tab of Apps. Memory, Routing, Traces
- * and About stay off the rail too: their URLs keep working, Settings links them and Spotlight lists them.
+ * The rail starts with Missions, Apps and Overview, Agents and Settings second. Tools is a tab of Apps. Memory, Routing, Traces,
+ * Health and About stay off the rail too: their URLs keep working, Settings links them and Spotlight lists them.
  */
 export const NAVIGATION = {
   primary: [MISSIONS, app("apps"), app("overview")],
   system: [app("agents"), app("settings")],
-  hidden: [app("memory"), app("routing"), app("traces"), app("tools"), app("about")],
+  hidden: [app("memory"), app("routing"), app("traces"), app("tools"), app("health"), app("about")],
 } as const;
 /** The rail item to mark while a page that is off the rail is open. */
 const RAIL_ITEM = new Map<NavScreen, NavScreen>(NAVIGATION.hidden.map(n => [n.screen, n.screen === "tools" ? "apps" : "settings"]));

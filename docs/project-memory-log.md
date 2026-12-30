@@ -2120,3 +2120,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - An approval is a row in `app_approvals` (migration 079, API 2.71) that names one package digest and the two registry digests it was serving. The newest row of an app counts, beside `composer.assets.allowlist`; both are read through `AppApprovals.pins()`. No settings file and no restart.
 - `install` and `approve` take the digest the person was shown and refuse any other (409). The approval is written after a fresh registry sync, so it is about what Cockpit serves then.
 - Cockpit drops an app from both of its lists when its own code carries a newer version than the one installed, so the plane cannot offer that update until Cockpit's list says `installedDigest`. Until then an app that vanished after a Cockpit update is waiting to be installed again.
+
+## 2026-12-30: Health shows the parts around Cockpit, read only (SHIPPED)
+
+- `#/health` is reached from Settings. `GET /api/cockpit/health` (API 2.72, `registry.read`) asks Cockpit three reads it already served: `/api/status`, `/api/memory/garden` and `/api/control-plane/usage-import`. Nothing changed in Cockpit, and no token is sent: those routes answer any caller on loopback.
+- Cockpit's own text is never passed on, because its status holds an account's e-mail, folders and log text. The plane answers only known words, numbers and times, and says null for a part it could not read.
+- `/api/status` runs `cursor-agent status` and can hold Cockpit for 15 seconds, its other answers too. So it is asked last, with a 20 second limit, and one answer serves everyone for a minute.
+- "Its key is in place" is all Cockpit knows about a source. It does not say that the key works.
+- The page starts and repairs nothing. Running a search again or fixing a note waits for the management contract with its own token.
