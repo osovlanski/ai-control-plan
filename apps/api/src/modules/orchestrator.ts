@@ -1,9 +1,10 @@
+import { clearMoveUp, failedFirstTry } from "./clear-trial.js";
 import { freshAccountCatalog, hadCatalogDenial, unavailableModel } from "./account-catalog.js";
 import { SessionStore } from './harness/session-store.js';
 import { HandoffService } from './harness/handoff.js';
 import { VERIFICATION_LIMIT_MS, buildExecutionRequest, composedExecutionPolicy, effectiveMaxRuntimeMs, stricterApproval } from './harness/control-plane-bridge.js';
 import type { ModelCatalogService } from './model-catalog.js';
-import type { ExecutionRequest, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
+import type { ExecutionRequest, WaitCondition, UnbindableReason, VerificationCheckResult } from '@agent-plane/core';
 import { QuotaProjection, controllingRetry } from './quota.js';
 import type { Scheduler } from './scheduler.js';
 import { join } from "node:path";
@@ -69,7 +70,7 @@ import { quotaOf, snapshotQuota } from "./harness/quota-snapshot.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harness/state-vocab.js";
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
-import { persistRoutingDecision, routeTask } from "./router.js";
+import { persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
@@ -239,11 +240,11 @@ export interface StartComposition {
  * applied mode, or the bound revision's model.primary. `revisionModel` is set only when a bound
  * revision names a different model than the one requested: the source is the named reason.
  */
-export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
+export interface LaunchModel { id: string; source: 'task-override' | 'stage-override' | 'k13-applied' | 'task-clear' | 'task-size' | 'revision' | 'account-catalog' | 'cost-routing'; revisionModel?: string }
 
 /** `pickModel`'s source names as `runs.model_requested_source` values; at launch the default is the revision. */
 const LAUNCH_MODEL_SOURCE: Readonly<Record<ModelPrecedenceSource, LaunchModel['source']>> = {
-  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-size': 'task-size', default: 'revision',
+  'task-override': 'task-override', 'stage-override': 'stage-override', 'k13-applied': 'k13-applied', 'task-clear': 'task-clear', 'task-size': 'task-size', default: 'revision',
 };
 
 /** `composer.requireRevision` is on and a start that is not a review carries no revision. Nothing was started. */
@@ -354,7 +355,7 @@ export class Orchestrator {
    *  2. an operator's stage-2 model override;
    *  3. the model an ACTIVE K13 decision committed, read back from the durable
    *     routing decision this dispatch already owns;
-   *  4. the task-size rule's model, read back from the same routing decision;
+   *  4. the clear-task rule's model, then the task-size rule's, read back from the same routing decision;
    *  5. the bound revision's `model.primary` (plan §3.1: the revision binds the run). A
    *     failover recomposes, so its destination's own revision applies.
    *
@@ -384,10 +385,11 @@ export class Orchestrator {
         'task-override': taskOverride,
         'stage-override': revision.stageOverride,
         'k13-applied': applied !== undefined && applied === revision.model ? applied : undefined,
+        'task-clear': routeModels?.clear !== undefined && routeModels.clear === revision.model ? routeModels.clear : undefined,
         'task-size': routeModels?.small !== undefined && routeModels.small === revision.model ? routeModels.small : undefined,
         default: revision.model,
       }
-      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
+      : { 'task-override': taskOverride, 'k13-applied': applied, 'task-clear': routeModels?.clear, 'task-size': routeModels?.small, default: routeModels?.costModel ?? routeModels?.accountModel });
     this.assertRoutingCost(taskId, routeModels, picked?.id, revision?.maxCostUsd);
     if (!picked) return undefined;
     const catalog = assistantId && freshAccountCatalog(this.config, assistantId, row?.run_as === "agent" ? "agent" : "plane", this.now());
@@ -471,11 +473,11 @@ export class Orchestrator {
     const row = this.db.prepare('SELECT explanation, chosen_assistant_id FROM routing_decisions WHERE id = ? AND task_id = ?')
       .get(Number(routingDecisionRef), taskId) as { explanation: string; chosen_assistant_id: string | null } | undefined;
     if (row?.chosen_assistant_id !== assistantId) return undefined;
-    const { accountModel, costModel, remainingUsd, candidates, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
+    const { accountModel, costModel, remainingUsd, candidates, taskClear, taskSize, modelRecommendation: recommendation } = JSON.parse(row.explanation) as RoutingExplanation;
     const applied = recommendation?.mode === 'applied' && recommendation.applied?.assistantId === assistantId
       ? recommendation.applied.selector : undefined;
     const highUsd = candidates.find(candidate => candidate.assistantId === assistantId)?.cost?.estimate?.highUsd;
-    return { accountModel, applied, small: taskSize?.selector, costModel, remainingUsd, highUsd };
+    return { accountModel, applied, clear: taskClear?.choice?.selector, small: taskSize?.selector, costModel, remainingUsd, highUsd };
   }
 
   private assertRoutingCost(taskId: string, route: ReturnType<Orchestrator["routeModels"]>, selector?: string, revisionCap?: number) {
@@ -495,8 +497,10 @@ export class Orchestrator {
     const intent = JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent;
     // The operator overlay removes a candidate here exactly as route() does, so a disabled
     // assistant never makes a task look runnable (or quota-blocked) on its behalf.
+    // A clear task that moves up runs on its own assistant only, so another one's free quota is no reason to wake it.
+    const moveUp = this.scheduler?.condition(taskId)?.continuation?.trigger === 'manual' ? undefined : clearMoveUp(this.db, this.config, taskId, intent);
     const candidates = this.registry.list().filter(a => a.enabled && a.operator_state !== 'disabled' && a.manifestParsed && !conformanceBlock(this.db, this.config, a) &&
-      (!intent.overrides?.assistantId || intent.overrides.assistantId === a.id) &&
+      (!moveUp || moveUp.assistantId === a.id) && (!intent.overrides?.assistantId || intent.overrides.assistantId === a.id) &&
       (!intent.repository || (a.manifestParsed.core.execution.filesystem && a.manifestParsed.core.execution.shell &&
         this.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)))));
     const eligible = candidates.filter(a => a.manifestParsed!.core.auth.state === 'ok');
@@ -1050,7 +1054,7 @@ export class Orchestrator {
         if (options.continuation?.kind === 'checkpoint' && this.harnessRouting(taskId, options)) {
           // The checkpoint snapshot is the same immutable source the envelope is derived from.
           new HandoffService(this.db).bindSuccessor(options.continuation.checkpointId, request,
-            { reason: d.origin === 'context-yield' ? 'context continuation' : 'quota wake',
+            { reason: d.origin === 'context-yield' ? 'context continuation' : this.clearMoveUpReason(taskId, options.routingDecisionRef) ?? 'quota wake',
               fromAssistantId: this.lastAssistant(taskId) ?? assistantId, insertRequest: insert });
         } else { request.runSpec.prompt = this.dispatchPrompt(request, options); insert(); }
       })();
@@ -1921,6 +1925,7 @@ export class Orchestrator {
           // would hold the one slot for ever. It fails, and the per-item retry rule applies.
           tx("FAILED", verificationNotice(result.verification.checks));
         } else if (result.verification && !result.verification.passed) {
+          if (await this.moveUpFromClear(taskId, sessionId, result)) return;
           tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
         } else {
           tx("COMPLETED");
@@ -1981,6 +1986,36 @@ export class Orchestrator {
         return;
       }
     }
+  }
+
+  /**
+   * A clear task's first try on the lighter model was refused by the plane's own checks: the next one starts by
+   * itself, once, in a new session on the model that takes over. It goes through the scheduler's ordinary dispatch,
+   * so routing, admission, accounts and a cancel apply as for any start. Without a scheduler to take it, false:
+   * the task waits for a person, as with the rule off.
+   */
+  private async moveUpFromClear(taskId: string, sessionId: string, result: ExecutionResult): Promise<boolean> {
+    if (!this.scheduler) return false;
+    const failed = clearMoveUp(this.db, this.config, taskId, JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent);
+    if (failed?.runId !== sessionId) return false;
+    const ticket = this.scheduler.ticketOf(sessionId);
+    const checkpointId = result.checkpoint.checkpointId ?? (await this.checkpoints.create(taskId, sessionId, "handoff")).id;
+    if (this.tasks.get(taskId)?.state !== "RUNNING") return true; // a cancel won while the checkpoint was written
+    if (!this.scheduler.parkClearMoveUp(taskId, checkpointId, `Clear task: the checks failed on ${failed.model}, so a stronger model takes over`)) return false;
+    this.notice(taskId, "info", `The checks failed on ${failed.model} (${failed.checks.map((c) => c.name).join(", ")}). A stronger model takes over in a new session.`);
+    // An event, not a person's run-now: the wait keeps its place behind others, and ends with the rule.
+    await this.scheduler.wake(taskId, this.scheduler.condition(taskId)!.generation, "event", ticket).catch(() => undefined);
+    return true;
+  }
+
+  /** What the new session reads as the reason it starts: which model tried, and what failed. Undefined for any other start. */
+  private clearMoveUpReason(taskId: string, routingDecisionRef?: string): string | undefined {
+    const row = this.db.prepare("SELECT json_extract(explanation, '$.taskClear.choice.step') AS step FROM routing_decisions WHERE id = ? AND task_id = ?")
+      .get(Number(routingDecisionRef), taskId) as { step: string | null } | undefined;
+    const failed = row?.step === "after-failed-checks" ? failedFirstTry(this.db, taskId) : undefined;
+    return failed && [`The first try ran on ${failed.model}, and the project's checks failed on its work:`,
+      ...failed.checks.map((c) => `- ${c.name}: ${c.summary.trim().slice(0, 1_000)}`),
+      "Its changes are in this worktree. Find out why the checks fail, correct the work and finish the goal."].join("\n");
   }
 
   /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */
@@ -2114,23 +2149,24 @@ export class Orchestrator {
    */
   private async deferResourceContinuation(
     taskId: string,
-    options: { trigger: 'manual' | 'quota' | 'failure'; reason: string; to?: AssistantId; from?: AssistantId; checkpointId?: string; records?: string[]; ticket?: TaskTicket },
+    options: { trigger: 'manual' | 'quota' | 'failure'; reason: string; to?: AssistantId; from?: AssistantId; checkpointId?: string; records?: string[]; ticket?: TaskTicket; redirect?: number; onPark?: () => void },
   ): Promise<HandoffResult | RefusedContinuation | 'expired' | undefined> {
     // qcq-04d part 2: with account enforcement on the continuation goes through W, R and G even when the task owes
     // no pool, because its account is decided only once the successor is routed (`continuesThroughWait`).
-    if (!this.scheduler?.continuesThroughWait(taskId)) return undefined;
+    if (!this.scheduler || (options.redirect === undefined && !this.scheduler.continuesThroughWait(taskId))) return undefined;
     const from = options.from ?? (this.lastAssistant(taskId) as AssistantId | undefined);
     // The predecessor has settled by the time a continuation defers, so the run
     // this continues from is the last one recorded.
     const fromRunId = this.latestRunId(taskId) ?? null;
     const checkpointId = options.checkpointId ?? (await this.checkpoints.create(taskId, fromRunId, 'handoff')).id;
     const wake = await this.scheduler.deferForResource(taskId, {
-      reason: (() => { const need = this.scheduler!.requirement(taskId); return need ? `Continuation waiting for ${need.units} unit(s) of ${need.resource}` : "Continuation recorded; its account is decided at the grant"; })(),
+      reason: (() => { const need = this.scheduler!.poolRequirement(taskId); return need ? `Continuation waiting for ${need.units} unit(s) of ${need.resource}` : "Continuation recorded; its account is decided at the grant"; })(),
       intent: { trigger: options.trigger, to: options.to, from, reason: options.reason },
       // Manual is an operator decision; quota/failure is the scheduler's own work.
       actor: options.trigger === 'manual' ? 'operator' : 'event',
       checkpointId,
       ticket: options.ticket,
+      ...(options.redirect !== undefined ? { redirect: options.redirect } : {}),
       // The pending handoff record commits with the continuation intent that
       // justifies it, so a continuation that loses the race writes neither.
       onPark: () => {
@@ -2139,6 +2175,7 @@ export class Orchestrator {
           .prepare('INSERT INTO handoffs (id, task_id, from_run_id, to_run_id, checkpoint_id, trigger, at) VALUES (?, ?, ?, NULL, ?, ?, ?)')
           .run(id, taskId, fromRunId, checkpointId, options.trigger, new Date().toISOString());
         options.records?.push(id);
+        options.onPark?.();
       },
     });
     if (wake?.outcome === 'dispatched') {
@@ -2265,7 +2302,8 @@ export class Orchestrator {
     if (!row) throw new Error(`Unknown task ${taskId}`);
     if (this.handoffsInFlight.has(taskId)) throw new Error(`Task ${taskId} already has a pending manual continuation: another handoff is in progress`);
     this.assertNoMixedOwnership(taskId);
-    if (row.state === "WAITING_RESOURCE" || this.db.prepare("SELECT 1 FROM dispatches WHERE task_id = ? AND phase IN ('reserved','start_attempted')").get(taskId)) throw new Error("Scheduler owns task; use run-now");
+    const moveUpWait = this.moveUpWait(taskId);
+    if ((row.state === "WAITING_RESOURCE" && !moveUpWait) || this.db.prepare("SELECT 1 FROM dispatches WHERE task_id = ? AND phase IN ('reserved','start_attempted')").get(taskId)) throw new Error("Scheduler owns task; use run-now");
     if (isTerminal(row.state)) {
       throw new Error(
         `Task ${taskId} is ${row.state}. A finished task cannot be handed off — create a follow-up task instead.`,
@@ -2275,6 +2313,13 @@ export class Orchestrator {
     const source = this.lastAssistant(taskId);
     if (to && to === source) {
       throw new Error(`Handoff to ${to} refused: ${to} is the source assistant, and a handoff excludes its source.${this.restartHint(taskId, to)}`);
+    }
+
+    // The wait stays as it is when nobody can take the task now. This only reads; the dispatch decides again.
+    if (moveUpWait) {
+      const { request, candidates } = routeInputs(this.routeDeps(taskId), taskId, "failover", { exclude: source, handedOff: true, override: to });
+      const would = route(request, candidates);
+      if (!would.chosen) throw new Error(`No eligible assistant for handoff. ${this.describeHandoffWaits(taskId, would, source)}`);
     }
 
     // A retry of a parked handoff continues from the checkpoint the park holds, so the successor
@@ -2287,7 +2332,7 @@ export class Orchestrator {
       owns: park !== undefined || repair,
       records: [],
       ...(to ? { to } : {}),
-      ...(park?.checkpointId ? { checkpoint: this.checkpoints.latest(taskId, park.checkpointId) } : {}),
+      ...((park ?? moveUpWait)?.checkpointId ? { checkpoint: this.checkpoints.latest(taskId, (park ?? moveUpWait)!.checkpointId) } : {}),
     };
     const harness = this.harnessOwns(taskId);
     const current = harness ? undefined : this.soleRun(taskId);
@@ -2316,7 +2361,7 @@ export class Orchestrator {
       // failed, or an older park) continues from the drained source's last run, never from a
       // run-less checkpoint that loses its provenance (M2).
       if (attempt.owns && !attempt.sourceRunId && !attempt.checkpoint) attempt.sourceRunId = this.latestRunId(taskId);
-      return await this.continueHandoff(taskId, to, fromAssistantId, attempt, park?.generation, ticket);
+      return await this.continueHandoff(taskId, to, fromAssistantId, attempt, park?.generation, ticket, moveUpWait?.generation);
     } catch (err) {
       if (err instanceof AdmissionBlocked) attempt.pause = "harness_error"; // an operator may defer it again, or repeat the handoff
       if (attempt.owns) await this.parkStoppedHandoff(taskId, attempt, err);
@@ -2325,6 +2370,17 @@ export class Orchestrator {
       this.handoffsInFlight.delete(taskId);
       if (current) current.handingOff = false;
     }
+  }
+
+  /**
+   * The wait of a clear task's automatic next try, which stays on its own assistant. It is the one scheduler wait that
+   * a person can hand to another assistant: run-now would route it to the same one again. Undefined for any other
+   * wait, and once a person has already redirected it.
+   */
+  moveUpWait(taskId: string): WaitCondition | undefined {
+    const row = this.tasks.get(taskId);
+    const wait = row?.state === "WAITING_RESOURCE" ? this.scheduler?.condition(taskId) : undefined;
+    return wait?.state === "active" && !wait.continuation && clearMoveUp(this.db, this.config, taskId, JSON.parse(row!.intent_json) as TaskIntent) ? wait : undefined;
   }
 
   /**
@@ -2363,7 +2419,7 @@ export class Orchestrator {
   /** The shared tail of both paths, once the source (if any) has settled. */
   private async continueHandoff(
     taskId: string, to: AssistantId | undefined, fromAssistantId: string | undefined,
-    attempt: HandoffAttempt, parkGeneration: number | undefined, ticket: TaskTicket | undefined,
+    attempt: HandoffAttempt, parkGeneration: number | undefined, ticket: TaskTicket | undefined, redirect?: number,
   ): Promise<HandoffResult> {
     // The drained source's checkpoint is its continuation anchor even if routing (or the pool)
     // refuses, and a pool deferral parks on that same anchor. A run-less one is written only once
@@ -2380,6 +2436,8 @@ export class Orchestrator {
       records: attempt.records,
       ticket,
       ...(attempt.checkpoint ? { checkpointId: attempt.checkpoint.id } : {}),
+      // From the commit that replaces the wait, the task's next transition is this handoff's; before it nothing changed.
+      ...(redirect !== undefined ? { redirect, onPark: () => { attempt.owns = true; } } : {}),
     });
     if (deferred === 'expired') {
       // The scheduler expired the request and parked the task for intervention; that park stands,
@@ -2400,7 +2458,7 @@ export class Orchestrator {
     // single task from here: it routes and composes on the single path and settles as one run.
     if (this.tasks.get(taskId)!.mode !== "single") this.tasks.setMode(taskId, "single");
     // A manual handoff away from an assistant shouldn't immediately re-pick it.
-    const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: fromAssistantId, override: to });
+    const { explanation, routingDecisionId } = this.routeTask(taskId, "failover", { exclude: fromAssistantId, handedOff: true, override: to });
     if (!explanation.chosen) {
       attempt.pause = "no_candidate";
       throw new Error(`No eligible assistant for handoff. ${this.describeHandoffWaits(taskId, explanation, fromAssistantId)}`);
@@ -2542,8 +2600,12 @@ export class Orchestrator {
     }) + (source ? this.restartHint(taskId, source) : "");
   }
 
-  routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; override?: AssistantId; dispatchId?: string } = {}) {
-    return routeTask({ db: this.db, config: this.config, tasks: this.tasks, registry: this.registry, cooldowns: this.cooldowns, now: this.now, approvalMode: this.approvalBaseline(taskId), ...(this.modelCatalog ? { catalog: this.modelCatalog } : {}) }, taskId, origin, options);
+  routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; handedOff?: boolean; override?: AssistantId; heldOn?: string; dispatchId?: string } = {}) {
+    return routeTask(this.routeDeps(taskId), taskId, origin, options);
+  }
+
+  private routeDeps(taskId: string) {
+    return { db: this.db, config: this.config, tasks: this.tasks, registry: this.registry, cooldowns: this.cooldowns, now: this.now, approvalMode: this.approvalBaseline(taskId), ...(this.modelCatalog ? { catalog: this.modelCatalog } : {}) };
   }
 
   private lastAssistant(taskId: string): string | undefined {

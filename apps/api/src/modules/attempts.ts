@@ -807,6 +807,11 @@ export class AttemptStore {
     return this.get(attemptId)!;
   }
 
+  /** A granted attempt whose decision was made again on the same assistant before it entered: its account and claims stay. */
+  redecide(attemptId: string, routingDecisionId: number): void {
+    this.db.prepare("UPDATE execution_attempts SET routing_decision_id = ?, updated_at = ? WHERE attempt_id = ? AND state = 'held'").run(routingDecisionId, this.iso(), attemptId);
+  }
+
   /**
    * Units of `resource` that `pending` attempts (a route in flight, W to R) are known to need. They
    * count as in use, so a second wake cannot take a slot an in-flight reservation is about to claim

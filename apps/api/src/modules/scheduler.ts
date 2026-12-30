@@ -1,8 +1,9 @@
 import { HandoffService } from './harness/handoff.js';
 import { randomUUID } from 'node:crypto';
-import { canTransition, PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition, type WindowBound, windowState } from '@agent-plane/core';
+import { canTransition, PERSONAL_SCHEDULING_POLICY, WORK_SCHEDULING_POLICY, isTerminal, type AssistantId, redactValue, type ContinuationIntent, type Dispatch, type DispatchOrigin, type PauseKind, type TaskIntent, type TaskState, type OnDependencyFailure, type ResourcePool, type RoutingExplanation, type SchedulerEvent, type WaitInput, type WaitCondition, type WindowBound, windowState } from '@agent-plane/core';
 import type { Db } from '../db/index.js';
 import type { ResolvedConfig } from '../config.js';
+import { clearChoiceStands, clearMoveUpEnded } from './clear-trial.js';
 import type { TaskStore } from './tasks.js';
 import { cancelParts } from './plan-cancel.js';
 import { SiblingBaseError, type SiblingBase } from './sibling-base.js';
@@ -328,7 +329,7 @@ export class Scheduler {
    * as before.
    */
   continuesThroughWait(taskId: string): boolean {
-    if (this.requirement(taskId)) return true;
+    if (this.poolRequirement(taskId)) return true;
     return this.accounts.enforce && this.d.tasks.get(taskId)?.mode === 'single';
   }
 
@@ -342,6 +343,15 @@ export class Scheduler {
   requirement(taskId: string): { resource: string; units: number } | undefined {
     const c = this.condition(taskId);
     return c?.resource ? { resource: c.resource, units: c.units ?? 1 } : undefined;
+  }
+
+  /**
+   * The part of the requirement that outlives a route: a shared pool. An account belongs to the assistant an
+   * attempt was routed to, so a wait that is routed again names none; the new route resolves its own.
+   */
+  poolRequirement(taskId: string): { resource: string; units: number } | undefined {
+    const need = this.requirement(taskId);
+    return need?.resource.startsWith('account:') ? undefined : need;
   }
 
   /**
@@ -431,9 +441,10 @@ export class Scheduler {
    * evidence rather than replayed from a target that may have become ineligible
    * while waiting.
    */
-  async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void; ticket?: TaskTicket }): Promise<WakeResult | undefined> {
-    const need = this.requirement(taskId);
-    if (!need && !this.continuesThroughWait(taskId)) return undefined;
+  async deferForResource(taskId: string, options: { reason: string; intent: ContinuationIntent; actor: Actor; checkpointId?: string; onPark?: () => void; ticket?: TaskTicket;
+    /** The wait (its generation) that an operator redirects: it is replaced here, with its queued attempt, or nothing changes. */ redirect?: number }): Promise<WakeResult | undefined> {
+    const need = this.poolRequirement(taskId);
+    if (!need && options.redirect === undefined && !this.continuesThroughWait(taskId)) return undefined;
     // The predecessor's claim ends with the predecessor. `releaseIfIdle` is the
     // same ownership test the sweep and every settle path use, so this releases
     // exactly when a live session no longer owns the slot and never while one does.
@@ -450,6 +461,11 @@ export class Scheduler {
       if (active?.state === 'active' && active.continuation) {
         throw new Error(`Task ${taskId} already has a pending ${active.continuation.trigger} continuation${active.resource ? ` waiting for ${active.units ?? 1} unit(s) of ${active.resource}` : ''}`);
       }
+      if (options.redirect !== undefined) {
+        if (row.state !== 'WAITING_RESOURCE' || active?.state !== 'active' || active.generation !== options.redirect) throw new Error(`Task ${taskId} no longer waits as it did; read it again`);
+        const queued = this.conditionAttempt(taskId, active.generation);
+        if (queued) this.attempts.dropQueued(queued, 'the operator handed the task to another assistant');
+      }
       this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
       // qcq-04d part 2 (packet 2.9): with enforcement on, a continuation owes no pool but still goes through W, R
       // and G, because its account is known only once the successor is routed. The wait is due now and carries
@@ -460,7 +476,9 @@ export class Scheduler {
         // wrote and the condition it parked must name the SAME anchor, or the
         // continuation would be closed against a checkpoint nobody is waiting on.
         options.actor === 'operator' ? 'operator' : 'scheduler', 0, this.condition(taskId)?.history ?? [], options.checkpointId ?? this.anchor(taskId), [], 'failover',
-        { resource: need?.resource, units: need?.units, continuation: options.intent });
+        { resource: need?.resource, units: need?.units, continuation: options.intent,
+          // A recommended window was for the start this one replaces.
+          ...(options.redirect !== undefined ? { window: null } : {}) });
       // The grant is an operator exception only when an operator asked for it;
       // an automatic continuation parks from LIMIT_PAUSED, which needs none.
       if (row.state !== 'WAITING_RESOURCE') this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, options.actor === 'operator' ? 'resource-continuation' : undefined);
@@ -733,7 +751,9 @@ export class Scheduler {
     // "carried forward ... including a resource_wait re-park"). `null` drops it explicitly.
     const window = carry?.window === null ? null : carry?.window ?? this.inheritedWindow(taskId, previous);
     const generation = (previous?.generation ?? 0) + 1;
-    const resource = (input.kind === 'resource' ? input.resource : carry?.resource) ?? null;
+    // A carried account is kept only with the attempt that was routed to it (`poolRequirement`).
+    const carried = carry?.resource?.startsWith('account:') && !carry.attemptId ? undefined : carry?.resource;
+    const resource = (input.kind === 'resource' ? input.resource : carried) ?? null;
     const units = resource === null ? null : input.kind === 'resource' ? input.units ?? 1 : carry?.units ?? 1;
     // Seniority is the REQUIREMENT's, not the row's: the same pool and the same
     // units means the same requirement, still waiting, so it keeps the age it has
@@ -937,6 +957,15 @@ export class Scheduler {
    * transaction: there is never a live predecessor and a live successor.
    */
   parkContextContinuation(taskId: string, checkpointId: string, reason: string): boolean {
+    return this.parkContinuation(taskId, checkpointId, reason, 'context-yield', 'context-yield');
+  }
+
+  /** A clear task's one move to the stronger model after the plane's checks failed: the same due wait, and an ordinary wake. */
+  parkClearMoveUp(taskId: string, checkpointId: string, reason: string): boolean {
+    return this.parkContinuation(taskId, checkpointId, reason, 'clear-task-rule');
+  }
+
+  private parkContinuation(taskId: string, checkpointId: string, reason: string, actor: 'context-yield' | 'clear-task-rule', origin?: DispatchOrigin): boolean {
     const parked = this.d.db.transaction(() => {
       if (!this.enabled || this.hasOwner(taskId)) return false;
       const row = this.d.tasks.get(taskId);
@@ -945,13 +974,13 @@ export class Scheduler {
       if (!row || row.mode !== 'single' || !canTransition(row.state as TaskState, 'WAITING_RESOURCE', row.pause_kind ?? undefined)) return false;
       this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
       const old = this.condition(taskId);
-      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason }, 'context-yield', 0, [], checkpointId, [], 'context-yield',
+      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason }, actor, 0, [], checkpointId, [], origin,
         { resource: old?.resource, units: old?.units });
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
-      this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { origin: 'context-yield', checkpointId, reason });
+      this.record(taskId, 'wait.attached', this.condition(taskId)!.generation, undefined, { origin: actor, checkpointId, reason });
       return true;
     })();
-    if (parked) { this.publish(taskId); this.arm(); this.releaseSoon(taskId, 'parked on context yield'); }
+    if (parked) { this.publish(taskId); this.arm(); this.releaseSoon(taskId, `parked on ${actor === 'context-yield' ? 'context yield' : actor}`); }
     return parked;
   }
 
@@ -1321,7 +1350,15 @@ export class Scheduler {
     // assistant it is moving away from steer THIS routing decision, and the
     // reason is what the receiving agent is shown. Routing itself still runs now.
     const intent = this.intent(taskId, dispatch.condition_generation);
+    const task = JSON.parse(this.d.tasks.get(taskId)!.intent_json) as TaskIntent;
+    // A clear task's automatic next try that waited, and the rule is off or changed since. Nothing starts by itself:
+    // the task waits for a person with its failed checks, as when the rule is off. A person's run-now or handoff goes on.
+    if (dispatch.origin === 'wake' && !intent && this.ofClearRule(taskId, dispatch.condition_generation) && clearMoveUpEnded(this.d.db, this.d.config, taskId, task)) {
+      this.block(dispatch, 'the clear-task rule no longer starts a next try here', 'verification_failed'); return;
+    }
     let disabledStored: string | undefined;
+    /** A request was written from a clear-task choice that no longer stands. No provider has seen it. */
+    let staleRequest = false;
     /** R's outcome for this dispatch's attempt (packet 2.4), decided in the route transaction. */
     let reservation: Reservation = { outcome: 'held' };
     const route = () => {
@@ -1332,6 +1369,17 @@ export class Scheduler {
         // Crash recovery replays a decision made before the crash. Nothing has started yet (still
         // `reserved`), so a disable since then (workspace config or operator overlay) must win.
         if (stored.chosen) disabledStored = this.d.orchestrator.disabledForNewStart([stored.chosen as AssistantId]);
+        // A queued or interrupted start keeps its place, but not a choice of the clear-task rule that a setting has ended since.
+        if (stored.chosen && !disabledStored && !clearChoiceStands(this.d.db, this.d.config, taskId, task, stored)) {
+          staleRequest = !!this.d.db.prepare('SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0').get(id);
+          if (staleRequest) return { explanation: stored, routingDecisionId: current.routing_decision_id };
+          const again = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, handedOff: intent?.trigger === 'manual', heldOn: stored.chosen, override: intent?.to });
+          this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(again.routingDecisionId, this.iso(), id);
+          const held = this.attempts.forDispatch(id);
+          if (held) this.attempts.redecide(held.attempt_id, again.routingDecisionId);
+          if (again.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), again.explanation.chosen, again.routingDecisionId);
+          return again;
+        }
         // #264 review finding 1: a replayed decision needs its attempt as much as a fresh one does
         // (a claimless dispatch reserved before the upgrade has none).
         if (stored.chosen && !disabledStored) reservation = this.reserveInTx(current, stored.chosen, current.routing_decision_id);
@@ -1341,7 +1389,7 @@ export class Scheduler {
       // way `/start` routed its override; the router still applies its hard filters, so a disabled or ineligible
       // confirmation is not silently swapped for another assistant (the commit refuses `route_changed`).
       const confirmed = this.boundFor(current)?.assistantId as AssistantId | undefined;
-      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, override: intent?.to ?? confirmed });
+      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, handedOff: intent?.trigger === 'manual', override: intent?.to ?? confirmed });
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;
@@ -1371,6 +1419,12 @@ export class Scheduler {
     if (disabledStored) {
       // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
       this.repark(dispatch, 'assistant_disabled'); return;
+    }
+    if (staleRequest) {
+      // The request's id is this dispatch's, so a successor dispatch writes the new one. What a person confirmed is not swapped.
+      if (this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'composition_changed', 'intervention_required');
+      else this.repark(dispatch, 'clear_rule_changed');
+      return;
     }
     if (!routed.explanation.chosen) {
       // Retry from current quota evidence; time waits retain their bounded fallback.
@@ -1899,6 +1953,13 @@ export class Scheduler {
     return id;
   }
 
+  /** Whether this wait goes back to the clear-task rule's own next try, and not to a wait that a person gave the task since. */
+  private ofClearRule(taskId: string, generation: number): boolean {
+    const by = this.d.db.prepare(`SELECT created_by FROM wait_conditions WHERE task_id = ? AND generation <= ? AND created_by IN ('clear-task-rule', 'operator', 'user')
+      ORDER BY generation DESC LIMIT 1`).get(taskId, generation) as { created_by: string } | undefined;
+    return by?.created_by === 'clear-task-rule';
+  }
+
   /** The continuation intent recorded on the condition this dispatch consumed. */
   private intent(taskId: string, generation: number): ContinuationIntent | undefined {
     const r = this.d.db.prepare('SELECT continuation FROM wait_conditions WHERE task_id = ? AND generation = ?')
@@ -2000,7 +2061,8 @@ export class Scheduler {
    * attempt is already `dropped` with its claims released). `account_changed` re-routes: a time wait
    * for now that spends one wake (the next wake routes and reserves under the live configuration),
    * and a hold for an operator (`intervention_required`) when the wake budget is spent. A task that
-   * owed a pool keeps owing it (a resource wait with its age), the autopilot's included.
+   * owed a pool keeps owing it (a resource wait with its age), the autopilot's included. Nothing ran, so
+   * a continuation it carried is still owed too, with its target and excluded source.
    */
   parkEntryRefused(taskId: string, reason: ParkedEntryRefusal): void {
     this.d.db.transaction(() => {
@@ -2027,7 +2089,7 @@ export class Scheduler {
       // the pool again with the age it had, instead of running unpooled on a bare time wait.
       const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
       this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: `entry_refused: ${reason}`, ...pool } : { kind: 'time', notBefore: this.iso(), reason: `entry_refused: ${reason}` },
-        'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
+        'scheduler', count, history, this.anchor(taskId) ?? old?.checkpointId, [], old?.origin, { ...pool, queuedAt: pool && old?.resourceQueuedAt, continuation: old?.continuation });
       this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     })();
     this.publish(taskId);
@@ -2237,7 +2299,9 @@ export class Scheduler {
     const pool = old?.resource && !old.resource.startsWith('account:') ? { resource: old.resource, units: old.units ?? 1 } : undefined;
     const history = [...(old?.history ?? []), { at: this.iso(), actor: 'scheduler', outcome: 'reparked', reason: 'start_not_entered' }].slice(-10);
     this.insert(taskId, pool ? { kind: 'resource', notBefore: this.iso(), reason: 'start_not_entered', ...pool } : { kind: 'time', notBefore: this.iso(), reason: 'start_not_entered' },
-      'scheduler', count, history, old?.checkpointId, [], old?.origin, pool ? { ...pool, queuedAt: old?.resourceQueuedAt } : undefined);
+      'scheduler', count, history, old?.checkpointId, [], old?.origin, { ...pool, queuedAt: pool && old?.resourceQueuedAt,
+        // This dispatch never entered, so a continuation it was carrying is still owed: its target and excluded source with it.
+        continuation: old?.continuation });
     this.d.tasks.transition(taskId, 'WAITING_RESOURCE');
     this.record(taskId, 'dispatch.reparked', dispatch.condition_generation, dispatch.dispatch_id, { reason: 'start_not_entered', detail: why, autoWakes: count });
   }

@@ -190,6 +190,12 @@ export interface WorkspaceConfig {
      */
     smallTaskRule?: boolean;
     /**
+     * A clear task (`task-clear-v1`) on Claude Code runs on Sonnet first, and on Opus in a new session when the
+     * plane's checks fail. Off unless this is `true`. It stops by itself when more than 3 of its first 10
+     * missions needed Opus, and stays stopped for that rule version. Independent of `smallTaskRule`.
+     */
+    clearTaskRule?: boolean;
+    /**
      * Changes to the size table (`SIZE_TABLES`) for one Claude Code or Codex assistant, by its id:
      * `{ personal-claude: { hard: { effort: high }, small: { model: haiku } } }`. Sizes: small, normal,
      * hard. Effort: low, medium or high; the levels above are chosen per task by a person.
@@ -666,6 +672,8 @@ export interface ResolvedModelsConfig {
   costRouting?: NonNullable<NonNullable<WorkspaceConfig["models"]>["costRouting"]>;
   /** Present only when the operator turned the small-task rule off. */
   smallTaskRule?: false;
+  /** Present only when the operator turned the clear-task rule on. */
+  clearTaskRule?: true;
   taskSizes?: Record<string, SizeTableOverrides>;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
@@ -1185,7 +1193,11 @@ function resolveModels(file: WorkspaceConfig["models"], assistants: WorkspaceCon
   if (file?.smallTaskRule !== undefined && typeof file.smallTaskRule !== "boolean") {
     throw new Error(`${configPath}: models.smallTaskRule must be true or false`);
   }
+  if (file?.clearTaskRule !== undefined && typeof file.clearTaskRule !== "boolean") {
+    throw new Error(`${configPath}: models.clearTaskRule must be true or false`);
+  }
   return {
+    ...(file?.clearTaskRule === true ? { clearTaskRule: true as const } : {}),
     ...(file?.smallTaskRule === false ? { smallTaskRule: false as const } : {}),
     ...(file?.taskSizes !== undefined ? { taskSizes: resolveTaskSizes(file.taskSizes, assistants, configPath) } : {}),
     ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),

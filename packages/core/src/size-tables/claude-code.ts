@@ -1,4 +1,4 @@
-import type { HarnessSizes, SizeRow, SizeTable } from "./types.js";
+import type { ClearRow, HarnessSizes, SizeTable } from "./types.js";
 
 /**
  * Anthropic: start Opus and Sonnet at medium, and raise it where checking the work matters. Nothing here goes
@@ -15,7 +15,10 @@ export const CLAUDE_CODE_SIZES: HarnessSizes = Object.freeze({
 });
 
 /**
- * What a clear task (`task-clear.ts`) would run on first. Only recorded today, never used to choose. Anthropic
- * recommends Sonnet for bug fixes and targeted changes, with medium as the start.
+ * What a clear task (`task-clear.ts`) runs on first, and what takes over when the plane's checks refuse that
+ * work. Used only with `models.clearTaskRule` on; otherwise it is only recorded. Anthropic recommends Sonnet for
+ * bug fixes and targeted changes, with medium as the start.
  */
-export const CLAUDE_CODE_CLEAR: Readonly<SizeRow> = Object.freeze<SizeRow>({ model: "sonnet", effort: "medium" });
+export const CLAUDE_CODE_CLEAR: Readonly<ClearRow> = Object.freeze<ClearRow>({
+  first: Object.freeze({ model: "sonnet", effort: "medium" }), next: Object.freeze({ model: "opus", effort: "medium" }),
+});

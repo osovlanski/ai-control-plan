@@ -89,3 +89,19 @@ test("a finished mission shows its answer and six tiles, and a tile opens in pla
   await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
   await api.dispose();
 });
+
+test("a waiting mission can be handed over only when the plane says that this wait takes it", async ({ context }) => {
+  const api = await h.privileged();
+  const id = (await (await api.post("/api/tasks", { data: { goal: "Fix the quota badge", repoPath: repo } })).json()).taskId as string;
+  expect((await api.post(`/api/tasks/${id}/wait`, { data: { kind: "time", notBefore: "2099-01-01T00:00:00.000Z", reason: "later" } })).ok()).toBe(true);
+  const page = await h.openApp(context);
+  const button = page.locator(".task-more").getByRole("button", { name: "Hand off to another agent" });
+  const open = async () => { await page.goto(`${h.origin}/#/overview`); await page.goto(`${h.origin}/#/missions/${id}`); await page.locator(".task-more summary").click(); };
+  await open();
+  await expect(button).toBeDisabled();
+  const detail = await (await api.get(`/api/tasks/${id}`)).json() as object;
+  await page.route(`**/api/tasks/${id}`, route => route.fulfill({ json: { ...detail, handoffFromWait: true } }));
+  await open();
+  await expect(button).toBeEnabled();
+  await api.dispose();
+});

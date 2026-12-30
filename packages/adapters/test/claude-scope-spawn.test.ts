@@ -54,7 +54,8 @@ describe("Claude adapter, plane-lane scope (qcq-04b)", () => {
     expect(adapter.scopedSpawn).toBe(true);
     await adapter.start(SPEC);
     const child = options().spawnClaudeCodeProcess!(spawnOpts("/bin/true", ["--output-format", "stream-json"]));
-    await until(() => existsSync(log), "the systemd-run call");
+    // The shell creates the file before it writes the line.
+    await until(() => existsSync(log) && readFileSync(log, "utf8").endsWith("\n"), "the systemd-run call");
     expect(readFileSync(log, "utf8").trim()).toBe(`--user --scope --quiet --collect --unit=${UNIT} -- /bin/true --output-format stream-json`);
     (child as unknown as { kill: () => void }).kill();
   });

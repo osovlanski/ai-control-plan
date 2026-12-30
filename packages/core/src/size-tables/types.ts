@@ -5,6 +5,8 @@ export type TaskSizeName = (typeof TASK_SIZES)[number];
 
 /** What one size runs on. A row without a model keeps the assistant's default one. */
 export interface SizeRow { model?: string; effort: TaskEffortLevel }
+/** A clear task's two steps. Both name a model: the rule stays out where the assistant does not offer both. */
+export interface ClearRow { first: Readonly<Required<SizeRow>>; next: Readonly<Required<SizeRow>> }
 export type SizeTable = Readonly<Record<TaskSizeName, Readonly<SizeRow>>>;
 /** The rows an operator changed for one assistant (`models.taskSizes`). */
 export type SizeTableOverrides = Partial<Record<TaskSizeName, Partial<SizeRow>>>;

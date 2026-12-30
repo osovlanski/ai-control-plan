@@ -403,7 +403,7 @@ describe("which tasks are clear (task-clear-v1)", () => {
 describe("the clear label in a routing decision", () => {
   const input = { intent: work("Fix the typo in src/a.ts"), projectChecks: { kinds: CHECKS }, harness: "claude-code", offered: ["opus", "sonnet"], free: true };
   it("is a shadow that says what the clear rule would have asked for", () => {
-    expect(CLEAR_TASK_ROWS).toEqual({ "claude-code": { model: "sonnet", effort: "medium" } });
+    expect(CLEAR_TASK_ROWS).toEqual({ "claude-code": { first: { model: "sonnet", effort: "medium" }, next: { model: "opus", effort: "medium" } } });
     expect(shadowTaskClear(input)).toMatchObject({ clear: true, shadow: true, wouldChoose: { selector: "sonnet", effort: "medium" } });
   });
   it.each([
@@ -416,6 +416,25 @@ describe("the clear label in a routing decision", () => {
     const r = shadowTaskClear({ ...input, ...more });
     expect(r.clear).toBe(true);
     expect(r).not.toHaveProperty("wouldChoose");
+  });
+  it("chooses only with the rule on, and says what takes over", () => {
+    const first = shadowTaskClear({ ...input, rule: {} });
+    expect(first).toMatchObject({ shadow: false, choice: { step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } } });
+    expect(first).not.toHaveProperty("wouldChoose");
+    // After the checks failed the task moves up whatever its text reads like now, and never without the rule.
+    expect(shadowTaskClear({ ...input, projectChecks: undefined, free: false, rule: { failedFirst: true } })).toMatchObject({ clear: false, shadow: false, choice: { step: "after-failed-checks", selector: "opus", effort: "medium" } });
+    expect(shadowTaskClear({ ...input, harness: "codex", rule: { failedFirst: true } })).not.toHaveProperty("choice");
+  });
+  it.each([
+    ["another rule holds it", { rule: { held: "small-task-rule" as const } }, "small-task-rule"],
+    ["the model that takes over is not offered", { offered: ["sonnet"], rule: {} }, "next-model-not-offered"],
+    ["Sonnet is not offered", { offered: ["opus"], rule: {} }, undefined],
+    ["a person picked the model", { free: false, rule: {} }, undefined],
+    ["it is not clear", { projectChecks: undefined, rule: {} }, undefined],
+  ])("with the rule on, chooses nothing when %s", (_why, more, held) => {
+    const r = shadowTaskClear({ ...input, ...more });
+    expect(r).not.toHaveProperty("choice");
+    expect([r.shadow, r.held]).toEqual([true, held]);
   });
   it("names no model for a task that is not clear", () => {
     expect(shadowTaskClear({ ...input, projectChecks: undefined })).not.toHaveProperty("wouldChoose");

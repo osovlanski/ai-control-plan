@@ -1,4 +1,4 @@
-import type { CatalogModel, SizeTableRecheck } from "../api.js";
+import type { CatalogModel, ClearTaskStatus, SizeTableRecheck } from "../api.js";
 import { RUNTIMES } from "./app-reach.js";
 
 /** What the model table shows of `GET /api/models`. It groups and formats served facts; it never ranks a model. */
@@ -78,6 +78,18 @@ export function scoresByEffort(model: CatalogModel): Array<{ effort: string } & 
 /** Every publisher credited by a score in the catalog, once each. */
 export function scoreCredits(models: CatalogModel[]): string[] {
   return [...new Set(models.flatMap((m) => m.benchmarkPriors ?? []).flatMap((p) => p.provenance.attribution ?? []))];
+}
+
+/** The clear-task rule in one line, for as long as it is on or has run something. Null when there is nothing to say. */
+export function clearTaskNote(status: ClearTaskStatus | undefined): string | null {
+  if (!status || (!status.on && status.first.missions === 0)) return null;
+  const { first, later } = status;
+  const tried = `${first.movedUp} of the first ${first.missions} needed Opus`;
+  const state = status.stopped ? `Stopped by itself: ${tried}. New clear tasks run on the usual model.`
+    : !status.on ? `Off. ${tried}.`
+    : status.held ? `On, but it chooses nothing: ${status.held === "effort-not-applied" ? "models.selection.applyEffort" : "the scheduler"} is off.`
+    : first.missions === 0 ? "On: Sonnet tries first. No task yet." : `On: Sonnet tries first. ${tried}.`;
+  return [state, first.missions ? `Codex reviewed ${first.withCodexReview} of them.` : "", later.missions ? `Later: ${later.movedUp} of ${later.missions}.` : ""].filter(Boolean).join(" ");
 }
 
 type SizeRow = SizeTableRecheck["rows"][number];

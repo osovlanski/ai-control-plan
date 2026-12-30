@@ -301,7 +301,12 @@
 // 2.69 (additive, no migration): `GET /api/models` also answers `sizeTables`: for each table that names a model by task size, the
 // date of its last check, and for each row why it needs a new one (`recheck`) and what the stored records do not show
 // (`unknown`). It reads stored records only and changes no choice.
-export const CONTROL_PLANE_API_VERSION = "2.69";
+// 2.70 (additive, no migration): with `models.clearTaskRule` on (off by default), `taskClear.choice` is the model a clear task
+// runs on: Sonnet first, or Opus after the plane's checks failed, and `taskClear.held` says why the rule left a clear task alone.
+// A model's `source` may be `task-clear` in every readout and in `runs.model_requested_source`. `GET /api/models` answers
+// `clearTasks`: whether the rule is on, its first ten missions, and whether it stopped by itself. A task that waits for that Opus try answers `handoffFromWait`, and takes
+// `POST /api/tasks/:id/handoff`, which any other scheduler wait refuses.
+export const CONTROL_PLANE_API_VERSION = "2.70";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

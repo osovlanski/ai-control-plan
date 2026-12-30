@@ -1,8 +1,8 @@
 /**
  * Whether a task is clear (`task-clear-v1`): it says what to change and where, it stays in the repository, and
  * a check will tell whether it worked. itay's idea (2026-12-28) is that a lighter model may try such a task
- * first. This file only labels. Nothing reads the label to choose a model: it is stored with the routing
- * decision, and `apps/api/src/bin/model-results-report.ts` counts by it.
+ * first. The label is stored with the routing decision, and `apps/api/src/bin/model-results-report.ts` counts by
+ * it. It chooses a model only while an operator has `models.clearTaskRule` on, which is off by default.
  *
  * Clear is not small. A long, precise request for one change is clear, and so is one that touches a sensitive
  * area by a single word. A vague one-liner is small enough and still not clear.
@@ -44,9 +44,27 @@ export interface ProjectChecks {
   held?: "checks-blocked-last-time" | "checks-not-proven-to-run";
 }
 
-/** What a routing decision records. A shadow: `wouldChoose` ran nowhere because of this. */
+/** Why a clear task keeps the model it has today although the clear rule is on. */
+export type ClearHold = "rule-stopped" | "small-task-rule" | "hard-task" | "own-size-row" | "low-effort-asked" | "plan-part" | "next-model-not-offered"
+  // The workspace could not keep the rule's promise: the next try would not start by itself, or not at the row's effort.
+  | "no-automatic-next-try" | "effort-not-applied";
+
+/** What the clear rule chose: the lighter model first, or the one that takes over after the checks failed. */
+export interface ClearChoice {
+  step: "first" | "after-failed-checks";
+  selector: string;
+  effort: TaskEffortLevel;
+  /** On the first step: what runs next if the plane's checks fail. */
+  next?: { selector: string; effort: TaskEffortLevel };
+}
+
+/** What a routing decision records. A shadow unless it carries a `choice`: `wouldChoose` ran nowhere because of this. */
 export interface TaskClearShadow extends TaskClear {
-  shadow: true;
+  shadow: boolean;
+  /** Only with `models.clearTaskRule` on. A pinned model and an applied K13 choice still outrank it. */
+  choice?: ClearChoice;
+  /** Only with the rule on: a clear task that it left alone, and why. */
+  held?: ClearHold;
   /** What the clear rule would have asked for on the chosen assistant. Absent when it would have changed nothing. */
   wouldChoose?: { selector: string; effort?: TaskEffortLevel };
 }
@@ -262,9 +280,18 @@ export function shadowTaskClear(input: {
   harness: string | undefined;
   offered: readonly string[];
   free: boolean;
+  /** Present only while the operator has the rule on. */
+  rule?: { held?: ClearHold; failedFirst?: boolean };
 }): TaskClearShadow {
   const read = readTaskClear(input.intent, input.projectChecks, input.earlier);
   const row = input.harness !== undefined && Object.hasOwn(CLEAR_TASK_ROWS, input.harness) ? CLEAR_TASK_ROWS[input.harness] : undefined;
-  const applies = read.clear && input.free && input.intent.profile !== "best-quality" && row?.model !== undefined && input.offered.includes(row.model);
-  return { ...read, shadow: true, ...(applies ? { wouldChoose: { selector: row.model!, ...(row.effort ? { effort: row.effort } : {}) } } : {}) };
+  if (row && input.rule?.failedFirst && input.offered.includes(row.next.model)) {
+    return { ...read, shadow: false, choice: { step: "after-failed-checks", selector: row.next.model, effort: row.next.effort } };
+  }
+  if (!row || !read.clear || !input.free || input.intent.profile === "best-quality" || !input.offered.includes(row.first.model)) return { ...read, shadow: true };
+  const first = { selector: row.first.model, effort: row.first.effort };
+  if (!input.rule) return { ...read, shadow: true, wouldChoose: first };
+  const held = input.rule.held ?? (input.offered.includes(row.next.model) ? undefined : "next-model-not-offered");
+  return held ? { ...read, shadow: true, wouldChoose: first, held }
+    : { ...read, shadow: false, choice: { step: "first", ...first, next: { selector: row.next.model, effort: row.next.effort } } };
 }

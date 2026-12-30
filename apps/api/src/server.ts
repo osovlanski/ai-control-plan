@@ -65,6 +65,7 @@ import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
 import { routingHistory } from "./modules/router.js";
+import { clearTaskStatus } from "./modules/clear-trial.js";
 import { sizeTableRechecks } from "./modules/size-table-recheck.js";
 import { TaskEventBus } from "./modules/sse.js";
 import { TaskStageReader } from "./modules/task-stage.js";
@@ -736,6 +737,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     refreshes: modelCatalog.refreshes(10),
     priceProposals: modelCatalog.priceProposals(),
     sizeTables: sizeTableRechecks({ db, config, registry, now }),
+    clearTasks: clearTaskStatus(db, config, registry),
   }));
 
   // Provider Lab is read-only here: the UI reads the scheduled experiment summary;
@@ -1403,6 +1405,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       })),
       active: orchestrator.isActive(req.params.id),
       wait,
+      /** API 2.70: this wait can be handed to another assistant (`POST /handoff`); any other scheduler wait takes run-now. */
+      ...(orchestrator.moveUpWait(req.params.id) ? { handoffFromWait: true } : {}),
       /** K4b: derived pool truth for the Orbital Inspector; null unless the task waits on one. */
       resourceWait: resourceWait ?? null,
       resourceClaim: scheduler.claim(req.params.id) ?? null,
