@@ -487,5 +487,5 @@ test("Discover shows what the search found, the best fit first, and installs not
     await page.reload();
     await expect(title).toHaveText(text);
   }
-  await expect(page.getByRole("navigation",{name:"Workspace"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
+  await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
 });

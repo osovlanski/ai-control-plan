@@ -6,7 +6,6 @@
 import { askCockpit, count, record, rows } from "./cockpit-health.js";
 
 const KINDS = { skills: "skill", plugins: "plugin", agents: "agent", hooks: "hook", rules: "rule" } as const;
-const ASSISTANTS = ["claude", "codex", "cursor", "copilot"] as const;
 /** Cockpit's search gives every find a score out of this. */
 const FULL_SCORE = 15, MOST_FINDS = 200, LONGEST = 420;
 
@@ -14,7 +13,7 @@ export interface Find {
   id: string;
   name: string;
   kind: typeof KINDS[keyof typeof KINDS];
-  assistant: typeof ASSISTANTS[number];
+  assistant: "claude" | "codex" | "cursor" | "copilot";
   /** How well it fits, from 0 to 15. Null when the search gave none. */
   score: number | null;
   stars: number | null;
