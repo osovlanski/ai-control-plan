@@ -1,0 +1,38 @@
+/* Instructions: the parts on the left run into each agent's file on the right. The frame is in apps.css and the panel in tools.css. */
+.flow { display: grid; grid-template-columns: minmax(0, 240px) minmax(48px, 1fr) minmax(0, 300px); }
+.flow-parts, .flow-files { display: grid; grid-auto-rows: minmax(0, 1fr); align-items: center; min-width: 0; }
+.flow button { min-width: 0; min-height: 44px; border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.flow button:hover { border-color: var(--text-3); }
+.flow button:focus-visible, .flow-places button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.flow-parts button { padding: 6px 16px; border-radius: 15px; font-size: 16px; font-weight: 500; line-height: 1.25; }
+.flow-parts button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.flow-parts span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.flow-files button { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 18px; }
+.flow-files button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+:is(.flow-files, .flow-today) img { flex: none; width: 28px; height: 28px; border-radius: 50%; }
+:is(.flow-today, .instructions-page .tool-what) img.is-off, .flow-files img.is-off { scale: .8; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+:is(.flow-files, .flow-today) strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
+:is(.flow-files, .flow-today) small { display: block; font-size: 14px; line-height: 1.35; color: var(--text-2); overflow-wrap: anywhere; }
+/* Out of the flow, so the picture takes the height of the rows and never sets it. */
+.flow-lines { position: relative; }
+.flow-lines svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.flow path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.flow path[data-on] { stroke: var(--status-running); stroke-width: 4; }
+.flow path[data-on][data-state="edited"] { stroke: var(--status-waiting); }
+.flow path[data-on][data-state="behind"] { stroke: var(--status-scheduled); }
+.flow path[data-on]:is([data-state="unwritten"], [data-state="left"]) { stroke: var(--text-3); stroke-dasharray: 6 8; }
+.flow-places { display: flex; flex-wrap: wrap; gap: 6px; }
+.flow-places button { display: flex; align-items: center; gap: 8px; min-height: 44px; max-width: 100%; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: 15px; cursor: pointer; }
+.flow-places button[aria-pressed="true"] { border-color: var(--line-strong); background: var(--surface-2); color: var(--text); font-weight: 600; }
+.flow-places span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-places em { min-width: 22px; padding: 1px 6px; border-radius: var(--r-pill); background: var(--surface-2); font-style: normal; font-size: 14px; text-align: center; color: var(--status-waiting); }
+.flow-today { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; padding: 0; list-style: none; }
+.flow-today li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+@media (max-width: 760px) {
+  .flow { grid-template-columns: minmax(0, 1fr) minmax(36px, .45fr) minmax(0, 1.15fr); }
+  .flow-parts button { padding: 6px 10px; font-size: 14px; }
+  .flow-files button { gap: 8px; padding: 8px; }
+  .flow-files img { width: 20px; height: 20px; }
+  .flow-files strong { font-size: 15px; }
+}
+@media (max-width: 420px) { .apps-tabs a { padding: 0 11px; } }

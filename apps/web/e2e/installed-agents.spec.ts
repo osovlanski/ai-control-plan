@@ -489,3 +489,64 @@ test("Discover shows what the search found, the best fit first, and installs not
   }
   await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
 });
+
+test("Instructions shows which part goes to which agent's file, and writes nothing", async ({page}, info) => {
+  const part = (name: string, about: string, over: Record<string,unknown> = {}) => ({name,about,assistants:["claude","codex","cursor","copilot"],size:640,long:false,...over});
+  const file = (assistant: string, name: string, state: string, parts: string[], over: Record<string,unknown> = {}) => ({assistant,name,state,inState:1,files:1,parts,size:parts.length * 640,...over});
+  const all = ["how-code-looks","commits","tests-first","answer-in-hebrew","never-do-this"];
+  const view: Record<string,unknown> = {checkedAt:new Date().toISOString(),on:true,unreadable:[],today:null,
+    parts:[part("how-code-looks","Short names, no dead code."),part("commits","One change in each commit."),part("tests-first","A failing test before a fix."),part("answer-in-hebrew","Talk to me in Hebrew, write code in English."),part("never-do-this","Never push to main.",{size:41_200,long:true})],
+    places:[{name:null,files:[file("claude","CLAUDE.md","ok",all)]},
+      {name:"ai-control-plan",files:[file("claude","CLAUDE.md","ok",all),file("codex","AGENTS.md","edited",all.slice(0,4)),file("cursor","rules","behind",["how-code-looks","tests-first","never-do-this"],{files:3}),file("copilot","copilot-instructions.md","ok",["how-code-looks","commits","never-do-this"])]}]};
+  let status = 200;
+  const calls: string[] = [];
+  await page.route("**/*", route => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname.startsWith("/api/cockpit")) calls.push(`${route.request().method()} ${pathname}`);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/cockpit/instructions") return status === 200 ? route.fulfill({json:view}) : route.fulfill({status,json:{error:"off"}});
+    return serveBuild(route,pathname);
+  });
+  await page.goto("http://localhost/#/instructions");
+  const main = page.getByRole("main");
+  const title = main.getByRole("heading",{level:1});
+  const group = (name: string) => main.getByRole("group",{name,exact:true}).getByRole("button");
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  await expect(title).toHaveText("Instructions. One file was edited by hand.");
+  // The place and the file that need a look are open first.
+  await expect(group("Where the files are")).toHaveText(["Every project","ai-control-plan2 to look at"]);
+  await expect(group("Files")).toHaveText(["Claude CodeUp to date","CodexEdited by hand","CursorBehind","CopilotUp to date"]);
+  await expect(panel("Codex")).toContainText("AGENTS.md was changed by hand. Cockpit does not write over it until you decide.");
+  await expect(main.locator(".flow path[data-on]")).toHaveCount(4);
+  for (const width of [1440,1024,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // A line ends at the middle of the file that it runs to.
+    const middle = (box: {y: number; height: number} | null) => box!.y + box!.height / 2;
+    const svg = (await main.locator(".flow svg").boundingBox())!;
+    expect(Math.abs(middle(await group("Files").nth(1).boundingBox()) - (svg.y + svg.height * 3 / 8))).toBeLessThan(3);
+    expect(Math.abs(middle(await group("Parts").nth(4).boundingBox()) - (svg.y + svg.height * 9 / 10))).toBeLessThan(3);
+    await page.screenshot({path:info.outputPath(`instructions-${width}.png`),fullPage:true});
+  }
+  await group("Parts").nth(3).click();
+  await expect(panel("answer-in-hebrew")).toContainText("Read byClaude Code and Codex");
+  await expect(main.locator(".flow path[data-on]")).toHaveCount(2);
+  await group("Parts").nth(4).click();
+  await expect(panel("never-do-this")).toContainText("About 41,000 characters, too long to be read in full");
+  await group("Files").nth(2).click();
+  await expect(panel("Cursor")).toContainText("A part changed after 1 of its 3 rule files was written");
+  await group("Where the files are").first().click();
+  await expect(group("Files")).toHaveText(["Claude CodeUp to date"]);
+  expect([...new Set(calls)]).toEqual(["GET /api/cockpit/instructions"]);
+  Object.assign(view,{parts:[],places:[],unreadable:["broken.md"],today:[{assistant:"claude",place:null,name:"CLAUDE.md"},{assistant:"codex",place:"ai-control-plan",name:"AGENTS.md"}]});
+  await page.reload();
+  await expect(title).toHaveText("Instructions. No shared instructions yet.");
+  await expect(main).toContainText("Cockpit can’t read broken.md, so no agent gets it.");
+  await expect(main.getByRole("list",{name:"Files the agents have now"}).getByRole("listitem")).toHaveText(["Claude CodeCLAUDE.md, every project","CodexAGENTS.md, ai-control-plan"]);
+  for (const [code,text] of [[502,"Instructions. Cockpit does not answer."],[503,"Instructions. The link to Cockpit is off."]] as const) {
+    status = code;
+    await page.reload();
+    await expect(title).toHaveText(text);
+  }
+  await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
+});

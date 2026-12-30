@@ -319,7 +319,9 @@
 // ran and the Claude Code sessions Cockpit saw outside the plane, with the tools used most and what slowed the sessions down.
 // 2.75 (additive, no migration): `GET /api/cockpit/finds` (`registry.read`) lists the tools Cockpit's search found and nobody
 // decided on, and `GET /api/cockpit/finds/:id` says in short plain words what one is, why it may fit and what to look out for.
-export const CONTROL_PLANE_API_VERSION = "2.75";
+// 2.76 (additive, no migration): `GET /api/cockpit/instructions` (`registry.read`) lists the parts of the shared instructions and,
+// for each place, the file every agent reads them from and whether it is up to date.
+export const CONTROL_PLANE_API_VERSION = "2.76";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

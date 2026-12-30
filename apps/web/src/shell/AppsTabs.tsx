@@ -1,6 +1,6 @@
 import { ApiError } from "../api.js";
 
-const PAGES = [["apps", "Apps"], ["tools", "Tools"], ["discover", "Discover"]] as const;
+const PAGES = [["apps", "Apps"], ["tools", "Tools"], ["discover", "Discover"], ["instructions", "Instructions"]] as const;
 
 /** The pages that show what Cockpit installed. Each is an address of its own, so these are links and not tabs of one page. */
 export function AppsTabs({ current }: { current: typeof PAGES[number][0] }) {

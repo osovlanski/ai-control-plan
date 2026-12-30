@@ -13,6 +13,7 @@ import { Health } from "./shell/Health.js";
 import { Memory } from "./shell/Memory.js";
 import { Usage } from "./shell/Usage.js";
 import { Discover } from "./shell/Discover.js";
+import { Instructions } from "./shell/Instructions.js";
 import { Catalog } from "./shell/Agents.js";
 import { ApplicationWorkspace } from "./shell/ApplicationWorkspace.js";
 import { MissionsHistory } from "./shell/MissionsHistory.js";
@@ -127,10 +128,11 @@ export function App() {
     {route.screen === "memory" && <Memory />}
     {route.screen === "usage" && <Usage />}
     {route.screen === "discover" && <Discover />}
+    {route.screen === "instructions" && <Instructions />}
     {route.screen === "agents" && <Catalog />}
     {route.screen === "about" && <About />}
     {route.screen === "settings" && <Settings workspace={workspace} error={error} />}
-    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "tools" && route.screen !== "health" && route.screen !== "memory" && route.screen !== "usage" && route.screen !== "discover" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
+    {route.screen !== "overview" && route.screen !== "mission" && route.screen !== "shell" && route.screen !== "apps" && route.screen !== "tools" && route.screen !== "health" && route.screen !== "memory" && route.screen !== "usage" && route.screen !== "discover" && route.screen !== "instructions" && route.screen !== "agents" && route.screen !== "about" && route.screen !== "ideas" && route.screen !== "scheduled" && route.screen !== "settings" &&
       <ApplicationWorkspace screen={route.screen} workspace={workspace} />}
   </WorkspaceFrame>;
 }

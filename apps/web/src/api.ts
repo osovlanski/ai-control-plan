@@ -434,6 +434,23 @@ export interface CockpitFinds {
 }
 /** `GET /api/cockpit/finds/:id`: short plain text that Cockpit's agent wrote from pages on the web. */
 export interface FindWords { what: string | null; why: string | null; watch: string | null }
+/**
+ * `GET /api/cockpit/instructions` (API 2.76): the parts of the instructions, and in each place the file every agent reads them from.
+ * A null place is every project. 502 when Cockpit is silent, 503 while the link is off.
+ */
+export interface CockpitInstructions {
+  checkedAt: string;
+  on: boolean;
+  parts: Array<{ name: string; about: string; assistants: Array<"claude" | "codex" | "cursor" | "copilot">; size: number; long: boolean }>;
+  places: Array<{ name: string | null; files: Array<{
+    assistant: "claude" | "codex" | "cursor" | "copilot"; name: string; state: "edited" | "behind" | "unwritten" | "left" | "ok";
+    /** How many of `files` are in that state: Cursor has a file for each part. */
+    inState: number; files: number; parts: string[]; size: number;
+  }> }>;
+  unreadable: string[];
+  /** The files the agents have now, given only while no part is written. */
+  today: Array<{ assistant: "claude" | "codex" | "cursor" | "copilot"; place: string | null; name: string }> | null;
+}
 /** `GET /api/registry/changes`, newest first. The first copy is a baseline and records none. */
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
 
@@ -892,6 +909,7 @@ export const api = {
   cockpitMemory: () => req<CockpitMemory>("/api/cockpit/memory"),
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
   cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
+  cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
