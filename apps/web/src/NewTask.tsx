@@ -297,7 +297,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const runsOn = target ?? explanation?.chosen;
   const launch = explanation && runsOn
     // A start without a composition still asks for the clear-task rule's model.
-    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true) : null;
+    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true,
+      composed ? composed.modelSelection : explanation.chosen === runsOn ? explanation.modelSelection : undefined) : null;
   // Open the details by themselves only when they hold the reason nothing can run.
   const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
@@ -494,6 +495,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
           <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>
           <p className="fine-print">Why this agent: {explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</p>
+          {launch?.why && <p className="fine-print">Why this model: {launch.why}</p>}
         {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}
         {composition.state === "ready" && (
           <section className="shell-composition" aria-label="Composition preview">

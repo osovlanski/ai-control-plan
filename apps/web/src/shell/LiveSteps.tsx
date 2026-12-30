@@ -67,7 +67,7 @@ function Clock({ from }: { from: string }) {
  * steps in place, with the code. Folded until asked for; the choice is kept for later runs, and a finished
  * mission folds again so its answer comes first.
  */
-export function LiveSteps({ events, finished, running, waiting, shownAbove, since, facts, agent, reason, detailsOpen, onDetails }: {
+export function LiveSteps({ events, finished, running, waiting, shownAbove, since, facts, agent, why, reason, detailsOpen, onDetails }: {
   events: readonly TaskEvent[]; finished: boolean; running: boolean;
   /** What an unfinished mission is doing when no step says it, such as "Waiting for your approval". */
   waiting: string;
@@ -77,6 +77,8 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
   facts: readonly string[];
   /** Who works on it: the agent, its model and its effort. */
   agent: readonly string[];
+  /** Why it runs on that model, in one line. Shown with the steps. */
+  why?: string;
   reason?: string; detailsOpen: boolean; onDetails: () => void;
 }) {
   const [open, setOpen] = useState(() => !finished && remembered());
@@ -108,6 +110,7 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
       <span className="live-label">{open ? "Hide steps" : "Show steps"}</span><Chevron />
     </button>
     {open && <div className="live-steps">
+      {why && <p className="live-note">{why}</p>}
       {steps.length > SHOWN && <p className="live-note">{steps.length - SHOWN} earlier steps are in All details.</p>}
       {steps.length > 0 ? <ol aria-label="Agent steps">{steps.slice(-SHOWN).map(s => {
         const shown = flips[s.id] ?? s.id === newest;

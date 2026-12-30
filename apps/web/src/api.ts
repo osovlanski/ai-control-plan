@@ -289,7 +289,16 @@ export interface TaskSummary {
 
 export type TaskSizeName = "small" | "normal" | "hard";
 
+/** The model asked for and which rule chose it (API 2.36), with what the comparison that only observes suggests. */
+export interface ModelReadout {
+  selector: string | null;
+  source: "task-override" | "stage-override" | "k13-applied" | "task-clear" | "task-size" | "default" | "cost-routing" | "account-catalog" | "unrecorded";
+  shadowSuggestion?: string;
+}
+
 export interface RoutingExplanation {
+  /** Absent on decisions older than API 2.36. */
+  modelSelection?: ModelReadout;
   origin?: string;
   candidates: Array<{
     assistantId: string;
@@ -518,6 +527,9 @@ export interface TaskDetail {
     /** K7. `resolvedModelId: null` = the provider reported no model identity. */
     modelIdentity?: {
       requestedSelector: string | null;
+      /** API 2.36: which rule chose the requested model. */
+      requestedSource?: ModelReadout["source"];
+      shadowSuggestion?: string;
       resolvedModelId: string | null;
       resolvedSource: string;
       servingProvider: string | null;
@@ -766,6 +778,8 @@ export interface CompositionPreview {
   decision: CompositionDecisionDraft;
   /** Null when the pipeline did not compose (`outcome.status` is `failed` or `skipped`). */
   specDraft: AgentSpecDraft | null;
+  /** The model of this composition and which rule chose it (API 2.36). */
+  modelSelection?: ModelReadout;
   compositionDigest: string | null;
   outcome: ComposerOutcome;
   attemptId: string;

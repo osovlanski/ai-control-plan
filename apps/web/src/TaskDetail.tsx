@@ -11,6 +11,7 @@ import { FINISHED, askedQuestions, chatTurn } from "./shell/chat-turn.js";
 import { missionTiles, timeSpent, duration, usageTotals, type TileName } from "./mission-tiles.js";
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
+import { runModelWhy } from "./model-why.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
 import { HeldPart } from "./HeldPart.js";
@@ -355,6 +356,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const steps = liveSteps(events, finished);
   const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? detail.verification : null, pending: approval ? 1 : 0 });
   const decision = routing.at(-1);
+  const modelReason = runModelWhy(lastRun, routing);
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
   const title = goalTitle(detail.goal);
   // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
@@ -703,6 +705,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
               <dl className="identity-grid">
                 <div><dt>{lastRun ? "Ran on" : "Chosen"}</dt><dd>{lastRun?.assistant_id ?? decision?.chosen ?? "Not chosen yet"}</dd></div>
                 {lastRun && <div><dt>Model</dt><dd>{lastRun.modelIdentity?.resolvedModelId ?? "Not reported by the agent"}</dd></div>}
+                {modelReason && <div><dt>Why this model</dt><dd>{modelReason.short}{modelReason.detail && <span className="how-why">{modelReason.detail}</span>}</dd></div>}
                 {decision && <div><dt>Chosen by</dt><dd>{decision.explanation.userOverride ? "You" : "Agentic OS"}</dd></div>}
                 {others.length > 0 && <div><dt>Could also have run it</dt><dd>{others.map(c => c.assistantId).join(", ")}</dd></div>}
               </dl>

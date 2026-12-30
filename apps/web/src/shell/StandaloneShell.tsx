@@ -11,6 +11,7 @@ import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { FINISHED } from "./chat-turn.js";
 import { MissionsHome } from "./MissionsHome.js";
+import { runModelWhy } from "../model-why.js";
 import { RouteChip } from "./RouteChip.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
@@ -97,10 +98,12 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
     <RouteChip route={route} />
     {identities.length ? identities.map(run => {
       const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
+      const why = runModelWhy(run, snapshot.routing);
       return <dl key={run.id}>
         <div><dt>{run.ended_at ? "Last assistant" : "Assistant"}</dt><dd>{run.assistant_id}</dd></div>
         <div><dt>Observed model</dt><dd>{identity.served}</dd></div>
         <div><dt>Requested model</dt><dd>{identity.requested}</dd></div>
+        {why && <div><dt>Why this model</dt><dd>{why.short}{why.detail && <span className="how-why">{why.detail}</span>}</dd></div>}
         <div><dt>Session</dt><dd>{run.id} · {run.state}</dd></div>
       </dl>;
     }) : <p>No execution session recorded.</p>}
