@@ -178,6 +178,14 @@ Pictures: [compared-results](assets/compared-results/README.md).
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
 open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.
 
+What opens under a tile (`MissionPanels.tsx`) says first what a person asks, in the words of the chat and with the same lines for
+every agent: where the time went, the files by name and what is still to do, what each check said and what a reviewer wants
+changed, the tokens and what each limit had left, who worked on it and why, the repository and what was added to the agent. The
+record is under it, one closed row for each part, and nothing in it is left out: the log and the scheduling history, the runs with
+their ids, states and audit, each run's numbers, the context and the limit checks, the full estimate, how the agent was chosen,
+where each run started from, and how its skills and tools were put together. A closed row reads nothing from the plane until it
+is opened. Pictures: [open-all-tiles](assets/open-all-tiles/README.md).
+
 **Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is
 open by itself while the agent works, and the steps fold when it finishes. **How it got here**, under the steps, opens

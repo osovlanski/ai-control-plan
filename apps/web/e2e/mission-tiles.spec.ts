@@ -84,7 +84,7 @@ test("a finished mission shows its answer and six tiles, and a tile opens in pla
   await expect(menu.getByRole("button", { name: "Hand off to another agent" })).toBeDisabled();
   await menu.getByRole("button", { name: "Save a checkpoint" }).click();
   await expect(menu.getByRole("button", { name: "Save a checkpoint" })).toBeHidden();
-  await expect(await openTile(page, "Setup")).toContainText("Checkpoints");
+  await expect(await openTile(page, "Setup")).toContainText("Saved by you");
   await page.getByRole("button", { name: "Back to chat" }).click();
   await expect(page).toHaveURL(new RegExp(`#/shell/${id}$`));
   await api.dispose();

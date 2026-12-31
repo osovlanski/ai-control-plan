@@ -12,6 +12,8 @@
 import { useEffect, useState } from "react";
 import type { EstimateRange, RunEstimate } from "@agent-plane/core";
 import type { OverheadPart } from "@agent-plane/core";
+import { HowRows } from "./shell/HowItGotHere.js";
+import type { HowRow } from "./shell/how-facts.js";
 import { api, type EstimateBreakdown, type RecordedEstimates, type TaskEstimate as Estimate } from "./api.js";
 
 const minutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)} min`);
@@ -77,6 +79,18 @@ function Rows({ rows, label }: { rows: Array<[string, string]>; label: string })
   );
 }
 
+/** Pure: the estimate in three plain lines. What has no evidence says so, and is never a zero. */
+export function plainEstimate({ estimate: est, recommendation: rec }: Estimate): Array<HowRow> {
+  const time = est.durationMs.range, { input, output } = est.tokens, { sampleSize } = est.evidence;
+  const wait = rec.action === "run-now" ? "" : actionLabels[rec.action] ?? rec.action;
+  return [
+    { id: "time", name: "Time", big: time ? `About ${minutes(time.typical)}` : "Time not known", sub: time ? `Between ${minutes(time.low)} and ${minutes(time.high)}` : "No earlier run to tell from" },
+    { id: "used", name: "Used", big: input || output ? `About ${count((input?.typical ?? 0) + (output?.typical ?? 0))} tokens` : "Tokens not known",
+      sub: sampleSize ? `From ${sampleSize} earlier ${sampleSize === 1 ? "run" : "runs"}${est.confidence === "unknown" ? "" : `, ${est.confidence} confidence`}` : "" },
+    ...(wait ? [{ id: "left" as const, name: "When", big: wait, sub: rec.startAt ? `From ${new Date(rec.startAt).toLocaleString()}` : "", tone: "wait" as const }] : []),
+  ];
+}
+
 function CurrentEstimate({ e }: { e: Estimate }) {
   const { estimate: est, recommendation: rec } = e;
   const s = est.subject;
@@ -137,7 +151,7 @@ function Breakdown({ b }: { b: EstimateBreakdown }) {
         </details>
       )}
       <div style={{ overflowX: "auto" }} role="group" aria-label="Subtask table">
-      <table className="fine-print" style={{ borderSpacing: "0.75rem 0.25rem", marginLeft: "-0.75rem" }}>
+      <table className="fine-print">
         <thead><tr><th>Subtask</th><th>State</th><th>Duration</th><th>Tokens in / out (typical)</th><th>Actual</th></tr></thead>
         <tbody>
           {b.children.map((c) => (
@@ -165,7 +179,7 @@ function Recorded({ r }: { r: RecordedEstimates }) {
     <section aria-label="Recorded estimates">
       <h3>Shown at start, and what happened</h3>
       {r.records.length === 0 ? <p className="fine-print">No estimate recorded for this task's runs.</p> : (
-        <table className="fine-print" style={{ borderSpacing: "0.75rem 0.25rem", marginLeft: "-0.75rem" }}>
+        <div style={{ overflowX: "auto" }}><table className="fine-print">
           <thead><tr><th>Run</th><th>Shown duration</th><th>Actual</th><th>Shown tokens in / out (typical)</th><th>Actual tokens</th></tr></thead>
           <tbody>
             {r.records.map((x) => (
@@ -178,7 +192,7 @@ function Recorded({ r }: { r: RecordedEstimates }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </section>
   );
@@ -203,9 +217,12 @@ export function TaskEstimate({ taskId, refreshKey }: { taskId: string; refreshKe
   return (
     <section className="task-estimate" aria-label="Task estimate">
       {errors.length > 0 && <p role="status" className="error">{errors.join(" and ")} unavailable in this read.</p>}
-      {estimate && <CurrentEstimate e={estimate} />}
-      {breakdown && breakdown.children.length > 0 && <Breakdown b={breakdown} />}
-      {recorded && <Recorded r={recorded} />}
+      {estimate && <HowRows rows={plainEstimate(estimate)} />}
+      {(estimate || breakdown?.children.length || recorded) && <details className="task-fold"><summary>The full estimate</summary><div className="task-fold-body">
+        {estimate && <CurrentEstimate e={estimate} />}
+        {breakdown && breakdown.children.length > 0 && <Breakdown b={breakdown} />}
+        {recorded && <Recorded r={recorded} />}
+      </div></details>}
     </section>
   );
 }

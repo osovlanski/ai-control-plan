@@ -159,7 +159,7 @@ test.describe("Composer on", () => {
     expect(detail.runs.map((r: { compositionRevisionId: string }) => r.compositionRevisionId)).toEqual([revisionId]);
 
     await page.getByRole("region", { name: "Mission workspace" }).getByRole("link", { name: "Open all" }).first().click();
-    await openTile(page, "Setup");
+    await openTile(page, "Setup", "How it was put together");
     const panel = page.locator(".comp-panel");
     await expect(panel).toBeVisible();
     const bound = panel.getByRole("region", { name: "Bound revision" });
@@ -229,7 +229,7 @@ test.describe("Composer on", () => {
     await inspector.getByText("Composition", { exact: true }).click();
     await checkCandidates(inspector.locator(".comp-panel"));
     await inspector.getByRole("button", { name: /Open full controls/ }).click();
-    await openTile(page, "Setup");
+    await openTile(page, "Setup", "How it was put together");
     await checkCandidates(page.locator(".comp-panel"));
     await expect(page.locator(".comp-panel").getByRole("table", { name: "Task budget", exact: true })).toContainText("50,000");
     await page.screenshot({ path: info.outputPath("compare-candidate-compositions.png"), fullPage: true });

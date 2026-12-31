@@ -285,6 +285,14 @@ function AttemptsTable({ attempts }: { attempts: CompositionAttempt[] }) {
   );
 }
 
+/** What was added to the agent for this mission, by name. */
+function Given({ bound }: { bound: ReturnType<typeof boundRevisions> }) {
+  const given = [...new Map(bound.flatMap((b) => assetRows(b.revision.spec)).map((a) => [`${a.kind}:${a.id}`, a])).values()];
+  if (!given.length) return <p>No skills or tools were added.</p>;
+  return <ul className="tile-chips">{given.map((a) => <li key={`${a.kind}:${a.id}`}><b>{a.id}</b> <small>{GIVEN[a.kind]}</small></li>)}</ul>;
+}
+const GIVEN = { skill: "skill", "mcp server": "tool server", subagent: "helper agent" } as const;
+
 // ---- the Task Detail tab --------------------------------------------------------------------
 
 type Read<T> = { state: "loading" } | { state: "ready"; value: T } | { state: "error"; message: string };
@@ -297,7 +305,9 @@ const isOff = (e: unknown) => e instanceof ApiError && e.reason === "composer_di
  * All bound revisions, attempts and budget of one task. The budget read supplies run bindings;
  * `refreshKey` changes when the task does, and the reads are repeated.
  */
-export function CompositionPanel({ taskId, runs, refreshKey }: {
+export function CompositionPanel({ taskId, runs, refreshKey, brief = false }: {
+  /** Mission details: what was added comes first, and the record is folded under it. */
+  brief?: boolean;
   taskId: string;
   runs: ReadonlyArray<{ id: string; compositionRevisionId?: string | null }>;
   refreshKey?: string;
@@ -329,8 +339,8 @@ export function CompositionPanel({ taskId, runs, refreshKey }: {
     : [];
   const stray = history.state === "ready" && budget.state === "ready" ? unboundRevisions(history.value, bound) : [];
   const lastAttempt = history.state === "ready" ? history.value.attempts.at(-1) : undefined;
-  return (
-    <div className="comp-panel">
+  const record = (
+    <>
       <div className="comp-panel-head">
         <button type="button" className="btn" onClick={load}>Refresh</button>
       </div>
@@ -376,6 +386,16 @@ export function CompositionPanel({ taskId, runs, refreshKey }: {
           {history.value.optIns.map((o) => <li key={`${o.assetId}:${o.digest}`}><code>{o.assetId}</code> <Digest value={o.digest} /> <small className="comp-note">{o.actor}, {new Date(o.at).toLocaleString()}</small></li>)}
         </ul>
       </>}
+    </>
+  );
+  if (!brief) return <div className="comp-panel">{record}</div>;
+  const reading = history.state === "loading" || budget.state === "loading";
+  return (
+    <div className="comp-panel">
+      <h3>Added for this mission</h3>
+      {history.state === "ready" && budget.state === "ready" ? <Given bound={bound} />
+        : <p role="status" className={reading ? undefined : "error"}>{reading ? "Reading…" : "This can't be read now."}</p>}
+      <details className="task-fold"><summary>How it was put together</summary><div className="task-fold-body">{record}</div></details>
     </div>
   );
 }

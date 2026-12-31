@@ -63,14 +63,14 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   await page.getByRole("button", { name: new RegExp(`Select task: ${goal}`) }).click();
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await openTile(page, "Checks", /^Runs/);
-  await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.locator('[data-testid="verification-verdict"]')).toHaveText("passed");
-  await expect(page.getByRole("list", { name: "Verification checks" })).toContainText("fake verification");
+  await expect(page.getByRole("list", { name: "Verification checks" }).first()).toContainText("fake verification");
   await page.screenshot({ path: info.outputPath("latest-run-result-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("region", { name: "Checks", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Runs", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("latest-run-result-phone.png"), fullPage: true });
   await api.dispose();
 });
@@ -137,7 +137,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await page.screenshot({ path: info.outputPath("approval.png"), fullPage: true });
   await page.getByRole("button", { name: /Open full controls/ }).click();
   await openTile(page, "Checks", /^Runs/);
-  await expect(page.getByRole("heading", { name: "Mission runs and results" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
   await page.getByRole("button", { name: /es_/ }).click();
   const pending = page.getByRole("group", { name: "Pending session approval" });

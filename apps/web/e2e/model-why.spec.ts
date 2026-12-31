@@ -73,7 +73,7 @@ for (const [name, goalText, title, short, detail] of [
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${h.origin}/#/missions/${id}`);
-    await expect((await openTile(page, "Agent")).locator("dl > div").filter({ hasText: "Why this model" })).toContainText(`${short}${detail}`);
+    await expect((await openTile(page, "Agent")).locator(".tile-why")).toHaveText(`${short}${detail}`);
     await page.screenshot({ path: info.outputPath("details.png"), fullPage: true });
   });
 }

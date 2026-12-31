@@ -41,7 +41,7 @@ test("restart requires a durable recovery decision and confirmation; conflicts k
   await expect(detail.getByRole("button", { name: "Restart", exact: true })).toHaveCount(1);
   await expect(detail.locator(".task-detail-toolbar").getByRole("button", { name: "Restart", exact: true })).toHaveCount(1);
   await openTile(page, "Checks", /^Runs/);
-  await detail.getByRole("button", { name: session.sessionId, exact: true }).click();
+  await detail.getByRole("button", { name: new RegExp(session.sessionId) }).click();
   await detail.getByRole("group", { name: "Pending session approval" }).getByRole("button", { name: "Approve", exact: true }).click();
   await expect(detail.getByRole("alert")).toContainText(`/api/tasks/${taskId}/restart`);
   // The error that names the restart route gets its own Restart beside it: header + error, still one per place.
@@ -121,7 +121,7 @@ test("composition cost basis accompanies its method and disappears when absent",
     await page.goto(`${h.origin}/#/missions/${taskId}`);
     await page.reload();
     const detail = page.locator('.task-detail');
-    await openTile(page, "Setup");
+    await openTile(page, "Setup", "How it was put together");
     const row = detail.getByRole('row', { name: /cost-run/ });
     await expect(row.locator('.method-measured')).toHaveCount(2);
     if (basis) await expect(row.locator('.comp-note').filter({ hasText: basis })).toBeVisible();
