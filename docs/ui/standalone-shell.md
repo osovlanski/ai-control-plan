@@ -220,7 +220,8 @@ force scroll while reading history; opening a mission scrolls to its answer once
 Desktop has history beside the primary transcript and a composer at the bottom
 of the conversation; on a narrow screen the page takes the whole width and history
 opens over it from **All missions**. Opening it moves the focus to its Close button, and
-closing gives it back. The composer is as wide as the page, on the home and in a conversation: the text on top and one row under it: options (+),
+closing gives it back. The composer is as wide as the page on the home. In a mission it shares one frame (1036 px at most) with the title, your
+words, the chapters and the cards, and an answer keeps lines of 780 px at most. It has the text on top and one row under it: options (+),
 the repository, the routing, dictation and Send. **Preview routing** appears once there is
 text, and the keyboard help is the last line of the options.
 The sticky composer must not obscure focused controls. Reuse reduced-motion CSS;

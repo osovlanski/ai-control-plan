@@ -219,7 +219,7 @@ test("the box asks nothing until you write, and Hebrew missions read right to le
   }
 });
 
-test("the box to write in runs across the page, in the same place on the home and in a conversation, over the globe", async ({ context }, info) => {
+test("the box to write in runs across the home over the globe, and shares the edges of the conversation in a mission", async ({ context }, info) => {
   const id = await finish("Collect the open questions");
   const page = await h.openApp(context);
   await openMissions(page);
@@ -248,8 +248,12 @@ test("the box to write in runs across the page, in the same place on the home an
     if (name === "desktop") await page.getByRole("button", { name: "Close history" }).click();
     await expect(history(page)).toBeHidden();
     const chat = await box("Continue this chat");
-    expect(Math.abs(chat.x - home.x)).toBeLessThan(2);
-    expect(Math.abs(chat.width - home.width)).toBeLessThan(2);
+    // One frame: the title row and the box share both edges, on the middle of the page. A phone has no room to spare.
+    const bar = (await page.locator(".shell-mission-bar").boundingBox())!;
+    expect(Math.abs(chat.x - bar.x)).toBeLessThan(2);
+    expect(Math.abs(chat.width - bar.width)).toBeLessThan(2);
+    expect(Math.abs(chat.x + chat.width / 2 - home.x - home.width / 2)).toBeLessThan(4);
+    expect(chat.width).toBeLessThanOrEqual(1036);
     expect(Math.abs(chat.y + chat.height - home.y - home.height)).toBeLessThan(4);
     await page.screenshot({ path: info.outputPath(`horizon-chat-${name}.png`) });
   }
