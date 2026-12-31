@@ -2205,6 +2205,14 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Changing it takes `tasks.arrange`, a new narrow grant that `commands.write` implies and that a remote session may hold. It opens these routes alone.
 - The notifier says nothing about a mission that is put off, and announces it when it is back.
 
+## 2026-12-31: a finished result whose checks did not pass can be accepted or sent back (PROPOSED)
+
+- API 2.81, migration 081 (`result_decisions`, a new table only). `POST /api/tasks/:id/result/{accept,fix}` (`commands.write`) work only for the pause `verification_failed` and for the run the owner looked at. Before this no route could move such a mission on except a handoff to another agent.
+- Accept is `WAITING_INPUT → COMPLETED` with the decision in the same commit. The checks stay failed, and what depends on the mission is released.
+- A fix is a scheduler wait that is due now (`Scheduler.continueWithFix`, grant `owner-fix` in the state machine), anchored to a new checkpoint of that run. The next run reads the note and the failed checks as its reason (`openFix`), and the router prefers whoever made the result. Later runs get the note with the other messages of the person (`messagesToCarry`).
+- `GET /api/tasks/:id` serves `resultDecisions` and `approvalAnswers`. The events of a run never say how an approval was answered; the `approvals` table does.
+- On the web `shell/mission-decision.ts` gives every pause a reason and one step. `apps/api/test/result-decisions.test.ts` drives those steps against the plane.
+
 ## 2026-12-31: Native Codex missions pass live, and their tokens are counted (PROPOSED)
 
 - The first two missions on `profiledCodex: true` passed on the host: an edit, a commit, the project's own check, an approval and a denial that held. The host executable had stayed at a version that OpenAI refuses for the configured models. It was the setup, not the transport.

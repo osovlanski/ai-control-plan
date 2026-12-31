@@ -1,4 +1,4 @@
-import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
+import type { TaskDetail, TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
 import { approvalAsk, askedQuestions, checksLabel } from "./chat-turn.js";
 import { fileName, type LiveStep } from "./live-steps.js";
 
@@ -9,7 +9,10 @@ import { fileName, type LiveStep } from "./live-steps.js";
  */
 export type ChapterId = "looked" | "changed" | "ran" | "checked" | "asked" | "wrong";
 export interface ChangedFile { path: string; added: number; removed: number; steps: LiveStep[] }
-export interface Asked { id: string; title: string; subject: string | null; note: string | null }
+export interface Asked { id: string; title: string; subject: string | null; note: string | null; answer: AskedAnswer | null }
+/** What came of a request, in a word or two, and the words you replied with. */
+export interface AskedAnswer { label: string; tone: "yes" | "no" | "open"; reply?: string }
+type Answers = TaskDetail["approvalAnswers"];
 export interface Chapter {
   id: ChapterId;
   name: string;
@@ -55,33 +58,50 @@ function changedFiles(steps: readonly LiveStep[]): ChangedFile[] {
   return [...files.values()];
 }
 
-/** What the agent asked a person for, once for each request. The events do not record the answer, so nothing here guesses it. */
-function askedFor(events: readonly TaskEvent[]): Asked[] {
+/** The plane's own record of the answer. A request it holds none for says nothing, never a guess. */
+function answerOf(record: NonNullable<Answers>[number] | undefined, question: boolean): AskedAnswer | null {
+  if (!record) return null;
+  if (record.answer === "waiting") return { label: "Waiting for you", tone: "open" };
+  if (record.answer === "not-answered") return { label: "Not answered", tone: "open" };
+  const reply = record.replies?.join("\n");
+  if (question) return record.answer === "approved" ? { label: "You answered", tone: "yes", ...(reply ? { reply } : {}) } : { label: "You skipped it", tone: "no" };
+  if (record.by !== "user") return record.answer === "approved" ? { label: "Approved by your rule", tone: "yes" } : { label: "Denied by your rule", tone: "no" };
+  return record.answer === "denied" ? { label: "Denied", tone: "no" } : { label: record.always ? "Always allowed" : "Approved", tone: "yes" };
+}
+
+/** What the agent asked a person for, once for each request, and how it was answered. */
+function askedFor(events: readonly TaskEvent[], answers: Answers): Asked[] {
   const all = new Map<string, Asked>();
+  const told = new Map(answers?.map(a => [a.requestId, a]));
+  // "Always" answers the same command by itself later in the run; the plane notes it and asks nobody.
+  const always = new Set(events.map(e => e.payload as { note?: unknown; providerRequestId?: unknown } | null).filter(p => p?.note === "approval_remembered").map(p => p!.providerRequestId));
   for (const e of events) {
     if (e.type !== "approval.requested") continue;
     const id = String((e.payload as { requestId?: unknown } | null)?.requestId ?? `${e.run_id}:${e.seq}`);
     const questions = askedQuestions(e);
     const ask = approvalAsk(e, e.assistant_id);
-    all.set(id, questions ? { id, title: questions.map(q => q.question).join("\n"), subject: null, note: null }
-      : { id, title: ask.title, subject: ask.subject, note: ask.note });
+    const answer = answerOf(told.get(id), !!questions) ?? (always.has(id) ? { label: "Always allowed", tone: "yes" as const } : null);
+    all.set(id, questions ? { id, title: questions.map(q => q.question).join("\n"), subject: null, note: null, answer }
+      : { id, title: ask.title, subject: ask.subject, note: ask.note, answer });
   }
   return [...all.values()];
 }
 
 function checksSub(steps: readonly LiveStep[], label: string | null): Pick<Chapter, "sub" | "bad"> {
-  if (label) return { sub: capital(label.replace(/^checks /, "")), bad: /failed/.test(label) };
+  if (label) return { sub: capital(label.replace(/^checks /, "")), bad: /failed|blocked/.test(label) };
   const last = steps.at(-1)!;
   if (last.state === "working") return { sub: "Running" };
   const counted = last.title.startsWith("Ran tests: ") ? last.title.slice("Ran tests: ".length) : "";
   return last.state === "failed" ? { sub: counted || "Failed", bad: true } : { sub: counted || "Passed" };
 }
 
-export function missionChapters({ steps, events, verification = null, summary, pending = 0 }: {
+export function missionChapters({ steps, events, verification = null, summary, pending = 0, answers }: {
   steps: readonly LiveStep[]; events: readonly TaskEvent[];
   verification?: VerificationView | null; summary?: TaskVerificationSummary | null;
   /** How many requests wait for the person now. */
   pending?: number;
+  /** How the plane says each request was answered (API 2.81); absent on an older plane. */
+  answers?: Answers;
 }): Chapter[] {
   const by = (id: ChapterId) => steps.filter(s => chapterOf(s) === id);
   const out: Chapter[] = [];
@@ -114,7 +134,7 @@ export function missionChapters({ steps, events, verification = null, summary, p
   const said = label === "nothing to check" ? null : label;
   if (checked.length || said) out.push({ id: "checked", name: "Checked", steps: checked, ...checksSub(checked, said) });
 
-  const asked = askedFor(events);
+  const asked = askedFor(events, answers);
   if (pending) out.push({ id: "asked", name: "Needs you", steps: by("asked"), asked, sub: pending > 1 ? `${pending} requests` : "1 request" });
   else if (asked.length) out.push({ id: "asked", name: "Asked", steps: by("asked"), asked, sub: count(asked.length, "time") });
 

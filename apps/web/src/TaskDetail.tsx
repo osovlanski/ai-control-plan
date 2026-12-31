@@ -1,6 +1,8 @@
 import { goalTitle } from "./goal-title.js";
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
+import { DecisionCard } from "./shell/DecisionCard.js";
+import { missionDecision } from "./shell/mission-decision.js";
 import { messageText } from "./shell/ProjectPlan.js";
 import { FoldedRequest, RichText } from "./shell/RichText.js";
 import { OpenChapters } from "./shell/Chapters.js";
@@ -345,9 +347,13 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
 
   const requestOf = (requestId: string) => events.find(e => e.type === "approval.requested" && (e.payload as { requestId?: unknown } | null)?.requestId === requestId);
-  const finished = FINISHED.has(state);
-  const reply = chatTurn(events, finished).reply?.text;
   const verification = latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id);
+  const waits = missionDecision(detail, verification);
+  const result = waits?.kind === "result" && !approval ? waits : null;
+  // A result that waits for its owner is finished work: the agent is through with it.
+  const finished = FINISHED.has(state);
+  const told = finished || !!result;
+  const reply = chatTurn(events, told).reply?.text;
   const tiles = missionTiles({ detail, events, verification, chosen: routing.at(-1)?.chosen });
   const checks = tiles.find(t => t.name === "Checks");
   const open = tiles.find(t => t.name === tab);
@@ -355,8 +361,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const usage = usageTotals(detail.runs);
   const progress = detail.envelope;
   const lastRun = detail.runs.at(-1);
-  const steps = liveSteps(events, finished);
-  const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? detail.verification : null, pending: approval ? 1 : 0 });
+  const steps = liveSteps(events, told);
+  const chapters = missionChapters({ steps, events, verification: told ? verification : null, summary: told ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
   const decision = routing.at(-1);
   const failure = state === "FAILED" ? failureWhy(failedResult, events, lastRun?.id, detail.attachedApps) : null;
   const modelReason = runModelWhy(lastRun, routing);
@@ -500,7 +506,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
 
       {compared && !compared.decided && <div className="task-tile-panel">{comparisonView}</div>}
       {failure && <p className="chat-failure mission-failure">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p>}
-      {reply && (
+      {result && <DecisionCard key={result.runId} taskId={taskId} result={result} reply={reply ? <RichText text={reply} /> : null} onChanged={refresh} />}
+      {reply && !result && (
         <section className="task-answer" aria-label="Answer">
           <Answer key={reply} text={reply} />
           {checks?.tone && <p className={`task-answer-checks is-${checks.tone}`}>{checks.tone === "good" ? "Checks passed" : checks.tone === "bad" ? "Checks failed" : `Checks: ${checks.big.toLowerCase()}`}</p>}
@@ -508,7 +515,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       )}
 
       <Tube key={taskId} steps={steps} end={lastRun?.ended_at ?? Date.now()} />
-      <OpenChapters chapters={chapters} verification={finished ? verification : null} />
+      <OpenChapters chapters={chapters} verification={told ? verification : null} />
 
       <div className="task-tiles" role="group" aria-label="Mission details">
         {tiles.map(t => (

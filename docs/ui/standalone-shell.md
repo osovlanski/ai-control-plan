@@ -145,11 +145,21 @@ with the agent, its model and its effort.
 
 **Chapters.** What the agent read, changed, ran, checked and asked, each behind one glass sign
 with a count. `shell/chapters.ts` groups the recorded steps by their kind. No model sums anything
-up, and an answer to a request is not shown, because the events do not record it. One chapter is
+up. **Asked** says beside each request how it was answered (approved, denied, always allowed, by your
+rule, or in your own words), from the plane's `approvalAnswers` (API 2.81) and never as a guess. One chapter is
 open at a time: the one being worked on, or what went wrong after a failure. All are folded when
 the mission finished or waits for you. The request itself is never inside a chapter. Its card
 stays in its place with the whole command and reason, and "Needs you" leads to it. A mission that
 used no tool has no chapters. Earlier missions in the same chat are folded to one line.
+
+**Your decision.** A mission that finished but whose checks did not pass comes back to you. The last thing in its
+chat is one card (`shell/DecisionCard.tsx`): why, what the agent said, **Accept**, and a box to ask for a fix.
+Accept finishes the mission and keeps that it was taken with checks that did not pass; the checks stay as they were.
+A fix goes back to the same work: a new session in the same worktree, with the same agent while it is free, told what
+you wrote and which checks failed. It goes through the scheduler and uses quota. Every other pause says why it stopped
+and gives the one step that moves it on, and never Accept, because there is no result to take
+(`shell/mission-decision.ts`). "You can write again when the agent finishes" is said only while an agent works.
+Pictures: [mission-decision](assets/mission-decision/README.md).
 
 **Open all** (`#/missions/:taskId`, where the notifier's and the MCP's links lead) holds everything: a waiting request
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter

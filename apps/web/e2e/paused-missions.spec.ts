@@ -68,7 +68,8 @@ test("a mission at a limit says when it continues, in the chat, the list and Hom
   for (const [name, width, height] of sizes) {
     await later.setViewportSize({ width, height });
     await chat(later, id);
-    await expect(note(later)).toHaveText(stopped, { timeout: 20_000 });
+    await expect(note(later).getByRole("status")).toHaveText(stopped, { timeout: 20_000 });
+    await expect(note(later).getByRole("button", { name: "Try again" })).toBeInViewport();
     await later.screenshot({ path: info.outputPath(`stopped-chat-${name}.png`) });
     await openMissions(later);
     await expect(later.getByRole("region", { name: "Needs you" })).toContainText(/after 3 tries\. Nothing is scheduled now/);

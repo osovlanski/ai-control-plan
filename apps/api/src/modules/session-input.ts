@@ -142,21 +142,26 @@ const MAX_CARRIED_BYTES = 2 * MAX_SESSION_INPUT_TEXT_BYTES;
  * A message counts when the provider has it or may have it (`accepted`). One that was refused,
  * expired or cancelled was shown to the person as not delivered, so theirs is the choice to send
  * it again. A comparison's candidates hear only their own messages: once it is over, those of the
- * picked one count and those of the others do not. `exceptRequest` leaves out the sessions of the
+ * picked one count and those of the others do not. What they asked to fix in a finished result (API 2.81) counts
+ * too, once a run has started on it: until then it is the reason that run starts, told on its own. `exceptRequest` leaves out the sessions of the
  * request being rendered, so that replaying a request renders the same prompt.
  */
 export function messagesToCarry(db: Db, taskId: string, exceptRequest?: string): string[] {
   const rows = db
     .prepare(
-      `SELECT m.text FROM session_inputs m
+      `SELECT m.text, m.created_at AS at, m.rowid AS n FROM session_inputs m
          JOIN runs r ON r.id = m.session_id
          JOIN tasks t ON t.id = m.task_id
         WHERE m.task_id = ? AND m.state IN ('delivered','accepted')
           AND (r.branch IS NULL OR r.branch IS t.branch OR r.outcome = 'winner')
           AND (? IS NULL OR r.execution_request_id IS NOT ?)
-        ORDER BY m.created_at DESC, m.rowid DESC`,
+       UNION ALL
+       SELECT d.note, d.decided_at, d.id FROM result_decisions d
+        WHERE d.task_id = ? AND d.kind = 'fix'
+          AND d.run_id IS NOT (SELECT id FROM runs WHERE task_id = d.task_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+        ORDER BY at DESC, n DESC`,
     )
-    .all(taskId, exceptRequest ?? null, exceptRequest ?? null) as Array<{ text: string }>;
+    .all(taskId, exceptRequest ?? null, exceptRequest ?? null, taskId) as Array<{ text: string }>;
   const kept: string[] = [];
   let bytes = 0;
   for (const { text } of rows) {

@@ -82,6 +82,12 @@
 .chapter-asked p { margin: 0; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chapter-asked small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
 .chapter-asked pre { margin: 8px 0 0; }
+.chapter-ask { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+.chapter-ask > p { min-width: 0; }
+.chapter-answer { flex: none; font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.chapter-answer.is-yes { color: var(--tone-complete); }
+.chapter-answer.is-no { color: var(--tone-failed); }
+.chapter-asked .chapter-reply { margin-top: 6px; padding-inline-start: 10px; border-inline-start: 2px solid var(--line-strong); color: var(--text-2); }
 
 /* ---- the chat around them: the words stay in one column, the chapters may be wider, and the box to write in is as wide
    as the page, in the same place as on the home ---- */
