@@ -7,6 +7,13 @@ import { codexPermissions } from "./codex-permissions.js";
 export const PROFILE_EXECUTABLE = "/usr/local/lib/aos/codex-profile";
 
 /**
+ * The commands' PATH: the launcher's own, with the root-owned node, npm and pnpm of `setup/aos-setup` first, as
+ * `setup/run-as-agent` has it. Without it a host whose npm is in a home folder has none here. It is only where to
+ * look: the folder is read-only in the sandbox and there is still no network, so an install still asks.
+ */
+export const TOOLS_PATH = "/opt/aos-tools/bin:/usr/local/bin:/usr/bin:/bin";
+
+/**
  * Codex's sandbox mounts a worktree's Git files read-only and its private home has no Git author, so each
  * commit it tries is an approval, and the first one fails. The plane commits what a run leaves behind anyway.
  * It is a developer instruction, after the bundle's own: as a second text of the request, Codex still tried.
@@ -38,6 +45,7 @@ export function profileSettingsFor(run: RunSpec) {
     // ChatGPT login otherwise adds codex_apps outside the pinned MCP inventory.
     features: { apps: false },
     approval_policy: approvalPolicy, approvals_reviewer: "user", sandbox_mode: sandboxMode,
+    shell_environment_policy: { set: { PATH: TOOLS_PATH } },
     sandbox_workspace_write: { network_access: false } })
     .filter((_, i) => i % 2 === 1).concat(allowedAhead);
   return {

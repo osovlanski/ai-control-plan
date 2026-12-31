@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openHow, pickRepository } from "./harness.js";
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string;
@@ -99,11 +99,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
   const api = await h.privileged();
   const history = await (await api.get(`/api/tasks/${task!.id}/composition`)).json();
   expect(history.revisions).toHaveLength(1);
-  await openPanel(page, "Agent");
-  const chip = page.getByRole("group", { name: "Route" });
-  await expect(chip).toContainText(new RegExp(`(${A}|${B}) · `));
-  await chip.locator("summary").click();
-  await expect(chip).toContainText("2 of 2 agents passed every filter");
+  await expect((await openHow(page)).locator(".how-chosen")).toHaveText(new RegExp(`(${A}|${B})`));
   await page.screenshot({ path: info.outputPath("chat-send-started.png"), fullPage: true });
 
   // The repository is remembered for the next Send in this browser.

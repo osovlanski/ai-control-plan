@@ -23,6 +23,8 @@ The adapter starts `/usr/local/lib/aos/codex-profile`. The reviewed script in `s
 
 A run that may write gets one sentence of ours after the profile's developer instructions: leave the changes uncommitted, the Plane commits them. A read-only run gets the profile's instructions alone.
 
+Commands find `node`, `npm` and `pnpm` in `/opt/aos-tools/bin`, which `setup/aos-setup` makes. The run's config names it; the launcher does not change.
+
 ## Offline native boundary
 
 Run `pnpm test:native:codex` on a host that supports the native workspace sandbox. On Linux the CLI needs to be able to run bubblewrap. A missing capability fails the check. The suite exercises the bundled CLI's prompt rendering and a fresh profiled app-server turn in a disposable Git repository.

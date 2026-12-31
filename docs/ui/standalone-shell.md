@@ -172,9 +172,12 @@ open, and six tiles with the numbers, the raw log, the checks, the routing and t
 
 **Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is
-open by itself while the agent works, and the steps fold when it finishes. **All details**, under
-the steps, opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow
-screen. Only
+open by itself while the agent works, and the steps fold when it finishes. **How it got here**, under the steps, opens
+one glass panel beside the chat, or a sheet from the bottom on a narrow screen. It has the same few lines for every
+agent: who worked on it, the model and why, how long, how the checks went, what it used and what the agent had left of
+its limit. A failure stands first, and each check that did not pass has its own words. What nobody recorded has no
+line: a model that was only asked for says so, and is never told as the one that ran. The log, the ids, the routing, the
+context and the limit checks are in **Open all**. Only
 what the person has to know stays in the chat: an approval, a failure, a limit or a wait, and a
 line saying that one agent took over from another. What waits for
 your answer is the last thing in the chat, under your request and right above the composer. The goal shown is the recorded goal, not

@@ -63,12 +63,9 @@ for (const [name, goalText, title, short, detail] of [
     await h.waitForState(id, "COMPLETED");
     await page.getByRole("button", { name: /Show steps/ }).click();
     await expect(page.locator(".live-steps .live-note").first()).toHaveText(short);
-    await page.getByRole("button", { name: "All details" }).click();
+    await page.getByRole("button", { name: "How it got here" }).click();
     const panel = page.getByRole("complementary", { name: "How it got here" });
-    await panel.getByRole("button", { name: "Agent", exact: true }).click();
-    const row = panel.locator("dl > div").filter({ hasText: "Why this model" });
-    await expect(row).toContainText(short);
-    await expect(row).toContainText(detail);
+    await expect(panel.locator(".how-agent")).toContainText(name === "small" ? "Chosen for a small, low-risk task." : short);
     await page.screenshot({ path: info.outputPath("mission.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
