@@ -267,6 +267,113 @@ describe("profiled Codex", () => {
     notify("turn/completed",{turn:{id:"turn",status:"completed"}});
     await pump;
   });
+  describe("queued approvals", () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function open() {
+      threadFields = approved;
+      const adapter = owner();
+      const handle = await adapter.start(spec);
+      const events: NormalizedEvent[] = [];
+      const pump = (async () => { for await (const event of adapter.events(handle)) events.push(event); })();
+      await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
+      vi.useFakeTimers({ shouldClearNativeTimers: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const shown = () => events.filter(e => e.type === "approval.requested").map(e => e.payload as {
+        requestId: string; tool: string; input: { itemId: string };
+      });
+      const answer = (requestId: string, approved: boolean) => adapter.send!(handle, { kind: "approval", requestId, approved });
+      return { pump, shown, answer, cancel: () => adapter.cancel(handle) };
+    }
+
+    function ask(id: number, extra = {}, file = false) {
+      child.stdout.write(JSON.stringify({ id, method: file ? "item/fileChange/requestApproval" : "item/commandExecution/requestApproval",
+        params: { threadId: "thread", turnId: "turn", itemId: String(id), ...(file ? {} : { command: "echo demo" }), ...extra } }) + "\n");
+    }
+    const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+    const replies = () => requests.filter(r => !r.method);
+    const decline = (id: number) => ({ id, result: { decision: "decline" } });
+    const end = () => notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+
+    it("shows one request at a time in arrival order and never reuses an answer", async () => {
+      const { shown, answer, pump } = await open();
+      ask(81); ask(82, {}, true); ask(83);
+      await flush();
+      expect(shown().map(a => a.input.itemId)).toEqual(["81"]);
+      expect(replies()).toEqual([]);
+      const first = shown()[0]!.requestId;
+      await answer(first, true);
+      await flush();
+      expect(shown().map(a => a.tool)).toEqual(["shell", "fileChange"]);
+      await expect(answer(first, true)).rejects.toThrow("approval not pending");
+      expect(replies()).toEqual([{ id: 81, result: { decision: "accept" } }]);
+      await answer(shown()[1]!.requestId, false);
+      await flush();
+      expect(shown().map(a => a.input.itemId)).toEqual(["81", "82", "83"]);
+      expect(new Set(shown().map(a => a.requestId)).size).toBe(3);
+      await answer(shown()[2]!.requestId, true);
+      expect(replies()).toEqual([{ id: 81, result: { decision: "accept" } }, decline(82), { id: 83, result: { decision: "accept" } }]);
+      end(); await pump;
+    });
+
+    it("keeps four waiting and refuses invalid, duplicate and excess frames immediately", async () => {
+      const { cancel, pump } = await open();
+      ask(81); ask(82); ask(82); ask(90, { turnId: "other" }); ask(91, { additionalPermissions: {} });
+      ask(83); ask(84); ask(85); ask(86);
+      expect(replies()).toMatchObject([82, 90, 91, 86].map(id => ({ id, error: { code: -32601 } })));
+      await cancel(); await pump;
+      expect(replies().slice(4)).toEqual([81, 82, 83, 84, 85].map(decline));
+    });
+
+    it.each(["cancel", "turn end", "timeout", "answer after expiry"])("declines all unanswered requests on %s", async stop => {
+      const { shown, answer, pump, cancel } = await open();
+      ask(81); ask(82); ask(83);
+      await flush();
+      if (stop === "cancel") await cancel();
+      else if (stop === "turn end") end();
+      else if (stop === "timeout") await vi.advanceTimersByTimeAsync(1000);
+      else {
+        vi.setSystemTime(Date.now() + 1000); // The deadline passed before the timer callback ran.
+        await answer(shown()[0]!.requestId, true);
+      }
+      await pump;
+      expect(replies()).toEqual([81, 82, 83].map(decline));
+      expect(shown()).toHaveLength(1);
+      await expect(answer(shown()[0]!.requestId, true)).rejects.toThrow();
+    });
+
+    it("charges the whole queue once before a later approval wait", async () => {
+      const { shown, answer, pump } = await open();
+      ask(81); ask(82);
+      await vi.advanceTimersByTimeAsync(300);
+      await answer(shown()[0]!.requestId, false);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(shown()).toHaveLength(2);
+      await answer(shown()[1]!.requestId, false);
+      await vi.advanceTimersByTimeAsync(100);
+      ask(83);
+      await vi.advanceTimersByTimeAsync(299);
+      expect(replies()).toEqual([decline(81), decline(82)]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(replies()).toEqual([decline(81), decline(82), decline(83)]);
+      await pump;
+    });
+
+    it("shares one deadline across arrivals, promotions and late answers", async () => {
+      const { shown, answer, pump } = await open();
+      ask(81);
+      await vi.advanceTimersByTimeAsync(600);
+      ask(82); ask(83);
+      await answer(shown()[0]!.requestId, true);
+      await vi.advanceTimersByTimeAsync(399);
+      expect(shown()).toHaveLength(2);
+      expect(replies()).toEqual([{ id: 81, result: { decision: "accept" } }]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(replies().slice(1)).toEqual([decline(82), decline(83)]);
+      await pump;
+      await expect(answer(shown()[1]!.requestId, true)).rejects.toThrow();
+    });
+  });
+
   it.each(["cancel", "limit"])("reports profiled usage before the harness stops reading on %s", async stop => {
     threadFields = approved;
     const adapter = owner();
