@@ -4,12 +4,12 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
 import { CodexAdapter, codexSdkBinary, verifiedProfile } from "../../src/index.js";
 import { CodexAppServerProtocol } from "../../src/codex-app-server-protocol.js";
-import { LEAVE_UNCOMMITTED } from "../../src/codex-profile-runtime.js";
+import { LEAVE_UNCOMMITTED, TOOLS_PATH } from "../../src/codex-profile-runtime.js";
 import { bootstrap, edits, gate, runtimeEnv } from "./profile-host.js";
 import { input } from "./profile-fixture.js";
 import { loopbackModel } from "./loopback-model.js";
@@ -23,7 +23,7 @@ vi.mock("node:child_process", async importOriginal => {
 
 const instructions = "Fix only the arithmetic error and add its regression check.";
 const told = instructions + "\n\n" + LEAVE_UNCOMMITTED;
-const coding = [...edits, { cmd: "node test.cjs && echo verified" }];
+const coding = [...edits, { cmd: "node test.cjs && echo verified && command -v npm && echo $PATH" }];
 
 it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "aos-native-")));
@@ -137,6 +137,8 @@ it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode
       expect(tools[4]?.payload?.output).toContain(read("sum.cjs").trim());
       expect(tools[5]?.payload?.output).toContain(read("test.cjs").trim());
       expect(tools[6]?.payload).toMatchObject({ exitCode: 0, output: expect.stringContaining("verified") });
+      // `profile-host.ts` puts this host's own node folder where /opt/aos-tools/bin stands.
+      expect(tools[6]?.payload?.output).toContain(TOOLS_PATH.replace("/opt/aos-tools/bin", dirname(process.execPath)));
       expect(git("diff", "--name-only")).toBe("sum.cjs");
       expect(readdirSync(repo).sort()).toEqual([".git", "marker", "sum.cjs", "test.cjs"]);
       expect(read("sum.cjs")).toBe(source.replace("a - b", "a + b"));
