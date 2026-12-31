@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { WaitingPull, WaitingPulls } from "../api.js";
 import type { Mission } from "../board/execution.js";
 import { MissionsHome, homeHeadline } from "./MissionsHome.js";
-import { nextMorning, pullsView, readLater, returnsAt, type PullsRead } from "./waiting-pulls.js";
+import { pullsView, type PullsRead } from "./waiting-pulls.js";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
 const pull = (number: number, over: Partial<WaitingPull> = {}): WaitingPull => ({
@@ -70,21 +70,11 @@ describe("waiting pull requests on Home", () => {
   });
 
   it("put off leave until their time and then return", () => {
-    const later = { "osovlanski/ai-control-plan#7": "2026-12-31T06:00:00.000Z" };
-    const shown = (now: number) => pullsView(read([pull(7), pull(8)]), later, now).waiting.map(p => p.number);
+    const until = "2026-12-31T06:00:00.000Z", list = read([pull(7, { laterUntil: until }), pull(8)]);
+    const shown = (now: number, pressed = {}) => pullsView(list, pressed, now).waiting.map(p => p.number);
     expect(shown(NOW)).toEqual([8]);
-    expect(shown(Date.parse(later["osovlanski/ai-control-plan#7"]))).toEqual([7, 8]);
-  });
-
-  it("read a broken saved Later as none", () => {
-    for (const bad of [null, "{", "[]", "3", '{"a":4,"b":"never"}']) expect(readLater("w", { getItem: () => bad })).toEqual({});
-  });
-
-  it("return at 08:00 in Israel, in winter and in summer, on the day the clock changes and before dawn", () => {
-    for (const [now, want] of [
-      ["2026-12-30T12:00:00Z", "2026-12-31T06:00:00.000Z"], ["2026-12-30T23:30:00Z", "2026-12-31T06:00:00.000Z"], ["2026-12-30T06:00:00Z", "2026-12-31T06:00:00.000Z"],
-      ["2026-07-01T12:00:00Z", "2026-07-02T05:00:00.000Z"], ["2026-03-26T12:00:00Z", "2026-03-27T05:00:00.000Z"], ["2026-10-24T12:00:00Z", "2026-10-25T06:00:00.000Z"],
-    ] as const) expect(nextMorning(new Date(now)).toISOString()).toBe(want);
-    expect(returnsAt("2026-12-31T06:00:00.000Z")).toBe("Thu 08:00");
+    expect(shown(Date.parse(until))).toEqual([7, 8]);
+    // What was just pressed here wins over a list that was read before it.
+    expect(shown(NOW, { "osovlanski/ai-control-plan#7": null, "osovlanski/ai-control-plan#8": until })).toEqual([7]);
   });
 });

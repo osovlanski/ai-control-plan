@@ -7,12 +7,14 @@ import { describeState, listed, pausedLine } from "../orbital.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { agentName, chatTurn } from "./chat-turn.js";
 import { unseenFinished } from "./historyPrefs.js";
-import { useMissionPlaces } from "./missionPlaces.js";
+import { useMissionPlaces, usePlaced } from "./missionPlaces.js";
+import { returnsAt } from "./later.js";
+import { LaterButton } from "./Popup.js";
 import { askedAt, nextStep } from "./MissionShell.js";
 import { needsYouCounts } from "./NeedsYouBadge.js";
 import { RichText } from "./RichText.js";
 import { useApprovals } from "./useApprovals.js";
-import { nextMorning, pullKey, pullsView, returnsAt, useLater, type PullsRead } from "./waiting-pulls.js";
+import { pullKey, pullsView, usePullLater, type PullsRead } from "./waiting-pulls.js";
 import { WaitingPullCard } from "./WaitingPullCard.js";
 
 const missionHref = (id: string) => `#/shell/${encodeURIComponent(id)}`;
@@ -58,13 +60,15 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
   /** The pull requests that wait for a click on GitHub. */
   pulls?: PullsRead;
 }) {
-  const { prefs, see } = useMissionPlaces(workspace, tasks);
+  const { prefs, writable, see, putOff, archive } = useMissionPlaces(workspace, tasks);
   const [first, setFirst] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [later, putOff] = useLater(workspace);
-  const [put, setPut] = useState<string | null>(null);
+  const [later, putPullOff] = usePullLater();
+  /** What the last press did, with the way back, or why it was not saved. */
+  const [said, setSaid] = useState<{ words: string; undo?: () => void } | null>(null);
+  const placed = usePlaced(tasks);
   const known = !loading && !error && pulls !== "reading";
-  const { needsYou, running } = needsYouCounts(known ? tasks : []);
+  const { needsYou, running } = needsYouCounts(known ? placed : []);
   const { waiting, unread, note } = pullsView(known ? pulls : "off", later);
   const results = known ? unseenFinished(tasks, prefs).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
   // Missions first, then pull requests, oldest first.
@@ -77,26 +81,34 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
   const headline = homeHeadline({ loading: !known && !error, error, total: tasks.length, needs: needs.length, results: results.length, unread });
   // Answering takes the card away: the sentence that replaces it gets the focus, not the page body.
   const answered = () => heading.current?.focus();
+  const press = (key: string, words: string, save: (undo: boolean) => Promise<string | null>) => {
+    const check = (result: Promise<string | null>) => void result.then(failed => { if (failed) setSaid({ words: `Not saved. ${failed}.` }); });
+    setSaid({ words, undo: () => { setSaid(null); setFirst(key); check(save(true)); answered(); } });
+    check(save(false));
+    answered();
+  };
+  const until = (at: string) => `Put off until ${returnsAt(at)}.`;
+  const laterOn = (task: Mission) => writable ? (at: string) => press(task.id, until(at), undo => putOff(task.id, undo ? null : at)) : undefined;
   return <div className={`shell-home${now ? " has-card" : ""}`}>
     <span className="shell-home-sky" aria-hidden="true"><img className="shell-home-globe" src={globe} alt="" width="1280" height="1280" /></span>
     <h1 ref={heading} tabIndex={-1} className={known ? undefined : "is-unread"}>{headline}</h1>
     {error && !loading && <p role="alert">{error}. Nothing here can say what needs you until the next good read.</p>}
     {known && !tasks.length && <p className="shell-home-line">Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p>}
     {known && tasks.length > 0 && !now && <p className="shell-home-line">{[running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "", pausedSummary(tasks)].filter(Boolean).join(" ") || "Nothing is running."}{note && ` ${note}`}</p>}
-    {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={() => { putOff(now.key, nextMorning().toISOString()); setPut(now.key); answered(); }} />}
+    {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={writable ? at => { const { key, pull } = now; press(key, until(at), undo => putPullOff(pull, undo ? null : at)); } : undefined} />}
     {active && now?.task && (needs.length
-      ? <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} />
-      : <HomeResult key={now.key} task={now.task} onSeen={() => { see(now.task.id, now.task.updatedAt); answered(); }} />)}
+      ? <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} onLater={laterOn(now.task)} />
+      : <HomeResult key={now.key} task={now.task} onSeen={() => { see(now.task.id, now.task.updatedAt); answered(); }}
+        back={!!prefs.back?.[now.key]} onLater={laterOn(now.task)} onDone={writable ? () => { const { id } = now.task; press(id, "Done.", undo => archive([id], !undo)); } : undefined} />)}
     {then && <button type="button" className="shell-home-then" title={then.full} onClick={() => setFirst(then.key)}>
       <span>Then:</span> <strong dir="auto">{then.title}</strong></button>}
     {now?.pull && note && <p className="shell-home-note">{note}</p>}
-    {known && put && later[put] && <p className="shell-home-note" role="status">Put off until {returnsAt(later[put])}.
-      <button type="button" onClick={() => { putOff(put, null); setFirst(put); setPut(null); answered(); }}>Undo</button></p>}
+    {known && said && <p className="shell-home-note" role="status">{said.words}{said.undo && <button type="button" onClick={said.undo}>Undo</button>}</p>}
   </div>;
 }
 
 /** The request itself, answered in place through the conversation's own approval card. */
-function HomeAsk({ task, onChanged, onAnswered }: { task: Mission; onChanged: () => void; onAnswered: () => void }) {
+function HomeAsk({ task, onChanged, onAnswered, onLater }: { task: Mission; onChanged: () => void; onAnswered: () => void; onLater?: (until: string) => void }) {
   const { snapshot, error } = useMissionSnapshot(task.id);
   const asks = useApprovals(task.id, snapshot, onChanged);
   const state = missionState(task);
@@ -115,12 +127,15 @@ function HomeAsk({ task, onChanged, onAnswered }: { task: Mission; onChanged: ()
     </div>}
     {(error || asks.error) && <p role="alert" className="error">Couldn't read what it waits for: {error ?? asks.error}</p>}
     <p className="shell-notice" role="status">{said}</p>
-    <a className="shell-home-open" href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
+    <div className="shell-home-foot"><a className="shell-home-open" href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
+      {onLater && <LaterButton words what={task.goal} onLater={onLater} />}</div>
   </section>;
 }
 
-/** Something finished while you were away: its answer, cut to a few lines. Opening it or "Got it" marks it seen. */
-function HomeResult({ task, onSeen }: { task: Mission; onSeen: () => void }) {
+/** Something finished while you were away: its answer, cut to a few lines. Opening it marks it seen, and Done puts it away. */
+function HomeResult({ task, onSeen, back, onLater, onDone }: { task: Mission; onSeen: () => void; /** It came back from Later. */ back: boolean;
+  /** Both absent for a session that may not change the list: then it can only be marked seen here. */
+  onLater?: (until: string) => void; onDone?: () => void }) {
   const { snapshot, error } = useMissionSnapshot(task.id);
   const text = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
@@ -130,13 +145,14 @@ function HomeResult({ task, onSeen }: { task: Mission; onSeen: () => void }) {
   const who = snapshot?.detail.runs.at(-1)?.assistant_id;
   return <section className="shell-home-card" aria-label="New result">
     <p className="shell-home-state"><span className={`chat-status-dot tone-${describeState(state).tone}`} aria-hidden="true" />
-      {[nextStep(state, describeState(state).label), who ? agentName(who) : "", askedAt(task.updatedAt)].filter(Boolean).join(" · ")}</p>
+      {[back ? "Back from Later" : "", nextStep(state, describeState(state).label), who ? agentName(who) : "", askedAt(task.updatedAt)].filter(Boolean).join(" · ")}</p>
     <h2 dir="auto" title={task.goal}>{goalTitle(task.goal)}</h2>
     {reply && <div ref={text} className={cut ? "shell-home-answer is-cut" : "shell-home-answer"}><RichText text={reply.text} /></div>}
     {/* The buttons come with the answer, so they never move from under a finger. */}
     {(snapshot || error) && <div className="ask-actions">
       <a className="btn btn-primary" href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
-      <button type="button" className="btn" onClick={onSeen}>Got it</button>
+      {onLater && <LaterButton words what={task.goal} onLater={onLater} />}
+      {onDone ? <button type="button" className="btn" onClick={onDone}>Done</button> : <button type="button" className="btn" onClick={onSeen}>Got it</button>}
     </div>}
   </section>;
 }

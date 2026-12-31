@@ -60,12 +60,17 @@ home and open beside a mission, and each stays the way you left it in this brows
 Escape, or going somewhere, puts away.
 
 Since 2026-12-29 the column has a search and a foot with three words. **Find a mission** takes words in any order from the goal, or
-the ID, and searches the archive when that is open. **Select** turns the rows into tick boxes, and a mission that runs or waits for you
+the ID, and searches Done when that is open. **Select** turns the rows into tick boxes, and a mission that runs or waits for you
 has none. **Clean up** is the same with the old ones already ticked: a month and older, or never started and cancelled, never a
-pinned one, so you see what goes before it goes. **Archived** opens the archive in place of the list, and gives missions back.
-Since API 2.79 the plane keeps pins, the archive and what was opened, so every device shows one list. A browser that had its own
+pinned one, so you see what goes before it goes. **Done** opens what you marked done in place of the list, and gives missions back.
+Since API 2.79 the plane keeps pins, Done, Later and what was opened, so every device shows one list. A browser that had its own
 list offers once to bring it over; it joins and never removes, and the browser's copy goes only after the plane has it. A change
 that was not saved goes back and says so. Nothing here deletes or changes a mission. [Pictures](assets/missions-menu/README.md).
+
+**Later** and **Done** are on the rows and on the card of the home, with the same Later on a waiting pull request. Later asks when:
+this evening, tomorrow morning, next week or a time you pick, all in Israel time. What is put off folds away under **Later** at the
+bottom of the list and is not counted in the top bar, on the home or in phone notices. Three things bring it back: its time, a question or
+failure it did not have when it was put off, and your own press. One that came back by itself is marked as new until you open it.
 
 The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Open all.
 

@@ -75,7 +75,7 @@ test("the home shows one thing at a time: a request is answered on its card, the
   await h.waitForState(byName(next), "FAILED");
   // Both finished on this page, so they come back as results to look at, one at a time.
   await expect(missionsHome(page)).toHaveText("Two new results.");
-  const got = page.getByRole("region", { name: "New result" }).getByRole("button", { name: "Got it" });
+  const got = page.getByRole("region", { name: "New result" }).getByRole("button", { name: "Done", exact: true });
   await got.click();
   await expect(missionsHome(page)).toHaveText("One new result.");
   await got.click();

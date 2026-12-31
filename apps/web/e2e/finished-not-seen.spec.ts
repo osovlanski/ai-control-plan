@@ -43,7 +43,7 @@ test("a mission that finishes while you are away gets a quiet mark and a rail co
   await expect(railCount(page)).toHaveAttribute("aria-label", "1 finished, not opened yet");
   // It is information: the needs-you badge does not count it.
   await expect(page.locator(".os-health-link")).toContainText("0 need you");
-  // With nothing waiting, the home is the new answer, and "Got it" or opening the mission clears it.
+  // With nothing waiting, the home is the new answer, and "Done" or opening the mission clears it.
   await expect(missionsHome(page)).toHaveText("One new result.");
   await expect(page.getByRole("region", { name: "New result" })).toContainText("Summarise the restore drill");
   await page.screenshot({ path: "test-results/finished-not-seen-desktop.png" });
@@ -62,7 +62,7 @@ test("a mission that finishes while you are away gets a quiet mark and a rail co
   await page.goto(`${h.origin}/#/shell`);
   await expect(page.getByRole("button", { name: "All missions, 1 finished and not opened yet" })).toBeVisible();
   await page.screenshot({ path: "test-results/finished-not-seen-phone.png" });
-  await page.getByRole("region", { name: "New result" }).getByRole("button", { name: "Got it" }).click();
+  await page.getByRole("region", { name: "New result" }).getByRole("button", { name: "Done", exact: true }).click();
   await expect(missionsHome(page)).toHaveText("All clear.");
   await expect(missionsHome(page)).toBeFocused();
   await expect(railCount(page)).toHaveCount(0);

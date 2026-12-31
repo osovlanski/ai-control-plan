@@ -3,6 +3,7 @@ import { api, isRateLimited, type SchedulerStatus } from "../api.js";
 import { startPolling } from "../board/poll.js";
 import { useBoard } from "../board/useBoard.js";
 import { overviewGroup, type Mission } from "../board/execution.js";
+import { usePlaced } from "./missionPlaces.js";
 import { syncAttentionBadge, watchTitleCount } from "../pwa/badge.js";
 
 export interface NeedsYouCounts {
@@ -13,7 +14,8 @@ export interface NeedsYouCounts {
 /**
  * Sorts missions by the plane's own task stage (task-stage v1): `needs-you` is a decision or block
  * waiting on you, `working` and `verifying` are work in flight. Nothing is derived here; only a plane
- * older than 2.9, which publishes no stage, falls back to the Overview grouping of the same read.
+ * older than 2.9, which publishes no stage, falls back to the Overview grouping of the same read. A mission that was put
+ * off until later is not counted as needing you: that is what putting it off means.
  */
 export function needsYouCounts(tasks: readonly Mission[]): NeedsYouCounts {
   const needsYou: Mission[] = [];
@@ -22,7 +24,7 @@ export function needsYouCounts(tasks: readonly Mission[]): NeedsYouCounts {
     const group = task.stage
       ? task.stage.value === "needs-you" ? "needs-you" : task.stage.value === "working" || task.stage.value === "verifying" ? "running" : "other"
       : overviewGroup(task);
-    if (group === "needs-you") needsYou.push(task);
+    if (group === "needs-you") { if (!task.place?.laterUntil) needsYou.push(task); }
     else if (group === "running") running.push(task);
   }
   return { needsYou, running };
@@ -67,7 +69,7 @@ function useSchedulerStatus() {
 export function NeedsYouBadge() {
   const { tasks, error, loading } = useBoard(0, true);
   const scheduler = useSchedulerStatus();
-  const counts = needsYouCounts(tasks);
+  const counts = needsYouCounts(usePlaced(tasks));
   const target = badgeTarget(counts);
   const schedulerWarning = scheduler === "unavailable" || (scheduler !== null && !scheduler.enabled);
   const unread = loading || (!!error && !tasks.length);

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { MissionPlace } from "@agent-plane/core";
+import type { MissionPlace, MissionPlacePatch } from "@agent-plane/core";
 import { api, ApiError } from "../api.js";
 import type { Mission } from "../board/execution.js";
 import { refreshBoard } from "../board/useBoard.js";
@@ -15,8 +15,17 @@ import { EMPTY_PREFS, HISTORY_PREFS_EVENT, markSeen, readHistoryPrefs, setIds, w
 const SETTLE_MS = 8_000;
 const held = new Map<string, { place: MissionPlace; until: number; by: number }>();
 let saves = 0;
+/** The change of each mission that was sent and not answered yet. */
+const travelling = new Map<string, Promise<unknown>>();
+/** The page is being left: what still waits for its turn is sent now, or it would never be. */
+let leave = () => {}, leaving = Promise.resolve();
+const stay = () => { leaving = new Promise(done => { leave = done; }); };
+stay();
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => { leave(); stay(); });
 /** Missions opened on this page, so that one opening is sent once, also when this browser keeps nothing. */
 const opened = new Map<string, string>();
+/** The returns from Later that were opened on this page. */
+const greeted = new Set<string>();
 /** The session may read the list and not change it: the first refused write says so. */
 let locked = false;
 let version = 0;
@@ -31,7 +40,7 @@ const subscribe = (listener: () => void) => {
 };
 
 /** Test seam. */
-export function resetPlaces() { held.clear(); opened.clear(); locked = false; changed(); }
+export function resetPlaces() { held.clear(); opened.clear(); greeted.clear(); locked = false; changed(); }
 
 const placeOf = (task: Pick<Mission, "id" | "place">, now: number): MissionPlace => {
   const own = held.get(task.id);
@@ -45,22 +54,31 @@ export function joinPlaces(tasks: readonly Mission[], kept: HistoryPrefs, now = 
   const join = (own: readonly string[], there: string[]) => { const known = new Set(there); return [...own.filter(id => !known.has(id)), ...there]; };
   const seen = { ...kept.seen, ...Object.fromEntries(opened) };
   for (const p of places) if (p.seenAt && !(Date.parse(seen[p.id] ?? "") > Date.parse(p.seenAt))) seen[p.id] = p.seenAt;
-  return { ...kept, pinned: join(kept.pinned, by("pinnedAt")), archived: join(kept.archived, by("doneAt")), seen };
+  const at = (field: "laterUntil" | "backAt" | "doneAt") => Object.fromEntries(places.flatMap(p => p[field] ? [[p.id, p[field]!]] : []));
+  const back = Object.fromEntries(Object.entries(at("backAt")).filter(([id, when]) => !greeted.has(`${id} ${when}`)));
+  return { ...kept, later: at("laterUntil"), back, doneAt: at("doneAt"), pinned: join(kept.pinned, by("pinnedAt")), archived: join(kept.archived, by("doneAt")), seen };
 }
 
-const why = (e: unknown) => e instanceof ApiError && e.status === 403 ? "This session can't change the list"
-  : e instanceof ApiError && e.reason ? e.message : "The server can't be reached";
+/** Why a change was not saved, in words that follow "Not saved.". */
+export const whyNot = (e: unknown) => e instanceof ApiError && e.status === 403 ? "This session can't change the list"
+  : e instanceof ApiError && e.reason ? e.message.replace(/\.$/, "") : "The server can't be reached";
 
 /**
  * Shows the change at once, sends it, and takes it back when it wasn't saved. Resolves to what went wrong, or null.
  * An answer that comes after a newer press on the same mission (Undo, then the same again) changes nothing on the page.
  */
-async function save(tasks: readonly Mission[], ids: readonly string[], next: (place: MissionPlace) => MissionPlace, send: () => Promise<Record<string, MissionPlace>>): Promise<string | null> {
+async function save(tasks: readonly Mission[], ids: readonly string[], next: (place: MissionPlace, task?: Mission) => MissionPlace, send: () => Promise<Record<string, MissionPlace>>): Promise<string | null> {
   const by = ++saves, mine = (id: string) => held.get(id)?.by === by;
-  for (const id of ids) held.set(id, { by, place: next(placeOf(tasks.find(t => t.id === id) ?? { id }, Date.now())), until: Infinity });
+  for (const id of ids) {
+    const task = tasks.find(t => t.id === id);
+    held.set(id, { by, place: next(placeOf(task ?? { id }, Date.now()), task), until: Infinity });
+  }
   changed();
   try {
-    const places = await send(), until = Date.now() + SETTLE_MS;
+    // One after the other: two presses on the same mission that travel together could be saved in the wrong order.
+    const mySend = Promise.race([Promise.allSettled(ids.map(id => travelling.get(id))), leaving]).then(send);
+    for (const id of ids) travelling.set(id, mySend);
+    const places = await mySend.finally(() => { for (const id of ids) if (travelling.get(id) === mySend) travelling.delete(id); }), until = Date.now() + SETTLE_MS;
     for (const id of ids.filter(mine)) if (places[id]) held.set(id, { by, place: places[id], until }); else held.delete(id);
     changed();
     refreshBoard();
@@ -69,8 +87,15 @@ async function save(tasks: readonly Mission[], ids: readonly string[], next: (pl
     for (const id of ids.filter(mine)) held.delete(id);
     if (e instanceof ApiError && e.status === 403) locked = true;
     changed();
-    return why(e);
+    return whyNot(e);
   }
+}
+
+/** The same missions with what was just pressed here, for a count that must not wait for the next read of the list. */
+export function usePlaced(tasks: readonly Mission[]): Mission[] {
+  useSyncExternalStore(subscribe, () => version, () => 0);
+  const now = Date.now();
+  return tasks.map(t => held.has(t.id) ? { ...t, place: placeOf(t, now) } : t);
 }
 
 let cache: { workspace: string; version: number; prefs: HistoryPrefs } | null = null;
@@ -87,6 +112,8 @@ export interface MissionPlaces {
   /** Both resolve to what went wrong, or null when the plane saved it. */
   pin: (id: string, on: boolean) => Promise<string | null>;
   archive: (ids: readonly string[], on: boolean) => Promise<string | null>;
+  /** Until then, or null to bring it back now. A need that came up since the list was read is refused, so nothing new is put off unseen. */
+  putOff: (id: string, until: string | null) => Promise<string | null>;
   see: (id: string, updatedAt: string) => void;
   update: (next: (current: HistoryPrefs) => HistoryPrefs) => void;
   /** What only this browser keeps, while it was not brought over and not declined. Null when there is nothing to offer. */
@@ -118,14 +145,28 @@ export function useMissionPlaces(workspace: string | null, tasks: readonly Missi
       return failed;
     },
     archive: async (ids, on) => {
-      const failed = await save(tasks, ids, ({ doneAt: _old, ...rest }) => on ? { ...rest, doneAt: new Date().toISOString() } : rest,
+      const failed = await save(tasks, ids, ({ doneAt: _old, ...place }, task) => {
+        if (!on) return place;
+        const { laterUntil: _later, backAt: _back, ...rest } = place;
+        return { ...rest, doneAt: new Date(Math.max(Date.now(), Date.parse(task?.updatedAt ?? "") || 0)).toISOString() };
+      },
         async () => (await api.placeDone({ ids: [...ids], done: on })).places);
       if (failed === null && kept.archived.some(id => ids.includes(id))) write(p => setIds(p, "archived", ids, false));
       return failed;
     },
+    putOff: (id, until) => {
+      const patch: MissionPlacePatch = until ? { laterUntil: until, need: tasks.find(t => t.id === id)?.need ?? null } : { laterUntil: null };
+      return save(tasks, [id], ({ laterUntil: _old, ...place }) => {
+        if (!until) return place;
+        const { doneAt: _done, backAt: _back, ...rest } = place;
+        return { ...rest, laterUntil: until };
+      }, async () => ({ [id]: (await api.placeMission(id, patch)).place }));
+    },
     // Kept here first, so the dot leaves at once also when the plane can't be reached; the plane keeps the later time.
     see: (id, updatedAt) => {
-      if (opened.get(id) === updatedAt) return;
+      const back = known.get(id)?.backAt;
+      if (opened.get(id) === updatedAt && !(back && !greeted.has(`${id} ${back}`))) return;
+      if (back) greeted.add(`${id} ${back}`);
       opened.set(id, updatedAt);
       write(p => markSeen(p, id, updatedAt));
       if (!locked) void api.placeMission(id, { seenAt: updatedAt }).catch((e: unknown) => { if (e instanceof ApiError && e.status === 403) { locked = true; changed(); } });
@@ -136,7 +177,7 @@ export function useMissionPlaces(workspace: string | null, tasks: readonly Missi
         await api.bringPlaces({ pinned: kept.pinned, done: kept.archived, seen: kept.seen });
       } catch (e) {
         if (e instanceof ApiError && e.status === 403) { locked = true; changed(); }
-        return why(e);
+        return whyNot(e);
       }
       write(p => ({ ...p, asked: true, pinned: p.pinned.filter(id => !kept.pinned.includes(id)), archived: p.archived.filter(id => !kept.archived.includes(id)) }));
       refreshBoard();

@@ -51,7 +51,7 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   const menu = page.getByRole("menu", { name: "Options for Re-check the nightly backup retention" });
   await expect(menu.getByRole("menuitem", { name: /Pin to top/ })).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: /^Archive/ })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "Select" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(options).toBeFocused();
@@ -64,12 +64,14 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   await expect(group(page, "Today").getByRole("link", { name: /Re-check/ })).toHaveCount(0);
   await expect(history(page).getByRole("status").filter({ hasText: "Pinned: Re-check" })).toBeVisible();
 
-  // A pinned mission that needs you stays in Needs you; Archive is not offered for it.
+  // A pinned mission that needs you stays in Needs you; Done is not offered for it.
   await history(page).getByRole("button", { name: /^Options for Draft the restore drill/ }).click();
   await page.getByRole("menuitem", { name: /Pin to top/ }).click();
   await expect(group(page, "Needs you").getByRole("link", { name: /Draft the restore drill/ })).toContainText("Pinned");
   await history(page).getByRole("button", { name: /^Options for Draft the restore drill/ }).click();
-  await expect(page.getByRole("menuitem", { name: /Archive when finished/ })).toBeDisabled();
+  await expect(page.getByRole("menuitem")).toHaveCount(1);
+  await expect(history(page).getByRole("button", { name: /^Later: Draft the restore drill/ })).toHaveCount(1);
+  await expect(history(page).getByRole("button", { name: /^Done: Draft the restore drill/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   await page.reload();
@@ -88,7 +90,7 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   expect(errors).toEqual([]);
 });
 
-test("Clean up ticks what it would hide, Archive puts it away on every device, and Undo brings it back", async ({ context }) => {
+test("Clean up ticks what it would hide, Done puts it away on every device, and Undo brings it back", async ({ context }) => {
   await seed();
   const page = await h.openApp(context);
   const errors: string[] = [];
@@ -109,41 +111,40 @@ test("Clean up ticks what it would hide, Archive puts it away on every device, a
   await expect(box(page, "Re-check the nightly backup retention")).not.toBeChecked();
   await expect(history(page).locator(".mission-pick").filter({ hasText: "Draft the restore drill" }).locator("input")).toBeDisabled();
   await page.screenshot({ path: "test-results/missions-menu-clean-up.png" });
-  await picker(page).getByRole("button", { name: "Archive", exact: true }).click();
+  await picker(page).getByRole("button", { name: "Done", exact: true }).click();
   await expect(settled(page)).toHaveCount(1);
   await expect(group(page, "Today")).toContainText("Re-check the nightly backup retention");
   await expect(group(page, "Needs you").getByRole("link")).toHaveCount(1);
   await expect(cleanUp).toHaveCount(0);
-  const notice = history(page).getByRole("status").filter({ hasText: "Archived: 3 missions" });
+  const notice = history(page).getByRole("status").filter({ hasText: "Done: 3 missions" });
   await expect(notice).toBeVisible();
   await expect(notice.getByRole("button", { name: "Undo" })).toBeFocused();
   await notice.getByRole("button", { name: "Undo" }).click();
   await expect(settled(page)).toHaveCount(4);
 
   await cleanUp.click();
-  await picker(page).getByRole("button", { name: "Archive", exact: true }).click();
-  await history(page).getByRole("button", { name: "Archived 3" }).click();
-  await expect(group(page, "Archived").getByRole("link")).toHaveCount(3);
+  await picker(page).getByRole("button", { name: "Done", exact: true }).click();
+  await history(page).getByRole("button", { name: "Done 3" }).click();
+  await expect(group(page, "Done").getByRole("link")).toHaveCount(3);
   await expect(history(page).getByRole("group", { name: "Needs you" })).toHaveCount(0);
   await expect(history(page).getByText("Hidden from the list on every device. Nothing was deleted.")).toBeVisible();
-  // An archived row still opens its mission.
-  await group(page, "Archived").getByRole("link", { name: /Rotate the staging deploy key/ }).click();
+  // A row in Done still opens its mission.
+  await group(page, "Done").getByRole("link", { name: /Rotate the staging deploy key/ }).click();
   await expect(page).toHaveURL(/#\/shell\/AG-/);
   await expect(page.getByRole("heading", { name: "Rotate the staging deploy key", exact: true })).toBeVisible();
 
-  // Restore one from its menu, go back, then archive a finished mission with the A shortcut.
-  await history(page).getByRole("button", { name: "Options for Rotate the staging deploy key" }).click();
-  await page.getByRole("menuitem", { name: /Restore/ }).click();
-  await expect(group(page, "Archived").getByRole("link")).toHaveCount(2);
+  // Bring one back with its button, leave Done, then mark a finished mission done with the D shortcut.
+  await history(page).getByRole("button", { name: "Bring back: Rotate the staging deploy key" }).click();
+  await expect(group(page, "Done").getByRole("link")).toHaveCount(2);
   await history(page).getByRole("button", { name: "Back to missions" }).click();
   await row(page, "Re-check the nightly backup retention").focus();
-  await page.keyboard.press("a");
-  await expect(history(page).getByRole("button", { name: "Archived 3" })).toBeVisible();
+  await page.keyboard.press("d");
+  await expect(history(page).getByRole("button", { name: "Done 3" })).toBeVisible();
   await expect(history(page).getByRole("button", { name: "Undo" })).toBeFocused();
 
   await page.reload();
-  await expect(history(page).getByRole("button", { name: "Archived 3" })).toBeVisible();
-  await expect(group(page, "Archived")).toHaveCount(0);
+  await expect(history(page).getByRole("button", { name: "Done 3" })).toBeVisible();
+  await expect(group(page, "Done")).toHaveCount(0);
   await expect(settled(page)).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -163,7 +164,7 @@ test("Select ticks a few by hand, an age ticks the old ones, and Escape leaves w
   const select = history(page).getByRole("button", { name: "Select", exact: true });
   await select.click();
   await expect(picker(page)).toContainText("Tick missions");
-  await expect(picker(page).getByRole("button", { name: "Archive", exact: true })).toBeDisabled();
+  await expect(picker(page).getByRole("button", { name: "Done", exact: true })).toBeDisabled();
   await box(page, "nightly retro one").check();
   await expect(picker(page)).toContainText("1 selected");
   await picker(page).getByRole("button", { name: "Older than 30 days" }).click();
@@ -176,19 +177,19 @@ test("Select ticks a few by hand, an age ticks the old ones, and Escape leaves w
   await expect(picker(page)).toHaveCount(0);
   await expect(select).toBeFocused();
   await expect(history(page)).toBeVisible();
-  await expect(history(page).getByRole("button", { name: /^Archived/ })).toHaveCount(0);
+  await expect(history(page).getByRole("button", { name: /^Done \d/ })).toHaveCount(0);
 
-  // Clean up starts from a month and older. One more is ticked by hand, both go, and the archive gives both back.
+  // Clean up starts from a month and older. One more is ticked by hand, both go, and Done gives both back.
   await history(page).getByRole("button", { name: "Clean up" }).click();
   await expect(picker(page)).toContainText("1 selected");
   await box(page, "nightly retro two").check();
-  await picker(page).getByRole("button", { name: "Archive", exact: true }).click();
-  await history(page).getByRole("button", { name: "Archived 2" }).click();
-  await expect(group(page, "Archived").getByRole("link")).toHaveCount(2);
+  await picker(page).getByRole("button", { name: "Done", exact: true }).click();
+  await history(page).getByRole("button", { name: "Done 2" }).click();
+  await expect(group(page, "Done").getByRole("link")).toHaveCount(2);
   await select.click();
   await picker(page).getByRole("button", { name: "All", exact: true }).click();
-  await picker(page).getByRole("button", { name: "Restore" }).click();
-  await expect(group(page, "Archived")).toHaveCount(0);
+  await picker(page).getByRole("button", { name: "Bring back" }).click();
+  await expect(group(page, "Done")).toHaveCount(0);
   await expect(row(page, "nightly retro two")).toBeVisible();
   // The list changed and the missions did not.
   const api = await h.privileged();
@@ -209,9 +210,8 @@ test("Two devices show one list, and a change that was not saved says so and goe
   await openHistory(phone);
 
   // Put away on the phone, gone on the computer, and pinned the other way.
-  await history(phone).getByRole("button", { name: "Options for Rotate the staging deploy key" }).click();
-  await phone.getByRole("menuitem", { name: /^Archive/ }).click();
-  await expect(history(page).getByRole("button", { name: "Archived 1" })).toBeVisible();
+  await history(phone).getByRole("button", { name: "Done: Rotate the staging deploy key" }).click();
+  await expect(history(page).getByRole("button", { name: "Done 1" })).toBeVisible();
   await expect(row(page, "Rotate the staging deploy key")).toHaveCount(0);
   await row(page, "Re-check the nightly backup retention").focus();
   await page.keyboard.press("p");
@@ -249,10 +249,10 @@ test("What this browser kept from before is offered once, joins what the server 
   await page.goto(`${h.origin}/#/shell`);
   await openHistory(page);
   const offer = history(page).getByRole("region", { name: "Bring this list to every device" });
-  await expect(offer).toContainText("Only this browser knows about 1 pinned and 1 archived. Show them on every device?");
+  await expect(offer).toContainText("Only this browser knows about 1 pinned and 1 done. Show them on every device?");
   // Nothing went back in the meantime: both lists show together.
   await expect(group(page, "Pinned").getByRole("link")).toHaveCount(2);
-  await expect(history(page).getByRole("button", { name: "Archived 1" })).toBeVisible();
+  await expect(history(page).getByRole("button", { name: "Done 1" })).toBeVisible();
   await page.screenshot({ path: "test-results/missions-bring-1440.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload(); // the open list of a wide window closes a moment after it becomes narrow
@@ -302,7 +302,7 @@ test("Search narrows the list as you type, on a desktop and on a phone", async (
   await history(page).getByRole("button", { name: "Select", exact: true }).click();
   await history(page).getByText("nightly retro one").click();
   await expect(picker(page)).toContainText("1 selected");
-  await expect(picker(page).getByRole("button", { name: "Archive", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(picker(page).getByRole("button", { name: "Done", exact: true })).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: "test-results/missions-menu-select-phone.png" });
 });
 

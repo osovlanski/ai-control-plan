@@ -47,7 +47,7 @@ test.afterAll(() => rmSync(root, { recursive: true, force: true }));
 test.afterEach(async () => { await h.close(); });
 const fits = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
-test("Home shows what waits for a click, one at a time, and Later puts it off until the morning", async ({ context }, info) => {
+test("Home shows what waits for a click, one at a time, and Later puts it off on every device", async ({ context }, info) => {
   const token = join(root, "github-read.token");
   writeFileSync(token, "FAKE-read-token-not-real\n"); chmodSync(token, 0o600);
   h = await boot(4365, "waiting-pulls", { [A]: { provider: "fake" } }, undefined, config => { config.pullRequests = { tokenFile: token }; }, undefined, undefined, undefined, {
@@ -77,7 +77,7 @@ test("Home shows what waits for a click, one at a time, and Later puts it off un
     await expect(card.getByRole("listitem")).toHaveCount(4);
     await expect.poll(() => card.getByRole("button", { name: "Show the whole card" }).locator("img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
     await fits(page);
-    for (const control of [card.getByRole("link", { name: "Open on GitHub" }), card.getByRole("button", { name: "Later" })]) {
+    for (const control of [card.getByRole("link", { name: "Open on GitHub" }), card.getByRole("button", { name: /^Later/ })]) {
       await expect(control).toBeInViewport({ ratio: 0.95 });
       // Nothing lies over it.
       expect(await control.evaluate(el => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); })).toBe(true);
@@ -97,16 +97,29 @@ test("Home shows what waits for a click, one at a time, and Later puts it off un
   await page.getByRole("button", { name: /^Then:/ }).click();
   await expect(card).toContainText("Cockpit now takes a new version by itself");
   await page.screenshot({ path: info.outputPath("cockpit-phone.png") });
-  await card.getByRole("button", { name: "Later" }).click();
+  const later = async () => {
+    await card.getByRole("button", { name: /^Later/ }).click();
+    const times = page.getByRole("dialog", { name: /^Later: / });
+    await expect(times.getByLabel("Or pick a time in Israel")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath("later-phone.png") });
+    await times.getByRole("button", { name: /^Tomorrow morning/ }).click();
+  };
+  await later();
   await expect(missionsHome(page)).toHaveText("One thing needs you.");
   await expect(page.getByText(/^Put off until \w{3} 08:00\./)).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(card).toContainText("Cockpit now takes");
-  await card.getByRole("button", { name: "Later" }).click();
-  await card.getByRole("button", { name: "Later" }).click();
+  await later();
+  await expect(missionsHome(page)).toHaveText("One thing needs you.");
+  await later();
   await expect(missionsHome(page)).toHaveText("All clear.");
   await page.screenshot({ path: info.outputPath("clear-phone.png") });
   await page.reload();
   await expect(missionsHome(page)).toHaveText("All clear.");
+  // Kept by the plane, so another device with nothing of its own agrees.
+  const other = await h.openApp(await page.context().browser()!.newContext());
+  await openMissions(other);
+  await expect(missionsHome(other)).toHaveText("All clear.");
+  await other.context().close();
   expect(outside).toEqual([]);
 });
