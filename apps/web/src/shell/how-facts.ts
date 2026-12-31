@@ -87,7 +87,7 @@ function limitName(w: QuotaWindow): string {
 
 export interface FailedCheck { key: string; name: string; label: string; detail: string }
 export interface HowRow {
-  id: "time" | "checks" | "used" | "left";
+  id: "time" | "checks" | "changes" | "used" | "left";
   name: string;
   big: string;
   sub: string;
@@ -97,7 +97,7 @@ export interface HowRow {
   room?: Room;
 }
 
-function timeRow(runs: readonly Run[], events: readonly TaskEvent[]): HowRow {
+export function timeRow(runs: readonly Run[], events: readonly TaskEvent[]): HowRow {
   const last = runs.at(-1)!;
   if (!last.ended_at) return { id: "time", name: "Time", big: "Running", sub: `Since ${new Date(last.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` };
   const spent = timeSpent(events, runs);
@@ -107,7 +107,7 @@ function timeRow(runs: readonly Run[], events: readonly TaskEvent[]): HowRow {
   return { id: "time", name: "Time", big: duration(ms), sub: sub && sub[0]!.toUpperCase() + sub.slice(1) };
 }
 
-function checksRow(verification: VerificationView | null, detail: Pick<TaskDetail, "verification">): HowRow | null {
+export function checksRow(verification: VerificationView | null, detail: Pick<TaskDetail, "verification">): HowRow | null {
   const tile = checksTile(verification, detail.verification);
   if (tile.big === "None") return null;
   const checks = (verification?.checks ?? []).map((check, i) => ({ key: check.checkId ?? `${check.name}-${i}`, name: check.name, view: verificationCheckView(check) }))
@@ -116,7 +116,7 @@ function checksRow(verification: VerificationView | null, detail: Pick<TaskDetai
   const row = { id: "checks" as const, name: "Checks", ...(tile.tone ? { tone: tile.tone } : {}), ...(checks.length ? { checks } : {}) };
   if (tile.tone === "good") {
     const [passed, ran] = tile.big.split(" of ");
-    const all = ran === "1" ? "The check passed" : `All ${ran} checks passed`;
+    const all = ran === "1" ? "The check passed" : ran === "2" ? "Both checks passed" : `All ${ran} checks passed`;
     return { ...row, big: passed === ran ? all : `${tile.big} checks passed`, sub: tile.sub.split(", ")[1] ?? "" };
   }
   if (tile.tone === "bad") {
@@ -125,6 +125,16 @@ function checksRow(verification: VerificationView | null, detail: Pick<TaskDetai
   }
   const words: Record<string, string> = { Blocked: "Checks blocked", Checking: "Checking" };
   return { ...row, big: words[tile.big] ?? "Checks have no result", sub: tile.sub };
+}
+
+export function usedRow(runs: readonly Pick<Run, "usage">[], contextPercent?: number): HowRow | null {
+  const { input, output, costUsd } = usageTotals(runs);
+  const cost = costUsd === null ? "" : `About $${costUsd.toFixed(costUsd < .1 ? 3 : 2)}`;
+  const context = contextPercent === undefined ? "" : `Context ${contextPercent}% full`;
+  if (input !== null || output !== null) {
+    return { id: "used", name: "Used", big: `${compactNumber((input ?? 0) + (output ?? 0))} tokens`, sub: cost && context ? `${cost}, ${context.toLowerCase()}` : cost || context };
+  }
+  return context ? { id: "used", name: "Used", big: context, sub: "" } : null;
 }
 
 /** Up to four lines: how long, how the checks went, what it used and what it had left. A line with nothing to say is left out. */
@@ -142,12 +152,8 @@ export function howRows({ detail, events, finished, verification, contextPercent
   const checks = checksRow(verification, detail);
   if (checks) rows.push(checks);
 
-  const { input, output, costUsd } = usageTotals(runs);
-  const cost = costUsd === null ? "" : `About $${costUsd.toFixed(costUsd < .1 ? 3 : 2)}`;
-  const context = contextPercent === undefined ? "" : `Context ${contextPercent}% full`;
-  if (input !== null || output !== null) {
-    rows.push({ id: "used", name: "Used", big: `${compactNumber((input ?? 0) + (output ?? 0))} tokens`, sub: cost && context ? `${cost}, ${context.toLowerCase()}` : cost || context });
-  } else if (context) rows.push({ id: "used", name: "Used", big: context, sub: "" });
+  const used = usedRow(runs, contextPercent);
+  if (used) rows.push(used);
 
   const room = runRoom(events, last.id);
   const tight = room.tightest;
