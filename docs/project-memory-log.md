@@ -2246,3 +2246,12 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A mission whose own checks failed is not ended: it waits for its owner (`WAITING_INPUT`), so following it stays `waiting`. When the owner accepts such a result (2.81) the mission is COMPLETED with failed checks: nothing is pushed and it is the owner's turn.
 - The restore reconciliation skips `os/mission-*`: those branches have no reservation and are not backlog items.
 - API 2.83, migration 083 (`mission_follow_checks`). The checks, the merge and the close are read every two minutes with the read-only token of the waiting pull requests (`pullRequests.tokenFile`), so without it no mission can be followed. It is read on while it is the owner's turn, because the merge on GitHub is what ends it.
+
+## 2026-12-31: A task's size can be read by its meaning, off until itay turns it on (PROPOSED)
+
+- One word decided the size: "why" or "Do not modify anything" kept a trivial question on Opus, and hard questions without a listed word went to Sonnet. More words do not fix that. On 60 requests labelled before any answer was seen (`eval/task-size`), the words were right 25 times and Jev 55, in about 0.2 s and for a tenth of a cent in all.
+- The mapping of Jev's five levels was set on those same 60 answers: read literally (its `small` as our `small`) it was right 49 times. So 55 is the best case, not a forecast. The labels are Claude's own, and the requests are invented.
+- `decisions.sites.task-classifier.mode: applied` turns it on (API 2.84, migration 084). `modules/task-size-judge.ts` asks before a preview or a create answers, waits at most 1.5 s, and keeps the answer by request, so a preview and its mission agree. It shares the shadow's daily cap. While it is on, the shadow by task does not run.
+- Without an answer the words decide. They also decide for a plan's part (its owner approved that size) and for a task nobody typed, such as a scheduled one, unless the same text was asked before.
+- A small answer counts only with a clear no to `high_stakes`. With constraints, or in a follow-up ("yes, do it"), the larger of the two sizes counts, because Jev did not see everything.
+- Haiku is still in no table. Jev calls a typo fix and "say hi" both `trivial`, so sending only simple questions to Haiku needs a second signal, such as no repository.

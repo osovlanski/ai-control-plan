@@ -341,7 +341,9 @@
 // When the mission ended and its own checks passed, the plane pushes `os/mission-<id>` and opens a draft pull request. It never merges.
 // 2.83 (additive, migration 083): `follow` says what GitHub says about that pull request: `failed` names the checks that failed at the
 // pushed commit, and the reasons `ready`, `checks_failed` and `no_github_checks`. Read only, with the token of the waiting pull requests.
-export const CONTROL_PLANE_API_VERSION = "2.83";
+// 2.84 (additive, migration 084): with `decisions.sites.task-classifier.mode: applied` (off by default) a judge that reads the meaning
+// of a request sets its size. `taskSize.rule` is then `judged`, or `judged-high-stakes` when a small task was held at normal.
+export const CONTROL_PLANE_API_VERSION = "2.84";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
