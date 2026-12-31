@@ -107,9 +107,12 @@ describe("Codex adapter usage", () => {
     expect(events.at(-1)?.payload).toEqual({ ok: false });
   });
 
-  it("the SDK path declares cumulative; the app-server transport, whose figure is the last request's, stays none", async () => {
+  it("the SDK and profiled paths declare cumulative; the input transport, whose figure is the last request's, stays none", async () => {
     expect((await new CodexAdapter("codex" as AssistantId).describe()).harness?.usageAccounting).toBe("cumulative");
     expect((await new CodexAdapter("codex" as AssistantId, { appServerInput: true }).describe()).harness?.usageAccounting).toBe("none");
+    const profiled = (await new CodexAdapter("codex" as AssistantId, { profiledCodex: true }).describe()).harness;
+    expect(profiled?.usageAccounting).toBe("cumulative");
+    expect(profiled?.usageReporting).toBeUndefined();
   });
 
   it("does not infer SDK effort from client options or reasoning tokens", async () => {
