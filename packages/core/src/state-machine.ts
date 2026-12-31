@@ -44,7 +44,8 @@ const TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   // WAITING_INPUT → HANDING_OFF: user manually moves parked work to another
   // assistant — the recovery path when failover found nowhere to go.
   // WAITING_INPUT → COMPLETED: the user resolves a finished comparison by
-  // picking a winner, which completes the task without another run.
+  // picking a winner, or takes a finished result whose checks did not pass
+  // (API 2.81). Either completes the task without another run.
   WAITING_RESOURCE: ["ROUTING", "WAITING_INPUT", "CANCELLED"],
   WAITING_INPUT: ["WAITING_RESOURCE", "RUNNING", "ROUTING", "HANDING_OFF", "COMPLETED", "FAILED", "CANCELLED"],
   LIMIT_PAUSED: ["WAITING_RESOURCE", "HANDING_OFF", "WAITING_INPUT", "CANCELLED"],
@@ -63,8 +64,8 @@ export function isTerminal(state: TaskState): boolean {
 }
 
 /**
- * The two narrowly authorized exceptions to "a pause needs a human" (CR-35).
- * Both are K4b: a pool claim is the one prerequisite an operator cannot grant
+ * The narrowly authorized exceptions to "a pause needs a human" (CR-35).
+ * The first two are K4b: a pool claim is the one prerequisite an operator cannot grant
  * by deciding, so the decision has to be able to wait for it.
  *
  * `resource-repair` — an operator repairing a resource request the pool can no
@@ -76,16 +77,21 @@ export function isTerminal(state: TaskState): boolean {
  *   decision until a slot frees adds no authority; it removes the one path that
  *   could have started execution without capacity.
  *
- * Neither is available to an automatic actor, and neither makes a pause
+ * `owner-fix` (API 2.81) — the owner read a finished result whose checks did not
+ *   pass and said what to fix. That is the decision the pause was waiting for,
+ *   and the work continues through the scheduler like any other start.
+ *
+ * None is available to an automatic actor, and none makes a pause
  * generically wait-eligible: approval, verification and comparison pauses stay
  * exactly as non-deferrable as they were.
  */
-export type TransitionGrant = "resource-repair" | "resource-continuation";
+export type TransitionGrant = "resource-repair" | "resource-continuation" | "owner-fix";
 
 export function canTransition(from: TaskState, to: TaskState, pauseKind?: PauseKind, grant?: TransitionGrant): boolean {
   if (from === "WAITING_INPUT" && to === "WAITING_RESOURCE" &&
       !["limit", "provider_unavailable", "no_candidate", "harness_error", "window_replan", "dependency_unchanged"].includes(pauseKind ?? "") &&
       !(grant === "resource-repair" && pauseKind === "intervention_required") &&
+      !(grant === "owner-fix" && pauseKind === "verification_failed") &&
       grant !== "resource-continuation") return false;
   return TRANSITIONS[from].includes(to);
 }

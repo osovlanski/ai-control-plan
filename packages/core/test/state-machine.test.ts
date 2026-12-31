@@ -55,4 +55,12 @@ describe("task state machine", () => {
     expect(isTaskState("RUNNING")).toBe(true);
     expect(isTaskState("EXECUTING")).toBe(false); // old 21-state name must not sneak back in
   });
+
+  it("sends a checked result back to work only when its owner said what to fix", () => {
+    expect(canTransition("WAITING_INPUT", "WAITING_RESOURCE", "verification_failed")).toBe(false);
+    expect(canTransition("WAITING_INPUT", "WAITING_RESOURCE", "verification_failed", "owner-fix")).toBe(true);
+    for (const pause of ["approval_pending", "comparison_pending", "intervention_required"] as const) {
+      expect(canTransition("WAITING_INPUT", "WAITING_RESOURCE", pause, "owner-fix")).toBe(false);
+    }
+  });
 });

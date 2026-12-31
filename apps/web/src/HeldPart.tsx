@@ -10,7 +10,7 @@ import { api, type TaskDetail } from "./api.js";
  * The owner's own wait replaces the dependency, and run-now starts it at once. Its time is a minute away so the plane's
  * timer does not race run-now, and close enough that the start they confirmed still happens if that second call is lost.
  */
-async function startAnyway(taskId: string) {
+export async function startAnyway(taskId: string) {
   const wait = await api.attachWait(taskId, { kind: "time", notBefore: new Date(Date.now() + 60_000).toISOString(), reason: "Started by its owner" });
   await api.runNow(taskId, wait.generation);
 }

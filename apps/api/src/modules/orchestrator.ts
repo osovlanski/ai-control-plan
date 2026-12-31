@@ -70,6 +70,7 @@ import { quotaOf, snapshotQuota } from "./harness/quota-snapshot.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harness/state-vocab.js";
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
+import { openFix } from "./result-decisions.js";
 import { persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
@@ -1054,7 +1055,7 @@ export class Orchestrator {
         if (options.continuation?.kind === 'checkpoint' && this.harnessRouting(taskId, options)) {
           // The checkpoint snapshot is the same immutable source the envelope is derived from.
           new HandoffService(this.db).bindSuccessor(options.continuation.checkpointId, request,
-            { reason: d.origin === 'context-yield' ? 'context continuation' : this.clearMoveUpReason(taskId, options.routingDecisionRef) ?? 'quota wake',
+            { reason: d.origin === 'context-yield' ? 'context continuation' : this.clearMoveUpReason(taskId, options.routingDecisionRef) ?? openFix(this.db, taskId)?.reason ?? 'quota wake',
               fromAssistantId: this.lastAssistant(taskId) ?? assistantId, insertRequest: insert });
         } else { request.runSpec.prompt = this.dispatchPrompt(request, options); insert(); }
       })();
@@ -1442,7 +1443,7 @@ export class Orchestrator {
       ? this.checkpoints.latest(taskId, options.continuation.checkpointId) : undefined;
     if (!checkpoint) throw new Error("Continuation checkpoint does not belong to this task");
     return renderHandoffPrompt(checkpoint.envelope, {
-      reason: options.reason ?? "The previous assistant could not continue.",
+      reason: options.reason ?? openFix(this.db, taskId)?.reason ?? "The previous assistant could not continue.",
       fromAssistantId: options.fromAssistantId,
       gitRef: checkpoint?.gitRef,
       diffStat: checkpoint?.diffStat,
@@ -3471,6 +3472,12 @@ export class Orchestrator {
       `${winner?.assistant_id ?? "winner"} selected${mergedRef ? ` and merged into ${envelope.repository?.branch}` : ""}.`,
     );
     return { mergedRef };
+  }
+
+  /** API 2.81: the owner took a finished result as it is. `record` writes their decision in the same commit. */
+  acceptResult(taskId: string, record: () => void): void {
+    const envelope = this.db.transaction(() => { record(); return this.tasks.transition(taskId, "COMPLETED"); })();
+    this.publishState(taskId, envelope, this.lastAssistant(taskId));
   }
 
   /**

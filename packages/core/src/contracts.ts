@@ -332,7 +332,11 @@
 // `GET /api/tasks` rows gain `place` and `need`. `PUT /api/pull-requests/:repo/:number/later` puts a waiting pull request off the same way. It never changes a mission, its state, its budget or whether it runs.
 // 2.80 (additive, no migration): `GET /api/version` (`tasks.read`) says which version runs on this plane, when it was installed and
 // what the automatic update does next. Read only, from the plane's own checkout and the files of `setup/aos-deploy`.
-export const CONTROL_PLANE_API_VERSION = "2.80";
+// 2.81 (additive, migration 081): the owner's decision on a finished result whose checks did not pass. `POST /api/tasks/:id/result/accept`
+// (`{ runId }`) completes the mission and keeps that it was taken with failed checks; `POST /api/tasks/:id/result/fix` (`{ runId, note }`) continues
+// the same work with what to fix (`commands.write`, and only for the pause `verification_failed`). `GET /api/tasks/:id` gains `resultDecisions`, and
+// for a credential with `approvals.read` `approvalAnswers`: how each thing the agent asked for was answered.
+export const CONTROL_PLANE_API_VERSION = "2.81";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -400,6 +404,28 @@ export interface MissionPlacesDoneResult { places: Record<string, MissionPlace>;
 /** What one browser kept: ids oldest first, and `seen` from mission id to its `updatedAt`. Joined, never removing. */
 export interface MissionPlaceImport { pinned: string[]; done: string[]; seen: Record<string, string> }
 export interface MissionPlaceImportResult { joined: number; skipped: number }
+
+/** What the owner decided about a finished result whose checks did not pass (2.81). */
+export interface ResultDecision {
+  runId: string;
+  kind: "accepted" | "fix";
+  /** What to fix, in the owner's words. */
+  note?: string;
+  /** How the required checks stood then: one failed, or they could not run. */
+  checks: "failed" | "blocked";
+  at: string;
+}
+/** How one request of the agent was answered (2.81). `by`: `user` is the owner; anything else is a standing rule. */
+export interface ApprovalAnswerRecord {
+  requestId: string;
+  answer: "approved" | "denied" | "not-answered" | "waiting";
+  by?: string;
+  at?: string;
+  /** The replies to an agent's question, one string per question. */
+  replies?: string[];
+  /** "Always" was chosen for that run. */
+  always?: boolean;
+}
 
 /** One merge into main: its pull request, and that pull request's title. */
 export interface VersionChange { pullRequest: number | null; title: string }

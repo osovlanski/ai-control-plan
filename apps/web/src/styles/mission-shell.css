@@ -82,6 +82,21 @@
 .ask-remembered code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .ask-remembered button { padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .ask-remembered button:hover { text-decoration: underline; }
+/* A finished result that waits for a decision: why, what the agent said, and the two answers. */
+.shell-workspace .decision, .decision { display: grid; gap: 14px; min-width: 0; }
+.decision > *, .decision > form > * { min-width: 0; margin: 0; }
+.decision-checks { padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; }
+.decision-checks li { display: flex; flex-wrap: wrap; gap: 0 10px; overflow-wrap: anywhere; }
+.decision-checks b { font-weight: 500; color: var(--tone-failed); }
+.decision-checks span { min-width: 0; color: var(--text-2); }
+.decision-reply { padding: 14px 0; border-block: 1px solid var(--line); max-height: 46dvh; overflow-y: auto; scrollbar-width: thin; }
+.decision-reply :is(.chat-reply.has-lead, .rich-text) { width: auto; }
+.decision > form { display: grid; gap: 8px; }
+.decision > form > label { font-size: 14px; color: var(--text-2); }
+.decision > form > textarea { width: 100%; box-sizing: border-box; min-height: 44px; max-height: 30dvh; padding: 10px 12px; field-sizing: content; resize: vertical; border: 1px solid var(--line-strong); border-radius: var(--r-2);
+  background: transparent; color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; }
+.decision > form > textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.decision > form > .ask-actions { margin-top: 4px; }
 @media (max-width: 760px) { .ask-actions .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; } }
 .shell-notice { font-size: 13px; color: var(--accent); }
 .shell-conversation-actions { display: flex; gap: 18px; align-items: center; margin-top: 14px; }

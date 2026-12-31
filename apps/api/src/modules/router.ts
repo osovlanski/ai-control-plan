@@ -15,6 +15,7 @@ import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
 import { continuationProvenance } from "./context-continuation.js";
 import { clearMoveUp, clearSetupHold, clearTrial } from "./clear-trial.js";
+import { openFix } from "./result-decisions.js";
 import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
@@ -461,7 +462,8 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
     ...(row.run_as === 'agent' ? { needsAgentUser: true } : {}),
     repoPathAllowed: !intent.repository || deps.config.repoAllowlist.some(p => intent.repository!.path === p || intent.repository!.path.startsWith(`${p}/`)),
     cooldowns: new Map(), scores, projections: new Map(deps.registry.list().map(a => [a.id, new QuotaProjection(deps.db, deps.now).for(a.id, a.manifestParsed)])), userOverride: options.override ?? intent.overrides?.assistantId,
-    preferSame: (continuation?.previousAssistantId ?? moveUp?.assistantId ?? conversation?.previousAssistantId) as AssistantId | undefined,
+    // Whoever made a result fixes it, while it still passes every filter.
+    preferSame: (continuation?.previousAssistantId ?? moveUp?.assistantId ?? openFix(deps.db, taskId)?.assistantId ?? conversation?.previousAssistantId) as AssistantId | undefined,
     preferLowerCost: costPolicy?.preferLowerCost,
   };
   let remainingUsd: number | null | undefined;

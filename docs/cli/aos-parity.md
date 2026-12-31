@@ -141,6 +141,7 @@ Columns:
 | Hand off (`ShellView`), handoff history (`TaskDetail`) | `POST /api/tasks/:id/handoff`, `GET …/handoffs` | **`aos task handoff <id> [--to <assistant>] [--json]`**, **`aos task handoffs <id> [--json]`** | — | P0 (recovery) |
 | Inspect comparison (`TaskDetail`) | `GET /api/tasks/:id/comparison` | **`aos task comparison <id> [--json]`** (`tasks.read`). Shows candidate runs and the recorded decision, if any. | — | P1 |
 | Resolve comparison (`TaskDetail`) | `POST /api/tasks/:id/comparison/resolve` | — | `aos task compare resolve <id> <run>` | P1 |
+| Accept a finished result, ask for a fix (`DecisionCard`) | `POST /api/tasks/:id/result/{accept,fix}` | — | `aos task accept <id>`, `aos task fix <id> "<text>"` | P1 |
 | Follow-up message (`FollowUpComposer.tsx:57`) | `POST /api/sessions/:id/inputs` | — | `aos session say <id> "<text>"` | P1 |
 | Delivery recovery (`DeliveryRecovery`, `delivery.tsx`) | `GET /api/inputs/unresolved`, `POST /api/inputs/:id/{retry,cancel}` | **`aos inbox`** lists delivery issues | `aos inputs retry\|cancel` | P1 |
 | Schedules: list, show, overlap (`readouts.tsx`) | `GET /api/schedules[/:id]`, `PATCH /api/schedules/:id` | **`aos schedule ls\|show`** | `aos schedule set-overlap` | P1 |

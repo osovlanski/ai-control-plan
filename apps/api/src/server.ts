@@ -22,6 +22,7 @@ import {
   APPROVAL_COMMAND_CAPABILITIES,
   INGEST_CAPABILITIES,
   CONTROL_PLANE_API_VERSION,
+  capabilityGranted,
   NORMALIZED_EVENT_VERSION,
   OBSERVABILITY_CAPABILITIES,
   redactSecrets,
@@ -60,6 +61,7 @@ import { RunEstimates } from "./modules/run-estimate.js";
 import { TaskLinkError, TaskLinkService } from "./modules/task-links.js";
 import { DiffAuditService } from "./modules/diff-audit.js";
 import { reviewRules } from "./modules/review-rules.js";
+import { ResultDecisionError, ResultDecisions, fixNote } from "./modules/result-decisions.js";
 import { ReviewLoops } from "./modules/review-loop.js";
 import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
@@ -72,7 +74,7 @@ import { TaskStageReader } from "./modules/task-stage.js";
 import { TaskStatusReader, type TaskStatusInput } from "./modules/task-status.js";
 import { registerAcceptanceCriteriaRoute } from "./modules/acceptance-criteria.js";
 import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
-import { latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
+import { approvalAnswers, latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
 import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AttemptNotFound, AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
 import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
@@ -290,7 +292,7 @@ const MAX_ANSWER_CHARS = 4_000;
  */
 const TICKETED = new Set([
   "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/review-loop", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
-  "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/input",
+  "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/result/fix", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
   "POST /api/schedules", "PATCH /api/schedules/:id", "DELETE /api/schedules/:id",
@@ -1272,6 +1274,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // second names a parent, takes commands.write only, and links the new task to it.
   const subtasks = new SubtaskService(db, config.subtasks?.maxChildren);
   const conversations = new ConversationService(db);
+  const resultDecisions = new ResultDecisions({ db, tasks, now });
   /** The create body as this credential may send it (`task-intake.ts`), or the refusal already sent. */
   const intakeOf = (req: FastifyRequest, reply: FastifyReply, options: { parentTaskId?: string; preview?: boolean }) => {
     try {
@@ -1527,6 +1530,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const spec = specRow ? JSON.parse(specRow.spec_json) as AgentSpec : undefined;
     const registryView = registryFederation.read();
     const pairs = installedPairs(registryView.assets);
+    const decided = resultDecisions.list(row.id);
+    const asked = req.cred && capabilityGranted(req.cred.capabilities, "approvals.read") ? approvalAnswers(db, row.id) : [];
     const attachedApps = spec?.assets.skills.flatMap(skill => {
       const id = /^installed\.skill:([a-z0-9-]+)$/.exec(skill.id)?.[1];
       if (!id || !spec.assets.mcp_servers.some(server => server.id === `installed.${id}.server`)) return [];
@@ -1588,6 +1593,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       // task-status v1 (API 2.45): what the task is doing now or waits on, worded by the plane.
       status: statuses.of({ id: row.id, state: row.state, pauseKind: row.pause_kind, stage, wait, ...queueAheadOf(resourceWait) }) ?? null,
       pendingApprovals: pendingApprovalCount(db, req.params.id),
+      ...(isNarrow(req) || !decided.length ? {} : { resultDecisions: decided }),
+      ...(asked.length ? { approvalAnswers: asked } : {}),
       verification: latestVerification(db, req.params.id),
       ...webLinkFor(req.params.id),
     };
@@ -2561,6 +2568,46 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       }
     },
   );
+
+  // API 2.81: the owner decides about a finished result whose checks did not pass. Nothing else can be taken or sent back here.
+  const resultBody = (body: unknown, fields: readonly string[]): Record<string, unknown> & { runId: string } => {
+    const b = body as Record<string, unknown> | null;
+    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !fields.includes(k)) || typeof b.runId !== "string" || !b.runId) {
+      throw new ResultDecisionError(400, "invalid_input", `body must be { ${fields.join(", ")} }`);
+    }
+    return b as Record<string, unknown> & { runId: string };
+  };
+  const decisionRefused = (err: unknown, reply: FastifyReply) => {
+    if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+    if (err instanceof ResultDecisionError) return refuse(reply, err.status, err.reason, err.message);
+    return refuse(reply, 409, "not_continued", message(err));
+  };
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/tasks/:id/result/accept", write, (req, reply) => {
+    const taskId = req.params.id;
+    try {
+      const { runId } = resultBody(req.body, ["runId"]);
+      orchestrator.acceptResult(taskId, () => resultDecisions.record(taskId, resultDecisions.waiting(taskId, runId), "accepted", null));
+      return { ok: true };
+    } catch (err) {
+      return decisionRefused(err, reply);
+    }
+  });
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/tasks/:id/result/fix", write, async (req, reply) => {
+    const taskId = req.params.id;
+    try {
+      const { runId, note } = resultBody(req.body, ["runId", "note"]);
+      const text = fixNote(note);
+      resultDecisions.waiting(taskId, runId);
+      if (held(req)) return admissionRefused(reply);
+      if (!scheduler.enabled) return refuse(reply, 409, "scheduler_disabled", "a fix continues through the scheduler, which is disabled (scheduler.enabled is false)");
+      // What the agent left uncommitted is committed here, so the next run and the diff both have it.
+      const { id } = await checkpoints.create(taskId, runId, "handoff");
+      const wake = await scheduler.continueWithFix(taskId, id, () => resultDecisions.record(taskId, resultDecisions.waiting(taskId, runId), "fix", text), tickets.get(req));
+      return { ok: true, wake };
+    } catch (err) {
+      return decisionRefused(err, reply);
+    }
+  });
 
   app.get<{ Querystring: { kind?: string } }>("/api/scores", read.tasks, (req) => {
     // What the router is actually measuring, so a recommendation can be checked.

@@ -106,6 +106,33 @@ describe("answering an agent's question", () => {
   });
 });
 
+/** API 2.81: the task itself says how each request was answered, so a finished chat needs no read of every session. */
+describe("how it was answered, on the task", () => {
+  beforeEach(() => bootPlane());
+  const answersOf = async (id: string) => (await built.app.inject({ url: `/api/tasks/${id}`, headers })).json().approvalAnswers;
+
+  it("says waiting, then the answer, who gave it and the reply", async () => {
+    const id = await start("ask me [FAKE:QUESTION]");
+    const { providerRequestId: requestId } = await asked(id, 1);
+    expect(await answersOf(id)).toEqual([{ requestId, answer: "waiting" }]);
+    await input(id, requestId, { answers: ["Headroom helper", "Unit tests"] });
+    await built.orchestrator.waitForSettled(id);
+    expect(await answersOf(id)).toEqual([{ requestId, answer: "approved", by: "user", at: expect.any(String), replies: ["Headroom helper", "Unit tests"] }]);
+  });
+
+  it("tells a denial from a request that the end of its run closed", async () => {
+    const denied = await start("[FAKE:BASH:npm test]");
+    const ask = await asked(denied, 1);
+    await post(`/api/tasks/${denied}/input`, { kind: "approval", requestId: ask.providerRequestId, approved: false });
+    await built.orchestrator.waitForSettled(denied);
+    expect(await answersOf(denied)).toMatchObject([{ answer: "denied", by: "user" }]);
+    const closed = await start("[FAKE:BASH:npm test]");
+    await asked(closed, 1);
+    await post(`/api/tasks/${closed}/cancel`, {});
+    await expect.poll(async () => (await answersOf(closed))[0].answer).toBe("not-answered");
+  });
+});
+
 describe("\"always\" for one run", () => {
   beforeEach(() => bootPlane());
 

@@ -79,7 +79,8 @@ function Body({ chapter, verification }: { chapter: Chapter; verification: Verif
   if (chapter.id === "looked") return <Looked chapter={chapter} />;
   if (chapter.id === "changed") return <Changed chapter={chapter} />;
   if (chapter.id === "asked") return <ul className="chapter-asked">{chapter.asked?.map(a => <li key={a.id}>
-    <p dir="auto">{a.title}</p>{a.note && <small dir="auto">{a.note}</small>}{a.subject && <pre className="shell-approval-subject" dir="ltr"><code>{a.subject}</code></pre>}</li>)}</ul>;
+    <div className="chapter-ask"><p dir="auto">{a.title}</p>{a.answer && <span className={`chapter-answer is-${a.answer.tone}`}>{a.answer.label}</span>}</div>{a.note && <small dir="auto">{a.note}</small>}{a.subject && <pre className="shell-approval-subject" dir="ltr"><code>{a.subject}</code></pre>}
+    {a.answer?.reply && <p className="chapter-reply" dir="auto">{a.answer.reply}</p>}</li>)}</ul>;
   return <>
     {chapter.id === "checked" && verification && <VerificationChecks verification={verification} />}
     <Rows steps={chapter.steps} label={chapter.name} />

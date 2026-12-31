@@ -1,4 +1,4 @@
-import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews, ApprovalAnswerRecord, ResultDecision } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -517,6 +517,10 @@ export interface TaskDetail {
   state: string;
   /** Why a WAITING_INPUT task waits for its owner. */
   pause_kind?: string | null;
+  /** API 2.81: what the owner decided about finished results whose checks did not pass, oldest first. */
+  resultDecisions?: ResultDecision[];
+  /** API 2.81: how each thing the agent asked for was answered. */
+  approvalAnswers?: ApprovalAnswerRecord[];
   activity_phase: string | null;
   profile: string;
   repo_path: string | null;
@@ -1058,6 +1062,10 @@ export const api = {
       `/api/tasks/${id}/checkpoints`,
     ),
   restart: (id: string) => req<unknown>(`/api/tasks/${id}/restart`, { method: "POST" }),
+  /** Takes a finished result as it is, although its checks did not pass. The mission is then done. */
+  acceptResult: (id: string, runId: string) => req<{ ok: true }>(`/api/tasks/${id}/result/accept`, { method: "POST", body: JSON.stringify({ runId }) }),
+  /** Sends it back with what to fix; the work continues where it stopped. */
+  fixResult: (id: string, runId: string, note: string) => req<{ ok: true }>(`/api/tasks/${id}/result/fix`, { method: "POST", body: JSON.stringify({ runId, note }) }),
   handoff: (id: string, to?: string) =>
     // A task that still owes a K4b pool claim is not started by the handoff: it
     // re-enters the scheduler and starts when the pool can grant the slot.

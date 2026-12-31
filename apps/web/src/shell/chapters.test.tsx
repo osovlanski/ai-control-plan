@@ -35,7 +35,21 @@ describe("the chapters of a mission", () => {
     const [looked, changed, , , asked] = chaptersOf(WORK);
     expect(looked!.read).toEqual(["/w/src/a.ts", "/w/test/b.ts"]);
     expect(changed!.files!.map(f => [f.path, f.added, f.removed, f.steps.length])).toEqual([["/w/src/a.ts", 3, 2, 2], ["/w/src/c.ts", 1, 1, 1]]);
-    expect(asked!.asked).toEqual([{ id: "q", title: "Claude wants to run this command", subject: "git push origin fix", note: "Share it" }]);
+    expect(asked!.asked).toEqual([{ id: "q", title: "Claude wants to run this command", subject: "git push origin fix", note: "Share it", answer: null }]);
+  });
+  it("says how each request was answered, from the plane's own record", () => {
+    const questions = { questions: [{ question: "Which one?", options: [] }] };
+    const events = [call("r", "Read", { file_path: "/w/a.ts" }), done("r"), ask("a", "Bash", { command: "pnpm install" }), ask("b", "Edit", { file_path: "/w/a.ts" }), ask("c", "Bash", { command: "x" }),
+      ask("d", "AskUserQuestion", questions), ask("e", "AskUserQuestion", questions), ask("f", "Bash", { command: "y" }), ask("g", "Bash", { command: "y" }), ask("h", "Bash", { command: "z" }), ask("i", "Bash", { command: "w" }),
+      ev("phase", { note: "approval_remembered", providerRequestId: "g" })];
+    const by = { by: "user", at: "2026-12-31T09:00:00Z" };
+    const asked = chaptersOf(events, true, { answers: [
+      { requestId: "a", answer: "approved", by: "rule:main-install" }, { requestId: "b", answer: "approved", ...by }, { requestId: "c", answer: "denied", ...by },
+      { requestId: "d", answer: "approved", ...by, replies: ["The first", "And this"] }, { requestId: "e", answer: "denied", ...by }, { requestId: "f", answer: "approved", ...by, always: true }, { requestId: "h", answer: "not-answered" }] });
+    const rows = asked.at(-1)!.asked!;
+    expect(rows.map(a => [a.id, a.answer?.label ?? null, a.answer?.tone ?? null])).toEqual([["a", "Approved by your rule", "yes"], ["b", "Approved", "yes"], ["c", "Denied", "no"],
+      ["d", "You answered", "yes"], ["e", "You skipped it", "no"], ["f", "Always allowed", "yes"], ["g", "Always allowed", "yes"], ["h", "Not answered", "open"], ["i", null, null]]);
+    expect(rows[3]!.answer!.reply).toBe("The first\nAnd this");
   });
   it("draws nothing for a mission that only answered, or only asked", () => {
     expect(told([ev("message", { text: "Hm", kind: "reasoning" }), ev("message", { text: "1 + 1 = 2." })])).toEqual([]);

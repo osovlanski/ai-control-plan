@@ -967,6 +967,32 @@ export class Scheduler {
     return this.parkContinuation(taskId, checkpointId, reason, 'clear-task-rule');
   }
 
+  /**
+   * API 2.81: the owner sent a finished result back with what to fix. Anchored to that run's checkpoint and due now,
+   * so the ordinary dispatch path owns the next run: routing, limits, accounts and a pool apply as for any start.
+   * `record` writes the decision in the same commit. A person asked, so it needs its admission ticket.
+   */
+  async continueWithFix(taskId: string, checkpointId: string, record: () => void, ticket?: TaskTicket): Promise<WakeResult> {
+    const generation = this.admitted(ticket, () => {
+      if (this.hasOwner(taskId)) throw new Error('Existing execution prevents a fix');
+      record();
+      const old = this.condition(taskId);
+      this.d.db.prepare("UPDATE wait_conditions SET state = 'replaced' WHERE task_id = ? AND state = 'active'").run(taskId);
+      this.insert(taskId, { kind: 'time', notBefore: this.iso(), reason: 'The fix you asked for is next' }, 'operator', 0, old?.history ?? [], checkpointId, [], undefined,
+        { resource: old?.resource, units: old?.units, window: null });
+      this.d.tasks.transition(taskId, 'WAITING_RESOURCE', undefined, 'owner-fix');
+      const { generation } = this.condition(taskId)!;
+      this.record(taskId, 'wait.attached', generation, undefined, { origin: 'owner-fix', checkpointId });
+      return generation;
+    });
+    this.publish(taskId); this.arm();
+    // The decision stands from here on. A start that did not work is on the task, as for any other wake.
+    return this.wakeUnder(ticket, taskId, generation, 'operator').catch((error: unknown) => {
+      this.d.onError?.(error);
+      return { outcome: 'stale' as const, reason: error instanceof Error ? error.message : String(error) };
+    });
+  }
+
   private parkContinuation(taskId: string, checkpointId: string, reason: string, actor: 'context-yield' | 'clear-task-rule', origin?: DispatchOrigin): boolean {
     const parked = this.d.db.transaction(() => {
       if (!this.enabled || this.hasOwner(taskId)) return false;

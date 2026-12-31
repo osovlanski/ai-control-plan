@@ -9,6 +9,8 @@ import { ContextReadout, QuotaReadout } from "../board/readouts.js";
 import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel, pausedLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
+import { PauseNote } from "./DecisionCard.js";
+import { missionDecision } from "./mission-decision.js";
 import { FINISHED, noSteps } from "./chat-turn.js";
 import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
@@ -102,6 +104,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
     ? contextPercent(context.observation) : undefined;
   const state = describeState(missionState(task));
   const paused = detail.active ? null : pausedLine({ state: detail.state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id });
+  // What this mission waits for you to decide. The card of a finished result has its own words for what comes next.
+  const waits = detail.active ? null : missionDecision(detail, latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id));
   const agent = <div className="how-facts">
     <RouteChip route={route} />
     {identities.length ? identities.map(run => {
@@ -133,7 +137,9 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
             onToggleDetails={() => setDetails(open => !open)} />
           {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
-          {paused ? <PausedNote paused={paused} />
+          {waits?.kind === "pause" ? <PauseNote task={detail} pause={waits} href={controls} onChanged={onChanged} />
+            : waits ? null
+            : paused ? <PausedNote paused={paused} />
             : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
@@ -143,6 +149,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
     {FINISHED_STATES.has(detail.state) && detail.conversationId !== undefined
       ? <div className="shell-dock shell-thread-dock"><NewTask conversation={{ id: detail.conversationId ?? detail.id, repoPath: detail.repo_path }}
         onPreviewed={onChanged} onStarted={id => { onChanged(); window.location.hash = destination(id); }} /></div>
+      : waits && !runs.length ? null
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>

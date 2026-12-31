@@ -8,6 +8,8 @@ import { Chapters } from "./Chapters.js";
 import { chapterNow, missionChapters, splitLead } from "./chapters.js";
 import { filesChanged, liveSteps } from "./live-steps.js";
 import { useApprovals } from "./useApprovals.js";
+import { DecisionCard } from "./DecisionCard.js";
+import { missionDecision } from "./mission-decision.js";
 import { useEffect, useRef } from "react";
 import type { Snapshot } from "../board/Inspector.js";
 import { missionState, type Mission } from "../board/execution.js";
@@ -97,21 +99,25 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
       onAnswer={answer => void respond(a.providerRequestId, answer)} /> : <p>Reading what the agent asks…</p>}
   </div>);
   const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
-  const next = asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer"
-    : snapshot && pausedLine({ ...snapshot.detail, state: effective, pauseKind: snapshot.detail.pause_kind }) ? "Paused" : nextStep(effective, state.label);
-  const finished = FINISHED.has(effective);
-  const { reply } = chatTurn(snapshot?.events ?? [], finished);
   const runs = snapshot?.detail.runs ?? [];
   const run = runs.at(-1);
-  const assistant = run?.assistant_id ?? route?.chosen ?? null;
   const summary = snapshot?.detail.verification ?? null;
   const verification = snapshot ? latestRunVerification(snapshot.events, summary, run?.id) : null;
+  const waits = snapshot && !pending.length ? missionDecision(snapshot.detail, verification) : null;
+  const result = waits?.kind === "result" ? waits : null;
+  // The agent is through with a result that waits for you, so it is told as finished work: folded, with its checks and its answer.
+  const finished = FINISHED.has(effective) || !!result;
+  const { reply } = chatTurn(snapshot?.events ?? [], finished);
+  const next = result ? "Waiting for your decision" : waits ? "Waiting for you" : asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer"
+    : snapshot && pausedLine({ ...snapshot.detail, state: effective, pauseKind: snapshot.detail.pause_kind }) ? "Paused" : nextStep(effective, state.label);
+  const assistant = run?.assistant_id ?? route?.chosen ?? null;
   const checks = checksLabel(verification, summary);
+  const accepted = effective === "COMPLETED" ? snapshot?.detail.resultDecisions?.find(d => d.kind === "accepted" && d.runId === run?.id) : undefined;
   const switched = takeover(runs);
   // The model and effort stay beside the agent, while it works and after.
   const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : [])].filter(Boolean);
   const steps = liveSteps(snapshot?.events ?? [], finished);
-  const chapters = missionChapters({ steps, events: snapshot?.events ?? [], verification: finished ? verification : null, summary: finished ? summary : null, pending: pending.length });
+  const chapters = missionChapters({ steps, events: snapshot?.events ?? [], verification: finished ? verification : null, summary: finished ? summary : null, pending: pending.length, answers: snapshot?.detail.approvalAnswers });
   const now = effective === "RUNNING" ? chapterNow(steps) : effective === "FAILED" ? { id: "wrong" as const, live: null } : null;
   // The chapters say how many files changed and how the checks went, so the line does not say it again.
   const facts = [next, runDuration(run), ...(chapters.length ? [] : [filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""])].filter(Boolean);
@@ -127,6 +133,10 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
       <strong className="sr-only">{asked ? `You asked · ${asked}` : "You asked"}</strong>
       <FoldedRequest text={task.goal} />
     </div>
+    {snapshot?.detail.resultDecisions?.map(d => d.note && <div key={d.at} className="chat-turn chat-turn-user">
+      <strong className="sr-only">You asked for a fix · {askedAt(d.at)}</strong>
+      <FoldedRequest text={d.note} />
+    </div>)}
     <Chapters chapters={chapters} now={now} finished={finished} pending={pending.length > 0} verification={finished ? verification : null}
       onAsk={() => {
         const card = turn.current?.querySelector<HTMLElement>(".shell-approval");
@@ -140,16 +150,19 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
           <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
             shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing)?.short : undefined} reason={state.reason} noSteps={noSteps(effective)} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
-        <div className="shell-messages chat-messages" aria-label="Mission transcript">
+        {/* What the agent said about a result that waits stands in its card, beside the buttons. */}
+        {!result && <div className="shell-messages chat-messages" aria-label="Mission transcript">
           {!snapshot ? <p className="chat-waiting">Reading mission messages…</p> : snapshot.unavailable.includes("Events") ? <p className="chat-waiting">Mission messages unavailable.</p>
             : reply || failure ? <>{reply && <Reply text={reply.text} />}{failure && <p className="chat-failure">{failure.short}</p>}</>
             : finished && effective !== "FAILED" && <p className="chat-waiting">No agent reply recorded.</p>}
-        </div>
+        </div>}
         {snapshot && <ProjectPlan events={snapshot.events} />}
+        {accepted && <p className="chat-accepted">You accepted this result {accepted.checks === "blocked" ? "although its checks could not run" : "although its checks did not pass"} · {askedAt(accepted.at)}</p>}
       </div>
     </div>
     <RememberedApprovals items={remembered} busy={busy} onForget={id => void forget(id)} />
     {approvals}
+    {result && <DecisionCard key={result.runId} taskId={task.id} result={result} reply={reply ? <Reply text={reply.text} /> : null} onChanged={onChanged} />}
     <p className="shell-notice" role="status">{finished ? "" : notice || (pending.length ? "" : sent)}</p>
   </div>;
 }

@@ -4,6 +4,7 @@
  * verification of the latest Harness session stands. Read-only; derived from the plane's own rows
  * at read time, nothing stored. Approvals stay Web-only: this is a count, never the approval.
  */
+import type { ApprovalAnswerRecord } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
 import { LEGACY_AWAITING_APPROVAL_SQL } from "./task-stage.js";
 
@@ -178,4 +179,20 @@ function safeEvaluation(raw: string): { passed: boolean; checks: StoredCheck[] }
   } catch {
     return null;
   }
+}
+
+/**
+ * API 2.81: how each thing the task's agents asked for was answered, oldest first. `not-answered` is a request that the
+ * end of its run closed. A decision whose delivery is unknown is still the decision a person made.
+ */
+export function approvalAnswers(db: Db, taskId: string): ApprovalAnswerRecord[] {
+  const rows = db.prepare(`SELECT a.provider_request_id AS requestId, a.state, a.decision, a.answered_by AS by, a.answered_at AS at, r.answers, r.remembered_at AS always
+      FROM approvals a JOIN runs s ON s.id = a.session_id LEFT JOIN approval_replies r ON r.approval_id = a.id
+      WHERE s.task_id = ? ORDER BY a.created_at, a.rowid`)
+    .all(taskId) as Array<{ requestId: string; state: string; decision: "approved" | "denied" | null; by: string | null; at: string | null; answers: string | null; always: string | null }>;
+  return rows.map((r) => ({
+    requestId: r.requestId, answer: r.decision ?? (r.state === "expired" ? "not-answered" : "waiting"),
+    ...(r.by === null ? {} : { by: r.by }), ...(r.at === null ? {} : { at: r.at }),
+    ...(r.answers === null ? {} : { replies: JSON.parse(r.answers) as string[] }), ...(r.always === null ? {} : { always: true }),
+  }));
 }
