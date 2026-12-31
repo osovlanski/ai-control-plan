@@ -2235,3 +2235,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `sendsAsAgentUser` (`apps/web/src/chat-send.ts`) makes the one exception: the person named the agent (mention or menu), its manifest is `codex-profile-v1`, and it is not set up for the agent user. Automatic routing, Claude and a Codex entry without its own sandbox still ask for the agent user. The box says so before you send.
 - The server did not change: a create without `runAs` was always allowed to a full credential. With `mcp.runAs: agent`, a narrow credential is still forced to the agent user.
 - "Preview routing" never sent `runAs`, so preview then Run already used the main user, for any agent. Not changed here.
+
+## 2026-12-31: A followed mission opens its own draft pull request (PROPOSED)
+
+- `POST /api/tasks/:id/follow` (API 2.82, migration 082) follows one mission; nothing is followed until a person asks. When the mission is COMPLETED and the plane's own checks passed at its last commit, the plane pushes `os/mission-<id>` and opens a draft. `modules/mission-follow.ts` sends through the ports of `publications.ts`, with the Autopilot's token file and `autopilot.repos`; it is not tied to whether the Autopilot runs.
+- What is pushed is one new commit: the checked tree on the mission's own starting point. A mission that did not start from the base branch on GitHub is not pushed, because it would carry other open work along. Changes under `.github/` are never pushed.
+- An `autopilot_publications` row is final and belongs to an attempt, so a followed mission has tables of its own. The rule is the same: written down before it is sent, a lease on every push, and a create with an unknown outcome is only looked for.
+- A mission whose own checks failed is not ended: it waits for its owner (`WAITING_INPUT`), so following it stays `waiting`. When the owner accepts such a result (2.81) the mission is COMPLETED with failed checks: nothing is pushed and it is the owner's turn.
+- The restore reconciliation skips `os/mission-*`: those branches have no reservation and are not backlog items.

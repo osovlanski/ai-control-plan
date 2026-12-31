@@ -32,6 +32,7 @@ import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { NON_FINAL_ATTEMPT_STATES, restoreInsideWindow, type AutopilotService, type AutopilotStartGate } from "./autopilot.js";
 import { parseReservation } from "./autopilot-dispatcher.js";
+import { FOLLOW_BRANCH } from "./mission-follow.js";
 import { GitHubError, markerOf, type PullRequest, type ReconcileGitHub } from "./publications.js";
 
 export const RESTORE_MARKER_FILE = "restored_at.json";
@@ -285,9 +286,11 @@ export class AutopilotRestore implements AutopilotStartGate {
       for (const [, repo] of repos) {
         if (pullsByRepo.has(repo.github)) continue;
         try {
-          const branches = await github.listBranches(repo.github, "os/");
+          // A followed mission's branch and pull request are its own, never a backlog item's: no reservation is missing there.
+          const mission = (branch: string) => branch.startsWith(FOLLOW_BRANCH);
+          const branches = (await github.listBranches(repo.github, "os/")).filter((b) => !mission(b.branch));
           for (const b of branches.sort((a, c) => a.branch.localeCompare(c.branch))) refs.push(await this.judgeRef(github, repo.github, b.branch, b.sha, r.id));
-          const prs = (await github.listPulls(repo.github)).filter((p) => p.headRef.startsWith("os/") && (!p.headRepo || p.headRepo === repo.github));
+          const prs = (await github.listPulls(repo.github)).filter((p) => p.headRef.startsWith("os/") && !mission(p.headRef) && (!p.headRepo || p.headRepo === repo.github));
           pullsByRepo.set(repo.github, prs);
           for (const p of prs.sort((a, c) => a.number - c.number)) {
             const marker = markerOf(p.body);

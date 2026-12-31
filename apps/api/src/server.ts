@@ -39,6 +39,7 @@ import {
   type TaskEnvelope,
   type WaitInput,
   type WindowBound,
+  type MissionFollowView,
 } from "@agent-plane/core";
 import { DEFAULT_WINDOWING, defaultSchedulingPolicy, type ResolvedConfig } from "./config.js";
 import { appliedMigrations, type Db } from "./db/index.js";
@@ -141,6 +142,7 @@ import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usa
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
 import { registerMissionIdeas } from "./modules/mission-ideas.js";
 import { MissionPlaces, PullRequestsLater, registerMissionPlaces, registerPullRequestsLater } from "./modules/mission-places.js";
+import { FollowRefused, MissionFollows } from "./modules/mission-follow.js";
 import { registerLostAnswers } from "./modules/lost-answer.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
 import { AssetShadow, parseScoresQuery, parseShadowQuery, type ShadowScorer } from "./modules/asset-shadow.js";
@@ -243,6 +245,7 @@ export interface BuiltServer {
   orchestrator: Orchestrator;
   reviews: ReviewService;
   reviewLoops: ReviewLoops;
+  follows: MissionFollows;
   tasks: TaskStore;
   bus: TaskEventBus;
   checkpoints: CheckpointService;
@@ -291,7 +294,7 @@ const MAX_ANSWER_CHARS = 4_000;
  * A publication's `resolve` is here for its `retry`; its `abandon` ignores the ticket.
  */
 const TICKETED = new Set([
-  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/review-loop", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
+  "POST /api/tasks", "POST /api/tasks/:id/subtasks", "POST /api/tasks/:id/plan", "POST /api/tasks/:id/reviews", "POST /api/tasks/:id/reviews/:reviewId/fix", "POST /api/tasks/:id/review-loop", "POST /api/tasks/:id/follow", "POST /api/tasks/:id/start", "POST /api/tasks/:id/restart", "POST /api/tasks/:id/parallel",
   "POST /api/tasks/:id/handoff", "POST /api/tasks/:id/result/fix", "POST /api/tasks/:id/input",
   "POST /api/sessions/:sessionId/inputs", "POST /api/sessions/:sessionId/input-enablement", "POST /api/inputs/:id/retry",
   "POST /api/tasks/:id/wait", "POST /api/tasks/:id/wait/window", "POST /api/tasks/:id/run-now",
@@ -479,6 +482,11 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     ...(deps.autopilotGit ? { git: deps.autopilotGit } : {}),
     ...(deps.publicationSleep ? { sleep: deps.publicationSleep } : {}),
     ...(admission ? { admission } : {}),
+  });
+  // API 2.82: the same GitHub client, git and token as the publications above.
+  const follows = new MissionFollows({
+    db, tasks, repos: config.autopilot.repos, now, log: app.log, refused: () => autopilot.halt("github-auth"),
+    ...(publicationGitHub ? { github: publicationGitHub } : {}), ...(deps.autopilotGit ? { git: deps.autopilotGit } : {}), ...(admission ? { admission } : {}),
   });
   // P0-3: the close timer's schedule, from the windows this database holds (the gate rewrites it at every launch check).
   const syncSchedule = () => {
@@ -2401,8 +2409,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     settled: (taskId) => orchestrator.settled(taskId),
   });
   const wakeDependents = tasks.onTerminal;
-  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); if (!bootHeld) reviewLoops.onTerminal(); };
-  app.addHook("onClose", async () => { await reviewLoops.close(); await reviews.idle(); });
+  tasks.onTerminal = (taskId) => { wakeDependents?.(taskId); reviews.onTerminal(taskId); if (!bootHeld) { reviewLoops.onTerminal(); follows.onTerminal(taskId); } };
+  app.addHook("onClose", async () => { await reviewLoops.close(); await reviews.idle(); await follows.idle(); });
   app.get<{ Params: { id: string } }>("/api/tasks/:id/reviews", read.tasks, (req, reply) => {
     const body = reviews.read(req.params.id);
     return body ? { ...body, loop: reviewLoops.read(req.params.id) } : reply.status(404).send({ error: "not found" });
@@ -2509,6 +2517,29 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   app.post<{ Params: { id: string } }>("/api/tasks/:id/review-loop/stop", write, (req, reply) => {
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
     return reviewLoops.stop(req.params.id) ?? refuse(reply, 409, "no_loop", "no review loop is running on this work");
+  });
+
+  // Following a mission until its pull request is merged (API 2.82). Off until a person turns it on, and nothing here merges.
+  const followView = (req: FastifyRequest<{ Params: { id: string } }>): MissionFollowView | undefined => {
+    const view = follows.read(req.params.id);
+    return view && { ...view, canChange: !req.cred || capabilityGranted(req.cred.capabilities, "commands.write") };
+  };
+  app.get<{ Params: { id: string } }>("/api/tasks/:id/follow", read.tasks, (req, reply) =>
+    followView(req) ?? reply.status(404).send({ error: "not found" }));
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/follow", write, async (req, reply) => {
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    try {
+      follows.start(req.params.id, tickets.get(req));
+      return followView(req);
+    } catch (err) {
+      if (err instanceof AdmissionBlocked) return admissionRefused(reply);
+      if (err instanceof FollowRefused) return refuse(reply, 409, err.reason, err.message);
+      throw err;
+    }
+  });
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/follow/stop", write, (req, reply) => {
+    if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
+    return follows.stop(req.params.id) ? followView(req) : refuse(reply, 409, "not_followed", "this mission is not followed");
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {
@@ -2942,6 +2973,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   const publicationSweep = setInterval(() => {
     if (bootHeld) return;
     void publications.sweep().catch((err) => app.log.error(err, "publication sweep failed"));
+    void follows.sweep().catch((err) => app.log.error(err, "following missions failed"));
   }, 60_000);
   publicationSweep.unref();
   if (!deps.maintenance) heartbeat?.start();
@@ -3152,7 +3184,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   const holdBoot = (): void => { bootHeld = true; scheduler.holdBoot(); };
   const releaseBoot = (): void => { bootHeld = false; };
-  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, appApprovals, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops };
+  return { holdBoot, releaseBoot, ...(admission ? { admission } : {}), app, registry, orchestrator, tasks, bus, checkpoints, cooldowns, telemetry, scheduler, autopilot, publications, ...(acceptance ? { acceptance } : {}), dispatcher, ...(heartbeat ? { heartbeat } : {}), restore, quotaProbes: probes, modelCatalog, registryFederation, appApprovals, memoryFederation, sessionInputs, sessionInputRedelivery, runEstimates, reviews, reviewLoops, follows };
 }
 
 function sseHeaders(reply: FastifyReply, corsOrigin?: string): void {
