@@ -327,7 +327,10 @@
 // 2.78 (additive, no migration): `GET /api/pull-requests/waiting` (`tasks.read`) lists the ready pull requests that wait for itay's
 // click on GitHub, with the merge rule's own reasons, and `GET /api/pull-requests/:repo/:number/:head/picture.png` serves a card's
 // picture. Read only. `configured: false` until `pullRequests.tokenFile` is set.
-export const CONTROL_PLANE_API_VERSION = "2.78";
+// 2.79 (additive, migration 080): a mission's place in the list, kept by the plane. `GET /api/mission-places` (`tasks.read`),
+// `PUT /api/mission-places/:id`, `PUT /api/mission-places` (done or not, for many) and `POST /api/mission-places/import` (the new `tasks.arrange`, implied by `commands.write`).
+// `GET /api/tasks` rows gain `place` and `need`. `PUT /api/pull-requests/:repo/:number/later` puts a waiting pull request off the same way. It never changes a mission, its state, its budget or whether it runs.
+export const CONTROL_PLANE_API_VERSION = "2.79";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -370,8 +373,31 @@ export type TaskCommandCapability = (typeof TASK_COMMAND_CAPABILITIES)[number];
 export const TASK_ROUTE_CAPABILITIES = ["tasks.route"] as const;
 export const TASK_CANCEL_CAPABILITIES = ["tasks.cancel"] as const;
 export const APPROVAL_COMMAND_CAPABILITIES = ["approvals.respond"] as const;
-export const DAILY_DRIVER_WRITE_CAPABILITIES = [...TASK_COMMAND_CAPABILITIES, ...TASK_ROUTE_CAPABILITIES, ...TASK_CANCEL_CAPABILITIES, ...APPROVAL_COMMAND_CAPABILITIES] as const;
+// 2.79: where a mission sits in the list (pin, done, seen, later). It cannot create, start, stop, answer or read a mission.
+export const TASK_ARRANGE_CAPABILITIES = ["tasks.arrange"] as const;
+export const DAILY_DRIVER_WRITE_CAPABILITIES = [...TASK_COMMAND_CAPABILITIES, ...TASK_ROUTE_CAPABILITIES, ...TASK_CANCEL_CAPABILITIES, ...APPROVAL_COMMAND_CAPABILITIES, ...TASK_ARRANGE_CAPABILITIES] as const;
 export type DailyDriverWriteCapability = (typeof DAILY_DRIVER_WRITE_CAPABILITIES)[number];
+
+/** Where the owner put a mission in the list (2.79). An absent field is not set; no fields = the mission has no place of its own. */
+export interface MissionPlace {
+  /** The newest pin is listed first. */
+  pinnedAt?: string;
+  doneAt?: string;
+  /** The mission's own `updatedAt` when it was last opened on any device. */
+  seenAt?: string;
+  /** Put off until this time. It is absent again once the time came or the mission needed something new. */
+  laterUntil?: string;
+  /** When it came back by itself, until it is opened, marked done or put off again. */
+  backAt?: string;
+}
+/** Only the fields that change. `need` is the `need` of the task row the owner looked at; a newer one is refused (`need_changed`). */
+export interface MissionPlacePatch { pinned?: boolean; done?: boolean; seenAt?: string; laterUntil?: string | null; need?: string | null }
+/** `PUT /api/mission-places`: mark many done, or take that back. What still runs or needs an answer is in `refused` and stays as it was. */
+export interface MissionPlacesDone { ids: string[]; done: boolean }
+export interface MissionPlacesDoneResult { places: Record<string, MissionPlace>; refused: string[] }
+/** What one browser kept: ids oldest first, and `seen` from mission id to its `updatedAt`. Joined, never removing. */
+export interface MissionPlaceImport { pinned: string[]; done: string[]; seen: Record<string, string> }
+export interface MissionPlaceImportResult { joined: number; skipped: number }
 
 /** The credential the MCP service holds (docs/adr/mcp-connector.md D-C): read, create, start. Nothing else. */
 export const MCP_CREDENTIAL_CAPABILITIES = ["tasks.read", ...TASK_COMMAND_CAPABILITIES] as const;

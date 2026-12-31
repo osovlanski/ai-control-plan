@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, normalize, resolve } from "node:path";
 import { PUBLIC_MISSION_GRANTS } from "@agent-plane/core/public-mission-reads";
-import { COMMAND_CAPABILITIES, OBSERVABILITY_CAPABILITIES, TASK_COMMAND_CAPABILITIES } from "@agent-plane/core";
+import { COMMAND_CAPABILITIES, OBSERVABILITY_CAPABILITIES, TASK_ARRANGE_CAPABILITIES, TASK_COMMAND_CAPABILITIES } from "@agent-plane/core";
 
 /**
  * `api.remote` (docs/adr/remote-auth-design.md, "Explicit configuration contract", as amended for
@@ -60,7 +60,7 @@ export function resolvePublicRemoteAuth(raw: unknown, ctx: RemoteConfigContext, 
 /** The callback is fixed; the redirect URI is always `${canonicalOrigin}${REMOTE_CALLBACK_PATH}`. */
 export const REMOTE_CALLBACK_PATH = "/api/auth/callback";
 
-export const REMOTE_GRANTABLE: readonly string[] = [...OBSERVABILITY_CAPABILITIES, ...COMMAND_CAPABILITIES, ...TASK_COMMAND_CAPABILITIES];
+export const REMOTE_GRANTABLE: readonly string[] = [...OBSERVABILITY_CAPABILITIES, ...COMMAND_CAPABILITIES, ...TASK_COMMAND_CAPABILITIES, ...TASK_ARRANGE_CAPABILITIES];
 
 export const DEFAULT_REMOTE_SESSION = { absoluteTtlSeconds: 43_200, idleTtlSeconds: 1_800 } as const;
 export const DEFAULT_REMOTE_LIMITS: RemoteLimits = {

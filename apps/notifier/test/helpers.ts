@@ -24,7 +24,7 @@ export function credentialFile(dir: string, capabilities = ["tasks.read"], secre
 }
 
 export interface FakePlaneState {
-  tasks: Array<{ id: string; goal: string; stage?: { value: string; rule: string } }>;
+  tasks: Array<{ id: string; goal: string; stage?: { value: string; rule: string }; place?: { laterUntil?: string } }>;
   report: Record<string, unknown>;
   requests: Array<{ path: string; auth: string | undefined }>;
 }

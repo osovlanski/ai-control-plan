@@ -74,6 +74,18 @@ describe("pollOnce against a fake plane", () => {
     ]);
   });
 
+  it("says nothing about a mission that was put off, and announces it when it is back", async () => {
+    const row = { id: "AG-later", goal: GOAL, stage: { value: "needs-you", rule: "awaiting-approval" } };
+    plane.state.tasks = [row];
+    await pollOnce(deps());
+    plane.state.tasks = [{ ...row, place: { laterUntil: "2026-12-09T06:00:00.000Z" } }];
+    await pollOnce(deps());
+    expect(sink.messages).toHaveLength(1);
+    plane.state.tasks = [row];
+    await pollOnce(deps());
+    expect(sink.messages).toHaveLength(2);
+  });
+
   it("de-duplicates across a restart through the state file", async () => {
     const path = join(dir, "state", "state.json");
     plane.state.tasks = [{ id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } }];

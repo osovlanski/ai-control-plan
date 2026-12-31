@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { rotateNamedCredential } from "../src/auth/credential-file.js";
 import { loadConfig } from "../src/config.js";
 import { checksPassed, firstLines, WaitingPullRequestsReader, type ReadFetch, type WaitingPullRequests } from "../src/modules/waiting-pull-requests.js";
 import { bootRig } from "./helpers/composer-cockpit.js";
@@ -187,6 +188,20 @@ it("serves the list and the picture under the same sign-in, and says when nothin
     expect(png.rawPayload).toEqual(PNG);
     expect((await get(url.replace("/1/", "/2/"))).statusCode).toBe(404);
     for (const u of [url, "/api/pull-requests/waiting"]) expect((await rig.built.app.inject({ method: "GET", url: u })).statusCode).toBe(401);
+    // The same Later as on a mission: kept by the plane, for a pull request that waits now, and only for a time to come.
+    const later = async (laterUntil: unknown, at = "ai-control-plan/1", headers = rig.auth()) => {
+      const res = await rig.built.app.inject({ method: "PUT", url: `/api/pull-requests/${at}/later`, headers, payload: { laterUntil } });
+      return res.statusCode;
+    };
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    expect([await later("2020-01-01T00:00:00Z"), await later("soon"), await later(until, "ai-control-plan/2"), await later(until, "cockpit/1")]).toEqual([400, 400, 404, 404]);
+    expect((await list()).waiting[0]).not.toHaveProperty("laterUntil");
+    expect(await later(until)).toBe(200);
+    expect((await list()).waiting[0]!.laterUntil).toBe(until);
+    expect(await later(null)).toBe(200);
+    expect((await list()).waiting[0]).not.toHaveProperty("laterUntil");
+    const reader = rotateNamedCredential(rig.config.dir, "reader", 0, ["tasks.read"]).secret;
+    expect(await later(until, undefined, { ...rig.auth(), authorization: `Bearer ${reader}` })).toBe(403);
   } finally { await rig.close(); }
   const off = await bootRig();
   try {
