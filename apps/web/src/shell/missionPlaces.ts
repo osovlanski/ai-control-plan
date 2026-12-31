@@ -15,6 +15,13 @@ import { EMPTY_PREFS, HISTORY_PREFS_EVENT, markSeen, readHistoryPrefs, setIds, w
 const SETTLE_MS = 8_000;
 const held = new Map<string, { place: MissionPlace; until: number; by: number }>();
 let saves = 0;
+/** The change of each mission that was sent and not answered yet. */
+const travelling = new Map<string, Promise<unknown>>();
+/** The page is being left: what still waits for its turn is sent now, or it would never be. */
+let leave = () => {}, leaving = Promise.resolve();
+const stay = () => { leaving = new Promise(done => { leave = done; }); };
+stay();
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => { leave(); stay(); });
 /** Missions opened on this page, so that one opening is sent once, also when this browser keeps nothing. */
 const opened = new Map<string, string>();
 /** The returns from Later that were opened on this page. */
@@ -68,7 +75,10 @@ async function save(tasks: readonly Mission[], ids: readonly string[], next: (pl
   }
   changed();
   try {
-    const places = await send(), until = Date.now() + SETTLE_MS;
+    // One after the other: two presses on the same mission that travel together could be saved in the wrong order.
+    const mySend = Promise.race([Promise.allSettled(ids.map(id => travelling.get(id))), leaving]).then(send);
+    for (const id of ids) travelling.set(id, mySend);
+    const places = await mySend.finally(() => { for (const id of ids) if (travelling.get(id) === mySend) travelling.delete(id); }), until = Date.now() + SETTLE_MS;
     for (const id of ids.filter(mine)) if (places[id]) held.set(id, { by, place: places[id], until }); else held.delete(id);
     changed();
     refreshBoard();

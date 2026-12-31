@@ -73,7 +73,7 @@ test("put off on the phone it is put off on the computer, and it returns at its 
 
   // After six it is back by itself on both, and the mission was never touched.
   await pass(4, page, phone);
-  await expect(badge(page)).toContainText("1 needs you");
+  await expect(badge(page)).toContainText("1 needs you", { timeout: 15_000 });
   await expect(fold(page)).toHaveCount(0);
   await expect(missionsHome(phone)).toHaveText("One thing needs you.");
   const api = await h.privileged();
@@ -131,17 +131,22 @@ test("a finished mission that comes back is new again, and Done or Bring back no
   await page.screenshot({ path: "test-results/later-times-1440.png" });
   await page.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await fold(page).click();
+  // Bringing it back travels slowly, and the next press must still be the last one the plane saves.
+  await page.route("**/api/mission-places/**", async route => {
+    if (route.request().postDataJSON()?.laterUntil === null) await new Promise(done => setTimeout(done, 700));
+    await route.continue();
+  });
   await history(page).getByRole("button", { name: `Bring back now: ${DONE}` }).click();
   await expect(fold(page)).toHaveCount(0);
   await expect(group(page, "Today").getByRole("link")).toBeFocused();
   await expect(history(page).getByRole("img", { name: "Finished, not opened yet" })).toHaveCount(0);
 
   await history(page).getByRole("button", { name: `Later: ${DONE}` }).click();
-  // Saved by the plane before its clock moves on.
-  await Promise.all([page.waitForResponse(r => r.request().method() === "PUT" && r.ok()), page.getByRole("button", { name: /^This evening/ }).click()]);
+  // Saved by the plane before its clock moves on: this press (18:00 in Israel), not the morning one before it.
+  await Promise.all([page.waitForResponse(r => r.request().method() === "PUT" && /T1/.test(r.request().postDataJSON()?.laterUntil ?? "") && r.ok()), page.getByRole("button", { name: /^This evening/ }).click()]);
   await expect(fold(page)).toBeVisible();
   await pass(4, page);
-  await expect(group(page, "Today").getByRole("img", { name: "Finished, not opened yet" })).toBeVisible();
+  await expect(group(page, "Today").getByRole("img", { name: "Finished, not opened yet" })).toBeVisible({ timeout: 15_000 }); // the next read of the list
   await history(page).getByRole("button", { name: `Done: ${DONE}` }).click();
   await expect(history(page).getByRole("button", { name: "Done 1" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
