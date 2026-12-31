@@ -51,7 +51,9 @@ describe("decisions config", () => {
     };
     expect(load("{ mode: shadow, dailyCapUsd: 0.1 }")).toEqual({ mode: "shadow", dailyCapUsd: 0.1 });
     expect(() => load("{ mode: shadow }", false)).toThrow(/typesafeApiKeyRef/);
-    expect(() => load("{ mode: applied }")).toThrow(/off \| shadow/);
+    expect(load("{ mode: applied, dailyCapUsd: 0.1 }")).toEqual({ mode: "applied", dailyCapUsd: 0.1 });
+    expect(() => load("{ mode: applied }", false)).toThrow(/typesafeApi/);
+    expect(() => load("{ mode: always }")).toThrow(/off \| shadow/);
     expect(() => load("{ mode: shadow, dailyCapUsd: 0.51 }")).toThrow(/dailyCapUsd/);
     expect(() => load("{ mode: shadow, dailyCapUsd: .nan }")).toThrow(/dailyCapUsd/);
   });
