@@ -260,3 +260,9 @@ Full provider text delivery, Sirius execution, production hosting, attachments,
 durable-memory editing and replacing all external assistant chats are deferred.
 This slice makes the route and shared presentation concrete without claiming
 those capabilities exist.
+
+A finished mission that changed files offers **Open a pull request** under its answer (API 2.82, off until pressed, and only
+where the plane may push). From then on a track of five points stands there: Opened, Checks, Fixing, Your turn, Merged,
+with one sentence for what happens now, the way to GitHub when it is your turn, and **Stop following**. The page reads what
+the plane wrote down (`FollowTrack.tsx`, `follow.ts`): every 30 seconds while it is followed, every five minutes otherwise.
+It is merged on GitHub, never here. A session without `commands.write` sees the track and no buttons.
