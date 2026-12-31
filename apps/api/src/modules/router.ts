@@ -8,7 +8,7 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearChoice, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
 import { CLEAR_TASK_ROWS, classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
@@ -555,7 +555,8 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
 }
 
 /**
- * Whether the task is clear, and with `models.clearTaskRule` on, the model that follows from it. A pinned model,
+ * Whether the task is clear, and with `models.clearTaskRule` on, the model that follows from it, or from the project's
+ * checks when the rule covers every normal task that has them. A pinned model,
  * a size the operator set a row for, a request for low effort and a plan's part keep what they have. Left out where the clear rule would not
  * apply at all: a review, a fix round of one, the agent user's work and cost routing.
  */
@@ -569,19 +570,19 @@ function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCand
   const task = deps.tasks.get(taskId);
   const pinned = !!intent.overrides?.model;
   const size = sizeOf(intent);
-  const held = (): ClearHold | undefined => clearSetupHold(deps.config) ?? (intent.planPart ? "plan-part"
+  const held = (basis: ClearChoice["basis"]): ClearHold | undefined => clearSetupHold(deps.config) ?? (intent.planPart ? "plan-part"
     : size.size === "hard" ? "hard-task"
     : deps.config.models.taskSizes?.[candidate.id]?.[size.size] ? "own-size-row"
     : taskSize?.selector ? "small-task-rule"
     : effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), size).level === "low" ? "low-effort-asked"
-    : clearTrial(deps.db).stopped ? "rule-stopped" : undefined);
+    : clearTrial(deps.db, basis).stopped ? "rule-stopped" : undefined);
   return shadowTaskClear({
     intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
     // The plane runs project checks only under the harness.
     projectChecks: intent.repository && repoPathAllowed && deps.config.execution.harnessModes.single ? projectChecksOf(deps.db, intent.repository.path) : undefined,
     earlier: earlierOf(task?.conversation_digest),
     free: !pinned && !history,
-    ...(deps.config.models.clearTaskRule && task?.mode === "single" ? { rule: { held: held(), failedFirst: inputs.moveUp?.assistantId === candidate.id } } : {}),
+    ...(deps.config.models.clearTaskRule && task?.mode === "single" ? { rule: { scope: deps.config.models.clearTaskRule, held, failedFirst: inputs.moveUp?.assistantId === candidate.id } } : {}),
   });
 }
 

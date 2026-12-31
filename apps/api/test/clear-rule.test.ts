@@ -95,7 +95,7 @@ describe("a clear task with the rule on", () => {
     expect(e.taskClear).toMatchObject({ clear: true, shadow: true, wouldChoose: { selector: "sonnet" } });
     expect(e.modelSelection).toMatchObject({ selector: "opus", source: "default" });
     const read = (value: string) => { writeFileSync(join(rig!.config.dir, "config.yaml"), `models:\n  clearTaskRule: ${value}\n`); return loadConfig({ AGENT_PLANE_HOME: dirname(rig!.config.dir) }).models.clearTaskRule; };
-    expect([read("true"), read("false")]).toEqual([true, undefined]);
+    expect([read("true"), read("false"), read("with-checks")]).toEqual([true, undefined, "with-checks"]);
     expect(() => read("yes please")).toThrow(/clearTaskRule must be true or false/);
   });
 
@@ -166,6 +166,74 @@ describe("a clear task with the rule on", () => {
     await rig!.built.orchestrator.shutdown(); await rig!.close();
     await boot("pass", () => {}, ["opus", "haiku"]);
     expect((await explained(task(CLEAR))).modelSelection).toMatchObject({ selector: "opus", source: "default" });
+  });
+});
+
+describe("every normal task that the project's checks can judge (`with-checks`)", () => {
+  const VAGUE = "Make the date screen nicer to use and handle the empty case";
+  const wide = (c: ResolvedConfig) => { c.models.clearTaskRule = "with-checks"; };
+
+  it("starts one that is not clear on Sonnet, and `true` leaves it alone", async () => {
+    await boot("pass", wide);
+    const e = await explained(task(VAGUE));
+    expect(e.taskClear).toMatchObject({ clear: false, shadow: false, choice: { basis: "project-checks", step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } } });
+    expect(e.modelSelection).toMatchObject({ selector: "sonnet", source: "task-clear" });
+    expect((await explained(task(CLEAR))).taskClear.choice).toEqual({ step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
+    rig!.config.models.clearTaskRule = true;
+    expect((await explained(task(VAGUE))).modelSelection).toMatchObject({ selector: "opus", source: "default" });
+  });
+
+  it.each([
+    ["a question", "What does the date screen show for an empty value, and where does it come from in general?"],
+    ["hard work", "Fix the race condition between the two date workers"],
+    ["work all over the project", "Change the date format everywhere in the app"],
+    ["stored data", "Add a migration that changes how dates are stored"],
+    ["high risk", "Change the date screen and delete the production secrets"],
+    ["work outside the repository", "Change the date screen and deploy it to the production server"],
+  ])("leaves %s on the usual model", async (_what, goal) => {
+    await boot("pass", wide);
+    const e = await explained(task(goal));
+    expect(e.taskClear).not.toHaveProperty("choice");
+    expect(e.modelSelection.source).not.toBe("task-clear");
+  });
+
+  it("leaves a project without checks and a hand-picked model", async () => {
+    await boot("pass", wide);
+    expect((await explained(task(VAGUE, { overrides: { model: "opus" } }))).taskClear).not.toHaveProperty("choice");
+    writeFileSync(join(rig!.repo, "package.json"), "{}");
+    expect((await explained(task(VAGUE))).modelSelection).toMatchObject({ selector: "opus", source: "default" });
+  });
+
+  it("moves to Opus by itself when the checks fail, and counts apart from the clear tasks", async () => {
+    await boot("fail-once", wide);
+    const id = task(VAGUE);
+    await run(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(runsOf(id)).toMatchObject([{ model: "sonnet", source: "task-clear" }, { model: "opus", source: "task-clear" }]);
+    expect(clearTrial(rig!.db).missions).toEqual([]);
+    expect(clearTrial(rig!.db, "project-checks").missions).toMatchObject([{ taskId: id, movedUp: ["checks-failed"] }]);
+    expect(clearTaskStatus(rig!.db, rig!.config, rig!.built.registry)).toMatchObject({ on: true, stopped: false, first: { missions: 0 }, withChecks: { on: true, stopped: false, first: { missions: 1, movedUp: 1 } } });
+    expect(buildModelResultsReport(rig!.db, rig!.config).clearTrial).toMatchObject({ firstMissions: [], withChecks: { firstMissions: [{ taskId: id }] } });
+  });
+
+  it("does not move up when the setting went back to clear tasks only", async () => {
+    await boot("fail", wide);
+    onStart = () => { rig!.config.models.clearTaskRule = true; };
+    const id = task(VAGUE);
+    await run(id);
+    expect(stateOf(id).state).toBe("WAITING_INPUT");
+    expect(runsOf(id)).toMatchObject([{ model: "sonnet" }]);
+  });
+
+  it("stops by itself after the fourth that needed Opus, and clear tasks go on", async () => {
+    await boot("pass", wide);
+    writes = true;
+    for (const outcome of ["failed", "failed", "failed", "failed"] as const) { const id = task(VAGUE); await run(id); settleAs(id, outcome); }
+    expect(clearTrial(rig!.db, "project-checks").stopped).toBe(true);
+    const e = await explained(task(VAGUE));
+    expect(e.taskClear).toMatchObject({ shadow: true, held: "rule-stopped" });
+    expect(e.modelSelection).toMatchObject({ selector: "opus", source: "default" });
+    expect((await explained(task(CLEAR))).modelSelection).toMatchObject({ selector: "sonnet", source: "task-clear" });
   });
 });
 

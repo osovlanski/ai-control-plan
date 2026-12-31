@@ -8,7 +8,7 @@ import { resolvePublicRemoteAuth, resolveRemoteAuth, type PublicRemoteAuthConfig
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy, runtimeKindFor, TASK_EFFORT_LEVELS, TASK_SIZES, type SizeTableOverrides } from "@agent-plane/core";
+import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy, runtimeKindFor, TASK_EFFORT_LEVELS, TASK_SIZES, type SizeTableOverrides, type ClearRuleScope } from "@agent-plane/core";
 
 /**
  * Workspace instance configuration (revised architecture §1).
@@ -195,8 +195,10 @@ export interface WorkspaceConfig {
      * A clear task (`task-clear-v1`) on Claude Code runs on Sonnet first, and on Opus in a new session when the
      * plane's checks fail. Off unless this is `true`. It stops by itself when more than 3 of its first 10
      * missions needed Opus, and stays stopped for that rule version. Independent of `smallTaskRule`.
+     * `with-checks` (API 2.85) does the same for every normal task whose project has checks, clear or not. Those
+     * missions are counted, and stopped, apart from the clear ones.
      */
-    clearTaskRule?: boolean;
+    clearTaskRule?: boolean | "with-checks";
     /**
      * Changes to the size table (`SIZE_TABLES`) for one Claude Code or Codex assistant, by its id:
      * `{ personal-claude: { hard: { effort: high }, small: { model: haiku } } }`. Sizes: small, normal,
@@ -691,7 +693,7 @@ export interface ResolvedModelsConfig {
   /** Present only when the operator turned the small-task rule off. */
   smallTaskRule?: false;
   /** Present only when the operator turned the clear-task rule on. */
-  clearTaskRule?: true;
+  clearTaskRule?: ClearRuleScope;
   taskSizes?: Record<string, SizeTableOverrides>;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
@@ -1213,11 +1215,11 @@ function resolveModels(file: WorkspaceConfig["models"], assistants: WorkspaceCon
   if (file?.smallTaskRule !== undefined && typeof file.smallTaskRule !== "boolean") {
     throw new Error(`${configPath}: models.smallTaskRule must be true or false`);
   }
-  if (file?.clearTaskRule !== undefined && typeof file.clearTaskRule !== "boolean") {
-    throw new Error(`${configPath}: models.clearTaskRule must be true or false`);
+  if (file?.clearTaskRule !== undefined && typeof file.clearTaskRule !== "boolean" && file.clearTaskRule !== "with-checks") {
+    throw new Error(`${configPath}: models.clearTaskRule must be true or false, or with-checks`);
   }
   return {
-    ...(file?.clearTaskRule === true ? { clearTaskRule: true as const } : {}),
+    ...(file?.clearTaskRule ? { clearTaskRule: file.clearTaskRule } : {}),
     ...(file?.smallTaskRule === false ? { smallTaskRule: false as const } : {}),
     ...(file?.taskSizes !== undefined ? { taskSizes: resolveTaskSizes(file.taskSizes, assistants, configPath) } : {}),
     ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),

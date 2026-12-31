@@ -343,7 +343,10 @@
 // pushed commit, and the reasons `ready`, `checks_failed` and `no_github_checks`. Read only, with the token of the waiting pull requests.
 // 2.84 (additive, migration 084): with `decisions.sites.task-classifier.mode: applied` (off by default) a judge that reads the meaning
 // of a request sets its size. `taskSize.rule` is then `judged`, or `judged-high-stakes` when a small task was held at normal.
-export const CONTROL_PLANE_API_VERSION = "2.84";
+// 2.85 (additive, no migration): with `models.clearTaskRule: with-checks` (off by default) a normal task that is not clear starts on
+// the lighter model too, when the project's checks will judge it. `taskClear.choice.basis` is then `project-checks`, and
+// `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
+export const CONTROL_PLANE_API_VERSION = "2.85";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
