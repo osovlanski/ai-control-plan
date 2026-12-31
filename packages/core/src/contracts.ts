@@ -339,7 +339,9 @@
 // 2.82 (additive, migration 082): following a mission until its pull request is merged, off until a person turns it on.
 // `GET /api/tasks/:id/follow` (`tasks.read`), `POST /api/tasks/:id/follow` and `POST /api/tasks/:id/follow/stop` (`commands.write`).
 // When the mission ended and its own checks passed, the plane pushes `os/mission-<id>` and opens a draft pull request. It never merges.
-export const CONTROL_PLANE_API_VERSION = "2.82";
+// 2.83 (additive, migration 083): `follow` says what GitHub says about that pull request: `failed` names the checks that failed at the
+// pushed commit, and the reasons `ready`, `checks_failed` and `no_github_checks`. Read only, with the token of the waiting pull requests.
+export const CONTROL_PLANE_API_VERSION = "2.83";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -473,17 +475,20 @@ export interface InstalledVersion {
 
 /**
  * Why a followed mission waits for the owner (2.82). `unsure`: a pull request was asked for and GitHub's answer was lost;
- * it is never asked for again, only looked for.
+ * it is never asked for again, only looked for. `ready`: every check on GitHub passed.
  */
 export type MissionFollowReason =
   | "mission_failed" | "own_checks_failed" | "not_checked" | "no_changes" | "workflow_files" | "other_start" | "not_set_up"
-  | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure";
+  | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure"
+  | "ready" | "checks_failed" | "no_github_checks";
 /** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
 export interface MissionFollow {
   state: "waiting" | "opening" | "checks" | "fixing" | "your-turn" | "merged" | "closed" | "stopped";
   /** Only with `your-turn`. */
   reason?: MissionFollowReason;
   pullRequest?: { repo: string; number: number; url: string };
+  /** 2.83: the checks on GitHub that failed at the commit that is there now. The names are text from GitHub. */
+  failed?: Array<{ name: string; url: string }>;
   startedAt: string;
   updatedAt: string;
 }

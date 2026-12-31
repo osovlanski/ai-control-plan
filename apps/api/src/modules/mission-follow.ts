@@ -1,9 +1,9 @@
 /**
  * Following a mission until its pull request is merged (API 2.82), one mission at a time and off until a person turns it on.
  *
- * This part opens the pull request: when the mission ended and its own checks passed at a commit, the plane puts that work
- * on a branch of its own (`os/mission-<id>`) and opens a draft. The plane pushes, never the agent, and there is no code
- * here or anywhere in the plane that merges.
+ * When the mission ended and its own checks passed at a commit, the plane puts that work on a branch of its own
+ * (`os/mission-<id>`) and opens a draft. Then it reads GitHub's checks, the merge and the close, every few minutes. The
+ * plane pushes, never the agent, and there is no code here or anywhere in the plane that merges.
  *
  * - It pushes through the publisher's own ports (publications.ts), with a lease: only when the branch is where the plane
  *   left it. When someone else moved it, it is the owner's turn.
@@ -18,19 +18,26 @@ import type { ResolvedAutopilotConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { commitFiles } from "../repo/git.js";
 import { dispatchGitCli, type DispatchGit } from "./autopilot-dispatcher.js";
-import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest } from "./publications.js";
+import { GitHubError, gitCli, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type PullRequest } from "./publications.js";
 import { admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 import { latestVerification } from "./task-outcome.js";
 import type { TaskRow, TaskStore } from "./tasks.js";
+import { newestRuns, readGitHub, runPassed, type ReadFetch } from "./waiting-pull-requests.js";
 
 export const FOLLOW_BRANCH = "os/mission-";
 const AUTHOR = { name: "Agentic OS", email: "agentic-os@noreply.invalid" } as const;
 /** A push that did not land this many times is the owner's to look at. */
 const PUSHES_MAX = 5;
+/** How often one pull request is read again. */
+export const FOLLOW_READ_MS = 2 * 60_000;
+/** GitHub starts checks within seconds. After this long without one, there are none to wait for. */
+const NO_CHECKS_MS = 15 * 60_000;
+const FAILED_MAX = 10;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 interface Row {
   task_id: string; state: MissionFollow["state"]; reason: MissionFollowReason | null; detail: string | null; repo: string; base: string;
-  base_sha: string | null; head_sha: string | null; title: string | null; body: string | null; pr_number: number | null; pr_url: string | null;
+  base_sha: string | null; head_sha: string | null; title: string | null; body: string | null; pr_number: number | null; pr_url: string | null; failed: string | null;
   created_at: string; updated_at: string;
 }
 type Repo = ResolvedAutopilotConfig["repos"][string];
@@ -40,6 +47,8 @@ export interface MissionFollowDeps {
   tasks: TaskStore;
   repos: ResolvedAutopilotConfig["repos"];
   github?: PublicationGitHub;
+  /** The read-only token of the waiting pull requests: the checks and the merge are read with it, never with the one that pushes. */
+  reader?: { tokenFile: string; fetch?: ReadFetch };
   git?: PublicationGit;
   objects?: DispatchGit;
   admission?: TaskAdmission;
@@ -66,6 +75,8 @@ const branchOf = (taskId: string): string => `${FOLLOW_BRANCH}${taskId}`;
 export class MissionFollows {
   private readonly git: PublicationGit;
   private readonly objects: DispatchGit;
+  /** When each pull request was last read. In memory: a restart reads them all again. */
+  private readonly readAt = new Map<string, number>();
   private readonly inFlight = new Map<string, Promise<void>>();
 
   constructor(private readonly d: MissionFollowDeps) {
@@ -76,7 +87,7 @@ export class MissionFollows {
   /* ------------------------------------------------------------- reads -- */
 
   private row(taskId: string): Row | undefined {
-    return this.d.db.prepare("SELECT * FROM mission_follows WHERE task_id = ?").get(taskId) as Row | undefined;
+    return this.d.db.prepare("SELECT f.*, c.failed FROM mission_follows f LEFT JOIN mission_follow_checks c ON c.task_id = f.task_id WHERE f.task_id = ?").get(taskId) as Row | undefined;
   }
   private repoOf(task: TaskRow): Repo | undefined {
     return Object.values(this.d.repos).find((r) => r.path === task.repo_path);
@@ -84,7 +95,7 @@ export class MissionFollows {
   /** Why this mission cannot be followed, or null. */
   private why(task: TaskRow): NonNullable<MissionFollowView["why"]> | null {
     if (!task.repo_path) return "no_repository";
-    if (!this.d.github || !this.repoOf(task)) return "not_set_up";
+    if (!this.d.github || !this.d.reader || !this.repoOf(task)) return "not_set_up";
     // The Autopilot publishes its own work, and a review or a comparison's losing side is no work of its own.
     if (this.d.db.prepare("SELECT 1 FROM autopilot_attempts WHERE task_id = ?").get(task.id)) return "autopilot";
     if (this.d.db.prepare("SELECT 1 FROM task_reviews WHERE review_task_id = ?").get(task.id)) return "review";
@@ -113,6 +124,7 @@ export class MissionFollows {
         this.move(taskId, row.pr_number !== null && row.state !== "closed" ? "checks" : row.head_sha ? "opening" : "waiting");
       }
     });
+    this.readAt.delete(taskId);
     void this.drive(taskId);
     return toFollow(this.row(taskId)!);
   }
@@ -130,7 +142,7 @@ export class MissionFollows {
   /** The mission ended, or a minute went by. Never throws. */
   async sweep(): Promise<void> {
     if (!this.d.github) return;
-    const rows = this.d.db.prepare("SELECT task_id FROM mission_follows WHERE state IN ('waiting', 'opening') OR reason = 'unsure' ORDER BY created_at, task_id").all() as Array<{ task_id: string }>;
+    const rows = this.d.db.prepare("SELECT task_id FROM mission_follows WHERE state IN ('waiting', 'opening', 'checks') OR (state = 'your-turn' AND (pr_number IS NOT NULL OR reason = 'unsure')) ORDER BY created_at, task_id").all() as Array<{ task_id: string }>;
     for (const row of rows) await this.drive(row.task_id);
   }
   onTerminal(taskId: string): void { if (this.row(taskId)?.state === "waiting") void this.drive(taskId); }
@@ -153,6 +165,8 @@ export class MissionFollows {
       const row = this.row(taskId);
       if (row?.state === "opening") await this.open(row, ticket);
       else if (row?.reason === "unsure") await this.look(row);
+      const open = this.row(taskId);
+      if (open?.pr_number && ["checks", "your-turn"].includes(open.state)) await this.check(open);
     } catch (err) {
       if (err instanceof Moved) return;
       if (err instanceof YourTurn) return this.turn(taskId, err.reason, err.message);
@@ -252,6 +266,56 @@ export class MissionFollows {
     this.opened(row.task_id, pr);
   }
 
+  /**
+   * What GitHub says about the pull request now. It is read again also while it is the owner's turn, because the merge
+   * is what ends it, and because a check that was run again can change whose turn it is.
+   */
+  private async check(row: Row): Promise<void> {
+    const now = this.d.now().getTime(), before = this.readAt.get(row.task_id);
+    if (before !== undefined && now - before < FOLLOW_READ_MS) return;
+    this.readAt.set(row.task_id, now);
+    let seen: Pick<Row, "state" | "reason"> & { failed?: string };
+    try {
+      seen = await this.standing(row, now);
+    } catch (err) {
+      if (!(err instanceof GitHubError) || err.kind !== "auth") throw err;
+      seen = { state: "your-turn", reason: "github_refused" };
+    }
+    this.d.db.transaction(() => {
+      const at = this.row(row.task_id)!;
+      // Stopped, or a new commit went out, while it was read.
+      if (at.state !== row.state || at.head_sha !== row.head_sha) return;
+      if (at.state !== seen.state || at.reason !== seen.reason) this.move(row.task_id, seen.state, seen.reason);
+      this.failed(row.task_id, seen.failed);
+    })();
+  }
+  private async standing(row: Row, now: number): Promise<Pick<Row, "state" | "reason"> & { failed?: string }> {
+    const token = readGitHubTokenFile(this.d.reader!.tokenFile), get = (path: string) => readGitHub(`/repos/${row.repo}${path}`, token, this.d.reader!.fetch);
+    const pr = await get(`/pulls/${row.pr_number}`);
+    if (!isRecord(pr) || !isRecord(pr.head) || typeof pr.head.sha !== "string") throw new GitHubError("unknown", 200, "GET pull: unreadable answer");
+    if (pr.merged === true) return { state: "merged", reason: null };
+    if (pr.state === "closed") return { state: "closed", reason: null };
+    if (pr.head.sha !== row.head_sha) return { state: "your-turn", reason: "branch_moved" };
+    const runs = newestRuns(await get(`/actions/runs?head_sha=${row.head_sha}&event=pull_request&per_page=100`), row.head_sha!);
+    if (!runs.length) {
+      const opened = Date.parse(String(pr.created_at));
+      return now - opened > NO_CHECKS_MS ? { state: "your-turn", reason: "no_github_checks" } : { state: "checks", reason: null };
+    }
+    if (runs.some((r) => r.status !== "completed")) return { state: "checks", reason: null };
+    if (runs.every(runPassed)) return { state: "your-turn", reason: "ready" };
+    const failed: Array<{ name: string; url: string }> = [];
+    for (const run of runs.filter((r) => !runPassed(r))) {
+      const answer = await get(`/actions/runs/${Number(run.id)}/jobs?per_page=100`);
+      if (!isRecord(answer) || !Array.isArray(answer.jobs)) throw new GitHubError("unknown", 200, "GET jobs: unreadable answer");
+      const jobs = answer.jobs.filter((j): j is Record<string, unknown> => isRecord(j) && Number.isSafeInteger(j.id) && !runPassed(j));
+      const page = `https://github.com/${row.repo}/actions/runs/${Number(run.id)}`;
+      // A workflow that could not even start has no job to name.
+      if (!jobs.length) failed.push({ name: String(run.name ?? "check").slice(0, 200), url: page });
+      for (const job of jobs) failed.push({ name: String(job.name).slice(0, 200), url: `${page}/job/${Number(job.id)}` });
+    }
+    return { state: "your-turn", reason: "checks_failed", failed: JSON.stringify(failed.slice(0, FAILED_MAX)) };
+  }
+
   /** Looks for the pull request that an unknown create may have opened. Never creates. */
   private async look(row: Row): Promise<void> {
     if (await this.found(row)) return;
@@ -291,6 +355,10 @@ export class MissionFollows {
     this.d.db.prepare("UPDATE mission_follows SET state = ?, reason = ?, detail = ?, updated_at = ? WHERE task_id = ?")
       .run(state, reason, detail === null ? null : redactText(detail).slice(0, 500), this.d.now().toISOString(), taskId);
   }
+  private failed(taskId: string, checks?: string): void {
+    if (checks) this.d.db.prepare("INSERT INTO mission_follow_checks(task_id, failed) VALUES(?, ?) ON CONFLICT(task_id) DO UPDATE SET failed = excluded.failed").run(taskId, checks);
+    else this.d.db.prepare("DELETE FROM mission_follow_checks WHERE task_id = ?").run(taskId);
+  }
   private turn(taskId: string, reason: MissionFollowReason, detail: string): void {
     const state = this.row(taskId)?.state;
     if (state === "stopped" || state === "merged" || state === "closed") return;
@@ -326,5 +394,6 @@ function titleOf(goal: string): string {
 const toFollow = (r: Row): MissionFollow => ({
   state: r.state, ...(r.reason ? { reason: r.reason } : {}),
   ...(r.pr_number !== null ? { pullRequest: { repo: r.repo, number: r.pr_number, url: r.pr_url! } } : {}),
+  ...(r.failed ? { failed: JSON.parse(r.failed) as NonNullable<MissionFollow["failed"]> } : {}),
   startedAt: r.created_at, updatedAt: r.updated_at,
 });

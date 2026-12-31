@@ -486,6 +486,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   // API 2.82: the same GitHub client, git and token as the publications above.
   const follows = new MissionFollows({
     db, tasks, repos: config.autopilot.repos, now, log: app.log, refused: () => autopilot.halt("github-auth"),
+    ...(config.pullRequests ? { reader: { tokenFile: config.pullRequests.tokenFile, ...(deps.waitingPullRequests?.fetch ? { fetch: deps.waitingPullRequests.fetch } : {}) } } : {}),
     ...(publicationGitHub ? { github: publicationGitHub } : {}), ...(deps.autopilotGit ? { git: deps.autopilotGit } : {}), ...(admission ? { admission } : {}),
   });
   // P0-3: the close timer's schedule, from the windows this database holds (the gate rewrites it at every launch check).

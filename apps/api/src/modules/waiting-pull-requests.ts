@@ -68,6 +68,19 @@ export interface WaitingDeps {
   repos?: readonly WatchedRepo[];
 }
 
+/** One GET, answered in full or a `GitHubError`. A redirect is refused, so the token goes nowhere else. */
+export async function readGitHub(path: string, token: string, fetchImpl: ReadFetch = fetch): Promise<unknown> {
+  let res: Awaited<ReturnType<ReadFetch>>;
+  try {
+    res = await fetchImpl(`https://api.github.com${path}`, {
+      method: "GET", redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", authorization: `Bearer ${token}` },
+    });
+  } catch { throw new GitHubError("transient", undefined, "GitHub did not answer"); }
+  if (res.status !== 200) throw new GitHubError(res.status === 401 || res.status === 403 || res.status === 404 ? "auth" : "transient", res.status, `GitHub answered HTTP ${res.status}`);
+  return res.json();
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A pull request of the repository's own branch that is ready for review, or null. A fork's never merges here. */
@@ -82,8 +95,8 @@ function listed(raw: unknown, repo: string): Listed | null {
   return { number: number as number, title: title.slice(0, 300), body: typeof body === "string" ? body : "", head: sha, branch: ref, createdAt };
 }
 
-/** Whether every check workflow passed on this commit, by the newest run of each. None at all is not passed. */
-export function checksPassed(answer: unknown, head: string): boolean {
+/** The newest run of each check workflow on this commit. */
+export function newestRuns(answer: unknown, head: string): Array<Record<string, unknown>> {
   if (!isRecord(answer) || !Array.isArray(answer.workflow_runs)) throw new GitHubError("unknown", 200, "GET actions/runs: unreadable answer");
   const newest = new Map<unknown, Record<string, unknown>>();
   for (const run of answer.workflow_runs) {
@@ -91,8 +104,13 @@ export function checksPassed(answer: unknown, head: string): boolean {
     const before = newest.get(run.workflow_id);
     if (!before || Number(run.id) > Number(before.id)) newest.set(run.workflow_id, run);
   }
-  const runs = [...newest.values()];
-  return runs.some((r) => r.conclusion === "success") && runs.every((r) => r.status === "completed" && ["success", "skipped", "neutral"].includes(String(r.conclusion)));
+  return [...newest.values()];
+}
+export const runPassed = (r: Record<string, unknown>): boolean => r.status === "completed" && ["success", "skipped", "neutral"].includes(String(r.conclusion));
+/** Whether every check workflow passed on this commit. None at all is not passed. */
+export function checksPassed(answer: unknown, head: string): boolean {
+  const runs = newestRuns(answer, head);
+  return runs.some((r) => r.conclusion === "success") && runs.every(runPassed);
 }
 
 /** The first lines a person wrote: no comments, pictures or headings of the description's own form. */
@@ -177,7 +195,7 @@ export class WaitingPullRequestsReader {
     const token = readGitHubTokenFile(this.d.tokenFile);
     const ready: Listed[] = [];
     for (let page = 1; ; page++) {
-      const list = await this.get(`/repos/${github}/pulls?state=open&base=main&sort=created&direction=asc&per_page=${PAGE}&page=${page}`, token);
+      const list = await readGitHub(`/repos/${github}/pulls?state=open&base=main&sort=created&direction=asc&per_page=${PAGE}&page=${page}`, token, this.d.fetch);
       if (!Array.isArray(list)) throw new GitHubError("unknown", 200, "GET pulls: unreadable answer");
       ready.push(...list.flatMap((raw) => listed(raw, github) ?? []));
       if (list.length < PAGE) break;
@@ -185,7 +203,7 @@ export class WaitingPullRequestsReader {
     }
     const passed: Listed[] = [];
     for (const pr of ready) {
-      if (checksPassed(await this.get(`/repos/${github}/actions/runs?head_sha=${pr.head}&event=pull_request&per_page=${PAGE}`, token), pr.head)) passed.push(pr);
+      if (checksPassed(await readGitHub(`/repos/${github}/actions/runs?head_sha=${pr.head}&event=pull_request&per_page=${PAGE}`, token, this.d.fetch), pr.head)) passed.push(pr);
     }
     const judge = rule && passed.length ? await this.judge(github, passed, token) : null;
     const waiting: WaitingPullRequest[] = [], pictures: Kept["pictures"] = new Map();
@@ -230,17 +248,5 @@ export class WaitingPullRequestsReader {
       this.judged.set(key, judged);
       return judged;
     };
-  }
-
-  private async get(path: string, token: string): Promise<unknown> {
-    let res: Awaited<ReturnType<ReadFetch>>;
-    try {
-      res = await (this.d.fetch ?? fetch)(`https://api.github.com${path}`, {
-        method: "GET", redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", authorization: `Bearer ${token}` },
-      });
-    } catch { throw new GitHubError("transient", undefined, "GitHub did not answer"); }
-    if (res.status !== 200) throw new GitHubError(res.status === 401 || res.status === 403 || res.status === 404 ? "auth" : "transient", res.status, `GitHub answered HTTP ${res.status}`);
-    return res.json();
   }
 }
