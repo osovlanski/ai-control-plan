@@ -255,6 +255,7 @@ test("What this browser kept from before is offered once, joins what the server 
   await expect(history(page).getByRole("button", { name: "Archived 1" })).toBeVisible();
   await page.screenshot({ path: "test-results/missions-bring-1440.png" });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload(); // the open list of a wide window closes a moment after it becomes narrow
   await openHistory(page);
   await page.screenshot({ path: "test-results/missions-bring-390.png" });
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -280,6 +281,7 @@ test("Search narrows the list as you type, on a desktop and on a phone", async (
   for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`${h.origin}/#/shell`);
+    await page.reload(); // the list closes a moment after a wide window becomes narrow, so each size starts fresh
     await openHistory(page);
     const find = history(page).getByRole("searchbox", { name: "Find a mission" });
     await find.fill("NIGHTLY retro");
