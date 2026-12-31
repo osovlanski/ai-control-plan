@@ -63,8 +63,9 @@ Since 2026-12-29 the column has a search and a foot with three words. **Find a m
 the ID, and searches the archive when that is open. **Select** turns the rows into tick boxes, and a mission that runs or waits for you
 has none. **Clean up** is the same with the old ones already ticked: a month and older, or never started and cancelled, never a
 pinned one, so you see what goes before it goes. **Archived** opens the archive in place of the list, and gives missions back.
-Pins and the archive are kept in this browser only, and the menu says so where you archive. Nothing here deletes a mission or
-tells the plane anything. [Pictures](assets/missions-menu/README.md).
+Since API 2.79 the plane keeps pins, the archive and what was opened, so every device shows one list. A browser that had its own
+list offers once to bring it over; it joins and never removes, and the browser's copy goes only after the plane has it. A change
+that was not saved goes back and says so. Nothing here deletes or changes a mission. [Pictures](assets/missions-menu/README.md).
 
 The small globe beside it is the way home. The bar over the conversation holds the goal, the state (nothing once it is done) and a link to Open all.
 

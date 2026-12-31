@@ -4,7 +4,8 @@ import { MISSION_IDEAS_PATH, MISSION_SCHEDULED_PATH } from "./routes.js";
 import { missionState, type Mission } from "../board/execution.js";
 import { MissionStatus } from "../ui.js";
 import { pausedLine } from "../orbital.js";
-import { HISTORY_GROUP_LABELS, historyView, markSeen, neverStarted, setIds, unseenFinished, useHistoryPrefs, type HistoryRow } from "./historyPrefs.js";
+import { HISTORY_GROUP_LABELS, historyView, neverStarted, unseenFinished, type HistoryRow } from "./historyPrefs.js";
+import { useMissionPlaces } from "./missionPlaces.js";
 import { cleanUpPick, matchesMission, picksOf } from "./missionMenu.js";
 import { MissionPicker } from "./MissionPicker.js";
 
@@ -14,7 +15,7 @@ type Announce = (message: string, undo?: () => void) => void;
 
 /**
  * The Missions history, beside the page on a wide screen and over it on a phone: every mission from the board read, grouped by its effective state, with
- * a per-browser Pinned group on top and an Archive that hides finished rows. Search narrows the list, and Select or Clean up
+ * a Pinned group on top and an Archive that hides finished rows. Search narrows the list, and Select or Clean up
  * turns its rows into tick boxes, so that you see what goes before it goes. Nothing here deletes a mission. `workspace` is null until
  * the workspace name is read; the row menus appear once it is known, so a pin is never stored under
  * the wrong workspace.
@@ -37,7 +38,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   sheet?: boolean;
   onClose?: () => void;
 }) {
-  const [prefs, update] = useHistoryPrefs(workspace);
+  const { prefs, writable, pin: savePin, archive: saveDone, see, offer, bring, decline } = useMissionPlaces(workspace, tasks);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [query, setQuery] = useState("");
   /** The ticked missions while rows are being picked; null the rest of the time. */
@@ -59,7 +60,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   const focusUndo = () => setFocusTarget(".shell-history-undo");
   // A closed menu, or another list in it, opens clean the next time.
   useEffect(() => { setPicked(null); setQuery(""); setArchiveOpen(false); }, [open, listed]);
-  const editable = workspace !== null && !error;
+  const editable = workspace !== null && !error && writable;
   // Opening a mission marks it seen; while it stays open, a later update (it finishes in front of
   // you) is seen too, so the dot never lights for the mission you are looking at.
   const openUpdatedAt = tasks.find(t => t.id === taskId)?.updatedAt;
@@ -67,7 +68,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
     if (workspace === null || !taskId || !openUpdatedAt || !prefs.since) return;
     const seen = prefs.seen[taskId];
     if (seen && Date.parse(seen) >= Date.parse(openUpdatedAt)) return;
-    update(p => markSeen(p, taskId, openUpdatedAt));
+    see(taskId, openUpdatedAt);
   }, [workspace, taskId, openUpdatedAt, prefs.since, prefs.seen]);
   const unseen = new Set(unseenFinished(tasks, prefs).map(t => t.id));
   const searching = query.trim() !== "";
@@ -81,14 +82,16 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
   // A ticked mission that started again since, or left this list, is no longer ticked. One that the search hides still is.
   const canPick = new Set(historyView(tasks, prefs, inArchive).groups.flatMap(g => g.rows.filter(r => r.group === "other").map(r => r.task.id)));
   const ticked = picked && editable && listed === "conversations" ? picked.filter(id => canPick.has(id)) : null;
+  /** The change shows at once; when the plane did not save it, the list goes back and says so. */
+  const saved = (result: Promise<string | null>) => void result.then(failed => { if (failed) announce(`Not saved. ${failed}.`); });
   const pin = (row: HistoryRow) => {
-    update(p => setIds(p, "pinned", [row.task.id], !row.pinned));
+    saved(savePin(row.task.id, !row.pinned));
     announce(`${row.pinned ? "Unpinned" : "Pinned"}: ${row.task.goal}`);
     focusRow(row.task.id);
   };
   const put = (ids: readonly string[], away: boolean, what: string) => {
-    update(p => setIds(p, "archived", ids, away));
-    announce(`${away ? "Archived in this browser" : "Restored"}: ${what}`, () => update(p => setIds(p, "archived", ids, !away)));
+    saved(saveDone(ids, away));
+    announce(`${away ? "Archived" : "Restored"}: ${what}`, () => saved(saveDone(ids, !away)));
     setPicked(null);
     focusUndo();
   };
@@ -132,6 +135,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
       <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
       <input type="search" dir="auto" value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" enterKeyHint="search"
         aria-label={inArchive ? "Find in the archive" : "Find a mission"} placeholder={inArchive ? "Find in the archive" : "Find a mission"} /></label>}
+    {offer && editable && !searching && <BringOver offer={offer} onBring={() => bring().then(failed => { if (!failed) announce("This list is now the same on every device."); return failed; })} onDecline={decline} />}
     <nav aria-label="Mission history">
       {groups.map(({ key, rows }) => <div key={key} role={error ? undefined : "group"}
         className={`shell-history-group shell-history-${key}`} aria-label={error ? undefined : HISTORY_GROUP_LABELS[key]}>
@@ -142,7 +146,7 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
       </div>)}
       {searching && !groups.length && <p className="shell-history-empty">{view.archivedCount ? "Nothing here matches. The archive has a match." : "Nothing matches."}</p>}
     </nav>
-    {inArchive && !ticked && !notice && <p className="mission-picker-note">Hidden in this browser only. Nothing was deleted.</p>}
+    {inArchive && !ticked && !notice && <p className="mission-picker-note">Hidden from the list on every device. Nothing was deleted.</p>}
     <p className="sr-only" role="status">{searching ? `${groups.reduce((n, g) => n + g.rows.length, 0)} found` : ""}</p>
     <p className="shell-history-notice" role="status" aria-live="polite">
       {notice && <><span dir="auto">{notice.message}</span>{notice.undo && <button type="button" className="shell-history-undo"
@@ -158,6 +162,21 @@ export function MissionHistory({ tasks, loading, error, taskId, workspace = null
       </div>}
     </> : <MissionList view={listed} lists={lists} ideaId={ideaId} scheduleId={scheduleId} />}
   </aside>;
+}
+
+/** Asked once: what this browser kept before the plane did. The browser's copy goes only after the plane has it. */
+function BringOver({ offer, onBring, onDecline }: { offer: { pinned: number; archived: number }; onBring: () => Promise<string | null>; onDecline: () => void }) {
+  const [state, setState] = useState<"ask" | "sending" | { failed: string }>("ask");
+  const what = [offer.pinned ? `${offer.pinned} pinned` : "", offer.archived ? `${offer.archived} archived` : ""].filter(Boolean).join(" and ");
+  return <section className="mission-bring" aria-label="Bring this list to every device">
+    <p>Only this browser knows about {what}. Show {offer.pinned + offer.archived === 1 ? "it" : "them"} on every device?</p>
+    {typeof state === "object" && <p role="alert">Not saved. {state.failed}. This browser still has the list.</p>}
+    <div><button type="button" className="btn btn-primary" disabled={state === "sending"} onClick={() => {
+      setState("sending");
+      void onBring().then(failed => { if (failed) setState({ failed }); });
+    }}>{state === "sending" ? "Saving…" : "Bring over"}</button>
+      <button type="button" className="btn" disabled={state === "sending"} onClick={onDecline}>Not now</button></div>
+  </section>;
 }
 
 /** The short list beside the Ideas or the Scheduled page. The page itself holds everything else. */
@@ -262,10 +281,10 @@ function RowMenu({ goal, pinned, archived, canArchive, onPin, onArchive, onSelec
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
     </button>
     {open && <div ref={menu} role="menu" aria-label={`Options for ${goal}`} className="shell-history-popup" style={place} onKeyDown={onMenuKey}>
-      <button type="button" role="menuitem" tabIndex={-1} title="Pins stay in this browser" onClick={() => pick(onPin)}>
+      <button type="button" role="menuitem" tabIndex={-1} onClick={() => pick(onPin)}>
         <span>{pinned ? "Unpin" : "Pin to top"}</span><kbd>P</kbd></button>
       <button type="button" role="menuitem" tabIndex={-1} disabled={!canArchive} onClick={() => pick(onArchive)}
-        title={canArchive ? "Hides it in this browser only" : "Only finished, cancelled or unstarted missions can be archived"}>
+        title={canArchive ? "Hides it from the list" : "Only finished, cancelled or unstarted missions can be archived"}>
         <span>{archived ? "Restore" : canArchive ? "Archive" : "Archive when finished"}</span><kbd>A</kbd></button>
       {canArchive && <button type="button" role="menuitem" tabIndex={-1} onClick={() => pick(onSelect)}><span>Select</span></button>}
     </div>}

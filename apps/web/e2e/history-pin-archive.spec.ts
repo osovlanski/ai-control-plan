@@ -88,7 +88,7 @@ test("Pin from the row menu by keyboard puts the mission on top, survives a relo
   expect(errors).toEqual([]);
 });
 
-test("Clean up ticks what it would hide, Archive puts it away in this browser, and Undo brings it back", async ({ context }) => {
+test("Clean up ticks what it would hide, Archive puts it away on every device, and Undo brings it back", async ({ context }) => {
   await seed();
   const page = await h.openApp(context);
   const errors: string[] = [];
@@ -102,7 +102,7 @@ test("Clean up ticks what it would hide, Archive puts it away in this browser, a
   await cleanUp.click();
   // The two drafts and the cancelled one are ticked before anything goes; the one that needs you has nothing to tick.
   await expect(picker(page)).toContainText("3 selected");
-  await expect(picker(page)).toContainText("in this browser only. Nothing is deleted.");
+  await expect(picker(page)).toContainText("on every device. Nothing is deleted.");
   await expect(picker(page).getByRole("button", { name: "Never started or cancelled" })).toHaveAttribute("aria-pressed", "true");
   await expect(box(page, "Rotate the staging deploy key")).toBeChecked();
   await expect(history(page).locator(".mission-pick").filter({ has: page.locator("input:checked") }).first()).toBeInViewport();
@@ -114,7 +114,7 @@ test("Clean up ticks what it would hide, Archive puts it away in this browser, a
   await expect(group(page, "Today")).toContainText("Re-check the nightly backup retention");
   await expect(group(page, "Needs you").getByRole("link")).toHaveCount(1);
   await expect(cleanUp).toHaveCount(0);
-  const notice = history(page).getByRole("status").filter({ hasText: "Archived in this browser: 3 missions" });
+  const notice = history(page).getByRole("status").filter({ hasText: "Archived: 3 missions" });
   await expect(notice).toBeVisible();
   await expect(notice.getByRole("button", { name: "Undo" })).toBeFocused();
   await notice.getByRole("button", { name: "Undo" }).click();
@@ -125,7 +125,7 @@ test("Clean up ticks what it would hide, Archive puts it away in this browser, a
   await history(page).getByRole("button", { name: "Archived 3" }).click();
   await expect(group(page, "Archived").getByRole("link")).toHaveCount(3);
   await expect(history(page).getByRole("group", { name: "Needs you" })).toHaveCount(0);
-  await expect(history(page).getByText("Hidden in this browser only. Nothing was deleted.")).toBeVisible();
+  await expect(history(page).getByText("Hidden from the list on every device. Nothing was deleted.")).toBeVisible();
   // An archived row still opens its mission.
   await group(page, "Archived").getByRole("link", { name: /Rotate the staging deploy key/ }).click();
   await expect(page).toHaveURL(/#\/shell\/AG-/);
@@ -190,10 +190,89 @@ test("Select ticks a few by hand, an age ticks the old ones, and Escape leaves w
   await picker(page).getByRole("button", { name: "Restore" }).click();
   await expect(group(page, "Archived")).toHaveCount(0);
   await expect(row(page, "nightly retro two")).toBeVisible();
-  // The server was told nothing: the missions are as they were.
+  // The list changed and the missions did not.
   const api = await h.privileged();
   expect((await (await api.get(`/api/tasks/${ids.done}`)).json()).state).toBe("COMPLETED");
   await api.dispose();
+});
+
+test("Two devices show one list, and a change that was not saved says so and goes back", async ({ context, browser }) => {
+  const ids = await seed();
+  const page = await h.openApp(context);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
+  const other = await browser.newContext();
+  const phone = await h.openApp(other);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto(`${h.origin}/#/shell`);
+  await openHistory(phone);
+
+  // Put away on the phone, gone on the computer, and pinned the other way.
+  await history(phone).getByRole("button", { name: "Options for Rotate the staging deploy key" }).click();
+  await phone.getByRole("menuitem", { name: /^Archive/ }).click();
+  await expect(history(page).getByRole("button", { name: "Archived 1" })).toBeVisible();
+  await expect(row(page, "Rotate the staging deploy key")).toHaveCount(0);
+  await row(page, "Re-check the nightly backup retention").focus();
+  await page.keyboard.press("p");
+  await expect(group(phone, "Pinned")).toContainText("Re-check the nightly backup retention");
+  // Opened here is opened there.
+  await expect.poll(async () => (await seenOn(ids.done))).toBeUndefined();
+  await row(page, "Re-check the nightly backup retention").click();
+  await expect.poll(async () => (await seenOn(ids.done))).toBeTruthy();
+
+  await page.route("**/api/mission-places/**", r => r.request().method() === "GET" ? r.continue() : r.abort());
+  await row(page, "nightly retro one").focus();
+  await page.keyboard.press("p");
+  await expect(history(page).getByRole("status").filter({ hasText: "Not saved. The server can't be reached." })).toBeVisible({ timeout: 20_000 });
+  await expect(group(page, "Pinned").getByRole("link")).toHaveCount(1);
+  await other.close();
+});
+
+const seenOn = async (id: string) => {
+  const api = await h.privileged();
+  const { places } = await (await api.get("/api/mission-places")).json() as { places: Record<string, { seenAt?: string }> };
+  await api.dispose();
+  return places[id]?.seenAt;
+};
+
+test("What this browser kept from before is offered once, joins what the server has, and stays here until it is saved", async ({ context }) => {
+  const ids = await seed();
+  const api = await h.privileged();
+  await api.put(`/api/mission-places/${ids.drafts[0]}`, { data: { pinned: true } });
+  const { workspace } = await (await api.get("/api/workspace")).json() as { workspace: string };
+  const page = await h.openApp(context);
+  const key = `agentic-os.mission-history.v1:${workspace}`;
+  await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [key, JSON.stringify({ pinned: [ids.done], archived: [ids.cancelled], seen: {}, since: "2026-01-01T00:00:00.000Z" })] as const);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.reload();
+  await page.goto(`${h.origin}/#/shell`);
+  await openHistory(page);
+  const offer = history(page).getByRole("region", { name: "Bring this list to every device" });
+  await expect(offer).toContainText("Only this browser knows about 1 pinned and 1 archived. Show them on every device?");
+  // Nothing went back in the meantime: both lists show together.
+  await expect(group(page, "Pinned").getByRole("link")).toHaveCount(2);
+  await expect(history(page).getByRole("button", { name: "Archived 1" })).toBeVisible();
+  await page.screenshot({ path: "test-results/missions-bring-1440.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload(); // the open list of a wide window closes a moment after it becomes narrow
+  await openHistory(page);
+  await page.screenshot({ path: "test-results/missions-bring-390.png" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  await page.route("**/api/mission-places/import", r => r.abort());
+  await offer.getByRole("button", { name: "Bring over" }).click();
+  await expect(offer.getByRole("alert")).toContainText("Not saved. The server can't be reached. This browser still has the list.", { timeout: 20_000 });
+  expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k)!).pinned, key)).toEqual([ids.done]);
+  await page.unroute("**/api/mission-places/import");
+  await offer.getByRole("button", { name: "Bring over" }).click();
+  await expect(offer).toHaveCount(0);
+  const { places } = await (await api.get("/api/mission-places")).json() as { places: Record<string, object> };
+  expect(places).toMatchObject({ [ids.drafts[0]!]: { pinnedAt: expect.any(String) }, [ids.done]: { pinnedAt: expect.any(String) }, [ids.cancelled]: { doneAt: expect.any(String) } });
+  await api.dispose();
+  await page.reload();
+  await expect(group(page, "Pinned").getByRole("link")).toHaveCount(2);
+  await expect(offer).toHaveCount(0);
 });
 
 test("Search narrows the list as you type, on a desktop and on a phone", async ({ context }) => {
@@ -202,6 +281,7 @@ test("Search narrows the list as you type, on a desktop and on a phone", async (
   for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`${h.origin}/#/shell`);
+    await page.reload(); // the list closes a moment after a wide window becomes narrow, so each size starts fresh
     await openHistory(page);
     const find = history(page).getByRole("searchbox", { name: "Find a mission" });
     await find.fill("NIGHTLY retro");

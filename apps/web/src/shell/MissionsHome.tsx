@@ -6,7 +6,8 @@ import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { describeState, listed, pausedLine } from "../orbital.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { agentName, chatTurn } from "./chat-turn.js";
-import { markSeen, unseenFinished, useHistoryPrefs } from "./historyPrefs.js";
+import { unseenFinished } from "./historyPrefs.js";
+import { useMissionPlaces } from "./missionPlaces.js";
 import { askedAt, nextStep } from "./MissionShell.js";
 import { needsYouCounts } from "./NeedsYouBadge.js";
 import { RichText } from "./RichText.js";
@@ -57,7 +58,7 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
   /** The pull requests that wait for a click on GitHub. */
   pulls?: PullsRead;
 }) {
-  const [prefs, update] = useHistoryPrefs(workspace);
+  const { prefs, see } = useMissionPlaces(workspace, tasks);
   const [first, setFirst] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [later, putOff] = useLater(workspace);
@@ -85,7 +86,7 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
     {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={() => { putOff(now.key, nextMorning().toISOString()); setPut(now.key); answered(); }} />}
     {active && now?.task && (needs.length
       ? <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} />
-      : <HomeResult key={now.key} task={now.task} onSeen={() => { update(p => markSeen(p, now.task.id, now.task.updatedAt)); answered(); }} />)}
+      : <HomeResult key={now.key} task={now.task} onSeen={() => { see(now.task.id, now.task.updatedAt); answered(); }} />)}
     {then && <button type="button" className="shell-home-then" title={then.full} onClick={() => setFirst(then.key)}>
       <span>Then:</span> <strong dir="auto">{then.title}</strong></button>}
     {now?.pull && note && <p className="shell-home-note">{note}</p>}

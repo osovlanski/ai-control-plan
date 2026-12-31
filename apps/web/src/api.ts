@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -275,6 +275,10 @@ export interface TaskStage {
 export interface TaskSummary {
   /** Absent on a plane older than 2.9. */
   stage?: TaskStage;
+  /** Where the owner put it in the list (API 2.79). Absent when it has no place of its own. */
+  place?: MissionPlace;
+  /** A name for what it needs from the owner now; null or absent when it needs nothing. */
+  need?: string | null;
   wait?: TaskWait;
   schedulerEnabled?: boolean;
   id: string;
@@ -914,6 +918,10 @@ export const api = {
   workspace: () => req<Workspace>("/api/workspace"),
   missionIdeas: () => req<MissionIdea[]>("/api/mission-ideas"),
   missionIdeaTaskLinks: () => req<MissionIdeaTaskLink[]>("/api/mission-ideas/task-links"),
+  /** The mission's place in the list. It never changes the mission. `keepalive`: one press and a closed page still saves. */
+  placeMission: (id: string, patch: MissionPlacePatch) => write<{ taskId: string; place: MissionPlace }>(`/api/mission-places/${encodeURIComponent(id)}`, { method: "PUT", keepalive: true, body: JSON.stringify(patch) }, true),
+  placeDone: (body: MissionPlacesDone) => write<MissionPlacesDoneResult>("/api/mission-places", { method: "PUT", keepalive: true, body: JSON.stringify(body) }, true),
+  bringPlaces: (body: MissionPlaceImport) => write<MissionPlaceImportResult>("/api/mission-places/import", { method: "POST", body: JSON.stringify(body) }, true),
   saveMissionIdea: (id: string, draft: SaveMissionIdea) => req<MissionIdea>(`/api/mission-ideas/${encodeURIComponent(id)}`, {
     method: "PUT", body: JSON.stringify(draft),
   }),
