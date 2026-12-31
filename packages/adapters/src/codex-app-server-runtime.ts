@@ -44,6 +44,14 @@ function freshThreadUsage(total: Record<string, unknown>): Record<string, unknow
   };
 }
 
+const MAX_WAITING_APPROVALS = 4;
+
+interface Approval {
+  id: number | string;
+  requestId: string;
+  event: Omit<NormalizedEvent, "runId" | "ts">;
+}
+
 interface State {
   handle: RunHandle;
   queue: EventQueue<NormalizedEvent>;
@@ -57,7 +65,8 @@ interface State {
   limitHit?: boolean;
   agent?: ReturnType<typeof agentLaunch>;
   settings?: ReturnType<typeof profileSettingsFor>;
-  pending?: { id: number | string; requestId: string };
+  /** Only the head has been shown and can receive an answer. */
+  approvals: Approval[];
   seen?: Set<string | number>;
   runningMs: number;
   waitMs: number;
@@ -83,7 +92,7 @@ export class CodexAppServerRuntime {
   }
 
   async start(run: RunSpec, ref?: ProviderSessionRef): Promise<RunHandle> {
-    const state: State = { handle: { runId: newRunId(), assistantId: this.id }, queue: new EventQueue(), ended: false,
+    const state: State = { handle: { runId: newRunId(), assistantId: this.id }, queue: new EventQueue(), ended: false, approvals: [],
       runningMs: run.env.maxRuntimeMs, waitMs: run.env.approvalWaitMs ?? 0, since: Date.now() };
     if (this.profiled) {
       state.agent = agentLaunch(run, this.profiled.launcher);
@@ -155,7 +164,8 @@ export class CodexAppServerRuntime {
   private arm(state: State) {
     clearTimeout(state.timer);
     state.since = Date.now();
-    state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, state.pending ? state.waitMs : state.runningMs));
+    const budget = state.approvals.length && state.waitMs > 0 ? state.waitMs : state.runningMs;
+    state.timer = setTimeout(() => { void this.cancel(state.handle); }, Math.max(1, budget));
   }
 
   private approval(state: State, frame: RpcFrame): boolean {
@@ -163,35 +173,51 @@ export class CodexAppServerRuntime {
     const command = frame.method === "item/commandExecution/requestApproval";
     if (!command && frame.method !== "item/fileChange/requestApproval") return false;
     const id = frame.id;
-    if (state.ended || state.cancelling || !state.input || state.pending ||
+    if (state.ended || state.cancelling || !state.input || state.approvals.length > MAX_WAITING_APPROVALS ||
         state.settings?.params.approvalPolicy !== "on-request" || !p || p.threadId !== state.input.threadId ||
         p.turnId !== state.input.turnId || typeof p.itemId !== "string" || p.grantRoot || p.additionalPermissions ||
         (command && ((p.kind !== undefined && p.kind !== "command") || typeof p.command !== "string" || !p.command.trim())) ||
         (typeof id !== "number" && typeof id !== "string") || state.seen?.has(id)) return false;
     (state.seen ??= new Set()).add(id);
     const requestId = "apr_" + randomUUID();
-    if (state.waitMs > 0) state.runningMs -= Math.max(0, Date.now() - state.since);
-    if (state.runningMs <= 0) return false;
-    state.pending = { id, requestId };
-    if (state.waitMs > 0) this.arm(state);
     const tool = command ? "shell" : "fileChange";
-    this.emit(state, { type: "approval.requested", summary: "Review Codex " + tool,
-      payload: { requestId, tool, input: { itemId: p.itemId, command: p.command, cwd: p.cwd, reason: p.reason } } });
+    const approval: Approval = { id, requestId, event: {
+      type: "approval.requested", summary: "Review Codex " + tool,
+      payload: { requestId, tool, input: { itemId: p.itemId, command: p.command, cwd: p.cwd, reason: p.reason } },
+    } };
+    if (!state.approvals.length && state.waitMs > 0) state.runningMs -= Math.max(0, Date.now() - state.since);
+    if (state.runningMs <= 0) return false;
+    if (state.approvals.push(approval) > 1) return true;
+    if (state.waitMs > 0) this.arm(state);
+    this.emit(state, approval.event);
     return true;
   }
 
   async send(handle: RunHandle, input: RunInput): Promise<void> {
     const state = this.runs.get(handle.runId);
-    if (!state?.pending || state.ended || state.cancelling || !state.rpc || input.kind !== "approval" ||
-        input.requestId !== state.pending.requestId) throw new NotSupportedError("approval not pending");
-    const { id } = state.pending;
-    state.pending = undefined;
-    if (state.waitMs > 0) {
-      state.waitMs -= Math.max(0, Date.now() - state.since);
-      if (state.waitMs <= 0) return this.finish(state, false, "Approval expired");
+    const current = state?.approvals[0];
+    if (!state || !current || state.ended || state.cancelling || !state.rpc || input.kind !== "approval" ||
+        input.requestId !== current.requestId) throw new NotSupportedError("approval not pending");
+
+    // One continuous wait, even if the timer callback has not had a chance to run yet.
+    const elapsed = Math.max(0, Date.now() - state.since);
+    if (elapsed >= (state.waitMs || state.runningMs)) return this.finish(state, false, "Approval expired");
+    state.approvals.shift();
+    const next = state.approvals[0];
+    if (!next && state.waitMs > 0) {
+      state.waitMs -= elapsed;
       this.arm(state);
     }
-    state.rpc.decision(id, input.approved === true);
+    state.rpc.decision(current.id, input.approved === true);
+    if (next && !state.ended && !state.cancelling) this.emit(state, next.event);
+  }
+
+  private declineApprovals(state: State): void {
+    const pending = state.approvals.splice(0);
+    for (const { id } of pending) {
+      if (!state.rpc?.connected) break;
+      state.rpc.decision(id, false);
+    }
   }
 
   private notification(state: State, frame: RpcFrame): void {
@@ -285,6 +311,7 @@ export class CodexAppServerRuntime {
   private finish(state: State, ok: boolean, summary: string, terminalError?: string): void {
     if (state.ended) return;
     state.ended = true;
+    this.declineApprovals(state);
     state.input = undefined;
     clearTimeout(state.timer);
     // Only the resumable input transport defers its last request until the end.
@@ -313,6 +340,8 @@ export class CodexAppServerRuntime {
     const state = this.runs.get(handle.runId);
     if (!state || state.ended) return;
     state.cancelling = true;
+    clearTimeout(state.timer);
+    this.declineApprovals(state);
     const input = state.input;
     // Revoke send reachability before awaiting cancellation.
     state.input = undefined;
