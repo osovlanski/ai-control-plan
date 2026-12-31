@@ -2,7 +2,7 @@ import { TaskPlan } from "./TaskPlan.js";
 import type { MissionIdeaSource } from "@agent-plane/core";
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, failureText, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
-import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoLabel, sendDecision, startKeyFor, type MentionTarget } from "./chat-send.js";
+import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoLabel, sandboxedOnMainUser, sendDecision, sendsAsAgentUser, startKeyFor, type MentionTarget } from "./chat-send.js";
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
@@ -149,7 +149,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         : initialRepo(w.repoAllowlist ?? [], remembered)));
     }).catch(() => undefined);
     void api.assistants().then(list => {
-      if (!disposed) setAgents(list.map(a => ({ id: a.id, provider: a.provider, enabled: a.enabled })));
+      if (!disposed) setAgents(list.map(a => ({ id: a.id, provider: a.provider, enabled: a.enabled, ownSandbox: sandboxedOnMainUser(a) })));
     }).catch(() => undefined);
     return () => { disposed = true; };
   }, []);
@@ -164,6 +164,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
   const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
+  const asAgentUser = sendsAsAgentUser(agentLane, asked, agents);
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
   const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
@@ -238,7 +239,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       const repo = await placeFor(chosen);
       if (repo === null) { setAskRepo(true); return; }
       if (!cleared.current) {
-        const mission: MissionRequest = { ...requestFor(wanted, repo), ...(repo && agentLane ? { runAs: "agent" as const } : {}) };
+        const mission: MissionRequest = { ...requestFor(wanted, repo), ...(repo && asAgentUser ? { runAs: "agent" as const } : {}) };
         const previewed = await api.previewTask(mission);
         // A named agent the plane did not choose stops first, then an app the mission would run without; then the
         // same guard as automatic routing (paid, digest, estimate).
@@ -429,6 +430,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           </div>
         </div>
         <p id={helpId} hidden>Press Enter to send, or Shift and Enter for a new line.</p>
+        {agentLane && !asAgentUser && <p className="fine-print">{asked} runs as your main user, in its own sandbox.</p>}
         {menu && !busy && <PlusMenu id={menuId} level={menu} onLevel={setMenu} onClose={closeMenu} anchor={formRef} trigger={optionsButton}
           repos={workspace?.repoAllowlist ?? []} repoPath={repoPath.trim()} asksFreely={asksFreely} onRepo={path => { setRepoPath(path); invalidatePreview(); }}
           app={app} onApp={next => { setApp(next); invalidatePreview(); }}
@@ -437,7 +439,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           dictation={voice.supported ? { language: voice.language, disabled: voice.listening, onLanguage: voice.setLanguage } : undefined}
           help={<>
             {conversation && <p>A follow-up is a new mission in this chat. The earlier missions provide context and the same agent is preferred when eligible.</p>}
-            <p>Enter sends{agentLane ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
+            <p>Enter sends{asAgentUser ? " (as the agent user)" : ""} · Shift+Enter adds a line · Ctrl/⌘+Enter previews only · @claude / @codex asks for an agent.</p>
             <p>{asksFreely ? "A question needs no repository. Paid and unconfirmable routes stop for review." : "Paid routes, unconfirmable routes and missions without a repository stop for review."} A preview creates nothing.</p>
             {voice.supported && <p>Dictation uses your browser's speech service. Agentic OS does not upload or store audio.</p>}
           </>} />}

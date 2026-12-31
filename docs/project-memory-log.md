@@ -2220,3 +2220,10 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The plane only reads what `setup/aos-deploy` leaves behind: `deployments/index.jsonl`, `in-progress.json`, `~/.cache/aos-deploy` (`main.git`, `announced`, `waiting`, `refused`, `blocked`) and the freeze file. That tool did not change, so nothing has to be installed again on the box. `apps/api/test/installed-version.test.ts` drives the real tool: change one of those files and it fails.
 - `refused` stays after its reason is gone. It counts only while it names the release that runs and there is no `waiting`.
 - A release that was put there by hand is not in the record. It shows "Built" and the time of its build.
+
+## 2026-12-31: A Codex you name from the site runs as the main user (PROPOSED)
+
+- The site's Send asked for the agent user on every mission with a repository, and Codex is not set up there, so `@codex-full` was always refused with "cannot launch as the agent user". itay chose (2026-12-31) to let a named Codex run as the main user, as it does from the terminal.
+- `sendsAsAgentUser` (`apps/web/src/chat-send.ts`) makes the one exception: the person named the agent (mention or menu), its manifest is `codex-profile-v1`, and it is not set up for the agent user. Automatic routing, Claude and a Codex entry without its own sandbox still ask for the agent user. The box says so before you send.
+- The server did not change: a create without `runAs` was always allowed to a full credential. With `mcp.runAs: agent`, a narrow credential is still forced to the agent user.
+- "Preview routing" never sent `runAs`, so preview then Run already used the main user, for any agent. Not changed here.

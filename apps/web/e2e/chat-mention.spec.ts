@@ -11,10 +11,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { FakeAdapter } from "@agent-plane/adapters";
 import type { AssistantId } from "@agent-plane/core";
 import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
+const CODEX = "codex-full" as AssistantId;
+
+/** Stands in for Codex in its own sandbox: the manifest such an entry declares, and a run that spends nothing. */
+class SandboxedCodex extends FakeAdapter {
+  override async describe() {
+    const manifest = await super.describe();
+    return { ...manifest, provider: "openai", harness: { ...manifest.harness!, approvalRelay: true, provisioning: "full" as const, provisioningContractVersion: "codex-profile-v1" } };
+  }
+}
 import { fakeCockpit, FAKE_COCKPIT_TOKEN, type FakeCockpit } from "./fake-cockpit.js";
 
 let root: string;
@@ -142,4 +152,40 @@ test("An unknown mention is refused in the composer before any request", async (
   await expect(shell.getByRole("alert")).toContainText("No agent is called @claude");
   expect(writes).toEqual({ create: 0, start: 0 });
   expect(tasksWith("Explain the retry policy")).toHaveLength(0);
+});
+
+test("with an agent user, a named sandboxed Codex starts as the main user and every other send still asks for the agent user", async ({ context }, info) => {
+  await h.close();
+  h = await boot(4321, "chat-mention-lane", {
+    [A]: { provider: "fake", options: { agentUser: true } }, [B]: { provider: "fake" }, [CODEX]: { provider: "openai", options: { profiledCodex: true } },
+  }, undefined, (config) => {
+    config.repoAllowlist = [repo];
+    config.policy.approvalMode = "auto-approve";
+    config.execution = { harnessModes: { single: true }, agentUser: { user: "aos-agent", group: "aos", sudo: "/nonexistent/sudo", wrapper: "/nonexistent/run-as-agent", executable: "/nonexistent/claude", worktreesRoot: join(root, "worktrees"), profilesRoot: join(root, "profiles"), closeSchedule: join(root, "windows") } };
+    config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath: join(root, "registry-token"), maxCacheAgeHours: 48 };
+    config.composer.enabled = true;
+    config.composer.policy.permitAmbient = true;
+  }, new Map([[CODEX, new SandboxedCodex(CODEX, undefined, { harness: "codex" })]]));
+  const { page, shell, goal } = await composer(context);
+  const asked: unknown[] = [];
+  page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/tasks/preview") asked.push((r.postDataJSON() as { runAs?: string }).runAs ?? "main user"); });
+  await pickRepository(shell, repo);
+
+  // Another agent that the agent user cannot run is refused, as before.
+  await goal.fill(`@${B} Explain the scheduler`);
+  await goal.press("Enter");
+  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("alert")).toContainText("cannot launch as the agent user");
+  expect(tasksWith("Explain the scheduler")).toEqual([]);
+
+  await goal.fill(`@${CODEX} Add the slug helper`);
+  await expect(shell).toContainText(`${CODEX} runs as your main user, in its own sandbox`);
+  await page.screenshot({ path: info.outputPath("codex-before-send.png") });
+  await goal.press("Enter");
+  await expect(page).toHaveURL(/#\/shell\/[^/]+$/);
+  const [task] = tasksWith("Add the slug helper");
+  const runs = () => h.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(task!.id) as Array<{ assistant_id: string }>;
+  await expect.poll(() => runs().map(r => r.assistant_id)).toEqual([CODEX]);
+  expect(h.db.prepare("SELECT run_as FROM tasks WHERE id = ?").get(task!.id)).toEqual({ run_as: null });
+  await page.screenshot({ path: info.outputPath("codex-started.png") });
+  expect(asked).toEqual(["agent", "main user"]);
 });
