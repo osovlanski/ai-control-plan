@@ -1,13 +1,14 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
+import { accumulateInRun, type AssistantId, type NormalizedEvent, type RunSpec } from "@agent-plane/core";
 import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
 import { reviewedAgentForAsset } from "@agent-plane/core";
 import { profileSettingsFor } from "../src/codex-profile-runtime.js";
 import { CodexAdapter } from "../src/codex.js";
+import { LEAVE_UNCOMMITTED } from "../src/codex-app-server-runtime.js";
 
 const run: RunSpec = { taskId: "AG-test" as never, prompt: "prompt", workdir: "/tmp", permissionPolicy: { mode: "read-only" }, env: { redactionRules: [], maxRuntimeMs: 2000 } };
 let child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>; exitCode: number | null; signalCode: string | null };
@@ -266,6 +267,40 @@ describe("profiled Codex", () => {
     notify("turn/completed",{turn:{id:"turn",status:"completed"}});
     await pump;
   });
+  it("counts the thread's total, not the last request, and without cached reads", async () => {
+    threadFields = approved;
+    const adapter = owner();
+    const handle = await adapter.start(spec);
+    const events: NormalizedEvent[] = [];
+    const pump = (async () => { for await (const e of adapter.events(handle)) events.push(e); })();
+    await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
+    const usage = (inputTokens: number, cachedInputTokens: number, outputTokens: number) =>
+      ({ inputTokens, cachedInputTokens, cacheWriteInputTokens: 0, outputTokens, reasoningOutputTokens: 1 });
+    notify("thread/tokenUsage/updated", { turnId: "turn", tokenUsage: { total: usage(1000, 0, 50), last: usage(1000, 0, 50) } });
+    notify("thread/tokenUsage/updated", { turnId: "turn", tokenUsage: { total: usage(2500, 900, 80), last: usage(1500, 900, 30) } });
+    // An unreadable figure keeps the last good one.
+    notify("thread/tokenUsage/updated", { turnId: "turn", tokenUsage: { total: null, last: usage(9, 0, 9) } });
+    notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await pump;
+    const counted = events.filter(e => e.type === "usage.updated").map(e => e.payload);
+    expect(counted).toEqual([{
+      scope: "run", inputTokens: 1600, outputTokens: 80, cachedInputTokens: 900, cacheWriteInputTokens: 0, reasoningOutputTokens: 1,
+      threadTotal: { inputTokens: 2500, cachedInputTokens: 900, outputTokens: 80 },
+    }]);
+    expect(accumulateInRun("cumulative", counted as never)).toEqual({ input: 1600, output: 80 });
+  });
+
+  it.each([["prompt-on-escalation", true], ["read-only", false]] as const)("in %s, tells Codex the plane commits: %s", async (mode, told) => {
+    threadFields = mode === "read-only" ? { ...approved, approvalPolicy: "never", sandbox: { type: "readOnly", networkAccess: false } } : approved;
+    const adapter = owner();
+    const handle = await adapter.start({ ...spec, permissionPolicy: { mode } });
+    await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
+    expect(requests.find(r => r.method === "turn/start")?.params.input).toEqual([
+      { type: "text", text: "prompt" }, ...(told ? [{ type: "text", text: LEAVE_UNCOMMITTED }] : []),
+    ]);
+    await adapter.cancel(handle);
+  });
+
   it.each(["exact", "missing", "extra"])("checks the %s installed tool inventory before the first turn", async kind => {
     const id = "installed.diy.server";
     const release = reviewedAgentForAsset(id)!;

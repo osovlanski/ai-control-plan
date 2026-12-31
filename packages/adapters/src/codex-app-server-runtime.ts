@@ -22,6 +22,28 @@ const CLIENT_EFFORTS = new Set<string>([
   "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
 ] satisfies ModelReasoningEffort[]);
 
+/**
+ * Codex's sandbox mounts a worktree's Git files read-only and its private home has no Git author, so each
+ * commit it tries is an approval, and the first one fails. The plane commits what a run leaves behind anyway.
+ */
+export const LEAVE_UNCOMMITTED = "Note from the control plane that runs you: leave your changes uncommitted in this folder. " +
+  "The control plane commits them when you finish. Do not run git add or git commit unless the request above asks for a commit.";
+
+/**
+ * What a profiled run used. Its thread is always new and serves this run alone, so the thread's total is
+ * the run's; `last` is only the latest model request. Same rule as the SDK path (`runUsage` in codex.ts):
+ * Codex's input includes cached reads, which are reported beside it and not counted.
+ */
+function freshThreadUsage(total: Record<string, unknown>): Record<string, unknown> | undefined {
+  const { inputTokens: input, outputTokens, cachedInputTokens: cached = 0 } = total;
+  if (typeof input !== "number" || typeof outputTokens !== "number" || typeof cached !== "number") return undefined;
+  return {
+    scope: "run", inputTokens: Math.max(0, input - cached), outputTokens, cachedInputTokens: cached,
+    cacheWriteInputTokens: total.cacheWriteInputTokens, reasoningOutputTokens: total.reasoningOutputTokens,
+    threadTotal: { inputTokens: input, cachedInputTokens: cached, outputTokens },
+  };
+}
+
 interface State {
   handle: RunHandle;
   queue: EventQueue<NormalizedEvent>;
@@ -120,7 +142,10 @@ export class CodexAppServerRuntime {
           : {}),
       },
     });
-    const turnResponse = await rpc.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: run.prompt }] });
+    const turnResponse = await rpc.request("turn/start", { threadId: thread.id, input: [
+      { type: "text", text: run.prompt },
+      ...(state.settings?.params.sandbox === "workspace-write" ? [{ type: "text", text: LEAVE_UNCOMMITTED }] : []),
+    ] });
     const turn = object(turnResponse.result?.turn);
     if (turnResponse.error) return this.finish(state, false, "Codex turn start failed", JSON.stringify(turnResponse.error));
     if (typeof turn.id !== "string") throw new Error("turn identity unavailable");
@@ -197,6 +222,10 @@ export class CodexAppServerRuntime {
         this.item(state, item);
         break;
       case "thread/tokenUsage/updated": {
+        if (state.settings) {
+          state.usage = freshThreadUsage(object(object(p.tokenUsage).total)) ?? state.usage;
+          break;
+        }
         const usage = object(object(p.tokenUsage).last);
         if (typeof usage.inputTokens === "number" && typeof usage.outputTokens === "number") {
           state.usage = {

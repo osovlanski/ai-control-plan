@@ -228,6 +228,8 @@ it.each(["verified", "verification failure", "cancel"])("Operator to native prof
       return;
     }
     expect(state).toBe("COMPLETED");
+    // The stand-in model reports 5 in and 3 out for each request, and the run counts all of them.
+    expect(sessionData.result.usage).toMatchObject({ inputTokens: 5 * model.count(), outputTokens: 3 * model.count(), accounting: "cumulative" });
     const sha = git("rev-parse", "task/" + taskId);
     expect(git("rev-parse", sha + "^")).toBe(base);
     expect(git("diff", "--name-only", base, sha)).toBe("sum.cjs\ntest.cjs");

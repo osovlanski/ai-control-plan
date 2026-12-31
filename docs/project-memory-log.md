@@ -2204,3 +2204,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - `need` on a row names what the mission needs now. A client sends it back with `laterUntil`, and a question that came up in between is refused (`need_changed`) instead of being put off unseen.
 - Changing it takes `tasks.arrange`, a new narrow grant that `commands.write` implies and that a remote session may hold. It opens these routes alone.
 - The notifier says nothing about a mission that is put off, and announces it when it is back.
+
+## 2026-12-31: Native Codex missions pass live, and their tokens are counted (PROPOSED)
+
+- The first two missions on `profiledCodex: true` passed on the host: an edit, a commit, the project's own check, an approval and a denial that held. The host executable had stayed at a version that OpenAI refuses for the configured models. It was the setup, not the transport.
+- The runs were recorded as 0 tokens. The profiled path declared `usageAccounting: "none"`, and it kept `tokenUsage.last`, one model request. Its thread is always new, so it now emits the thread's `total` once, without cached reads, and declares `cumulative`. The input transport can resume a thread and stays `none`. A token cap is still advisory, as on every adapter: no `usageReporting`.
+- The manifest is cached and a new release does not re-describe an unchanged CLI. After the install, run `aos runtimes sync <id>` once, or the old `none` stays.
+- Codex tried to commit by itself. The sandbox mounts a worktree's Git files read-only and the private home has no author, so that cost two approvals. The turn now carries a second text (`LEAVE_UNCOMMITTED`): the plane commits. The Git files stay read-only on purpose. A mission that asks for a commit still needs the approvals.
+- Run reviews on a separate SDK entry: a profiled entry cannot review.

@@ -139,10 +139,11 @@ export class CodexAdapter implements AgentAdapter {
       // M3: the SDK path delivers a profile's instructions but leaves ~/.codex visible
       // (`codexProvisioningPlan`). Only the dedicated app-server launcher isolates user config. Other fields
       // are the defaults an absent block already meant, so Prepare decides exactly as before.
-      // Usage: the SDK path emits the run's share once, so it is cumulative for the run. The
-      // app-server transport keeps the last model request's figure (`tokenUsage.last`), not the
-      // turn's, so it stays uncounted. No `usageReporting` contract: a token cap stays advisory.
-      harness: { usageAccounting: this.appServer ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
+      // Usage: the SDK path emits the run's share once, so it is cumulative for the run. So does the
+      // profiled app-server, whose thread is always new. The input transport can resume a thread and
+      // keeps the last model request's figure (`tokenUsage.last`), not the turn's, so it stays
+      // uncounted. No `usageReporting` contract: a token cap stays advisory.
+      harness: { usageAccounting: this.appServer && !this.options.profiledCodex ? "none" : "cumulative", toolGating: "none", approvalRelay: !!this.options.profiledCodex,
         processIsolation: "none", provisioning: this.options.profiledCodex ? "full" : this.appServer ? "none" : "partial",
         ...(this.canIsolateReview() ? { reviewIsolation: true, modelEffort: true } : {}),
         ...(this.options.profiledCodex ? { provisioningContractVersion: "codex-profile-v1", agentUser: !!this.options.agentLauncher } : {}) },
