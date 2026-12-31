@@ -1,4 +1,5 @@
 import type { ModelReadout, RoutingExplanation, TaskDetail } from "./api.js";
+import { modelIdentityView } from "./orbital.js";
 import { agentName } from "./shell/chat-turn.js";
 
 /** A model alias or ID as a person says it: `opus` is "Opus"; a full ID stays as it is. */
@@ -41,8 +42,9 @@ function observed(suggestion: string | undefined, assistantId: string, model: st
 /**
  * Why this model, from the source the plane recorded. The size and the clear rule come from the routing decision,
  * and only when it chose this assistant. Null when nothing recorded says why: it is never guessed.
+ * `ran` is false for a run that never said which model it used: then the line says only what was asked for.
  */
-export function modelWhy(assistantId: string, selection: ModelReadout | undefined, explanation: RoutingExplanation | undefined): ModelWhy | null {
+export function modelWhy(assistantId: string, selection: ModelReadout | undefined, explanation: RoutingExplanation | undefined, ran = true): ModelWhy | null {
   if (!selection) return null;
   const { selector, source } = selection;
   const who = agentName(assistantId);
@@ -65,7 +67,7 @@ export function modelWhy(assistantId: string, selection: ModelReadout | undefine
       return clear?.step === "first" ? say(`Clear task, so ${model} tries first. If the checks fail, ${modelName(clear.next?.selector ?? "a stronger model")} takes over.`)
         : clear ? say(`The checks failed on the first try, so ${model} takes over.`) : say(`${model} was chosen by the clear-task rule.`);
     case "task-size":
-      return size?.selector === selector ? say(`${sizeWord} task, so it runs on ${model}.`, rule) : say(`${model} was chosen by the size of the task.`);
+      return size?.selector === selector ? say(ran ? `${sizeWord} task, so it runs on ${model}.` : `${sizeWord} task, so ${model} was asked for.`, rule) : say(`${model} was chosen by the size of the task.`);
     case "default":
       if (!size || size.selector) return say(`${model} is ${who}'s default model.`);
       return size.small ? say(`${model} is ${who}'s default model.`, "The task is small, but this account does not offer the lighter model for it.")
@@ -77,9 +79,10 @@ export function modelWhy(assistantId: string, selection: ModelReadout | undefine
 type Run = Pick<TaskDetail["runs"][number], "assistant_id" | "started_at" | "modelIdentity">;
 
 /** Why a run asked for its model: its own recorded source, with the last decision that sent it to this agent before it started. */
-export function runModelWhy(run: Run | undefined, routing: ReadonlyArray<{ chosen: string | null; at: string; explanation: RoutingExplanation }>): ModelWhy | null {
+export function runModelWhy(run: Run | undefined, routing: ReadonlyArray<{ chosen: string | null; at: string; explanation: RoutingExplanation }>, observed = "Unknown"): ModelWhy | null {
   const identity = run?.modelIdentity;
   if (!run || !identity?.requestedSource) return null;
   const decision = routing.filter(r => r.chosen === run.assistant_id && Date.parse(r.at) <= Date.parse(run.started_at)).at(-1);
-  return modelWhy(run.assistant_id, { selector: identity.requestedSelector, source: identity.requestedSource, shadowSuggestion: identity.shadowSuggestion }, decision?.explanation);
+  return modelWhy(run.assistant_id, { selector: identity.requestedSelector, source: identity.requestedSource, shadowSuggestion: identity.shadowSuggestion }, decision?.explanation,
+    modelIdentityView(identity, observed).servedKnown);
 }

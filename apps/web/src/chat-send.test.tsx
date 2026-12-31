@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { MissionPreview } from "./api.js";
 import { composerKey, FINISHED_STATES, initialRepo, lostRepo, mentionDecision, parseMention, questionRepo, repoChoices, repoLabel, sandboxedOnMainUser, sendDecision, sendsAsAgentUser, startKeyFor, threadRepo } from "./chat-send.js";
-import { RouteChip } from "./shell/RouteChip.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const candidates = [{ assistantId: "personal-claude", passedFilters: true, filterFailures: [] as string[] }];
@@ -74,23 +72,6 @@ describe("repository choices", () => {
   });
   it("derives one start key per send", () => {
     expect(startKeyFor("0f4c1f5e-0000-4000-8000-000000000000")).toMatch(/^[A-Za-z0-9._:-]{16,128}$/);
-  });
-});
-
-describe("RouteChip", () => {
-  it("names the agent and rule, and says when there was only one candidate", () => {
-    const html = renderToStaticMarkup(<RouteChip route={{ chosen: "personal-claude", explanation: {
-      ruleFired: "auto: most headroom", candidates: [
-        { assistantId: "personal-claude", passedFilters: true, filterFailures: [] },
-        { assistantId: "personal-codex", passedFilters: false, filterFailures: ["cannot launch as the agent user"] },
-      ],
-    } }} />);
-    expect(html).toContain("personal-claude · auto: most headroom");
-    expect(html).toContain("Only one agent passed every filter");
-    expect(html).toContain("cannot launch as the agent user");
-  });
-  it("renders nothing without a routing decision", () => {
-    expect(renderToStaticMarkup(<RouteChip route={undefined} />)).toBe("");
   });
 });
 

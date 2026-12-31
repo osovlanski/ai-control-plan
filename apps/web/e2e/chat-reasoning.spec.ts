@@ -3,14 +3,14 @@
  * assistant whose `[FAKE:THINKING]` run emits a `message` with `kind: "reasoning"`, the shape the
  * Claude adapter forwards a thinking block as. No credentials and no quota spend.
  *
- * The thinking folds with the steps under "All details", labelled Thinking, and is never the reply.
+ * The thinking folds with the steps, as a step of its own kind, and is never the reply.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { boot, A, openAllDetails, type Harness } from "./harness.js";
+import { boot, A, type Harness } from "./harness.js";
 
 const THOUGHT = "The ask is small. I'll look at src first, make the change, then run the tests.";
 let root: string;
@@ -54,14 +54,12 @@ test("thinking folds with the steps, labelled, and the reply stays the agent's a
   await expect(reply).toContainText("Done — change applied and tests pass");
   await expect(reply).not.toContainText(THOUGHT);
 
-  await openAllDetails(page);
-  const steps = page.getByRole("complementary", { name: "How it got here" });
-  const thinking = steps.locator(".how-step-reasoning");
-  await expect(thinking.locator("summary")).toHaveText("Thinking");
-  await expect(thinking.getByText(THOUGHT)).toBeHidden();
-  await thinking.locator("summary").click();
+  // The thinking is a step of its own kind, folded to its first words; the agent's own earlier note is a step too.
+  await page.getByRole("button", { name: /Show steps/ }).click();
+  const thinking = page.locator(".live-step.is-thought");
+  await expect(thinking.getByText(THOUGHT)).toHaveCount(0);
+  await thinking.getByRole("button").click();
   await expect(thinking.getByText(THOUGHT)).toBeVisible();
-  // The agent's own earlier note is still a step, without the Thinking label.
-  await expect(steps.locator(".how-step-note")).toContainText("Planning the change");
+  await expect(page.locator(".live-step.is-note")).toContainText("Planning the change");
   if (process.env.REASONING_SHOT) await page.screenshot({ path: process.env.REASONING_SHOT, fullPage: true });
 });

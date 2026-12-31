@@ -17,6 +17,7 @@ import { failureWhy, useRunResult } from "./failure-why.js";
 import { runModelWhy } from "./model-why.js";
 import { TaskRouting } from "./TaskRouting.js";
 import { TaskEstimate } from "./TaskEstimate.js";
+import { TaskRoom } from "./TaskRoom.js";
 import { HeldPart } from "./HeldPart.js";
 import { TaskPlan } from "./TaskPlan.js";
 import { TaskProvenance } from "./TaskProvenance.js";
@@ -35,7 +36,7 @@ import { CompositionPanel } from "./Composition.js";
 import { VerificationChecks, VerificationVerdict } from "./VerificationChecks.js";
 import { Button, Card, StateBadge, tint, tokens } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
-import { latestRunVerification } from "./orbital.js";
+import { latestRunVerification, modelIdentityView, observedModel } from "./orbital.js";
 
 interface Notice {
   level: "info" | "warn";
@@ -365,7 +366,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const chapters = missionChapters({ steps, events, verification: told ? verification : null, summary: told ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
   const decision = routing.at(-1);
   const failure = state === "FAILED" ? failureWhy(failedResult, events, lastRun?.id, detail.attachedApps) : null;
-  const modelReason = runModelWhy(lastRun, routing);
+  const observed = observedModel(events, lastRun?.id);
+  const model = modelIdentityView(lastRun?.modelIdentity, observed);
+  const modelReason = runModelWhy(lastRun, routing, observed);
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
   const title = goalTitle(detail.goal);
   // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
@@ -705,6 +708,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
                   </li>)}</ul>
                 </Fold>
               )}
+              {detail.runs.length > 0 && <Fold title="Context and limits">
+                <TaskRoom taskId={taskId} assistants={detail.runs.map(r => r.assistant_id)} />
+              </Fold>}
               <Fold title={detail.runs.length ? "Estimate for another run" : "Estimate"} startOpen={!detail.runs.length}>
                 <TaskEstimate taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
               </Fold>
@@ -715,7 +721,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
             <>
               <dl className="identity-grid">
                 <div><dt>{lastRun ? "Ran on" : "Chosen"}</dt><dd>{lastRun?.assistant_id ?? decision?.chosen ?? "Not chosen yet"}</dd></div>
-                {lastRun && <div><dt>Model</dt><dd>{lastRun.modelIdentity?.resolvedModelId ?? "Not reported by the agent"}</dd></div>}
+                {lastRun && <div><dt>Model</dt><dd>{model.servedKnown ? model.served : "Not reported by the agent"}</dd></div>}
+                {lastRun?.modelIdentity?.requestedSelector && <div><dt>Model asked for</dt><dd>{lastRun.modelIdentity.requestedSelector}</dd></div>}
                 {modelReason && <div><dt>Why this model</dt><dd>{modelReason.short}{modelReason.detail && <span className="how-why">{modelReason.detail}</span>}</dd></div>}
                 {decision && <div><dt>Chosen by</dt><dd>{decision.explanation.userOverride ? "You" : "Agentic OS"}</dd></div>}
                 {others.length > 0 && <div><dt>Could also have run it</dt><dd>{others.map(c => c.assistantId).join(", ")}</dd></div>}
@@ -747,6 +754,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
               <Fold title="Where each run started from">
                 <TaskProvenance taskId={taskId} refreshKey={`${state}:${detail.runs.length}`} />
               </Fold>
+              {lastRun && <p className="fine-print">The request shown here is what Agentic OS recorded when you asked. It does not confirm that the agent received it.</p>}
             </>
           )}
 

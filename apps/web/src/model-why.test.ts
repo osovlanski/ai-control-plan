@@ -41,5 +41,9 @@ describe("why a model was chosen", () => {
     expect(runModelWhy(run, [])?.short).toBe("Opus is Claude's default model.");
     expect(runModelWhy({ ...run, modelIdentity: { ...identity, requestedSource: undefined } }, routing)).toBeNull();
     expect(runModelWhy(undefined, routing)).toBeNull();
+    // A run that never said which model it used is not told as if the model asked for had run.
+    const sized = [{ chosen: C, at: at(36), explanation: decided({ taskSize: { small: true, rule: "text-only", selector: "sonnet" } }) }], asked = { ...identity, requestedSelector: "sonnet", requestedSource: "task-size" as const };
+    expect(runModelWhy({ ...run, modelIdentity: asked }, sized)?.short).toBe("Small, low-risk task, so Sonnet was asked for.");
+    expect(runModelWhy({ ...run, modelIdentity: asked }, sized, "claude-sonnet-9")?.short).toBe("Small, low-risk task, so it runs on Sonnet.");
   });
 });

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { FakeAdapter, type FakeScript } from "@agent-plane/adapters";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, openAllDetails, type Harness } from "./harness.js";
+import { boot, openHow, type Harness } from "./harness.js";
 
 const CLAUDE = "personal-claude", CODEX = "personal-codex";
 const say = (text: string) => ({ type: "message" as const, summary: text.slice(0, 200), payload: { text } });
@@ -83,13 +83,14 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     await expect(page.locator(".live-facts")).toHaveText(/^Done · (under a second|\d+ seconds?)$/);
     await expect(page.locator(".live-agent")).toHaveText("Claude · fake-1");
 
-    await openAllDetails(page);
-    await expect(panel(page)).toContainText("It answered directly. No tools were used and no files changed.");
+    await openHow(page);
+    await expect(page.locator(".live-steps")).toContainText("It answered directly. No tools were used and no files changed.");
+    await expect(panel(page).getByRole("heading", { name: "Claude" })).toBeVisible();
     await expect(panel(page).getByRole("button", { name: "Close details" })).toBeFocused();
     await page.screenshot({ path: info.outputPath("details.png") });
     await page.keyboard.press("Escape");
     await expect(panel(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "All details", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "How it got here", exact: true })).toBeFocused();
   });
 }
 
@@ -133,7 +134,7 @@ test("when one agent fails and another finishes, the chat says so", async ({ con
   await start(null);
   const page = await open(context, await mission("Migrate the settings page [FAKE:FAIL]"), 1440, 900);
   await expect(page.locator(".chat-takeover")).toHaveText("Claude stopped before finishing, so Codex took over.");
-  await openAllDetails(page);
-  await expect(panel(page).getByRole("list", { name: "Steps" })).toContainText("Changed a file");
+  await openHow(page);
+  await expect(panel(page).locator(".how-chosen")).toHaveText("Claude stopped before finishing, so Codex took over.");
   await page.screenshot({ path: info.outputPath("takeover.png") });
 });
