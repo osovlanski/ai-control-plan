@@ -1938,6 +1938,15 @@ export class Orchestrator {
 
     switch (result.outcome) {
       case "completed": {
+        if (result.verification && !result.verification.passed) {
+          // An unattended agent task has nobody to answer a verification pause.
+          if (row.run_as === "agent") {
+            tx("FAILED", verificationNotice(result.verification.checks));
+          } else if (!await this.moveUpFromClear(taskId, sessionId, result)) {
+            tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
+          }
+          return;
+        }
         if (!result.checkpoint.committed && row.repo_path) {
           const saved = await this.savedWithoutCheckpoint(row);
           // A cancel or handoff during Git inspection still owns the task.
@@ -1948,16 +1957,7 @@ export class Orchestrator {
             return;
           }
         }
-        if (result.verification && !result.verification.passed && row.run_as === "agent") {
-          // An unattended agent-user task has nobody to answer a `verification_failed` pause: the attempt
-          // would hold the one slot for ever. It fails, and the per-item retry rule applies.
-          tx("FAILED", verificationNotice(result.verification.checks));
-        } else if (result.verification && !result.verification.passed) {
-          if (await this.moveUpFromClear(taskId, sessionId, result)) return;
-          tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
-        } else {
-          tx("COMPLETED");
-        }
+        tx("COMPLETED");
         return;
       }
       case "yielded": {
