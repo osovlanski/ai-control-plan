@@ -11,6 +11,7 @@ import { connect } from "../src/client.js";
 import { runRuntimes } from "../src/runtimes.js";
 import { runStatus } from "../src/status.js";
 import { runTask } from "../src/task.js";
+import { runVersion } from "../src/version.js";
 
 export const TWO_FAKES = "assistants:\n  fake-a:\n    provider: fake\n  fake-b:\n    provider: fake\n";
 
@@ -41,11 +42,11 @@ export async function bootPlane(yaml = TWO_FAKES): Promise<Plane> {
 export interface Run { code: number; out: string; err: string }
 
 /** `aos runtimes …` (or, with `group`, `aos task …` / `aos status …`) in-process, with the workspace env of `plane` and an optional fetch seam. */
-export async function aos(plane: Pick<Plane, "home" | "origin">, argv: string[], opts: { fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv; group?: "runtimes" | "task" | "status" } = {}): Promise<Run> {
+export async function aos(plane: Pick<Plane, "home" | "origin">, argv: string[], opts: { fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv; group?: "runtimes" | "task" | "status" | "version" } = {}): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
   const env = opts.env ?? { AGENT_PLANE_HOME: plane.home, AOS_API_URL: plane.origin };
-  const run = opts.group === "task" ? runTask : opts.group === "status" ? runStatus : runRuntimes;
+  const run = opts.group === "task" ? runTask : opts.group === "status" ? runStatus : opts.group === "version" ? runVersion : runRuntimes;
   const code = await (run as typeof runRuntimes)(argv, {
     connect: (capability, options) => connect(capability, { ...options, env, fetchImpl: opts.fetchImpl }),
     out: (t) => out.push(t),

@@ -330,7 +330,9 @@
 // 2.79 (additive, migration 080): a mission's place in the list, kept by the plane. `GET /api/mission-places` (`tasks.read`),
 // `PUT /api/mission-places/:id`, `PUT /api/mission-places` (done or not, for many) and `POST /api/mission-places/import` (the new `tasks.arrange`, implied by `commands.write`).
 // `GET /api/tasks` rows gain `place` and `need`. `PUT /api/pull-requests/:repo/:number/later` puts a waiting pull request off the same way. It never changes a mission, its state, its budget or whether it runs.
-export const CONTROL_PLANE_API_VERSION = "2.79";
+// 2.80 (additive, no migration): `GET /api/version` (`tasks.read`) says which version runs on this plane, when it was installed and
+// what the automatic update does next. Read only, from the plane's own checkout and the files of `setup/aos-deploy`.
+export const CONTROL_PLANE_API_VERSION = "2.80";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -398,6 +400,47 @@ export interface MissionPlacesDoneResult { places: Record<string, MissionPlace>;
 /** What one browser kept: ids oldest first, and `seen` from mission id to its `updatedAt`. Joined, never removing. */
 export interface MissionPlaceImport { pinned: string[]; done: string[]; seen: Record<string, string> }
 export interface MissionPlaceImportResult { joined: number; skipped: number }
+
+/** One merge into main: its pull request, and that pull request's title. */
+export interface VersionChange { pullRequest: number | null; title: string }
+/**
+ * What the automatic update does now. `current`: nothing newer. `coming`: it installs by itself. `installing`: it is being switched or
+ * watched. `needs-you`: it was left to itay. `failed`: the newest try did not go live. `off`: itay turned it off.
+ */
+export type VersionUpdateState = "current" | "coming" | "installing" | "needs-you" | "failed" | "off";
+export interface VersionUpdates {
+  state: VersionUpdateState;
+  /** The newest look at main, and whether looks that should have happened did not. */
+  checkedAt: string | null;
+  late: boolean;
+  /** The number main has now; the same as the installed one when nothing is newer. Null when it cannot be told. */
+  number: number | null;
+  /** What main has and this plane does not, newest first, and how many more there are. */
+  changes: VersionChange[];
+  more: number;
+  /** `coming`: not before this time. Null when the run has not said yet. */
+  notBefore: string | null;
+  /** `needs-you`: the deploy tool's own short words, such as `deps`, `host` or `disk`. */
+  reasons: string[];
+  /** `failed`: when, and whether it had gone live and was taken back. */
+  failedAt: string | null;
+  wentBack: boolean;
+  /** No update installs by itself until itay allows it again: he said so, or a release was taken back. */
+  paused: boolean;
+}
+/** `GET /api/version` (2.80). */
+export interface InstalledVersion {
+  /** How many merges main had at the commit that runs, so each merge adds one. Null without the full history. */
+  number: number | null;
+  commit: string | null;
+  installedAt: string | null;
+  /** `record`: the deploy tool wrote it down. `build`: it did not, so this is when the release was built. */
+  timeFrom: "record" | "build" | null;
+  /** The newest merge in it. */
+  newest: VersionChange | null;
+  /** Null where no automatic update is set up. */
+  updates: VersionUpdates | null;
+}
 
 /** The credential the MCP service holds (docs/adr/mcp-connector.md D-C): read, create, start. Nothing else. */
 export const MCP_CREDENTIAL_CAPABILITIES = ["tasks.read", ...TASK_COMMAND_CAPABILITIES] as const;

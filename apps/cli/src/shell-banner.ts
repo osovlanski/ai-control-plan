@@ -1,7 +1,3 @@
-import { createRequire } from "node:module";
-
-const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
-
 // One character per terminal cell. The gorilla faces forward and holds the
 // banana up to its mouth with the hand on the viewer's right.
 const gorilla = [
@@ -24,8 +20,9 @@ const palette: Record<string, { color: number; glyph: string }> = {
   y: { color: 220, glyph: "◆" },
 };
 
-export function shellBanner(columns: number, color: boolean): string {
-  const title = `Agentic OS v${version}`;
+/** `version` is what the plane says about itself; without an answer the banner names no version. */
+export function shellBanner(columns: number, color: boolean, version?: string): string {
+  const title = `Agentic OS${version ? ` ${version}` : ""}`;
   const subtitle = "Mission shell";
   const compact = `${title}\n${subtitle}`;
   const width = gorilla[0]!.length;

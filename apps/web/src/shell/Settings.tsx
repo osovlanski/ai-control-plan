@@ -8,6 +8,7 @@ import { agentSeats, splitSeats } from "./agent-room.js";
 import { whenWords } from "./day-clock.js";
 import { MISSION_SCHEDULED_PATH } from "./routes.js";
 import { partitionSchedules } from "./schedule-view.js";
+import { VersionCard } from "./VersionCard.js";
 import { Vessel } from "./Vessel.js";
 
 /**
@@ -93,6 +94,7 @@ export function Settings({ workspace, error }: { workspace: Workspace | null; er
   return <section className="settings-page" aria-label="Settings">
     <h1>Settings</h1>
     <div className="settings-grid">
+      <VersionCard />
       <section className="settings-card settings-colour" aria-labelledby="settings-appearance">
         <h2 id="settings-appearance">Colour</h2>
         <ThemePicker />

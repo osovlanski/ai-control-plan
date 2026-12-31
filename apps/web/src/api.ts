@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -964,6 +964,7 @@ export const api = {
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
   cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
   cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
+  version: () => req<InstalledVersion>("/api/version"),
   waitingPulls: () => req<WaitingPulls>("/api/pull-requests/waiting"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),

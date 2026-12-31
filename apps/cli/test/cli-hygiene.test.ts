@@ -218,7 +218,7 @@ describe("aos status against a real plane", () => {
     expect(body["/api/meta"]).toEqual((await plane.built.app.inject({ method: "GET", url: "/api/meta", headers: auth })).json());
     expect(body.degraded).toEqual([]);
     const text = await aos(plane, [], { group: "status" });
-    expect(text.out).toMatch(/^Plane ok · workspace personal · API /);
+    expect(text.out).toMatch(/^Plane ok · version \S.* · workspace personal · API /);
     expect(text.out).toContain("Assistants: fake-a, fake-b");
     expect((await aos(plane, ["extra"], { group: "status" })).code).toBe(2);
     // A boot that never arms the scheduler is degraded, and says so.

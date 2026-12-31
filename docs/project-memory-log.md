@@ -2212,3 +2212,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The manifest is cached and a new release does not re-describe an unchanged CLI. After the install, run `aos runtimes sync <id>` once, or the old `none` stays.
 - Codex tried to commit by itself. The sandbox mounts a worktree's Git files read-only and the private home has no author, so that cost two approvals. The turn now carries a second text (`LEAVE_UNCOMMITTED`): the plane commits. The Git files stay read-only on purpose. A mission that asks for a commit still needs the approvals.
 - Run reviews on a separate SDK entry: a profiled entry cannot review.
+
+## 2026-12-31: The site and `aos version` say which version runs, and since when (PROPOSED)
+
+- `GET /api/version` (`tasks.read`, API 2.80) gives the installed version, when it was installed, the newest merge in it, and what the automatic update does next. The account menu, Settings, `aos version`, `aos status` and the banner of `aos shell` show it. The words are in `packages/core/src/version-words.ts`, once for both.
+- The version is the number of merges main had (`git rev-list --count --first-parent`), so each merge adds one and nobody maintains it. A pull request's number does not work: #733 was merged before #732. Without the full history there is no number, only the commit.
+- The plane only reads what `setup/aos-deploy` leaves behind: `deployments/index.jsonl`, `in-progress.json`, `~/.cache/aos-deploy` (`main.git`, `announced`, `waiting`, `refused`, `blocked`) and the freeze file. That tool did not change, so nothing has to be installed again on the box. `apps/api/test/installed-version.test.ts` drives the real tool: change one of those files and it fails.
+- `refused` stays after its reason is gone. It counts only while it names the release that runs and there is no `waiting`.
+- A release that was put there by hand is not in the record. It shows "Built" and the time of its build.

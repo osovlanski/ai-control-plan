@@ -63,7 +63,7 @@ it("selects a mission, cancels live follow, returns to the list and exits", asyn
   try {
     await see("Mission [number, i inbox, r refresh, q quit]");
     await see(taskId);
-    await see("Agentic OS v");
+    await see("Agentic OS");
     await see("Mission shell");
     input.write("i\r");
     await see("Session input is disabled.");
@@ -131,7 +131,7 @@ it("handles operator commands and refuses escapes without creating a task", asyn
     shell.write("/help");
     await shell.see("/missions              list recent missions");
     shell.write("/status");
-    await shell.see("Plane DEGRADED · workspace personal");
+    await shell.see("· workspace personal");
     await shell.see("the scheduler is enabled but not armed");
     shell.write("/inbox");
     await shell.see("Missions needing attention");

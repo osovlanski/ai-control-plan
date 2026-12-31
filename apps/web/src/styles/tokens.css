@@ -114,6 +114,7 @@
 .status-waiting { --status: var(--status-waiting); }
 .status-failed { --status: var(--status-failed); }
 .status-idle { --status: var(--status-idle); }
+.status-scheduled { --status: var(--status-scheduled); }
 .status-dot {
   display: inline-block;
   flex: 0 0 auto;

@@ -13,6 +13,28 @@
 .settings-page .settings-fine { font-size: 14px; color: var(--text-3); }
 .settings-colour { grid-column: 1 / -1; }
 
+/* The versions as glass layers. The layer above the others is not installed yet. */
+.settings-version { --layer: 112px; grid-column: 1 / -1; display: grid; grid-template-columns: var(--layer) minmax(0, 1fr); align-items: center; gap: 14px; }
+.settings-version > * { width: 100%; }
+.version-layers { position: relative; height: calc(var(--layer) * 1.02); }
+.version-layers img { position: absolute; left: 0; width: var(--layer); }
+.version-layers img:nth-child(1) { top: 40%; opacity: .35; }
+.version-layers img:nth-child(2) { top: 33%; opacity: .6; }
+.version-layers img:nth-child(3) { top: 26%; }
+.version-layers .is-next { top: -3%; filter: drop-shadow(0 12px 10px var(--shadow)); }
+.version-layers.is-failed .is-next { filter: grayscale(1); opacity: .5; rotate: -7deg; }
+.version-layers .is-bead { top: 13%; left: 38.5%; width: 23%; }
+.settings-card .version-number { font-size: 50px; font-weight: 700; line-height: 1.05; letter-spacing: -.02em; color: var(--text); }
+.settings-card .version-at { margin-top: 6px; font-size: 15px; color: var(--text); }
+.version-now .settings-fine { margin-top: 4px; }
+.version-facts { display: grid; grid-column: 1 / -1; gap: 16px; }
+.version-facts > div { padding-left: 16px; border-left: 2px solid var(--line-strong); }
+.version-facts h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+.version-facts h3 code { font: 13px var(--font-mono); color: var(--text-3); }
+.version-facts .status-dot { flex: none; margin: 0; }
+.settings-card .version-change { font-size: 16px; line-height: 1.4; }
+.version-facts .settings-fine { margin-top: 3px; }
+
 .theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; width: 100%; margin: 0; padding: 4px 0 0; border: 0; }
 .theme-picker label { position: relative; display: grid; justify-items: center; gap: 12px; padding: 6px 0; border-radius: 20px; font-size: 15px; text-align: center; cursor: pointer; }
 .theme-picker input { position: absolute; opacity: 0; pointer-events: none; }
@@ -41,7 +63,11 @@
 @container (min-width: 760px) {
   .settings-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .settings-card { grid-column: span 2; }
-  .settings-colour { grid-column: 1 / -1; }
+  .settings-colour, .settings-version { grid-column: 1 / -1; }
+  .settings-version { --layer: 200px; grid-template-columns: var(--layer) minmax(0, 1fr) minmax(0, 1.25fr); gap: 8px 30px; }
+  .settings-card .version-number { font-size: 64px; line-height: 1; }
+  .settings-card .version-at { margin-top: 8px; font-size: 18px; }
+  .version-facts { grid-column: auto; }
   .settings-agents, .settings-more { grid-column: span 4; }
 }
 @media (max-width: 760px) {

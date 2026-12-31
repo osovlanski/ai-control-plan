@@ -285,6 +285,7 @@ const PROCESSES: Record<string, Site> = {
   "modules/exit-evidence.ts": [1, "LOCAL", "watches and stops processes"],
   "modules/harness/provider-processes.ts": [1, "LOCAL", "watches processes"],
   "modules/harness/workspace-authority.ts": [1, "SESSION", "a running session's own commands"],
+  "modules/installed-version.ts": [1, "READ", "local Git only: this checkout and the deploy tool's copy of main; nothing is fetched"],
   "modules/publications.ts": [1, "PORT", "the Git port; its push is guarded by C2c-2"],
   "modules/run-version.ts": [1, "LOCAL", "`--version` only"],
   "modules/task-diff.ts": [1, "LOCAL", "reads the local repository"],

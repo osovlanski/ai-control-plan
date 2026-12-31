@@ -39,7 +39,7 @@ describe("api server", () => {
     const res = await app.inject({ method: "GET", url: "/api/meta", headers: bearer() });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      apiVersion: "2.79",
+      apiVersion: "2.80",
       eventVersion: "1.0",
       authRequired: true,
       capabilities: [

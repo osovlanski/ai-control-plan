@@ -119,6 +119,12 @@
   background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer;
 }
 .os-user-menu-list [role="menuitem"]:hover, .os-user-menu-list [role="menuitem"]:focus-visible { background: var(--surface-2); outline: none; }
+.os-user-text .os-user-version { display: flex; align-items: center; gap: 8px; padding-left: 3px; font-size: 13px; }
+.os-user-version .status-dot, .os-user-installed .status-dot { flex: 0 0 auto; margin: 0; }
+.os-user-menu-list .os-user-installed { display: grid; gap: 2px; margin-bottom: 4px; padding: 10px; background: var(--surface-2); line-height: 1.35; }
+.os-user-menu-list .os-user-installed strong { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+.os-user-menu-list .os-user-installed span { color: var(--text-2); }
+.os-user-menu-list .os-user-installed:hover, .os-user-menu-list .os-user-installed:focus-visible { outline: 1px solid var(--line-strong); outline-offset: -1px; }
 .os-user-menu-list .os-user-signout { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-1) var(--r-1); }
 .os-user-menu.is-compact { display: none; position: relative; }
 @media (max-width: 760px) {
