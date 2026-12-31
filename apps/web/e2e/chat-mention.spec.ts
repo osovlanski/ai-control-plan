@@ -154,7 +154,7 @@ test("An unknown mention is refused in the composer before any request", async (
   expect(tasksWith("Explain the retry policy")).toHaveLength(0);
 });
 
-test("with an agent user, a named sandboxed Codex starts as the main user and every other send still asks for the agent user", async ({ context }, info) => {
+async function agentWorkspace() {
   await h.close();
   h = await boot(4321, "chat-mention-lane", {
     [A]: { provider: "fake", options: { agentUser: true } }, [B]: { provider: "fake" }, [CODEX]: { provider: "openai", options: { profiledCodex: true } },
@@ -166,6 +166,10 @@ test("with an agent user, a named sandboxed Codex starts as the main user and ev
     config.composer.enabled = true;
     config.composer.policy.permitAmbient = true;
   }, new Map([[CODEX, new SandboxedCodex(CODEX, undefined, { harness: "codex" })]]));
+}
+
+test("with an agent user, a named sandboxed Codex starts as the main user and every other send still asks for the agent user", async ({ context }, info) => {
+  await agentWorkspace();
   const { page, shell, goal } = await composer(context);
   const asked: unknown[] = [];
   page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/tasks/preview") asked.push((r.postDataJSON() as { runAs?: string }).runAs ?? "main user"); });
@@ -188,4 +192,69 @@ test("with an agent user, a named sandboxed Codex starts as the main user and ev
   expect(h.db.prepare("SELECT run_as FROM tasks WHERE id = ?").get(task!.id)).toEqual({ run_as: null });
   await page.screenshot({ path: info.outputPath("codex-started.png") });
   expect(asked).toEqual(["agent", "main user"]);
+});
+
+test("Send uses the workspace read at send time and stops if it is unreadable", async ({ context }, info) => {
+  await agentWorkspace();
+  let readable = false;
+  await context.route("**/api/workspace", route => readable
+    ? route.fulfill({ json: { execution: { agentUser: true }, repoAllowlist: ["/fixture/chat"] } })
+    : route.fulfill({ body: "unreadable" }));
+  const { page, shell, goal } = await composer(context);
+  const writes = countWrites(page);
+  const previews: unknown[] = [];
+  page.on("request", r => { if (r.url().endsWith("/api/tasks/preview")) previews.push(r.postDataJSON()); });
+  await goal.fill("Explain the scheduler");
+  await goal.press("Enter");
+  await expect.soft(shell.getByRole("alert")).toContainText("Could not read the workspace");
+  expect.soft(previews).toHaveLength(0);
+  await shell.locator("form").screenshot({ path: info.outputPath("workspace-unreadable.png") });
+  readable = true;
+  await goal.fill("Explain the scheduler again");
+  const request = page.waitForRequest("**/api/tasks/preview");
+  await goal.press("Enter");
+  expect((await request).postDataJSON()).toMatchObject({ repoPath: "/fixture/chat", runAs: "agent" });
+  expect(writes).toEqual({ create: 0, start: 0 });
+});
+
+for (const mode of ["changed", "unreadable"] as const) {
+  test(`Send rechecks the ${mode} Codex manifest before granting the exception`, async ({ context }) => {
+    await agentWorkspace();
+    const { page, shell, goal } = await composer(context);
+    await pickRepository(shell, repo);
+    await goal.fill(`@${CODEX} Review the parser`);
+    await expect(shell).toContainText("runs as your main user");
+    await page.route("**/api/assistants", route => route.fulfill(mode === "changed"
+      ? { json: [{ id: CODEX, provider: "openai", enabled: true, manifest: null }] }
+      : { body: "unreadable" }));
+    const preview = page.waitForRequest("**/api/tasks/preview");
+    await goal.press("Enter");
+    expect((await preview).postDataJSON().runAs).toBe("agent");
+    await expect(shell).not.toContainText("runs as your main user");
+    await expect(shell.getByRole("alert")).toContainText("cannot launch as the agent user");
+    expect(tasksWith("Review the parser")).toHaveLength(0);
+  });
+}
+
+test("switching away from Codex on a stopped Send restores the agent user", async ({ context }) => {
+  await agentWorkspace();
+  const { page, shell, goal } = await composer(context);
+  await pickRepository(shell, repo);
+  await page.route("**/api/tasks/preview", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.estimate.estimate.spend.billing = "api";
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await goal.fill(`@${CODEX} Review the parser`);
+  await goal.press("Enter");
+  const proposal = shell.getByRole("region", { name: "Routing recommendation" });
+  await expect(proposal.getByRole("alert")).toContainText("Paid runs");
+  await proposal.locator("summary").filter({ hasText: "Technical details" }).click();
+  await proposal.locator("summary").filter({ hasText: "Routing evidence" }).click();
+  const preview = page.waitForRequest("**/api/tasks/preview");
+  await proposal.getByRole("button", { name: `Compose on ${A} instead` }).click();
+  expect((await preview).postDataJSON()).toMatchObject({ on: A, runAs: "agent" });
+  await expect(shell).not.toContainText("runs as your main user");
+  await expect(proposal).toContainText(`Composed on ${A}`);
 });

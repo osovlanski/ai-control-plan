@@ -116,9 +116,9 @@ it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode
     expect(model.count()).toBe(commands.length + (mode === "complete" ? 1 : 0));
     // The stand-in model reports 5 in and 3 out for each request; the run counts all of them.
     if (mode === "complete") {
-      expect(events.filter(e => e.type === "usage.updated" && e.payload?.scope === "run").map(e => e.payload)).toMatchObject([
-        { inputTokens: 5 * model.count(), outputTokens: 3 * model.count() },
-      ]);
+      expect(events.filter(e => e.type === "usage.updated" && e.payload?.scope === "run").at(-1)?.payload).toMatchObject({
+        inputTokens: 5 * model.count(), outputTokens: 3 * model.count(),
+      });
     }
     if (mode === "cancel") {
       expect(events.at(-1)?.summary).toBe("Run cancelled");

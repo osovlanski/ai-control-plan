@@ -91,7 +91,8 @@ it.each(["verified", "verification failure", "cancel"])("Operator to native prof
     git("commit", "-qm", "reproduce subtraction bug");
     const base = git("rev-parse", "HEAD");
 
-    const commands = mode === "cancel" ? [gate] : [gate, gate, ...edits];
+    // Complete one read before cancellation. Codex has not reported the pending tool request yet.
+    const commands = mode === "cancel" ? [edits[0]!, gate] : [gate, gate, ...edits];
     model = await loopbackModel(commands);
     const url = model.url;
     const binary = codexSdkBinary();
@@ -203,7 +204,9 @@ it.each(["verified", "verification failure", "cancel"])("Operator to native prof
       });
       expect(git("rev-parse", "task/" + taskId)).toBe(base);
       expect(event("verification.result")).toBeUndefined();
-      expect(model.count()).toBe(1);
+      expect(model.count()).toBe(2);
+      expect(events.filter(e => e.type === "usage.updated" && e.payload?.scope === "run").map(e => e.payload?.inputTokens)).toContain(5);
+      expect(cancelled.result.usage).toMatchObject({ inputTokens: 5, outputTokens: 3, accounting: "cumulative" });
       return;
     }
 

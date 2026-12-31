@@ -267,6 +267,27 @@ describe("profiled Codex", () => {
     notify("turn/completed",{turn:{id:"turn",status:"completed"}});
     await pump;
   });
+  it.each(["cancel", "limit"])("reports profiled usage before the harness stops reading on %s", async stop => {
+    threadFields = approved;
+    const adapter = owner();
+    const handle = await adapter.start(spec);
+    const events: NormalizedEvent[] = [];
+    const pump = (async () => { for await (const e of adapter.events(handle)) events.push(e); })();
+    await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
+    const total = { inputTokens: 120, cachedInputTokens: 20, outputTokens: 8 };
+    notify("thread/tokenUsage/updated", { turnId: "turn", tokenUsage: { total } });
+    if (stop === "limit") {
+      notify("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300 }, rateLimitReachedType: "rate_limit_reached" } });
+    } else {
+      notify("item/started", { item: { type: "commandExecution", command: "true" } });
+    }
+    await adapter.cancel(handle);
+    await pump;
+    expect(events.slice(0, 3).map(e => e.type)).toEqual(["run.started", "usage.updated", stop === "limit" ? "limit.hit" : "tool.started"]);
+    expect(events[1]?.payload).toMatchObject({ scope: "run", inputTokens: 100, outputTokens: 8, cachedInputTokens: 20 });
+    expect(events.filter(e => e.type === "usage.updated")).toHaveLength(1);
+  });
+
   it("counts the thread's total, not the last request, and without cached reads", async () => {
     threadFields = approved;
     const adapter = owner();
@@ -283,7 +304,7 @@ describe("profiled Codex", () => {
     notify("turn/completed", { turn: { id: "turn", status: "completed" } });
     await pump;
     const counted = events.filter(e => e.type === "usage.updated").map(e => e.payload);
-    expect(counted).toEqual([{
+    expect(counted).toEqual([expect.objectContaining({ inputTokens: 1000, outputTokens: 50 }), {
       scope: "run", inputTokens: 1600, outputTokens: 80, cachedInputTokens: 900, cacheWriteInputTokens: 0, reasoningOutputTokens: 1,
       threadTotal: { inputTokens: 2500, cachedInputTokens: 900, outputTokens: 80 },
     }]);

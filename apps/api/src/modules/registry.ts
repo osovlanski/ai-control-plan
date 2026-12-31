@@ -83,6 +83,7 @@ export class Registry {
       const profiled = cfg.options?.profiledCodex === true;
       const agent = profiled && cfg.options?.profiledCodexAgentUser === true && !!this.config.execution.agentUser;
       if (profiled !== (manifest.harness?.provisioningContractVersion === "codex-profile-v1") ||
+          (profiled && manifest.harness?.usageAccounting !== "cumulative") ||
           agent !== (manifest.harness?.agentUser === true)) return null;
     }
     return manifest;
