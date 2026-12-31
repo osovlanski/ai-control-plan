@@ -1,3 +1,4 @@
+/* global process, URL, Buffer, performance, fetch, AbortSignal, console */
 /**
  * Asks Jev how large each request in cases.jsonl is, and keeps the answers. One request per case, no retry,
  * at most 60. Prints and stores no key and no vendor message. The labels are never sent.

@@ -162,3 +162,40 @@ describe("the size of a task", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
+
+describe("the size by meaning, when a judge answered", () => {
+  const easy = { level: "trivial", highStakes: false } as const;
+  const at = (goal: string, judged: object, more: object = {}) => sizeOf({ goal, constraints: [], profile: "auto", judged: judged as never, ...more });
+
+  it("reads no word of the request", () => {
+    const question = "Explain in one short sentence why 2 + 3 = 5. Do not use tools, inspect files, or modify anything.";
+    expect(sizeOf({ goal: question, constraints: [], profile: "auto" }).size).toBe("normal");
+    expect(at(question, easy)).toEqual({ size: "small", rule: "judged" });
+    expect(at("What does the word performance mean?", easy)).toEqual({ size: "small", rule: "judged" });
+    const race = "How can two workers claim the same job even though each takes a lock first?";
+    expect(sizeOf({ goal: race, constraints: [], profile: "auto" }).size).toBe("small");
+    expect(at(race, { level: "large" })).toEqual({ size: "hard", rule: "judged" });
+  });
+
+  it.each([["small", "normal"], ["moderate", "normal"], ["large", "hard"], ["architectural", "hard"]])("%s is %s", (level, size) =>
+    expect(at("Add a filter", { level, highStakes: false })).toEqual({ size, rule: "judged" }));
+
+  it("holds a small task at normal unless the judge said that a mistake is easy to undo", () => {
+    expect(at("Fix it", { level: "trivial", highStakes: true })).toEqual({ size: "normal", rule: "judged-high-stakes" });
+    expect(at("Fix it", { level: "trivial" })).toEqual({ size: "normal", rule: "judged-high-stakes" });
+    expect(at("Fix it", easy, { profile: "best-quality" })).toEqual({ size: "normal", rule: "quality-profile" });
+  });
+
+  it("takes the larger size when the judge saw only part of the request", () => {
+    expect(at("yes, do it", { ...easy, partial: true })).toEqual({ size: "normal", rule: "not-shown-small" });
+    expect(at("Fix the typo in the header", { ...easy, partial: true }).size).toBe("small");
+    expect(at("Fix the typo in the header", { level: "large", partial: true }).size).toBe("hard");
+  });
+
+  it("still moves up one size on what the work showed, and leaves an approved plan's part alone", () => {
+    expect(sizeOf({ goal: "Fix it", constraints: [], profile: "auto", judged: easy }, "checks-failed")).toEqual({ size: "normal", rule: "checks-failed" });
+    expect(sizeOf({ goal: "Fix it", constraints: [], profile: "auto", judged: { level: "moderate" } }, "checks-failed")).toEqual({ size: "hard", rule: "checks-failed" });
+    expect(at("Fix the typo in the header", { level: "large" }, { planPart: true }).size).toBe("small");
+    expect(sizeOfReview({ goal: "Fix it", constraints: [], profile: "auto", judged: easy })).toEqual({ size: "normal", rule: "review" });
+  });
+});

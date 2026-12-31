@@ -16,7 +16,7 @@ describe("why a model was chosen", () => {
     expect(modelWhy(C, { selector: null, source: "default" }, undefined)?.short).toBe("No model was asked for, so Claude picks its own.");
   });
   it("explains each size rule in words", () => {
-    const rules: Record<SizedTask["rule"], true> = { "says-small": true, "mechanical-edit": true, "text-only": true, "plain-question": true, "one-named-file": true, "quality-profile": true, "long-request": true, "high-risk": true, "sensitive-area": true, "wide-or-hard": true, "several-jobs": true, "not-shown-small": true, "hard-work": true, review: true, "checks-failed": true, "context-full": true, "review-asked": true };
+    const rules: Record<SizedTask["rule"], true> = { "says-small": true, "mechanical-edit": true, "text-only": true, "plain-question": true, "one-named-file": true, "quality-profile": true, "long-request": true, "high-risk": true, "sensitive-area": true, "wide-or-hard": true, "several-jobs": true, "not-shown-small": true, "hard-work": true, review: true, "checks-failed": true, "context-full": true, "review-asked": true, judged: true, "judged-high-stakes": true };
     for (const rule of Object.keys(rules)) expect(modelWhy(C, picked("default"), decided({ taskSize: { ...normal, rule } }))?.detail, rule).toMatch(/^[A-Z].+\.$/);
     expect(modelWhy(C, picked("default"), decided({ taskSize: { ...normal, rule: "a-later-rule" } }))?.detail).toBe("");
   });

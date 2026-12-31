@@ -22,6 +22,8 @@ const SIZE_RULES: Record<string, string> = {
   "several-jobs": "It asks for more than one thing, so it does not count as small.",
   "not-shown-small": "Nothing in the request shows that it is small.",
   "hard-work": "Its words point to work that needs more thinking.",
+  judged: "The size was read from what the request means.",
+  "judged-high-stakes": "It looks small, but a mistake in it could be hard to undo, so it does not count as small.",
   review: "It reviews other work.",
   "checks-failed": "Checks failed on earlier work here, so it moved up one size.",
   "context-full": "An earlier run filled its context, so it moved up one size.",
