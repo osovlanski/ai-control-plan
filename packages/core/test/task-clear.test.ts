@@ -426,7 +426,7 @@ describe("the clear label in a routing decision", () => {
     expect(shadowTaskClear({ ...input, harness: "codex", rule: { failedFirst: true } })).not.toHaveProperty("choice");
   });
   it.each([
-    ["another rule holds it", { rule: { held: "small-task-rule" as const } }, "small-task-rule"],
+    ["another rule holds it", { rule: { held: () => "small-task-rule" as const } }, "small-task-rule"],
     ["the model that takes over is not offered", { offered: ["sonnet"], rule: {} }, "next-model-not-offered"],
     ["Sonnet is not offered", { offered: ["opus"], rule: {} }, undefined],
     ["a person picked the model", { free: false, rule: {} }, undefined],

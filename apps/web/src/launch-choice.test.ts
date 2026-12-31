@@ -27,6 +27,8 @@ describe("who would run it, before it starts", () => {
     const clear = (choice: object) => ({ ...explain(planned), taskSize: { small: false, size: "hard" as const, rule: "checks-failed" }, taskClear: { clear: true, choice } }) as unknown as RoutingExplanation;
     const first = clear({ step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
     expect(launchChoice(first, "personal-claude", "sonnet", true)).toMatchObject({ headline: "Claude · Sonnet · medium effort", note: "Clear task, so Sonnet tries first. If the checks fail, Opus takes over." });
+    const checked = clear({ basis: "project-checks", step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
+    expect(launchChoice(checked, "personal-claude", "sonnet", true).note).toBe("This project has checks, so Sonnet tries first. If the checks fail, Opus takes over.");
     expect(launchChoice(first, "personal-claude", "opus", true).note).toBeNull(); // another rule outranked it
     expect(launchChoice(clear({ step: "after-failed-checks", selector: "opus", effort: "medium" }), "personal-claude", "opus", true))
       .toMatchObject({ headline: "Claude · Opus · medium effort", note: "The checks failed on the first try, so Opus takes over." });

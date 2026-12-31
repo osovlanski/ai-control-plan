@@ -106,6 +106,19 @@ describe("the size of a task by its meaning", () => {
   });
 });
 
+it("decides which tasks start on Sonnet when the project has checks: a normal one does, one it calls large does not", async () => {
+  for (const [level, selector, effort] of [["moderate", "sonnet", "medium"], ["large", "opus", "high"]] as const) {
+    await boot(jev(level));
+    Object.assign(rig!.config.models, { clearTaskRule: "with-checks" }); rig!.config.models.selection.applyEffort = true; rig!.config.execution.harnessModes.single = true;
+    writeFileSync(join(rig!.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "node -e 0" } }));
+    const explanation = await routed(await create("Make the date screen nicer to use and handle the empty case", { repoPath: rig!.repo }));
+    expect(explanation.modelSelection.selector, level).toBe(selector);
+    if (level === "large") expect(explanation.taskClear).toMatchObject({ shadow: true, held: "hard-task" });
+    expect(explanation.taskClear.choice?.effort ?? explanation.modelRecommendation.effortPlan.level).toBe(effort);
+    await rig!.built.orchestrator.shutdown(); await rig!.close(); rig = undefined;
+  }
+});
+
 it("applied needs the key reference, like shadow", () => {
   const home = mkdtempSync(join(tmpdir(), "size-judge-"));
   const load = (extra = "") => {

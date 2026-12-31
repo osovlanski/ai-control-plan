@@ -346,9 +346,12 @@
 // 2.85 (additive, migration 085): a followed mission's failed checks are fixed, at most three times and within what the mission may
 // spend. A try is a new mission in the same chat, by the same agent, from the commit that was pushed; its `follow` read answers with
 // the mission it belongs to. `follow` gains `tries` and `fix`, and the reasons `fix_failed`, `fix_changed_nothing`, `tries_used`, `budget_used`.
-// 2.86 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
+// 2.86 (additive, no migration): with `models.clearTaskRule: with-checks` (off by default) a normal task that is not clear starts on
+// the lighter model too, when the project's checks will judge it. `taskClear.choice.basis` is then `project-checks`, and
+// `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
+// 2.87 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
 // `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
-export const CONTROL_PLANE_API_VERSION = "2.86";
+export const CONTROL_PLANE_API_VERSION = "2.87";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -490,7 +493,7 @@ export type MissionFollowReason =
   | "ready" | "checks_failed" | "no_github_checks"
   | "still_draft"
   | "fix_failed" | "fix_changed_nothing" | "tries_used" | "budget_used";
-/** On a row of the mission list (2.86), only while the followed mission waits for the owner. */
+/** On a row of the mission list (2.87), only while the followed mission waits for the owner. */
 export interface MissionFollowTurn { reason: MissionFollowReason; tries?: number; pullRequest?: { repo: string; number: number; url: string } }
 /** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
 export interface MissionFollow {

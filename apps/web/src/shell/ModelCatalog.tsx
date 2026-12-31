@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, type CatalogModel, type ClearTaskStatus, type ModelPriceProposal, type SizeTableRecheck } from "../api.js";
 import { Button, Card } from "../ui.jsx";
-import { clearTaskNote, currentScores, latestPrice, modelName, priceText, scoreCredits, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
+import { checkedTaskNote, clearTaskNote, currentScores, latestPrice, modelName, priceText, scoreCredits, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
 
 const day = (iso: string) => iso.slice(0, 10);
 const None = ({ what }: { what: string }) => <span className="model-none"><span aria-hidden="true">—</span><span className="sr-only">{what}</span></span>;
@@ -141,12 +141,15 @@ function SizeTables({ tables, clearTasks }: { tables: SizeTableRecheck[]; clearT
   const rows = sizeRows(tables);
   const stale = rows.filter((row) => row.recheck).length;
   const clear = clearTaskNote(clearTasks);
-  if (!rows.length && !clear) return null;
+  const checked = checkedTaskNote(clearTasks);
+  const stopped = clearTasks?.stopped || clearTasks?.withChecks?.stopped;
+  if (!rows.length && !clear && !checked) return null;
   return (
-    <details className="catalog-disclosure size-tables" open={stale > 0 || clearTasks?.stopped}>
-      <summary>Models by task size{stale > 0 && ` · ${stale} to recheck`}{clearTasks?.stopped && " · Sonnet first stopped"}</summary>
+    <details className="catalog-disclosure size-tables" open={stale > 0 || stopped}>
+      <summary>Models by task size{stale > 0 && ` · ${stale} to recheck`}{stopped && " · Sonnet first stopped"}</summary>
       <ul>
         {clear && <li><strong>Claude, clear tasks</strong><div>{clear}</div></li>}
+        {checked && <li><strong>Claude, normal tasks in a project with checks</strong><div>{checked}</div></li>}
         {rows.map((row) => (
           <li key={row.key}>
             <strong>{row.name}</strong>{row.recheck && <> <span className="size-recheck">Recheck</span></>}

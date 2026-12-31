@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogModel } from "../api.js";
-import { clearTaskNote, currentScores, latestPrice, modelName, priceText, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
+import { checkedTaskNote, clearTaskNote, currentScores, latestPrice, modelName, priceText, scoresByEffort, scoreText, sizeRows, splitCatalog } from "./model-catalog.js";
 
 type Prior = NonNullable<CatalogModel["benchmarkPriors"]>[number];
 const at = (observedAt: string) => ({ source: "manual", tier: "manual" as const, observedAt });
@@ -83,4 +83,10 @@ describe("the clear-task rule in one line", () => {
     ["stopped", status({ stopped: true }, { movedUp: 4 }), "Stopped by itself: 4 of the first 7 needed Opus. New clear tasks run on the usual model. Codex reviewed 1 of them."],
     ["after the first ten", status({ on: false, later: { missions: 5, movedUp: 1 } }, { missions: 10 }), "Off. 2 of the first 10 needed Opus. Codex reviewed 1 of them. Later: 1 of 5."],
   ])("%s", (_what, value, note) => expect(clearTaskNote(value)).toBe(note));
+
+  it("says the same apart for normal tasks in a project with checks", () => {
+    expect(checkedTaskNote(status())).toBeNull();
+    const { stopped, first, later } = status({ stopped: true }, { movedUp: 4 });
+    expect(checkedTaskNote(status({ withChecks: { on: true, stopped, first, later } }))).toBe("Stopped by itself: 4 of the first 7 needed Opus. New normal tasks run on the usual model. Codex reviewed 1 of them.");
+  });
 });

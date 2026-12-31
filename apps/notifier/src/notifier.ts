@@ -5,7 +5,7 @@
  * - A task whose stage is `needs-you` is announced once per stage rule (`awaiting-approval`,
  *   `waiting-input`, `limit-paused`). Its key is dropped once the task leaves `needs-you`, so a later
  *   return is announced again.
- * - A finished mission whose pull request waits for the owner (`follow`, API 2.86) is announced the same way: once when all
+ * - A finished mission whose pull request waits for the owner (`follow`, API 2.87) is announced the same way: once when all
  *   its checks passed (`pull-request-ready`), and once when it needs the owner for another reason (`pull-request`).
  * - A `limit-paused` task that leaves and re-enters `needs-you` is announced again only after
  *   `limitPausedCooldownMs` since its last `limit-paused` message (a usage limit that re-pauses a task

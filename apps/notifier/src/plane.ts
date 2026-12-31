@@ -37,7 +37,7 @@ export function readNotifierSecret(path: string, now = new Date()): CredentialSe
 }
 
 /** The slice of a `GET /api/tasks` row the notifier reads. `goal` is never read or forwarded. */
-export interface TaskRow { id: string; stage?: { value: string; rule: string }; place?: { laterUntil?: string }; /** Its pull request waits for the owner (API 2.86). */ follow?: { reason: string } }
+export interface TaskRow { id: string; stage?: { value: string; rule: string }; place?: { laterUntil?: string }; /** Its pull request waits for the owner (API 2.87). */ follow?: { reason: string } }
 
 export interface ReportView {
   window: { id: string; closesAt: string; closed: boolean } | null;

@@ -2029,7 +2029,7 @@ export class Orchestrator {
     const ticket = this.scheduler.ticketOf(sessionId);
     const checkpointId = result.checkpoint.checkpointId ?? (await this.checkpoints.create(taskId, sessionId, "handoff")).id;
     if (this.tasks.get(taskId)?.state !== "RUNNING") return true; // a cancel won while the checkpoint was written
-    if (!this.scheduler.parkClearMoveUp(taskId, checkpointId, `Clear task: the checks failed on ${failed.model}, so a stronger model takes over`)) return false;
+    if (!this.scheduler.parkClearMoveUp(taskId, checkpointId, `${failed.basis ? "" : "Clear task: "}${failed.basis ? "T" : "t"}he checks failed on ${failed.model}, so a stronger model takes over`)) return false;
     this.notice(taskId, "info", `The checks failed on ${failed.model} (${failed.checks.map((c) => c.name).join(", ")}). A stronger model takes over in a new session.`);
     // An event, not a person's run-now: the wait keeps its place behind others, and ends with the rule.
     await this.scheduler.wake(taskId, this.scheduler.condition(taskId)!.generation, "event", ticket).catch(() => undefined);
