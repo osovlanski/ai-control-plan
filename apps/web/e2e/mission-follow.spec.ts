@@ -79,7 +79,8 @@ const shot = async (page: Page, name: string) => {
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // The tries come below it in the same chat, so the end of the page is not where the track is.
+    await track(page).evaluate(el => el.scrollIntoView({ block: "center" }));
     for (const control of await track(page).locator("button, .btn").all()) {
       await expect(control).toBeInViewport({ ratio: 0.95 });
       expect(await control.evaluate(el => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); })).toBe(true);
