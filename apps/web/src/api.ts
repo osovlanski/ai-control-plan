@@ -601,7 +601,7 @@ interface ClearTaskCounts {
 /** The clear-task rule (`models.clearTaskRule`, API 2.70): on or off, its first missions, and whether it stopped by itself. */
 export interface ClearTaskStatus extends ClearTaskCounts {
   on: boolean; version: string; held?: "no-automatic-next-try" | "effort-not-applied";
-  /** API 2.85: the same for normal tasks that only the project's checks speak for. */
+  /** API 2.86: the same for normal tasks that only the project's checks speak for. */
   withChecks?: ClearTaskCounts & { on: boolean };
 }
 

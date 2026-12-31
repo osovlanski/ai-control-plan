@@ -143,7 +143,7 @@ export interface RoutingExplanation {
   taskSize?: TaskSizeDecision;
   /**
    * Whether the task is clear (`TASK_CLEAR_VERSION`, API 2.68): each signal with its rule. A shadow that no
-   * choice reads, unless `models.clearTaskRule` is on: then `choice` is the model it asked for (API 2.70), for a task that is not clear only with a `basis` (API 2.85). Absent for a review, a fix round, the agent user's work and under cost routing.
+   * choice reads, unless `models.clearTaskRule` is on: then `choice` is the model it asked for (API 2.70), for a task that is not clear only with a `basis` (API 2.86). Absent for a review, a fix round, the agent user's work and under cost routing.
    */
   taskClear?: TaskClearShadow;
   /** The selector priced by the routing decision, when it had a comparable estimate. */

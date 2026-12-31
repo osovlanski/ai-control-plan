@@ -86,7 +86,7 @@ export function clearTaskNote(status: ClearTaskStatus | undefined): string | nul
   return trialNote(status, "clear");
 }
 
-/** The same line for normal tasks in a project with checks (API 2.85). */
+/** The same line for normal tasks in a project with checks (API 2.86). */
 export function checkedTaskNote(status: ClearTaskStatus | undefined): string | null {
   return status?.withChecks ? trialNote({ ...status.withChecks, held: status.held }, "normal") : null;
 }

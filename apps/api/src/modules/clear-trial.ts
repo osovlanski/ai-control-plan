@@ -131,7 +131,7 @@ export interface ClearTaskStatus extends TrialCounts {
   version: string;
   /** On, and still choosing nothing: a setting that it needs is off. */
   held?: ReturnType<typeof clearSetupHold>;
-  /** The missions that only the project's checks speak for: while the setting covers them, or once one has run (API 2.85). */
+  /** The missions that only the project's checks speak for: while the setting covers them, or once one has run (API 2.86). */
   withChecks?: TrialCounts & { on: boolean };
 }
 

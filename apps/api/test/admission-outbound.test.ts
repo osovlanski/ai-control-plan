@@ -280,6 +280,7 @@ const NETWORK: Record<string, Site> = {
   "modules/task-size-judge.ts": [1, "GUARDED", "sends the goal; the server asks for an open workspace right before it, in the same turn"],
   "modules/k20-judge-replay.ts": [4, "OFFLINE", "`bin/k20-judge-replay`"],
   "modules/memory-federation.ts": [2, "READ", "the memory bundle snapshot from Cockpit on loopback"],
+  "modules/mission-fix.ts": [2, "READ", "GET only: the log of a check that failed, from GitHub and the store it names; never the token to the store"],
   "modules/mission-follow.ts": [1, "READ", "`git fetch` of the base branch from the repository's own origin, to see where a mission started"],
   "modules/model-catalog.ts": [1, "PORT", "the transport it hands its sources"],
   "modules/ollama-classification.ts": [2, "GUARDED", "a loopback model; same check as the Gemini shadow"],

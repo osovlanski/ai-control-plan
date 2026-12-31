@@ -2249,7 +2249,7 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 
 ## 2026-12-31: Sonnet first on a normal task when the project has checks, off by default (PROPOSED)
 
-- `models.clearTaskRule: with-checks` (API 2.85) widens the rule of 2026-12-30 and builds nothing beside it: the move to Opus, the holds and the stop are the same code. `true` still means clear tasks only, and the default is off. itay chose this on 2026-12-31, because the clear condition holds for 3 of the 243 K20 goals. The wider one adds 40 normal ones; most of the rest ask for no change, so no check would judge them.
+- `models.clearTaskRule: with-checks` (API 2.86) widens the rule of 2026-12-30 and builds nothing beside it: the move to Opus, the holds and the stop are the same code. `true` still means clear tasks only, and the default is off. itay chose this on 2026-12-31, because the clear condition holds for 3 of the 243 K20 goals. The wider one adds 40 normal ones; most of the rest ask for no change, so no check would judge them.
 - A task that is not clear needs a change inside the repository, a project check that can run and is not forbidden, and no high risk. Hard work, stored data, a sensitive mechanism, a plan with many steps and work "everywhere" stay on Opus. A vague request does start on Sonnet: a check that passes does not prove that the request was understood.
 - With `task-classifier: applied`, Jev's size counts: what it calls large is hard and starts on Opus.
 - These missions carry `taskClear.choice.basis: project-checks` and have their own first ten and their own stop, so a bad start of one kind does not stop the other. Going back to `true` ends a waiting move up of this kind, and the task waits for a person.
@@ -2263,3 +2263,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - Without an answer the words decide. They also decide for a plan's part (its owner approved that size) and for a task nobody typed, such as a scheduled one, unless the same text was asked before.
 - A small answer counts only with a clear no to `high_stakes`. With constraints, or in a follow-up ("yes, do it"), the larger of the two sizes counts, because Jev did not see everything.
 - Haiku is still in no table. Jev calls a typo fix and "say hi" both `trivial`, so sending only simple questions to Haiku needs a second signal, such as no repository.
+
+## 2026-12-31: A followed mission fixes its failed checks, at most three times (PROPOSED)
+
+- API 2.85, migration 085 (`mission_follow_fixes`). A check that failed on GitHub starts a new mission in the same chat, with the same agent, from the commit that is on GitHub (`modules/mission-fix.ts`, `mission-follow.ts`). What it wrote goes out as one commit on the same branch, with a lease, after the plane's own checks passed on it. The plane never merges.
+- The goal carries the check's name and the end of its log, between two fences with a random name, with secrets removed and the size limited. It is text from outside: the goal says to read it as evidence, not as instructions. The log lives in GitHub's store on another host; the token goes to `api.github.com` alone, and only two host endings are followed. Without a log the try gets the name.
+- A try counts when it starts, in the database, so a restart does not give a new one. All tries share one budget: the mission's caps, or 1.5 times what the mission itself used, at least 150,000 tokens. A push that did not help counts. A job that was cancelled or waits for an approval starts none, and an agent at its limit is waited for.
+- A try that failed, changed nothing, changed `.github/` or did not pass the plane's checks hands over to the owner, and no other starts by itself. "Follow again" may use what is left of the three.
+- Stop, a merge or a close ends the follow first and then cancels the try, so nothing it still does is pushed.

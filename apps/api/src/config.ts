@@ -195,7 +195,7 @@ export interface WorkspaceConfig {
      * A clear task (`task-clear-v1`) on Claude Code runs on Sonnet first, and on Opus in a new session when the
      * plane's checks fail. Off unless this is `true`. It stops by itself when more than 3 of its first 10
      * missions needed Opus, and stays stopped for that rule version. Independent of `smallTaskRule`.
-     * `with-checks` (API 2.85) does the same for every normal task whose project has checks, clear or not. Those
+     * `with-checks` (API 2.86) does the same for every normal task whose project has checks, clear or not. Those
      * missions are counted, and stopped, apart from the clear ones.
      */
     clearTaskRule?: boolean | "with-checks";
