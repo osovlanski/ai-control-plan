@@ -47,7 +47,9 @@ const boot = async (checks: "pass" | "fail-once" | "fail" = "pass", configure: (
     "fail-once": `const fs = require('fs'); if (!fs.existsSync(${marker})) { fs.writeFileSync(${marker}, ''); process.exit(1); }` }[checks];
   writeFileSync(join(rig.repo, "checks.cjs"), script);
   writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "node checks.cjs" } }));
-  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, ...args]);
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
   git("add", "-A"); git("commit", "-qm", "checks");
 };
 let operations = 0;
@@ -184,6 +186,18 @@ describe("when the checks refuse the first try", () => {
     const { envelope } = rig!.db.prepare("SELECT envelope FROM handoff_envelopes WHERE task_id = ?").get(id) as { envelope: string };
     expect(JSON.parse(envelope)).toMatchObject({ objective: CLEAR, reason: expect.stringMatching(/ran on sonnet[^]*npm run test → exit 1/) });
     expect(clearTrial(rig!.db).missions).toMatchObject([{ taskId: id, movedUp: ["checks-failed"] }]);
+  });
+
+  it("still retries failed checks when Git also refused the checkpoint", async () => {
+    await boot("fail");
+    execFileSync("git", ["-C", rig!.repo, "config", "user.name", ""]);
+    const id = task(CLEAR);
+    await run(id);
+    expect(runsOf(id).map((r) => r.model)).toEqual(["sonnet", "opus"]);
+    expect(started[1]!.prompt).toContain("project test: npm run test → exit 1");
+    expect(stateOf(id)).toEqual({ state: "WAITING_INPUT", pause: "verification_failed" });
+    expect(rig!.db.prepare("SELECT git_ref FROM checkpoints WHERE task_id = ? AND reason = 'completion'").all(id))
+      .toEqual([{ git_ref: null }, { git_ref: null }]);
   });
 
   it("waits for a person after the second failure, and does not try a third time", async () => {

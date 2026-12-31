@@ -35,7 +35,9 @@ const boot = async (checks: "fail-once" | "fail", configure: (c: ResolvedConfig)
   writeFileSync(join(rig.repo, "checks.cjs"), checks === "fail" ? "process.exit(1)"
     : `const fs = require('fs'); if (!fs.existsSync(${marker})) { fs.writeFileSync(${marker}, ''); process.exit(1); }`);
   writeFileSync(join(rig.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "node checks.cjs" } }));
-  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+  const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, ...args]);
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
   git("add", "-A"); git("commit", "-qm", "checks");
 };
 const call = async (method: "GET" | "POST", url: string, payload?: object) => {

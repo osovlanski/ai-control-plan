@@ -57,6 +57,7 @@ import {
   mergeWinner,
   type TaskWorktree,
   runDiffSummary,
+  worktreeSaved,
 } from "../repo/git.js";
 import { renderCommittedHandoff, renderHandoffPrompt } from "../render/handoff.js";
 import { renderTaskPrompt } from "../render/prompt.js";
@@ -315,13 +316,15 @@ export class ApprovalAnswerRefused extends Error {
   constructor() { super("Your answer looks like it contains a password or a key, so it was not sent. Remove it and send again."); }
 }
 
+const UNSAVED_WORK = "Could not confirm that Git saved your changes. Check the files in the worktree before retrying.";
+
 export class Orchestrator {
   /**
    * Keyed by runId, not taskId: since Phase 5 a task may have several runs in
    * flight at once (one worktree per competing assistant).
    */
   private active = new Map<string, ActiveRun>();
-  /** Legacy settlements still running. A task is COMPLETED here before its completion checkpoint is committed. */
+  /** Legacy settlements still running, including the final checkpoint. */
   private readonly settling = new Map<string, Promise<void>>();
   private readonly siblingBase: SiblingBaseResolver;
   private readonly repositoryBase = new RepositoryBase();
@@ -563,7 +566,7 @@ export class Orchestrator {
     this.siblingBase = new SiblingBaseResolver(db, async (id) => { await this.settling.get(id); });
   }
 
-  /** Resolves once a legacy run that already moved its task to COMPLETED has committed its checkpoint. */
+  /** Wait for a legacy run to finish settling. */
   async settled(taskId: string): Promise<void> { await this.settling.get(taskId); }
 
   /** The finished part this task waited on that should have changed files and changed none, if there is one. */
@@ -1688,9 +1691,23 @@ export class Orchestrator {
       return;
     }
 
-    const envelope = this.tasks.transition(run.taskId, ok ? "COMPLETED" : "FAILED");
-    if (ok) await this.checkpoints.create(run.taskId, run.runId, "completion");
-    this.publishState(run.taskId, envelope, run.assistantId);
+    if (ok) {
+      const checkpoint = await this.checkpoints.create(run.taskId, run.runId, "completion").catch(() => null);
+      const saved = checkpoint?.gitRef || await this.savedWithoutCheckpoint(row);
+      if (this.tasks.get(row.id)?.state !== "RUNNING" || this.latestRunId(row.id) !== run.runId) return;
+      if (!saved) {
+        this.publishState(row.id, this.tasks.transition(row.id, "WAITING_INPUT", "verification_failed"), run.assistantId);
+        this.notice(row.id, "warn", UNSAVED_WORK);
+        return;
+      }
+    }
+    this.publishState(row.id, this.tasks.transition(row.id, ok ? "COMPLETED" : "FAILED"), run.assistantId);
+  }
+
+  private async savedWithoutCheckpoint(row: TaskRow): Promise<boolean> {
+    if (!row.repo_path || reviewRules(this.db, row.id)) return true;
+    if (!row.worktree_path || !row.base_ref) return false;
+    return worktreeSaved(row.worktree_path, row.base_ref, row.run_as === "agent" ? { confined: row.repo_path } : undefined);
   }
 
   private triggerEnabled(trigger: string): boolean {
@@ -1921,16 +1938,26 @@ export class Orchestrator {
 
     switch (result.outcome) {
       case "completed": {
-        if (result.verification && !result.verification.passed && row.run_as === "agent") {
-          // An unattended agent-user task has nobody to answer a `verification_failed` pause: the attempt
-          // would hold the one slot for ever. It fails, and the per-item retry rule applies.
-          tx("FAILED", verificationNotice(result.verification.checks));
-        } else if (result.verification && !result.verification.passed) {
-          if (await this.moveUpFromClear(taskId, sessionId, result)) return;
-          tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
-        } else {
-          tx("COMPLETED");
+        if (result.verification && !result.verification.passed) {
+          // An unattended agent task has nobody to answer a verification pause.
+          if (row.run_as === "agent") {
+            tx("FAILED", verificationNotice(result.verification.checks));
+          } else if (!await this.moveUpFromClear(taskId, sessionId, result)) {
+            tx("WAITING_INPUT", verificationNotice(result.verification.checks), "verification_failed");
+          }
+          return;
         }
+        if (!result.checkpoint.committed && row.repo_path) {
+          const saved = await this.savedWithoutCheckpoint(row);
+          // A cancel or handoff during Git inspection still owns the task.
+          if (this.tasks.get(taskId)?.state !== row.state || sessionId !== this.harnessBridge!.latestSessionId(taskId)) return;
+          if (!saved) {
+            if (row.run_as === "agent") tx("FAILED", UNSAVED_WORK);
+            else tx("WAITING_INPUT", UNSAVED_WORK, "verification_failed");
+            return;
+          }
+        }
+        tx("COMPLETED");
         return;
       }
       case "yielded": {
@@ -3483,7 +3510,7 @@ export class Orchestrator {
   /**
    * Waits until the task reaches a resting state — terminal, or parked waiting
    * for the user. Spans failover, where one run ends and another begins.
-   * A legacy run's settlement counts: the task is COMPLETED before its last checkpoint is committed.
+   * Include any outstanding legacy settlement.
    */
   async waitForSettled(taskId: string, timeoutMs = 15_000): Promise<string> {
     const resting = new Set(["COMPLETED", "FAILED", "CANCELLED", "WAITING_INPUT"]);
