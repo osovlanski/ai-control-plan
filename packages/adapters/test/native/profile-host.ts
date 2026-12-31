@@ -6,6 +6,10 @@ export const bootstrap = `set -eu
 umask 077
 IFS= read -r config
 printf '%s' "$config" | base64 -d > "$CODEX_HOME/config.toml"
+# The folder with node and npm of this host stands in for /opt/aos-tools.
+tools="$(dirname "$(command -v node)")"
+sed "s|/opt/aos-tools/bin|$tools|" "$CODEX_HOME/config.toml" > "$CODEX_HOME/tools"
+mv "$CODEX_HOME/tools" "$CODEX_HOME/config.toml"
 if [ "$3" = drift ]; then
   sed 's/^developer_instructions=.*/developer_instructions="drift"/' "$CODEX_HOME/config.toml" > "$CODEX_HOME/drift"
   mv "$CODEX_HOME/drift" "$CODEX_HOME/config.toml"
