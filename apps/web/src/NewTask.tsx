@@ -46,7 +46,11 @@ export interface ChatThread { id: string; repoPath: string | null }
  * The mission on screen. Until the person runs or splits it, it exists only here: `id` is the id the plane
  * reserved for it in the preview, and `created` says whether a create has already used it.
  */
-interface Draft { id: string; request: MissionRequest; key: string; plan?: OperatorPlan; created: boolean }
+interface Draft { id: string; request: MissionRequest; key: string; plan?: OperatorPlan; created: boolean; agentLaneSend?: boolean }
+
+const readAgents = async (): Promise<MentionTarget[]> => (await api.assistants()).map(a => ({
+  id: a.id, provider: a.provider, enabled: a.enabled, ownSandbox: sandboxedOnMainUser(a),
+}));
 
 export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, active = true }: {
   onStarted: (taskId: string) => void;
@@ -76,7 +80,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   /** One logical Send that passed the guard, kept across a retry so a lost response never makes a second task or run. */
   const cleared = useRef<{ draft: Draft; confirm: { assistantId: string; compositionDigest: string } } | undefined>(undefined);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  /** The assistants a leading @mention may name, read once per composer. */
+  /** The assistants a leading @mention may name. */
   const [agents, setAgents] = useState<MentionTarget[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const taskId = draft?.id ?? null;
@@ -148,8 +152,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         ? threadRepo(w.repoAllowlist ?? [], conversation.repoPath)
         : initialRepo(w.repoAllowlist ?? [], remembered)));
     }).catch(() => undefined);
-    void api.assistants().then(list => {
-      if (!disposed) setAgents(list.map(a => ({ id: a.id, provider: a.provider, enabled: a.enabled, ownSandbox: sandboxedOnMainUser(a) })));
+    void readAgents().then(list => {
+      if (!disposed) setAgents(list);
     }).catch(() => undefined);
     return () => { disposed = true; };
   }, []);
@@ -164,7 +168,17 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
   const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
-  const asAgentUser = sendsAsAgentUser(agentLane, asked, agents);
+  const selected = target ?? asked;
+  const asAgentUser = draft?.agentLaneSend ? draft.request.runAs === "agent" : sendsAsAgentUser(agentLane, selected, agents);
+
+  // Only Send can make this exception. Recheck the named entry just before previewing it.
+  const sendUser = async (id: string): Promise<MissionRequest["runAs"]> => {
+    if (sendsAsAgentUser(true, id, agents)) return "agent";
+    const fresh = await readAgents().catch(() => null);
+    if (!fresh) return "agent";
+    setAgents(fresh);
+    return sendsAsAgentUser(true, id, fresh) ? "agent" : undefined;
+  };
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
   const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
@@ -176,8 +190,8 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   });
 
   /** Shows a mission nobody has created. */
-  const show = (previewed: MissionPreview, mission: MissionRequest) => {
-    setDraft({ id: previewed.draftId, request: mission, key: newSendKey(), plan: previewed.plan, created: false });
+  const show = (previewed: MissionPreview, mission: MissionRequest, agentLaneSend = false) => {
+    setDraft({ id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), plan: previewed.plan, created: false });
     setTarget(undefined);
     setComposition(previewed.composition ? { state: "ready", preview: previewed.composition } : { state: "off" });
     setExplanation(previewed.explanation);
@@ -206,15 +220,18 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     onPreviewed();
   };
 
+  const readWorkspace = async () => {
+    const read = workspace ?? await api.workspace().catch(() => null);
+    if (read) setWorkspace(read);
+    return read;
+  };
   /**
    * Where the message runs. With no repository chosen it goes to the workspace's place for questions, without
    * asking, unless this chat was about a repository that can't be named any more. A workspace that has none and refuses missions without a repository (`composer.requireRevision`)
    * is the only one where a send still has to ask; `null` then.
    */
-  const placeFor = async (repo: string): Promise<string | null> => {
+  const placeFor = (repo: string, read: Workspace | null): string | null => {
     if (repo) return repo;
-    const read = workspace ?? await api.workspace().catch(() => null);
-    if (read) setWorkspace(read);
     const allowlist = read?.repoAllowlist ?? [];
     const question = questionRepo(allowlist);
     if (question && !lostRepo(allowlist, conversation?.repoPath ?? null)) return question;
@@ -236,10 +253,14 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setNotice(null);
     setBusy(true);
     try {
-      const repo = await placeFor(chosen);
-      if (repo === null) { setAskRepo(true); return; }
       if (!cleared.current) {
-        const mission: MissionRequest = { ...requestFor(wanted, repo), ...(repo && asAgentUser ? { runAs: "agent" as const } : {}) };
+        const current = await readWorkspace();
+        if (!current) { setError("Could not read the workspace. Nothing started. Try sending again."); return; }
+        const repo = placeFor(chosen, current);
+        if (repo === null) { setAskRepo(true); return; }
+        const agentLaneSend = !!repo && current.execution?.agentUser === true;
+        const mission = requestFor(wanted, repo);
+        if (agentLaneSend) mission.runAs = await sendUser(asked);
         const previewed = await api.previewTask(mission);
         // A named agent the plane did not choose stops first, then an app the mission would run without; then the
         // same guard as automatic routing (paid, digest, estimate).
@@ -248,11 +269,11 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           : (asked ? mentionDecision(asked, previewed.explanation) : undefined)
             ?? appDecision(app, previewed.composition, previewed.explanation) ?? sendDecision(previewed);
         if (decision.kind === "preview") {
-          show(previewed, mission);
+          show(previewed, mission, agentLaneSend);
           setNotice(decision.reason);
           return;
         }
-        cleared.current = { draft: { id: previewed.draftId, request: mission, key: newSendKey(), created: false }, confirm: decision.confirm };
+        cleared.current = { draft: { id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), created: false }, confirm: decision.confirm };
       }
       const { draft: mission, confirm } = cleared.current;
       await create(mission);
@@ -285,7 +306,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     setBusy(true);
     try {
       if (draft?.created) { await showCreated(draft); setNotice(null); return; }
-      const mission = requestFor(wanted, await placeFor(repoPath.trim()) ?? "");
+      const mission = requestFor(wanted, repoPath.trim() || (placeFor("", await readWorkspace()) ?? ""));
       const previewed = await api.previewTask(mission);
       const without = appDecision(app, previewed.composition, previewed.explanation);
       setNotice(without?.kind === "preview" ? without.reason : null);
@@ -367,10 +388,18 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     try {
       // The recommended route is composed without an override, so it is the plane's own choice again.
       const on = recommended ? undefined : assistantId;
+      const mission = { ...draft.request };
+      if (draft.agentLaneSend) {
+        mission.runAs = await sendUser(on ?? asked);
+        if (draft.created && mission.runAs !== draft.request.runAs) {
+          setError("This mission already has an execution user. Send a new message to switch agents.");
+          return;
+        }
+      }
       if (draft.created) setComposition(await composeFor(draft.id, on));
       else {
-        const previewed = await api.previewTask({ ...draft.request, ...(on ? { on } : {}) });
-        show(previewed, draft.request);
+        const previewed = await api.previewTask({ ...mission, ...(on ? { on } : {}) });
+        show(previewed, mission, draft.agentLaneSend);
         // The recommendation stays on screen beside what was chosen instead of it.
         if (on) setExplanation(explanation);
       }
@@ -430,7 +459,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           </div>
         </div>
         <p id={helpId} hidden>Press Enter to send, or Shift and Enter for a new line.</p>
-        {agentLane && !asAgentUser && <p className="fine-print">{asked} runs as your main user, in its own sandbox.</p>}
+        {agentLane && !asAgentUser && <p className="fine-print">{selected} runs as your main user, in its own sandbox.</p>}
         {menu && !busy && <PlusMenu id={menuId} level={menu} onLevel={setMenu} onClose={closeMenu} anchor={formRef} trigger={optionsButton}
           repos={workspace?.repoAllowlist ?? []} repoPath={repoPath.trim()} asksFreely={asksFreely} onRepo={path => { setRepoPath(path); invalidatePreview(); }}
           app={app} onApp={next => { setApp(next); invalidatePreview(); }}
@@ -536,7 +565,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
                 )}
                 {c.passedFilters && c.assistantId !== explanation.chosen && (
                   <div style={{ marginTop: "0.5rem" }}>
-                    {composition.state === "ready"
+                    {composition.state === "ready" || draft?.agentLaneSend
                       ? <Button variant="secondary" onClick={() => void composeOn(c.assistantId)} disabled={busy || target === c.assistantId}>
                         {target === c.assistantId ? `Composed on ${c.assistantId}` : `Compose on ${c.assistantId} instead`}
                       </Button>
@@ -547,7 +576,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
                 )}
               </div>
             ))}
-            {eligible.length > 1 && <div className="shell-parallel">
+            {eligible.length > 1 && !(draft?.agentLaneSend && !asAgentUser) && <div className="shell-parallel">
               <p className="fine-print">Parallel execution runs multiple candidates. Choose it deliberately.</p>
               <p className="fine-print">{composition.state === "off" || !draft?.request.repoPath
                 ? "Compare and Race start on routing only because the Composer is off or this task has no repository."

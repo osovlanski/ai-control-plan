@@ -201,7 +201,7 @@ describe("composer routing policy", () => {
         ["personal-claude", "anthropic", "full"],
       ] as const) {
         const observed = manifest({});
-        update.run(JSON.stringify({ ...observed, assistantId, provider, harness: profiled && provider === "openai" ? { provisioning:"full", approvalRelay:true, provisioningContractVersion:"codex-profile-v1" } : { provisioning } }), assistantId);
+        update.run(JSON.stringify({ ...observed, assistantId, provider, harness: profiled && provider === "openai" ? { provisioning:"full", usageAccounting:"cumulative", approvalRelay:true, provisioningContractVersion:"codex-profile-v1" } : { provisioning } }), assistantId);
       }
       const tasks = new TaskStore(db);
       const task = tasks.create({ goal: "What is 1+1?" });
@@ -348,6 +348,13 @@ it("withdraws cached Codex agent eligibility immediately when the owner returns 
     expect(route(baseReq(), candidates).chosen).toBe(id);
     expect(route(baseReq({ needsAgentUser: true }), candidates).candidates[0]?.filterFailures)
       .toContain("cannot launch as the agent user");
+    expect((await plane.syncChanged(id)).changed).toBe(false);
+    // Same CLI and lane, but a manifest cached before profiled usage was supported.
+    db.prepare("UPDATE assistants SET manifest = json_set(manifest, '$.harness.usageAccounting', 'none') WHERE id = ?").run(id);
+    expect(plane.manifest(id)).toBeNull();
+    const upgraded = await plane.syncChanged(id);
+    expect(upgraded.changed).toBe(true);
+    expect(upgraded.manifest?.harness?.usageAccounting).toBe("cumulative");
     expect((await plane.syncChanged(id)).changed).toBe(false);
     expect((await boot({}).syncChanged(id)).manifest?.harness?.provisioning).toBe("partial");
   } finally {

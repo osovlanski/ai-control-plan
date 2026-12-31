@@ -223,7 +223,9 @@ export class CodexAppServerRuntime {
         break;
       case "thread/tokenUsage/updated": {
         if (state.settings) {
-          state.usage = freshThreadUsage(object(object(p.tokenUsage).total)) ?? state.usage;
+          // Cancellation and hard limits can stop the harness before it reads the terminal events.
+          const usage = freshThreadUsage(object(object(p.tokenUsage).total));
+          if (usage) this.emit(state, { type: "usage.updated", summary: "Codex turn token usage", payload: usage });
           break;
         }
         const usage = object(object(p.tokenUsage).last);
@@ -285,7 +287,7 @@ export class CodexAppServerRuntime {
     state.ended = true;
     state.input = undefined;
     clearTimeout(state.timer);
-    // Like SDK turn.completed: publish the final provider usage snapshot once.
+    // Only the resumable input transport defers its last request until the end.
     if (state.usage) this.emit(state, { type: "usage.updated", summary: "Codex turn token usage", payload: state.usage });
     if (!ok) {
       const error = terminalError ? codexTerminalError(terminalError) : undefined;
