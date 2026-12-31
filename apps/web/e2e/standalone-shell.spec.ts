@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { boot, A, type Harness, openAllDetails, openPanel, showDiagnostics, missionsHome, openHistory } from "./harness.js";
+import { boot, A, type Harness, openHow, openTile, showDiagnostics, missionsHome, openHistory } from "./harness.js";
 
 let h: Harness;
 const captures = fileURLToPath(new URL("../../../docs/ui/assets/standalone-shell/", import.meta.url));
@@ -62,19 +62,20 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   // The run's own records are one press away, not in the conversation.
   const panel = page.getByRole("complementary", { name: "How it got here" });
   await expect(page.getByLabel("Mission transcript")).not.toContainText("run · ended");
-  await openAllDetails(page);
-  await panel.getByText(/^Run log/).click();
-  await expect(panel).toContainText("run · ended");
+  await openHow(page);
+  // Who worked and what it took, in a few lines: no ids and no log.
+  await expect(panel.locator('[data-row="time"]')).toBeVisible();
+  await expect(panel).not.toContainText(/run · ended|es_|personal-/);
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await expect(result.getByRole("button", { name: "All details", exact: true })).toBeFocused();
+  await expect(result.getByRole("button", { name: "How it got here", exact: true })).toBeFocused();
   const count = await page.getByLabel("Mission transcript").locator("p").count();
   await page.reload();
   await expect(page.getByLabel("Mission transcript").locator("p")).toHaveCount(count);
   await expect(page.getByRole("navigation", { name: "Mission history" }).getByRole("link")).toHaveAttribute("aria-current", "page");
   await capture(page, "completed-mission");
-  await openPanel(page, "Agent");
-  await capture(page, "agent-panel");
+  await openHow(page);
+  await capture(page, "how-panel");
   await page.getByRole("link", { name: "Open all", exact: true }).first().click();
   await expect(page).toHaveURL(new RegExp(`#/missions/${task.id}$`));
   await page.goBack();
@@ -106,8 +107,9 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   })).toBe(true);
   const panel = page.getByRole("complementary", { name: "How it got here" });
   await expect(panel).toHaveCount(0);
-  await openPanel(page, "Agent");
-  await expect(panel).toContainText("Observed model");
+  await openHow(page);
+  await expect(panel.locator('[data-row="time"]')).toContainText("Running");
+  await expect(panel.locator(".how-agent")).toBeVisible();
   await panel.getByRole("button", { name: "Close details" }).click();
   await expect(panel).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -123,19 +125,19 @@ test("Shell prioritizes phone approvals and discloses execution details on reque
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await openPanel(page, "Agent");
+  await openHow(page);
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
   await capture(page, "reduced-motion");
-  await panel.getByRole("button", { name: "Usage", exact: true }).click();
-  await expect(page.getByText("Occupancy unavailable", { exact: true })).toBeVisible();
   await approval.getByRole("button", { name: "Approve", exact: true }).focus();
   await expect(approval.getByRole("button", { name: "Approve", exact: true })).toBeFocused();
   await approval.getByRole("button", { name: "Approve", exact: true }).press("Enter");
   await h.waitForState(id, "COMPLETED");
   await expect(approval).toHaveCount(0);
-  await panel.getByRole("button", { name: "Steps", exact: true }).click();
-  await panel.getByText(/^Run log/).click();
-  await expect(panel).toContainText("run · ended");
+  await expect(panel.locator('[data-row="time"]')).not.toContainText("Running");
+  // What the panel used to list is in Open all: the log, the context and the limits.
+  await panel.getByRole("link", { name: "Open all", exact: true }).click();
+  await expect(await openTile(page, "Time", "Everything it did")).toContainText("run.ended");
+  await expect((await openTile(page, "Usage", "Context and limits")).getByText("Occupancy unavailable", { exact: true })).toBeVisible();
   await api.dispose();
 });
 

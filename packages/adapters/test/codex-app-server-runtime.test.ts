@@ -229,6 +229,7 @@ describe("profiled Codex", () => {
     expect(lines).toContain('approval_policy="on-request"');
     expect(lines).toContain('sandbox_mode="workspace-write"');
     expect(lines).toContain("sandbox_workspace_write.network_access=false");
+    expect(lines).toContain('shell_environment_policy.set.PATH="/opt/aos-tools/bin:/usr/local/bin:/usr/bin:/bin"');
   });
   it("refuses missing and partial profiles before spawning", async () => {
     await expect(owner().start(run)).rejects.toThrow(/full/);

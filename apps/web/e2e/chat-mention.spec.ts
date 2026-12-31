@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { FakeAdapter } from "@agent-plane/adapters";
 import type { AssistantId } from "@agent-plane/core";
-import { boot, A, B, composerProbe, type Harness, openMissions, openPanel, pickRepository } from "./harness.js";
+import { boot, A, B, composerProbe, type Harness, openMissions, openHow, pickRepository } from "./harness.js";
 
 const C = "fake-c" as AssistantId;
 const CODEX = "codex-full" as AssistantId;
@@ -104,11 +104,7 @@ test("@fake-b runs on fake-b, not on the automatic choice, and the chip says you
   expect(writes).toEqual({ create: 1, start: 1 });
   const runs = h.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").all(task!.id) as Array<{ assistant_id: string }>;
   expect(runs.map(r => r.assistant_id)).toEqual([B]);
-  await openPanel(page, "Agent");
-  const chip = page.getByRole("group", { name: "Route" });
-  await expect(chip).toContainText(`${B} · user-override`);
-  await chip.locator("summary").click();
-  await expect(chip).toContainText(`You asked for ${B}`);
+  await expect((await openHow(page)).locator(".how-chosen")).toHaveText(`You chose ${B}.`);
 });
 
 test("an agent picked in the + menu runs the message, the same as a mention, and the next message is automatic again", async ({ context }) => {

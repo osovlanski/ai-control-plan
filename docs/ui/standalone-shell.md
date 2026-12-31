@@ -172,9 +172,12 @@ open, and six tiles with the numbers, the raw log, the checks, the routing and t
 
 **Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is
-open by itself while the agent works, and the steps fold when it finishes. **All details**, under
-the steps, opens Steps, Checks, Agent and Usage beside the chat, or as a sheet on a narrow
-screen. Only
+open by itself while the agent works, and the steps fold when it finishes. **How it got here**, under the steps, opens
+one glass panel beside the chat, or a sheet from the bottom on a narrow screen. It has the same few lines for every
+agent: who worked on it, the model and why, how long, how the checks went, what it used and what the agent had left of
+its limit. A failure stands first, and each check that did not pass has its own words. What nobody recorded has no
+line: a model that was only asked for says so, and is never told as the one that ran. The log, the ids, the routing, the
+context and the limit checks are in **Open all**. Only
 what the person has to know stays in the chat: an approval, a failure, a limit or a wait, and a
 line saying that one agent took over from another. What waits for
 your answer is the last thing in the chat, under your request and right above the composer. The goal shown is the recorded goal, not
@@ -257,3 +260,9 @@ Full provider text delivery, Sirius execution, production hosting, attachments,
 durable-memory editing and replacing all external assistant chats are deferred.
 This slice makes the route and shared presentation concrete without claiming
 those capabilities exist.
+
+A finished mission that changed files offers **Open a pull request** under its answer (API 2.82, off until pressed, and only
+where the plane may push). From then on a track of five points stands there: Opened, Checks, Fixing, Your turn, Merged,
+with one sentence for what happens now, the way to GitHub when it is your turn, and **Stop following**. The page reads what
+the plane wrote down (`FollowTrack.tsx`, `follow.ts`): every 30 seconds while it is followed, every five minutes otherwise.
+It is merged on GitHub, never here. A session without `commands.write` sees the track and no buttons.

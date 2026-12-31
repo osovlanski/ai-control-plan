@@ -240,17 +240,12 @@ export async function boot(
   };
 }
 
-/** The full record behind an answer: show the steps, then "All details". */
-export async function openAllDetails(page: Page) {
+/** How a mission got to its answer, beside it: show the steps, then "How it got here". */
+export async function openHow(page: Page) {
   const steps = page.getByRole("button", { name: /(Show|Hide) steps/ });
   if ((await steps.getAttribute("aria-expanded")) !== "true") await steps.click();
-  await page.getByRole("button", { name: "All details", exact: true }).click();
-}
-
-/** Everything behind the answer lives in one panel; open it on a tab. */
-export async function openPanel(page: Page, tab: "Steps" | "Checks" | "Agent" | "Usage") {
-  await openAllDetails(page);
-  await page.getByRole("group", { name: "Details to show" }).getByRole("button", { name: tab }).click();
+  await page.getByRole("button", { name: "How it got here", exact: true }).click();
+  return page.getByRole("complementary", { name: "How it got here" });
 }
 
 /** Open one tile of Mission details (none is open on arrival), and one of its folds. */

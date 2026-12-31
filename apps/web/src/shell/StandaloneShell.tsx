@@ -5,18 +5,18 @@ import { useBoard } from "../board/useBoard.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
-import { ContextReadout, QuotaReadout } from "../board/readouts.js";
-import { contextPercent, describeState, latestRunVerification, modelIdentityView, observedModel, pausedLine, type PausedLine } from "../orbital.js";
+import { contextPercent, describeState, latestRunVerification, observedModel, pausedLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { PauseNote } from "./DecisionCard.js";
 import { missionDecision } from "./mission-decision.js";
-import { FINISHED, noSteps } from "./chat-turn.js";
+import { FINISHED, agentName, takeover } from "./chat-turn.js";
+import { agentWhy, decisionOf, howRows, modelLine, whyLine } from "./how-facts.js";
 import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
 import { failureWhy, useRunResult } from "../failure-why.js";
 import { runModelWhy } from "../model-why.js";
-import { RouteChip } from "./RouteChip.js";
+import { FollowTrack } from "./FollowTrack.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
@@ -104,24 +104,16 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
     ? contextPercent(context.observation) : undefined;
   const state = describeState(missionState(task));
   const paused = detail.active ? null : pausedLine({ state: detail.state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id });
+  const verification = latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id);
   // What this mission waits for you to decide. The card of a finished result has its own words for what comes next.
-  const waits = detail.active ? null : missionDecision(detail, latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id));
-  const agent = <div className="how-facts">
-    <RouteChip route={route} />
-    {identities.length ? identities.map(run => {
-      const identity = modelIdentityView(run.modelIdentity, observedModel(snapshot.events, run.id));
-      const why = runModelWhy(run, snapshot.routing);
-      return <dl key={run.id}>
-        <div><dt>{run.ended_at ? "Last assistant" : "Assistant"}</dt><dd>{run.assistant_id}</dd></div>
-        <div><dt>Observed model</dt><dd>{identity.served}</dd></div>
-        <div><dt>Requested model</dt><dd>{identity.requested}</dd></div>
-        {why && <div><dt>Why this model</dt><dd>{why.short}{why.detail && <span className="how-why">{why.detail}</span>}</dd></div>}
-        <div><dt>Session</dt><dd>{run.id} · {run.state}</dd></div>
-      </dl>;
-    }) : <p>No execution session recorded.</p>}
-    <dl><div><dt>Mission</dt><dd>{detail.id}</dd></div></dl>
-    <p className="fine-print">Your goal is what Agentic OS recorded when you asked; this record does not confirm the agent received it.</p>
-  </div>;
+  const waits = detail.active ? null : missionDecision(detail, verification);
+  const tookOver = takeover(detail.runs);
+  const agents = identities.map(run => {
+    const observed = observedModel(snapshot.events, run.id), decision = decisionOf(run, snapshot.routing);
+    return { id: run.id, name: agentName(run.assistant_id), model: modelLine(run, observed), why: whyLine(runModelWhy(run, snapshot.routing, observed)),
+      chosen: tookOver && run === lastRun ? tookOver : decision ? agentWhy(decision) : null };
+  });
+  if (!agents.length && route) agents.push({ id: "route", name: route.chosen ? agentName(route.chosen) : "No agent", model: { text: "" }, why: null, chosen: agentWhy(route) });
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">
       <header className="shell-mission-bar shell-conversation-head">
@@ -135,12 +127,13 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
         <div ref={turn} className="shell-current-turn">
           <MissionConversation task={task} snapshot={snapshot} failure={failure} onChanged={onChanged} detailsOpen={details}
             onToggleDetails={() => setDetails(open => !open)} />
-          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full. See Usage under All details before continuing.</p>}
+          {occupancy !== undefined && occupancy >= 80 && !finished && <p className="shell-chat-note tone-human" role="status">The agent's context is {occupancy}% full.</p>}
           {/* The wait record outlives the wait: a mission that runs is not waiting. */}
           {waits?.kind === "pause" ? <PauseNote task={detail} pause={waits} href={controls} onChanged={onChanged} />
             : waits ? null
             : paused ? <PausedNote paused={paused} />
             : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+          <FollowTrack taskId={detail.id} state={detail.state} changed={detail.envelope?.artifacts?.changedFiles?.length ?? 0} />
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
       </div>
@@ -153,10 +146,8 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
-    {details && <HowItGotHere events={snapshot.events} finished={!!finished} noSteps={noSteps(detail.state)} failure={failure} summary={detail.verification}
-      verification={latestRunVerification(snapshot.events, detail.verification ?? null, detail.runs.at(-1)?.id)}
-      agent={agent} detailsHref={controls} onClose={closeDetails}
-      usage={<><ContextReadout context={context} /><QuotaReadout scheduler={snapshot.scheduler} unavailable={snapshot.unavailable.includes("Scheduler status")} /></>} />}
+    {details && <HowItGotHere agents={agents} failure={failure} detailsHref={controls} onClose={closeDetails}
+      rows={howRows({ detail, events: snapshot.events, finished: !runs.length, verification, contextPercent: occupancy })} />}
   </div>;
 }
 

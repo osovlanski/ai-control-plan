@@ -5,7 +5,7 @@ import { RichText } from "./RichText.js";
 import { elapsed, liveNow, liveSteps, type CodeBlock, type LiveStep, type StepKind } from "./live-steps.js";
 
 const OPEN_KEY = "aos.chat.steps-open";
-/** Steps drawn here; "All details" and Mission details hold the full record. */
+/** Steps drawn here; Mission details hold the full record. */
 const SHOWN = 100;
 
 const remembered = () => { try { return localStorage.getItem(OPEN_KEY) === "1"; } catch { return false; } };
@@ -113,13 +113,13 @@ export function LiveSteps({ events, finished, running, waiting, shownAbove, sinc
     </button>
     {open && <div className="live-steps">
       {why && <p className="live-note">{why}</p>}
-      {steps.length > SHOWN && <p className="live-note">{steps.length - SHOWN} earlier steps are in All details.</p>}
+      {steps.length > SHOWN && <p className="live-note">{steps.length - SHOWN} earlier steps are in Open all.</p>}
       {steps.length > 0 ? <ol aria-label="Agent steps">{steps.slice(-SHOWN).map(s => {
         const shown = flips[s.id] ?? s.id === newest;
         return <Row key={s.id} step={s} open={shown} onFlip={() => setFlips(f => ({ ...f, [s.id]: !shown }))} />;
       })}</ol> : <p className="live-note">{noSteps}</p>}
       <button type="button" className="live-details" aria-expanded={detailsOpen} aria-controls={detailsOpen ? HOW_PANEL_ID : undefined} onClick={onDetails}>
-        {detailsOpen ? "Hide details" : "All details"}</button>
+        {detailsOpen ? "Hide details" : "How it got here"}</button>
     </div>}
   </div>;
 }

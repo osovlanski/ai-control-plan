@@ -171,7 +171,7 @@
 @media (max-width: 760px) {
   .shell-workspace .mission-conversation { padding: 16px 0; }
   .is-shell-mode .os-topbar { flex-wrap: nowrap; }
-  /* No room beside the title and the state; "Open all details" in the All details panel is the same link. */
+  /* No room beside the title and the state; "Open all" in the "How it got here" panel is the same link. */
   /* On a phone the history is a sheet over the page, above the bottom row. */
   .shell-history { z-index: 30; left: 0; width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border: 0; background: var(--bg-1); }
   .shell-history nav:not(.mission-views) a { padding-block: 10px; }
