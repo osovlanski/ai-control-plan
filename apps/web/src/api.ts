@@ -964,9 +964,9 @@ export const api = {
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),
   cockpitFind: (id: string) => req<FindWords>(`/api/cockpit/finds/${encodeURIComponent(id)}`),
   cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
-  version: () => req<InstalledVersion>("/api/version"),
   waitingPulls: () => req<WaitingPulls>("/api/pull-requests/waiting"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
+  version: () => req<InstalledVersion>("/api/version"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),
