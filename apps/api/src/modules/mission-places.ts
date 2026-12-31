@@ -45,7 +45,11 @@ export class MissionPlaces {
    */
   private needs(taskId: string, task: Pick<Task, "state" | "pause_kind">, stage: TaskStage | undefined): string[] {
     if (task.state === "FAILED") return ["failed"];
-    if (stage?.value !== "needs-you") return [];
+    if (stage?.value !== "needs-you") {
+      // A finished mission whose pull request waits for its owner. Another commit or another reason is a new need.
+      const turn = this.turn(taskId);
+      return turn ? [`pull-request:${turn.reason}:${turn.head_sha ?? ""}`] : [];
+    }
     if (stage.rule === "awaiting-approval") {
       const asked = this.db.prepare("SELECT a.id FROM approvals a JOIN runs r ON r.id = a.session_id WHERE r.task_id = ? AND a.state = 'pending'").all(taskId) as Array<{ id: string }>;
       if (asked.length) return asked.map((a) => `approval:${a.id}`);
@@ -57,6 +61,9 @@ export class MissionPlaces {
     return [`${stage.rule}:${task.pause_kind ?? ""}:${run?.id ?? ""}`];
   }
 
+  private turn(taskId: string): { reason: string; head_sha: string | null } | undefined {
+    return this.db.prepare("SELECT reason, head_sha FROM mission_follows WHERE task_id = ? AND state = 'your-turn'").get(taskId) as { reason: string; head_sha: string | null } | undefined;
+  }
   private task(taskId: string): Task | undefined {
     return this.db.prepare("SELECT state, pause_kind, updated_at FROM tasks WHERE id = ?").get(taskId) as Task | undefined;
   }
@@ -155,7 +162,7 @@ export class MissionPlaces {
 
   private canBeDone(taskId: string): boolean {
     const stage = this.stages.of(taskId)?.value;
-    return stage !== "needs-you" && stage !== "working" && stage !== "verifying";
+    return stage !== "needs-you" && stage !== "working" && stage !== "verifying" && !this.turn(taskId);
   }
 
   private save(row: Row, at: string): void {

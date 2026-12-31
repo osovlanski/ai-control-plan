@@ -2271,3 +2271,9 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A try counts when it starts, in the database, so a restart does not give a new one. All tries share one budget: the mission's caps, or 1.5 times what the mission itself used, at least 150,000 tokens. A push that did not help counts. A job that was cancelled or waits for an approval starts none, and an agent at its limit is waited for.
 - A try that failed, changed nothing, changed `.github/` or did not pass the plane's checks hands over to the owner, and no other starts by itself. "Follow again" may use what is left of the three.
 - Stop, a merge or a close ends the follow first and then cancels the try, so nothing it still does is pushed.
+
+## 2026-12-31: A followed mission's draft is marked ready when all its checks passed (PROPOSED)
+
+- API 2.87, no migration. When every check at the pushed commit passed, the plane marks its own draft ready (`markReady` in `modules/publications.ts`, GitHub's GraphQL API, with the token that pushes) and it is the owner's turn. It never merges. The mark is recorded before it is sent, once for each commit: a draft that the owner put back stays a draft (`still_draft`), and so does one that this key may not mark.
+- While a followed mission waits for its owner, its row in `GET /api/tasks` carries `follow`, and `need` names the reason and the commit. So Home, the count in the top bar, Later and the notifier treat it like any mission that needs you. The task stage contract did not change.
+- On Home a mission and its pull request are one thing: the pull request's own card replaces the mission's once the list of waiting pull requests has it, and Later on it puts off the mission.

@@ -37,7 +37,7 @@ export function readNotifierSecret(path: string, now = new Date()): CredentialSe
 }
 
 /** The slice of a `GET /api/tasks` row the notifier reads. `goal` is never read or forwarded. */
-export interface TaskRow { id: string; stage?: { value: string; rule: string }; place?: { laterUntil?: string } }
+export interface TaskRow { id: string; stage?: { value: string; rule: string }; place?: { laterUntil?: string }; /** Its pull request waits for the owner (API 2.87). */ follow?: { reason: string } }
 
 export interface ReportView {
   window: { id: string; closesAt: string; closed: boolean } | null;
@@ -74,6 +74,7 @@ export function planeReader(origin: string, secret: () => string, fetchImpl: typ
         id: t.id,
         ...(t.stage && typeof t.stage.value === "string" && typeof t.stage.rule === "string" ? { stage: { value: t.stage.value, rule: t.stage.rule } } : {}),
         ...(typeof t.place?.laterUntil === "string" ? { place: { laterUntil: t.place.laterUntil } } : {}),
+        ...(typeof t.follow?.reason === "string" ? { follow: { reason: t.follow.reason } } : {}),
       }));
     },
     async report(signal) {

@@ -1,4 +1,4 @@
-import type { MissionFollow, MissionFollowReason } from "../api.js";
+import type { MissionFollow, MissionFollowReason, MissionFollowTurn } from "../api.js";
 
 export const POINTS = ["Opened", "Checks", "Fixing", "Your turn", "Merged"] as const;
 export type PointState = "past" | "now" | "bad" | "next";
@@ -68,6 +68,7 @@ export function followRead(follow: MissionFollow): FollowRead {
           { yours: true, again: !before || before.again ? "Try again" : null });
       }
       if (why === "ready") return read(["past", "past", fixed, "now", "next"], "All checks passed. It waits for you on GitHub.", { yours: true });
+      if (why === "still_draft") return read(["past", "past", fixed, "now", "next"], "All checks passed. It is still a draft, so mark it ready on GitHub.", { yours: true });
       if (why === "no_github_checks") return read(["past", "next", "next", "now", "next"], "GitHub ran no checks on it, so look at it yourself.", { yours: true });
       if (why === "checks_failed") return read(["past", "bad", "next", "now", "next"], failedLine(failed), { yours: true, names: true });
       if (why && HANDED[why]) return read(["past", "bad", "bad", "now", "next"], `${HANDED[why]}${failed.length ? ` ${failedLine(failed)}` : ""}`, { yours: true, names: true });
@@ -77,6 +78,13 @@ export function followRead(follow: MissionFollow): FollowRead {
 }
 const failedLine = (failed: readonly { name: string }[]): string =>
   failed.length === 0 ? "A check failed." : failed.length === 1 ? "One check failed:" : `${failed.length} checks failed:`;
+
+/** The same sentence for a row of the mission list, which carries no names of checks. */
+export const turnLine = (turn: MissionFollowTurn): string => followRead({ state: "your-turn", startedAt: "", updatedAt: "", ...turn }).line;
+
+/** Two or three words for its row in the list. */
+export const turnLabel = ({ pullRequest, reason }: MissionFollowTurn): string =>
+  pullRequest ? `Pull request ${pullRequest.number} ${reason === "ready" ? "is ready" : "needs you"}` : "No pull request yet";
 
 /** A mission may be offered a pull request once it ended well and changed something. */
 export const canOffer = (state: string, changed: number): boolean => state === "COMPLETED" && changed > 0;

@@ -68,6 +68,12 @@ export interface PublicationGitHub {
   createPull(repo: string, input: { title: string; head: string; base: string; body: string; draft: boolean }): Promise<PullRequest>;
 }
 
+/** The one other thing the plane may say about a pull request of its own: that it is no draft any more. Nothing here merges. */
+export interface ReadyGitHub {
+  /** Only at the commit that was judged. `moved`: it has another one, or is not open. `refused`: this key may not do it. */
+  markReady(repo: string, number: number, sha: string): Promise<"ready" | "moved" | "refused">;
+}
+
 export interface PublicationGit {
   /** `git merge-base --is-ancestor ancestor descendant` in `repoPath`. */
   isAncestor(repoPath: string, ancestor: string, descendant: string): Promise<boolean>;
@@ -130,7 +136,7 @@ export function readGitHubTokenFile(path: string): string {
 const RECONCILE_MAX_PAGES = 30;
 
 /** Minimal GitHub REST client. The token is read per request from its file, so a rotation needs no restart. */
-export class GitHubRestClient implements PublicationGitHub, ReservationGitHub, ReconcileGitHub {
+export class GitHubRestClient implements PublicationGitHub, ReservationGitHub, ReconcileGitHub, ReadyGitHub {
   private readonly fetchImpl: typeof fetch;
   constructor(private readonly opts: { apiBase?: string; tokenFile?: string; token?: () => string; timeoutMs?: number; fetch?: typeof fetch }) {
     this.fetchImpl = opts.fetch ?? fetch;
@@ -191,6 +197,23 @@ export class GitHubRestClient implements PublicationGitHub, ReservationGitHub, R
     const { status, json } = await this.call("POST", `/repos/${repo}/pulls`, input);
     if (status !== 201) throw new GitHubError("rejected", status, `POST pulls: HTTP ${status}: ${JSON.stringify(json).slice(0, 300)}`);
     try { return toPull(json); } catch { throw new GitHubError("unknown", status, "POST pulls: unreadable PR in the answer"); }
+  }
+
+  /** GitHub offers this change in its GraphQL API alone. */
+  async markReady(repo: string, number: number, sha: string): Promise<"ready" | "moved" | "refused"> {
+    const { status, json } = await this.call("GET", `/repos/${repo}/pulls/${number}`);
+    if (status !== 200) throw new GitHubError("rejected", status, `GET pull ${number}: HTTP ${status}`);
+    const pr = json as { node_id?: unknown; state?: unknown; draft?: unknown; head?: { sha?: unknown } };
+    if (pr?.state !== "open" || pr.head?.sha !== sha) return "moved";
+    if (pr.draft === false) return "ready";
+    if (typeof pr.node_id !== "string") throw new GitHubError("unknown", status, `GET pull ${number}: unreadable answer`);
+    const answer = await this.call("POST", "/graphql", {
+      query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }", variables: { id: pr.node_id },
+    });
+    const body = answer.json as { data?: { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: unknown } } | null } | null; errors?: Array<{ type?: unknown }> };
+    if (body?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft === false) return "ready";
+    if (Array.isArray(body?.errors) && body.errors.some((e) => e?.type === "FORBIDDEN" || e?.type === "INSUFFICIENT_SCOPES")) return "refused";
+    throw new GitHubError("unknown", answer.status, `mark pull ${number} ready: HTTP ${answer.status}, not confirmed`);
   }
 
   /* P0-7b (§C.5): the restore reconciliation's reads. Paged, bounded; a short page ends the list. */

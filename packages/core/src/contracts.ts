@@ -349,7 +349,9 @@
 // 2.86 (additive, no migration): with `models.clearTaskRule: with-checks` (off by default) a normal task that is not clear starts on
 // the lighter model too, when the project's checks will judge it. `taskClear.choice.basis` is then `project-checks`, and
 // `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
-export const CONTROL_PLANE_API_VERSION = "2.86";
+// 2.87 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
+// `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
+export const CONTROL_PLANE_API_VERSION = "2.87";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -489,7 +491,10 @@ export type MissionFollowReason =
   | "mission_failed" | "own_checks_failed" | "not_checked" | "no_changes" | "workflow_files" | "other_start" | "not_set_up"
   | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure"
   | "ready" | "checks_failed" | "no_github_checks"
+  | "still_draft"
   | "fix_failed" | "fix_changed_nothing" | "tries_used" | "budget_used";
+/** On a row of the mission list (2.87), only while the followed mission waits for the owner. */
+export interface MissionFollowTurn { reason: MissionFollowReason; tries?: number; pullRequest?: { repo: string; number: number; url: string } }
 /** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
 export interface MissionFollow {
   state: "waiting" | "opening" | "checks" | "fixing" | "your-turn" | "merged" | "closed" | "stopped";

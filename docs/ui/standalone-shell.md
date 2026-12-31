@@ -267,3 +267,4 @@ with one sentence for what happens now, the way to GitHub when it is your turn, 
 being fixed it says which try runs (one of three); each try is a further turn of the same chat, and the track shows under it too. The page reads what
 the plane wrote down (`FollowTrack.tsx`, `follow.ts`): every 30 seconds while it is followed, every five minutes otherwise.
 It is merged on GitHub, never here. A session without `commands.write` sees the track and no buttons.
+While it is your turn the mission is also in **Needs you** on Home, in the list and in the top bar, with the way to GitHub.

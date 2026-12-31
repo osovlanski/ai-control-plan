@@ -16,6 +16,7 @@ to your phone (ntfy) or mailbox (SMTP) when something is waiting.
 | Event | When | Once per |
 |---|---|---|
 | Task needs you | `GET /api/tasks` shows `stage.value = needs-you` (rules `awaiting-approval`, `waiting-input`, `limit-paused`) | task and rule. When the task leaves `needs-you` the record is dropped, so a later return is sent again. A `limit-paused` return inside the cooldown (below) is held |
+| A finished mission's pull request needs you | `GET /api/tasks` row carries `follow` (API 2.87): `pull-request-ready` when all its checks passed, `pull-request` for any other reason | task and one sentence. Dropped and sent again like the row above |
 | Morning report | `GET /api/autopilot/report` shows the latest window with `closed: true` | Autopilot window |
 
 A message holds only the task ID, the stage rule, and for a report the window ID, attempt and

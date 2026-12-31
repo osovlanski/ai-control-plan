@@ -13,7 +13,7 @@ export interface NeedsYouCounts {
 
 /**
  * Sorts missions by the plane's own task stage (task-stage v1): `needs-you` is a decision or block
- * waiting on you, `working` and `verifying` are work in flight. Nothing is derived here; only a plane
+ * waiting on you, `working` and `verifying` are work in flight. A finished mission whose pull request waits for you needs you too (API 2.87). Nothing is derived here; only a plane
  * older than 2.9, which publishes no stage, falls back to the Overview grouping of the same read. A mission that was put
  * off until later is not counted as needing you: that is what putting it off means.
  */
@@ -21,7 +21,7 @@ export function needsYouCounts(tasks: readonly Mission[]): NeedsYouCounts {
   const needsYou: Mission[] = [];
   const running: Mission[] = [];
   for (const task of tasks) {
-    const group = task.stage
+    const group = task.follow ? "needs-you" : task.stage
       ? task.stage.value === "needs-you" ? "needs-you" : task.stage.value === "working" || task.stage.value === "verifying" ? "running" : "other"
       : overviewGroup(task);
     if (group === "needs-you") { if (!task.place?.laterUntil) needsYou.push(task); }
