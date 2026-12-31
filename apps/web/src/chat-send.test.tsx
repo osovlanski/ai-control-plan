@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MissionPreview } from "./api.js";
-import { composerKey, FINISHED_STATES, initialRepo, lostRepo, mentionDecision, parseMention, questionRepo, repoChoices, repoLabel, sendDecision, startKeyFor, threadRepo } from "./chat-send.js";
+import { composerKey, FINISHED_STATES, initialRepo, lostRepo, mentionDecision, parseMention, questionRepo, repoChoices, repoLabel, sandboxedOnMainUser, sendDecision, sendsAsAgentUser, startKeyFor, threadRepo } from "./chat-send.js";
 import { RouteChip } from "./shell/RouteChip.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -136,6 +136,30 @@ describe("mentionDecision (phase 3)", () => {
     ] }).explanation);
     expect(refused).toMatchObject({ kind: "preview" });
     expect(refused?.kind === "preview" && refused.reason).toMatch(/You asked for personal-codex.*cannot launch as the agent user.*no other agent was used/);
+  });
+});
+
+describe("sendsAsAgentUser", () => {
+  const harness = { provisioningContractVersion: "codex-profile-v1", agentUser: false };
+  const target = (id: string, provider: string, manifest: Parameters<typeof sandboxedOnMainUser>[0]["manifest"]) =>
+    ({ id, provider, enabled: true, ownSandbox: sandboxedOnMainUser({ provider, manifest }) });
+  const agents = [
+    target("claude", "anthropic", { harness: { agentUser: true } }),
+    target("codex-full", "openai", { harness }),
+    target("codex-review", "openai", { harness: { agentUser: false } }),
+    target("codex-agent", "openai", { harness: { ...harness, agentUser: true } }),
+    target("unread", "openai", null),
+    target("imitation", "fake", { harness }),
+  ];
+  it("makes one exception: a named Codex with its own sandbox that the agent user cannot run", () => {
+    expect(agents.filter(a => !sendsAsAgentUser(true, a.id, agents)).map(a => a.id)).toEqual(["codex-full"]);
+  });
+  it("keeps automatic routing and an unknown agent on the agent user", () => {
+    expect(sendsAsAgentUser(true, "", agents)).toBe(true);
+    expect(sendsAsAgentUser(true, "gone", agents)).toBe(true);
+  });
+  it("asks for nothing where the workspace has no agent user", () => {
+    expect(sendsAsAgentUser(false, "claude", agents)).toBe(false);
   });
 });
 

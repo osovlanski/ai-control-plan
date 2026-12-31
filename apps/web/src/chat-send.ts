@@ -98,7 +98,7 @@ export const lostRepo = (allowlist: readonly string[], repoPath: string | null):
 export const FINISHED_STATES: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 /** What a composer needs to know about an assistant to resolve a mention: the plane's own id, provider and switch. */
-export interface MentionTarget { id: string; provider: string; enabled: boolean }
+export interface MentionTarget { id: string; provider: string; enabled: boolean; ownSandbox?: boolean }
 
 /** Friendly names for a provider's own CLI. Codex via OpenRouter is metered, so it answers only to its exact id. */
 const ALIASES: Readonly<Record<string, string>> = Object.freeze({ claude: "anthropic", codex: "openai", cursor: "cursor" });
@@ -134,9 +134,21 @@ export function parseMention(text: string, assistants: readonly MentionTarget[])
   return { kind: "agent", goal, assistantId: matches[0]!.id, mention: name };
 }
 
+/** Codex in its own sandbox, with approvals (`codex-profile-v1`), that this workspace did not set up for the agent user. */
+export const sandboxedOnMainUser = (a: { provider: string; manifest: { harness?: { provisioningContractVersion?: string; agentUser?: boolean } } | null }): boolean =>
+  a.provider === "openai" && a.manifest?.harness?.provisioningContractVersion === "codex-profile-v1" && a.manifest.harness.agentUser !== true;
+
+/**
+ * Whether Send asks for the restricted agent user. Always, where the workspace has one, except for a Codex the
+ * person named that can only run as the main user (itay, 2026-12-31). Automatic routing never gets the exception,
+ * and neither does an entry without the sandbox: the plane still refuses that one.
+ */
+export const sendsAsAgentUser = (agentLane: boolean, asked: string, agents: readonly MentionTarget[]): boolean =>
+  agentLane && agents.find(a => a.id === asked)?.ownSandbox !== true;
+
 /**
  * A requested agent the plane did not choose stops at the preview with the plane's own filter reasons, e.g.
- * "cannot launch as the agent user" for Codex on the agent lane. Never a silent switch to another agent.
+ * "cannot launch as the agent user" for a Codex entry without its own sandbox. Never a silent switch to another agent.
  */
 export function mentionDecision(requested: string, explanation: Previewed["explanation"]): SendDecision | undefined {
   if (explanation.chosen === requested) return undefined;

@@ -43,7 +43,7 @@ function render(c: FakeCockpit, request: BundleRequest): { status: number; body:
     included.push({ kind: "fragment", ref: name, digest: fileDigest(c.fragments.get(name)!), reason: "requested by the composition" });
   }
   for (const pin of request.memoryBundles) included.push({ kind: "memory_bundle", ref: pin.id, digest: pin.digest, reason: "pinned by the composition" });
-  const rendered = [{ relPath: "CLAUDE.md", content: sections.join("\n\n") || "# Project context" }];
+  const rendered = [{ relPath: request.harness === "codex" ? "AGENTS.md" : "CLAUDE.md", content: sections.join("\n\n") || "# Project context" }];
   for (const pin of request.skills) {
     const relPath = `.claude/skills/${pin.id.split(":")[1]}/SKILL.md`;
     rendered.push({ relPath, content: c.skills.get(pin.id)!.body });

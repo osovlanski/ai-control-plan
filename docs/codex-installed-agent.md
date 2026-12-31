@@ -43,3 +43,7 @@ Only after separate agent-user acceptance may the owner opt that assistant into 
 2. Refresh registry and assistant capabilities. Confirm the reviewed package and both exact pins, then check route, compose and estimate for a floating shelf. An unchanged SDK assistant must remain excluded.
 3. With separate live approval, confirm the thread reports workspace-write, on-request, human reviewer, no network expansion, matching developer instructions and the selected MCP inventory before the first turn. Check an explicit denial and a one-shot approval, including expiry and cancellation.
 4. Verify a DIY plan and an explicitly requested save. Verify disablement and pin drift fail closed. Check scope exit, profile removal and absence of changes to the interactive login.
+
+## From the site
+
+From the site, name the entry (`@codex-full`, or the Agent menu) and the mission runs as the main user, in the sandbox above. Without a name the site asks for the agent user, and Codex cannot take it.

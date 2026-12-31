@@ -70,6 +70,7 @@ export interface Assistant {
       limits?: { window: string; usedPercent: number; resetsAt?: string }[];
     };
     providerDetail: Record<string, unknown>;
+    harness?: { provisioningContractVersion?: string; agentUser?: boolean };
     evidence?: { source: string; observedAt: string };
   } | null;
   /** The newest reading of each limit window, by the plane. A reading, not a promise: `observedAt` says how old it is. */
