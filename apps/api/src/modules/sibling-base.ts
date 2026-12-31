@@ -90,11 +90,10 @@ export class SiblingBaseResolver {
   }
 
   private async readCommit(row: SiblingRow, repoPath: string): Promise<string> {
-    // The legacy path marks a task COMPLETED before its completion checkpoint is committed.
     await this.settled(row.id);
     try {
       if (row.worktree_path && existsSync(row.worktree_path)) {
-        // A completion checkpoint tolerates a failed commit, so the tree is committed here if it is still dirty.
+        // The worktree may have changed since completion.
         const commit = await commitCheckpoint(row.worktree_path, `checkpoint(${row.id}): base of a dependent subtask`,
           row.run_as === "agent" ? { confined: repoPath } : undefined);
         if (commit) return commit;

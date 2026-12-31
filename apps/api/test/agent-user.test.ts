@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionPolicy, ExecutionResult } from "@agent-plane/core";
 import { atomicWriteCredential, credentialPath, readCredential, rotateCredential } from "../src/auth/credential-file.js";
 import { generateOperateSecret, hashOperateSecret, operateSecretPath, readOperateSecret, writeOperateSecretHash } from "../src/auth/operate-secret.js";
@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await built?.app.close();
   built = undefined;
   db?.close();
@@ -194,6 +195,75 @@ describe("runAs agent at task creation", () => {
     const made = await post("/api/tasks", ordinary(), { goal: "x", repoPath: repo, runAs: "agent" });
     expect(made.statusCode).toBe(201);
     expect((db!.prepare("SELECT run_as FROM tasks WHERE id = ?").get(made.json().taskId) as { run_as: string }).run_as).toBe("agent");
+  });
+});
+
+describe("saving work before completion", () => {
+  it("also parks an unsaved legacy single task", async () => {
+    await boot({ harness: false, agentUser: false });
+    const { taskId } = built!.tasks.create({ goal: "edit", repoPath: repo });
+    const path = await changedWorktree(taskId);
+    git(["config", "user.name", ""]);
+    const started = await post(`/api/tasks/${taskId}/start`, ordinary(), { assistantId: "fake" });
+    expect(started.statusCode).toBe(200);
+    expect(await built!.orchestrator.waitForSettled(taskId)).toBe("WAITING_INPUT");
+    expect(built!.tasks.get(taskId)?.pause_kind).toBe("verification_failed");
+    expect(readFileSync(join(path, "change.txt"), "utf8")).toBe("edited\n");
+  });
+
+  it.each([undefined, "agent"] as const)("rejects unsaved work after passing checks (runAs %s)", async (runAs) => {
+    await boot();
+    const { taskId } = built!.tasks.create({ goal: "edit", repoPath: repo, runAs });
+    const path = await changedWorktree(taskId, runAs);
+    // Git can stage and inspect files but cannot commit with an empty identity.
+    git(["config", "user.name", ""]);
+    if (runAs) {
+      // Simulate a green check without running repository commands as the plane user.
+      vi.spyOn(CommandVerifier.prototype, "run").mockResolvedValue({ status: "passed", summary: "fixture passed" });
+    }
+    const notices: string[] = [];
+    built!.bus.subscribe(taskId, (event) => {
+      if (event.kind === "notice" && event.notice) notices.push(event.notice.text);
+    });
+    const { result } = await runToEnd(taskId);
+    expect(result.verification).toMatchObject({ passed: true, checks: [{ kind: "tests", status: "passed" }] });
+    expect(result.checkpoint.committed).toBe(false);
+    expect(await built!.orchestrator.waitForSettled(taskId)).toBe(runAs ? "FAILED" : "WAITING_INPUT");
+    if (!runAs) expect(built!.tasks.get(taskId)?.pause_kind).toBe("verification_failed");
+    expect(notices.join(" ")).toMatch(/Git.*worktree/);
+    expect(readFileSync(join(path, "change.txt"), "utf8")).toBe("edited\n");
+  });
+
+  it("accepts an agent's own commit only while it holds all the work", async () => {
+    await boot();
+    for (const extraEdit of [false, true]) {
+      const { taskId } = built!.tasks.create({ goal: "edit", repoPath: repo, runAs: "agent" });
+      const path = await changedWorktree(taskId, "agent");
+      git(["-C", path, "add", "change.txt"]);
+      git(["-C", path, "commit", "-qm", "agent edit"]);
+      if (extraEdit) writeFileSync(join(path, "extra.txt"), "more");
+      // Even a clean tree cannot be staged while another writer holds the index.
+      const dir = git(["-C", path, "rev-parse", "--absolute-git-dir"]).toString().trim();
+      writeFileSync(join(dir, "index.lock"), "");
+      const { result } = await runToEnd(taskId);
+      expect(result.verification?.passed).toBe(true);
+      expect(result.checkpoint.committed).toBe(false);
+      expect(await built!.orchestrator.waitForSettled(taskId)).toBe(extraEdit ? "FAILED" : "COMPLETED");
+    }
+  });
+
+  it("fails closed if Git cannot inspect the worktree at completion", async () => {
+    await boot();
+    const { taskId } = built!.tasks.create({ goal: "edit", repoPath: repo });
+    const path = await changedWorktree(taskId);
+    vi.spyOn(CommandVerifier.prototype, "run").mockImplementation(async () => {
+      writeFileSync(join(path, ".git"), "invalid");
+      return { status: "passed", summary: "fixture passed" };
+    });
+    const { result } = await runToEnd(taskId);
+    expect(result.verification?.passed).toBe(true);
+    expect(result.checkpoint.committed).toBe(false);
+    expect(await built!.orchestrator.waitForSettled(taskId)).toBe("WAITING_INPUT");
   });
 });
 

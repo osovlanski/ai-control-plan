@@ -201,6 +201,20 @@ export async function worktreeChangedFiles(worktreePath: string, baseRef: string
 }
 
 /**
+ * A failed checkpoint can still leave all work saved: HEAD may be the base or
+ * an agent's own commit. Neither covers staged, unstaged or untracked edits.
+ */
+export async function worktreeSaved(worktreePath: string, baseRef: string, opt?: ConfinedOpt): Promise<boolean> {
+  try {
+    await wtGit(worktreePath, ["rev-parse", "--verify", `${baseRef}^{commit}`], opt);
+    await wtGit(worktreePath, ["rev-parse", "--verify", "HEAD^{commit}"], opt);
+    return (await wtGit(worktreePath, ["status", "--porcelain", "--untracked-files=normal"], opt)) === "";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Commits everything in the worktree as a checkpoint. Returns the commit sha,
  * or null when the tree is clean (a checkpoint with nothing new is not an error —
  * the envelope snapshot still has value).
