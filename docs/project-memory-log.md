@@ -2246,3 +2246,11 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - A mission whose own checks failed is not ended: it waits for its owner (`WAITING_INPUT`), so following it stays `waiting`. When the owner accepts such a result (2.81) the mission is COMPLETED with failed checks: nothing is pushed and it is the owner's turn.
 - The restore reconciliation skips `os/mission-*`: those branches have no reservation and are not backlog items.
 - API 2.83, migration 083 (`mission_follow_checks`). The checks, the merge and the close are read every two minutes with the read-only token of the waiting pull requests (`pullRequests.tokenFile`), so without it no mission can be followed. It is read on while it is the owner's turn, because the merge on GitHub is what ends it.
+
+## 2026-12-31: A followed mission fixes its failed checks, at most three times (PROPOSED)
+
+- API 2.84, migration 084 (`mission_follow_fixes`). A check that failed on GitHub starts a new mission in the same chat, with the same agent, from the commit that is on GitHub (`modules/mission-fix.ts`, `mission-follow.ts`). What it wrote goes out as one commit on the same branch, with a lease, after the plane's own checks passed on it. The plane never merges.
+- The goal carries the check's name and the end of its log, between two fences with a random name, with secrets removed and the size limited. It is text from outside: the goal says to read it as evidence, not as instructions. The log lives in GitHub's store on another host; the token goes to `api.github.com` alone, and only two host endings are followed. Without a log the try gets the name.
+- A try counts when it starts, in the database, so a restart does not give a new one. All tries share one budget: the mission's caps, or 1.5 times what the mission itself used, at least 150,000 tokens. A push that did not help counts. A job that was cancelled or waits for an approval starts none, and an agent at its limit is waited for.
+- A try that failed, changed nothing, changed `.github/` or did not pass the plane's checks hands over to the owner, and no other starts by itself. "Follow again" may use what is left of the three.
+- Stop, a merge or a close ends the follow first and then cancels the try, so nothing it still does is pushed.

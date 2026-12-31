@@ -19,7 +19,7 @@ import { openFix } from "./result-decisions.js";
 import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
-import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
+import { checkFix, fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -519,7 +519,7 @@ export function harnessIdOf(provider: string, manifest: Pick<CapabilityManifest,
  */
 function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): { history?: TaskHistory; notCounted?: TaskSizeDecision["notCounted"] } {
   if (origin === "context-yield") return { history: "context-full" };
-  if (fixBaseCommit(deps.db, taskId)) return { history: "review-asked" };
+  if (fixBaseCommit(deps.db, taskId)) return { history: checkFix(deps.db, taskId) ? "checks-failed" : "review-asked" };
   const refused = deps.db.prepare(
     `SELECT EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
        WHERE json_extract(c.value, '$.required') IS NOT 0

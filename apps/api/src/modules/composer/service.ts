@@ -40,6 +40,7 @@ import type { MemoryShadowAttempt } from "../memory-federation.js";
 import { CompositionStore } from "../composition.js";
 import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
+import { checkFix } from "../review-rules.js";
 import type { RouteDeps } from "../router.js";
 import { draftReader, type TaskRow } from "../tasks.js";
 import { TaskAccounting } from "./accounting.js";
@@ -602,6 +603,10 @@ export class ComposerService implements DispatchComposer {
         }
       }
     }
+    // API 2.84: the tries to fix a followed mission's checks share what that mission may spend.
+    const left = checkFix(this.db, taskId);
+    if (left?.max_tokens != null) budget.max_tokens = Math.min(budget.max_tokens ?? left.max_tokens, left.max_tokens);
+    if (left?.max_cost_usd != null) budget.max_cost_usd = Math.min(budget.max_cost_usd ?? left.max_cost_usd, left.max_cost_usd);
     const config: ComposerConfig = {
       maxSkills: composer.assets.maxSkills,
       maxMcpServers: composer.assets.maxMcpServers,
