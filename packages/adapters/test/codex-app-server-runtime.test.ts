@@ -6,9 +6,8 @@ import { WAIT_LIMIT_MS } from "../../../vitest.shared.js";
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mock.spawn }));
 import { reviewedAgentForAsset } from "@agent-plane/core";
-import { profileSettingsFor } from "../src/codex-profile-runtime.js";
+import { LEAVE_UNCOMMITTED, profileSettingsFor } from "../src/codex-profile-runtime.js";
 import { CodexAdapter } from "../src/codex.js";
-import { LEAVE_UNCOMMITTED } from "../src/codex-app-server-runtime.js";
 
 const run: RunSpec = { taskId: "AG-test" as never, prompt: "prompt", workdir: "/tmp", permissionPolicy: { mode: "read-only" }, env: { redactionRules: [], maxRuntimeMs: 2000 } };
 let child: EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>; exitCode: number | null; signalCode: string | null };
@@ -17,16 +16,22 @@ let turnResponse = true;
 let threadResponse = true;
 let inventory: unknown[] = [];
 let threadFields: Record<string, unknown>;
+// What the launched process reads from its prelude, as `config/read` gives it back.
+let instructions: string | undefined;
 const notify = (method: string, params: Record<string, unknown>) => child.stdout.write(JSON.stringify({ method, params: { threadId: "thread", ...params } }) + "\n");
 beforeEach(() => {
   requests = []; turnResponse = true; threadResponse = true;
-  threadFields = {}; inventory = [];
+  threadFields = {}; inventory = []; instructions = undefined;
   child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => { child.signalCode = "SIGTERM"; return true; }), exitCode: null, signalCode: null });
   child.stdin.on("data", chunk => {
-    if (!String(chunk).startsWith("{")) return;
+    if (!String(chunk).startsWith("{")) {
+      const line = Buffer.from(String(chunk), "base64").toString().split("\n").find(l => l.startsWith("developer_instructions="));
+      instructions = line && JSON.parse(line.slice("developer_instructions=".length)) as string;
+      return;
+    }
     const request = JSON.parse(String(chunk)); requests.push(request);
     if (!request.id || (request.method === "turn/start" && !turnResponse) || (request.method === "thread/start" && !threadResponse)) return;
-    const result = request.method === "config/read" ? {config:{developer_instructions:"DIY"}} : request.method === "mcpServerStatus/list" ? {data:inventory} : request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
+    const result = request.method === "config/read" ? {config:{developer_instructions:instructions}} : request.method === "mcpServerStatus/list" ? {data:inventory} : request.method === "initialize" ? {} : request.method === "turn/start" ? { turn: { id: "turn" } } : request.method === "turn/steer" ? { turnId: "turn" } : { thread: { id: "thread", status: { type: "active", activeFlags: [] } }, ...threadFields };
     queueMicrotask(() => child.stdout.write(JSON.stringify({ id: request.id, result }) + "\n"));
   });
   mock.spawn.mockReset().mockReturnValue(child);
@@ -423,10 +428,11 @@ describe("profiled Codex", () => {
     const adapter = owner();
     const handle = await adapter.start({ ...spec, permissionPolicy: { mode } });
     await vi.waitFor(() => expect(requests.some(r => r.method === "turn/start")).toBe(true), { timeout: WAIT_LIMIT_MS });
-    expect(requests.find(r => r.method === "turn/start")?.params.input).toEqual([
-      { type: "text", text: "prompt" }, ...(told ? [{ type: "text", text: LEAVE_UNCOMMITTED }] : []),
-    ]);
+    expect(instructions).toBe(told ? "DIY\n\n" + LEAVE_UNCOMMITTED : "DIY");
+    expect(requests.find(r => r.method === "turn/start")?.params.input).toEqual([{ type: "text", text: "prompt" }]);
     await adapter.cancel(handle);
+    const bare = {...profile!, launch: {harness:"codex" as const, config:{}}};
+    expect(profileSettingsFor({ ...spec, profile: bare, permissionPolicy: { mode } }).instructions).toBe(told ? LEAVE_UNCOMMITTED : undefined);
   });
 
   it.each(["exact", "missing", "extra"])("checks the %s installed tool inventory before the first turn", async kind => {

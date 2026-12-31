@@ -6,12 +6,13 @@ import { once } from "node:events";
 // needed here. One tool per request lets the test observe each native result.
 export async function loopbackModel(commands: readonly { cmd: string; escalate?: boolean }[]) {
   let requests = 0;
+  let first = "";
   const server = createServer((req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/responses" || req.headers.authorization) {
       res.writeHead(403).end();
       return;
     }
-    req.resume();
+    req.on("data", chunk => { if (!requests) first += chunk; });
     req.once("end", () => {
       const command = commands[requests++];
       const id = String(requests);
@@ -35,6 +36,8 @@ export async function loopbackModel(commands: readonly { cmd: string; escalate?:
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     count: () => requests,
+    /** The body of the first request: what Codex told the model before any tool ran. */
+    first: () => JSON.parse(first) as { input: { role?: string; content?: { text?: string }[] }[] },
     async close() {
       const closed = once(server, "close");
       server.close();

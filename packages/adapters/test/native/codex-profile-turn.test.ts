@@ -9,6 +9,7 @@ import { expect, it, vi } from "vitest";
 import type { AssistantId, NormalizedEvent, RunSpec } from "@agent-plane/core";
 import { CodexAdapter, codexSdkBinary, verifiedProfile } from "../../src/index.js";
 import { CodexAppServerProtocol } from "../../src/codex-app-server-protocol.js";
+import { LEAVE_UNCOMMITTED } from "../../src/codex-profile-runtime.js";
 import { bootstrap, edits, gate, runtimeEnv } from "./profile-host.js";
 import { input } from "./profile-fixture.js";
 import { loopbackModel } from "./loopback-model.js";
@@ -21,6 +22,7 @@ vi.mock("node:child_process", async importOriginal => {
 });
 
 const instructions = "Fix only the arithmetic error and add its regression check.";
+const told = instructions + "\n\n" + LEAVE_UNCOMMITTED;
 const coding = [...edits, { cmd: "node test.cjs && echo verified" }];
 
 it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode) => {
@@ -110,7 +112,10 @@ it.each(["complete", "cancel", "drift"])("native profiled turn: %s", async (mode
     ]);
     expect(await result(1)).toMatchObject({ approvalPolicy: "on-request", approvalsReviewer: "user",
       sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [] } });
-    expect(await result(2)).toMatchObject({ config: { developer_instructions: instructions } });
+    expect(await result(2)).toMatchObject({ config: { developer_instructions: told } });
+    const texts = (role: string) => model!.first().input.filter(i => i.role === role).flatMap(i => i.content ?? []).map(c => c.text);
+    expect(texts("developer")).toContain(told);
+    expect(texts("user").join()).not.toContain(LEAVE_UNCOMMITTED);
     expect(await result(3)).toMatchObject({ data: [], nextCursor: null });
     expect(requests.size).toBe(mode === "complete" ? 3 : 1);
     expect(model.count()).toBe(commands.length + (mode === "complete" ? 1 : 0));

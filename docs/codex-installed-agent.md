@@ -21,6 +21,8 @@ The host owner must review the root-owned launcher and pinned Codex binary befor
 
 The adapter starts `/usr/local/lib/aos/codex-profile`. The reviewed script in `setup/codex-profile` requires the launching user's own private CLI file login and runs the separately installed `/usr/local/lib/aos/codex`. It does not pin or check that executable's version. Verify its build and ownership independently on each host. The repository pins the SDK and its bundled CLI at 0.179.0. Neither the SDK pin nor a version from PATH establishes the deployed version. The parent transmits profile TOML on stdin before JSONL. The script uses a fresh private HOME and CODEX_HOME and links only that user's login. Check credential refresh and cleanup after interrupted runs before rollout. Install the complete vendor package and point `/usr/local/lib/aos/codex` at its `bin/codex`: a copied executable without `codex-resources/bwrap` passes the startup checks on a host without bubblewrap, and then every command is refused. The agent lane uses the existing bounded sudo wrapper. It must have its own usable login and network authorization.
 
+A run that may write gets one sentence of ours after the profile's developer instructions: leave the changes uncommitted, the Plane commits them. A read-only run gets the profile's instructions alone.
+
 ## Offline native boundary
 
 Run `pnpm test:native:codex` on a host that supports the native workspace sandbox. On Linux the CLI needs to be able to run bubblewrap. A missing capability fails the check. The suite exercises the bundled CLI's prompt rendering and a fresh profiled app-server turn in a disposable Git repository.
