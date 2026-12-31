@@ -1,4 +1,5 @@
 import { estimateRoutingCosts } from "./route-cost.js";
+import { withJudgedSize } from "./task-size-judge.js";
 import { stricterApproval } from "./harness/control-plane-bridge.js";
 import { catalogDenials, freshAccountCatalog, unavailableModel } from "./account-catalog.js";
 import { accountKey, DEFAULT_ACCOUNTS } from "./accounts.js";
@@ -366,7 +367,7 @@ export interface RouteInputs {
 export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin, options: RouteOptions = {}): RouteInputs {
   const row = deps.tasks.get(taskId);
   if (!row) throw new Error(`Unknown task ${taskId}`);
-  const intent = JSON.parse(row.intent_json) as TaskIntent;
+  const intent = withJudgedSize(deps, JSON.parse(row.intent_json) as TaskIntent, row.conversation_digest !== null);
   const telemetry = new TelemetryService(deps.db);
   const scores = telemetry.scores();
   const kind = taskKindOf(row);
@@ -543,7 +544,8 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
   const own = deps.config.models.taskSizes?.[candidate.id];
-  const reviewed = reviewedIntent(deps.db, taskId);
+  const work = reviewedIntent(deps.db, taskId);
+  const reviewed = work && withJudgedSize(deps, work, false);
   // A review's own goal names only a commit, so no profile rule can read a level from it.
   const level = !reviewed ? modelEffortLevel(manifest, inputs.intent, history) : manifest.harness?.modelEffort === true ? "medium" : undefined;
   return decideTaskSize({

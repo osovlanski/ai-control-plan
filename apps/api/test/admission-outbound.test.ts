@@ -33,12 +33,13 @@ const races = [["held", hold], ["closed and reopened", cycle]] as const;
 const once = (fn: () => void) => { let done = false; return () => { if (!done) { done = true; fn(); } }; };
 const turns = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
-async function boot(deps: Partial<ServerDeps> = {}, guarded = true): Promise<void> {
+async function boot(deps: Partial<ServerDeps> = {}, guarded = true, change: (c: typeof config) => void = () => {}): Promise<void> {
   home = mkdtempSync(join(tmpdir(), "admission-outbound-"));
   config = loadConfig({ AGENT_PLANE_HOME: home });
   config.assistants = { [A]: { provider: "fake" }, [B]: { provider: "fake" } };
   config.scheduler = { ...config.scheduler, enabled: true, quotaProbe: true };
   config.registry.cockpit.enabled = true;
+  change(config);
   db = openDb(config.dbPath); peer = openDb(config.dbPath);
   recordAdmission(peer, { workspace: config.workspace, operation: `op-${++operations}`, actor: "operator", reason: "fixture", action: "initialize", prior: "open", expected: null });
   move("reopen");
@@ -220,6 +221,22 @@ describe("the task classification shadow", () => {
   });
 });
 
+describe("the size of a task by its meaning", () => {
+  it("sends no goal for a preview or a create while the workspace is held", async () => {
+    const sent = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubEnv("JEV_TEST_KEY", "FAKE-jev-not-real");
+    try {
+      await boot({ taskSizeFetch: sent as never }, true, (c) => { c.decisions.typesafeApiKeyRef = "JEV_TEST_KEY"; c.decisions.sites["task-classifier"] = { mode: "applied", dailyCapUsd: 0.5 }; });
+      hold();
+      await post("/api/tasks/preview", { goal: "one" }); refused(await post("/api/tasks", { goal: "one" }));
+      expect(sent).not.toHaveBeenCalled();
+      move("reopen");
+      expect((await post("/api/tasks", { goal: "one" })).statusCode).toBe(201);
+      expect(sent).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
+
 /* -------------------------------------------------------------- the list -- */
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -260,6 +277,7 @@ const NETWORK: Record<string, Site> = {
   "modules/gemini-task-shadow.ts": [2, "GUARDED", "sends the goal; the server checks the creating request's generation first"],
   "modules/jev-task-shadow.ts": [2, "GUARDED", "sends the goal; same check as the Gemini shadow"],
   "modules/small-task-shadow.ts": [2, "GUARDED", "sends the goal to two candidates; same check as the Gemini shadow, both sent before the first await"],
+  "modules/task-size-judge.ts": [1, "GUARDED", "sends the goal; the server asks for an open workspace right before it, in the same turn"],
   "modules/k20-judge-replay.ts": [4, "OFFLINE", "`bin/k20-judge-replay`"],
   "modules/memory-federation.ts": [2, "READ", "the memory bundle snapshot from Cockpit on loopback"],
   "modules/mission-fix.ts": [2, "READ", "GET only: the log of a check that failed, from GitHub and the store it names; never the token to the store"],
@@ -273,7 +291,7 @@ const NETWORK: Record<string, Site> = {
   "modules/harness/install-rule.ts": [1, "READ", "`git fetch` of main from the repository's own origin, before the install rule compares with it"],
   "modules/waiting-pull-requests.ts": [2, "READ", "GET only: the open pull requests of two repositories and their checks, and the one of a followed mission"],
   "packages/oidc/src/index.ts": [3, "LOCAL", "sign-in"],
-  "server.ts": [2, "GUARDED", "every request to Cockpit about apps goes through one function, and the ones that change something ask first; the other is a type"],
+  "server.ts": [3, "GUARDED", "every request to Cockpit about apps goes through one function, and the ones that change something ask first; the others are types"],
 };
 const PROCESSES: Record<string, Site> = {
   "auth/remote/index.ts": [1, "LOCAL", "the remote sign-in listener"],

@@ -1,4 +1,4 @@
--- The tries to fix a followed mission's failed checks (API 2.84). A try is an ordinary mission in the same chat that starts
+-- The tries to fix a followed mission's failed checks (API 2.85). A try is an ordinary mission in the same chat that starts
 -- at the commit that was pushed. The count is these rows, so nothing but a new follow of another mission starts it again.
 CREATE TABLE mission_follow_fixes (
   fix_task_id  TEXT PRIMARY KEY REFERENCES tasks(id),

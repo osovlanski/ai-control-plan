@@ -1,4 +1,4 @@
-/** What a try to fix a failed check is given: the end of its log, read only from where GitHub keeps logs (API 2.84). */
+/** What a try to fix a failed check is given: the end of its log, read only from where GitHub keeps logs (API 2.85). */
 import { describe, expect, it } from "vitest";
 import { endOfLog, readJobLog, type LogFetch } from "../src/modules/mission-fix.js";
 

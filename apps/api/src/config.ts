@@ -281,10 +281,12 @@ export interface WorkspaceConfig {
       /**
        * Jev reads each new task's goal and records its complexity beside the rules (modules/jev-task-shadow.ts).
        * `off` (default) sends nothing. `shadow` sends the goal text to TypeSafe, so it needs
-       * `typesafeApiKeyRef`; the answers change nothing. There is no `applied`. `dailyCapUsd` is a hard
-       * stop over the last 24 hours, at most (and by default) the approved $0.50.
+       * `typesafeApiKeyRef`; the answers change nothing. `applied` asks before the first routing and lets
+       * the answer set the task's size, and so its model and effort (modules/task-size-judge.ts); without an
+       * answer the words decide, as before. `dailyCapUsd` is a hard stop over the last 24 hours, at most
+       * (and by default) the approved $0.50.
        */
-      "task-classifier"?: { mode?: "off" | "shadow"; dailyCapUsd?: number };
+      "task-classifier"?: { mode?: "off" | "shadow" | "applied"; dailyCapUsd?: number };
     };
     /**
      * K19j: what each MCP tool does, `server → tool → read-only | mutating`.
@@ -702,7 +704,7 @@ export interface ResolvedDecisionsConfig {
   /** The floor discovery job's first judge; always resolved (see `WorkspaceConfig.decisions.discoveryProvider`). */
   discoveryProvider: "typesafe" | "model";
   /** The REQUESTED mode. The effective one is resolved against the provider chain (I-D8) at composition. */
-  sites: { "tool-gate": { mode: "shadow" | "applied" }; "task-classifier": { mode: "off" | "shadow"; dailyCapUsd: number } };
+  sites: { "tool-gate": { mode: "shadow" | "applied" }; "task-classifier": { mode: "off" | "shadow" | "applied"; dailyCapUsd: number } };
   /** Null-prototype maps of own keys only; empty when nothing is declared. */
   mcpTools: McpToolPolicy;
   /** Stage S1 only: `applied` is refused at load. */
@@ -1251,15 +1253,15 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
   }
   const judge = file?.sites?.["task-classifier"];
   const judgeMode = judge?.mode ?? "off";
-  if (judgeMode !== "off" && judgeMode !== "shadow") {
-    throw new Error(`${configPath}: decisions.sites.task-classifier.mode must be off | shadow, got ${JSON.stringify(judgeMode)}`);
+  if (judgeMode !== "off" && judgeMode !== "shadow" && judgeMode !== "applied") {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode must be off | shadow | applied, got ${JSON.stringify(judgeMode)}`);
   }
   const judgeCap = judge?.dailyCapUsd ?? MAX_TASK_JUDGE_DAILY_USD;
   if (typeof judgeCap !== "number" || !(judgeCap >= 0 && judgeCap <= MAX_TASK_JUDGE_DAILY_USD)) {
     throw new Error(`${configPath}: decisions.sites.task-classifier.dailyCapUsd must be a number from 0 to ${MAX_TASK_JUDGE_DAILY_USD}, got ${JSON.stringify(judgeCap)}`);
   }
-  if (judgeMode === "shadow" && file?.typesafeApiKeyRef === undefined) {
-    throw new Error(`${configPath}: decisions.sites.task-classifier.mode shadow needs decisions.typesafeApiKeyRef; naming the key reference is this workspace's egress opt-in (I-D7)`);
+  if (judgeMode !== "off" && file?.typesafeApiKeyRef === undefined) {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode ${judgeMode} needs decisions.typesafeApiKeyRef; naming the key reference is this workspace's egress opt-in (I-D7)`);
   }
   const route = file?.typesafeRoute;
   if (route !== undefined && route !== "direct" && route !== "openrouter") {

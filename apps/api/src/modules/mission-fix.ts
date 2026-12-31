@@ -1,5 +1,5 @@
 /**
- * What a try to fix a failed check is given (API 2.84): the names of the checks, and the end of their logs. All of it was
+ * What a try to fix a failed check is given (API 2.85): the names of the checks, and the end of their logs. All of it was
  * written by whatever ran on GitHub, so it is material to read and never an instruction. It is shortened, and secrets are
  * taken out, before anything keeps it.
  */

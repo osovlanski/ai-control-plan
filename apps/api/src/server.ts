@@ -114,6 +114,7 @@ import { assertMissionFields, IntakeError, readIntake, type CreateBody } from ".
 import { previewMission } from "./modules/task-preview.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
+import { createTaskSizeJudge } from "./modules/task-size-judge.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { createSmallTaskShadow } from "./modules/small-task-shadow.js";
 import { TaskStore, type TaskRow } from "./modules/tasks.js";
@@ -156,6 +157,8 @@ import { defaultProviderLabStateDir, registerProviderLabStatusRoute } from "./mo
 
 export interface ServerDeps {
   maintenance?: boolean;
+  /** Test seam: the transport of the task-size judge. */
+  taskSizeFetch?: typeof globalThis.fetch;
   /** Provider lab only. The normal API entry point uses the pilot environment and default timeout. */
   geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
@@ -188,7 +191,7 @@ export interface ServerDeps {
   autopilotDispatchGit?: DispatchGit;
   /** P0-7a: the heartbeat's HTTP call (tests). Defaults to global fetch with `redirect: "error"`. */
   autopilotHeartbeatFetch?: HeartbeatFetch;
-  /** 2.84: where a failed check's log comes from (tests). */
+  /** 2.85: where a failed check's log comes from (tests). */
   jobLogs?: LogFetch;
   /** 2.78: GitHub, the git remote and the repositories of the waiting pull requests (tests). */
   waitingPullRequests?: Pick<WaitingDeps, "fetch" | "remote" | "repos">;
@@ -363,6 +366,16 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   if (!deps.maintenance && taskJudge.mode === "shadow" && config.decisions.typesafeApiKeyRef) {
     taskShadows.push(createJevTaskShadow({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd }));
   }
+  // `applied`: asked before a preview or a create answers, so both route by the same stored answer.
+  const sizeJudge = !deps.maintenance && taskJudge.mode === "applied" && config.decisions.typesafeApiKeyRef
+    ? createTaskSizeJudge({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd, ...(deps.taskSizeFetch ? { fetch: deps.taskSizeFetch } : {}) })
+    : undefined;
+  if (sizeJudge) app.addHook("onClose", () => { sizeJudge.close(); });
+  /** Never throws and never waits longer than the judge's own limit. A held workspace sends nothing. */
+  const readSize = async (goal: string) => {
+    if (!sizeJudge || (admission && !admission.holds(admission.capture()))) return;
+    await (admission ? admission.track("task size", () => sizeJudge.ask(goal)) : sizeJudge.ask(goal));
+  };
   const titleKeyRef = config.smallTaskShadow?.openrouterApiKeyRef;
   if (!deps.maintenance && process.env.AOS_SMALL_TASK_SHADOW === "1") {
     if (titleKeyRef) taskShadows.push(createSmallTaskShadow({ db, log: app.log, now, keyRef: titleKeyRef }));
@@ -1350,6 +1363,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
       }
       if (admission && !ticket) return blocked();
+      await readSize(goal);
       if (draftId !== undefined && tasks.get(draftId)) return refuse(reply, 409, "draft_used", "this preview was already created as a mission; read a new preview");
       let envelope: TaskEnvelope;
       try {
@@ -2339,6 +2353,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const { goal, repoPath, runAs, conversationRoot } = intake;
     try { assertMissionFields(body, { repoPath, runAs }, config); }
     catch (err) { return reply.status(400).send({ error: message(err) }); }
+    await readSize(goal);
     const routing = { db, config, registry, cooldowns, now, ...(modelCatalog ? { catalog: modelCatalog } : {}) };
     const result = await previewMission({
       route: routing, estimate: routing, composer, plan: (row) => planOf(row).plan, unbindable: (repository) => orchestrator.newTaskUnbindable(repository),

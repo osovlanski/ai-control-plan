@@ -12,7 +12,7 @@
  * - What is pushed is one commit on the mission's own starting point, so nothing of another mission's open work and no
  *   checkpoint goes to GitHub. Work that changes `.github/` is never pushed.
  * - A check that failed on GitHub is given to the same agent, as a new mission in the same chat that starts at the pushed
- *   commit (API 2.84). At most three tries, counted in the database, and together within what the mission may spend. A
+ *   commit (API 2.85). At most three tries, counted in the database, and together within what the mission may spend. A
  *   try is an ordinary mission: the plane checks its work, and pushes it as one more commit.
  * - Each step reads where things stand and goes on from there, so a restart or a second pass does the same thing once.
  */

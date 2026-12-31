@@ -603,7 +603,7 @@ export class ComposerService implements DispatchComposer {
         }
       }
     }
-    // API 2.84: the tries to fix a followed mission's checks share what that mission may spend.
+    // API 2.85: the tries to fix a followed mission's checks share what that mission may spend.
     const left = checkFix(this.db, taskId);
     if (left?.max_tokens != null) budget.max_tokens = Math.min(budget.max_tokens ?? left.max_tokens, left.max_tokens);
     if (left?.max_cost_usd != null) budget.max_cost_usd = Math.min(budget.max_cost_usd ?? left.max_cost_usd, left.max_cost_usd);
