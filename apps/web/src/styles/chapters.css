@@ -33,8 +33,8 @@
 
 /* one open, room enough: side by side */
 @container (min-width: 820px) {
-  .chapters:not(.has-open) { display: flex; justify-content: center; }
-  .chapters:not(.has-open) .chapter { flex: 0 1 260px; }
+  .chapters:not(.has-open) { display: flex; }
+  .chapters:not(.has-open) .chapter { flex: 1 1 0; max-width: 340px; }
   .chapters:not(.has-open) .chapter-head { min-height: 100px; gap: 10px; padding: 10px 14px; border-radius: 24px; }
   .chapters:not(.has-open) .chapter-head img { width: 64px; height: 64px; }
   .chapters:not(.has-open) .chapter-head b { font-size: 17px; }
@@ -89,15 +89,16 @@
 .chapter-answer.is-no { color: var(--tone-failed); }
 .chapter-asked .chapter-reply { margin-top: 6px; padding-inline-start: 10px; border-inline-start: 2px solid var(--line-strong); color: var(--text-2); }
 
-/* ---- the chat around them: the words stay in one column, the chapters may be wider, and the box to write in is as wide
-   as the page, in the same place as on the home ---- */
-.shell-chat { max-width: none; }
-.shell-chat > .shell-chat-turns { width: 100%; max-width: 1036px; margin-inline: auto; box-sizing: border-box; }
-.shell-chat > .shell-dock { width: 100%; box-sizing: border-box; }
-.shell-chat > .shell-mission-bar, .shell-chat > .shell-followup-off, .shell-chat > :is(p, section), .shell-chat-turns > .chat-thread, .shell-chat-note, .shell-chat-paused,
-  .mission-conversation.is-chat > :not(.chapters-box) { width: 100%; max-width: 780px; margin-inline: auto; box-sizing: border-box; }
+/* ---- the chat around them: one frame. The title, your words, the chapters, the cards and the box to write in share its
+   two edges; an answer keeps lines that are easy to read, on the agent's side. A card has no sides: there it starts where
+   its language does. ---- */
+.shell-chat { --frame-w: 1036px; --read-w: 780px; max-width: none; }
+.shell-chat > .shell-chat-turns, .shell-chat > .shell-dock, .shell-chat > .shell-mission-bar, .shell-chat > .shell-followup-off, .shell-chat > :is(p, section) { width: 100%; max-width: var(--frame-w);
+  margin-inline: auto; box-sizing: border-box; }
 .chat-reply.has-lead { display: grid; gap: 12px; width: fit-content; max-width: 100%; min-width: 0; }
 .chat-reply.has-lead:has(.rich-code), .chat-reply.has-lead > .rich-text { width: auto; }
+.shell-chat :is(.chat-reply, .chat-failure) { max-width: min(100%, var(--read-w)); }
+.decision-reply > .chat-reply:has(> :first-child:dir(rtl)) { margin-left: auto; }
 .shell-workspace .shell-messages .chat-lead { margin: 0; padding: 0; border: 0; font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em;
   color: var(--text); overflow-wrap: anywhere; white-space: normal; }
 .shell-workspace .shell-messages .chat-reply.is-short p { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }

@@ -85,6 +85,10 @@ for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]
     await expect(work.locator('[aria-expanded="true"]')).toHaveCount(0);
     await expect(page.locator(".live-facts")).toHaveText(/^Done · \d+ (seconds?|min)$/);
     await page.screenshot({ path: info.outputPath("3-done.png") });
+    // One frame: the title row, the chapters and the box to write in end at the same edge.
+    const right = async (selector: string) => { const b = (await page.locator(selector).boundingBox())!; return b.x + b.width; };
+    const edge = await right(".chapters-box");
+    for (const part of [".shell-mission-bar", ".shell-thread-dock"]) expect(Math.abs(await right(part) - edge), part).toBeLessThan(2);
 
     // Every chapter opens, one at a time, and closes again.
     await work.getByRole("button", { name: /^Changed 1 file/ }).click();
