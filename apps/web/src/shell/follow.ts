@@ -6,6 +6,8 @@ export interface FollowRead {
   points: PointState[];
   /** One sentence: what happens now, or what it needs. */
   line: string;
+  /** The checks that failed belong after the sentence. */
+  names: boolean;
   /** It is the person's move. */
   yours: boolean;
   /** What a press can do now. */
@@ -30,17 +32,32 @@ const EITHER: Partial<Record<MissionFollowReason, string>> = {
   other_pull_request: "The pull request on this branch is not the one that was opened here.",
   github_refused: "GitHub refused the server's key, or what it asked for.",
 };
+/** The pull request is open, its checks fail, and no other try starts by itself. */
+const HANDED: Partial<Record<MissionFollowReason, string>> = {
+  fix_failed: "The agent could not finish the fix.",
+  fix_changed_nothing: "The agent found nothing to change.",
+  tries_used: "Three tries did not fix it.",
+  budget_used: "The tries used what this mission may spend.",
+  workflow_files: "The fix changes GitHub's own setup files, so that part is yours.",
+  own_checks_failed: "The fix did not pass the mission's own checks, so it was not sent.",
+  not_checked: "The fix was not checked, so it was not sent.",
+  push_failed: "The fix could not be sent to GitHub.",
+};
+const TRIES = 3;
 
 /** Pure: what one followed mission shows now. Names of checks are GitHub's words and stay text. */
 export function followRead(follow: MissionFollow): FollowRead {
-  const pr = follow.pullRequest;
-  const read = (points: PointState[], line: string, more: Partial<FollowRead> = {}): FollowRead => ({ points, line, yours: false, stop: true, again: null, ...more });
+  const pr = follow.pullRequest, failed = follow.failed ?? [], tries = follow.tries ?? 0, fixed: PointState = tries ? "past" : "next";
+  const read = (points: PointState[], line: string, more: Partial<FollowRead> = {}): FollowRead => ({ points, line, names: false, yours: false, stop: true, again: null, ...more });
   switch (follow.state) {
     case "waiting": return read(["now", "next", "next", "next", "next"], "A pull request opens when this mission ends well.");
     case "opening": return read(["now", "next", "next", "next", "next"], "The pull request is on its way.");
-    case "checks": return read(["past", "now", "next", "next", "next"], "Checks are running.");
-    case "fixing": return read(["past", "bad", "now", "next", "next"], "A check failed, and the agent is fixing it.");
-    case "merged": return read(["past", "past", "next", "past", "past"], "Merged. This mission is finished.", { stop: false });
+    case "checks": return failed.length
+      ? read(["past", "bad", "now", "next", "next"], `The agent starts a fix as soon as it is free. ${failedLine(failed)}`, { names: true })
+      : read(["past", "now", "next", "next", "next"], tries ? `Checks are running again, after try ${tries} of ${TRIES}.` : "Checks are running.");
+    case "fixing": return read(["past", "bad", "now", "next", "next"], follow.fix?.waits ? `The fix waits for your answer, try ${tries} of ${TRIES}.`
+      : `The agent is fixing it, try ${tries} of ${TRIES}${failed.length ? ":" : "."}`, { names: !follow.fix?.waits });
+    case "merged": return read(["past", "past", fixed, "past", "past"], "Merged. This mission is finished.", { stop: false });
     case "closed": return read([pr ? "past" : "next", "next", "next", "next", "next"], "The pull request was closed without a merge.", { stop: false });
     case "stopped": return read([pr ? "past" : "next", "next", "next", "next", "next"], "You stopped following this one. Nothing more happens by itself.", { stop: false, again: "Follow again" });
     case "your-turn": {
@@ -50,9 +67,10 @@ export function followRead(follow: MissionFollow): FollowRead {
         return read(["bad", "next", "next", "now", "next"], before?.line ?? (why && EITHER[why]) ?? "No pull request was opened.",
           { yours: true, again: !before || before.again ? "Try again" : null });
       }
-      if (why === "ready") return read(["past", "past", "next", "now", "next"], "All checks passed. It waits for you on GitHub.", { yours: true });
+      if (why === "ready") return read(["past", "past", fixed, "now", "next"], "All checks passed. It waits for you on GitHub.", { yours: true });
       if (why === "no_github_checks") return read(["past", "next", "next", "now", "next"], "GitHub ran no checks on it, so look at it yourself.", { yours: true });
-      if (why === "checks_failed") return read(["past", "bad", "next", "now", "next"], failedLine(follow.failed ?? []), { yours: true });
+      if (why === "checks_failed") return read(["past", "bad", "next", "now", "next"], failedLine(failed), { yours: true, names: true });
+      if (why && HANDED[why]) return read(["past", "bad", "bad", "now", "next"], `${HANDED[why]}${failed.length ? ` ${failedLine(failed)}` : ""}`, { yours: true, names: true });
       return read(["past", "next", "next", "now", "next"], (why && EITHER[why]) ?? "This one needs you.", { yours: true });
     }
   }

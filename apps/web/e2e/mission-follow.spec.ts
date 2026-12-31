@@ -12,7 +12,8 @@ const REPO = "osovlanski/demo";
 const root = mkdtempSync(join(tmpdir(), "follow-e2e-")), bare = join(root, "origin.git"), work = join(root, "work"), token = join(root, "read.token");
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 const ref = (branch: string) => { try { return git(bare, "rev-parse", "--verify", `refs/heads/${branch}`); } catch { return null; } };
-let h: Harness, prs: PullRequest[], runs: object[], jobs: object[];
+const LOG_STORE = "https://logs.blob.core.windows.net/job?sig=FAKE-signature-not-real";
+let h: Harness, prs: PullRequest[], runs: object[], jobs: object[], log: string;
 
 const github: PublicationGitHub = {
   getBranchSha: async (_repo, branch) => ref(branch),
@@ -38,7 +39,7 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(root, { recursive: true, force: true }));
 test.beforeEach(async () => {
-  prs = []; runs = [{ status: "in_progress" }]; jobs = [];
+  prs = []; runs = [{ status: "in_progress" }]; jobs = []; log = "";
   h = await boot(4368, "mission-follow", { [A]: { provider: "fake" } }, undefined, config => {
     config.repoAllowlist = [work];
     config.execution = { harnessModes: { single: true } };
@@ -46,6 +47,8 @@ test.beforeEach(async () => {
     config.autopilot.repos = { demo: { github: REPO, path: work, base: "main" } };
   }, undefined, undefined, undefined, {
     autopilotGitHub: github,
+    jobLogs: async url => url === LOG_STORE ? { status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(log); })() }
+      : { status: 302, headers: { get: () => LOG_STORE }, body: null },
     waitingPullRequests: { repos: [], fetch: async url => {
       const path = url.slice(`https://api.github.com/repos/${REPO}`.length), pr = prs[0];
       const body = path === "/pulls/731" ? { state: pr!.state, merged: pr!.merged, head: { sha: ref(pr!.headRef) }, created_at: h.clock.current.toISOString() }
@@ -76,7 +79,8 @@ const shot = async (page: Page, name: string) => {
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // The tries come below it in the same chat, so the end of the page is not where the track is.
+    await track(page).evaluate(el => el.scrollIntoView({ block: "center" }));
     for (const control of await track(page).locator("button, .btn").all()) {
       await expect(control).toBeInViewport({ ratio: 0.95 });
       expect(await control.evaluate(el => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); })).toBe(true);
@@ -102,21 +106,43 @@ test("a finished mission opens its draft on one press, and its track goes on to 
   await expect(track(page).getByRole("link", { name: "Pull request 731" })).toHaveAttribute("href", `https://github.com/${REPO}/pull/731`);
   await shot(page, "checks");
 
+  // A check fails: the same agent gets its log as a new turn of this chat, and what it wrote goes to the same branch.
+  const first = ref(prs[0]!.headRef);
   runs = [{ status: "completed", conclusion: "failure" }];
   jobs = [{ id: 9, name: "web <b>tests</b>", status: "completed", conclusion: "failure" }];
+  log = "expected 1 to be 2 [FAKE:WRITE:fixed.txt]";
+  h.clock.advance(FOLLOW_READ_MS);
+  await h.built.follows.sweep();
+  const fix = h.db.prepare("SELECT fix_task_id AS id FROM mission_follow_fixes").get() as { id: string };
+  await h.waitForState(fix.id, "COMPLETED");
+  await expect.poll(async () => { await h.built.follows.sweep(); return ref(prs[0]!.headRef); }).not.toBe(first);
+  runs = [{ status: "in_progress" }];
   await later(page);
-  await expect(track(page).getByRole("status")).toHaveText("One check failed: web <b>tests</b>");
+  await expect(track(page).getByRole("status")).toHaveText("Checks are running again, after try 1 of 3.");
+  await shot(page, "again");
+
+  // The second try finds nothing to change, so it is the owner's turn and no third one starts.
+  runs = [{ status: "completed", conclusion: "failure" }];
+  log = "expected 1 to be 2";
+  // The scripted agent writes a file for each marker it is shown, also in the goals of the turns before.
+  h.db.prepare("UPDATE tasks SET goal = replace(goal, 'FAKE:WRITE', 'FAKE-WRITE')").run();
+  await later(page);
+  await expect.poll(async () => { await h.built.follows.sweep(); return (h.db.prepare("SELECT outcome FROM mission_follow_fixes WHERE n = 2").get() as { outcome: string | null } | undefined)?.outcome; }).toBe("not_pushed");
+  await page.reload();
+  await expect(track(page).getByRole("status")).toHaveText("The agent found nothing to change. One check failed: web <b>tests</b>");
   await expect(track(page).getByRole("link", { name: "Open on GitHub" })).toBeVisible();
   await shot(page, "failed");
+  await later(page);
+  expect(h.db.prepare("SELECT COUNT(*) AS n FROM mission_follow_fixes").get()).toEqual({ n: 2 });
 
   await track(page).getByRole("button", { name: "Stop following" }).click();
   await expect(track(page).getByRole("status")).toContainText("You stopped following this one.");
   await expect(track(page).getByRole("button", { name: "Stop following" })).toHaveCount(0);
   await shot(page, "stopped");
+  runs = [{ status: "completed", conclusion: "success" }];
   await track(page).getByRole("button", { name: "Follow again" }).click();
   await expect(track(page).getByRole("button", { name: "Stop following" })).toBeVisible();
 
-  runs = [{ status: "completed", conclusion: "success" }];
   await later(page);
   await expect(track(page).getByRole("status")).toHaveText("All checks passed. It waits for you on GitHub.");
   await shot(page, "ready");
