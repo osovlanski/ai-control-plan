@@ -117,41 +117,48 @@
 .shell-workspace .shell-messages .chat-reply.is-short p { font-size: 24px; line-height: 1.35; font-weight: 500; }
 .chat-takeover { margin: 0; font-size: 14px; color: var(--tone-handoff); }
 
-/* ---- how it got here: a column beside the chat, a sheet on a narrow screen ---- */
-.how-panel { position: sticky; top: 0; flex: 0 0 360px; box-sizing: border-box; height: calc(100dvh - 24px); display: flex; flex-direction: column; gap: 14px;
-  padding: 14px 20px; border-radius: var(--r-3); background: var(--bg-1); }
+/* ---- how it got here: a glass column beside the chat, a sheet on a narrow screen ---- */
+.how-panel { position: sticky; top: 0; flex: 0 0 340px; box-sizing: border-box; max-height: calc(100dvh - 24px); display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 24px 16px; border: 1px solid var(--line-strong); border-radius: 24px; background: color-mix(in srgb, var(--surface-solid) 82%, transparent); }
 .how-panel > header { display: flex; align-items: center; justify-content: space-between; }
-.how-panel h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.how-panel .how-close { margin-right: -10px; }
-.how-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; border-radius: var(--r-2); background: var(--bg-0); }
-.how-tabs button { min-height: 40px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 14px; cursor: pointer; }
-.how-tabs button:hover { color: var(--text); }
-.how-tabs button[aria-pressed="true"] { background: var(--surface-solid); color: var(--text); font-weight: 500; }
-.how-body { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; color: var(--text-2); }
-.how-body > p { margin: 0 0 12px; }
-.how-verdict { font-size: 16px; color: var(--text); }
-.how-steps { list-style: none; margin: 0; padding: 0; }
-.how-step { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.how-step time { font-size: 12px; line-height: 22px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.how-step strong { display: block; font-weight: 500; color: var(--text); }
-.how-step-detail { display: block; max-height: 4.6em; overflow: hidden; font-size: 13px; }
-.how-step .rich-text { font-size: 14px; gap: 6px; }
-.how-step summary, .how-plumbing > summary { cursor: pointer; color: var(--text-2); width: fit-content; }
-.how-plumbing { margin-top: 14px; }
-.how-facts { display: grid; gap: 14px; }
-.how-facts p, .how-facts dl { margin: 0; }
-.how-facts dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.how-facts dt { color: var(--text-3); }
-.how-facts dd { margin: 0; color: var(--text); }
+.how-panel h2 { margin: 0; font-size: 14px; font-weight: 500; color: var(--text-2); }
+.how-panel .how-close { margin-right: -14px; }
+.how-body { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.how-body p { margin: 0; }
+.how-agent { padding-bottom: 18px; }
+.how-agent h3 { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.25; color: var(--text); }
+.how-agent .how-model { font-size: 16px; color: var(--text); }
+.how-agent .how-chosen { margin-top: 10px; }
+.how-rows { display: grid; gap: 4px; margin: 0; padding: 8px 0; border-top: 1px solid var(--line); }
+.how-rows > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 0 14px; min-height: 64px; }
+.how-rows dt { display: grid; place-items: center; }
+.how-rows dt > img { width: 46px; height: 46px; object-fit: contain; }
+.how-rows [data-row="time"] dt > img { width: 40px; height: 40px; }
+.how-vessel { --vessel: 40px; display: block; }
+.how-rows dd { margin: 0; min-width: 0; }
+.how-rows b { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--text); }
+.how-rows dd > small { display: block; font-size: 14px; }
+.how-rows .is-bad dd > b { color: var(--tone-failed); }
+.how-rows .is-wait dd > b { color: var(--tone-human); }
+.how-rows dd :is(small, p) { color: var(--text-2); }
+.how-checks { grid-column: 2; padding: 2px 0 10px; }
+.how-checks ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.how-checks bdi { font-weight: 500; color: var(--text); }
+.how-checks small { font-size: 13px; }
+.how-checks p, .how-failure p { width: fit-content; }
+.how-checks p { max-height: 9em; overflow-y: auto; font-size: 13px; white-space: pre-wrap; }
 .chat-failure { margin: 0; color: var(--text); }
 .mission-failure { margin-bottom: 14px; }
-.how-failure { margin: 0 0 14px; color: var(--text); }
+.how-failure { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: start; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); font-size: 15px; color: var(--text); }
+.how-failure img { width: 46px; height: 46px; object-fit: contain; }
 .how-why { display: block; margin-top: 4px; font-size: 13px; color: var(--text-2); }
-.how-facts .shell-route-chip > summary { max-width: 100%; white-space: normal; border-radius: var(--r-2); padding: 6px 10px; }
-.how-panel > footer { font-size: 14px; }
+.how-panel > footer a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--accent); }
 @media (max-width: 1180px) {
-  .how-panel { position: fixed; inset: auto 0 0; z-index: 20; height: min(72dvh, 640px); padding: 12px 20px 16px; border-radius: 24px 24px 0 0;
-    border-top: 1px solid var(--line-strong); box-shadow: 0 -20px 60px var(--shadow); }
+  .how-panel { position: fixed; inset: auto 0 0; z-index: 20; max-height: min(78dvh, 640px); padding: 12px 20px 16px; border-width: 1px 0 0; border-radius: 24px 24px 0 0;
+    background: var(--surface-solid); box-shadow: 0 -20px 60px var(--shadow); }
+}
+@media (min-width: 761px) and (max-width: 1180px) {
+  .how-panel { inset: auto 12px 12px auto; width: 380px; max-height: calc(100dvh - 24px); border-width: 1px; border-radius: 24px; }
 }
 
 /* ---- the plan card ---- */

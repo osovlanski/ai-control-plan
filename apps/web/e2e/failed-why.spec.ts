@@ -66,7 +66,7 @@ test("a mission whose app did not start says so in the chat, the panel and the d
     await chat.getByRole("button", { name: "Show steps" }).click();
     await expect(chat).toContainText("It ended before the agent took a step.");
     await expect(page.locator("body")).not.toContainText("It answered directly");
-    await chat.getByRole("button", { name: "All details" }).click();
+    await chat.getByRole("button", { name: "How it got here" }).click();
     const panel = page.getByRole("complementary", { name: "How it got here" });
     await expect(panel).toContainText(REASON);
     await expect(panel).toContainText("installed_career_server (failed)");
