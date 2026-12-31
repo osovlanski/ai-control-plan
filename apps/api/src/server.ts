@@ -95,6 +95,7 @@ import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
 import { morningReport, renderMorningReport, UnknownWindow } from "./modules/autopilot-report.js";
 import { AutopilotHeartbeat, type HeartbeatFetch } from "./modules/autopilot-heartbeat.js";
+import { InstalledVersionReader, type InstalledVersionDeps } from "./modules/installed-version.js";
 import { WaitingPullRequestsReader, type WaitingDeps } from "./modules/waiting-pull-requests.js";
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
@@ -183,6 +184,8 @@ export interface ServerDeps {
   autopilotHeartbeatFetch?: HeartbeatFetch;
   /** 2.78: GitHub, the git remote and the repositories of the waiting pull requests (tests). */
   waitingPullRequests?: Pick<WaitingDeps, "fetch" | "remote" | "repos">;
+  /** 2.80: another checkout and other files of the deploy tool than this machine's (tests). */
+  installedVersion?: Pick<InstalledVersionDeps, "checkout" | "cache" | "freeze">;
   /** P0-7b: GitHub reads for the restore reconciliation. Defaults like `autopilotReservationGitHub`. */
   autopilotReconcileGitHub?: ReconcileGitHub;
   /** P0-7b: the agent slice census the restore report shows. Defaults to the real slice when an agent user is configured. */
@@ -621,6 +624,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     authRequired: true,
     capabilities: [...OBSERVABILITY_CAPABILITIES, ...COMMAND_CAPABILITIES, ...TASK_COMMAND_CAPABILITIES, ...INGEST_CAPABILITIES],
   }));
+
+  // 2.80: which version runs here, since when, and what the automatic update does next.
+  const installed = new InstalledVersionReader({ planeDir: config.dir, now, ...deps.installedVersion });
+  app.get("/api/version", read.tasks, () => installed.view());
 
   app.get("/api/health", read.tasks, () => ({
     status: "ok",

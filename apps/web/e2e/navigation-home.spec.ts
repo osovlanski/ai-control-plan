@@ -78,7 +78,9 @@ test("the account block sits bottom-left of the rail on desktop and in the top b
   expect(box.y + box.height).toBeGreaterThan(railBox.y + railBox.height - 120);
   await account.click();
   const menu = page.getByRole("menu", { name: "Account" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "About Agentic OS"]); // local: no Sign out
+  await expect(menu.getByRole("menuitem")).toHaveText([/^Version /, "Settings", "About Agentic OS"]); // local: no Sign out
+  await expect(menu.getByRole("menuitem", { name: /^Version / })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "About Agentic OS" })).toBeFocused();

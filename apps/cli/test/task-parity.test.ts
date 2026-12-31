@@ -11,8 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../web/src/api.js";
 import { aos, bearer, bootPlane, type Plane } from "./helpers.js";
 
-type WebFn = "tasks" | "task" | "events" | "session" | "workspace" | "schedulerStatus" | "cooldowns" | "estimate" | "recordedEstimates" | "estimateBreakdown" | "taskReviews";
-interface Row { route: string; web: WebFn | { source: string; pattern: RegExp }; cli: { group: "task" | "status"; argv: string[] } }
+type WebFn = "tasks" | "task" | "events" | "session" | "workspace" | "schedulerStatus" | "cooldowns" | "estimate" | "recordedEstimates" | "estimateBreakdown" | "taskReviews" | "version";
+interface Row { route: string; web: WebFn | { source: string; pattern: RegExp }; cli: { group: "task" | "status" | "version"; argv: string[] } }
 
 const ROWS: readonly Row[] = [
   { route: "GET /api/tasks", web: "tasks", cli: { group: "task", argv: ["ls"] } },
@@ -27,6 +27,7 @@ const ROWS: readonly Row[] = [
   { route: "GET /api/workspace", web: "workspace", cli: { group: "status", argv: [] } },
   { route: "GET /api/scheduler/status", web: "schedulerStatus", cli: { group: "status", argv: [] } },
   { route: "GET /api/cooldowns", web: "cooldowns", cli: { group: "status", argv: [] } },
+  { route: "GET /api/version", web: "version", cli: { group: "version", argv: [] } },
 ];
 
 let plane: Plane | undefined;

@@ -18,6 +18,7 @@ export type { EarlierConversation, EarlierMission } from "./task-clear-bugs.js";
 export * from "./adapter.js";
 export * from "./redaction.js";
 export * from "./contracts.js";
+export * from "./version-words.js";
 export * from "./execution.js";
 export * from "./fingerprint.js";
 export * from "./verification-planner.js";

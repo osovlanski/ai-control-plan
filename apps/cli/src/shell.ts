@@ -7,6 +7,7 @@ import { inboxRows, inboxText, readInbox } from "./inbox.js";
 import { driveGoal } from "./run.js";
 import { runSession } from "./session.js";
 import { shellBanner } from "./shell-banner.js";
+import { readVersion, versionName } from "./version.js";
 import { runStatus, type StatusDeps } from "./status.js";
 import { runTask, type TaskDeps } from "./task.js";
 
@@ -209,7 +210,10 @@ export async function runShell(argv: string[], deps: ShellDeps): Promise<number>
 
   try {
     const color = process.env.NO_COLOR === undefined && (deps.output.getColorDepth?.() ?? 1) >= 8;
-    deps.out(shellBanner(deps.output.columns ?? 80, color));
+    // The plane's own version, not this package's. When it cannot be read, the list below says why.
+    const version = await readVersion(deps.connect("tasks.read", options), closed.signal).catch(() => null);
+    if (closed.signal.aborted) return 0;
+    deps.out(shellBanner(deps.output.columns ?? 80, color, version ? redactSecrets(versionName(version)) : undefined));
     output("Type a request, a mission number, or /help.");
     let inboxMode = false;
     while (!closed.signal.aborted) {

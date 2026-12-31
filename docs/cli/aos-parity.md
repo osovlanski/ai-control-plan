@@ -1,6 +1,6 @@
 # `aos` CLI parity inventory
 
-Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `inbox`, `status`, `task`, `session`, `ideas`, `autopilot`, `schedule`, `models` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
+Status: inventory for `p1-3-aos-cli`. It lists what the Web UI does, which API route each action uses, and which `aos` command covers it, or should. The current command groups are `shell`, `inbox`, `status`, `version`, `task`, `session`, `ideas`, `autopilot`, `schedule`, `models` and `runtimes`. The entry point is `apps/cli/src/main.ts` and the package bin is `apps/cli/bin/aos.mjs`. Rows whose "Today" column is "—" are unbuilt; the "Proposed" column is a plan for them.
 
 Source: the roadmap delta of 2026-11-20 (section A.2 drive against 170e627, matrix A.3, findings F1 to F7). It was not re-driven for this document. Where code and this file disagree, the code wins and this file needs a fix.
 
@@ -103,6 +103,7 @@ Columns:
 |---|---|---|---|---|
 | Sign in from the launcher (`auth.ts`) | `POST /api/auth/bootstrap` | `pnpm --filter api open` | — (stays a browser flow) | V |
 | Workspace header (`App.tsx`, `NewTask.tsx`) | `GET /api/workspace`, `/api/meta`, `/api/health` | **`aos status`** | — | P0 |
+| Installed version (`UserMenu.tsx`, `VersionCard.tsx`) | `GET /api/version` | **`aos version [--json]`** (`tasks.read`), and the first line of `aos status` | — | P0 |
 | Scheduler readout (`App.tsx`, `readouts.tsx`) | `GET /api/scheduler/status` | **`aos status`** | — | P0 |
 | New mission / shell goal (`NewTask.tsx`, `ShellView.tsx:141`) | `POST /api/tasks` | **`aos task new "<goal>" [--repo <alias-or-path>] [--run-as agent] [--json] [--idempotency-key <key>]`** (`commands.write`). Creates an unstarted task from a goal. | — | P0 |
 | Route preview (`NewTask`, `ShellView`) | `POST /api/tasks/:id/route` | **`aos task route <id> [--assistant <id>] [--model <id>] [--json]`** (`commands.write`). Records a routing decision. With `--model`, also previews the composition that evaluates the override. | — | P0 |

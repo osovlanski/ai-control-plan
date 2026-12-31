@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
+import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -966,6 +966,7 @@ export const api = {
   cockpitInstructions: () => req<CockpitInstructions>("/api/cockpit/instructions"),
   waitingPulls: () => req<WaitingPulls>("/api/pull-requests/waiting"),
   cockpitUsage: () => req<CockpitUsage>("/api/cockpit/usage"),
+  version: () => req<InstalledVersion>("/api/version"),
   runtimeCatalog: () => req<RuntimeCatalog>("/api/runtimes/catalog"),
   /** Reads saved experiment state only; it never launches a provider request. */
   providerLabStatus: () => req<ProviderLabStatus>("/api/provider-lab/status"),

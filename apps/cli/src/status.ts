@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { redactSecrets } from "@agent-plane/core";
 import type { TaskSummary } from "../../web/src/api.js";
 import type { PlaneClient } from "./client.js";
+import { readVersion, versionLine } from "./version.js";
 
 export type StatusCapability = "tasks.read" | "schedules.read" | "sessions.read";
 
@@ -20,11 +21,11 @@ export interface StatusDeps {
 
 export const USAGE = `usage: aos status [--json] [--api <origin>] [--credential <path>]
 
-One read-only health readout: API and event versions, workspace and migrations, assistants,
+One read-only health readout: the installed version, API and event versions, workspace and migrations, assistants,
 the scheduler, active cooldowns, how many tasks need you, and unresolved session inputs when
 session input is on.
 
-Routes: GET /api/meta, /api/health, /api/workspace, /api/cooldowns, /api/tasks (tasks.read);
+Routes: GET /api/version, /api/meta, /api/health, /api/workspace, /api/cooldowns, /api/tasks (tasks.read);
 GET /api/scheduler/status (schedules.read); GET /api/inputs/unresolved (sessions.read, only when
 the workspace advertises sessionInput.enabled).
 
@@ -37,7 +38,7 @@ Exit codes: 0 healthy, 1 degraded (health is not ok, or the scheduler is enabled
 or failure, 2 usage.`;
 
 export const STATUS_ROUTES = Object.freeze([
-  "GET /api/meta", "GET /api/health", "GET /api/workspace", "GET /api/cooldowns", "GET /api/tasks",
+  "GET /api/version", "GET /api/meta", "GET /api/health", "GET /api/workspace", "GET /api/cooldowns", "GET /api/tasks",
   "GET /api/scheduler/status", "GET /api/inputs/unresolved",
 ]);
 
@@ -58,7 +59,8 @@ export async function runStatus(argv: string[], deps: StatusDeps): Promise<numbe
   const opts = { api: values.api, credential: values.credential };
   try {
     const tasksRead = deps.connect("tasks.read", opts);
-    const [meta, health, workspace, cooldowns, tasks] = await Promise.all([
+    const [version, meta, health, workspace, cooldowns, tasks] = await Promise.all([
+      readVersion(tasksRead),
       tasksRead.request<Meta>("GET", "/api/meta"),
       tasksRead.request<Health>("GET", "/api/health"),
       tasksRead.request<Workspace>("GET", "/api/workspace"),
@@ -79,13 +81,13 @@ export async function runStatus(argv: string[], deps: StatusDeps): Promise<numbe
     const print = (t: string) => deps.out(redactSecrets(t));
     if (values.json) {
       print(JSON.stringify({
-        "/api/meta": meta, "/api/health": health, "/api/workspace": workspace, "/api/cooldowns": cooldowns,
+        "/api/version": version, "/api/meta": meta, "/api/health": health, "/api/workspace": workspace, "/api/cooldowns": cooldowns,
         "/api/scheduler/status": scheduler, "/api/inputs/unresolved": unresolved === null ? null : { inputs: unresolved },
         tasks: { total: tasks.length, needsYou: needsYou.map((t) => t.id) }, degraded,
       }, null, 2));
     } else {
       print([
-        `Plane ${degraded.length ? "DEGRADED" : "ok"} · workspace ${health.workspace} · API ${meta.apiVersion} · events ${meta.eventVersion} · ${health.migrations} migrations · plane clock ${health.now}`,
+        `Plane ${degraded.length ? "DEGRADED" : "ok"} · ${version ? `${versionLine(version)} · ` : ""}workspace ${health.workspace} · API ${meta.apiVersion} · events ${meta.eventVersion} · ${health.migrations} migrations · plane clock ${health.now}`,
         ...degraded.map((d) => `  - ${d}`),
         `Assistants: ${workspace.assistants.join(", ") || "none configured"}`,
         `Scheduler: ${scheduler.enabled ? (scheduler.armed ? "armed" : "enabled, NOT armed") : "off"} · due ${scheduler.dueConditions} · open dispatches ${scheduler.openDispatches} · schedules ${scheduler.enabledSchedules}${scheduler.nextScheduleFireAt ? ` (next ${scheduler.nextScheduleFireAt})` : ""} · last tick ${scheduler.lastTick ?? "never"}`,

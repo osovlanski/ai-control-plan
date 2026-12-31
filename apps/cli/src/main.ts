@@ -17,6 +17,7 @@ import { runSession, USAGE as SESSION_USAGE } from "./session.js";
 import { runShell, USAGE as SHELL_USAGE } from "./shell.js";
 import { runStatus, USAGE as STATUS_USAGE } from "./status.js";
 import { runTask, USAGE as TASK_USAGE } from "./task.js";
+import { runVersion, USAGE as VERSION_USAGE } from "./version.js";
 
 export const USAGE = `usage: aos <group> [<command>] [options]
 
@@ -25,6 +26,7 @@ Groups:
   shell       interactive mission browser and task requests
   inbox       missions needing attention and unresolved delivery
   status      one read-only health readout of the plane
+  version     which version runs on the plane, when it was installed, and what its update does next
   task        task inspection and actions: ls, show, status, wait, context, notes, checkpoint, restart, handoff, handoffs, approvals, approve, deny, attach, events, verdict, comparison, composition, routing, provenance, reviews, review, fix, review-loop, estimate, new, route, compose, start, run-now, stop
   session     Harness session reads: ls, show
   ideas       planning drafts: ls, show, tasks, create-task, preview, add, edit
@@ -43,6 +45,8 @@ ${SHELL_USAGE}
 ${INBOX_USAGE}
 
 ${STATUS_USAGE}
+
+${VERSION_USAGE}
 
 ${TASK_USAGE}
 
@@ -125,6 +129,13 @@ export async function main(argv: string[]): Promise<number> {
   if (group === "runtimes") {
     return runRuntimes(rest, {
       connect: (capability, options) => connect(capability, options),
+      out: (text) => process.stdout.write(`${text}\n`),
+      err: (text) => process.stderr.write(`${text}\n`),
+    });
+  }
+  if (group === "version" || group === "--version") {
+    return runVersion(rest, {
+      connect,
       out: (text) => process.stdout.write(`${text}\n`),
       err: (text) => process.stderr.write(`${text}\n`),
     });
