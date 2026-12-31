@@ -6,6 +6,7 @@ import { MissionStatus } from "../ui.js";
 import { pausedLine } from "../orbital.js";
 import { HISTORY_GROUP_LABELS, historyView, neverStarted, unseenFinished, type HistoryRow } from "./historyPrefs.js";
 import { useMissionPlaces } from "./missionPlaces.js";
+import { turnLabel } from "./follow.js";
 import { returnsAt } from "./later.js";
 import { LaterButton, Popup } from "./Popup.js";
 import { cleanUpPick, matchesMission, picksOf } from "./missionMenu.js";
@@ -232,7 +233,7 @@ function HistoryRowView({ row, current, error, editable, unseen, onPin, onArchiv
   const words: ReactNode = <>
       <strong dir="auto"><span>{task.goal}</span>{unseen && <i className="shell-history-unseen" role="img" aria-label="Finished, not opened yet" title="Finished, not opened yet" />}</strong>
       {/* Done and never started are the quiet cases: the day or the group heading already says it. */}
-      {row.later ? <span className="shell-history-sub">Comes back {returnsAt(row.later)}</span> : (error || !(task.state === "COMPLETED" || neverStarted(task))) && <MissionStatus state={missionState(task)} label={error ? "State unavailable" : pausedLine(task)?.row}>
+      {row.later ? <span className="shell-history-sub">Comes back {returnsAt(row.later)}</span> : (error || !(task.state === "COMPLETED" || neverStarted(task)) || task.follow) && <MissionStatus state={task.follow ? "WAITING_INPUT" : missionState(task)} label={error ? "State unavailable" : task.follow ? turnLabel(task.follow) : pausedLine(task)?.row}>
         {row.pinned && row.group === "needs-you" && <span className="shell-history-id">· Pinned</span>}
       </MissionStatus>}
     </>;

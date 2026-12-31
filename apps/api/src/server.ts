@@ -78,7 +78,7 @@ import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
 import { approvalAnswers, latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
 import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AttemptNotFound, AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
-import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
+import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReadyGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
 import { AcceptanceRunner, agentAcceptanceExecutor, pnpmStorePrefetch, type AcceptanceExecutor } from "./modules/acceptance-run.js";
 import { renderScope } from "./modules/autopilot-scope.js";
@@ -178,7 +178,7 @@ export interface ServerDeps {
   /** P0-2: the autopilot's host gate (§C.2.6). P0-3 supplies the real probes; tests inject one. */
   autopilotHostGate?: AutopilotDeps["hostGate"];
   /** P0-5: GitHub and git for publications (§C.2.4). Without GitHub, nothing is published or swept. */
-  autopilotGitHub?: PublicationGitHub;
+  autopilotGitHub?: PublicationGitHub & Partial<ReadyGitHub>;
   autopilotGit?: PublicationGit;
   /** P0-5: injectable backoff sleep for publication reads (tests). */
   publicationSleep?: (ms: number) => Promise<void>;
@@ -1495,7 +1495,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       id: t.id, state: t.state, pauseKind: t.pause_kind, stage, wait,
       ...(wait?.state === "active" && wait.kind === "resource" ? queueAheadOf(scheduler.resourceWaitStatus(t.id)) : {}),
     })));
-    const placeOf = places.all((id) => stageOf.get(id));
+    const placeOf = places.all((id) => stageOf.get(id)), turns = follows.turns();
     return rows.map(({ t, wait, stage }) => ({
       id: t.id,
       goal: t.goal,
@@ -1510,7 +1510,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       stage,
       status: statusOf.get(t.id),
       ...(placeOf.has(t.id) ? { place: placeOf.get(t.id) } : {}),
-      ...(stage?.value === "needs-you" || t.state === "FAILED" ? { need: places.need(t.id, t, stage) } : {}),
+      ...(turns.has(t.id) ? { follow: turns.get(t.id) } : {}),
+      ...(stage?.value === "needs-you" || t.state === "FAILED" || turns.has(t.id) ? { need: places.need(t.id, t, stage) } : {}),
     }));
   });
 

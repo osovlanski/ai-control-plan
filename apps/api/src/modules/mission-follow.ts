@@ -16,12 +16,12 @@
  *   try is an ordinary mission: the plane checks its work, and pushes it as one more commit.
  * - Each step reads where things stand and goes on from there, so a restart or a second pass does the same thing once.
  */
-import { isTerminal, redactText, type AssistantId, type BudgetCaps, type RoutingExplanation, type TaskConsumption, type TaskIntent, type MissionFollow, type MissionFollowReason, type MissionFollowView } from "@agent-plane/core";
+import { isTerminal, redactText, type AssistantId, type BudgetCaps, type RoutingExplanation, type TaskConsumption, type TaskIntent, type MissionFollow, type MissionFollowReason, type MissionFollowTurn, type MissionFollowView } from "@agent-plane/core";
 import type { ResolvedAutopilotConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { commitFiles } from "../repo/git.js";
 import { dispatchGitCli, type DispatchGit } from "./autopilot-dispatcher.js";
-import { GitHubError, gitCli, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type PullRequest } from "./publications.js";
+import { GitHubError, gitCli, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type PullRequest, type ReadyGitHub } from "./publications.js";
 import { FIX_TOKENS_MIN, FIX_TOKENS_PER_WORK_TOKEN, FIX_TRIES, LOGS_MAX, endOfLog, fixGoal, readJobLog, type FailedJob, type LogFetch } from "./mission-fix.js";
 import { AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from "./task-admission.js";
 import { latestVerification } from "./task-outcome.js";
@@ -68,7 +68,7 @@ export interface MissionFollowDeps {
   db: Db;
   tasks: TaskStore;
   repos: ResolvedAutopilotConfig["repos"];
-  github?: PublicationGitHub;
+  github?: PublicationGitHub & Partial<ReadyGitHub>;
   /** The read-only token of the waiting pull requests: the checks and the merge are read with it, never with the one that pushes. */
   reader?: { tokenFile: string; fetch?: ReadFetch; logs?: LogFetch };
   fixes: MissionFixDeps;
@@ -93,7 +93,7 @@ class Moved extends Error {}
 /** The agent cannot start now, and may later. */
 class NotNow extends Error {}
 
-type Seen = Pick<Row, "state" | "reason"> & { failed?: Array<{ name: string; url: string }>; jobs?: FailedJob[] };
+type Seen = Pick<Row, "state" | "reason"> & { draft?: boolean; failed?: Array<{ name: string; url: string }>; jobs?: FailedJob[] };
 /** Says more than that the checks failed, so it stays while they do. */
 const KEPT: ReadonlySet<MissionFollowReason> = new Set(["fix_failed", "fix_changed_nothing", "tries_used", "budget_used", "workflow_files", "push_failed", "own_checks_failed", "not_checked"]);
 
@@ -143,6 +143,14 @@ export class MissionFollows {
     if (!this.d.tasks.get(taskId)) return undefined;
     const mission = this.missionOf(taskId), row = this.row(mission), why = this.why(this.d.tasks.get(mission)!);
     return { canFollow: why === null, ...(why ? { why } : {}), follow: row ? this.project(row) : null };
+  }
+  /** Every mission whose pull request waits for its owner now, for the mission list. */
+  turns(): Map<string, MissionFollowTurn> {
+    const rows = this.d.db.prepare("SELECT f.*, (SELECT COUNT(*) FROM mission_follow_fixes x WHERE x.task_id = f.task_id) AS tries FROM mission_follows f WHERE f.state = 'your-turn'").all() as Array<Row & { tries: number }>;
+    return new Map(rows.map((r) => [r.task_id, {
+      reason: r.reason!, ...(r.tries ? { tries: r.tries } : {}),
+      ...(r.pr_number !== null ? { pullRequest: { repo: r.repo, number: r.pr_number, url: r.pr_url! } } : {}),
+    }]));
   }
   private project(r: Row): MissionFollow {
     const tries = this.fixesOf(r.task_id), fix = r.state === "fixing" ? tries.find((f) => f.outcome === null) : undefined;
@@ -376,6 +384,7 @@ export class MissionFollows {
       }
       if (row.reason !== null && KEPT.has(row.reason)) return;
     } else this.failed(row.task_id);
+    if (seen.draft) return this.ready(row, ticket);
     if (at.state !== seen.state || at.reason !== seen.reason) this.move(row.task_id, seen.state, seen.reason);
   }
   private async standing(row: Row, now: number): Promise<Seen> {
@@ -393,7 +402,7 @@ export class MissionFollows {
       return now - opened > NO_CHECKS_MS ? { state: "your-turn", reason: "no_github_checks" } : { state: "checks", reason: null };
     }
     if (runs.some((r) => r.status !== "completed")) return { state: "checks", reason: null };
-    if (runs.every(runPassed)) return { state: "your-turn", reason: "ready" };
+    if (runs.every(runPassed)) return { state: "your-turn", reason: "ready", draft: pr.draft === true };
     const failed: Array<{ name: string; url: string }> = [], broken: FailedJob[] = [];
     for (const run of runs.filter((r) => !runPassed(r))) {
       const answer = await get(`/actions/runs/${Number(run.id)}/jobs?per_page=100`);
@@ -410,6 +419,28 @@ export class MissionFollows {
       }
     }
     return { state: "your-turn", reason: "checks_failed", failed: failed.slice(0, FAILED_MAX), jobs: broken };
+  }
+
+  /** All checks passed at this commit, so it is no draft any more, and the owner's click is all that is left. */
+  private async ready(row: Row, ticket: TaskTicket | undefined): Promise<void> {
+    const said = this.d.db.prepare("SELECT outcome FROM mission_follow_sends WHERE task_id = ? AND kind = 'ready' AND sha = ?").pluck().all(row.task_id, row.head_sha) as Array<string | null>;
+    // It was marked ready and is a draft again: its owner put it back. A refusal stands until the owner asks again.
+    const enough = said.includes("ok") || (said.includes("refused") && row.state !== "checks") || said.length >= PUSHES_MAX;
+    if (!this.d.github!.markReady || enough) {
+      if (row.reason !== "still_draft") this.move(row.task_id, "your-turn", "still_draft");
+      return;
+    }
+    const send = this.send(row, "ready", null, ticket);
+    let answer: Awaited<ReturnType<ReadyGitHub["markReady"]>>;
+    try { answer = await this.d.github!.markReady(row.repo, row.pr_number!, row.head_sha!); } catch (err) {
+      const auth = err instanceof GitHubError && err.kind === "auth";
+      this.settle(send, auth ? "refused" : "unknown");
+      throw err; // read again, and asked again when it is still a draft
+    }
+    this.settle(send, answer === "ready" ? "ok" : "refused");
+    if (answer === "moved") return; // the next read says what it is now
+    // Stopped while it was on its way.
+    if (this.row(row.task_id)?.state === row.state) this.move(row.task_id, "your-turn", answer === "ready" ? "ready" : "still_draft");
   }
 
   /* -------------------------------------------------------------- fixes -- */
@@ -577,7 +608,7 @@ export class MissionFollows {
     this.d.db.prepare("UPDATE mission_follows SET detail = ? WHERE task_id = ?").run(detail, taskId);
   }
   /** Written before it is sent, only while it is still followed and the workspace is open. */
-  private send(row: Row, kind: "push" | "create", from: string | null, ticket: TaskTicket | undefined, sha = row.head_sha): number {
+  private send(row: Row, kind: "push" | "create" | "ready", from: string | null, ticket: TaskTicket | undefined, sha = row.head_sha): number {
     return admitted(this.d.db, this.d.admission, ticket, () => {
       const now = this.row(row.task_id);
       if (now?.state !== row.state || now.head_sha !== row.head_sha) throw new Moved();

@@ -8,10 +8,12 @@ import { ApprovalCard } from "./ApprovalCard.js";
 import { agentName, chatTurn } from "./chat-turn.js";
 import { unseenFinished } from "./historyPrefs.js";
 import { useMissionPlaces, usePlaced } from "./missionPlaces.js";
+import { turnLabel, turnLine } from "./follow.js";
 import { returnsAt } from "./later.js";
 import { LaterButton } from "./Popup.js";
 import { askedAt, nextStep } from "./MissionShell.js";
 import { needsYouCounts } from "./NeedsYouBadge.js";
+import type { MissionFollowTurn } from "../api.js";
 import { RichText } from "./RichText.js";
 import { useApprovals } from "./useApprovals.js";
 import { pullKey, pullsView, usePullLater, type PullsRead } from "./waiting-pulls.js";
@@ -71,9 +73,12 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
   const { needsYou, running } = needsYouCounts(known ? placed : []);
   const { waiting, unread, note } = pullsView(known ? pulls : "off", later);
   const results = known ? unseenFinished(tasks, prefs).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
+  // A followed mission and its pull request are one thing: the pull request's own card once that is there, and one Later.
+  const missionOf = new Map(placed.flatMap(t => t.follow?.pullRequest ? [[pullKey(t.follow.pullRequest), t] as const] : []));
+  const shown = waiting.filter(pull => !missionOf.get(pullKey(pull))?.place?.laterUntil), keys = new Set(shown.map(pullKey));
   // Missions first, then pull requests, oldest first.
-  const needs = [...needsYou.map(task => ({ key: task.id, title: goalTitle(task.goal), full: task.goal, task, pull: null })),
-    ...waiting.map(pull => ({ key: pullKey(pull), title: pull.title, full: pull.title, task: null, pull }))];
+  const needs = [...needsYou.filter(t => !(t.follow?.pullRequest && keys.has(pullKey(t.follow.pullRequest)))).map(task => ({ key: task.id, title: goalTitle(task.goal), full: task.goal, task, pull: null })),
+    ...shown.map(pull => ({ key: pullKey(pull), title: pull.title, full: pull.title, task: null, pull }))];
   const queue = needs.length ? needs : results.map(task => ({ key: task.id, title: goalTitle(task.goal), full: task.goal, task, pull: null }));
   const at = Math.max(0, queue.findIndex(item => item.key === first));
   const now = queue[at];
@@ -95,9 +100,10 @@ export function MissionsHome({ tasks, loading, error, active, workspace, onChang
     {error && !loading && <p role="alert">{error}. Nothing here can say what needs you until the next good read.</p>}
     {known && !tasks.length && <p className="shell-home-line">Write what you want done. Agentic OS picks an AI agent, runs it, and brings the answer back here.</p>}
     {known && tasks.length > 0 && !now && <p className="shell-home-line">{[running.length ? `${running.length} ${running.length === 1 ? "mission is" : "missions are"} running.` : "", pausedSummary(tasks)].filter(Boolean).join(" ") || "Nothing is running."}{note && ` ${note}`}</p>}
-    {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={writable ? at => { const { key, pull } = now; press(key, until(at), undo => putPullOff(pull, undo ? null : at)); } : undefined} />}
+    {active && now?.pull && <WaitingPullCard key={now.key} pull={now.pull} onLater={writable ? at => { const { key, pull } = now, mission = missionOf.get(key); if (mission) laterOn(mission)!(at); else press(key, until(at), undo => putPullOff(pull, undo ? null : at)); } : undefined} />}
     {active && now?.task && (needs.length
-      ? <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} onLater={laterOn(now.task)} />
+      ? now.task.follow ? <HomeFollow key={now.key} task={now.task} follow={now.task.follow} onLater={laterOn(now.task)} />
+      : <HomeAsk key={now.key} task={now.task} onChanged={onChanged} onAnswered={answered} onLater={laterOn(now.task)} />
       : <HomeResult key={now.key} task={now.task} onSeen={() => { see(now.task.id, now.task.updatedAt); answered(); }}
         back={!!prefs.back?.[now.key]} onLater={laterOn(now.task)} onDone={writable ? () => { const { id } = now.task; press(id, "Done.", undo => archive([id], !undo)); } : undefined} />)}
     {then && <button type="button" className="shell-home-then" title={then.full} onClick={() => setFirst(then.key)}>
@@ -129,6 +135,21 @@ function HomeAsk({ task, onChanged, onAnswered, onLater }: { task: Mission; onCh
     <p className="shell-notice" role="status">{said}</p>
     <div className="shell-home-foot"><a className="shell-home-open" href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
       {onLater && <LaterButton words what={task.goal} onLater={onLater} />}</div>
+  </section>;
+}
+
+/** A finished mission whose pull request waits for its owner: what it waits for, and the way there. */
+function HomeFollow({ task, follow, onLater }: { task: Mission; follow: MissionFollowTurn; onLater?: (until: string) => void }) {
+  const pr = follow.pullRequest;
+  return <section className="shell-home-card" aria-label="Needs you">
+    <p className="shell-home-state"><span className="status-dot status-waiting" aria-hidden="true" />{turnLabel(follow)}</p>
+    <h2 dir="auto" title={task.goal}>{goalTitle(task.goal)}</h2>
+    <p className="shell-home-paused">{turnLine(follow)}</p>
+    <div className="ask-actions">
+      {pr && <a className="btn btn-primary" href={`https://github.com/${pr.repo}/pull/${pr.number}`} target="_blank" rel="noopener noreferrer">Open on GitHub</a>}
+      <a className={pr ? "btn" : "btn btn-primary"} href={missionHref(task.id)} aria-label={`Open mission: ${task.goal}`}>Open mission</a>
+      {onLater && <LaterButton words what={task.goal} onLater={onLater} />}
+    </div>
   </section>;
 }
 

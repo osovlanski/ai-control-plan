@@ -330,7 +330,7 @@ const EFFECTS: Record<string, Site> = {
   "modules/composer/service.ts": [2, "READ", "the registry snapshot from Cockpit on loopback"],
   "modules/decision.ts": [1, "LOCAL", "lists the configured judges"],
   "modules/jobs.ts": [3, "GUARDED", "the daily job, with the gate; its registry read goes on"],
-  "modules/mission-follow.ts": [2, "GUARDED", "the ticket is proved in the transaction that records the push or create, as C2c-2"],
+  "modules/mission-follow.ts": [3, "GUARDED", "the ticket is proved in the transaction that records the push, the create or the ready mark, as C2c-2"],
   "modules/publications.ts": [2, "GUARDED", "C2c-2: the ticket is proved in the transaction that records the push or create"],
   "modules/registry.ts": [1, "PORT", "inside an assistant sync"],
   "modules/scheduler.ts": [1, "GUARDED", "the wake's and the tick's quota probes"],
@@ -350,6 +350,6 @@ describe("every outbound call site is classified", () => {
     expect(sites(/from "(?:node:)?(?:child_process|http|https|http2|net|tls|dgram)"|import\("(?:node:)?(?:child_process|http|https|http2|net|tls|dgram)"\)|from "(?:@anthropic-ai|@openai|@cursor|openai)[^"]*"/g)).toEqual(counts(PROCESSES));
   });
   it("effects: each caller of a port that changes or asks something outside", () => {
-    expect(sites(/\.(?:describe|createPull|createRef|createCommit|pushWithLease)\(|[gG]it(?:\(\))?\.fetch\(|probes\??\.refresh\(|atalog\??\.refresh\(|ederation\??\.sync\(|egistry\.sync(?:ChangedAll|Changed|All)?\(|hadow\.observe\(/g)).toEqual(counts(EFFECTS));
+    expect(sites(/\.(?:describe|createPull|markReady|createRef|createCommit|pushWithLease)\(|[gG]it(?:\(\))?\.fetch\(|probes\??\.refresh\(|atalog\??\.refresh\(|ederation\??\.sync\(|egistry\.sync(?:ChangedAll|Changed|All)?\(|hadow\.observe\(/g)).toEqual(counts(EFFECTS));
   });
 });

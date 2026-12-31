@@ -38,6 +38,22 @@ describe("waiting pull requests on Home", () => {
     expect(html).not.toMatch(/merge/i);
   });
 
+  it("and the followed mission that opened one are one thing, with one Later", () => {
+    const pullRequest = { repo: "osovlanski/ai-control-plan", number: 7, url: "" };
+    const done = (over: Partial<Mission>): Mission => ({ ...mission("m", "COMPLETED", "done"), ...over });
+    const ready = done({ follow: { reason: "ready", pullRequest } });
+    // The mission says it first; the pull request's own card takes over once the plane has read the list again.
+    expect(home(read([]), [ready])).toMatch(/One thing needs you\..*Pull request 7 is ready.*All checks passed.*href="https:\/\/github\.com\/osovlanski\/ai-control-plan\/pull\/7"/);
+    const own = home(read([pull(7)]), [ready]);
+    expect(own).toContain("One thing needs you.");
+    expect(own).toContain('aria-label="Waiting pull request"');
+    expect(home(read([pull(7)]), [done({ ...ready, place: { laterUntil: "2027-06-01T06:00:00.000Z" } })])).not.toContain("Change 7");
+    const spent = home(read([]), [done({ follow: { reason: "tries_used", tries: 3, pullRequest } })]);
+    expect(spent).toContain("Pull request 7 needs you");
+    expect(spent).toContain("Three tries did not fix it.");
+    expect(spent).not.toMatch(/merge/i);
+  });
+
   it("without a picture show the first lines, and what GitHub says stays text", () => {
     const html = home(read([pull(9, { repo: "osovlanski/cockpit", title: "<img src=x>", summary: "<b>First</b> lines.", card: null, reasons: [], hasPicture: false })]));
     expect(html).toContain("&lt;b&gt;First&lt;/b&gt; lines.");

@@ -1,5 +1,5 @@
-import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionFollowView, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews, ApprovalAnswerRecord, ResultDecision } from "@agent-plane/core";
-export type { MissionFollow, MissionFollowReason, MissionFollowView } from "@agent-plane/core";
+import type { InstalledVersion, AgentSpec, AgentSpecDraft, AutopilotStateV1, BudgetCaps, BudgetOverrunPayload, ComposerOutcome, CompositionDecision, CompositionDecisionDraft, MissionFollowTurn, MissionFollowView, MissionIdea, MissionIdeaSource, MissionIdeaTaskLink, MissionPlace, MissionPlaceImport, MissionPlaceImportResult, MissionPlacePatch, MissionPlacesDone, MissionPlacesDoneResult, SaveMissionIdea, ModelPriceProposal, ModelRecommendation, RegistryAsset, RunEstimate, Schedule, ScheduleRecommendation, ScheduleOccurrence, ScheduleOverlap, ScheduleWeek, SessionSettlement, SizeTableRecheck, TaskConsumption, UsageAccountingMode, VerificationCheckStatus, ParentEstimate, ReviewLoop, TaskReviews, ApprovalAnswerRecord, ResultDecision } from "@agent-plane/core";
+export type { MissionFollow, MissionFollowReason, MissionFollowTurn, MissionFollowView } from "@agent-plane/core";
 import { apiUrl } from "./api-origin.js";
 import { isGatewayMode } from "./auth/remote.js";
 export interface Workspace {
@@ -281,6 +281,8 @@ export interface TaskSummary {
   place?: MissionPlace;
   /** A name for what it needs from the owner now; null or absent when it needs nothing. */
   need?: string | null;
+  /** Its pull request waits for the owner (API 2.86). Absent while it does not, and when it is not followed. */
+  follow?: MissionFollowTurn;
   wait?: TaskWait;
   schedulerEnabled?: boolean;
   id: string;

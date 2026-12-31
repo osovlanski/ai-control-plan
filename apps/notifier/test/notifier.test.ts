@@ -86,6 +86,14 @@ describe("pollOnce against a fake plane", () => {
     expect(sink.messages).toHaveLength(2);
   });
 
+  it("announces a finished mission once when its pull request needs the owner, and once when it is ready", async () => {
+    const row = { id: "AG-pr", goal: GOAL, stage: { value: "done", rule: "terminal" } };
+    const read = async (follow?: { reason: string }, laterUntil?: string) => { plane.state.tasks = [{ ...row, ...(follow ? { follow } : {}), ...(laterUntil ? { place: { laterUntil } } : {}) }]; await pollOnce(deps()); return sink.messages.length; };
+    expect([await read(), await read({ reason: "tries_used" }), await read({ reason: "tries_used" }), await read(), await read({ reason: "ready" }), await read({ reason: "ready" }, "2026-12-09T06:00:00.000Z")]).toEqual([0, 1, 1, 1, 2, 2]);
+    expect(sink.messages.map((m) => m.body)).toEqual(["Task AG-pr needs you: its pull request can't go on without you.", "Task AG-pr needs you: all checks of its pull request passed, and it waits for your merge."]);
+    expect(sink.messages[1]!.link ?? "").not.toContain("github.com");
+  });
+
   it("de-duplicates across a restart through the state file", async () => {
     const path = join(dir, "state", "state.json");
     plane.state.tasks = [{ id: "t1", goal: GOAL, stage: { value: "needs-you", rule: "limit-paused" } }];

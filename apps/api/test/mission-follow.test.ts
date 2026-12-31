@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, MissionFollowView } from "@agent-plane/core";
 import { rotateNamedCredential } from "../src/auth/credential-file.js";
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
-import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest } from "../src/modules/publications.js";
+import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest, type ReadyGitHub } from "../src/modules/publications.js";
 import type { TaskTicket } from "../src/modules/task-admission.js";
 import { TaskAccounting } from "../src/modules/composer/accounting.js";
 import type { LogFetch } from "../src/modules/mission-fix.js";
@@ -23,10 +23,21 @@ const WORKER = "impl" as AssistantId, REPO = "osovlanski/demo";
 /** When GitHub says that a pull request was opened. */
 let opened = 0;
 
-class FakeGitHub implements PublicationGitHub {
+class FakeGitHub implements PublicationGitHub, ReadyGitHub {
   prs: PullRequest[] = [];
   creates: Array<{ title: string; head: string; base: string; body: string; draft: boolean }> = [];
   mode: "ok" | "lost-and-landed" | "lost" | "refused" | "401" = "ok";
+  /** What GitHub does when a draft is marked ready, and how often it was asked. */
+  ready: "ready" | "refused" | "lost" = "ready";
+  marks = 0;
+  async markReady(_repo: string, number: number, sha: string) {
+    const pr = this.prs.find((p) => p.number === number)!;
+    this.marks++;
+    if (pr.state !== "open" || ref(this.bare(), pr.headRef) !== sha) return "moved" as const;
+    if (this.ready === "lost") throw new GitHubError("unknown", undefined, "POST graphql: timeout");
+    if (this.ready === "ready") pr.draft = false;
+    return this.ready;
+  }
   constructor(private readonly bare: () => string) {}
   async getBranchSha(_repo: string, branch: string) { return ref(this.bare(), branch); }
   async listPullsForHead(_repo: string, branch: string) {
@@ -83,7 +94,7 @@ async function boot({ guarded = false, configured = true, asks = false, script =
     const path = url.slice(`https://api.github.com/repos/${REPO}`.length);
     reads.asked.push(path);
     const pr = github.prs.find((p) => path === `/pulls/${p.number}`);
-    const body = pr ? { state: pr.state, merged: pr.merged, head: { sha: ref(bare, pr.headRef) }, created_at: new Date(opened).toISOString() }
+    const body = pr ? { state: pr.state, merged: pr.merged, draft: pr.draft, head: { sha: ref(bare, pr.headRef) }, created_at: new Date(opened).toISOString() }
       : path.startsWith("/actions/runs?") ? { workflow_runs: reads.runs.map((r, i) => ({ id: i + 1, workflow_id: i, head_sha: /head_sha=(\w+)/.exec(path)![1], ...r })) }
       : { jobs: reads.jobs };
     return { status: reads.status, json: async () => body };
@@ -345,8 +356,62 @@ describe("what GitHub says about its pull request", () => {
     const ready = await later(id);
     expect(ready).toMatchObject({ state: "your-turn", reason: "ready", pullRequest: { number: 42 } });
     expect(ready.failed).toBeUndefined();
-    // Read, never written: the pull request is still the draft it was.
-    expect(github.prs[0]).toMatchObject({ draft: true, state: "open" });
+    // Now it is no draft any more, and nothing but its owner merges it.
+    expect(github.prs[0]).toMatchObject({ draft: false, state: "open", merged: false });
+    expect(github.marks).toBe(1);
+  });
+
+  it("is marked ready once and only while everything is green, and a draft that its owner put back stays one", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    reads.runs = [done("success"), { name: "Docs", status: "in_progress", conclusion: null }];
+    await later(id);
+    expect(github.marks).toBe(0);
+    reads.runs = [done("success")];
+    expect(await later(id)).toMatchObject({ reason: "ready" });
+    github.prs[0]!.draft = true;
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "still_draft" });
+    await later(id);
+    expect(github.marks).toBe(1);
+    expect(rig.db.prepare("SELECT kind, outcome FROM mission_follow_sends WHERE kind = 'ready'").all()).toEqual([{ kind: "ready", outcome: "ok" }]);
+  });
+
+  it("asks again when the answer was lost, and leaves it to the owner when the key may not do it", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    reads.runs = [done("success")];
+    github.ready = "lost";
+    expect(await later(id)).toMatchObject({ state: "checks" });
+    github.ready = "refused";
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "still_draft" });
+    await later(id);
+    expect(github.marks).toBe(2);
+    github.ready = "ready";
+    await follow(id);
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "ready" });
+  });
+
+  it("is on the mission's row while it waits for the owner, can be put off, and comes back for something new", async () => {
+    await boot();
+    const id = await finished();
+    const row = async () => (rig.built.app.inject({ method: "GET", url: "/api/tasks", headers: rig.auth() }).then((r) => (r.json() as Array<{ id: string; follow?: object; need?: string; place?: { laterUntil?: string } }>).find((t) => t.id === id)!));
+    await follow(id);
+    expect(await row()).not.toHaveProperty("follow");
+    reads.runs = [done("success")];
+    await later(id);
+    const waiting = await row();
+    expect(waiting).toMatchObject({ follow: { reason: "ready", pullRequest: { repo: REPO, number: 42 } }, need: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    const put = (payload: object) => rig.built.app.inject({ method: "PUT", url: `/api/mission-places/${id}`, headers: rig.auth(), payload });
+    expect((await put({ done: true })).statusCode).toBe(409);
+    expect((await put({ laterUntil: new Date(Date.now() + clock + 86_400_000).toISOString(), need: waiting.need })).statusCode).toBe(200);
+    await later(id);
+    expect((await row()).place?.laterUntil).toBeDefined();
+    git(rig.repo, "push", "-qf", "origin", `main:refs/heads/os/mission-${id}`);
+    await later(id);
+    expect(await row()).toMatchObject({ follow: { reason: "branch_moved" }, place: { backAt: expect.any(String) } });
+    expect((await row()).place?.laterUntil).toBeUndefined();
   });
 
   it("reads one pull request at most every two minutes, and none that is not followed", async () => {

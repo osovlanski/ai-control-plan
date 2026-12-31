@@ -4,9 +4,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { PublicationGitHub, PullRequest } from "../../api/src/modules/publications.js";
+import type { PublicationGitHub, PullRequest, ReadyGitHub } from "../../api/src/modules/publications.js";
 import { FOLLOW_READ_MS } from "../../api/src/modules/mission-follow.js";
-import { A, boot, type Harness } from "./harness.js";
+import { A, boot, openHistory, type Harness } from "./harness.js";
 
 const REPO = "osovlanski/demo";
 const root = mkdtempSync(join(tmpdir(), "follow-e2e-")), bare = join(root, "origin.git"), work = join(root, "work"), token = join(root, "read.token");
@@ -15,7 +15,8 @@ const ref = (branch: string) => { try { return git(bare, "rev-parse", "--verify"
 const LOG_STORE = "https://logs.blob.core.windows.net/job?sig=FAKE-signature-not-real";
 let h: Harness, prs: PullRequest[], runs: object[], jobs: object[], log: string;
 
-const github: PublicationGitHub = {
+const github: PublicationGitHub & ReadyGitHub = {
+  markReady: async (_repo, number) => { prs.find(p => p.number === number)!.draft = false; return "ready"; },
   getBranchSha: async (_repo, branch) => ref(branch),
   listPullsForHead: async (_repo, branch) => prs.filter(p => p.headRef === branch),
   createPull: async (_repo, input) => {
@@ -51,7 +52,7 @@ test.beforeEach(async () => {
       : { status: 302, headers: { get: () => LOG_STORE }, body: null },
     waitingPullRequests: { repos: [], fetch: async url => {
       const path = url.slice(`https://api.github.com/repos/${REPO}`.length), pr = prs[0];
-      const body = path === "/pulls/731" ? { state: pr!.state, merged: pr!.merged, head: { sha: ref(pr!.headRef) }, created_at: h.clock.current.toISOString() }
+      const body = path === "/pulls/731" ? { state: pr!.state, merged: pr!.merged, draft: pr!.draft, head: { sha: ref(pr!.headRef) }, created_at: h.clock.current.toISOString() }
         : path.startsWith("/actions/runs?") ? { workflow_runs: runs.map((r, i) => ({ id: i + 1, workflow_id: i, name: "CI", head_sha: /head_sha=(\w+)/.exec(path)![1], ...r })) } : { jobs };
       return { status: 200, json: async () => body };
     } },
@@ -145,7 +146,28 @@ test("a finished mission opens its draft on one press, and its track goes on to 
 
   await later(page);
   await expect(track(page).getByRole("status")).toHaveText("All checks passed. It waits for you on GitHub.");
+  expect(prs[0]!.draft).toBe(false);
   await shot(page, "ready");
+  // It is one thing on Home as well, with the way to GitHub, and in the list.
+  const home = async (name: string, says: string) => {
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${h.origin}/#/shell`);
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");
+      const card = page.getByRole("region", { name: "Needs you" });
+      await expect(card).toContainText(says);
+      await expect(card.getByRole("link", { name: "Open on GitHub" })).toBeInViewport({ ratio: 0.95 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/follow-home-${name}-${width}.png` });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await home("ready", "Pull request 731 is ready");
+  await openHistory(page);
+  await expect(page.getByRole("complementary", { name: "Mission history" })).toContainText("Pull request 731 is ready");
+  await page.goto(`${h.origin}/#/shell/${id}`);
+  await expect(track(page)).toBeVisible();
   prs[0]!.merged = true; prs[0]!.state = "closed";
   await later(page);
   await expect(track(page).getByRole("status")).toHaveText("Merged. This mission is finished.");

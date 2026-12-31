@@ -346,7 +346,9 @@
 // 2.85 (additive, migration 085): a followed mission's failed checks are fixed, at most three times and within what the mission may
 // spend. A try is a new mission in the same chat, by the same agent, from the commit that was pushed; its `follow` read answers with
 // the mission it belongs to. `follow` gains `tries` and `fix`, and the reasons `fix_failed`, `fix_changed_nothing`, `tries_used`, `budget_used`.
-export const CONTROL_PLANE_API_VERSION = "2.85";
+// 2.86 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
+// `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
+export const CONTROL_PLANE_API_VERSION = "2.86";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -486,7 +488,10 @@ export type MissionFollowReason =
   | "mission_failed" | "own_checks_failed" | "not_checked" | "no_changes" | "workflow_files" | "other_start" | "not_set_up"
   | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure"
   | "ready" | "checks_failed" | "no_github_checks"
+  | "still_draft"
   | "fix_failed" | "fix_changed_nothing" | "tries_used" | "budget_used";
+/** On a row of the mission list (2.86), only while the followed mission waits for the owner. */
+export interface MissionFollowTurn { reason: MissionFollowReason; tries?: number; pullRequest?: { repo: string; number: number; url: string } }
 /** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
 export interface MissionFollow {
   state: "waiting" | "opening" | "checks" | "fixing" | "your-turn" | "merged" | "closed" | "stopped";

@@ -5,6 +5,8 @@
  * - A task whose stage is `needs-you` is announced once per stage rule (`awaiting-approval`,
  *   `waiting-input`, `limit-paused`). Its key is dropped once the task leaves `needs-you`, so a later
  *   return is announced again.
+ * - A finished mission whose pull request waits for the owner (`follow`, API 2.86) is announced the same way: once when all
+ *   its checks passed (`pull-request-ready`), and once when it needs the owner for another reason (`pull-request`).
  * - A `limit-paused` task that leaves and re-enters `needs-you` is announced again only after
  *   `limitPausedCooldownMs` since its last `limit-paused` message (a usage limit that re-pauses a task
  *   after every cooldown would otherwise push each time).
@@ -47,6 +49,8 @@ const RULE_TEXT: Record<string, string> = {
   "awaiting-approval": "an approval is waiting",
   "waiting-input": "it is waiting for your input",
   "limit-paused": "it is paused at a usage limit",
+  "pull-request-ready": "all checks of its pull request passed, and it waits for your merge",
+  "pull-request": "its pull request can't go on without you",
 };
 
 /**
@@ -128,7 +132,11 @@ export async function pollOnce(d: PollDeps): Promise<PollResult> {
     const tasks = await d.plane.tasks();
     const needing = new Map<string, string>();
     // The plane takes `place.laterUntil` off when the time comes or the mission needs something new; then it is announced again.
-    for (const t of tasks) if (t.stage?.value === "needs-you" && !t.place?.laterUntil) needing.set(t.id, t.stage.rule);
+    for (const t of tasks) {
+      if (t.place?.laterUntil) continue;
+      if (t.stage?.value === "needs-you") needing.set(t.id, t.stage.rule);
+      else if (t.follow) needing.set(t.id, t.follow.reason === "ready" ? "pull-request-ready" : "pull-request");
+    }
     for (const key of Object.keys(d.state.sent)) {
       if (key.startsWith("task:") && !needing.has(key.slice(5))) { delete d.state.sent[key]; result.changed = true; }
     }
