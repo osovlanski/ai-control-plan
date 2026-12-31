@@ -346,7 +346,10 @@
 // 2.85 (additive, migration 085): a followed mission's failed checks are fixed, at most three times and within what the mission may
 // spend. A try is a new mission in the same chat, by the same agent, from the commit that was pushed; its `follow` read answers with
 // the mission it belongs to. `follow` gains `tries` and `fix`, and the reasons `fix_failed`, `fix_changed_nothing`, `tries_used`, `budget_used`.
-export const CONTROL_PLANE_API_VERSION = "2.85";
+// 2.86 (additive, no migration): with `models.clearTaskRule: with-checks` (off by default) a normal task that is not clear starts on
+// the lighter model too, when the project's checks will judge it. `taskClear.choice.basis` is then `project-checks`, and
+// `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
+export const CONTROL_PLANE_API_VERSION = "2.86";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

@@ -2247,6 +2247,14 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The restore reconciliation skips `os/mission-*`: those branches have no reservation and are not backlog items.
 - API 2.83, migration 083 (`mission_follow_checks`). The checks, the merge and the close are read every two minutes with the read-only token of the waiting pull requests (`pullRequests.tokenFile`), so without it no mission can be followed. It is read on while it is the owner's turn, because the merge on GitHub is what ends it.
 
+## 2026-12-31: Sonnet first on a normal task when the project has checks, off by default (PROPOSED)
+
+- `models.clearTaskRule: with-checks` (API 2.86) widens the rule of 2026-12-30 and builds nothing beside it: the move to Opus, the holds and the stop are the same code. `true` still means clear tasks only, and the default is off. itay chose this on 2026-12-31, because the clear condition holds for 3 of the 243 K20 goals. The wider one adds 40 normal ones; most of the rest ask for no change, so no check would judge them.
+- A task that is not clear needs a change inside the repository, a project check that can run and is not forbidden, and no high risk. Hard work, stored data, a sensitive mechanism, a plan with many steps and work "everywhere" stay on Opus. A vague request does start on Sonnet: a check that passes does not prove that the request was understood.
+- With `task-classifier: applied`, Jev's size counts: what it calls large is hard and starts on Opus.
+- These missions carry `taskClear.choice.basis: project-checks` and have their own first ten and their own stop, so a bad start of one kind does not stop the other. Going back to `true` ends a waiting move up of this kind, and the task waits for a person.
+- It needs `models.selection.applyEffort` and the scheduler, like the clear rule. Cockpit needs no new pin: `modelSelection.source` stays `task-clear`.
+
 ## 2026-12-31: A task's size can be read by its meaning, off until itay turns it on (PROPOSED)
 
 - One word decided the size: "why" or "Do not modify anything" kept a trivial question on Opus, and hard questions without a listed word went to Sonnet. More words do not fix that. On 60 requests labelled before any answer was seen (`eval/task-size`), the words were right 25 times and Jev 55, in about 0.2 s and for a tenth of a cent in all.

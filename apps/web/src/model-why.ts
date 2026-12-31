@@ -66,7 +66,7 @@ export function modelWhy(assistantId: string, selection: ModelReadout | undefine
     case "cost-routing": return say(`${model} was chosen by the cost rule.`);
     case "account-catalog": return say(`${model} is the first configured model that this ${who} account offers.`);
     case "task-clear":
-      return clear?.step === "first" ? say(`Clear task, so ${model} tries first. If the checks fail, ${modelName(clear.next?.selector ?? "a stronger model")} takes over.`)
+      return clear?.step === "first" ? say(`${clear.basis ? "This project has checks" : "Clear task"}, so ${model} tries first. If the checks fail, ${modelName(clear.next?.selector ?? "a stronger model")} takes over.`)
         : clear ? say(`The checks failed on the first try, so ${model} takes over.`) : say(`${model} was chosen by the clear-task rule.`);
     case "task-size":
       return size?.selector === selector ? say(ran ? `${sizeWord} task, so it runs on ${model}.` : `${sizeWord} task, so ${model} was asked for.`, rule) : say(`${model} was chosen by the size of the task.`);

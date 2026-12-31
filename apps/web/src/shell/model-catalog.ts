@@ -83,9 +83,18 @@ export function scoreCredits(models: CatalogModel[]): string[] {
 /** The clear-task rule in one line, for as long as it is on or has run something. Null when there is nothing to say. */
 export function clearTaskNote(status: ClearTaskStatus | undefined): string | null {
   if (!status || (!status.on && status.first.missions === 0)) return null;
+  return trialNote(status, "clear");
+}
+
+/** The same line for normal tasks in a project with checks (API 2.86). */
+export function checkedTaskNote(status: ClearTaskStatus | undefined): string | null {
+  return status?.withChecks ? trialNote({ ...status.withChecks, held: status.held }, "normal") : null;
+}
+
+function trialNote(status: Pick<ClearTaskStatus, "on" | "held" | "stopped" | "first" | "later">, kind: "clear" | "normal"): string {
   const { first, later } = status;
   const tried = `${first.movedUp} of the first ${first.missions} needed Opus`;
-  const state = status.stopped ? `Stopped by itself: ${tried}. New clear tasks run on the usual model.`
+  const state = status.stopped ? `Stopped by itself: ${tried}. New ${kind} tasks run on the usual model.`
     : !status.on ? `Off. ${tried}.`
     : status.held ? `On, but it chooses nothing: ${status.held === "effort-not-applied" ? "models.selection.applyEffort" : "the scheduler"} is off.`
     : first.missions === 0 ? "On: Sonnet tries first. No task yet." : `On: Sonnet tries first. ${tried}.`;
