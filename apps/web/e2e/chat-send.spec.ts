@@ -393,7 +393,7 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("billed per use");
-  await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toBeVisible();
+  await expect(proposal.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   expect(tasksWith("Refactor the scheduler")).toHaveLength(0);
   expect(writes).toEqual({ create: 0, start: 0 });
   await page.screenshot({ path: info.outputPath("chat-send-paid.png"), fullPage: true });

@@ -199,7 +199,6 @@
 .launch-vessel { --vessel: 66px; flex: none; margin: -4px 0; }
 .shell-ready-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .shell-ready > .btn { flex: none; align-self: center; border-radius: var(--r-pill); padding-inline: 22px; }
-.shell-ready-text > p:empty { display: none; }
 .shell-ready-text > p { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 .shell-ready-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .shell-ask-repo { display: grid; gap: 14px; }

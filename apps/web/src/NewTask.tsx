@@ -337,6 +337,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true,
       composed ? composed.modelSelection : explanation.chosen === runsOn ? explanation.modelSelection : undefined) : null;
   const room = candidateRoom(explanation?.candidates.find(c => c.assistantId === runsOn));
+  const facts = launch ? [leftText(room), runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() ? `account ${runsOn}` : ""].filter(Boolean).join(", ") : "";
   // Open the details by themselves only when they hold the reason nothing can run.
   const needsLook = !!explanation && ((!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
@@ -506,7 +507,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
             <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
             {launch?.note && !unrunnable && <p className="shell-ready-open">{launch.note}</p>}
             {/* The account ID only when it adds something, such as which of two Claude accounts. */}
-            {launch && <p>{[leftText(room), runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() ? `account ${runsOn}` : ""].filter(Boolean).join(", ")}</p>}
+            {facts && <p>{facts}</p>}
             {target && explanation.chosen && <p>You chose it instead of the suggested {agentName(explanation.chosen) === agentName(target) ? explanation.chosen : agentName(explanation.chosen)}.</p>}
           </div>
           {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>Start</Button>}
