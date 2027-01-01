@@ -140,8 +140,14 @@ test("the full list and the evidence open on request by mouse or keyboard, and t
   await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Current mission" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("panels-open-full.png"), fullPage: true });
+  // The record is folded until it is opened, and then stays open.
+  const record = page.getByRole("group", { name: "Inspector sections" });
+  await expect(record).toHaveCount(0);
+  await page.getByText("The whole record", { exact: true }).click();
+  await expect(record).toBeVisible();
   // The preference is per-browser and survives a reload.
   await page.reload();
+  await expect(record).toBeVisible();
   await expect(page.getByRole("region", { name: "Task register" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Selected task inspector" })).toBeVisible();
   await all.click();

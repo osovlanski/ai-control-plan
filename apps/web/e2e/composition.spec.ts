@@ -229,7 +229,7 @@ test.describe("Composer on", () => {
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await checkCandidates(inspector.locator(".comp-panel"));
-    await inspector.getByRole("button", { name: /Open full controls/ }).click();
+    await inspector.getByRole("button", { name: "Open all", exact: true }).click();
     await openTile(page, "Setup", "How it was put together");
     await checkCandidates(page.locator(".comp-panel"));
     await expect(page.locator(".comp-panel").getByRole("table", { name: "Task budget", exact: true })).toContainText("50,000");
@@ -364,7 +364,7 @@ test.describe("Memory shadow chips", () => {
     const inspector = page.getByRole("region", { name: "Selected task inspector" });
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
-    await expect(inspector.getByText("Budget", { exact: true })).toBeVisible();
+    await expect(inspector.getByRole("heading", { name: "Budget", exact: true })).toBeVisible();
     await expect(inspector.getByLabel("Memory shadow")).toHaveCount(0);
     expect(created.taskId).toBeTruthy();
   });
@@ -403,7 +403,7 @@ test.describe("Composer off", () => {
     await inspector.getByRole("button", { name: "Decision", exact: true }).click();
     await inspector.getByText("Composition", { exact: true }).click();
     await expect(inspector.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
-    await inspector.getByRole("button", { name: /Open full controls/ }).click();
+    await inspector.getByRole("button", { name: "Open all", exact: true }).click();
     await openTile(page, "Setup");
     await expect(page.getByRole("status").filter({ hasText: "The Composer is off for this workspace" })).toBeVisible();
     expect(compositionRequests).toEqual([]);

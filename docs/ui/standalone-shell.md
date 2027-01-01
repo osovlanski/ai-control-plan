@@ -51,6 +51,13 @@ Since API 2.78 a pull request that waits for itay's click on GitHub is counted t
 all of it), why the merge rule left it, and the way to GitHub. It is merged there and never here. When GitHub could not be read, the
 home does not say "All clear.", and an old read says how old it is. [Pictures](assets/waiting-pulls/waiting-desktop.png).
 
+**Details in the Overview.** Under the Orbit, and under **Inspect** in Processes, the chosen mission has one glass card
+(`board/Inspector.tsx`): its bead and state, and the same lines as How it got here, for every agent (`shell/mission-how.ts` reads
+both). A mission that waits says why in one sentence, with **Run now**, **In 10 minutes** and **Cancel mission** beside it. What the
+plane recorded (`board/MissionRecord.tsx`: runs, the decision, the context, the schedule, the limits, every id) is folded under
+**The whole record**. Once opened it stays open for every mission, in that browser. Pictures:
+[overview-details](assets/overview-details/README.md).
+
 **All missions**, at the start of the top bar, opens the history: a column between the rail and
 the page over the full height, which also holds Conversations, Ideas and Scheduled. Ideas and
 Scheduled are short lists there, and what you pick opens in the main area

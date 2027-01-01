@@ -37,6 +37,22 @@ export function HowRows({ rows }: { rows: readonly HowRow[] }) {
   </div>)}</dl>;
 }
 
+/** Who worked on it, on which model and why; and what went wrong, when it did. */
+export function HowAgents({ agents, failure }: { agents: readonly HowAgent[]; failure: FailureWhy | null }) {
+  return <>
+    {agents.map(a => <section key={a.id} className="how-agent" aria-label="Agent">
+      <h3>{a.name}</h3>
+      {a.model.text && <p className="how-model">{a.model.text}</p>}
+      {a.model.note && <p>{a.model.note}</p>}
+      {a.why && <p>{a.why}</p>}
+      {a.chosen && <p className="how-chosen">{a.chosen}</p>}
+    </section>)}
+    {agents.length === 0 && <p>No agent has started yet.</p>}
+    {failure && <div className="how-failure"><img src={failPicture} alt="" draggable={false} />
+      <p dir="auto">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p></div>}
+  </>;
+}
+
 /**
  * How a mission got to its answer, in one look: who worked on it and why, how long, how the checks went and what it
  * used. The same lines for every agent; what an agent did not report has no line. A column beside the chat on a wide
@@ -57,16 +73,7 @@ export function HowItGotHere({ agents, rows, failure, detailsHref, onClose }: {
       <button ref={close} type="button" className="how-close" aria-label="Close details" onClick={onClose}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></header>
     <div className="how-body">
-      {agents.map(a => <section key={a.id} className="how-agent" aria-label="Agent">
-        <h3>{a.name}</h3>
-        {a.model.text && <p className="how-model">{a.model.text}</p>}
-        {a.model.note && <p>{a.model.note}</p>}
-        {a.why && <p>{a.why}</p>}
-        {a.chosen && <p className="how-chosen">{a.chosen}</p>}
-      </section>)}
-      {agents.length === 0 && <p>No agent has started yet.</p>}
-      {failure && <div className="how-failure"><img src={failPicture} alt="" draggable={false} />
-        <p dir="auto">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p></div>}
+      <HowAgents agents={agents} failure={failure} />
       {rows.length > 0 && <HowRows rows={rows} />}
     </div>
     <footer><a href={detailsHref}>Open all</a></footer>

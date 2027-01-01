@@ -242,7 +242,7 @@ async function selectAndOpenDecision(page: Page, taskId: string) {
   await page.getByRole("textbox", { name: "Search tasks" }).fill(taskId);
   await page.getByRole("button", { name: new RegExp(taskId) }).first().click();
   await expect(inspector.getByRole("code")).toContainText(taskId);
-  // The decision must be readable on the default Execution tab, before debug evidence.
+  // The decision must be readable at the top of the record, before debug evidence.
   await assertDecisionViewport(page);
   await inspector.getByRole("button", { name: "Decision", exact: true }).click();
   await inspector.locator(".decision-evidence > summary").click();

@@ -50,10 +50,10 @@ describe("operator presentation boundaries", () => {
   });
 
   it("labels a durable wait by kind", () => {
-    expect(waitKindLabel({ kind: "time" })).toBe("Time wait · K1");
-    expect(waitKindLabel({ kind: "quota" })).toBe("Quota wait · K2");
-    expect(waitKindLabel({ kind: "dependency" })).toBe("Dependency wait · K4");
-    expect(waitKindLabel({ kind: "resource" })).toBe("Resource wait · K4b");
+    expect(waitKindLabel({ kind: "time" })).toBe("Time");
+    expect(waitKindLabel({ kind: "quota" })).toBe("Limit");
+    expect(waitKindLabel({ kind: "dependency" })).toBe("Another mission");
+    expect(waitKindLabel({ kind: "resource" })).toBe("A free place");
   });
 
   it("buckets idle-probe attempt age into freshness", () => {
@@ -184,7 +184,7 @@ describe("missions on Orbit", () => {
     // wake-anyway continues, so the requirement IS competing for the slot.
     expect(resourceNextStep({ ...resourceWait, waitKind: "dependency", dependencyFailure: { failed: ["AG-1"], policy: "wake-anyway" } }))
       .toMatch(/failed dependency policy allows continuation, so the resource requirement is competing for the slot/);
-    expect(nextStep({ state: "WAITING_INPUT" })).toMatch(/will not wake it/);
+    expect(nextStep({ state: "WAITING_INPUT" })).toMatch(/does not go on by itself/);
     expect(nextStep({ state: "RUNNING", assistant: "fake-a" })).toMatch(/fake-a/);
     expect(nextStep({ state: "MYSTERY" })).toMatch(/Unknown state/);
   });

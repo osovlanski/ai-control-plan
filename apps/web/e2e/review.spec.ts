@@ -61,7 +61,7 @@ test("Runs & results opens the latest completed mission result on desktop and ph
   const page = await h.openApp(context);
   await showDiagnostics(page);
   await page.getByRole("button", { name: new RegExp(`Select task: ${goal}`) }).click();
-  await page.getByRole("button", { name: /Open full controls/ }).click();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("list", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.locator('[data-testid="verification-verdict"]')).toHaveText("passed");
@@ -133,9 +133,9 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await body.press("Enter");
   const inspector = page.getByRole("region", { name: "Selected task inspector" });
   await expect(inspector.locator(".badge")).toHaveText("Approval required");
-  await expect(inspector.locator(".decision-strip")).toContainText("Waits for your approval");
+  await expect(inspector.locator("header")).toContainText("Waits for your approval");
   await page.screenshot({ path: info.outputPath("approval.png"), fullPage: true });
-  await page.getByRole("button", { name: /Open full controls/ }).click();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("list", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
@@ -152,7 +152,7 @@ for (const decision of ["Approve", "Deny"] as const) test(`real Harness approval
   await page.getByRole("button", { name: /Select task: Review deployment/ }).click();
   await expect(inspector.locator(".badge")).toHaveText("Approval required");
   await expect(page.locator(".orbital-body.moving")).toHaveCount(0);
-  await page.getByRole("button", { name: /Open full controls/ }).click();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   await openTile(page, "Checks", /^Runs/);
   await expect(page.getByRole("group", { name: "Pending session approval" })).toBeVisible();
   await page.getByRole("button", { name: /es_/ }).click();
@@ -186,7 +186,7 @@ test("scale, keyboard, responsive detail, and reduced motion review", async ({ c
   await expect(page.locator('.orbital-body[aria-pressed="true"]')).toHaveAttribute("aria-label", new RegExp(oldest.goal.slice(0, 9)));
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length)).toBe(0);
-  await page.getByRole("button", { name: /Open full controls/ }).click();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
   await expect(page.locator(".task-detail-id")).toHaveText(oldest.id);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath("mobile-task-detail.png"), fullPage: true });
