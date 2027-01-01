@@ -72,7 +72,8 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { openFix } from "./result-decisions.js";
-import { persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
+import { taskKindOf } from "./telemetry.js";
+import { approvalFloor, needsProfile, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
@@ -900,6 +901,7 @@ export class Orchestrator {
     const composedStart = savedRequest ? !!(JSON.parse(savedRequest) as ExecutionRequest).compositionRevisionId : options.composition !== undefined;
     const autopilotLaunch = this.autopilot?.launchCheck(taskId, options.dispatchId, "early", { composed: composedStart });
     this.assertRevision(taskId, composedStart);
+    if (!composedStart && this.requiresProfile(taskId, assistantId)) throw new Error("This assistant or app requires a composed execution profile");
     if (this.autopilot?.owns(taskId) && options.parallel) throw new Error(`Task ${taskId} is an autopilot task and never runs in parallel`);
     // P0-A2: only the Harness path can launch as the agent user. Any other route would run the
     // provider as the plane user, so it is refused here, before a worktree or a run exists.
@@ -1030,7 +1032,7 @@ export class Orchestrator {
       const project = envelope.repository && !review && this.projectVerification ? this.projectVerification(workdir) : undefined;
       // M2 S6: a dispatch recomposed at the grant persists its revision here, after the worktree
       // identity exists, and the request takes its policy from it, exactly as an operator start does.
-      const composed = this.bindComposition(options.composition, executionTarget, taskRow.branch);
+      const composed = this.bindComposition(taskId, assistantId, options.composition, executionTarget, taskRow.branch);
       const policy = composed
         ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
           this.registry.manifest(assistantId)?.harness)
@@ -1094,7 +1096,7 @@ export class Orchestrator {
       for (const warning of projectVerification.warnings) this.notice(taskId, "warn", warning);
       // M2 S5: the revision is persisted only now, after the worktree identity exists, and the
       // request's approval mode, runtime and caps come from its policy (tighten only).
-      const composed = this.bindComposition(options.composition, executionTarget, taskRow.branch);
+      const composed = this.bindComposition(taskId, assistantId, options.composition, executionTarget, taskRow.branch);
       const policy = composed
         ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
           this.registry.manifest(assistantId)?.harness)
@@ -1145,7 +1147,7 @@ export class Orchestrator {
     }
 
     // The legacy path never carries a revision (plan Q4); the attempt row says so.
-    if (options.composition) this.bindComposition(options.composition, undefined, undefined);
+    if (options.composition) this.bindComposition(taskId, assistantId, options.composition, undefined, undefined);
 
     // Same-provider continuation resumes the provider session; cross-provider
     // handoff always starts fresh from the rendered package (arch §7).
@@ -1290,6 +1292,10 @@ export class Orchestrator {
     return (await this.siblingBase.resolve(taskId, repository.path)).baseCommit ?? await this.newWorkBase(repository.path);
   }
 
+  requiresProfile(taskId: string, assistantId?: string): boolean {
+    return needsProfile(this.config, JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent, assistantId);
+  }
+
   /**
    * The last gate of `composer.requireRevision`: callers compose first, and a path that forgot to is
    * refused here, before a worktree, a run or a provider exists. A review's fixed isolation profile
@@ -1303,14 +1309,18 @@ export class Orchestrator {
    * Persists a confirmed composition with the worktree identity, or records why it could not be.
    * Undefined ⇒ the start runs route-only; with `required` it throws instead.
    */
-  private bindComposition(composition: StartComposition | undefined, target: ExecutionTarget | undefined, branch: string | null | undefined) {
-    if (!composition) return undefined;
+  private bindComposition(taskId: string, assistantId: AssistantId, composition: StartComposition | undefined, target: ExecutionTarget | undefined, branch: string | null | undefined) {
+    const required = this.requiresProfile(taskId, assistantId);
+    if (!composition) {
+      if (required) throw new Error("This assistant or app requires a composed execution profile");
+      return undefined;
+    }
     const workspace = target?.kind === "worktree" && branch
       ? { repositoryId: String(target.repositoryId), branch, worktreeId: String(target.worktreeId) }
       : undefined;
     const bound = composition.bind(workspace);
     if (bound.ok) return bound;
-    if (composition.required) throw new Error(`the start requires a composition revision and none was persisted (${bound.reason})`);
+    if (required || composition.required) throw new Error(`the start requires a composition revision and none was persisted (${bound.reason})`);
     return undefined;
   }
 
@@ -1331,7 +1341,7 @@ export class Orchestrator {
     } catch (err) {
       // A composer defect must not strand a dispatch; with requireRevision it must not run without one either.
       this.notice(taskId, "warn", `Recomposition at ${origin} failed: ${message(err)}`);
-      return this.config.composer.requireRevision ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
+      return this.config.composer.requireRevision || this.requiresProfile(taskId, assistantId) ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
     }
   }
 
@@ -2689,7 +2699,12 @@ export class Orchestrator {
   private approvalBaseline(taskId: string): ApprovalMode {
     const workspace = this.config.policy.approvalMode;
     if (workspace === "read-only" || reviewRules(this.db, taskId)) return "read-only";
-    return this.tasks.get(taskId)?.run_as === "agent" && this.autopilot?.owns(taskId) ? this.config.autopilot.approvalMode : workspace;
+    const row = this.tasks.get(taskId);
+    if (!row || !this.config.composer.enabled) return this.unattended(taskId) ? this.config.autopilot.approvalMode : workspace;
+    const unattended = this.unattended(taskId);
+    const baseline = unattended ? this.config.autopilot.approvalMode : workspace;
+    const floor = approvalFloor(this.config, JSON.parse(row.intent_json) as TaskIntent, taskKindOf(row), baseline);
+    return unattended && floor !== "read-only" ? baseline : floor;
   }
 
   async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket, reply: ApprovalReply = {}): Promise<void> {
@@ -2951,6 +2966,9 @@ export class Orchestrator {
     // a blocked candidate (no budget left, requireRevision) starts none and leaves the task fresh.
     const unbindable = this.parallelUnbindable(taskId);
     if (!this.dispatchComposer) this.assertRevision(taskId, false);
+    if ((!this.dispatchComposer || unbindable) && assistantIds.some(id => this.requiresProfile(taskId, id))) {
+      throw new Error("This comparison needs a composed profile for every required app and native assistant");
+    }
     if (unbindable && this.config.composer.requireRevision) {
       throw new Error(`composer.requireRevision is on and a ${mode} start cannot carry a revision (${unbindable})`);
     }
@@ -3144,9 +3162,9 @@ export class Orchestrator {
       repositoryId: identity.repositoryId,
       worktreeId: identity.worktreeId,
     };
-    const composed = this.bindComposition(plan.composition, target, wt.branch);
+    const composed = this.bindComposition(taskId, assistantId, plan.composition, target, wt.branch);
     const policy = composed
-      ? composedExecutionPolicy(composed.policy, { approvalMode: this.config.policy.approvalMode, maxRuntimeMs: this.maxRuntimeMs },
+      ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
         this.registry.manifest(assistantId)?.harness)
       : undefined;
     return { assistantId, plan, wt, target, composed, policy };
@@ -3176,7 +3194,7 @@ export class Orchestrator {
         workdir: wt.worktreePath,
         worktree: { repoPath: repository.path, branch: wt.branch, worktreePath: wt.worktreePath, baseRef: wt.baseRef },
         target,
-        approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
+        approvalMode: this.effectiveApproval(taskId, policy?.approvalMode),
         maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
         approvalWaitMs: approvalWaitMsFor(this.config),
         verificationMs: VERIFICATION_LIMIT_MS,

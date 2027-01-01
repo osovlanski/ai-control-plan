@@ -41,7 +41,7 @@ import { CompositionStore } from "../composition.js";
 import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
 import { checkFix } from "../review-rules.js";
-import type { RouteDeps } from "../router.js";
+import { needsProfile, type RouteDeps } from "../router.js";
 import { draftReader, type TaskRow } from "../tasks.js";
 import { TaskAccounting } from "./accounting.js";
 import { AdapterProvisioningPort, CockpitBundlePort, RouteHarnessModelPort, type PinnedRoute } from "./ports.js";
@@ -367,7 +367,8 @@ export class ComposerService implements DispatchComposer {
     budgetShare?: number;
   }): Promise<DispatchComposition> {
     const { taskId, assistantId, origin, routingDecisionId } = input;
-    const required = this.config.composer.requireRevision;
+    const required = this.config.composer.requireRevision ||
+      needsProfile(this.config, JSON.parse(this.deps.tasks.get(taskId)!.intent_json) as TaskIntent, assistantId);
     if (input.unbindable) {
       this.insertAttempt({ taskId, origin, routingDecisionId, compositionDigest: null, inputsDigest: null, outcome: "skipped", reason: input.unbindable });
       return required ? { kind: "blocked", reason: input.unbindable, pauseKind: "intervention_required" } : { kind: "route_only" };
@@ -402,6 +403,7 @@ export class ComposerService implements DispatchComposer {
       const attempt = this.insertAttempt({ taskId, origin, routingDecisionId, compositionDigest: null, inputsDigest, outcome: status, reason });
       this.shadow(attempt.attemptId, taskId, shadowSource(composed));
       // No budget left is a policy answer, not a missing dependency: running route-only would spend past the cap.
+      if (reason === "policy_unenforceable") return { kind: "blocked", reason, pauseKind: "intervention_required" };
       if (reason === "budget_exhausted") return { kind: "blocked", reason, pauseKind: "budget_exhausted" };
       return required ? { kind: "blocked", reason, pauseKind: "intervention_required" } : { kind: "route_only" };
     }
@@ -621,6 +623,8 @@ export class ComposerService implements DispatchComposer {
     const storedKind = row.task_kind !== null && (TASK_KINDS as readonly string[]).includes(row.task_kind) ? (row.task_kind as TaskKind) : undefined;
     return {
       task: { id: taskId, goal: intent.goal,
+        ...(left ? { assetGoal: this.deps.tasks.get(left.task_id)?.goal ?? "" } : {}),
+        ...(intent.requirements?.appId ? { requiredAppId: intent.requirements.appId } : {}),
         ...(/^save it[.!]?$/i.test(intent.goal.trim()) && row.conversation_digest?.includes("project-plan") ? { continuingProject:true } : {}), constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
       repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId,
         (budgetShare === undefined ? this.deps.plannedBase : undefined) ?? (async () => this.deps.newWorkBase?.(intent.repository!.path))),

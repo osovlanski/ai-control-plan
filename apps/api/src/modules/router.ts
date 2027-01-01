@@ -10,7 +10,7 @@ import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
 import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearChoice, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
-import { CLEAR_TASK_ROWS, classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
+import { codexCallableTools, reviewedAgentForAsset, CLEAR_TASK_ROWS, classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
 import type { Db } from "../db/index.js";
 import { TelemetryService, taskKindOf, type AssistantScore } from "./telemetry.js";
@@ -21,6 +21,25 @@ import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
 import { checkFix, fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
+
+/** The same floor applies before rendering and when rendering is unavailable. */
+export function approvalFloor(config: ResolvedConfig, intent: TaskIntent, kind: ReturnType<typeof taskKindOf>, baseline: ApprovalMode) {
+  if (!config.composer.enabled) return baseline;
+  const { risk } = classifyIntentRisk(intent.goal, intent.constraints, kind);
+  return stricterApproval(baseline, config.composer.policy.riskPermission[risk] ?? baseline);
+}
+
+export function needsProfile(config: ResolvedConfig, intent: TaskIntent, assistantId?: string): boolean {
+  return !!intent.requirements?.appId || (!!assistantId && config.assistants[assistantId]?.options?.profiledCodex === true);
+}
+
+export function sizePolicy(config: ResolvedConfig) {
+  return {
+    appliedJudge: config.decisions?.sites["task-classifier"].mode === "applied",
+    sizeEnabled: config.models.smallTaskRule !== false,
+    applyEffort: config.models.selection.applyEffort === true,
+  };
+}
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -299,9 +318,9 @@ export function persistRoutingDecision(db: Db, taskId: string, explanation: Rout
 export function routingHistory(db: Db, taskId: string): unknown[] {
   return (
     db
-      .prepare("SELECT chosen_assistant_id, explanation, at FROM routing_decisions WHERE task_id = ? ORDER BY id")
-      .all(taskId) as Array<{ chosen_assistant_id: string | null; explanation: string; at: string }>
-  ).map((r) => ({ chosen: r.chosen_assistant_id, at: r.at, explanation: JSON.parse(r.explanation) as unknown }));
+      .prepare("SELECT id, chosen_assistant_id, explanation, at FROM routing_decisions WHERE task_id = ? ORDER BY id")
+      .all(taskId) as Array<{ id: number; chosen_assistant_id: string | null; explanation: string; at: string }>
+  ).map((r) => ({ id: r.id, chosen: r.chosen_assistant_id, at: r.at, explanation: JSON.parse(r.explanation) as unknown }));
 }
 
 /** Sub-second runs must not render as a misleading "0s" in the explanation. */
@@ -379,15 +398,15 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const accountOf = (id: string) => accountKey(deps.config.accounts ?? DEFAULT_ACCOUNTS, id, lane);
   const requested = intent.overrides?.model ?? options.modelOverride;
   const costPolicy = row.mode === "single" ? deps.config.models.costRouting : undefined;
-  let approval = deps.approvalMode ?? deps.config.policy.approvalMode;
-  if (costPolicy && deps.config.composer.enabled) {
-    const { risk } = classifyIntentRisk(intent.goal, intent.constraints, kind);
-    approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[risk] ?? approval);
-    if (options.risk) approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[options.risk] ?? approval);
-  }
-  if (costPolicy && options.approvalMode) approval = stricterApproval(approval, options.approvalMode);
+  let approval = approvalFloor(deps.config, intent, kind, deps.approvalMode ?? deps.config.policy.approvalMode);
+  if (deps.config.composer.enabled && options.risk) approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[options.risk] ?? approval);
+  if (options.approvalMode) approval = stricterApproval(approval, options.approvalMode);
   const assistants = deps.registry.list();
   const catalogs = new Map(assistants.map(a => [a.id, freshAccountCatalog(deps.config, a.id, lane, now)]));
+  // A known selector constrains the provider even without account evidence.
+  // An unadvertised private alias still follows the existing catalog rules.
+  const advertised = requested !== undefined && assistants.some(a =>
+    a.manifestParsed?.core.models.some(model => model.id === requested) || catalogs.get(a.id)?.models.includes(requested));
   const knownUnavailable = requested !== undefined && assistants.some(a => {
     const catalog = catalogs.get(a.id);
     return a.enabled === 1 && a.operator_state !== 'disabled' && catalog && unavailableModel(catalog, requested);
@@ -407,7 +426,19 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
       policyFailures.push(`Codex account rejected ${denial.model_requested ?? "its configured default"} on ${denial.assistant_id} for this task (model_not_in_accessible_catalog)`);
     }
     let manifest = a.manifestParsed;
-    if ((costPolicy || knownUnavailable) && requested &&
+    if (needsProfile(deps.config, intent, a.id) &&
+        (!deps.config.composer.enabled || !deps.config.execution?.harnessModes?.single || !intent.repository || review)) {
+      policyFailures.push("this assistant or app requires a bindable Harness composition with a repository");
+    }
+    const appId = intent.requirements?.appId;
+    if (appId) {
+      const harness = harnessIdOf(a.provider, manifest);
+      const native = harness === "codex" && deps.config.assistants[a.id]?.options?.profiledCodex === true;
+      if (harness !== "claude-code" && !(native && codexCallableTools(reviewedAgentForAsset("installed.skill:" + appId), approval === "read-only").length)) {
+        policyFailures.push(`runtime cannot use the required app ${appId}`);
+      }
+    }
+    if ((advertised || costPolicy || knownUnavailable) && requested &&
       !manifest?.core.models.some(model => model.id === requested) && !catalog?.models.includes(requested)) {
       policyFailures.push(`runtime does not advertise the explicit selector ${requested}`);
     }
@@ -638,7 +669,7 @@ export function explainRoute(
     shadowSuggestion: shadowModelSuggestion(recommendation),
   };
   return { ...base, origin,
-    ...(base.chosen ? { modelSelection } : {}),
+    ...(base.chosen ? { modelSelection, sizePolicy: sizePolicy(deps.config) } : {}),
     ...(costModel ? { costModel } : {}),
     ...(inputs.remainingUsd !== undefined ? { remainingUsd: inputs.remainingUsd } : {}),
     ...(accountModel ? { accountModel } : {}),

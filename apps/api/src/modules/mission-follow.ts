@@ -469,12 +469,16 @@ export class MissionFollows {
     // Whoever wrote it last fixes it, on the model that was asked for.
     const last = db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(before.at(-1)?.fix_task_id ?? taskId) as { assistant_id: string } | undefined;
     const assistantId = (fixes.assistants().includes(last?.assistant_id ?? "") ? last!.assistant_id : undefined) as AssistantId | undefined;
-    const model = assistantId !== undefined && intent.overrides?.assistantId === assistantId ? intent.overrides.model : undefined;
+    if (intent.overrides?.model && (!assistantId || (intent.overrides.assistantId && intent.overrides.assistantId !== assistantId))) {
+      throw new YourTurn("fix_failed", "The requested model needs its original author. Choose the repair assistant explicitly.");
+    }
+    const model = intent.overrides?.model;
     const conversation = fixes.conversation(task);
     const made = admitted(db, this.d.admission, ticket, () => {
       const now = this.row(taskId);
       if (now?.state !== "checks" || now.head_sha !== row.head_sha) throw new Moved();
       const fixTaskId = tasks.create({
+        profile: intent.profile,
         goal: fixGoal({ number: row.pr_number!, n, headSha: row.head_sha!, goal: redactText(task.goal), checks }), constraints: tasks.envelope(taskId).constraints, repoPath: task.repo_path!,
         ...(assistantId !== undefined ? { overrides: { assistantId, ...(model !== undefined ? { model } : {}) } } : {}),
         ...(intent.requirements ? { requirements: intent.requirements } : {}), ...(task.run_as === "agent" ? { runAs: "agent" as const } : {}), ...(conversation ? { conversation } : {}),

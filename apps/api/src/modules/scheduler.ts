@@ -13,7 +13,8 @@ import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
 import type { TaskEventBus } from './sse.js';
 import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
-import { ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
+import { sizePolicy } from "./router.js";
+import { windowRecheckDepsOf, ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
@@ -223,6 +224,9 @@ export class Scheduler {
    * An operator wake skips the FIFO, so it skips these too — but never capacity.
    */
   private resourceReady(c: WaitCondition, actor: Actor = 'timer'): { ready: true } | { ready: false; reason: string } {
+    const queuedId = this.conditionAttempt(c.taskId, c.generation);
+    const held = queuedId ? this.attempts.get(queuedId)?.assistant_id : undefined;
+    if (held && windowRecheckDepsOf(this.d.db)?.quota(held)) return { ready: false, reason: `Quota still blocks ${held}` };
     if (actor === 'operator') return { ready: true };
     if (Date.parse(c.notBefore) > this.now().getTime()) return { ready: false, reason: `Not due until ${c.notBefore}` };
     // qcq-05: the recommended window is an extra bound on every kind of wait (W, G and the pool queue read this).
@@ -1398,7 +1402,13 @@ export class Scheduler {
         // `reserved`), so a disable since then (workspace config or operator overlay) must win.
         if (stored.chosen) disabledStored = this.d.orchestrator.disabledForNewStart([stored.chosen as AssistantId]);
         // A queued or interrupted start keeps its place, but not a choice of the clear-task rule that a setting has ended since.
-        if (stored.chosen && !disabledStored && !clearChoiceStands(this.d.db, this.d.config, taskId, task, stored)) {
+        const now = sizePolicy(this.d.config);
+        const prior = stored.sizePolicy;
+        // Preserve the position and assistant, but discard an unsent automatic choice after rollback.
+        const staleSize = prior
+          ? prior.appliedJudge !== now.appliedJudge || prior.sizeEnabled !== now.sizeEnabled || prior.applyEffort !== now.applyEffort
+          : !!stored.taskSize && (!now.sizeEnabled || (!now.appliedJudge && stored.taskSize.rule?.startsWith("judged")));
+        if (stored.chosen && !disabledStored && (staleSize || !clearChoiceStands(this.d.db, this.d.config, taskId, task, stored))) {
           staleRequest = !!this.d.db.prepare('SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0').get(id);
           if (staleRequest) return { explanation: stored, routingDecisionId: current.routing_decision_id };
           const again = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, handedOff: intent?.trigger === 'manual', heldOn: stored.chosen, override: intent?.to });
@@ -1743,7 +1753,10 @@ export class Scheduler {
   /** A routed `queued` attempt competes when its wait is active and ready (the K4b readiness rule). */
   private attemptReady(a: { attempt_id: string; task_id: string; kind?: string }): boolean {
     // A candidate is ready while its group is open (packet 2.5): it has no wait condition of its own.
-    if (a.kind === 'candidate') return this.attempts.groupOpen(a.task_id);
+    if (a.kind === 'candidate') {
+      const held = this.attempts.get(a.attempt_id)?.assistant_id;
+      return this.attempts.groupOpen(a.task_id) && !(held && windowRecheckDepsOf(this.d.db)?.quota(held));
+    }
     const c = this.condition(a.task_id);
     return !!c && c.state === 'active' && this.conditionAttempt(a.task_id, c.generation) === a.attempt_id && this.resourceReady(c).ready;
   }
@@ -2460,6 +2473,7 @@ export class Scheduler {
   /** Runtime observations trigger the same generation-aware wake once its retry is due. */
   quotaObserved(): void {
     if (!this.enabled) return;
+    this.schedulePass();
     const ticket = this.ticket();
     for (const row of this.d.db.prepare("SELECT task_id, generation FROM wait_conditions WHERE kind = 'quota' AND state = 'active' AND not_before <= ?").all(this.iso()) as { task_id: string; generation: number }[]) {
       void this.wakeUnder(ticket, row.task_id, row.generation, 'event').catch(error => this.d.onError?.(error));

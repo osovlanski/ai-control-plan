@@ -351,7 +351,9 @@
 // `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
 // 2.87 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
 // `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
-export const CONTROL_PLANE_API_VERSION = "2.87";
+// 2.88 (no migration): preview and create accept requiredAppId. Routing history includes id and
+// run details expose routingDecisionId. Optional composition cannot downgrade an approval or a required profile.
+export const CONTROL_PLANE_API_VERSION = "2.88";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

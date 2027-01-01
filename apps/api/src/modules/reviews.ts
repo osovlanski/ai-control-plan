@@ -156,8 +156,13 @@ export class ReviewService {
       const last = db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(targetId) as { assistant_id: string } | undefined;
       const assistantId = (named ?? (this.d.assistants().some((a) => a.id === last?.assistant_id) ? last!.assistant_id : undefined)) as AssistantId | undefined;
       const intent = JSON.parse(target.intent_json) as TaskIntent;
-      const model = assistantId !== undefined && intent.overrides?.assistantId === assistantId ? intent.overrides.model : undefined;
+      const redirect = named !== undefined && named !== last?.assistant_id;
+      if (!redirect && intent.overrides?.model && (!assistantId || (intent.overrides.assistantId && intent.overrides.assistantId !== assistantId))) {
+        throw new ReviewError(422, "fixer_not_eligible", "Choose a repair assistant explicitly. The model pin conflicts with the current author.");
+      }
+      const model = redirect ? undefined : intent.overrides?.model;
       const fixTaskId = tasks.create({
+        profile: intent.profile,
         goal: fixGoal(targetId, row, tasks.get(asked)!.goal, this.checksAt(targetId, row.reviewed_sha)), constraints, repoPath: target.repo_path!,
         ...(assistantId !== undefined ? { overrides: { assistantId, ...(model !== undefined ? { model } : {}) } } : {}),
         ...(intent.requirements ? { requirements: intent.requirements } : {}),

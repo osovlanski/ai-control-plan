@@ -1340,7 +1340,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const sourceIdea = body.sourceIdea as MissionIdeaSource | undefined;
     const extras = () => ({ ...(aliasFor(repoPath) ? { repo: aliasFor(repoPath) } : {}), ...(idempotencyKey !== undefined ? { replayed: false } : {}) });
     const kid = req.cred?.kid ?? "anonymous";
-    const print = fingerprint({ goal, constraints, repoPath, profile, wait, overrides, mode, runAs, propose: propose === true, sourceIdea, ...(draftId !== undefined ? { draftId } : {}), ...(parentTaskId !== undefined ? { parentTaskId } : {}), ...(conversationRoot !== undefined ? { conversationId: conversationRoot } : {}) });
+    const print = fingerprint({ goal, constraints, repoPath, profile, wait, overrides, ...(body.requiredAppId ? { requiredAppId: body.requiredAppId } : {}), mode, runAs, propose: propose === true, sourceIdea, ...(draftId !== undefined ? { draftId } : {}), ...(parentTaskId !== undefined ? { parentTaskId } : {}), ...(conversationRoot !== undefined ? { conversationId: conversationRoot } : {}) });
     const conversationField = conversationRoot !== undefined ? { conversationId: conversationRoot } : {};
     const parentField = parentTaskId !== undefined ? { parentTaskId } : {};
     const release = idempotencyKey !== undefined ? idempotency.claim(kid, "task.create", idempotencyKey) : () => {};
@@ -1363,12 +1363,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
       }
       if (admission && !ticket) return blocked();
-      await readSize(goal);
-      if (draftId !== undefined && tasks.get(draftId)) return refuse(reply, 409, "draft_used", "this preview was already created as a mission; read a new preview");
       let envelope: TaskEnvelope;
       try {
         assertMissionFields(body, { repoPath, runAs }, config);
         if (wait) scheduler.validate(wait);
+        await readSize(goal);
+        if (draftId !== undefined && tasks.get(draftId)) return refuse(reply, 409, "draft_used", "this preview was already created as a mission; read a new preview");
         // The key record and the task row commit together: never a key without its task, or a task without its key.
         const insert = db.transaction(() => {
           if (sourceIdea) missionIdeas.assertKnownSource(sourceIdea);
@@ -1376,7 +1376,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           // The digest is read inside the same transaction as the insert, so it describes exactly the
           // missions that existed when this follow-up was created.
           const conversation = conversationRoot !== undefined ? { id: conversationRoot, digest: conversations.digest(conversationRoot) } : undefined;
-          const task = tasks.create(redactValue({ goal, constraints, repoPath, profile, overrides, ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket, draftId);
+          const task = tasks.create(redactValue({ goal, constraints, repoPath, profile, overrides, ...(body.requiredAppId ? { requirements: { appId: body.requiredAppId } } : {}), ...(runAs === 'agent' ? { runAs: 'agent' as const } : {}), ...parentField, ...(conversation ? { conversation } : {}) }), ticket, draftId);
           if (sourceIdea) missionIdeas.linkTask(task.taskId, sourceIdea);
           if (wait) scheduler.attach(task.taskId, wait, ticket);
           if (idempotencyKey !== undefined) idempotency.record(kid, "task.create", idempotencyKey, print, task.taskId);
@@ -1549,7 +1549,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
            -- means the provider reported none, not that it matched the request.
            r.model_requested, r.model_requested_source, r.model_resolved, r.model_resolved_source,
            r.effort_reported, r.effort_reported_source,
-           json_extract(rd.explanation, '$.modelSelection.source') AS route_model_source,
+           rd.id AS routingDecisionId, json_extract(rd.explanation, '$.modelSelection.source') AS route_model_source,
            CASE WHEN json_extract(rd.explanation, '$.modelRecommendation.mode') = 'shadow'
              THEN json_extract(rd.explanation, '$.modelRecommendation.recommended') END AS shadow_model,
            a.provider AS serving_provider, r.composition_revision_id
@@ -2124,7 +2124,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       overrides = { ...overrides, harness_model: { ...overrides?.harness_model, assistantId } };
     }
     const digest = typeof compositionDigest === "string" ? compositionDigest : confirmedDigest;
-    const required = config.composer.requireRevision;
+    const required = config.composer.requireRevision || orchestrator.requiresProfile(taskId, assistantId as string | undefined);
     const runtimeOverride = overrides?.policy?.budget?.max_runtime_ms !== undefined;
     const noRevision = (attempt: object, reason: string, extra: object = {}) => fail(422, {
       error: "no composition revision for this start", reason, composition: attempt, ...extra,
@@ -2160,7 +2160,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         return fail(409, { error: "the composition changed since it was previewed", reason: "composition_drift", preview: started.preview });
       }
       if (started.kind === "no_candidate") return fail(422, { error: "No eligible assistant", reason: "no_eligible_assistant", explanation: started.explanation, composition: started.attempt });
-      if (started.kind === "route_only" && (required || runtimeOverride)) return noRevision(started.attempt, started.attempt.reason ?? "no_revision", { explanation: started.explanation });
+      if (started.kind === "route_only" && (required || runtimeOverride || overrides?.policy || overrides?.intent ||
+        started.attempt.reason === "policy_unenforceable" || orchestrator.requiresProfile(taskId, started.assistantId))) return noRevision(started.attempt, started.attempt.reason ?? "no_revision", { explanation: started.explanation });
       chosen = started.assistantId;
       routingDecisionId = started.routingDecisionId;
       explanation = started.explanation;
@@ -2359,7 +2360,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const result = await previewMission({
       route: routing, estimate: routing, composer, plan: (row) => planOf(row).plan, unbindable: (repository) => orchestrator.newTaskUnbindable(repository),
     }, {
-      goal, constraints: body.constraints, repoPath, profile: body.profile, overrides: body.overrides, ...(runAs === "agent" ? { runAs } : {}),
+      goal, constraints: body.constraints, repoPath, profile: body.profile, overrides: body.overrides, ...(body.requiredAppId ? { requirements: { appId: body.requiredAppId } } : {}), ...(runAs === "agent" ? { runAs } : {}),
       ...(conversationRoot !== undefined ? { conversation: { id: conversationRoot, digest: conversations.digest(conversationRoot) } } : {}),
     }, on);
     return result.ok ? result.preview : reply.status(result.status).send({ error: result.error, ...(result.reason ? { reason: result.reason } : {}) });

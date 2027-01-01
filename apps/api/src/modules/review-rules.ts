@@ -41,8 +41,8 @@ export function fixBaseCommit(db: Db, taskId: string): string | undefined {
     ?? checkFix(db, taskId)?.base_sha;
 }
 /** API 2.85: a try to fix a followed mission's failed checks, with what was left of that mission's caps. Undefined for every other task. */
-export function checkFix(db: Db, taskId: string): { base_sha: string; max_tokens: number | null; max_cost_usd: number | null } | undefined {
-  return db.prepare("SELECT base_sha, max_tokens, max_cost_usd FROM mission_follow_fixes WHERE fix_task_id = ?").get(taskId) as ReturnType<typeof checkFix>;
+export function checkFix(db: Db, taskId: string): { task_id: string; base_sha: string; max_tokens: number | null; max_cost_usd: number | null } | undefined {
+  return db.prepare("SELECT task_id, base_sha, max_tokens, max_cost_usd FROM mission_follow_fixes WHERE fix_task_id = ?").get(taskId) as ReturnType<typeof checkFix>;
 }
 
 /** The work a review reads, as it was first asked for: a fix round's goal lists findings, so its size comes from the task it fixes. */
