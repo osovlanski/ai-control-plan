@@ -29,8 +29,9 @@ import type { SubtaskService } from "./subtasks.js";
 type Preview = ReturnType<typeof operatorPreview>;
 type Phase = Preview["phases"][number];
 
-export type PlanBlock = "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable";
-export interface PlanParent { id: string; goal: string; state: string; parent_task_id: string | null; repo_path: string | null; run_as: string | null; constraints: string[] }
+export const APP_SPLIT_REASON = "This mission needs the selected app. Run it as one mission so the app stays attached.";
+export type PlanBlock = "required_app" | "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable";
+export interface PlanParent { requiredAppId?: string; id: string; goal: string; state: string; parent_task_id: string | null; repo_path: string | null; run_as: string | null; constraints: string[] }
 
 /** An assistant the plan could use. `eligible` is the router's standing verdict (`standingCandidates`). */
 export interface PlanAssistant { id: string; provider: string; manifest: CapabilityManifest | null; eligible: boolean }
@@ -157,8 +158,9 @@ export function planFor(parent: PlanParent, preview: Preview, subtaskIds: string
     // A parent that ran, or is running, has done some of this work itself.
     : parent.state !== "CREATED" ? "parent_started"
     : subtaskIds.length > 0 ? "already_split"
+    : parent.requiredAppId ? "required_app"
     : phases.length < 2 ? "not_splittable" : null;
-  const team = blockedBy === "parent_is_subtask" || blockedBy === "parent_started" ? null : teamFor(parent, parts, asked !== undefined, subtaskIds, ctx);
+  const team = blockedBy === "required_app" || blockedBy === "parent_is_subtask" || blockedBy === "parent_started" ? null : teamFor(parent, parts, asked !== undefined, subtaskIds, ctx);
   // The agent lane has its own assistants, so nothing is forecast for it.
   const expected = (p: (typeof parts)[number], i: number) => p.proposal || parent.run_as === "agent" ? null
     : ctx.defaultFor?.({ goal: p.goal, constraints: partConstraints(parent, parts, i), profile: p.profile, planPart: true }) ?? null;
@@ -184,6 +186,7 @@ function partConstraints(parent: PlanParent, parts: ReadonlyArray<Pick<Phase, "d
 
 /** Creates every part. Call inside one transaction: all of the plan exists afterwards, or none of it. */
 export function createParts(parent: PlanParent, plan: TaskPlan, writer: PlanWriter): CreatedPart[] {
+  if (parent.requiredAppId) throw new Error(APP_SPLIT_REASON);
   const ids = new Map<string, string>();
   return plan.parts.map((part, i) => {
     const dependsOn = part.dependsOn.map((d) => ids.get(d)!);

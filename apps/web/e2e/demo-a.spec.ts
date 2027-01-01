@@ -125,6 +125,8 @@ async function openApp(context: BrowserContext) {
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   // The Overview opens on Orbit; this walkthrough reads the inspector and the register, so open both.
   await page.locator(".orbit-tools").getByRole("button", { name: /^All missions/ }).click();
+  // The whole record of the selected mission stays open once opened, in this browser.
+  await page.evaluate(() => localStorage.setItem("agentic-os.mission-record", "1"));
   await page.locator(".orbit-tools").getByRole("button", { name: "Details" }).click();
   await expect(page.locator("#overview-missions")).toBeVisible();
   return page;
@@ -169,20 +171,13 @@ test("Demo A: K1 durable time wait, K2 quota wait + resume, K3 idle probe — th
 
   await selectTask(k1Id);
   await inspector.getByRole("button", { name: "Schedule", exact: true }).click();
-  await expect(inspector.getByText("Time wait · K1")).toBeVisible();
+  await expect(inspector.getByRole("group", { name: "Why it waits" })).toContainText(/It (starts|should start)/);
   await expect(inspector.getByText(/generation 1/)).toBeVisible();
   await expect(
     inspector.getByText("Next eligible time", { exact: true }),
   ).toBeVisible();
-  await expect(
-    inspector.getByText(/The scheduler owns this task/).first(),
-  ).toBeVisible();
-  await expect(inspector.getByText("Implemented · K1").first()).toBeVisible();
-  // No stale "Planned · K1" / "Deferred execution is unavailable" copy remains.
-  await expect(page.getByText("Planned · K1")).toHaveCount(0);
-  await expect(
-    page.getByText("Deferred execution is unavailable in this backend"),
-  ).toHaveCount(0);
+  // The record is about this mission, never about the roadmap.
+  await expect(inspector.getByText(/(Implemented|Planned) ·/)).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1024 });
   await page.evaluate(() => window.scrollTo(0, 0)); // sticky rail/field render at the top of full-page stills
   await page.screenshot({
@@ -234,7 +229,7 @@ test("Demo A: K1 durable time wait, K2 quota wait + resume, K3 idle probe — th
   await waitForState(k1cId, "WAITING_RESOURCE");
   await selectTask(k1cId);
   await inspector.getByRole("button", { name: "Schedule", exact: true }).click();
-  await inspector.getByRole("button", { name: "Cancel task" }).click();
+  await inspector.getByRole("button", { name: "Cancel mission" }).click();
   await waitForState(k1cId, "CANCELLED");
 
   // ---------------------------------------------------------------------------
@@ -260,7 +255,7 @@ test("Demo A: K1 durable time wait, K2 quota wait + resume, K3 idle probe — th
 
   await selectTask(k2Id);
   await inspector.getByRole("button", { name: "Schedule", exact: true }).click();
-  await expect(inspector.getByText("Quota wait · K2")).toBeVisible();
+  await expect(inspector.getByRole("group", { name: "Why it waits" })).toContainText("limit");
   await expect(
     inspector.getByText(/continuation resumes from here/),
   ).toBeVisible();
@@ -269,7 +264,6 @@ test("Demo A: K1 durable time wait, K2 quota wait + resume, K3 idle probe — th
   await expect(
     inspector.getByText(/provenance provider-reported/).first(),
   ).toBeVisible();
-  await expect(inspector.getByText("Implemented · K2")).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0)); // sticky rail/field render at the top of full-page stills
   await page.screenshot({
     path: testInfo.outputPath("demo-a-2-k2-quota-wait.png"),
@@ -309,7 +303,7 @@ test("Demo A: K1 durable time wait, K2 quota wait + resume, K3 idle probe — th
   await built.quotaProbes.refresh();
   await selectTask(k2Id);
   await inspector.getByRole("button", { name: "Quota", exact: true }).click();
-  await expect(inspector.getByText("Idle quota observation")).toBeVisible();
+  await expect(inspector.getByText("Limit checks between runs")).toBeVisible();
   const fakeARow = inspector.locator("li", { hasText: A });
   await expect(fakeARow.getByText("ok", { exact: true })).toBeVisible();
   await expect(fakeARow.getByText(/freshness (live|recent)/)).toBeVisible();

@@ -104,6 +104,8 @@ async function openApp(context: BrowserContext) {
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   // The Overview opens on Orbit; this walkthrough reads the inspector and the register, so open both.
   await page.locator(".orbit-tools").getByRole("button", { name: /^All missions/ }).click();
+  // The whole record of the selected mission stays open once opened, in this browser.
+  await page.evaluate(() => localStorage.setItem("agentic-os.mission-record", "1"));
   await page.locator(".orbit-tools").getByRole("button", { name: "Details" }).click();
   await expect(page.locator("#overview-missions")).toBeVisible();
   return page;
@@ -169,13 +171,9 @@ test("Demo A.5: K4 dependency wait + wake, K5 recurring schedule occurrence — 
 
   await selectTask(bId);
   await inspector.getByRole("button", { name: "Schedule", exact: true }).click();
-  await expect(inspector.getByText("Dependency wait · K4")).toBeVisible();
+  await expect(inspector.getByRole("group", { name: "Why it waits" })).toContainText("It waits for another mission to finish.");
   await expect(inspector.getByText(new RegExp(`${aId}.*on failure: wait-input`))).toBeVisible();
   await expect(inspector.getByText(/Routing happens at wake, not now/)).toBeVisible();
-  // The schedule surface now names K4 as implemented, not planned.
-  await expect(inspector.getByText("Implemented · K4")).toBeVisible();
-  await expect(inspector.getByText("Planned · K4")).toHaveCount(0);
-  await expect(inspector.getByText("Planned · K5")).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({
     path: testInfo.outputPath("demo-a5-1-dependency-waiting.png"),

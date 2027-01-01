@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { OPERATOR_PREVIEW_MAX_GOAL, operatorPreview, type AssistantEffort } from "./modules/operator-preview.js";
-import { createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
+import { APP_SPLIT_REASON, createParts, planFor, type PlanParent, type TaskPlan } from "./modules/operator-plan.js";
 import { previewRecommender, standingCandidates, standingDefault } from "./modules/operator-preview-models.js";
 import { ownEffort } from "./modules/model-selection.js";
 import { READ_ONLY_PASS_KILL_FILE, readOnlyPassReview, readOnlyPassSummary } from "./modules/read-only-pass.js";
@@ -36,6 +36,7 @@ import {
   type DecisionSite,
   type MissionIdeaSource,
   type ScheduleInput,
+  type TaskIntent,
   type TaskEnvelope,
   type WaitInput,
   type WindowBound,
@@ -50,7 +51,7 @@ import type { HarnessBridge } from "./modules/harness/control-plane-bridge.js";
 import { grantKind } from "./modules/harness/approval-memory.js";
 import { buildHarnessComposition } from "./modules/harness/composition.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./modules/harness/state-vocab.js";
-import { ApprovalAnswerRefused, DirectStartLostError, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
+import { ApprovalAnswerRefused, DirectStartLostError, EntryQuotaBlocked, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
 import type { planProjectVerification } from "./modules/project-verification.js";
 import { Registry } from "./modules/registry.js";
 import { sessionInputResolver } from "./modules/runtime-catalog.js";
@@ -1430,7 +1431,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     return row ? planOf(row) : undefined;
   };
   const planOf = (row: TaskRow): { parent: PlanParent; plan: TaskPlan } => {
-    const parent: PlanParent = { ...row, constraints: (JSON.parse(row.envelope) as TaskEnvelope).constraints };
+    const parent: PlanParent = { ...row, requiredAppId: (JSON.parse(row.intent_json) as TaskIntent).requirements?.appId, constraints: (JSON.parse(row.envelope) as TaskEnvelope).constraints };
     // A goal longer than the preview reads is one task, like any other goal it cannot split.
     const long = row.goal.length > OPERATOR_PREVIEW_MAX_GOAL;
     const preview = operatorPreview(long ? "-" : row.goal, now().getTime(), recommendForPreview, effortForPreview);
@@ -1464,7 +1465,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         return { parts, plan, loop: looped ? reviewLoops.create(parts.at(-1)!.taskId, {}, ticket) : null };
       });
       const done = admission ? apply.immediate() : apply();
-      if ("refused" in done) return refuse(reply, 409, done.refused!, "nothing was created", { plan: done.plan });
+      if ("refused" in done) return refuse(reply, 409, done.refused!, done.refused === "required_app" ? APP_SPLIT_REASON : "nothing was created", { plan: done.plan });
       for (const p of done.parts) if (p.dependsOn.length) scheduler.publish(p.taskId);
       return reply.status(201).send({ taskId: req.params.id, planDigest: digest, parts: done.parts, reviewLoop: done.loop });
     } catch (err) {
@@ -1544,7 +1545,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         `SELECT r.id, r.assistant_id, r.provider_session_ref,
            ${effectiveStateSql("r")} AS state,
            ${effectiveUsageSql("r")} AS usage,
-           r.started_at, r.ended_at,
+           r.started_at, r.ended_at, r.outcome,
            -- K7: requested and served identity are separate facts; NULL resolved
            -- means the provider reported none, not that it matched the request.
            r.model_requested, r.model_requested_source, r.model_resolved, r.model_resolved_source,
@@ -1963,6 +1964,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     try {
       const { runId } = await orchestrator.startTask(taskId, chosen, {
         routingDecisionRef: String(routingDecisionId),
+        ...(guard.confirm ? { directConfirm: guard.confirm } : {}),
         ...(r.outcome === "held" ? { reservedAttemptId: r.attemptId } : {}),
         ...(composition ? { composition } : {}),
       });
@@ -1972,6 +1974,10 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       // The start hung past its launch deadline: the sweep dropped its reservation and holds the task. Leave it held.
       if (err instanceof DirectStartLostError) {
         return { status: 409, body: { error: message(err), reason: err.reason, taskId, state: tasks.get(taskId)?.state } };
+      }
+      if (err instanceof EntryQuotaBlocked) {
+        scheduler.parkEntryRefused(taskId, "quota_exhausted", !!guard.confirm);
+        return { status: 202, body: { taskId, reason: "quota_exhausted", state: tasks.get(taskId)?.state, ...extra() } };
       }
       // The hold landed while the start was prepared: no provider ran, so the task holds instead of failing.
       if (err instanceof AdmissionBlocked) {
@@ -2081,6 +2087,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     if (!confirmMatches(guard.confirm, chosen, null)) return routeChanged(taskId);
     const { explanation, routingDecisionId } = routed;
+    if (body.assistantId) guard.confirm = { ...guard.confirm, assistantId: chosen };
     return launch(taskId, chosen, routingDecisionId, () => ({ explanation }), guard);
   };
 
@@ -2171,7 +2178,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const actualDigest = binding ? binding.compositionDigest : null;
     if (!confirmMatches(guard.confirm, chosen, actualDigest)) return routeChanged(taskId);
     // A queued override must not be lost if the grant recomposes without it.
-    if (boundOverride && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
+    if (assistantId) guard.confirm = { ...guard.confirm, assistantId: chosen };
+    if ((boundOverride || typeof compositionDigest === "string") && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
     return launch(taskId, chosen as AssistantId, routingDecisionId, () => ({ explanation, composition: binding?.attempt ?? attempt ?? null }), guard, binding);
   };
 

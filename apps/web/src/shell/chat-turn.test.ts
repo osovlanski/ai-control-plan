@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent, TaskVerificationSummary, VerificationView } from "../api.js";
-import { askedQuestions, approvalAsk, agentName, chatTurn, checksLabel, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
+import { askedQuestions, approvalAsk, agentName, answeringEvents, answeringRun, chatTurn, checksLabel, runDuration, runModel, stepLabel, takeover } from "./chat-turn.js";
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown> | null = null, summary = type): TaskEvent =>
@@ -109,5 +109,25 @@ describe("what an approval asks for", () => {
     expect(askedQuestions(event("Bash", { questions }))).toBeNull();
     for (const broken of [{}, { questions: [] }, { questions: [null] }, { questions: "x" }]) expect(askedQuestions(event("AskUserQuestion", broken))).toBeNull();
     expect(askedQuestions(undefined)).toBeNull();
+  });
+});
+
+describe("the run that answers for a mission", () => {
+  const run = (id: string, outcome?: "winner" | "rejected" | null) => ({ id, outcome });
+  const said = (run_id: string) => ({ run_id }) as TaskEvent;
+
+  it("is the latest run, until one of two results is kept", () => {
+    const two = [run("first", null), run("second", null)];
+    expect(answeringRun(two)?.id).toBe("second");
+    expect(answeringEvents([said("first"), said("second")], two)).toHaveLength(2);
+    // A plane before 2.88 does not say.
+    expect(answeringRun([run("first"), run("second")])?.id).toBe("second");
+    expect(answeringRun([])).toBeUndefined();
+  });
+
+  it("is the kept run, also when the other one started later", () => {
+    const decided = [run("first", "winner"), run("second", "rejected")];
+    expect(answeringRun(decided)?.id).toBe("first");
+    expect(answeringEvents([said("first"), said("second")], decided)).toEqual([said("first")]);
   });
 });

@@ -29,8 +29,10 @@ import { mintBootstrapToken } from "../../api/src/auth/bootstrap-token.js";
 export const composerProbe = (m: ConsoleMessage) =>
   /status of 404/.test(m.text()) && /\/api\/tasks\/[^/]+\/(compose|composition(\/budget)?)$/.test(m.location().url);
 
-/** The Overview opens on Orbit. Specs that read the inspector or the register open both under it first. */
+/** The Overview opens on Orbit. Specs that read the inspector, its record or the register open them under it first. */
 export async function showDiagnostics(page: Page) {
+  // The whole record of the selected mission stays open once opened, in this browser.
+  await page.evaluate(() => localStorage.setItem("agentic-os.mission-record", "1"));
   const orbit = page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Orbit", exact: true });
   if (await orbit.getAttribute("aria-pressed") !== "true") await orbit.click();
   await expect(page.getByRole("region", { name: "Task orbital map" })).toBeVisible();

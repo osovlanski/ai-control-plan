@@ -33,6 +33,12 @@ export function StateBadge({ state }: { state: string }) {
   return <span className={`badge tone-${STATE_TONES[state] ?? "neutral"}`}>{state}</span>;
 }
 
+/** Where a mission stands, in the words and the colour that its chat uses. */
+export function MissionState({ state, label }: { state: string; label?: string }) {
+  const view = describeState(state);
+  return <span className={`badge tone-${view.tone}`} title={view.reason}>{label ?? view.label}</span>;
+}
+
 /** The four status dot colours. A view of describeState()'s tone, not a second classification. */
 export type StatusKind = "running" | "waiting" | "failed" | "idle";
 const STATUS_KINDS: Record<string, StatusKind> = {
@@ -101,27 +107,6 @@ export function Button({
     <button className={cls} onClick={onClick} disabled={disabled} aria-label={label}>
       {children}
     </button>
-  );
-}
-
-export function QuotaBar({ usedPercent, resetsAt }: { usedPercent: number; resetsAt?: string }) {
-  const color = usedPercent >= 85 ? tokens.danger : usedPercent >= 60 ? tokens.warn : tokens.ok;
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.8rem" }}>
-      <div style={{ width: 90, height: 5, background: tokens.border, borderRadius: 999 }}>
-        <div
-          style={{
-            width: `${Math.min(100, usedPercent)}%`,
-            height: "100%",
-            background: color,
-            borderRadius: 999,
-          }}
-        />
-      </div>
-      <span style={{ color: tokens.muted }}>
-        {usedPercent}% used{resetsAt ? ` · resets ${new Date(resetsAt).toLocaleTimeString()}` : ""}
-      </span>
-    </div>
   );
 }
 

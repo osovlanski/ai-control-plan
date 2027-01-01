@@ -16,6 +16,7 @@ import type { Db } from "../db/index.js";
 import { auditDiff } from "./diff-audit.js";
 import { modelVendor, NOT_ISOLATED, type ReviewImplementer } from "./review-rules.js";
 import { gitObjects, readBlob, type TaskDiffReader } from "./task-diff.js";
+import { speaksFirst } from "./chosen-run.js";
 import { sessionVerification, type TaskVerificationSummary } from "./task-outcome.js";
 import type { TaskTicket } from "./task-admission.js";
 import type { TaskStore } from "./tasks.js";
@@ -153,7 +154,7 @@ export class ReviewService {
       const asked = this.origin(targetId);
       const { constraints } = tasks.envelope(asked);
       // Whoever wrote it fixes it, on the model that was asked for, unless the person names someone else.
-      const last = db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(targetId) as { assistant_id: string } | undefined;
+      const last = db.prepare(`SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY ${speaksFirst()} LIMIT 1`).get(targetId) as { assistant_id: string } | undefined;
       const assistantId = (named ?? (this.d.assistants().some((a) => a.id === last?.assistant_id) ? last!.assistant_id : undefined)) as AssistantId | undefined;
       const intent = JSON.parse(target.intent_json) as TaskIntent;
       const redirect = named !== undefined && named !== last?.assistant_id;

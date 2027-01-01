@@ -520,6 +520,8 @@ export interface TaskDetail {
   id: string;
   goal: string;
   state: string;
+  /** qcq-06 S1 (API 2.29): the parts of a split mission. */
+  subtaskIds?: string[];
   /** Why a WAITING_INPUT task waits for its owner. */
   pause_kind?: string | null;
   /** API 2.81: what the owner decided about finished results whose checks did not pass, oldest first. */
@@ -553,6 +555,8 @@ export interface TaskDetail {
     usage: Record<string, unknown> | null;
     started_at: string;
     ended_at: string | null;
+    /** API 2.88: when two agents did the same mission, whether this result was kept. Null for every other run. */
+    outcome?: "winner" | "rejected" | null;
     /** M1: the immutable composition revision this run executed, or null (pre-M1 runs and route-only starts). */
     compositionRevisionId?: string | null;
     /** K7. `resolvedModelId: null` = the provider reported no model identity. */
@@ -691,7 +695,7 @@ export interface OperatorPlanPart {
 export interface OperatorPlan {
   taskId: string;
   planDigest: string;
-  blockedBy: "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
+  blockedBy: "required_app" | "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
   subtaskIds: string[];
   /** Exactly the subtasks an approval creates. */
   parts: OperatorPlanPart[];

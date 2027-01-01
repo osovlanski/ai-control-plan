@@ -209,6 +209,32 @@ describe("a fix round (API 2.49)", () => {
     return fixTaskId;
   }
 
+  it("keeps reviewer app tags and risk words out of the repair policy", async () => {
+    await boot({ requireRevision: true });
+    const target = await broken();
+    const reviewer = vi.mocked(rig.built.registry.adapter(CODEX).start);
+    const send = reviewer.getMockImplementation()!;
+    const finding = "delete production data for a floating shelf";
+    reviewer.mockImplementationOnce(run => send({ ...run, prompt: run.prompt.replace("wrong word", finding) }));
+    const r = await reviewed(target);
+    const fix = await fixed(target, r.id);
+    const repair = runs.at(-1)!.run;
+    expect(repair.prompt).toContain(finding);
+    expect(rig.built.tasks.get(target)!.goal).not.toContain(finding);
+    expect(rig.built.orchestrator.approvalModeFor(fix)).toBe("auto-approve");
+    expect(repair.permissionPolicy.mode).toBe(runs[0]!.run.permissionPolicy.mode);
+  });
+
+  it("keeps the parent's stricter permission when the workspace relaxes before a fix", async () => {
+    await boot({ requireRevision: true, configure: c => { c.policy.approvalMode = "prompt-on-escalation"; } });
+    const target = await broken();
+    rig.config.policy.approvalMode = "auto-approve";
+    const r = await reviewed(target);
+    const fix = await fixed(target, r.id);
+    expect(rig.built.orchestrator.approvalModeFor(fix)).toBe("prompt-on-escalation");
+    expect(runs.at(-1)!.run.permissionPolicy.mode).toBe("prompt-on-escalation");
+  });
+
   it("keeps a model-only pin when the same writer fixes the review", async () => {
     await boot({ harness: true });
     const target = await broken();

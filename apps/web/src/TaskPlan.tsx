@@ -1,7 +1,7 @@
 /**
  * Model split: the Operator's plan for one task that has not started, and its approval (API 2.47).
  *
- * The plan is printed as `GET /api/tasks/:id/plan` serves it, and approving sends back only its digest, so the
+ * The plan is told as `GET /api/tasks/:id/plan` serves it, and approving sends back only its digest, so the
  * plane creates exactly the parts shown here or none. Creating starts nothing. Once the parts exist the same
  * place lists them, with the start of the first one behind a confirmation that names the route and its billing.
  *
@@ -16,7 +16,14 @@ import { api, ApiError, failureText, type OperatorPlan, type OperatorPlanPart, t
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
 import { modelName } from "./model-why.js";
-import { Button, StateBadge } from "./ui.jsx";
+import { agentName } from "./agent-name.js";
+import { Bead } from "./board/Bead.js";
+import { Fold } from "./MissionPanels.js";
+import { pulseGroup } from "./orbital.js";
+import changePicture from "./assets/chapters/change.webp";
+import checkPicture from "./assets/chapters/check.webp";
+import lookPicture from "./assets/chapters/look.webp";
+import { Button, MissionState } from "./ui.jsx";
 
 /** The parts run one after another for minutes at a time, so their states are re-read slowly. */
 const PARTS_POLL_MS = 10_000;
@@ -47,12 +54,31 @@ export function partModel(p: Pick<OperatorPlanPart, "modelStatus" | "proposal" |
   return `${p.modelStatus === "ranked" ? "No model named" : UNRANKED[p.modelStatus]}. Routed when it starts.`;
 }
 
+/** Pure: who does a part, in a few words. Why it is that one is in `partModel`, a press away. */
+export function partAgent(p: Pick<OperatorPlanPart, "proposal" | "expected" | "effort">, appliesEffort: boolean): string {
+  const who = p.proposal ?? p.expected;
+  if (!who) return "Its agent is chosen when it starts";
+  const effort = who.effort ?? p.effort;
+  return `${agentName(who.assistantId)}, ${modelName(who.model)}${effort && appliesEffort ? `, ${effort} effort` : ""}`;
+}
+
+/** Pure: what a part waits for, said only where it is not simply the part above it. */
+export function partAfter(parts: readonly Pick<OperatorPlanPart, "id" | "dependsOn">[], at: number): string {
+  const { dependsOn } = parts[at]!, above = parts[at - 1]?.id;
+  if (!dependsOn.length) return at ? "Waits for no other part" : "";
+  return dependsOn.length === 1 && dependsOn[0] === above ? "" : `After ${dependsOn.map(d => PART_NAMES[d].toLowerCase()).join(" and ")}`;
+}
+
+const PART_PICTURES: Record<OperatorPlanPart["id"], string> = { code: changePicture, tests: checkPicture, review: lookPicture, docs: changePicture };
+const Picture = ({ src }: { src: string }) => <img className="part-picture" src={src} alt="" draggable={false} />;
+const BILLED: Readonly<Record<string, string>> = { subscription: "uses your subscription", api: "is billed by use", none: "costs nothing", unknown: "billing not known" };
+
 type Forecast = Pick<NonNullable<OperatorPlan["review"]>, "status" | "reviewers">;
 
 /** Pure: who would review the parts' work. A forecast: the plane picks from who really did the work. */
 export function planReviewer(r: Forecast): string {
   switch (r.status) {
-    case "expected": return `${r.reviewers.join(" or ")}, from a vendor that writes none of the parts`;
+    case "expected": return `${r.reviewers.map(agentName).join(" or ")}, from another vendor`;
     case "undecided": return "An agent from a vendor that did none of the work, chosen when the work is done.";
     case "no-eligible-reviewer": return "No agent can review this independently now. Another vendor's agent has to be available first.";
     case "no_repository": return "Not available: this mission has no repository, so there is no commit to review.";
@@ -98,7 +124,7 @@ function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => v
   const ask = () => run(async () => {
     const { estimate } = await api.estimate(task.id);
     const s = estimate.subject;
-    setRoute(`${s.assistantId ?? "No eligible agent"}, model ${s.model ?? "decided at launch"}, billing: ${estimate.spend.billing}`);
+    setRoute(s.assistantId ? `${agentName(s.assistantId)}, ${s.model ? modelName(s.model) : "its usual model"}, ${BILLED[estimate.spend.billing] ?? estimate.spend.billing}` : "No agent can take it now");
   });
   // Also after a refusal: the mission may have started elsewhere, and then this button has to go.
   const start = () => run(async () => { try { await api.start(task.id); setRoute(null); } finally { onStarted(); } });
@@ -106,7 +132,7 @@ function StartFirst({ task, onStarted }: { task: TaskSummary; onStarted: () => v
     {route === null
       ? <Button disabled={busy} onClick={ask}>Start the first part</Button>
       : <>
-        <span className="fine-print">{route}. The other parts then run by themselves, one after another.</span>
+        <span className="part-route"><b>{route}.</b> The other parts follow by themselves.</span>
         <Button disabled={busy} onClick={start}>Confirm start</Button>
         <Button variant="secondary" disabled={busy} onClick={() => setRoute(null)}>Not now</Button>
       </>}
@@ -187,63 +213,74 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
   const { team } = plan;
   if (plan.subtaskIds.length > 0) {
     const first = children.find(c => c.id === plan.subtaskIds[0]);
+    const done = children.filter(c => c.state === "COMPLETED").length;
     return <section className="task-plan" aria-label="Mission parts">
-      <h3>This mission is split into {count(plan.subtaskIds.length)}</h3>
+      <h3>This mission is split into {count(plan.subtaskIds.length)}{done > 0 && <small>{done} of {plan.subtaskIds.length} done</small>}</h3>
       {notice && <p role="status" className="fine-print">{notice}</p>}
-      <ol>{plan.subtaskIds.map(id => {
+      <ol className="mission-parts">{plan.subtaskIds.map(id => {
         const child = children.find(c => c.id === id);
         return <li key={id}>
-          <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto" title={child?.goal}>{child ? goalTitle(child.goal) : id}</a>
-          {child && <StateBadge state={child.state} />}
-          {child?.state === "WAITING_INPUT" && <HeldPartOf taskId={id} onStarted={reread} />}
+          <Bead group={child ? pulseGroup(child.state) : "unknown"} />
+          <div>
+            <a href={`#/missions/${encodeURIComponent(id)}`} dir="auto" title={child?.goal}>{child ? goalTitle(child.goal) : id}</a>
+            {child?.state === "WAITING_INPUT" && <HeldPartOf taskId={id} onStarted={reread} />}
+          </div>
+          {child && <MissionState state={child.state} />}
         </li>;
       })}</ol>
-      {team?.loop.taskId && <p className="fine-print">When the parts are done, another vendor's agent reviews them and the last part's agent fixes what it finds, up to {team.loop.maxRounds} reviews. <a href={`#/missions/${encodeURIComponent(team.loop.taskId)}`}>Follow or stop it on the last part</a>.</p>}
+      {team?.loop.taskId && <p className="fine-print">When the parts are done, another vendor's agent reviews them, and the last part's agent fixes what it finds, up to {team.loop.maxRounds} reviews. <a href={`#/missions/${encodeURIComponent(team.loop.taskId)}`}>Follow or stop it on the last part</a>.</p>}
       {plan.review && !team?.loop.taskId && <p className="fine-print">{canReview(plan.review)
-        ? "The review is not one of the parts and does not start by itself. Ask for it on the last part's page once that part has finished. It covers every part that one was built on."
+        ? "The review does not start by itself. Ask for it on the last part's page once that part has finished."
         : `Review: ${planReviewer(plan.review)}`}</p>}
       {first?.state === "CREATED" && <StartFirst task={first} onStarted={reread} />}
     </section>;
   }
   if (plan.blockedBy === "not_splittable" && team && (team.loop.taskId || proposesLoop(team))) return <section className="task-plan" aria-label="Suggested team">
+    <div className="part-team"><Picture src={lookPicture} /><div>
     <h3>{team.loop.taskId ? "A second agent will review this" : "A second agent should review this"}</h3>
-    <p className="fine-print">{team.loop.taskId
+    <p>{team.loop.taskId
       ? `It starts when the work is done, and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews.`
       : `Suggested because ${team.because.map(b => BECAUSE[b]).join(" and ")}. ${planReviewer(team.review)}`}</p>
     {!team.loop.taskId && <StartRound label="Add the review" confirm="Confirm" onStarted={reread} run={async () => { await draft?.create(); return api.startReviewLoop(taskId); }}
       note={`Nothing starts now. When the work is done, another vendor's agent reviews it and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews. It uses both agents' quota and merges nothing.`} />}
+    </div></div>
   </section>;
+  if (plan.blockedBy === "required_app") return <p role="status" className="fine-print">
+    This mission needs the selected app. Run it as one mission so the app stays attached.
+  </p>;
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
   const review = plan.review ?? (proposesLoop(team) ? { goal: `Suggested because ${team!.because.map(b => BECAUSE[b]).join(" and ")}`, after: plan.parts.map(p => p.id), ...team!.review } : null);
   const looped = proposesLoop(team) && !declined;
   return <section className="task-plan task-plan-suggested" aria-label="Suggested split">
     <h3>This can be split into {count(plan.parts.length)}{review ? " and an independent review" : ""}</h3>
     {notice && <p role="alert" className="shell-drift">{notice}</p>}
-    <ol>{plan.parts.map(p => <li key={p.id}>
-      <strong>{PART_NAMES[p.id]}</strong>
-      <span dir="auto">{p.goal}</span>
-      <span className="task-plan-model">{partModel(p)}</span>
-      <span className="fine-print">
-        {p.dependsOn.length ? `After ${p.dependsOn.map(d => PART_NAMES[d]).join(" and ")}` : "First"}
-        {p.readOnly ? " · read only" : ""}
-        {partEffort(p.proposal?.effort ?? p.expected?.effort ?? p.effort, appliesEffort)}
-      </span>
+    <ol className="mission-parts">{plan.parts.map((p, i) => <li key={p.id}>
+      <Picture src={PART_PICTURES[p.id]} />
+      <div>
+        <p><strong>{PART_NAMES[p.id]}</strong> <span dir="auto">{p.goal}</span></p>
+        <small>{[partAgent(p, appliesEffort), p.readOnly ? "only reads" : "", partAfter(plan.parts, i)].filter(Boolean).join(" · ")}</small>
+      </div>
     </li>)}
       {review && <li>
-        <strong>Independent review</strong>
-        <span dir="auto">{review.goal}</span>
-        <span className="task-plan-model">{planReviewer(review)}</span>
-        {canReview(review) && <span className="fine-print">After {review.after.map(d => PART_NAMES[d]).join(" and ")} · read only · {looped ? "starts by itself when the work is done" : "you ask for it when the work is done"}</span>}
+        <Picture src={lookPicture} />
+        <div>
+          <p><strong>Independent review</strong> {plan.review && <span dir="auto">{review.goal}</span>}</p>
+          <small>{planReviewer(review)}{canReview(review) && ` · ${looped ? "starts by itself when the work is done" : "you ask for it when the work is done"}`}</small>
+        </div>
       </li>}
     </ol>
     {proposesLoop(team) && <label className="task-plan-loop">
       <input type="checkbox" checked={!declined} disabled={busy} onChange={e => setDeclined(!e.target.checked)} />
-      <span>Review and fix until it passes, up to {team!.loop.maxRounds} reviews. The last part's agent fixes. It uses both agents' quota and merges nothing.</span>
+      <span>Review and fix until it passes, up to {team!.loop.maxRounds} reviews<small>It uses both agents' quota and merges nothing.</small></span>
     </label>}
     <div className="task-plan-actions">
       <Button disabled={busy} onClick={() => void approve()}>{busy ? "Creating…" : plan.parts.length === 1 ? "Create this part" : `Create these ${plan.parts.length} parts`}</Button>
       <span className="fine-print">This starts nothing yet.</span>
-      {plan.evidenceAsOf && <span className="fine-print">Model evidence from <time dateTime={plan.evidenceAsOf}>{new Date(plan.evidenceAsOf).toLocaleDateString()}</time></span>}
     </div>
+    <Fold title="Why these agents">
+      <ul className="tile-lines">{plan.parts.map(p => <li key={p.id}><b>{PART_NAMES[p.id]}</b>: {partModel(p)}{partEffort(p.proposal?.effort ?? p.expected?.effort ?? p.effort, appliesEffort)}</li>)}
+        {review && !plan.review && <li><b>Independent review</b>: {review.goal}</li>}</ul>
+      {plan.evidenceAsOf && <p className="fine-print">The models were compared on <time dateTime={plan.evidenceAsOf}>{new Date(plan.evidenceAsOf).toLocaleDateString()}</time></p>}
+    </Fold>
   </section>;
 }

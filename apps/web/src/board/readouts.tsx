@@ -17,7 +17,7 @@ export function QuotaReadout({
   return (
     <div className="inspector-content">
       <div className="section-label">
-        Idle quota observation <span>K3 · Optional probe</span>
+        Limit checks between runs
       </div>
       {unavailable || !scheduler ? (
         <p role="status" className="error">
@@ -27,7 +27,7 @@ export function QuotaReadout({
         <p>
           Idle quota probes are <strong>disabled</strong> for this workspace
           (<code>scheduler.quotaProbe: false</code>). Quota evidence still comes
-          from run-stream <code>limit.hit</code> events and, on a K2 quota wait,
+          from run-stream <code>limit.hit</code> events and, when a limit stops a mission,
           the blocker evidence in the Schedule tab.
         </p>
       ) : scheduler.probes.length === 0 ? (
@@ -69,7 +69,7 @@ export function QuotaReadout({
       )}
       <p className="fine-print">
         Scoped bucket / account / provenance for an exhausted window surface on
-        the task’s K2 quota wait (Schedule tab), tied to the wake revalidation.
+        the mission’s wait (Schedule tab).
       </p>
     </div>
   );
@@ -570,7 +570,7 @@ export function ScheduleQueueReadout() {
 
   if (error) return <p role="alert" className="error">Schedules are unavailable in this read: {error}</p>;
   if (!schedules) return <p role="status">Reading schedules…</p>;
-  if (!schedules.length) return <p>No recurring schedules. Create one from Cockpit's Schedule tab (K6).</p>;
+  if (!schedules.length) return <p>No recurring schedules. Create one from Cockpit's Schedule tab.</p>;
 
   return (
     <ul className="candidate-list">

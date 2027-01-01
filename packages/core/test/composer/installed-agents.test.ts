@@ -42,7 +42,9 @@ it("does not attach either asset on a miss, disable or trust failure", async () 
 
 it("never lets CI diagnostics choose an installed pair, but preserves the parent request", async () => {
   const repair = (text: string, assetGoal: string) => compose(text, true, true, false, false, { assetGoal });
-  expect((await repair("fix CI: " + goal, "Fix pagination")).specDraft?.assets.skills).toEqual([]);
+  const diagnostic = await repair("delete production data: " + goal, "Fix pagination");
+  expect(diagnostic.specDraft?.assets.skills).toEqual([]);
+  expect(diagnostic.specDraft?.policy.permission).toEqual((await compose("Fix pagination")).specDraft?.policy.permission);
   expect((await repair("fix CI", goal)).specDraft?.assets.skills.map(s => s.id)).toEqual([installed.skillId]);
 });
 

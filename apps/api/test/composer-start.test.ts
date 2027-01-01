@@ -192,6 +192,7 @@ afterEach(async () => {
 
 interface Setup {
   enabled?: boolean;
+  enforce?: boolean;
   harness?: boolean;
   requireRevision?: boolean;
   assistants?: ResolvedConfig["assistants"];
@@ -204,6 +205,8 @@ async function boot(setup: Setup = {}): Promise<BuiltServer> {
   config.assistants = setup.assistants ?? { "fake-claude": { provider: "fake" } };
   config.repoAllowlist = [repo];
   config.policy.approvalMode = setup.approvalMode ?? "auto-approve";
+  if (setup.enforce) config.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3,
+    groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: "fake-claude" as never, runAs: "plane" }] } } };
   config.execution.harnessModes.single = setup.harness ?? true;
   config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath: join(home, ".cockpit", "registry-token"), maxCacheAgeHours: 48 };
   config.composer.enabled = setup.enabled ?? true;
@@ -248,6 +251,51 @@ async function start(taskId: string, body: unknown = {}) {
   const res = await built!.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: auth(), payload: body as object });
   return { status: res.statusCode, body: res.json() as StartBody, raw: res.body };
 }
+
+describe("direct cooldown after routing", () => {
+  const assistantId = "fake-claude" as const;
+  function coolBeforeEntry(server: BuiltServer) {
+    const launch = server.orchestrator.startTask.bind(server.orchestrator);
+    vi.spyOn(server.orchestrator, "startTask").mockImplementationOnce((...args) => {
+      server.cooldowns.penalize(assistantId as never, "failure", "another task failed");
+      return launch(...args);
+    });
+  }
+  const dropped = () => db.prepare("SELECT state, exit_proof, reason FROM execution_attempts").all();
+  it.each([false, true])("holds a named, read-only start after a wake (enforce=%s)", async (enforce) => {
+    const server = await boot({ enforce, assistants: { "fake-claude": { provider: "fake" }, "fake-other": { provider: "fake" } } });
+    const id = task("Explain the code");
+    const launches = server.registry.list().map(a => vi.spyOn(server.registry.adapter(a.id as never), "start"));
+    coolBeforeEntry(server);
+    const response = await start(id, { assistantId, overrides: { policy: { permission: "read-only" } } });
+    expect(response.status, response.raw).toBeLessThan(300);
+    await expect.poll(() => server.tasks.get(id)?.state).toMatch(/^WAITING_(INPUT|RESOURCE)$/);
+    await server.scheduler.tick();
+    await server.orchestrator.waitForSettled(id);
+    expect(server.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    expect(db.prepare("SELECT pause_kind FROM tasks WHERE id=?").get(id)).toEqual({ pause_kind: "intervention_required" });
+    expect(executionRequest(id).policy.approval.mode).toBe("read-only");
+    expect(dropped()).toEqual([{ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: quota_exhausted" }]);
+    // The Harness records a session before entry. Only the original, read-only session may exist.
+    expect(db.prepare("SELECT assistant_id FROM runs").all()).toEqual([{ assistant_id: assistantId }]);
+    for (const launch of launches) expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("waits on a legacy start and continues once after cooldown", async () => {
+    const server = await boot({ harness: false, enabled: false });
+    const id = task("Explain the code");
+    coolBeforeEntry(server);
+    const response = await start(id);
+    expect([response.status, server.tasks.get(id)?.state]).toEqual([202, "WAITING_RESOURCE"]);
+    expect(count("runs")).toBe(0);
+    expect(dropped()).toEqual([{ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: quota_exhausted" }]);
+    server.cooldowns.clear(assistantId as never);
+    await server.scheduler.runNow(id);
+    await server.orchestrator.waitForSettled(id);
+    expect(server.tasks.get(id)?.state).toBe("COMPLETED");
+    expect(count("runs")).toBe(1);
+  });
+});
 
 function attempts(taskId: string) {
   return db.prepare("SELECT id, origin, routing_decision_id, composition_digest, inputs_digest, outcome, reason, composition_revision_id FROM composition_attempts WHERE task_id = ? ORDER BY rowid").all(taskId) as Array<{

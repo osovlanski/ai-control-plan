@@ -37,7 +37,7 @@ export type RepoSignals =
 export interface ComposerTask {
   id: string;
   goal: string;
-  /** A repair may quote diagnostic text. Only the original request can match installed tags. */
+  /** A repair may quote diagnostic text. Only the original request can match installed tags or determine risk. */
   assetGoal?: string;
   requiredAppId?: string;
   constraints: readonly string[];

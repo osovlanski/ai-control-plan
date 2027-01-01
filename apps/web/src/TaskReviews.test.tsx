@@ -80,7 +80,7 @@ describe("mission reviews (API 2.48)", () => {
 
   it("escapes the reviewer's text", () => {
     const r = review();
-    expect(html(body({ ...r, report: { ...r.report!, summary: "<img src=x onerror=alert(1)>" } }))).not.toContain("<img");
+    expect(html(body({ ...r, report: { ...r.report!, summary: "<img src=x onerror=alert(1)>" } }))).not.toContain("<img src=x");
   });
 
   it("refuses a body of another shape", () => {

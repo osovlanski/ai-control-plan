@@ -73,10 +73,10 @@ import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { openFix } from "./result-decisions.js";
 import { taskKindOf } from "./telemetry.js";
-import { approvalFloor, needsProfile, selectorOffers, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
+import { approvalFloor, explainRoute, type RouteOrigin, needsProfile, selectorOffers, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
-import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
+import { NOT_ISOLATED, fixBaseCommit, repairSource, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { messagesToCarry } from "./session-input.js";
 import { runSessionRefStored } from "./usage.js";
@@ -180,6 +180,7 @@ export interface StartOptions {
    * while it still owns it and the task: a start that hung past its launch deadline was dropped by
    * the sweep and its task held, and waking later must not undo that hold (PR #307 review B1).
    */
+  directConfirm?: { assistantId?: string; compositionDigest?: string | null };
   reservedAttemptId?: string;
   /** qcq-04c: the candidate attempt group open created (queued, then granted `held`); a legacy candidate start runs under it instead of writing its own. */
   candidateAttemptId?: string;
@@ -307,9 +308,12 @@ const DEFAULT_MAX_RUNTIME_MS = 30 * 60 * 1000;
  * a provider limit checkpoints the task and reroutes it to the next eligible
  * assistant, which resumes from the portable handoff package (arch §8).
  */
+export class EntryQuotaBlocked extends Error {}
+
 /** A legacy start's entry refusal. An admission refusal keeps its type: the task holds for an operator instead of failing. */
 const entryError = (entry: { kind: "not_owner" | "refused"; reason: string }): Error =>
   entry.reason === ADMISSION_REFUSAL ? new AdmissionBlocked()
+    : entry.reason === "quota_exhausted" ? new EntryQuotaBlocked(entry.reason)
     : new Error(`Provider entry ${entry.kind === "not_owner" ? "not owned" : "refused"}: ${entry.reason}`);
 
 /** An answer that looks like it holds a secret: nothing of it was stored or sent. */
@@ -1142,6 +1146,11 @@ export class Orchestrator {
         },
         (result, sid) => this.settleFromResult(taskId, assistantId, sid, result),
       );
+      // A direct start without an enforced account has no reservation on which to save its confirmation.
+      if (options.directConfirm && !options.reservedAttemptId) {
+        this.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE session_id = ?")
+          .run(JSON.stringify({ confirm: options.directConfirm }), runId);
+      }
       this.recordModelSource(taskId, runId, launchModel);
       // `runs.composition_revision_id` is written once, here (M1 attachRun).
       if (composed) options.composition!.attachRun(runId, composed.compositionRevisionId);
@@ -1942,9 +1951,9 @@ export class Orchestrator {
     // (a changed account re-routes, an expired launch holds). No provider ran.
     const entryRefusal = this.entryRefusalOf(sessionId);
     if (entryRefusal) {
-      try { this.scheduler?.parkEntryRefused(taskId, entryRefusal); }
+      try { this.scheduler?.parkEntryRefused(taskId, entryRefusal.reason, entryRefusal.confirmed); }
       catch (err) {
-        this.notice(taskId, "warn", `entry refusal park (${entryRefusal}) failed: ${message(err)}`);
+        this.notice(taskId, "warn", `entry refusal park (${entryRefusal.reason}) failed: ${message(err)}`);
         if (this.tasks.get(taskId)?.state === "RUNNING") this.tasks.transition(taskId, "WAITING_INPUT", "harness_error");
       }
       this.publishState(taskId, this.tasks.envelope(taskId));
@@ -2064,10 +2073,11 @@ export class Orchestrator {
   }
 
   /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */
-  private entryRefusalOf(sessionId: string): (typeof PARKED_ENTRY_REFUSALS)[number] | undefined {
+  private entryRefusalOf(sessionId: string) {
     const a = new AttemptStore(this.db).forSession(sessionId);
     if (a?.state !== "dropped") return undefined;
-    return PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
+    const reason = PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
+    return reason && { reason, confirmed: !!a.launch_plan_json };
   }
 
   /** A settled session's typed park. If the wait cannot be written, the task holds for an operator rather than staying RUNNING with nothing behind it. */
@@ -2645,6 +2655,16 @@ export class Orchestrator {
     }) + (source ? this.restartHint(taskId, source) : "");
   }
 
+  /** Re-evaluate a queued automatic route. Repeated sweeps without an alternative write nothing. */
+  quotaAlternative(taskId: string, origin: RouteOrigin, exhausted: string) {
+    const deps = this.routeDeps(taskId);
+    const inputs = routeInputs(deps, taskId, origin, { exclude: exhausted });
+    const base = route(inputs.request, inputs.candidates);
+    if (!base.chosen) return undefined;
+    const explanation = explainRoute(deps, inputs, base, origin);
+    return { assistantId: base.chosen, routingDecisionId: persistRoutingDecision(this.db, taskId, explanation) };
+  }
+
   routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; handedOff?: boolean; override?: AssistantId; heldOn?: string; dispatchId?: string } = {}) {
     return routeTask(this.routeDeps(taskId), taskId, origin, options);
   }
@@ -2707,11 +2727,13 @@ export class Orchestrator {
     const workspace = this.config.policy.approvalMode;
     if (workspace === "read-only" || reviewRules(this.db, taskId)) return "read-only";
     const row = this.tasks.get(taskId);
-    if (!row || !this.config.composer.enabled) return this.unattended(taskId) ? this.config.autopilot.approvalMode : workspace;
+    if (!row) return this.unattended(taskId) ? this.config.autopilot.approvalMode : workspace;
     const unattended = this.unattended(taskId);
     const baseline = unattended ? this.config.autopilot.approvalMode : workspace;
-    const floor = approvalFloor(this.config, JSON.parse(row.intent_json) as TaskIntent, taskKindOf(row), baseline);
-    return unattended && floor !== "read-only" ? baseline : floor;
+    const source = repairSource(this.db, taskId);
+    if (!this.config.composer.enabled && !source) return baseline;
+    const floor = approvalFloor(this.config, JSON.parse(row.intent_json) as TaskIntent, source?.task_kind ?? taskKindOf(row), baseline, source);
+    return unattended && !source && floor !== "read-only" ? baseline : floor;
   }
 
   async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket, reply: ApprovalReply = {}): Promise<void> {

@@ -182,9 +182,9 @@ test("a ready idea fills the Shell draft and protects existing edits", async ({ 
     const created = page.waitForResponse(response => response.url().endsWith("/api/tasks") &&
       response.request().method() === "POST" && response.status() === 201);
     await shell.getByRole("button", { name: "Preview routing" }).click();
-    await expect(shell.getByRole("button", { name: "Run recommended" })).toBeVisible();
+    await expect(shell.getByRole("button", { name: "Start", exact: true })).toBeVisible();
     expect(harness.built.tasks.list()).toHaveLength(0);
-    await shell.getByRole("button", { name: "Run recommended" }).click();
+    await shell.getByRole("button", { name: "Start", exact: true }).click();
     const { taskId } = await (await created).json();
     await expect(page).toHaveURL(new RegExp(`#/shell/${taskId}$`));
     const sourceIdea = { ideaId: id, revision: 1 };

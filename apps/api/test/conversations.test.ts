@@ -183,6 +183,36 @@ describe("conversation-v1", () => {
     expect(rig!.built.tasks.list()).toHaveLength(2);
   });
 
+  it("after two agents did the same mission, the kept result speaks for it, not the one that started last", async () => {
+    await boot();
+    const first = await create({ goal: "Add a health endpoint" });
+    const started = await inject("POST", `/api/tasks/${first.taskId}/parallel`, { assistants: ["fake-a", "fake-b"], mode: "compare" });
+    expect(started.statusCode, started.body).toBe(200);
+    await rig!.built.orchestrator.waitForSettled(first.taskId);
+    const runs = rig!.db.prepare("SELECT id, assistant_id FROM runs WHERE task_id = ? ORDER BY started_at, rowid").all(first.taskId) as Array<{ id: string; assistant_id: string }>;
+    const [kept, latest] = runs as [typeof runs[number], typeof runs[number]];
+    for (const r of runs) rig!.db.prepare(
+      "INSERT INTO events (run_id, seq, ts, type, summary, payload) VALUES (?, 1000, ?, 'message', ?, ?)",
+    ).run(r.id, new Date().toISOString(), `Answer of ${r.assistant_id}`, JSON.stringify({ text: `Answer of ${r.assistant_id}` }));
+    const detail = async () => (await inject("GET", `/api/tasks/${first.taskId}`)).json() as { runs: Array<{ id: string; outcome: string | null }>; verification: { sessionId: string } | null };
+    // Nothing is kept yet, so the latest run still stands for the mission.
+    expect((await detail()).runs.map(r => r.outcome)).toEqual([null, null]);
+    expect((await detail()).verification?.sessionId ?? latest.id).toBe(latest.id);
+
+    const resolved = await inject("POST", `/api/tasks/${first.taskId}/comparison/resolve`, { winnerRunId: kept.id });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+    const after = await detail();
+    expect(after.runs.map(r => [r.id, r.outcome])).toEqual([[kept.id, "winner"], [latest.id, "rejected"]]);
+    expect(after.verification?.sessionId ?? kept.id).toBe(kept.id);
+
+    const follow = await create({ goal: "Now add a test for it", conversationId: first.taskId, propose: true });
+    const digest = rig!.built.tasks.get(follow.taskId)!.conversation_digest!;
+    expect(digest).toContain(`Answer of ${kept.assistant_id}`);
+    expect(digest).not.toContain(`Answer of ${latest.assistant_id}`);
+    expect(follow.proposal!.ruleFired).toContain(`continuing on ${kept.assistant_id}`);
+    expect((await inject("GET", `/api/conversations/${first.taskId}`)).json().missions[0].assistantId).toBe(kept.assistant_id);
+  });
+
   it("carries the latest run's completed plan_project call when the agent's card is broken", async () => {
     await boot();
     const first = await create({ goal: "Plan a floating shelf", overrides: { assistantId: "fake-a" } });

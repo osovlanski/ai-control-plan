@@ -2247,6 +2247,12 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - The restore reconciliation skips `os/mission-*`: those branches have no reservation and are not backlog items.
 - API 2.83, migration 083 (`mission_follow_checks`). The checks, the merge and the close are read every two minutes with the read-only token of the waiting pull requests (`pullRequests.tokenFile`), so without it no mission can be followed. It is read on while it is the owner's turn, because the merge on GitHub is what ends it.
 
+## 2026-12-31: The kept result speaks for a mission that two agents did (PROPOSED)
+
+- After a choice between two results the chat still ended with the run that started last, so it could show the result that was turned down. A follow-up in the same chat carried that wrong answer too, went on with that agent, and `verification` held that run's checks.
+- `modules/chosen-run.ts` is the one rule: the kept run first, then the latest. The mission read, the follow-up's digest and its agent, the diff audit, a review's fix and the public read use it. A kept run is final: keeping it completes the mission.
+- API 2.88 adds `runs[].outcome` to `GET /api/tasks/:id`, so the page does not have to guess. No migration: the column is there since the first compare. Follow-ups that were created before this keep the digest they were given.
+
 ## 2026-12-31: Sonnet first on a normal task when the project has checks, off by default (PROPOSED)
 
 - `models.clearTaskRule: with-checks` (API 2.86) widens the rule of 2026-12-30 and builds nothing beside it: the move to Opus, the holds and the stop are the same code. `true` still means clear tasks only, and the default is off. itay chose this on 2026-12-31, because the clear condition holds for 3 of the 243 K20 goals. The wider one adds 40 normal ones; most of the rest ask for no change, so no check would judge them.
@@ -2280,4 +2286,6 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 
 ## 2027-01-01: Optional composition and explicit requirements (PROPOSED)
 
-The optional-revision fallback previously treated an unenforceable approval like an unavailable renderer. API 2.88 keeps the risk floor even without a renderer and refuses an unmet permission. A named app is a durable requirement for both halves of the approved pair. Native Codex currently relays no MCP approval, so a package with no reviewed callable tools cannot qualify. This grants no further tool permissions. The bilingual tag candidate stays in evaluation.
+The optional-revision fallback previously treated an unenforceable approval like an unavailable renderer. API 2.89 keeps the risk floor even without a renderer and refuses an unmet permission. A named app is a durable requirement for both halves of the approved pair. Native Codex currently relays no MCP approval, so a package with no reviewed callable tools cannot qualify. This grants no further tool permissions. The bilingual tag candidate stays in evaluation.
+
+The owner chose to refuse splits of app-bound missions until a part can declare which app it needs. Before provider entry, only an automatic single route may change accounts on quota exhaustion. Preserve confirmed starts and compare or race candidates.

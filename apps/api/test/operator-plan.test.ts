@@ -62,6 +62,19 @@ const git = (...args: string[]) => execFileSync("git", ["-C", rig!.repo, ...args
 const count = (t: string) => (rig!.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
 
 describe("GET /api/tasks/:id/plan", () => {
+  it("refuses to split a mission with a required app before creating any part", async () => {
+    const { repo } = await boot();
+    const created = await call("POST", "/api/tasks", { goal: GOAL, repoPath: repo, requiredAppId: "diy" });
+    expect(created.status).toBe(201);
+    const id = created.body.taskId;
+    const preview = await plan(id);
+    const result = await approve(id, preview.planDigest);
+    expect([result.status, count("tasks"), count("runs")]).toEqual([409, 1, 0]);
+    expect(preview.blockedBy).toBe("required_app");
+    expect(result.body.reason).toBe("required_app");
+    expect(result.body.error).toMatch(/one mission/);
+  });
+
   it("shows the parts with their models, writes nothing, and answers the same digest twice", async () => {
     await boot();
     const id = parent();

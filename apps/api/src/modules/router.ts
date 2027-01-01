@@ -20,12 +20,14 @@ import { openFix } from "./result-decisions.js";
 import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
-import { checkFix, fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
+import { checkFix, fixBaseCommit, repairSource, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 /** The same floor applies before rendering and when rendering is unavailable. */
-export function approvalFloor(config: ResolvedConfig, intent: TaskIntent, kind: ReturnType<typeof taskKindOf>, baseline: ApprovalMode) {
+export function approvalFloor(config: ResolvedConfig, intent: TaskIntent, kind: ReturnType<typeof taskKindOf>, baseline: ApprovalMode,
+  source?: ReturnType<typeof repairSource>) {
+  if (source) baseline = stricterApproval(baseline, source.permission);
   if (!config.composer.enabled) return baseline;
-  const { risk } = classifyIntentRisk(intent.goal, intent.constraints, kind);
+  const { risk } = classifyIntentRisk(source?.goal ?? intent.goal, intent.constraints, source?.task_kind ?? kind);
   return stricterApproval(baseline, config.composer.policy.riskPermission[risk] ?? baseline);
 }
 
@@ -409,7 +411,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   const accountOf = (id: string) => accountKey(deps.config.accounts ?? DEFAULT_ACCOUNTS, id, lane);
   const requested = intent.overrides?.model ?? options.modelOverride;
   const costPolicy = row.mode === "single" ? deps.config.models.costRouting : undefined;
-  let approval = approvalFloor(deps.config, intent, kind, deps.approvalMode ?? deps.config.policy.approvalMode);
+  let approval = approvalFloor(deps.config, intent, kind, deps.approvalMode ?? deps.config.policy.approvalMode, repairSource(deps.db, taskId));
   if (deps.config.composer.enabled && options.risk) approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[options.risk] ?? approval);
   if (options.approvalMode) approval = stricterApproval(approval, options.approvalMode);
   const assistants = deps.registry.list();

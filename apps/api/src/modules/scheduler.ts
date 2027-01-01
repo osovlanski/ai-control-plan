@@ -14,7 +14,7 @@ import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason
 import type { TaskEventBus } from './sse.js';
 import { ADMISSION_BLOCKED, AdmissionBlocked, admitted, type TaskAdmission, type TaskTicket } from './task-admission.js';
 import { sizePolicy } from "./router.js";
-import { windowRecheckDepsOf, ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptStatus, type Released } from './attempts.js';
+import { windowRecheckDepsOf, ADMISSION_REFUSAL, AttemptStore, WINDOW_HOLD_REFUSALS, WINDOW_REPARK_REFUSALS, announceReleased, attemptStatuses, configureAccounts, configureAdmission, configureBarrier, isWindowHold, onClaimsReleased, windowRecheck, type AttemptRow, type AttemptStatus, type Released } from './attempts.js';
 import { exitEvidence } from './exit-evidence.js';
 import type { ParkedEntryRefusal } from './harness/session-runner.js';
 import { DEFAULT_ACCOUNTS, accountConfigHash, accountHashCompatible, accountKey, accountLimit, type ResolvedAccountsConfig } from './accounts.js';
@@ -1461,7 +1461,7 @@ export class Scheduler {
     // A crash can leave a held grant that never returns through the resource queue.
     // Do not prepare a provider session while that grant's destination is exhausted.
     if (!bound && routed.explanation.chosen && windowRecheckDepsOf(this.d.db)?.quota(routed.explanation.chosen)) {
-      if (this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'quota_exhausted', 'intervention_required');
+      if (task.overrides?.model || task.overrides?.assistantId || this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'quota_exhausted', 'intervention_required');
       else this.repark(dispatch, 'quota_exhausted');
       return;
     }
@@ -1757,6 +1757,29 @@ export class Scheduler {
     return undefined;
   }
 
+  /** Inside G, before capacity and FIFO checks. Keep pool requirements and queue age. */
+  private redirectExhausted(a: AttemptRow): void {
+    if (a.kind === 'candidate' || a.dispatch_id || !a.routing_decision_id || a.launch_plan_json ||
+        !a.assistant_id || !windowRecheckDepsOf(this.d.db)?.quota(a.assistant_id)) return;
+    const c = this.condition(a.task_id);
+    if (!c || c.state !== 'active' || c.window || c.continuation || this.ofClearRule(a.task_id, c.generation) ||
+        this.conditionAttempt(a.task_id, c.generation) !== a.attempt_id || this.hasOwner(a.task_id)) return;
+    const task = this.d.tasks.get(a.task_id);
+    if (task?.state !== 'WAITING_RESOURCE') return;
+    const { overrides } = JSON.parse(task.intent_json) as TaskIntent;
+    if (overrides?.assistantId || overrides?.model || this.d.db.prepare(
+      "SELECT json_extract(explanation, '$.userOverride') FROM routing_decisions WHERE id = ?").pluck().get(a.routing_decision_id)) return;
+    const next = this.d.orchestrator.quotaAlternative(a.task_id, c.origin ?? 'wake', a.assistant_id);
+    if (!next) return;
+    const identity = this.accounts.enforce ? accountKey(this.accounts, next.assistantId, a.run_as) : { key: null, source: 'none' as const, limit: null };
+    this.attempts.setRoute(a.attempt_id, { ...next,
+      account: { key: identity.key, source: identity.source, hash: accountConfigHash(this.accounts, identity) } });
+    if (c.resource?.startsWith('account:')) {
+      this.d.db.prepare(`UPDATE wait_conditions SET resource = ?, resource_units = ?, resource_queued_at = ?
+        WHERE task_id = ? AND generation = ?`).run(identity.key, identity.key ? 1 : null, identity.key ? a.queue_key : null, a.task_id, c.generation);
+    }
+  }
+
   /** A routed `queued` attempt competes when its wait is active and ready (the K4b readiness rule). */
   private attemptReady(a: { attempt_id: string; task_id: string; kind?: string }): boolean {
     // A candidate is ready while its group is open (packet 2.5): it has no wait condition of its own.
@@ -1929,6 +1952,7 @@ export class Scheduler {
       const freeOf = (r: string) => { if (!free.has(r)) free.set(r, (this.capacity(r) ?? 0) - this.inUse(r)); return free.get(r)!; };
       const out: string[] = [];
       for (const a of this.attempts.queuedInOrder()) {
+        this.redirectExhausted(a);
         const reqs = this.attempts.requirements(a.attempt_id);
         if (a.account_source === 'pending' && a.dispatch_id) { for (const r of reqs) closed.add(r.resource); continue; }
         if (a.kind === 'candidate') {
@@ -2112,7 +2136,7 @@ export class Scheduler {
    * owed a pool keeps owing it (a resource wait with its age), the autopilot's included. Nothing ran, so
    * a continuation it carried is still owed too, with its target and excluded source.
    */
-  parkEntryRefused(taskId: string, reason: ParkedEntryRefusal): void {
+  parkEntryRefused(taskId: string, reason: ParkedEntryRefusal, confirmed = false): void {
     this.d.db.transaction(() => {
       if (this.d.tasks.get(taskId)?.state !== 'RUNNING') return;
       const old = this.condition(taskId);
@@ -2120,6 +2144,14 @@ export class Scheduler {
         // A pause an operator may defer again (`/wait`) once the workspace is open; no timer does. The dropped attempt has the reason.
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error');
         return;
+      }
+      // A fresh wake cannot replay a direct confirmation or choose a replacement for a pinned route.
+      if (reason === 'quota_exhausted') {
+        const { overrides } = JSON.parse(this.d.tasks.get(taskId)!.intent_json) as TaskIntent;
+        if (confirmed || overrides?.assistantId || overrides?.model) {
+          this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+          return;
+        }
       }
       // qcq-05b: a bounded start the commit refused for something a timer may not decide holds for an operator.
       if (isWindowHold(reason)) {

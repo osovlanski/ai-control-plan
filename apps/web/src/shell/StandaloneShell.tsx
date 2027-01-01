@@ -5,23 +5,23 @@ import { useBoard } from "../board/useBoard.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
-import { contextPercent, describeState, latestRunVerification, observedModel, pausedLine, type PausedLine } from "../orbital.js";
+import { describeState, latestRunVerification, pausedLine, waitLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { PauseNote } from "./DecisionCard.js";
+import { MissionNote } from "./MissionNote.js";
 import { missionDecision } from "./mission-decision.js";
-import { FINISHED, agentName, takeover } from "./chat-turn.js";
-import { agentWhy, decisionOf, howRows, modelLine, whyLine } from "./how-facts.js";
+import { FINISHED, answeringRun } from "./chat-turn.js";
+import { missionHow } from "./mission-how.js";
 import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
 import { failureWhy, useRunResult } from "../failure-why.js";
-import { runModelWhy } from "../model-why.js";
 import { FollowTrack } from "./FollowTrack.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
-import { api, type SessionInput } from "../api.js";
+import { api, type SessionInput, type TaskDetail } from "../api.js";
 
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
@@ -66,7 +66,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   // Re-read when this mission changes state, so the chat around it never lags the badge below.
   const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
   const [details, setDetails] = useState(false);
-  const lastRun = snapshot?.detail.runs.at(-1);
+  const lastRun = answeringRun(snapshot?.detail.runs ?? []);
   const failed = snapshot?.detail.state === "FAILED";
   const result = useRunResult(lastRun?.id, failed);
   const turn = useRef<HTMLDivElement>(null);
@@ -97,23 +97,12 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   const task: Mission = { id: detail.id, goal: detail.goal, state: detail.state, phase: detail.activity_phase,
     profile: detail.profile, repoPath: detail.repo_path, createdAt: detail.created_at ?? "", updatedAt: "", execution };
   const runs = detail.runs.filter(r => !r.ended_at);
-  const identities = runs.length ? runs : detail.runs.slice(-1);
-  const route = snapshot.routing.at(-1);
-  const context = snapshot.context;
-  const occupancy = context?.status === "known" && context.observation?.effectiveWindowSource !== "unavailable" && context.observation
-    ? contextPercent(context.observation) : undefined;
   const state = describeState(missionState(task));
   const paused = detail.active ? null : pausedLine({ state: detail.state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id });
   const verification = latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id);
+  const how = missionHow(snapshot), occupancy = how.contextPercent;
   // What this mission waits for you to decide. The card of a finished result has its own words for what comes next.
   const waits = detail.active ? null : missionDecision(detail, verification);
-  const tookOver = takeover(detail.runs);
-  const agents = identities.map(run => {
-    const observed = observedModel(snapshot.events, run.id), decision = decisionOf(run, snapshot.routing);
-    return { id: run.id, name: agentName(run.assistant_id), model: modelLine(run, observed), why: whyLine(runModelWhy(run, snapshot.routing, observed)),
-      chosen: tookOver && run === lastRun ? tookOver : decision ? agentWhy(decision) : null };
-  });
-  if (!agents.length && route) agents.push({ id: "route", name: route.chosen ? agentName(route.chosen) : "No agent", model: { text: "" }, why: null, chosen: agentWhy(route) });
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">
       <header className="shell-mission-bar shell-conversation-head">
@@ -132,7 +121,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
           {waits?.kind === "pause" ? <PauseNote task={detail} pause={waits} href={controls} onChanged={onChanged} />
             : waits ? null
             : paused ? <PausedNote paused={paused} />
-            : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+            : detail.wait && !finished && !detail.active && <WaitNote detail={detail} />}
           <FollowTrack taskId={detail.id} state={detail.state} changed={detail.envelope?.artifacts?.changedFiles?.length ?? 0} />
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
@@ -146,16 +135,19 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
-    {details && <HowItGotHere agents={agents} failure={failure} detailsHref={controls} onClose={closeDetails}
-      rows={howRows({ detail, events: snapshot.events, finished: !runs.length, verification, contextPercent: occupancy })} />}
+    {details && <HowItGotHere agents={how.agents} rows={how.rows} failure={failure} detailsHref={controls} onClose={closeDetails} />}
   </div>;
+}
+
+/** Why a mission that is not at a limit waits for its turn. */
+function WaitNote({ detail }: { detail: Pick<TaskDetail, "wait" | "runs" | "schedulerEnabled" | "resourceWait"> }) {
+  const { lead, rest } = waitLine(detail.wait!, { enabled: detail.schedulerEnabled !== false, started: detail.runs.length > 0, resourceWait: detail.resourceWait });
+  return <MissionNote sign="wait" lead={lead} rest={rest} />;
 }
 
 /** Why a mission stopped at a limit and when it continues, or that it needs you. */
 function PausedNote({ paused }: { paused: PausedLine }) {
-  return <p className={`shell-chat-paused tone-${paused.row ? "neutral" : "human"}`} role="status">
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={paused.row ? "M12 7v5l3 2M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0" : "M12 7v6M12 17h.01M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0"} /></svg>
-    <span><b>{paused.lead}</b> {paused.rest}</span></p>;
+  return <MissionNote sign={paused.row ? "wait" : "you"} lead={paused.lead} rest={paused.rest} />;
 }
 
 /**

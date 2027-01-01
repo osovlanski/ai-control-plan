@@ -40,7 +40,8 @@ import type { MemoryShadowAttempt } from "../memory-federation.js";
 import { CompositionStore } from "../composition.js";
 import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
-import { checkFix } from "../review-rules.js";
+import { stricterApproval } from "../harness/control-plane-bridge.js";
+import { checkFix, repairSource } from "../review-rules.js";
 import { needsProfile, type RouteDeps } from "../router.js";
 import { draftReader, type TaskRow } from "../tasks.js";
 import { TaskAccounting } from "./accounting.js";
@@ -620,10 +621,13 @@ export class ComposerService implements DispatchComposer {
       policy: { riskPermission: { ...composer.policy.riskPermission }, permitAmbient: composer.policy.permitAmbient, permitPartial: composer.policy.permitPartial },
       budget,
     };
-    const storedKind = row.task_kind !== null && (TASK_KINDS as readonly string[]).includes(row.task_kind) ? (row.task_kind as TaskKind) : undefined;
+    const source = repairSource(this.db, taskId);
+    const kind = source?.task_kind ?? row.task_kind;
+    const storedKind = kind !== null && (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : undefined;
+    const approval = this.workspaceApprovalMode(taskId, row.run_as);
     return {
       task: { id: taskId, goal: intent.goal,
-        ...(left ? { assetGoal: this.deps.tasks.get(left.task_id)?.goal ?? "" } : {}),
+        ...(source ? { assetGoal: source.goal } : {}),
         ...(intent.requirements?.appId ? { requiredAppId: intent.requirements.appId } : {}),
         ...(/^save it[.!]?$/i.test(intent.goal.trim()) && row.conversation_digest?.includes("project-plan") ? { continuingProject:true } : {}), constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
       repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId,
@@ -632,7 +636,7 @@ export class ComposerService implements DispatchComposer {
       optIns: this.optIns(taskId),
       environment: this.environment(registry),
       config,
-      workspacePolicy: { policyId: WORKSPACE_POLICY_ID, approvalMode: this.workspaceApprovalMode(taskId, row.run_as), toolAllowlist: [] },
+      workspacePolicy: { policyId: WORKSPACE_POLICY_ID, approvalMode: source ? stricterApproval(approval, source.permission) : approval, toolAllowlist: [] },
       // What the task's runs have settled so far (S6): a failover revision gets only the remainder.
       consumed: this.accounting.consumption(taskId),
       ...(budgetShare !== undefined ? { budgetShare: { candidates: budgetShare } } : {}),

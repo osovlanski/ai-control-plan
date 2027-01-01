@@ -51,6 +51,13 @@ Since API 2.78 a pull request that waits for itay's click on GitHub is counted t
 all of it), why the merge rule left it, and the way to GitHub. It is merged there and never here. When GitHub could not be read, the
 home does not say "All clear.", and an old read says how old it is. [Pictures](assets/waiting-pulls/waiting-desktop.png).
 
+**Details in the Overview.** Under the Orbit, and under **Inspect** in Processes, the chosen mission has one glass card
+(`board/Inspector.tsx`): its bead and state, and the same lines as How it got here, for every agent (`shell/mission-how.ts` reads
+both). A mission that waits says why in one sentence, with **Run now**, **In 10 minutes** and **Cancel mission** beside it. What the
+plane recorded (`board/MissionRecord.tsx`: runs, the decision, the context, the schedule, the limits, every id) is folded under
+**The whole record**. Once opened it stays open for every mission, in that browser. Pictures:
+[overview-details](assets/overview-details/README.md).
+
 **All missions**, at the start of the top bar, opens the history: a column between the rail and
 the page over the full height, which also holds Conversations, Ideas and Scheduled. Ideas and
 Scheduled are short lists there, and what you pick opens in the main area
@@ -148,6 +155,11 @@ A short first sentence of the answer is set large, and no word is left out. The 
 the agent does now ("Editing chat-turn.ts… 41 s"), then what it came to ("Done · 48 seconds"),
 with the agent, its model and its effort.
 
+**A DIY plan.** When the DIY app made a plan, the answer ends with one glass card (`shell/ProjectPlan.tsx`): its name and what
+the materials cost, the materials with their prices, and the steps as numbered beads on a thread. Side by side where there is
+room, one under the other on a phone. A list longer than seven shows six and folds the rest. Pictures:
+[diy-plan](assets/diy-plan/README.md).
+
 **Chapters.** What the agent read, changed, ran, checked and asked, each behind one glass sign
 with a count. `shell/chapters.ts` groups the recorded steps by their kind. No model sums anything
 up. **Asked** says beside each request how it was answered (approved, denied, always allowed, by your
@@ -166,9 +178,44 @@ and gives the one step that moves it on, and never Accept, because there is no r
 (`shell/mission-decision.ts`). "You can write again when the agent finishes" is said only while an agent works.
 Pictures: [mission-decision](assets/mission-decision/README.md).
 
+**Two results.** A mission you ran as a comparison or a race ends with a choice (`shell/ComparedResults.tsx`). Each result has
+its own card with the same lines in the same order: the model, how long, how the checks went, what changed and what it used,
+then its answer and its files. One line above says what sets them apart, and says nothing about what is alike or was not
+recorded. **Keep Codex's result** is in the card it speaks of. The kept one is merged into the mission's branch, and the other
+stays on its own branch. From then on the page tells the kept one: its answer, its checks and its agent, and the comparison
+stands in the Changes tile. A mission that one agent took over from another has two runs and no choice, so it shows none of this.
+Pictures: [compared-results](assets/compared-results/README.md).
+
+**Before a mission starts.** A preview is one glass card, the same for every agent: who would run it and on which model, a vessel
+with what is left of its limit, and **Start**. Two rows are folded under it. **Choose another agent** lists everyone the plane looked
+at, with what each has left or why it can't take the mission, in plain words (`cantRun` in `launch-choice.ts`); several at once, as a
+comparison or a race, is there too. **How it was put together** says why this agent and this model, and which skills and tools are
+added; the rule, the plane's own reasons and the six stages with their digests are in **The whole record** inside it. When nobody can
+take the mission, the list of reasons is open. Pictures: [before-a-start](assets/before-a-start/README.md).
+
 **Open all** (`#/missions/:taskId`, where the notifier's and the MCP's links lead) holds everything: a waiting request
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
 open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.
+
+Above the tiles stands what has to be known now, in the look and the words of the chat. The state is the chat's ("Waiting",
+"Approval required"), never the plane's code. A mission that waits says why and when it goes on, in one sentence for every kind
+of wait (`waitLine` in `orbital.ts`): a limit and whose it is, a time, another mission with a link to it, a free place to run.
+**Run now** is beside that sentence, and what the scheduler recorded is folded under it. What the plane says while the page is
+open, such as a handover, is one line with the agents' names. A mission that stopped has the same reason and the same step as in
+its chat.
+
+A mission in parts is a thread of glass: a plan shows what each part does and who would do it, and a part that exists has a bead in
+the colour of its state, as in the Orbit. The mission's state then reads "In parts", with how many are done. Why each agent was
+chosen is folded as **Why these agents**. A part that was held says so in its own place, with **Start it anyway**. Pictures:
+[mission-parts-and-waits](assets/mission-parts-and-waits/README.md).
+
+What opens under a tile (`MissionPanels.tsx`) says first what a person asks, in the words of the chat and with the same lines for
+every agent: where the time went, the files by name and what is still to do, what each check said and what a reviewer wants
+changed, the tokens and what each limit had left, who worked on it and why, the repository and what was added to the agent. The
+record is under it, one closed row for each part, and nothing in it is left out: the log and the scheduling history, the runs with
+their ids, states and audit, each run's numbers, the context and the limit checks, the full estimate, how the agent was chosen,
+where each run started from, and how its skills and tools were put together. A closed row reads nothing from the plane until it
+is opened. Pictures: [open-all-tiles](assets/open-all-tiles/README.md).
 
 **Show steps** opens the steps in
 place: thinking, files read, code changed and commands with their output. The newest code is

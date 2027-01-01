@@ -152,7 +152,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   // 2. Desktop, WAITING_RESOURCE quota case with blocker evidence.
   await select(quota);
   await inspector.getByRole("button", { name: "Schedule", exact: true }).click();
-  await expect(inspector.getByText("Quota wait · K2")).toBeVisible();
+  await expect(inspector.getByRole("group", { name: "Why it waits" })).toBeVisible();
   await shot("2-desktop-quota-wait", page);
   await shot("2-desktop-quota-wait-full", page, true);
 
@@ -216,8 +216,9 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   // 8. Full controls & diagnostics and 9. the agent catalog keep the same shell.
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await select(quota);
-  await page.getByRole("button", { name: /Open full controls/ }).click();
-  await expect(page.getByRole("main").getByRole("heading", { name: built.tasks.get(quota)!.goal })).toBeVisible();
+  await page.getByRole("button", { name: "Open all", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/missions/${quota}$`));
+  await expect(page.locator(".task-tiles")).toBeVisible();
   await shot("8-task-detail", page);
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(agentsTitle(page)).not.toHaveText("Reading agents…");

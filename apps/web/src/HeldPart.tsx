@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { StartRound } from "./TaskReviews.js";
 import { api, type TaskDetail } from "./api.js";
+import { MissionNote } from "./shell/MissionNote.js";
 
 /**
  * The owner's own wait replaces the dependency, and run-now starts it at once. Its time is a minute away so the plane's
@@ -23,12 +24,11 @@ export const isHeldPart = (t: Pick<Held, "state" | "pause_kind">): boolean => t.
 export function HeldPart({ task, onStarted }: { task: Held; onStarted: () => void }) {
   if (!isHeldPart(task)) return null;
   const before = task.wait?.dependsOn?.[0];
-  return <div className="held-part">
-    <p className="fine-print">Not started: the part before it finished without changing any file.{" "}
-      {before && <a href={`#/missions/${encodeURIComponent(before)}`}>Read what its agent said</a>}</p>
+  return <div className="held-part"><MissionNote sign="you" label="Why it did not start" lead="It did not start." rest={<>
+    The part before it finished without changing any file.{before && <>{" "}<a href={`#/missions/${encodeURIComponent(before)}`}>Read what its agent said</a></>}</>}>
     <StartRound label="Start it anyway" secondary note="It uses quota, and the parts after it follow by themselves." onStarted={onStarted}
       run={() => startAnyway(task.id)} />
-  </div>;
+  </MissionNote></div>;
 }
 
 /** The list of parts knows only a state, so a part that waits for the person is read once to say why. */

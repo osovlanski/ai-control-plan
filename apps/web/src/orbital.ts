@@ -95,14 +95,14 @@ export function describeState(state: string, pauseKind?: string | null) {
 /** Human label for a durable wait condition's kind (K1 time vs K2 quota). */
 export function waitKindLabel(wait: Pick<TaskWait, "kind">): string {
   return wait.kind === "quota"
-    ? "Quota wait · K2"
+    ? "Limit"
     : wait.kind === "time"
-      ? "Time wait · K1"
+      ? "Time"
       : wait.kind === "dependency"
-        ? "Dependency wait · K4"
+        ? "Another mission"
         : wait.kind === "resource"
-          ? "Resource wait · K4b"
-          : `Wait · ${wait.kind}`;
+          ? "A free place"
+          : wait.kind;
 }
 
 /** Coarse freshness bucket for an idle quota probe attempt age (K3). */
@@ -114,7 +114,7 @@ export function probeFreshness(ageMs: number): "live" | "recent" | "stale" {
 
 /** Resolve only from this run's persisted provider start evidence, never discovery/catalog aliases. */
 export function observedModel(
-  events: TaskEvent[],
+  events: readonly TaskEvent[],
   runId: string | undefined,
 ): string {
   if (!runId) return "Unknown";
@@ -320,6 +320,30 @@ export function pausedLine({ state, wait, schedulerEnabled, pauseKind, assistant
   return null;
 }
 
+/**
+ * Why a mission waits for its turn and when it goes on, in one sentence, for every kind of wait. A limit is told by
+ * `pausedLine`. The scheduler's own reason is shown only when a person wrote it: its codes mean nothing here.
+ */
+export function waitLine(wait: PausedWait & Partial<Pick<TaskWait, "dependsOn">>, { enabled = true, started = false, resourceWait }: {
+  enabled?: boolean; started?: boolean; resourceWait?: Pick<ResourceWaitStatus, "blockedBy" | "queuePosition"> | null } = {}, now = new Date()): { lead: string; rest: string } {
+  const paused = pausedLine({ state: "WAITING_RESOURCE", wait, schedulerEnabled: enabled }, now);
+  if (paused) return { lead: paused.lead, rest: paused.rest };
+  const goes = started ? "continues" : "starts", off = `Scheduling is off, so it does not ${started ? "continue" : "start"} by itself.`;
+  if (wait.kind === "dependency") {
+    const n = wait.dependsOn?.length ?? 1;
+    return { lead: n > 1 ? `It waits for ${n} other missions to finish.` : "It waits for another mission to finish.", rest: enabled ? `It ${goes} by itself after that.` : off };
+  }
+  if (wait.kind === "resource") {
+    const ahead = (resourceWait?.queuePosition ?? 0) - 1;
+    const never = resourceWait?.blockedBy === "undeclared" || resourceWait?.blockedBy === "unsatisfiable";
+    return { lead: "It waits for a free place to run.", rest: never ? "The settings file has no place that fits it, so this one needs you." : !enabled ? off
+      : ahead > 0 ? `${ahead} ${ahead === 1 ? "mission is" : "missions are"} ahead of it.` : `It ${goes} by itself when one is free.` };
+  }
+  const due = !(Date.parse(wait.notBefore) > now.getTime());
+  const said = wait.reason && /\s/.test(wait.reason) && !/[_;:]/.test(wait.reason) ? `${wait.reason.trim().replace(/[.!]$/, "")}.` : "";
+  return { lead: !enabled ? "It waits for its time." : due ? `It should ${started ? "continue" : "start"} any minute.` : `It ${goes} ${whenAt(wait.notBefore, now)}.`, rest: enabled ? said : off };
+}
+
 /** "What happens next" — derived only from persisted K1–K3 truth. */
 export function nextStep(input: {
   state: string;
@@ -346,7 +370,7 @@ export function nextStep(input: {
   if (state === "WAITING_INPUT")
     return input.pauseKind === "approval_pending"
       ? "Waits for your approval; nothing runs until you decide."
-      : "Waits for your decision; the scheduler will not wake it.";
+      : "Waits for your decision. It does not go on by itself.";
   if (state === "RUNNING") return `${input.assistant ?? "The chosen agent"} is working on it.`;
   if (state === "ROUTING") return "Picking the agent that fits this mission.";
   if (state === "HANDING_OFF") return "Control transfers to another execution environment.";

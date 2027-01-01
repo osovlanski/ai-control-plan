@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import changePicture from "../assets/chapters/change.webp";
 import checkPicture from "../assets/chapters/check.webp";
 import lookPicture from "../assets/chapters/look.webp";
 import failPicture from "../assets/chapters/fail.webp";
@@ -22,8 +23,34 @@ export interface HowAgent {
 
 function Picture({ row }: { row: HowRow }) {
   if (row.room) return <span className="how-vessel"><Vessel room={row.room} /></span>;
-  const src = row.id === "time" ? timePicture : row.id === "used" ? usedPicture : row.tone === "good" ? checkPicture : row.checks || row.tone === "bad" ? failPicture : lookPicture;
+  const src = row.id === "time" ? timePicture : row.id === "used" ? usedPicture : row.id === "changes" ? changePicture : row.tone === "good" ? checkPicture : row.checks || row.tone === "bad" ? failPicture : lookPicture;
   return <img src={src} alt="" draggable={false} />;
+}
+
+/** The lines of a run, each with its glass picture. */
+export function HowRows({ rows }: { rows: readonly HowRow[] }) {
+  return <dl className="how-rows">{rows.map(row => <div key={row.key ?? row.id} data-row={row.id} className={row.tone ? `is-${row.tone}` : undefined}>
+    <dt><Picture row={row} /><span className="sr-only">{row.name}</span></dt>
+    <dd><b>{row.big}</b>{row.sub && <small>{row.sub}</small>}</dd>
+    {row.checks && <dd className="how-checks"><ul aria-label="Checks that did not pass">{row.checks.map(c => <li key={c.key}>
+      <bdi>{c.name}</bdi> <small>{c.label}</small>{c.detail && <p dir="auto">{c.detail}</p>}</li>)}</ul></dd>}
+  </div>)}</dl>;
+}
+
+/** Who worked on it, on which model and why; and what went wrong, when it did. */
+export function HowAgents({ agents, failure }: { agents: readonly HowAgent[]; failure: FailureWhy | null }) {
+  return <>
+    {agents.map(a => <section key={a.id} className="how-agent" aria-label="Agent">
+      <h3>{a.name}</h3>
+      {a.model.text && <p className="how-model">{a.model.text}</p>}
+      {a.model.note && <p>{a.model.note}</p>}
+      {a.why && <p>{a.why}</p>}
+      {a.chosen && <p className="how-chosen">{a.chosen}</p>}
+    </section>)}
+    {agents.length === 0 && <p>No agent has started yet.</p>}
+    {failure && <div className="how-failure"><img src={failPicture} alt="" draggable={false} />
+      <p dir="auto">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p></div>}
+  </>;
 }
 
 /**
@@ -46,22 +73,8 @@ export function HowItGotHere({ agents, rows, failure, detailsHref, onClose }: {
       <button ref={close} type="button" className="how-close" aria-label="Close details" onClick={onClose}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></header>
     <div className="how-body">
-      {agents.map(a => <section key={a.id} className="how-agent" aria-label="Agent">
-        <h3>{a.name}</h3>
-        {a.model.text && <p className="how-model">{a.model.text}</p>}
-        {a.model.note && <p>{a.model.note}</p>}
-        {a.why && <p>{a.why}</p>}
-        {a.chosen && <p className="how-chosen">{a.chosen}</p>}
-      </section>)}
-      {agents.length === 0 && <p>No agent has started yet.</p>}
-      {failure && <div className="how-failure"><img src={failPicture} alt="" draggable={false} />
-        <p dir="auto">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p></div>}
-      {rows.length > 0 && <dl className="how-rows">{rows.map(row => <div key={row.id} data-row={row.id} className={row.tone ? `is-${row.tone}` : undefined}>
-        <dt><Picture row={row} /><span className="sr-only">{row.name}</span></dt>
-        <dd><b>{row.big}</b>{row.sub && <small>{row.sub}</small>}</dd>
-        {row.checks && <dd className="how-checks"><ul aria-label="Checks that did not pass">{row.checks.map(c => <li key={c.key}>
-          <bdi>{c.name}</bdi> <small>{c.label}</small>{c.detail && <p dir="auto">{c.detail}</p>}</li>)}</ul></dd>}
-      </div>)}</dl>}
+      <HowAgents agents={agents} failure={failure} />
+      {rows.length > 0 && <HowRows rows={rows} />}
     </div>
     <footer><a href={detailsHref}>Open all</a></footer>
   </aside>;

@@ -607,7 +607,7 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
   const ACCOUNT = "account:acct";
   const claims = (id: string) => (rig!.db.prepare("SELECT COUNT(*) AS n FROM resource_claims WHERE task_id = ? AND resource = ? AND released_at IS NULL").get(id, ACCOUNT) as { n: number }).n;
   /** One place on the account, taken by a run that waits for an approval, and a clear task behind it that was routed to Sonnet. */
-  const queued = async (body: object = {}, sizing?: "judge" | "words") => {
+  const queued = async (body: object = {}, sizing?: "judge" | "words", model?: string) => {
     await boot("pass", (c) => {
       if (sizing) delete c.models.clearTaskRule;
       if (sizing === "judge") c.decisions.sites["task-classifier"].mode = "applied";
@@ -626,11 +626,11 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
       rig!.db.prepare("INSERT INTO task_size_answers(question_sha256,sent_at,reserved_nano,outcome,level,high_stakes) VALUES(?,?,1,'answered','trivial',0)")
         .run(hash, new Date().toISOString());
     }
-    const id = task(sizing === "judge" ? question : sizing === "words" ? SMALL_CLEAR : CLEAR);
+    const id = task(sizing === "judge" ? question : sizing === "words" ? SMALL_CLEAR : CLEAR, model ? { overrides: { model } } : {});
     const res = await rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig!.auth(), payload: body });
     expect(res.statusCode, res.body).toBe(202);
     if (sizing) expect(decided(id).modelSelection).toMatchObject({ selector: "sonnet", source: "task-size" });
-    else expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
+    else if (!model) expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
     started = [];
     return { holder, id };
   };
@@ -655,7 +655,32 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     await expect.poll(() => claims(id)).toBe(0);
   });
 
-  it("keeps the account place without claiming it while the chosen assistant is out of quota", async () => {
+  it.each(["automatic", "unmetered", "assistant", "model"])("respects %s selection when a second account is available after restart", async (choice) => {
+    const { holder, id } = await queued(choice === "assistant" ? { assistantId: ID } : {}, undefined, choice === "model" ? "sonnet" : undefined);
+    const other = "other-claude";
+    rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString());
+    await restart(c => {
+      (c.assistants as Record<string, unknown>)[other] = fake("claude-code", ["opus", "sonnet"]);
+      if (choice !== "unmetered") c.accounts!.groups.second = { provider: "fake", limit: 1, members: [{ assistant: other as never, runAs: "plane" }] };
+    }, holder);
+    await rig!.built.scheduler.grantPass();
+    expect(claims(id)).toBe(0);
+    const pinned = choice === "assistant" || choice === "model";
+    if (pinned) {
+      expect(stateOf(id).state).toBe("WAITING_RESOURCE");
+      expect(started).toHaveLength(0);
+      rig!.built.cooldowns.clear(ID);
+      await rig!.built.scheduler.grantPass();
+    }
+    await done(id);
+    expect(started).toEqual([expect.objectContaining({ assistant: pinned ? ID : other, model: "sonnet" })]);
+    expect(rig!.db.prepare("SELECT resource FROM resource_claims WHERE task_id=?").all(id))
+      .toEqual(choice === "unmetered" ? [] : [{ resource: pinned ? ACCOUNT : "account:second" }]);
+    expect(rig!.db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().get(id))
+      .toBe("prompt-on-escalation");
+  });
+
+  it("keeps the account place without claiming it when no alternative is eligible", async () => {
     const { holder, id } = await queued();
     rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString());
     await restart(() => {}, holder);

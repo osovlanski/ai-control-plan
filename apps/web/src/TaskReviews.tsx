@@ -8,7 +8,11 @@ import { REVIEW_LOOP_MAX_ROUNDS, REVIEW_LOOP_STOP_TEXT, reviewModel, type Review
 import { api, ApiError } from "./api.js";
 import { startPolling } from "./board/poll.js";
 import { FINISHED_STATES } from "./chat-send.js";
-import { Button, StateBadge } from "./ui.jsx";
+import { agentName } from "./agent-name.js";
+import checkPicture from "./assets/chapters/check.webp";
+import failPicture from "./assets/chapters/fail.webp";
+import lookPicture from "./assets/chapters/look.webp";
+import { Button, MissionState } from "./ui.jsx";
 
 /** A round takes minutes and changes nothing on this mission, so it is re-read slowly, and only while one runs. */
 const ROUND_POLL_MS = 10_000;
@@ -50,8 +54,8 @@ export function bySeverity(findings: readonly ReviewFinding[]): ReviewFinding[] 
   return [...findings].sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
 
-function Lines({ title, items }: { title: string; items: readonly string[] }) {
-  return items.length === 0 ? null : <><h4>{title}</h4><ul className="fine-print">{items.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul></>;
+function Lines({ title, items }: { title?: string; items: readonly string[] }) {
+  return items.length === 0 ? null : <section>{title && <h4>{title}</h4>}<ul className="tile-lines">{items.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul></section>;
 }
 
 interface Candidate { assistantId: string; filterFailures: string[] }
@@ -89,53 +93,54 @@ export function StartRound({ label, note, confirm = "Confirm start", secondary =
 
 const Mission = ({ id }: { id: string }) => <a className="mono" href={`#/missions/${encodeURIComponent(id)}`}>{id}</a>;
 
+const SEVERITY = { blocking: "Must fix", major: "Should fix", minor: "Small" } as const;
+const PICTURE = { good: checkPicture, bad: failPicture, open: lookPicture };
+
+/** One round: the verdict and what has to change first, then what the reviewer read, then the record. */
 function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void }) {
   const v = VERDICTS[r.verdict.status];
   const answers = new Map(r.report?.criteria.map((c) => [c.id, c]));
+  const by = r.observed.assistantIds.map(agentName).join(", ");
   return (
-    <li className="prov-run" aria-label={`Review round ${r.round}`}>
-      <div>
-        <strong className={`review-verdict review-verdict--${v.tone}`} data-verdict={r.verdict.status}>{v.text}</strong>{" "}
-        · round {r.round} · commit <span className="mono">{r.reviewedSha.slice(0, 12)}</span>
-        {r.freshness === "stale" ? <strong className="prov-open"> · STALE: the mission has a later commit</strong> : null}
-        {r.freshness === "unknown" ? " · freshness unknown" : null}
-      </div>
-      {r.verdict.reasons.length > 0 && <ul className="fine-print" aria-label="Verdict reasons">{r.verdict.reasons.map((t, i) => <li key={i} dir="auto">{t}</li>)}</ul>}
-      <dl className="identity-grid">
-        <div><dt>Work by</dt><dd>{r.implementers.join(", ") || "not recorded"}</dd></div>
-        <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{` · ${reviewModel(r)}`}</dd></div>
-        <div><dt>Independent</dt><dd>{r.independent ? "Yes, another vendor's model" : "Not shown to be"}</dd></div>
-        <div><dt>Plane checks</dt><dd>{CHECKS[r.checks]}</dd></div>
-        <div><dt>Review mission</dt><dd><Mission id={r.reviewTaskId} /></dd></div>
-        {r.fix ? <div><dt>Fix mission</dt><dd><Mission id={r.fix.taskId} /> <StateBadge state={r.fix.state} /></dd></div> : null}
-        {r.report && r.report.score !== null ? <div><dt>Score</dt><dd>{r.report.score} of 10 (trend only, not part of the verdict)</dd></div> : null}
-      </dl>
-      {r.report && (
-        <>
-          <p dir="auto">{r.report.summary}</p>
-          <h4>Findings ({r.report.findings.length})</h4>
-          {r.report.findings.length === 0 ? <p className="fine-print">None reported.</p> : (
-            <ul className="prov-list">{bySeverity(r.report.findings).map((f) => (
-              <li key={f.id} className="prov-link" data-severity={f.severity}>
-                <div><strong>{f.severity}</strong> {f.id}{f.file ? <> · <span className="mono">{f.file}{f.line ? `:${f.line}` : ""}</span></> : null} · {f.evidence}</div>
-                <div dir="auto">{f.claim}</div>
-                <div className="fine-print">{f.failureScenario}</div>
-              </li>
-            ))}</ul>
-          )}
-        </>
-      )}
-      <h4>Criteria</h4>
-      <ul className="fine-print">{r.criteria.map((c) => {
-        const a = answers.get(c.id);
-        return <li key={c.id}>{c.id} · {r.report ? CRITERION[a?.status ?? "not_checked"] : "No answer"}: {c.text}{a?.note ? ` (${a.note})` : ""}</li>;
-      })}</ul>
-      {r.report && <Lines title="What was read" items={r.report.coverage} />}
-      {r.report && <Lines title="What was not checked" items={r.report.limitations} />}
-      {r.diffTruncated && <p className="fine-print">The diff was too long to send whole; the reviewer could open the files.</p>}
+    <li className="review-round" aria-label={`Review round ${r.round}`}>
+      <header>
+        <img src={PICTURE[v.tone]} alt="" draggable={false} />
+        <strong className={`review-verdict review-verdict--${v.tone}`} data-verdict={r.verdict.status}>{v.text}</strong>
+        <small>Round {r.round}{by && `, by ${by}`}{r.freshness === "stale" && <b className="prov-open"> · The mission has changed since</b>}</small>
+      </header>
+      {r.report && <p dir="auto">{r.report.summary}</p>}
+      {!r.report?.findings.length && <Lines items={r.verdict.reasons} />}
+      {r.report && r.report.findings.length > 0 && <ul className="review-findings" aria-label="Findings">{bySeverity(r.report.findings).map((f) => (
+        <li key={f.id} data-severity={f.severity}>
+          <b dir="auto">{f.claim}</b> <em>{SEVERITY[f.severity]}</em>
+          <span dir="auto">{f.failureScenario}</span>
+          <small>{f.file ? <code>{f.file}{f.line ? `:${f.line}` : ""}</code> : null}{f.file ? " · " : ""}{f.id} · {f.evidence}</small>
+        </li>
+      ))}</ul>}
+      {r.fix && <p>Fix mission <Mission id={r.fix.taskId} /> <MissionState state={r.fix.state} /></p>}
       {r.canFix && onStarted && <StartRound label="Fix the findings" onStarted={onStarted}
         note={`Starts a new mission from commit ${r.reviewedSha.slice(0, 12)} with this review's blocking and major findings. ${r.implementers.at(-1) ?? "An agent"} fixes its own work. It changes files and uses that agent's quota.`}
         run={(assistantId) => api.startReviewFix(r.targetTaskId, r.id, assistantId)} />}
+      <details className="task-fold"><summary>What it checked</summary><div className="task-fold-body">
+        {!!r.report?.findings.length && <Lines title="Why this verdict" items={r.verdict.reasons} />}
+        <section><h4>Criteria</h4><ul className="tile-lines">{r.criteria.map((c) => {
+          const a = answers.get(c.id);
+          return <li key={c.id}>{c.id} · {r.report ? CRITERION[a?.status ?? "not_checked"] : "No answer"}: {c.text}{a?.note ? ` (${a.note})` : ""}</li>;
+        })}</ul></section>
+        {r.report && <Lines title="What was read" items={r.report.coverage} />}
+        {r.report && <Lines title="What was not checked" items={r.report.limitations} />}
+        {r.diffTruncated && <p className="fine-print">The diff was too long to send whole; the reviewer could open the files.</p>}
+        <dl className="identity-grid">
+          <div><dt>Commit</dt><dd><span className="mono">{r.reviewedSha.slice(0, 12)}</span>{r.freshness === "stale" ? " · STALE: the mission has a later commit" : r.freshness === "unknown" ? " · freshness unknown" : ""}</dd></div>
+          <div><dt>Work by</dt><dd>{r.implementers.join(", ") || "not recorded"}</dd></div>
+          <div><dt>Reviewed by</dt><dd>{r.observed.assistantIds.join(", ") || `${r.requested.assistantId} (asked; has not run)`}{` · ${reviewModel(r)}`}</dd></div>
+          <div><dt>Independent</dt><dd>{r.independent ? "Yes, another vendor's model" : "Not shown to be"}</dd></div>
+          <div><dt>Plane checks</dt><dd>{CHECKS[r.checks]}</dd></div>
+          <div><dt>Review mission</dt><dd><Mission id={r.reviewTaskId} /></dd></div>
+          {r.report ? <div><dt>Findings</dt><dd>{r.report.findings.length || "None reported"}</dd></div> : null}
+          {r.report && r.report.score !== null ? <div><dt>Score</dt><dd>{r.report.score} of 10 (trend only, not part of the verdict)</dd></div> : null}
+        </dl>
+      </div></details>
     </li>
   );
 }
@@ -171,15 +176,17 @@ export function ReviewsView({ body, stopped = false, onStarted }: { body: Review
       {body.loop && <LoopLine loop={body.loop} taskId={body.taskId} onStarted={onStarted} />}
       {body.fixOf && <p>This mission fixes what round {body.fixOf.round} found in <Mission id={body.fixOf.taskId} />. A review here reads the whole change.</p>}
       {body.reviewOf && <p>This mission is a review of <Mission id={body.reviewOf} />. Its verdict is shown there.</p>}
-      <h3>Reviews ({body.reviews.length})</h3>
-      {body.reviews.length === 0 ? <p className="fine-print">No review of this mission.</p>
-        : <ol className="prov-list" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} onStarted={act} />)}</ol>}
-      {canStart && body.loop !== undefined && body.reviews[0]?.verdict.status !== "pass" && <StartRound label="Review until it passes" onStarted={act}
-        note={`Another vendor's agent reviews, the agent that did the work fixes, and it repeats: up to ${REVIEW_LOOP_MAX_ROUNDS} reviews. It stops early if a fix does not help. It uses both agents' quota and merges nothing.`}
-        run={() => api.startReviewLoop(body.taskId)} />}
-      {canStart && <StartRound label={body.reviews.length ? "Review once more" : "Review once"} secondary onStarted={act}
-        note="Starts a read-only run by an agent of another vendor on this mission's latest commit. It uses that agent's quota."
-        run={(assistantId) => api.startReview(body.taskId, assistantId)} />}
+      <h3>Reviews</h3>
+      {body.reviews.length === 0 ? <p>No other agent has reviewed this mission.</p>
+        : <ol className="review-rounds" reversed>{body.reviews.map((r) => <ReviewItem key={r.id} r={r} onStarted={act} />)}</ol>}
+      {canStart && <div className="review-starts">
+        {body.loop !== undefined && body.reviews[0]?.verdict.status !== "pass" && <StartRound label="Review until it passes" onStarted={act}
+          note={`Another vendor's agent reviews, the agent that did the work fixes, and it repeats: up to ${REVIEW_LOOP_MAX_ROUNDS} reviews. It stops early if a fix does not help. It uses both agents' quota and merges nothing.`}
+          run={() => api.startReviewLoop(body.taskId)} />}
+        <StartRound label={body.reviews.length ? "Review once more" : "Review once"} secondary onStarted={act}
+          note="Starts a read-only run by an agent of another vendor on this mission's latest commit. It uses that agent's quota."
+          run={(assistantId) => api.startReview(body.taskId, assistantId)} />
+      </div>}
     </>
   );
 }
@@ -210,7 +217,7 @@ export function TaskReviews({ taskId, state, refreshKey }: { taskId: string; sta
     return () => poller.stop();
   }, [moving, read]);
   return (
-    <section className="task-provenance" aria-label="Mission reviews">
+    <section className="task-reviews" aria-label="Mission reviews">
       {problem ? <p role="status" className="error">{problem}</p>
         : body ? <ReviewsView body={body} stopped={FINISHED_STATES.has(state)} onStarted={() => void read()} /> : <p className="fine-print">Loading…</p>}
     </section>

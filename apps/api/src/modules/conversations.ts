@@ -1,4 +1,5 @@
 import { redactText, type EarlierConversation } from "@agent-plane/core";
+import { speaksFirst } from "./chosen-run.js";
 import type { Db } from "../db/index.js";
 
 /**
@@ -79,22 +80,22 @@ export class ConversationService {
     ).all(rootId, rootId, limit) as MissionRow[];
   }
 
-  /** The assistant of the mission's latest run, or null when it never ran. */
+  /** The assistant whose result stands for the mission, or null when it never ran. */
   private lastAssistant(taskId: string): string | null {
-    const row = this.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+    const row = this.db.prepare(`SELECT assistant_id FROM runs WHERE task_id = ? ORDER BY ${speaksFirst()} LIMIT 1`)
       .get(taskId) as { assistant_id: string } | undefined;
     return row?.assistant_id ?? null;
   }
 
   /**
-   * The latest run's newest completed `plan_project` call as a card. The agent's own block may be
+   * That run's newest completed `plan_project` call as a card. The agent's own block may be
    * missing or broken, and a follow-up such as "save it" needs the plan.
    */
   private toolPlan(taskId: string): unknown {
     const row = this.db.prepare(
       `SELECT s.payload FROM events s JOIN events d ON d.run_id = s.run_id AND d.type = 'tool.completed'
          AND json_extract(d.payload, '$.toolUseId') = json_extract(s.payload, '$.toolUseId')
-       WHERE s.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+       WHERE s.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY ${speaksFirst()} LIMIT 1)
          AND s.type = 'tool.started' AND json_extract(s.payload, '$.tool') = 'mcp__installed_diy_server__diy_plan_project'
          AND json_type(s.payload, '$.input.steps') = 'array' AND json_type(s.payload, '$.input.materials') = 'array'
        ORDER BY s.seq DESC LIMIT 1`,
@@ -106,10 +107,10 @@ export class ConversationService {
     return { type: "project-plan", data: { title, steps, materials, currency: "USD", totalCents } };
   }
 
-  /** The agent's last message on the mission's latest run: the closest thing to its final summary. */
+  /** The last message of the run that stands for the mission: the closest thing to its final summary. */
   private finalSummary(taskId: string): string | null {
     const row = this.db.prepare(
-      `SELECT e.summary, e.payload FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      `SELECT e.summary, e.payload FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY ${speaksFirst()} LIMIT 1)
        AND e.type = 'message' AND e.summary IS NOT NULL AND e.summary != '' ORDER BY e.seq DESC LIMIT 1`,
     ).get(taskId) as { summary: string; payload: string | null } | undefined;
     // Preserve the bounded card in follow-up context. Never quote arbitrary transcript text.
@@ -159,7 +160,7 @@ export class ConversationService {
     const prior = this.db.prepare(
       `SELECT r.task_id, r.assistant_id FROM runs r JOIN tasks t ON t.id = r.task_id
        WHERE (t.id = ? OR t.conversation_id = ?) AND t.id != ? AND t.created_at <= ?
-       ORDER BY t.created_at DESC, t.rowid DESC, r.started_at DESC, r.rowid DESC LIMIT 1`,
+       ORDER BY t.created_at DESC, t.rowid DESC, ${speaksFirst("r")} LIMIT 1`,
     ).get(row.conversation_id, row.conversation_id, row.id, row.created_at) as { task_id: string; assistant_id: string } | undefined;
     return prior ? { conversationId: row.conversation_id, previousTaskId: prior.task_id, previousAssistantId: prior.assistant_id } : undefined;
   }

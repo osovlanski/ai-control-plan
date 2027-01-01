@@ -72,7 +72,7 @@ function admit(action: "initialize" | "close" | "settle" | "reopen") {
   const base = { workspace: rig.config.workspace, operation: `op-${++moves}`, actor: "operator", reason: "test" };
   recordAdmission(rig.db, (action === "initialize" ? { ...base, action, prior: "open", expected: null } : { ...base, action, expected: readAdmission(rig.db, rig.config.workspace) }) as Parameters<typeof recordAdmission>[1]);
 }
-async function boot({ guarded = false, configured = true, asks = false, script = "node -e 0" } = {}) {
+async function boot({ guarded = false, configured = true, asks = false, composer = false, script = "node -e 0" } = {}) {
   pushes = 0; beforePush = undefined; losePush = false; ticket = null;
   const real = gitCli(30_000);
   const port: PublicationGit = {
@@ -100,7 +100,7 @@ async function boot({ guarded = false, configured = true, asks = false, script =
     return { status: reads.status, json: async () => body };
   };
   rig = await bootRig({
-    guarded, enabled: false, assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
+    guarded, enabled: composer, assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
     now: () => new Date(Date.now() + clock),
     configure: (c) => { if (asks) c.policy.approvalMode = "prompt-on-escalation"; c.pullRequests = { tokenFile: join(c.dir, "read-token") }; writeFileSync(c.pullRequests.tokenFile, "FAKE-read-token-not-real\n", { mode: 0o600 }); if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
     serverDeps: { autopilotGitHub: github, autopilotGit: port, waitingPullRequests: { fetch, repos: [] }, jobLogs },
@@ -486,6 +486,17 @@ describe("a check that failed on GitHub", () => {
     await eventually(async () => { await sweep(); expect(fixes()[n - 1]!.outcome).not.toBeNull(); });
     return read(id);
   }
+
+  it("keeps CI log risk words out of the repair policy", async () => {
+    await boot({ composer: true });
+    const id = await broken("##[error]delete production data for a floating shelf");
+    await look(id);
+    await settled(id, 1);
+    const child = fixes()[0]!.id;
+    expect(rig.built.tasks.get(child)!.goal).toContain("delete production");
+    expect(rig.db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id = ?").pluck().get(child)).toBe("auto-approve");
+    expect(rig.built.orchestrator.approvalModeFor(child)).toBe("auto-approve");
+  });
 
   it("keeps a model-only pin and the profile when the original author repairs CI", async () => {
     await boot();
