@@ -341,7 +341,17 @@
 // When the mission ended and its own checks passed, the plane pushes `os/mission-<id>` and opens a draft pull request. It never merges.
 // 2.83 (additive, migration 083): `follow` says what GitHub says about that pull request: `failed` names the checks that failed at the
 // pushed commit, and the reasons `ready`, `checks_failed` and `no_github_checks`. Read only, with the token of the waiting pull requests.
-export const CONTROL_PLANE_API_VERSION = "2.83";
+// 2.84 (additive, migration 084): with `decisions.sites.task-classifier.mode: applied` (off by default) a judge that reads the meaning
+// of a request sets its size. `taskSize.rule` is then `judged`, or `judged-high-stakes` when a small task was held at normal.
+// 2.85 (additive, migration 085): a followed mission's failed checks are fixed, at most three times and within what the mission may
+// spend. A try is a new mission in the same chat, by the same agent, from the commit that was pushed; its `follow` read answers with
+// the mission it belongs to. `follow` gains `tries` and `fix`, and the reasons `fix_failed`, `fix_changed_nothing`, `tries_used`, `budget_used`.
+// 2.86 (additive, no migration): with `models.clearTaskRule: with-checks` (off by default) a normal task that is not clear starts on
+// the lighter model too, when the project's checks will judge it. `taskClear.choice.basis` is then `project-checks`, and
+// `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
+// 2.87 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
+// `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
+export const CONTROL_PLANE_API_VERSION = "2.87";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
@@ -480,7 +490,11 @@ export interface InstalledVersion {
 export type MissionFollowReason =
   | "mission_failed" | "own_checks_failed" | "not_checked" | "no_changes" | "workflow_files" | "other_start" | "not_set_up"
   | "branch_moved" | "push_failed" | "other_pull_request" | "github_refused" | "unsure"
-  | "ready" | "checks_failed" | "no_github_checks";
+  | "ready" | "checks_failed" | "no_github_checks"
+  | "still_draft"
+  | "fix_failed" | "fix_changed_nothing" | "tries_used" | "budget_used";
+/** On a row of the mission list (2.87), only while the followed mission waits for the owner. */
+export interface MissionFollowTurn { reason: MissionFollowReason; tries?: number; pullRequest?: { repo: string; number: number; url: string } }
 /** One mission on its way to a merge (2.82). `waiting`: the mission itself has not ended yet. `opening`: the push and the draft are on their way. */
 export interface MissionFollow {
   state: "waiting" | "opening" | "checks" | "fixing" | "your-turn" | "merged" | "closed" | "stopped";
@@ -489,6 +503,10 @@ export interface MissionFollow {
   pullRequest?: { repo: string; number: number; url: string };
   /** 2.83: the checks on GitHub that failed at the commit that is there now. The names are text from GitHub. */
   failed?: Array<{ name: string; url: string }>;
+  /** 2.85: how many tries to fix the checks were made, of at most three. Absent when none was. */
+  tries?: number;
+  /** 2.85: with `fixing`, the mission that fixes, and whether it stands still until a person answers it. */
+  fix?: { taskId: string; waits: boolean };
   startedAt: string;
   updatedAt: string;
 }

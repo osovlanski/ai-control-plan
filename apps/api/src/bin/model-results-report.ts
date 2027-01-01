@@ -176,12 +176,15 @@ export function buildModelResultsReport(db: Db, config: ResolvedConfig) {
 
 function trial(db: Db, config: ResolvedConfig) {
   const registry = new Registry(db, config);
+  const status = clearTaskStatus(db, config, registry);
+  const firstOf = (basis?: "project-checks") => clearTrial(db, basis).missions.slice(0, TRIAL_MISSIONS).map((m) => {
+    const reviews = codexReviews(m, registry);
+    return { taskId: m.taskId, state: m.state, movedUp: m.movedUp, codexReview: reviews.length === 0 ? "none" : reviews.map(({ state, findings }) => ({ state, findings: findings ?? UNKNOWN })) };
+  });
   return {
-    ...clearTaskStatus(db, config, registry),
-    firstMissions: clearTrial(db).missions.slice(0, TRIAL_MISSIONS).map((m) => {
-      const reviews = codexReviews(m, registry);
-      return { taskId: m.taskId, state: m.state, movedUp: m.movedUp, codexReview: reviews.length === 0 ? "none" : reviews.map(({ state, findings }) => ({ state, findings: findings ?? UNKNOWN })) };
-    }),
+    ...status,
+    firstMissions: firstOf(),
+    ...(status.withChecks ? { withChecks: { ...status.withChecks, firstMissions: firstOf("project-checks") } } : {}),
   };
 }
 

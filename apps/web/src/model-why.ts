@@ -23,6 +23,8 @@ const SIZE_RULES: Record<string, string> = {
   "several-jobs": "It asks for more than one thing, so it does not count as small.",
   "not-shown-small": "Nothing in the request shows that it is small.",
   "hard-work": "Its words point to work that needs more thinking.",
+  judged: "The size was read from what the request means.",
+  "judged-high-stakes": "It looks small, but a mistake in it could be hard to undo, so it does not count as small.",
   review: "It reviews other work.",
   "checks-failed": "Checks failed on earlier work here, so it moved up one size.",
   "context-full": "An earlier run filled its context, so it moved up one size.",
@@ -64,7 +66,7 @@ export function modelWhy(assistantId: string, selection: ModelReadout | undefine
     case "cost-routing": return say(`${model} was chosen by the cost rule.`);
     case "account-catalog": return say(`${model} is the first configured model that this ${who} account offers.`);
     case "task-clear":
-      return clear?.step === "first" ? say(`Clear task, so ${model} tries first. If the checks fail, ${modelName(clear.next?.selector ?? "a stronger model")} takes over.`)
+      return clear?.step === "first" ? say(`${clear.basis ? "This project has checks" : "Clear task"}, so ${model} tries first. If the checks fail, ${modelName(clear.next?.selector ?? "a stronger model")} takes over.`)
         : clear ? say(`The checks failed on the first try, so ${model} takes over.`) : say(`${model} was chosen by the clear-task rule.`);
     case "task-size":
       return size?.selector === selector ? say(ran ? `${sizeWord} task, so it runs on ${model}.` : `${sizeWord} task, so ${model} was asked for.`, rule) : say(`${model} was chosen by the size of the task.`);

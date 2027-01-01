@@ -78,7 +78,7 @@ import { registerAutopilotRetroRoute } from "./modules/autopilot-retro.js";
 import { approvalAnswers, latestVerification, pendingApprovalCount } from "./modules/task-outcome.js";
 import { DirectQueueUnavailableError, Scheduler } from "./modules/scheduler.js";
 import { AttemptNotFound, AutopilotService, AutopilotStartRefused, ExternalInvalid, ExternalNotFound, type AutopilotDeps } from "./modules/autopilot.js";
-import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
+import { GitHubRestClient, PublicationRefused, PublicationService, readGitHubTokenFile, type PublicationGit, type PublicationGitHub, type ReadyGitHub, type ReconcileGitHub, type ReservationGitHub } from "./modules/publications.js";
 import { agentIdleFromConfig, hostGateFromConfig, syncCloseSchedule } from "./modules/host-admission.js";
 import { AcceptanceRunner, agentAcceptanceExecutor, pnpmStorePrefetch, type AcceptanceExecutor } from "./modules/acceptance-run.js";
 import { renderScope } from "./modules/autopilot-scope.js";
@@ -114,6 +114,7 @@ import { assertMissionFields, IntakeError, readIntake, type CreateBody } from ".
 import { previewMission } from "./modules/task-preview.js";
 import { createGeminiTaskShadow, type GeminiShadowOptions } from "./modules/gemini-task-shadow.js";
 import { createJevTaskShadow } from "./modules/jev-task-shadow.js";
+import { createTaskSizeJudge } from "./modules/task-size-judge.js";
 import { createOllamaTaskShadow } from "./modules/ollama-task-shadow.js";
 import { createSmallTaskShadow } from "./modules/small-task-shadow.js";
 import { TaskStore, type TaskRow } from "./modules/tasks.js";
@@ -142,6 +143,8 @@ import { onRunSessionRef, UsageLedger, validateUsageRecord } from "./modules/usa
 import { AssetTelemetry } from "./modules/asset-telemetry.js";
 import { registerMissionIdeas } from "./modules/mission-ideas.js";
 import { MissionPlaces, PullRequestsLater, registerMissionPlaces, registerPullRequestsLater } from "./modules/mission-places.js";
+import { TaskAccounting } from "./modules/composer/accounting.js";
+import type { LogFetch } from "./modules/mission-fix.js";
 import { FollowRefused, MissionFollows } from "./modules/mission-follow.js";
 import { registerLostAnswers } from "./modules/lost-answer.js";
 import { IDEMPOTENCY_KEY, IdempotencyStore, fingerprint } from "./modules/idempotency.js";
@@ -154,6 +157,8 @@ import { defaultProviderLabStateDir, registerProviderLabStatusRoute } from "./mo
 
 export interface ServerDeps {
   maintenance?: boolean;
+  /** Test seam: the transport of the task-size judge. */
+  taskSizeFetch?: typeof globalThis.fetch;
   /** Provider lab only. The normal API entry point uses the pilot environment and default timeout. */
   geminiShadowLab?: GeminiShadowOptions & { key: string };
   config: ResolvedConfig;
@@ -173,7 +178,7 @@ export interface ServerDeps {
   /** P0-2: the autopilot's host gate (§C.2.6). P0-3 supplies the real probes; tests inject one. */
   autopilotHostGate?: AutopilotDeps["hostGate"];
   /** P0-5: GitHub and git for publications (§C.2.4). Without GitHub, nothing is published or swept. */
-  autopilotGitHub?: PublicationGitHub;
+  autopilotGitHub?: PublicationGitHub & Partial<ReadyGitHub>;
   autopilotGit?: PublicationGit;
   /** P0-5: injectable backoff sleep for publication reads (tests). */
   publicationSleep?: (ms: number) => Promise<void>;
@@ -186,6 +191,8 @@ export interface ServerDeps {
   autopilotDispatchGit?: DispatchGit;
   /** P0-7a: the heartbeat's HTTP call (tests). Defaults to global fetch with `redirect: "error"`. */
   autopilotHeartbeatFetch?: HeartbeatFetch;
+  /** 2.85: where a failed check's log comes from (tests). */
+  jobLogs?: LogFetch;
   /** 2.78: GitHub, the git remote and the repositories of the waiting pull requests (tests). */
   waitingPullRequests?: Pick<WaitingDeps, "fetch" | "remote" | "repos">;
   /** 2.80: another checkout and other files of the deploy tool than this machine's (tests). */
@@ -359,6 +366,16 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   if (!deps.maintenance && taskJudge.mode === "shadow" && config.decisions.typesafeApiKeyRef) {
     taskShadows.push(createJevTaskShadow({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd }));
   }
+  // `applied`: asked before a preview or a create answers, so both route by the same stored answer.
+  const sizeJudge = !deps.maintenance && taskJudge.mode === "applied" && config.decisions.typesafeApiKeyRef
+    ? createTaskSizeJudge({ db, log: app.log, now, keyRef: config.decisions.typesafeApiKeyRef, route: config.decisions.typesafeRoute, dailyCapUsd: taskJudge.dailyCapUsd, ...(deps.taskSizeFetch ? { fetch: deps.taskSizeFetch } : {}) })
+    : undefined;
+  if (sizeJudge) app.addHook("onClose", () => { sizeJudge.close(); });
+  /** Never throws and never waits longer than the judge's own limit. A held workspace sends nothing. */
+  const readSize = async (goal: string) => {
+    if (!sizeJudge || (admission && !admission.holds(admission.capture()))) return;
+    await (admission ? admission.track("task size", () => sizeJudge.ask(goal)) : sizeJudge.ask(goal));
+  };
   const titleKeyRef = config.smallTaskShadow?.openrouterApiKeyRef;
   if (!deps.maintenance && process.env.AOS_SMALL_TASK_SHADOW === "1") {
     if (titleKeyRef) taskShadows.push(createSmallTaskShadow({ db, log: app.log, now, keyRef: titleKeyRef }));
@@ -485,8 +502,23 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
   });
   // API 2.82: the same GitHub client, git and token as the publications above.
   const follows = new MissionFollows({
-    db, tasks, repos: config.autopilot.repos, now, log: app.log, refused: () => autopilot.halt("github-auth"),
-    ...(config.pullRequests ? { reader: { tokenFile: config.pullRequests.tokenFile, ...(deps.waitingPullRequests?.fetch ? { fetch: deps.waitingPullRequests.fetch } : {}) } } : {}),
+    db, tasks,
+    fixes: {
+      assistants: () => registry.list().map((a) => a.id),
+      route: (taskId, assistantId) => orchestrator.routeTask(taskId, "intake", assistantId ? { override: assistantId } : {}),
+      launch: (taskId, created, ticket) => launchStep(taskId, created, ticket),
+      cancel: (taskId) => scheduler.cancel(taskId),
+      conversation: (task) => {
+        if (task.parent_task_id) return undefined; // a part of a split mission belongs to its parent, not to a chat
+        const id = task.conversation_id ?? task.id;
+        return { id, digest: conversations.digest(id) };
+      },
+      waits: (taskId) => ["waiting-approval", "waiting-input"].includes(statusOf(taskId)?.verb ?? ""),
+      caps: (taskId) => accounting.latestTaskCaps(taskId),
+      spent: (taskId) => accounting.consumption(taskId),
+    },
+    repos: config.autopilot.repos, now, log: app.log, refused: () => autopilot.halt("github-auth"),
+    ...(config.pullRequests ? { reader: { tokenFile: config.pullRequests.tokenFile, ...(deps.waitingPullRequests?.fetch ? { fetch: deps.waitingPullRequests.fetch } : {}), ...(deps.jobLogs ? { logs: deps.jobLogs } : {}) } } : {}),
     ...(publicationGitHub ? { github: publicationGitHub } : {}), ...(deps.autopilotGit ? { git: deps.autopilotGit } : {}), ...(admission ? { admission } : {}),
   });
   // P0-3: the close timer's schedule, from the windows this database holds (the gate rewrites it at every launch check).
@@ -1331,6 +1363,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
       }
       if (admission && !ticket) return blocked();
+      await readSize(goal);
       if (draftId !== undefined && tasks.get(draftId)) return refuse(reply, 409, "draft_used", "this preview was already created as a mission; read a new preview");
       let envelope: TaskEnvelope;
       try {
@@ -1462,7 +1495,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       id: t.id, state: t.state, pauseKind: t.pause_kind, stage, wait,
       ...(wait?.state === "active" && wait.kind === "resource" ? queueAheadOf(scheduler.resourceWaitStatus(t.id)) : {}),
     })));
-    const placeOf = places.all((id) => stageOf.get(id));
+    const placeOf = places.all((id) => stageOf.get(id)), turns = follows.turns();
     return rows.map(({ t, wait, stage }) => ({
       id: t.id,
       goal: t.goal,
@@ -1477,7 +1510,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       stage,
       status: statusOf.get(t.id),
       ...(placeOf.has(t.id) ? { place: placeOf.get(t.id) } : {}),
-      ...(stage?.value === "needs-you" || t.state === "FAILED" ? { need: places.need(t.id, t, stage) } : {}),
+      ...(turns.has(t.id) ? { follow: turns.get(t.id) } : {}),
+      ...(stage?.value === "needs-you" || t.state === "FAILED" || turns.has(t.id) ? { need: places.need(t.id, t, stage) } : {}),
     }));
   });
 
@@ -2320,6 +2354,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const { goal, repoPath, runAs, conversationRoot } = intake;
     try { assertMissionFields(body, { repoPath, runAs }, config); }
     catch (err) { return reply.status(400).send({ error: message(err) }); }
+    await readSize(goal);
     const routing = { db, config, registry, cooldowns, now, ...(modelCatalog ? { catalog: modelCatalog } : {}) };
     const result = await previewMission({
       route: routing, estimate: routing, composer, plan: (row) => planOf(row).plan, unbindable: (repository) => orchestrator.newTaskUnbindable(repository),
@@ -2481,26 +2516,30 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     unreachable: "Cockpit cannot be reached, so the fix has no composed profile yet",
     timeout: "Cockpit did not answer in time, so the fix has no composed profile yet",
   };
+  const statusOf = (taskId: string) => {
+    const row = tasks.get(taskId)!;
+    return statuses.of({ id: taskId, state: row.state, pauseKind: row.pause_kind, stage: stages.of(taskId), wait: scheduler.condition(taskId), ...queueAheadOf(scheduler.resourceWaitStatus(taskId)) });
+  };
+  /** What the tries of a followed mission may still spend is read from the same records as every budget. */
+  const accounting = composer?.accounting ?? new TaskAccounting({ db, config, registry, now });
+  const launchStep = async (taskId: string, created: { assistantId: AssistantId; routingDecisionId: number }, ticket: TaskTicket | undefined): Promise<{ ok: true } | { ok: false; error: string; waitFor?: string }> => {
+    const started = await startRound(taskId, created, ticket);
+    if (started.status < 400) return { ok: true };
+    const { error = `HTTP ${started.status}`, reason } = started.body as { error?: unknown; reason?: unknown };
+    const waitFor = tasks.get(taskId)?.state === "CREATED" ? LOOP_WAITS_FOR[String(reason)] : undefined;
+    if (waitFor !== undefined) return { ok: false, error: String(error), waitFor };
+    dropUnstarted(taskId);
+    return { ok: false, error: String(error) };
+  };
   const reviewLoops = new ReviewLoops({
     db, tasks, reviews, admission, now, log: app.log, checksRun: config.execution.harnessModes.single,
     assistants: () => registry.list().map((a) => ({ id: a.id, manifest: a.manifestParsed })),
-    launch: async (taskId, created, ticket) => {
-      const started = await startRound(taskId, created, ticket);
-      if (started.status < 400) return { ok: true };
-      const { error = `HTTP ${started.status}`, reason } = started.body as { error?: unknown; reason?: unknown };
-      const waitFor = tasks.get(taskId)?.state === "CREATED" ? LOOP_WAITS_FOR[String(reason)] : undefined;
-      if (waitFor !== undefined) return { ok: false, error: String(error), waitFor };
-      dropUnstarted(taskId);
-      return { ok: false, error: String(error) };
-    },
+    launch: launchStep,
     reroute: (taskId, assistantId) => {
       const { explanation, routingDecisionId } = orchestrator.routeTask(taskId, "intake", { override: assistantId });
       return explanation.chosen ? { assistantId: explanation.chosen, routingDecisionId } : null;
     },
-    status: (taskId) => {
-      const row = tasks.get(taskId)!;
-      return statuses.of({ id: taskId, state: row.state, pauseKind: row.pause_kind, stage: stages.of(taskId), wait: scheduler.condition(taskId), ...queueAheadOf(scheduler.resourceWaitStatus(taskId)) });
-    },
+    status: statusOf,
   });
   scheduler.stopLoop = (taskId) => { reviewLoops.stop(taskId); };
   app.post<{ Params: { id: string }; Body: { maxRounds?: unknown; maxTokens?: unknown } | null }>("/api/tasks/:id/review-loop", write, async (req, reply) => {
@@ -2538,9 +2577,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       throw err;
     }
   });
-  app.post<{ Params: { id: string } }>("/api/tasks/:id/follow/stop", write, (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/follow/stop", write, async (req, reply) => {
     if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
-    return follows.stop(req.params.id) ? followView(req) : refuse(reply, 409, "not_followed", "this mission is not followed");
+    return await follows.stop(req.params.id) ? followView(req) : refuse(reply, 409, "not_followed", "this mission is not followed");
   });
 
   app.get<{ Params: { id: string } }>("/api/tasks/:id/files/handoff.md", read.tasks, (req, reply) => {

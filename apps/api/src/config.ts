@@ -8,7 +8,7 @@ import { resolvePublicRemoteAuth, resolveRemoteAuth, type PublicRemoteAuthConfig
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy, runtimeKindFor, TASK_EFFORT_LEVELS, TASK_SIZES, type SizeTableOverrides } from "@agent-plane/core";
+import { PERSONAL_SCHEDULING_POLICY, TASK_KINDS, WORK_SCHEDULING_POLICY, type TaskKind, runtimeConfigProblems, schedulingPolicyProblems, type McpToolAccess, type McpToolPolicy, type SchedulingPolicy, runtimeKindFor, TASK_EFFORT_LEVELS, TASK_SIZES, type SizeTableOverrides, type ClearRuleScope } from "@agent-plane/core";
 
 /**
  * Workspace instance configuration (revised architecture §1).
@@ -195,8 +195,10 @@ export interface WorkspaceConfig {
      * A clear task (`task-clear-v1`) on Claude Code runs on Sonnet first, and on Opus in a new session when the
      * plane's checks fail. Off unless this is `true`. It stops by itself when more than 3 of its first 10
      * missions needed Opus, and stays stopped for that rule version. Independent of `smallTaskRule`.
+     * `with-checks` (API 2.86) does the same for every normal task whose project has checks, clear or not. Those
+     * missions are counted, and stopped, apart from the clear ones.
      */
-    clearTaskRule?: boolean;
+    clearTaskRule?: boolean | "with-checks";
     /**
      * Changes to the size table (`SIZE_TABLES`) for one Claude Code or Codex assistant, by its id:
      * `{ personal-claude: { hard: { effort: high }, small: { model: haiku } } }`. Sizes: small, normal,
@@ -281,10 +283,12 @@ export interface WorkspaceConfig {
       /**
        * Jev reads each new task's goal and records its complexity beside the rules (modules/jev-task-shadow.ts).
        * `off` (default) sends nothing. `shadow` sends the goal text to TypeSafe, so it needs
-       * `typesafeApiKeyRef`; the answers change nothing. There is no `applied`. `dailyCapUsd` is a hard
-       * stop over the last 24 hours, at most (and by default) the approved $0.50.
+       * `typesafeApiKeyRef`; the answers change nothing. `applied` asks before the first routing and lets
+       * the answer set the task's size, and so its model and effort (modules/task-size-judge.ts); without an
+       * answer the words decide, as before. `dailyCapUsd` is a hard stop over the last 24 hours, at most
+       * (and by default) the approved $0.50.
        */
-      "task-classifier"?: { mode?: "off" | "shadow"; dailyCapUsd?: number };
+      "task-classifier"?: { mode?: "off" | "shadow" | "applied"; dailyCapUsd?: number };
     };
     /**
      * K19j: what each MCP tool does, `server → tool → read-only | mutating`.
@@ -689,7 +693,7 @@ export interface ResolvedModelsConfig {
   /** Present only when the operator turned the small-task rule off. */
   smallTaskRule?: false;
   /** Present only when the operator turned the clear-task rule on. */
-  clearTaskRule?: true;
+  clearTaskRule?: ClearRuleScope;
   taskSizes?: Record<string, SizeTableOverrides>;
   selection: { enabled: boolean; shadowReviewedAt?: string; egressVerifiedAt?: string; baseConfigAttestedAt?: string; applyEffort?: true };
 }
@@ -702,7 +706,7 @@ export interface ResolvedDecisionsConfig {
   /** The floor discovery job's first judge; always resolved (see `WorkspaceConfig.decisions.discoveryProvider`). */
   discoveryProvider: "typesafe" | "model";
   /** The REQUESTED mode. The effective one is resolved against the provider chain (I-D8) at composition. */
-  sites: { "tool-gate": { mode: "shadow" | "applied" }; "task-classifier": { mode: "off" | "shadow"; dailyCapUsd: number } };
+  sites: { "tool-gate": { mode: "shadow" | "applied" }; "task-classifier": { mode: "off" | "shadow" | "applied"; dailyCapUsd: number } };
   /** Null-prototype maps of own keys only; empty when nothing is declared. */
   mcpTools: McpToolPolicy;
   /** Stage S1 only: `applied` is refused at load. */
@@ -1211,11 +1215,11 @@ function resolveModels(file: WorkspaceConfig["models"], assistants: WorkspaceCon
   if (file?.smallTaskRule !== undefined && typeof file.smallTaskRule !== "boolean") {
     throw new Error(`${configPath}: models.smallTaskRule must be true or false`);
   }
-  if (file?.clearTaskRule !== undefined && typeof file.clearTaskRule !== "boolean") {
-    throw new Error(`${configPath}: models.clearTaskRule must be true or false`);
+  if (file?.clearTaskRule !== undefined && typeof file.clearTaskRule !== "boolean" && file.clearTaskRule !== "with-checks") {
+    throw new Error(`${configPath}: models.clearTaskRule must be true or false, or with-checks`);
   }
   return {
-    ...(file?.clearTaskRule === true ? { clearTaskRule: true as const } : {}),
+    ...(file?.clearTaskRule ? { clearTaskRule: file.clearTaskRule } : {}),
     ...(file?.smallTaskRule === false ? { smallTaskRule: false as const } : {}),
     ...(file?.taskSizes !== undefined ? { taskSizes: resolveTaskSizes(file.taskSizes, assistants, configPath) } : {}),
     ...(cost?.preferLowerCost || cost?.maxTaskUsd !== undefined ? { costRouting: cost } : {}),
@@ -1251,15 +1255,15 @@ function resolveDecisions(file: WorkspaceConfig["decisions"], configPath: string
   }
   const judge = file?.sites?.["task-classifier"];
   const judgeMode = judge?.mode ?? "off";
-  if (judgeMode !== "off" && judgeMode !== "shadow") {
-    throw new Error(`${configPath}: decisions.sites.task-classifier.mode must be off | shadow, got ${JSON.stringify(judgeMode)}`);
+  if (judgeMode !== "off" && judgeMode !== "shadow" && judgeMode !== "applied") {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode must be off | shadow | applied, got ${JSON.stringify(judgeMode)}`);
   }
   const judgeCap = judge?.dailyCapUsd ?? MAX_TASK_JUDGE_DAILY_USD;
   if (typeof judgeCap !== "number" || !(judgeCap >= 0 && judgeCap <= MAX_TASK_JUDGE_DAILY_USD)) {
     throw new Error(`${configPath}: decisions.sites.task-classifier.dailyCapUsd must be a number from 0 to ${MAX_TASK_JUDGE_DAILY_USD}, got ${JSON.stringify(judgeCap)}`);
   }
-  if (judgeMode === "shadow" && file?.typesafeApiKeyRef === undefined) {
-    throw new Error(`${configPath}: decisions.sites.task-classifier.mode shadow needs decisions.typesafeApiKeyRef; naming the key reference is this workspace's egress opt-in (I-D7)`);
+  if (judgeMode !== "off" && file?.typesafeApiKeyRef === undefined) {
+    throw new Error(`${configPath}: decisions.sites.task-classifier.mode ${judgeMode} needs decisions.typesafeApiKeyRef; naming the key reference is this workspace's egress opt-in (I-D7)`);
   }
   const route = file?.typesafeRoute;
   if (route !== undefined && route !== "direct" && route !== "openrouter") {

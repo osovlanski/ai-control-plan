@@ -35,9 +35,14 @@ export function reviewRules(db: Db, taskId: string): ReviewRules | undefined {
   return row && { requireIndependent: row.require_independent === 1, implementers: JSON.parse(row.implementers_json) as ReviewImplementer[], reviewedSha: row.reviewed_sha, prompt: row.prompt };
 }
 
-/** API 2.49: the commit a fix round starts from: the one its review read. Undefined for every other task. */
+/** API 2.49: the commit a fix round starts from: the one its review read. API 2.85: or the pushed one whose checks failed. Undefined for every other task. */
 export function fixBaseCommit(db: Db, taskId: string): string | undefined {
-  return (db.prepare("SELECT r.reviewed_sha AS sha FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?").get(taskId) as { sha: string } | undefined)?.sha;
+  return (db.prepare("SELECT r.reviewed_sha AS sha FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?").get(taskId) as { sha: string } | undefined)?.sha
+    ?? checkFix(db, taskId)?.base_sha;
+}
+/** API 2.85: a try to fix a followed mission's failed checks, with what was left of that mission's caps. Undefined for every other task. */
+export function checkFix(db: Db, taskId: string): { base_sha: string; max_tokens: number | null; max_cost_usd: number | null } | undefined {
+  return db.prepare("SELECT base_sha, max_tokens, max_cost_usd FROM mission_follow_fixes WHERE fix_task_id = ?").get(taskId) as ReturnType<typeof checkFix>;
 }
 
 /** The work a review reads, as it was first asked for: a fix round's goal lists findings, so its size comes from the task it fixes. */

@@ -36,7 +36,7 @@ export type TaskSize = { small: true; rule: SmallTaskRule } | { small: false; ru
 
 /** What the task's own history shows, whatever its text says. Each one moves the task up one size. */
 export type TaskHistory = "checks-failed" | "context-full" | "review-asked";
-export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTaskRule | "hard-work" | "review" | TaskHistory }
+export interface SizedTask { size: TaskSizeName; rule: SmallTaskRule | DefaultTaskRule | "hard-work" | "review" | "judged" | "judged-high-stakes" | TaskHistory }
 
 /** What a routing decision records when the chosen assistant's table names a model it offers. */
 export interface TaskSizeDecision extends SizedTask {
@@ -52,6 +52,25 @@ export interface TaskSizeDecision extends SizedTask {
   /** The level that belongs to `selector`, for an adapter that takes one with it (`harness.modelEffort`). */
   effort?: TaskEffortLevel;
 }
+
+/** The levels of the K20 `complexity` question, smallest first. */
+export type JudgedLevel = "trivial" | "small" | "moderate" | "large" | "architectural";
+/** What a judge that reads the meaning said about a request (`task-size-judge.ts`, API). */
+export interface JudgedSize {
+  level: JudgedLevel;
+  /** The judge's own answer that a mistake here is hard to undo. Absent: it did not answer, and that is not a no. */
+  highStakes?: boolean;
+  /** The judge saw only part of what counts: the request has constraints, or continues a conversation ("yes, do it"). */
+  partial?: true;
+}
+
+/**
+ * The judge's level as a size. Its `trivial` covers every small job, also a typo fix or a one-line change; its `small`
+ * already holds ordinary features (measured 2026-12-31 on `eval/task-size`), so only `trivial` is `small` here.
+ */
+const SIZE_OF_LEVEL: Readonly<Record<JudgedLevel, TaskSizeName>> = Object.freeze({
+  trivial: "small", small: "normal", moderate: "normal", large: "hard", architectural: "hard",
+});
 
 /** Hebrew has no `\b` in JS. A word may carry up to three prefix letters (and, the, to, in...). */
 const he = (words: string) => `(?:^|[^א-ת])[והלבמשכ]{0,3}(?:${words})`;
@@ -148,7 +167,8 @@ export function readTaskSize(intent: Pick<TaskIntent, "goal" | "constraints" | "
   return no("not-shown-small");
 }
 
-export type SizedIntent = Parameters<typeof readTaskSize>[0];
+/** `judged` is added when a decision is made and is never stored with the task. Absent: the words decide. */
+export type SizedIntent = Parameters<typeof readTaskSize>[0] & { judged?: JudgedSize };
 
 /**
  * The high-risk words of `classifyIntentRisk` in Hebrew, which it does not read. For the model and effort only:
@@ -169,6 +189,8 @@ export const ownConstraints = (intent: SizedIntent): string[] => (intent.planPar
  * its goal alone, so that it starts at the size its plan showed.
  */
 export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
+  // A plan's part keeps the size its owner approved, which the words gave it.
+  if (intent.judged && !intent.planPart) return judgedSizeOf(intent, intent.judged, history);
   const read = readTaskSize(intent);
   const small = read.small;
   if (small && !history) return { size: "small", rule: read.rule };
@@ -177,6 +199,23 @@ export function sizeOf(intent: SizedIntent, history?: TaskHistory): SizedTask {
   const text = [goal, ...ownConstraints(intent)].join("\n").slice(0, HARD_READS_CHARS);
   if (HARD.test(text)) return { size: "hard", rule: "hard-work" };
   return history ? { size: "hard", rule: history } : { size: "normal", rule: read.rule };
+}
+
+/**
+ * The size by meaning. The words are not read, so no single word moves it. Only two things hold a small one back:
+ * best quality was asked for, or the judge did not say that a mistake is easy to undo. When the judge saw only
+ * part of the request, the larger of its size and the words' size counts.
+ */
+function judgedSizeOf(intent: SizedIntent, judged: JudgedSize, history?: TaskHistory): SizedTask {
+  const size = SIZE_OF_LEVEL[judged.level];
+  const read: SizedTask = size !== "small" ? { size, rule: "judged" }
+    : intent.profile === "best-quality" ? { size: "normal", rule: "quality-profile" }
+    : judged.highStakes !== false ? { size: "normal", rule: "judged-high-stakes" }
+    : { size, rule: "judged" };
+  const words = judged.partial ? sizeOf({ ...intent, judged: undefined }) : read;
+  const sized = TASK_SIZES.indexOf(words.size) > TASK_SIZES.indexOf(read.size) ? words : read;
+  if (!history) return sized;
+  return sized.size === "small" ? { size: "normal", rule: history } : sized.size === "hard" ? sized : { size: "hard", rule: history };
 }
 
 /**

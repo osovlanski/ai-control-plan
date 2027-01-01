@@ -49,8 +49,16 @@ export type ClearHold = "rule-stopped" | "small-task-rule" | "hard-task" | "own-
   // The workspace could not keep the rule's promise: the next try would not start by itself, or not at the row's effort.
   | "no-automatic-next-try" | "effort-not-applied";
 
+/**
+ * `models.clearTaskRule`: `true` starts only a clear task on the lighter model. `with-checks` starts any normal task
+ * there whose project has checks that will judge it (itay, 2026-12-31).
+ */
+export type ClearRuleScope = true | "with-checks";
+
 /** What the clear rule chose: the lighter model first, or the one that takes over after the checks failed. */
 export interface ClearChoice {
+  /** The task is not clear: it starts on the lighter model because the project's checks will judge the work. */
+  basis?: "project-checks";
   step: "first" | "after-failed-checks";
   selector: string;
   effort: TaskEffortLevel;
@@ -63,11 +71,17 @@ export interface TaskClearShadow extends TaskClear {
   shadow: boolean;
   /** Only with `models.clearTaskRule` on. A pinned model and an applied K13 choice still outrank it. */
   choice?: ClearChoice;
-  /** Only with the rule on: a clear task that it left alone, and why. */
+  /** Only with the rule on: a task that it covers and left alone, and why. */
   held?: ClearHold;
   /** What the clear rule would have asked for on the chosen assistant. Absent when it would have changed nothing. */
   wouldChoose?: { selector: string; effort?: TaskEffortLevel };
 }
+
+/** What still keeps a task off the lighter model when a check alone is enough: work that is hard or spread over the project, or where a mistake passes the checks. */
+const NOT_FOR_CHECKS_ALONE: ReadonlySet<string> = new Set(["too-long-to-read", "everywhere", "many-steps", "hard-work", "stored-data", "sensitive-mechanism"]);
+/** Whether the project's checks can judge this task although it is not clear: a change inside the repository, without high risk. */
+export const checksCanJudge = ({ signals: { checks, environment, risk, scope, thinking } }: TaskClear): boolean =>
+  checks.ok && environment.ok && risk.ok && ![scope, thinking].some((s) => NOT_FOR_CHECKS_ALONE.has(s.rule));
 
 /** A longer request is not read to its end, so it is not called clear. */
 export const MAX_CLEAR_TASK_CHARS = 8_192;
@@ -281,17 +295,18 @@ export function shadowTaskClear(input: {
   offered: readonly string[];
   free: boolean;
   /** Present only while the operator has the rule on. */
-  rule?: { held?: ClearHold; failedFirst?: boolean };
+  rule?: { scope?: ClearRuleScope; held?: (basis: ClearChoice["basis"]) => ClearHold | undefined; failedFirst?: boolean };
 }): TaskClearShadow {
   const read = readTaskClear(input.intent, input.projectChecks, input.earlier);
   const row = input.harness !== undefined && Object.hasOwn(CLEAR_TASK_ROWS, input.harness) ? CLEAR_TASK_ROWS[input.harness] : undefined;
   if (row && input.rule?.failedFirst && input.offered.includes(row.next.model)) {
     return { ...read, shadow: false, choice: { step: "after-failed-checks", selector: row.next.model, effort: row.next.effort } };
   }
-  if (!row || !read.clear || !input.free || input.intent.profile === "best-quality" || !input.offered.includes(row.first.model)) return { ...read, shadow: true };
+  const basis = !read.clear && input.rule?.scope === "with-checks" && checksCanJudge(read) ? "project-checks" as const : undefined;
+  if (!row || !(read.clear || basis) || !input.free || input.intent.profile === "best-quality" || !input.offered.includes(row.first.model)) return { ...read, shadow: true };
   const first = { selector: row.first.model, effort: row.first.effort };
   if (!input.rule) return { ...read, shadow: true, wouldChoose: first };
-  const held = input.rule.held ?? (input.offered.includes(row.next.model) ? undefined : "next-model-not-offered");
+  const held = input.rule.held?.(basis) ?? (input.offered.includes(row.next.model) ? undefined : "next-model-not-offered");
   return held ? { ...read, shadow: true, wouldChoose: first, held }
-    : { ...read, shadow: false, choice: { step: "first", ...first, next: { selector: row.next.model, effort: row.next.effort } } };
+    : { ...read, shadow: false, choice: { ...(basis ? { basis } : {}), step: "first", ...first, next: { selector: row.next.model, effort: row.next.effort } } };
 }

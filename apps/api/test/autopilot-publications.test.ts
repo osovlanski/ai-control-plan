@@ -560,6 +560,19 @@ describe("GitHubRestClient", () => {
     const client = (f: (u: string | URL | Request, i?: RequestInit) => Promise<Response>) => new GitHubRestClient({ apiBase: "http://127.0.0.1:1", token: () => "FAKE-token-not-real", fetch: f as typeof fetch });
     await expect(client(answer(401, {})).listPullsForHead(REPO, HEAD)).rejects.toMatchObject({ kind: "auth" });
     await expect(client(answer(502, {})).listPullsForHead(REPO, HEAD)).rejects.toMatchObject({ kind: "transient" });
+    // Marking ready: at the judged commit alone, and a key that may not do it is no reason to stop anything.
+    const sha = "a".repeat(40), pr = { node_id: "PR_1", state: "open", draft: true, head: { sha } };
+    const mark = (marked: unknown, over: object = {}) => {
+      const sent: string[] = [];
+      return client(async (url, init) => { sent.push(`${init!.method} ${String(url)} ${String(init!.body ?? "")}`); return Response.json(String(url).endsWith("/graphql") ? marked : { ...pr, ...over }); })
+        .markReady(REPO, 7, sha).then((r) => [r, sent.length] as const);
+    };
+    expect(await mark({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } })).toEqual(["ready", 2]);
+    expect(await mark({ data: null, errors: [{ type: "FORBIDDEN" }] })).toEqual(["refused", 2]);
+    expect(await mark({}, { head: { sha: "b".repeat(40) } })).toEqual(["moved", 1]);
+    expect(await mark({}, { state: "closed" })).toEqual(["moved", 1]);
+    expect(await mark({}, { draft: false })).toEqual(["ready", 1]);
+    await expect(mark({ errors: [{ type: "INTERNAL" }] })).rejects.toMatchObject({ kind: "unknown" });
     await expect(client(answer(422, { message: "exists" })).createPull(REPO, { title: "t", head: HEAD, base: "main", body: "b", draft: true })).rejects.toMatchObject({ kind: "rejected" });
     await expect(client(async () => { throw new Error("timeout"); }).createPull(REPO, { title: "t", head: HEAD, base: "main", body: "b", draft: true })).rejects.toMatchObject({ kind: "unknown" });
     expect(await client(answer(404, { message: "Not Found" })).getBranchSha(REPO, HEAD)).toBeNull();

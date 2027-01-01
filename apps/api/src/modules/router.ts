@@ -1,4 +1,5 @@
 import { estimateRoutingCosts } from "./route-cost.js";
+import { withJudgedSize } from "./task-size-judge.js";
 import { stricterApproval } from "./harness/control-plane-bridge.js";
 import { catalogDenials, freshAccountCatalog, unavailableModel } from "./account-catalog.js";
 import { accountKey, DEFAULT_ACCOUNTS } from "./accounts.js";
@@ -7,7 +8,7 @@ import type { ApprovalMode, ResolvedConfig } from '../config.js';
 import type { TaskReader } from './tasks.js';
 import type { Registry } from './registry.js';
 import type { CooldownStore } from './cooldown.js';
-import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
+import type { AssistantId, CapabilityManifest, ModelRecommendation, IntentRisk, ClearChoice, ClearHold, RoutingCostEstimate, RoutingExplanation, RoutingProfile, TaskClearShadow, TaskEffortLevel, TaskHistory, TaskIntent, TaskSizeDecision } from "@agent-plane/core";
 import type { ModelCatalogService } from "./model-catalog.js";
 import { CLEAR_TASK_ROWS, classifyIntentRisk, classifyTask, decideTaskSize, effortLevelFor, pickModel, runtimeKindFor, shadowTaskClear, sizeOf, shadowModelSuggestion, type ModelReadout } from "@agent-plane/core";
 import { recommendModel } from "./model-selection.js";
@@ -19,7 +20,7 @@ import { openFix } from "./result-decisions.js";
 import { ConversationService, earlierOf } from "./conversations.js";
 import { conformanceBlock } from "./runtime-lifecycle.js";
 import { projectChecksOf } from "./project-verification.js";
-import { fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
+import { checkFix, fixBaseCommit, reviewFilterFailures, reviewRules, reviewedIntent } from "./review-rules.js";
 
 export function hasCodexRelay(manifest: CapabilityManifest | null | undefined): boolean {
   const h = manifest?.harness;
@@ -366,7 +367,7 @@ export interface RouteInputs {
 export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin, options: RouteOptions = {}): RouteInputs {
   const row = deps.tasks.get(taskId);
   if (!row) throw new Error(`Unknown task ${taskId}`);
-  const intent = JSON.parse(row.intent_json) as TaskIntent;
+  const intent = withJudgedSize(deps, JSON.parse(row.intent_json) as TaskIntent, row.conversation_digest !== null);
   const telemetry = new TelemetryService(deps.db);
   const scores = telemetry.scores();
   const kind = taskKindOf(row);
@@ -519,7 +520,7 @@ export function harnessIdOf(provider: string, manifest: Pick<CapabilityManifest,
  */
 function taskHistory(deps: Pick<RouteDeps, "db">, taskId: string, origin: RouteOrigin): { history?: TaskHistory; notCounted?: TaskSizeDecision["notCounted"] } {
   if (origin === "context-yield") return { history: "context-full" };
-  if (fixBaseCommit(deps.db, taskId)) return { history: "review-asked" };
+  if (fixBaseCommit(deps.db, taskId)) return { history: checkFix(deps.db, taskId) ? "checks-failed" : "review-asked" };
   const refused = deps.db.prepare(
     `SELECT EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
        WHERE json_extract(c.value, '$.required') IS NOT 0
@@ -543,7 +544,8 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
   const manifest = candidate.manifest;
   if (!manifest) return undefined;
   const own = deps.config.models.taskSizes?.[candidate.id];
-  const reviewed = reviewedIntent(deps.db, taskId);
+  const work = reviewedIntent(deps.db, taskId);
+  const reviewed = work && withJudgedSize(deps, work, false);
   // A review's own goal names only a commit, so no profile rule can read a level from it.
   const level = !reviewed ? modelEffortLevel(manifest, inputs.intent, history) : manifest.harness?.modelEffort === true ? "medium" : undefined;
   return decideTaskSize({
@@ -553,7 +555,8 @@ function taskSizeFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCandi
 }
 
 /**
- * Whether the task is clear, and with `models.clearTaskRule` on, the model that follows from it. A pinned model,
+ * Whether the task is clear, and with `models.clearTaskRule` on, the model that follows from it, or from the project's
+ * checks when the rule covers every normal task that has them. A pinned model,
  * a size the operator set a row for, a request for low effort and a plan's part keep what they have. Left out where the clear rule would not
  * apply at all: a review, a fix round of one, the agent user's work and cost routing.
  */
@@ -567,19 +570,19 @@ function taskClearFor(deps: RouteDeps, inputs: RouteInputs, candidate: RouteCand
   const task = deps.tasks.get(taskId);
   const pinned = !!intent.overrides?.model;
   const size = sizeOf(intent);
-  const held = (): ClearHold | undefined => clearSetupHold(deps.config) ?? (intent.planPart ? "plan-part"
+  const held = (basis: ClearChoice["basis"]): ClearHold | undefined => clearSetupHold(deps.config) ?? (intent.planPart ? "plan-part"
     : size.size === "hard" ? "hard-task"
     : deps.config.models.taskSizes?.[candidate.id]?.[size.size] ? "own-size-row"
     : taskSize?.selector ? "small-task-rule"
     : effortLevelFor(intent.profile, classifyTask({ ...intent, constraints: intent.constraints ?? [] }), size).level === "low" ? "low-effort-asked"
-    : clearTrial(deps.db).stopped ? "rule-stopped" : undefined);
+    : clearTrial(deps.db, basis).stopped ? "rule-stopped" : undefined);
   return shadowTaskClear({
     intent, harness: harnessIdOf(manifest.provider, manifest), offered: manifest.core.models.map((m) => m.id),
     // The plane runs project checks only under the harness.
     projectChecks: intent.repository && repoPathAllowed && deps.config.execution.harnessModes.single ? projectChecksOf(deps.db, intent.repository.path) : undefined,
     earlier: earlierOf(task?.conversation_digest),
     free: !pinned && !history,
-    ...(deps.config.models.clearTaskRule && task?.mode === "single" ? { rule: { held: held(), failedFirst: inputs.moveUp?.assistantId === candidate.id } } : {}),
+    ...(deps.config.models.clearTaskRule && task?.mode === "single" ? { rule: { scope: deps.config.models.clearTaskRule, held, failedFirst: inputs.moveUp?.assistantId === candidate.id } } : {}),
   });
 }
 

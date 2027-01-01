@@ -28,7 +28,8 @@ export type OverviewGroup = "needs-you" | "running" | "other";
  * Overview grouping, read from the same effective state as fieldPulse(): a decision or block first,
  * then work in flight (running, routing or handing off), then everything else.
  */
-export function overviewGroup(task: { state: string; execution?: ExecutionRead }): OverviewGroup {
+export function overviewGroup(task: { state: string; execution?: ExecutionRead; follow?: unknown }): OverviewGroup {
+  if (task.follow) return "needs-you"; // finished, and its pull request waits for a person
   const state = missionState(task);
   if (state === "WAITING_INPUT" || state === "LIMIT_PAUSED" || state === "AWAITING_APPROVAL") return "needs-you";
   if (state === "RUNNING" || state === "ROUTING" || state === "HANDING_OFF") return "running";

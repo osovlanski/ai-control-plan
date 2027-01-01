@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, MissionFollowView } from "@agent-plane/core";
 import { rotateNamedCredential } from "../src/auth/credential-file.js";
 import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js";
-import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest } from "../src/modules/publications.js";
+import { GitHubError, gitCli, type PublicationGit, type PublicationGitHub, type PullRequest, type ReadyGitHub } from "../src/modules/publications.js";
 import type { TaskTicket } from "../src/modules/task-admission.js";
+import { TaskAccounting } from "../src/modules/composer/accounting.js";
+import type { LogFetch } from "../src/modules/mission-fix.js";
 import { FOLLOW_READ_MS } from "../src/modules/mission-follow.js";
 import type { ReadFetch } from "../src/modules/waiting-pull-requests.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
@@ -21,10 +23,21 @@ const WORKER = "impl" as AssistantId, REPO = "osovlanski/demo";
 /** When GitHub says that a pull request was opened. */
 let opened = 0;
 
-class FakeGitHub implements PublicationGitHub {
+class FakeGitHub implements PublicationGitHub, ReadyGitHub {
   prs: PullRequest[] = [];
   creates: Array<{ title: string; head: string; base: string; body: string; draft: boolean }> = [];
   mode: "ok" | "lost-and-landed" | "lost" | "refused" | "401" = "ok";
+  /** What GitHub does when a draft is marked ready, and how often it was asked. */
+  ready: "ready" | "refused" | "lost" = "ready";
+  marks = 0;
+  async markReady(_repo: string, number: number, sha: string) {
+    const pr = this.prs.find((p) => p.number === number)!;
+    this.marks++;
+    if (pr.state !== "open" || ref(this.bare(), pr.headRef) !== sha) return "moved" as const;
+    if (this.ready === "lost") throw new GitHubError("unknown", undefined, "POST graphql: timeout");
+    if (this.ready === "ready") pr.draft = false;
+    return this.ready;
+  }
   constructor(private readonly bare: () => string) {}
   async getBranchSha(_repo: string, branch: string) { return ref(this.bare(), branch); }
   async listPullsForHead(_repo: string, branch: string) {
@@ -50,7 +63,7 @@ class FakeGitHub implements PublicationGitHub {
 
 let rig: Rig, github: FakeGitHub, bare: string, ticket: TaskTicket, pushes: number, beforePush: (() => void) | undefined, losePush: boolean, clock: number;
 /** GitHub as the read-only token sees it. */
-let reads: { runs: object[]; jobs: object[]; status: number; asked: string[] };
+let reads: { runs: object[]; jobs: object[]; status: number; asked: string[]; log: string; logStatus: number };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 const ref = (repo: string, branch: string) => { try { return git(repo, "rev-parse", "--verify", `refs/heads/${branch}`); } catch { return null; } };
 
@@ -59,7 +72,7 @@ function admit(action: "initialize" | "close" | "settle" | "reopen") {
   const base = { workspace: rig.config.workspace, operation: `op-${++moves}`, actor: "operator", reason: "test" };
   recordAdmission(rig.db, (action === "initialize" ? { ...base, action, prior: "open", expected: null } : { ...base, action, expected: readAdmission(rig.db, rig.config.workspace) }) as Parameters<typeof recordAdmission>[1]);
 }
-async function boot({ guarded = false, configured = true, script = "node -e 0" } = {}) {
+async function boot({ guarded = false, configured = true, asks = false, script = "node -e 0" } = {}) {
   pushes = 0; beforePush = undefined; losePush = false; ticket = null;
   const real = gitCli(30_000);
   const port: PublicationGit = {
@@ -68,13 +81,20 @@ async function boot({ guarded = false, configured = true, script = "node -e 0" }
   };
   github = new FakeGitHub(() => bare);
   clock = 0;
-  reads = { runs: [], jobs: [], status: 200, asked: [] };
+  reads = { runs: [], jobs: [], status: 200, asked: [], log: "", logStatus: 302 };
+  const jobLogs: LogFetch = async (url, init) => {
+    const store = "https://productionresults.blob.core.windows.net/log?sig=x";
+    if (url === store) { expect(init.headers).toEqual({}); return { status: 200, headers: { get: () => null }, body: (async function* () { yield Buffer.from(reads.log); })() }; }
+    expect(url).toMatch(new RegExp(`^https://api.github.com/repos/${REPO}/actions/jobs/\\d+/logs$`));
+    expect(init.headers.authorization).toBe("Bearer FAKE-read-token-not-real");
+    return { status: reads.logStatus, headers: { get: () => store }, body: null };
+  };
   const fetch: ReadFetch = async (url, init) => {
     expect(init.headers.authorization).toBe("Bearer FAKE-read-token-not-real");
     const path = url.slice(`https://api.github.com/repos/${REPO}`.length);
     reads.asked.push(path);
     const pr = github.prs.find((p) => path === `/pulls/${p.number}`);
-    const body = pr ? { state: pr.state, merged: pr.merged, head: { sha: ref(bare, pr.headRef) }, created_at: new Date(opened).toISOString() }
+    const body = pr ? { state: pr.state, merged: pr.merged, draft: pr.draft, head: { sha: ref(bare, pr.headRef) }, created_at: new Date(opened).toISOString() }
       : path.startsWith("/actions/runs?") ? { workflow_runs: reads.runs.map((r, i) => ({ id: i + 1, workflow_id: i, head_sha: /head_sha=(\w+)/.exec(path)![1], ...r })) }
       : { jobs: reads.jobs };
     return { status: reads.status, json: async () => body };
@@ -82,8 +102,8 @@ async function boot({ guarded = false, configured = true, script = "node -e 0" }
   rig = await bootRig({
     guarded, enabled: false, assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
     now: () => new Date(Date.now() + clock),
-    configure: (c) => { c.pullRequests = { tokenFile: join(c.dir, "read-token") }; writeFileSync(c.pullRequests.tokenFile, "FAKE-read-token-not-real\n", { mode: 0o600 }); if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
-    serverDeps: { autopilotGitHub: github, autopilotGit: port, waitingPullRequests: { fetch, repos: [] } },
+    configure: (c) => { if (asks) c.policy.approvalMode = "prompt-on-escalation"; c.pullRequests = { tokenFile: join(c.dir, "read-token") }; writeFileSync(c.pullRequests.tokenFile, "FAKE-read-token-not-real\n", { mode: 0o600 }); if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
+    serverDeps: { autopilotGitHub: github, autopilotGit: port, waitingPullRequests: { fetch, repos: [] }, jobLogs },
   });
   bare = join(rig.root, "origin.git");
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
@@ -327,7 +347,8 @@ describe("what GitHub says about its pull request", () => {
     reads.runs = [{ name: "CI", status: "in_progress", conclusion: null }];
     expect(await later(id)).toMatchObject({ state: "checks" });
     reads.runs = [done("failure"), done("success", "Docs")];
-    reads.jobs = [{ id: 7, ...done("failure", "web <b>tests</b>") }, { id: 8, ...done("success", "lint") }];
+    reads.jobs = [{ id: 7, ...done("cancelled", "web <b>tests</b>") }, { id: 8, ...done("success", "lint") }];
+    // A job that somebody cancelled is nothing an agent can fix, so no try is made.
     const failed = await later(id);
     expect(failed).toMatchObject({ state: "your-turn", reason: "checks_failed", failed: [{ name: "web <b>tests</b>", url: `https://github.com/${REPO}/actions/runs/1/job/7` }] });
     // Someone runs it again on GitHub.
@@ -335,8 +356,62 @@ describe("what GitHub says about its pull request", () => {
     const ready = await later(id);
     expect(ready).toMatchObject({ state: "your-turn", reason: "ready", pullRequest: { number: 42 } });
     expect(ready.failed).toBeUndefined();
-    // Read, never written: the pull request is still the draft it was.
-    expect(github.prs[0]).toMatchObject({ draft: true, state: "open" });
+    // Now it is no draft any more, and nothing but its owner merges it.
+    expect(github.prs[0]).toMatchObject({ draft: false, state: "open", merged: false });
+    expect(github.marks).toBe(1);
+  });
+
+  it("is marked ready once and only while everything is green, and a draft that its owner put back stays one", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    reads.runs = [done("success"), { name: "Docs", status: "in_progress", conclusion: null }];
+    await later(id);
+    expect(github.marks).toBe(0);
+    reads.runs = [done("success")];
+    expect(await later(id)).toMatchObject({ reason: "ready" });
+    github.prs[0]!.draft = true;
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "still_draft" });
+    await later(id);
+    expect(github.marks).toBe(1);
+    expect(rig.db.prepare("SELECT kind, outcome FROM mission_follow_sends WHERE kind = 'ready'").all()).toEqual([{ kind: "ready", outcome: "ok" }]);
+  });
+
+  it("asks again when the answer was lost, and leaves it to the owner when the key may not do it", async () => {
+    await boot();
+    const id = await finished();
+    await follow(id);
+    reads.runs = [done("success")];
+    github.ready = "lost";
+    expect(await later(id)).toMatchObject({ state: "checks" });
+    github.ready = "refused";
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "still_draft" });
+    await later(id);
+    expect(github.marks).toBe(2);
+    github.ready = "ready";
+    await follow(id);
+    expect(await later(id)).toMatchObject({ state: "your-turn", reason: "ready" });
+  });
+
+  it("is on the mission's row while it waits for the owner, can be put off, and comes back for something new", async () => {
+    await boot();
+    const id = await finished();
+    const row = async () => (rig.built.app.inject({ method: "GET", url: "/api/tasks", headers: rig.auth() }).then((r) => (r.json() as Array<{ id: string; follow?: object; need?: string; place?: { laterUntil?: string } }>).find((t) => t.id === id)!));
+    await follow(id);
+    expect(await row()).not.toHaveProperty("follow");
+    reads.runs = [done("success")];
+    await later(id);
+    const waiting = await row();
+    expect(waiting).toMatchObject({ follow: { reason: "ready", pullRequest: { repo: REPO, number: 42 } }, need: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    const put = (payload: object) => rig.built.app.inject({ method: "PUT", url: `/api/mission-places/${id}`, headers: rig.auth(), payload });
+    expect((await put({ done: true })).statusCode).toBe(409);
+    expect((await put({ laterUntil: new Date(Date.now() + clock + 86_400_000).toISOString(), need: waiting.need })).statusCode).toBe(200);
+    await later(id);
+    expect((await row()).place?.laterUntil).toBeDefined();
+    git(rig.repo, "push", "-qf", "origin", `main:refs/heads/os/mission-${id}`);
+    await later(id);
+    expect(await row()).toMatchObject({ follow: { reason: "branch_moved" }, place: { backAt: expect.any(String) } });
+    expect((await row()).place?.laterUntil).toBeUndefined();
   });
 
   it("reads one pull request at most every two minutes, and none that is not followed", async () => {
@@ -386,5 +461,145 @@ describe("what GitHub says about its pull request", () => {
     expect(await later(id)).toMatchObject({ state: "your-turn", reason: "ready" });
     git(rig.repo, "push", "-qf", "origin", `main:refs/heads/os/mission-${id}`);
     expect(await later(id)).toMatchObject({ state: "your-turn", reason: "branch_moved" });
+  });
+});
+
+describe("a check that failed on GitHub", () => {
+  const FAILED = [{ name: "CI", status: "completed", conclusion: "failure" }], PASSED = [{ name: "CI", status: "completed", conclusion: "success" }];
+  const read = async (id: string) => (await call("GET", id)).body.follow!;
+  const look = async (id: string) => { clock += FOLLOW_READ_MS; await sweep(); await rig.built.follows.idle(); return read(id); };
+  const fixes = () => rig.db.prepare("SELECT fix_task_id AS id, n, outcome FROM mission_follow_fixes ORDER BY rowid").all() as Array<{ id: string; n: number; outcome: string | null }>;
+  /** Followed, and its check failed: the try is on its way. */
+  async function broken(log = "##[error]boom", goal?: string) {
+    const id = await finished(goal);
+    reads.runs = [];
+    await follow(id);
+    reads.runs = FAILED;
+    reads.jobs = [{ id: 7, name: "web tests", status: "completed", conclusion: "failure" }];
+    reads.log = log;
+    return id;
+  }
+  /** The try that was just made ended, and what follows from it was done. */
+  async function settled(id: string, n: number) {
+    await eventually(() => expect(["COMPLETED", "FAILED", "CANCELLED"]).toContain(rig.built.tasks.get(fixes()[n - 1]!.id)!.state));
+    await rig.built.orchestrator.settled(fixes()[n - 1]!.id);
+    await eventually(async () => { await sweep(); expect(fixes()[n - 1]!.outcome).not.toBeNull(); });
+    return read(id);
+  }
+
+  it("goes to the same agent with the end of its log, and its work is one more commit on the pull request", async () => {
+    await boot();
+    const id = await broken("2026-12-30T10:00:00.1234567Z \u001b[31mnpm test\u001b[0m\n2026-12-30T10:00:01.0000000Z token ghp_FAKEnotreal0123456789abcdefghijklmnop\n2026-12-30T10:00:01.0000000Z ##[error]expected 2 to be 3\nPost job cleanup.");
+    const branch = `os/mission-${id}`, first = ref(bare, branch)!;
+    await look(id);
+    const { id: fixId } = fixes()[0]!, task = rig.built.tasks.get(fixId)!;
+    expect(task).toMatchObject({ conversation_id: id, repo_path: rig.repo });
+    expect(task.goal).toContain("Fix what failed in pull request 42 (try 1 of 3).");
+    expect(task.goal).toMatch(/<<<(GITHUB-\w+)\nFailed: web tests\nEnd of its log:\nnpm test\n[^\n]*\n##\[error\]expected 2 to be 3\n\n\1>>>/);
+    expect(task.goal).not.toMatch(/ghp_|cleanup/);
+    // Asked about either mission, the answer is the same one.
+    expect(await read(fixId)).toEqual(await read(id));
+    const after = await settled(id, 1);
+    expect(after).toMatchObject({ state: "checks", tries: 1 });
+    expect(after.failed).toBeUndefined();
+    expect(task.base_ref ?? rig.built.tasks.get(fixId)!.base_ref).toBe(first);
+    expect(rig.db.prepare("SELECT assistant_id FROM runs WHERE task_id = ?").pluck().get(fixId)).toBe(WORKER);
+    expect(git(bare, "rev-parse", `${branch}^`)).toBe(first);
+    expect(git(bare, "diff", "--name-only", first, branch)).toBe("feature.txt");
+    reads.runs = PASSED;
+    expect(await look(id)).toMatchObject({ state: "your-turn", reason: "ready", tries: 1 });
+    expect([github.creates.length, pushes, fixes().length]).toEqual([1, 2, 1]);
+  });
+
+  it("is tried three times, and never a fourth", async () => {
+    await boot();
+    const id = await broken();
+    for (const n of [1, 2, 3]) { await look(id); expect(await settled(id, n)).toMatchObject({ state: "checks", tries: n }); }
+    expect(await look(id)).toMatchObject({ state: "your-turn", reason: "tries_used", tries: 3, failed: [{ name: "web tests" }] });
+    await follow(id); // "Follow again" looks again, and does not start the count again
+    expect(await look(id)).toMatchObject({ state: "your-turn", reason: "tries_used" });
+    expect(fixes().map((f) => f.outcome)).toEqual(["pushed", "pushed", "pushed"]);
+    expect(pushes).toBe(4);
+  });
+
+  it("is not tried beyond what the mission may spend", async () => {
+    await boot();
+    const id = await broken();
+    await look(id);
+    await settled(id, 1);
+    const real = TaskAccounting.prototype.consumption;
+    vi.spyOn(TaskAccounting.prototype, "consumption").mockImplementation(function (this: TaskAccounting, task) { return { ...real.call(this, task), ...(task === id ? {} : { tokens: 150_000 }) }; });
+    expect(await look(id)).toMatchObject({ state: "your-turn", reason: "budget_used", tries: 1 });
+    expect(fixes()).toHaveLength(1);
+  });
+
+  it("stops at once: the try is cancelled and nothing of it is pushed", async () => {
+    await boot({ asks: true });
+    const id = await broken("[FAKE:APPROVAL]");
+    await look(id);
+    await eventually(async () => expect(await read(id)).toMatchObject({ state: "fixing", fix: { taskId: fixes()[0]!.id, waits: true } }));
+    const stopped = await call("POST", fixes()[0]!.id, "/stop"); // from the chat of the try as well
+    expect(stopped).toMatchObject({ status: 200, body: { follow: { state: "stopped" } } });
+    expect(rig.built.tasks.get(fixes()[0]!.id)!.state).toBe("CANCELLED");
+    await look(id);
+    expect(await read(id)).toMatchObject({ state: "stopped" });
+    expect([pushes, fixes()]).toEqual([1, [{ id: fixes()[0]!.id, n: 1, outcome: "stopped" }]]);
+  });
+
+  it("ends the try when the pull request is merged meanwhile", async () => {
+    await boot({ asks: true });
+    const id = await broken("[FAKE:APPROVAL]");
+    await look(id);
+    await eventually(async () => expect((await read(id)).fix?.waits).toBe(true));
+    Object.assign(github.prs[0]!, { state: "closed", merged: true });
+    expect(await look(id)).toMatchObject({ state: "merged" });
+    expect(rig.built.tasks.get(fixes()[0]!.id)!.state).toBe("CANCELLED");
+    expect(pushes).toBe(1);
+  });
+
+  it("is the owner's turn when the try failed, changed nothing or changed GitHub's files, and no other starts by itself", async () => {
+    await boot({ asks: true });
+    for (const [log, reason] of [["[FAKE:APPROVAL]", "fix_failed"], ["[FAKE:WRITE:.github/workflows/ci.yml]", "workflow_files"], ["plain", "fix_changed_nothing"]] as const) {
+      const id = await broken(log), at = pushes, before = fixes().length;
+      if (reason === "fix_changed_nothing") rig.db.prepare("UPDATE tasks SET goal = 'nothing' WHERE id = ?").run(id);
+      await look(id);
+      if (reason === "fix_failed") await rig.built.app.inject({ method: "POST", url: `/api/tasks/${fixes().at(-1)!.id}/cancel`, headers: rig.auth() });
+      const last = fixes().at(-1)!.id;
+      await eventually(async () => { await sweep(); expect((await read(id)).state).toBe("your-turn"); });
+      await rig.built.orchestrator.settled(last);
+      expect(await read(id)).toMatchObject({ state: "your-turn", reason });
+      expect(await look(id)).toMatchObject({ state: "your-turn", reason });
+      expect([pushes, fixes().length]).toEqual([at, before + 1]);
+      Object.assign(github.prs.at(-1)!, { state: "closed" });
+      await look(id);
+    }
+  });
+
+  it("never pushes a try over someone else's commit, and finds a push whose answer was lost", async () => {
+    await boot();
+    const id = await broken();
+    losePush = true;
+    await look(id);
+    expect(await settled(id, 1)).toMatchObject({ state: "checks" });
+    expect(pushes).toBe(2);
+    await look(id);
+    git(rig.repo, "push", "-qf", "origin", `main:refs/heads/os/mission-${id}`);
+    const theirs = ref(bare, `os/mission-${id}`);
+    expect(await settled(id, 2)).toMatchObject({ state: "your-turn", reason: "branch_moved" });
+    expect(ref(bare, `os/mission-${id}`)).toBe(theirs);
+  });
+
+  it("waits, and counts no try, while the agent is at its limit or the log cannot be read", async () => {
+    await boot();
+    const id = await broken();
+    reads.logStatus = 502;
+    expect(await look(id)).toMatchObject({ state: "checks", failed: [{ name: "web tests" }] });
+    reads.logStatus = 302;
+    rig.db.prepare("INSERT INTO cooldowns(assistant_id, reason, until, created_at, kind, source, reset_provenance) VALUES(?, 'FAKE quota exhausted', ?, ?, 'provider-reset', 'provider', 'provider-reported')")
+      .run(WORKER, new Date(Date.now() + 86_400_000).toISOString(), new Date().toISOString());
+    expect(await look(id)).toMatchObject({ state: "checks" });
+    expect([fixes(), rig.built.tasks.list().length]).toEqual([[], 1]);
+    rig.db.prepare("DELETE FROM cooldowns").run();
+    expect(await look(id)).toMatchObject({ tries: 1 });
   });
 });

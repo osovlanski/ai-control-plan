@@ -1,0 +1,60 @@
+{"id":"ts-01","size":"trivial","goal":"Explain in one short sentence why 2 + 3 = 5. Do not use tools, inspect files, or modify anything."}
+{"id":"ts-02","size":"trivial","goal":"Why is the sky blue? One sentence."}
+{"id":"ts-03","size":"trivial","goal":"What does HTTP 404 mean?"}
+{"id":"ts-04","size":"trivial","goal":"Say hi"}
+{"id":"ts-05","size":"trivial","goal":"Translate 'big house' to Spanish"}
+{"id":"ts-06","size":"trivial","goal":"List all the days of the week"}
+{"id":"ts-07","size":"trivial","goal":"What does the word token mean?"}
+{"id":"ts-08","size":"trivial","goal":"Reply with the single word: ready. Do not modify any files."}
+{"id":"ts-09","size":"trivial","goal":"Give me three names for a cat"}
+{"id":"ts-10","size":"trivial","goal":"Should I write 'a' or 'an' before 'hour'?"}
+{"id":"ts-11","size":"trivial","goal":"מה כוכב הלכת הכי גדול?"}
+{"id":"ts-12","size":"trivial","goal":"למה השמיים כחולים? במשפט אחד"}
+{"id":"ts-13","size":"trivial","goal":"כמה זה 17 כפול 3? אל תשנה כלום"}
+{"id":"ts-14","size":"trivial","goal":"תגיד שלום"}
+{"id":"ts-15","size":"trivial","goal":"מה ההבדל בין שעון קיץ לשעון חורף? בקצרה"}
+{"id":"ts-16","size":"small","goal":"Fix the typo in the word 'performance' in README.md"}
+{"id":"ts-17","size":"small","goal":"Rename the Slow button to Pause"}
+{"id":"ts-18","size":"small","goal":"Remove the unused imports in src/format.ts"}
+{"id":"ts-19","size":"small","goal":"Change the default page size from 20 to 50 in config.ts"}
+{"id":"ts-20","size":"small","goal":"Add a one-line comment above parseDate that says it expects UTC"}
+{"id":"ts-21","size":"small","goal":"Update the copyright year in the footer. Do not delete anything."}
+{"id":"ts-22","size":"small","goal":"Write a function that returns the larger of two numbers, with one test"}
+{"id":"ts-23","size":"small","goal":"Add a .gitignore entry for the coverage folder"}
+{"id":"ts-24","size":"small","goal":"Explain what the debounce helper in utils.ts does. Do not change it."}
+{"id":"ts-25","size":"small","goal":"Bump the button padding from 8px to 12px on the login page"}
+{"id":"ts-26","size":"small","goal":"תקן שגיאת כתיב במילה ביצועים בקובץ README"}
+{"id":"ts-27","size":"small","goal":"שנה את הכותרת של הדף מ'משימות' ל'המשימות שלי'"}
+{"id":"ts-28","size":"small","goal":"הוסף הודעת לוג אחת כשהשרת עולה"}
+{"id":"ts-29","size":"small","goal":"תסביר מה עושה הפונקציה formatPercent, בלי לשנות כלום"}
+{"id":"ts-30","size":"small","goal":"מחק את השורה הכפולה בקובץ התרגומים"}
+{"id":"ts-31","size":"normal","goal":"Add a date filter to the orders page, with tests"}
+{"id":"ts-32","size":"normal","goal":"Add pagination to GET /api/tasks and update the web list to use it"}
+{"id":"ts-33","size":"normal","goal":"Refactor the settings page into three components without changing how it behaves"}
+{"id":"ts-34","size":"normal","goal":"Write tests for the invoice parser, including empty and malformed files"}
+{"id":"ts-35","size":"normal","goal":"Add a CSV export button to the reports screen"}
+{"id":"ts-36","size":"normal","goal":"Move the email templates out of the code into files, and load them at startup"}
+{"id":"ts-37","size":"normal","goal":"Add a notes column to the customers table with a migration, and show it in the form"}
+{"id":"ts-38","size":"normal","goal":"Replace the moment library with date-fns in the whole web app"}
+{"id":"ts-39","size":"normal","goal":"Review the last pull request and list any bugs you find"}
+{"id":"ts-40","size":"normal","goal":"Compare SQLite and Postgres for a single-user app and recommend one"}
+{"id":"ts-41","size":"normal","goal":"הוסף שדה הערות לטופס ההרשמה, כולל שמירה במסד הנתונים ובדיקות"}
+{"id":"ts-42","size":"normal","goal":"הוסף מצב כהה להגדרות ושמור את הבחירה של המשתמש"}
+{"id":"ts-43","size":"normal","goal":"המר את סקריפט הפריסה מ-bash ל-TypeScript ושמור על אותה התנהגות"}
+{"id":"ts-44","size":"normal","goal":"בנה מסך שמציג את ההוצאות לפי חודש, עם גרף פשוט"}
+{"id":"ts-45","size":"normal","goal":"הוסף הגבלת קצב לשני נתיבי ההתחברות, עם בדיקות"}
+{"id":"ts-46","size":"hard","goal":"How can two workers claim the same job even though each takes a lock first? Find it in our queue and fix it."}
+{"id":"ts-47","size":"hard","goal":"Can you find out what makes orders occasionally get charged twice?"}
+{"id":"ts-48","size":"hard","goal":"Quick fix: users see other users' data after switching accounts"}
+{"id":"ts-49","size":"hard","goal":"A small task: make the kernel resume exactly where it stopped after kill -9"}
+{"id":"ts-50","size":"hard","goal":"Split this monolith into services without downtime"}
+{"id":"ts-51","size":"hard","goal":"Memory grows by 2 GB a day in production and we do not know the cause. Find it."}
+{"id":"ts-52","size":"hard","goal":"Design offline sync with conflict resolution for the mobile app"}
+{"id":"ts-53","size":"hard","goal":"Make sure no approval is ever lost when the server restarts mid-write"}
+{"id":"ts-54","size":"hard","goal":"The integration test fails about once in thirty runs, only in CI. Find out why and fix it."}
+{"id":"ts-55","size":"hard","goal":"Migrate the live payments database to a new schema while both versions of the app are running"}
+{"id":"ts-56","size":"hard","goal":"איך שני תהליכים לוקחים את אותה עבודה למרות שיש נעילה? מצא את הסיבה ותקן"}
+{"id":"ts-57","size":"hard","goal":"לפעמים הודעות מגיעות פעמיים ולפעמים לא מגיעות בכלל. מצא למה"}
+{"id":"ts-58","size":"hard","goal":"תכנן הרשאות לארגונים, צוותים ומשתמשים, כך שאף ארגון לא יראה מידע של אחר"}
+{"id":"ts-59","size":"hard","goal":"הדף נטען מהר אצלי ולוקח 20 שניות אצל חלק מהלקוחות. מצא את הסיבה"}
+{"id":"ts-60","size":"hard","goal":"החלף את מנוע התזמון בלי לאבד משימות שרצות עכשיו"}
