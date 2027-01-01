@@ -1,6 +1,6 @@
 import { ProjectPlan } from "./ProjectPlan.js";
 import type { FailureWhy } from "../failure-why.js";
-import { FINISHED, agentName, noSteps, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, answeringEvents, answeringRun, noSteps, askedQuestions, chatTurn, checksLabel, runDuration, runModel, takeover } from "./chat-turn.js";
 import { ApprovalCard, RememberedApprovals } from "./ApprovalCard.js";
 import { runModelWhy } from "../model-why.js";
 import { LiveSteps } from "./LiveSteps.js";
@@ -100,27 +100,29 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
   </div>);
   const asksQuestion = pending.length > 0 && pending.every(a => askedQuestions(requestOf(a.providerRequestId)));
   const runs = snapshot?.detail.runs ?? [];
-  const run = runs.at(-1);
+  const run = answeringRun(runs);
+  const events = answeringEvents(snapshot?.events ?? [], runs);
   const summary = snapshot?.detail.verification ?? null;
-  const verification = snapshot ? latestRunVerification(snapshot.events, summary, run?.id) : null;
+  const verification = snapshot ? latestRunVerification(events, summary, run?.id) : null;
   const waits = snapshot && !pending.length ? missionDecision(snapshot.detail, verification) : null;
   const result = waits?.kind === "result" ? waits : null;
   // The agent is through with a result that waits for you, so it is told as finished work: folded, with its checks and its answer.
   const finished = FINISHED.has(effective) || !!result;
-  const { reply } = chatTurn(snapshot?.events ?? [], finished);
+  const { reply } = chatTurn(events, finished);
   const next = result ? "Waiting for your decision" : waits ? "Waiting for you" : asksQuestion && effective === "AWAITING_APPROVAL" ? "Waiting for your answer"
     : snapshot && pausedLine({ ...snapshot.detail, state: effective, pauseKind: snapshot.detail.pause_kind }) ? "Paused" : nextStep(effective, state.label);
   const assistant = run?.assistant_id ?? route?.chosen ?? null;
   const checks = checksLabel(verification, summary);
   const accepted = effective === "COMPLETED" ? snapshot?.detail.resultDecisions?.find(d => d.kind === "accepted" && d.runId === run?.id) : undefined;
-  const switched = takeover(runs);
+  // Two results side by side are not a takeover, whichever was kept.
+  const switched = run === runs.at(-1) ? takeover(runs) : null;
   // The model and effort stay beside the agent, while it works and after.
-  const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(snapshot?.events ?? [], run.id)) : [])].filter(Boolean);
-  const steps = liveSteps(snapshot?.events ?? [], finished);
-  const chapters = missionChapters({ steps, events: snapshot?.events ?? [], verification: finished ? verification : null, summary: finished ? summary : null, pending: pending.length, answers: snapshot?.detail.approvalAnswers });
+  const agent = [assistant ? agentName(assistant) : "", ...(run ? runModel(run.modelIdentity, observedModel(events, run.id)) : [])].filter(Boolean);
+  const steps = liveSteps(events, finished);
+  const chapters = missionChapters({ steps, events, verification: finished ? verification : null, summary: finished ? summary : null, pending: pending.length, answers: snapshot?.detail.approvalAnswers });
   const now = effective === "RUNNING" ? chapterNow(steps) : effective === "FAILED" ? { id: "wrong" as const, live: null } : null;
   // The chapters say how many files changed and how the checks went, so the line does not say it again.
-  const facts = [next, runDuration(run), ...(chapters.length ? [] : [filesChanged(snapshot?.events ?? []), checks === "nothing to check" ? "" : checks ?? ""])].filter(Boolean);
+  const facts = [next, runDuration(run), ...(chapters.length ? [] : [filesChanged(events), checks === "nothing to check" ? "" : checks ?? ""])].filter(Boolean);
   return <div ref={turn} className="mission-conversation is-chat">
     {attachedApps.length > 0 && <span className="badge">Uses: {attachedApps.join(", ")}</span>}
     {noAssistant && matchingApps.length > 0 && <div className="status-line" role="status">
@@ -147,8 +149,8 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
       <div className="chat-turn-body">
         {switched && <p className="chat-takeover">{switched}</p>}
         {snapshot && !snapshot.unavailable.includes("Events") && <section className="chat-result" aria-label="Mission result and verification">
-          <LiveSteps events={snapshot.events} finished={finished} running={effective === "RUNNING"} waiting={next}
-            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing, observedModel(snapshot.events, run?.id))?.short : undefined} reason={state.reason} noSteps={noSteps(effective)} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
+          <LiveSteps events={events} finished={finished} running={effective === "RUNNING"} waiting={next}
+            shownAbove={!!now?.live} since={run?.started_at} facts={facts} agent={agent} why={finished || effective === "RUNNING" ? runModelWhy(run, snapshot.routing, observedModel(events, run?.id))?.short : undefined} reason={state.reason} noSteps={noSteps(effective)} detailsOpen={detailsOpen} onDetails={onToggleDetails} />
         </section>}
         {/* What the agent said about a result that waits stands in its card, beside the buttons. */}
         {!result && <div className="shell-messages chat-messages" aria-label="Mission transcript">
@@ -156,7 +158,7 @@ export function MissionConversation({ task, snapshot, failure, onChanged, detail
             : reply || failure ? <>{reply && <Reply text={reply.text} />}{failure && <p className="chat-failure">{failure.short}</p>}</>
             : finished && effective !== "FAILED" && <p className="chat-waiting">No agent reply recorded.</p>}
         </div>}
-        {snapshot && <ProjectPlan events={snapshot.events} />}
+        {snapshot && <ProjectPlan events={events} />}
         {accepted && <p className="chat-accepted">You accepted this result {accepted.checks === "blocked" ? "although its checks could not run" : "although its checks did not pass"} · {askedAt(accepted.at)}</p>}
       </div>
     </div>

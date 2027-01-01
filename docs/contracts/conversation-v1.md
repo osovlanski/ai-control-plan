@@ -53,10 +53,10 @@ In the same transaction as the insert, the plane builds a digest of the earlier 
 it on the new task (`conversation_digest`). For the newest five missions, newest last, it holds:
 
 - the mission id and state;
-- the agent of the mission's latest run;
+- the agent of the mission's latest run, or of the kept one when two agents did the same mission;
 - the branch;
 - the goal (at most 300 characters);
-- the agent's last message on its latest run (at most 600 characters).
+- the agent's last message on that run (at most 600 characters).
 
 Older missions are counted, not quoted. Every value is redacted with the default rules, the whole
 digest is capped at 4,000 characters, and it MUST NOT contain a host path or a transcript.

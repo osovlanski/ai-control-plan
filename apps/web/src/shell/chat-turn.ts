@@ -138,6 +138,18 @@ const DONE_RUN = new Set(["COMPLETED", "ENDED_OK"]);
 
 type Run = TaskDetail["runs"][number];
 
+/**
+ * The run whose result the mission stands on: the one its owner kept when two agents did the same work, else the latest.
+ * The latest can be the result that was turned down.
+ */
+export const answeringRun = <R extends Pick<Run, "outcome">>(runs: readonly R[]): R | undefined => runs.find(r => r.outcome === "winner") ?? runs.at(-1);
+
+/** What the mission's own story is told from: once a result was kept, only the run that made it. */
+export function answeringEvents(events: readonly TaskEvent[], runs: readonly Pick<Run, "id" | "outcome">[]): readonly TaskEvent[] {
+  const kept = runs.find(r => r.outcome === "winner");
+  return kept ? events.filter(e => e.run_id === kept.id) : events;
+}
+
 /** "9 seconds", "1 min 48 s", "2 h 5 min"; empty while the run is open or its times are unusable. */
 export function runDuration(run: Pick<Run, "started_at" | "ended_at"> | undefined): string {
   if (!run?.ended_at) return "";

@@ -351,7 +351,10 @@
 // `clearTasks.withChecks` in `GET /api/models` counts those missions and says whether they stopped by themselves.
 // 2.87 (additive, no migration): a followed mission's draft is marked ready once all its checks passed, and never merged. A row of
 // `GET /api/tasks` carries `follow` while its pull request waits for the owner, and `need` names that too. The reason `still_draft`.
-export const CONTROL_PLANE_API_VERSION = "2.87";
+// 2.88 (additive, no migration): when two agents did the same mission, `runs[].outcome` in `GET /api/tasks/:id` says which result was
+// kept (`winner`) and which was not (`rejected`); it is null for every other run. `verification` and the digest a follow-up carries
+// are then of the kept run, not of the one that started last.
+export const CONTROL_PLANE_API_VERSION = "2.88";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

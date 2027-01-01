@@ -5,7 +5,7 @@ import { missionState, type Mission } from "../board/execution.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { describeState, listed, pausedLine } from "../orbital.js";
 import { ApprovalCard } from "./ApprovalCard.js";
-import { agentName, chatTurn } from "./chat-turn.js";
+import { agentName, answeringEvents, answeringRun, chatTurn } from "./chat-turn.js";
 import { unseenFinished } from "./historyPrefs.js";
 import { useMissionPlaces, usePlaced } from "./missionPlaces.js";
 import { turnLabel, turnLine } from "./follow.js";
@@ -160,10 +160,11 @@ function HomeResult({ task, onSeen, back, onLater, onDone }: { task: Mission; on
   const { snapshot, error } = useMissionSnapshot(task.id);
   const text = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
-  const { reply } = chatTurn(snapshot?.events ?? [], true);
+  const runs = snapshot?.detail.runs ?? [];
+  const { reply } = chatTurn(answeringEvents(snapshot?.events ?? [], runs), true);
   useEffect(() => { const el = text.current; setCut(!!el && el.scrollHeight > el.clientHeight + 4); }, [reply?.text]);
   const state = missionState(task);
-  const who = snapshot?.detail.runs.at(-1)?.assistant_id;
+  const who = answeringRun(runs)?.assistant_id;
   return <section className="shell-home-card" aria-label="New result">
     <p className="shell-home-state"><span className={`chat-status-dot tone-${describeState(state).tone}`} aria-hidden="true" />
       {[back ? "Back from Later" : "", nextStep(state, describeState(state).label), who ? agentName(who) : "", askedAt(task.updatedAt)].filter(Boolean).join(" · ")}</p>

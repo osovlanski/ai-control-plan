@@ -2,7 +2,7 @@ import { goalTitle } from "../goal-title.js";
 import { describeState, nextStep } from "../orbital.js";
 import { executionRead, missionState, type Mission } from "./execution.js";
 import type { Snapshot } from "./useMissionSnapshot.js";
-import { chatTurn } from "../shell/chat-turn.js";
+import { answeringEvents, chatTurn } from "../shell/chat-turn.js";
 import { RichText } from "../shell/RichText.js";
 import { StatusDot } from "../ui.js";
 
@@ -43,7 +43,7 @@ export function CalmOverview({ tasks, current, snapshot, loading, error, onSelec
     pauseKind, resourceWait: live?.detail.resourceWait ?? null,
   });
   const finished = state === "COMPLETED" || state === "FAILED";
-  const answer = live && state === "COMPLETED" ? chatTurn(live.events, true).reply?.text ?? null : null;
+  const answer = live && state === "COMPLETED" ? chatTurn(answeringEvents(live.events, live.detail.runs), true).reply?.text ?? null : null;
   const action = needsYou ? "Review and decide" : state === "RUNNING" || state === "ROUTING" ? "Watch this mission" : "Open mission";
 
   return <section className={`calm-overview calm-${described.tone}`} aria-label="Current mission">
