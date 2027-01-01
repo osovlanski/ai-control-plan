@@ -95,14 +95,14 @@ export function describeState(state: string, pauseKind?: string | null) {
 /** Human label for a durable wait condition's kind (K1 time vs K2 quota). */
 export function waitKindLabel(wait: Pick<TaskWait, "kind">): string {
   return wait.kind === "quota"
-    ? "Quota wait · K2"
+    ? "Limit"
     : wait.kind === "time"
-      ? "Time wait · K1"
+      ? "Time"
       : wait.kind === "dependency"
-        ? "Dependency wait · K4"
+        ? "Another mission"
         : wait.kind === "resource"
-          ? "Resource wait · K4b"
-          : `Wait · ${wait.kind}`;
+          ? "A free place"
+          : wait.kind;
 }
 
 /** Coarse freshness bucket for an idle quota probe attempt age (K3). */
@@ -370,7 +370,7 @@ export function nextStep(input: {
   if (state === "WAITING_INPUT")
     return input.pauseKind === "approval_pending"
       ? "Waits for your approval; nothing runs until you decide."
-      : "Waits for your decision; the scheduler will not wake it.";
+      : "Waits for your decision. It does not go on by itself.";
   if (state === "RUNNING") return `${input.assistant ?? "The chosen agent"} is working on it.`;
   if (state === "ROUTING") return "Picking the agent that fits this mission.";
   if (state === "HANDING_OFF") return "Control transfers to another execution environment.";

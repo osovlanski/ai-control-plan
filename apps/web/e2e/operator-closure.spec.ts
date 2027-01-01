@@ -117,8 +117,7 @@ test("Context tab identifies its session and distinguishes K11 from provider com
   await expect(inspector).toContainText("es_observed_successor");
   await expect(inspector).toContainText("46%");
   await expect(inspector).toContainText("Advertised model maximum: 1,000,000");
-  await expect(inspector).toContainText("Implemented · K11");
-  await expect(inspector).not.toContainText("Planned · K11");
+  await expect(inspector).not.toContainText(/(Implemented|Planned) ·/);
   await expect(inspector).toContainText("not an Agentic OS action");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(inspector.getByRole("meter", { name: "Context pressure" })).toBeVisible();

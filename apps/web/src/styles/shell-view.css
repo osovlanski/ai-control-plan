@@ -151,8 +151,7 @@
 .sv-kv div { display: grid; grid-template-columns: 16ch 1fr; gap: 8px; }
 .sv-kv dt { color: var(--sv-dim); }
 .sv-kv dd { margin: 0; overflow-wrap: anywhere; }
-/* The Inspector keeps its own console styling inside the pane. */
-.sv-detail .inspector { margin-top: 6px; font-family: var(--font-ui); }
+.sv-detail .inspector { margin-top: 6px; padding: 4px 0 0; border: 0; background: none; font-family: var(--font-ui); }
 
 .sv-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 50px; padding: 6px 18px; border: 1px solid var(--sv-line); border-radius: 17px; background: var(--bg-rail); font: 15px/1.5 var(--font-ui); }
 .sv-cmd input {

@@ -5,18 +5,17 @@ import { useBoard } from "../board/useBoard.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
-import { contextPercent, describeState, latestRunVerification, observedModel, pausedLine, waitLine, type PausedLine } from "../orbital.js";
+import { describeState, latestRunVerification, pausedLine, waitLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { PauseNote } from "./DecisionCard.js";
 import { MissionNote } from "./MissionNote.js";
 import { missionDecision } from "./mission-decision.js";
-import { FINISHED, agentName, answeringRun, takeover } from "./chat-turn.js";
-import { agentWhy, decisionOf, howRows, modelLine, whyLine } from "./how-facts.js";
+import { FINISHED, answeringRun } from "./chat-turn.js";
+import { missionHow } from "./mission-how.js";
 import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
 import { failureWhy, useRunResult } from "../failure-why.js";
-import { runModelWhy } from "../model-why.js";
 import { FollowTrack } from "./FollowTrack.js";
 import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
@@ -98,23 +97,12 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   const task: Mission = { id: detail.id, goal: detail.goal, state: detail.state, phase: detail.activity_phase,
     profile: detail.profile, repoPath: detail.repo_path, createdAt: detail.created_at ?? "", updatedAt: "", execution };
   const runs = detail.runs.filter(r => !r.ended_at);
-  const identities = runs.length ? runs : lastRun ? [lastRun] : [];
-  const route = snapshot.routing.at(-1);
-  const context = snapshot.context;
-  const occupancy = context?.status === "known" && context.observation?.effectiveWindowSource !== "unavailable" && context.observation
-    ? contextPercent(context.observation) : undefined;
   const state = describeState(missionState(task));
   const paused = detail.active ? null : pausedLine({ state: detail.state, wait: detail.wait, schedulerEnabled: detail.schedulerEnabled, pauseKind: detail.pause_kind, assistant: detail.runs.at(-1)?.assistant_id });
   const verification = latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id);
+  const how = missionHow(snapshot), occupancy = how.contextPercent;
   // What this mission waits for you to decide. The card of a finished result has its own words for what comes next.
   const waits = detail.active ? null : missionDecision(detail, verification);
-  const tookOver = lastRun === detail.runs.at(-1) ? takeover(detail.runs) : null;
-  const agents = identities.map(run => {
-    const observed = observedModel(snapshot.events, run.id), decision = decisionOf(run, snapshot.routing);
-    return { id: run.id, name: agentName(run.assistant_id), model: modelLine(run, observed), why: whyLine(runModelWhy(run, snapshot.routing, observed)),
-      chosen: tookOver && run === lastRun ? tookOver : decision ? agentWhy(decision) : null };
-  });
-  if (!agents.length && route) agents.push({ id: "route", name: route.chosen ? agentName(route.chosen) : "No agent", model: { text: "" }, why: null, chosen: agentWhy(route) });
   return <div className={`shell-mission${details ? " has-details" : ""}`}>
     <div className="shell-chat">
       <header className="shell-mission-bar shell-conversation-head">
@@ -147,8 +135,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
       : <SessionInputs enabled={sessionInput} sessionId={runs[0]?.id} onStopped={onChanged}
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
-    {details && <HowItGotHere agents={agents} failure={failure} detailsHref={controls} onClose={closeDetails}
-      rows={howRows({ detail: { ...detail, runs: [...detail.runs.filter(r => r !== lastRun), ...(lastRun ? [lastRun] : [])] }, events: snapshot.events, finished: !runs.length, verification, contextPercent: occupancy })} />}
+    {details && <HowItGotHere agents={how.agents} rows={how.rows} failure={failure} detailsHref={controls} onClose={closeDetails} />}
   </div>;
 }
 

@@ -366,7 +366,7 @@ test("command parity, fail-closed input, and touch controls at 390px", async ({ 
   await page.keyboard.type(ids.approval);
   await cmd.press("Enter");
   await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toBeVisible();
-  await expect(shell.getByRole("region", { name: "Selected task inspector" })).toContainText(ids.approval);
+  await expect(shell.getByRole("region", { name: "Inspector", exact: true })).toContainText(ids.approval);
   await expect(actions.getByRole("button", { name: "Approve" })).toBeEnabled();
 
   await cmd.fill(":task deny");

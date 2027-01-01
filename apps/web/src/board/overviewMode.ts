@@ -49,6 +49,18 @@ export function useProcessNumbers() {
   }] as const;
 }
 
+/** The selected mission's whole record, folded until asked for. Per browser, and for every mission once opened. */
+export const RECORD_KEY = "agentic-os.mission-record";
+export function useMissionRecord() {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(RECORD_KEY) === "1"; } catch { return false; }
+  });
+  return [open, (next: boolean) => {
+    try { localStorage.setItem(RECORD_KEY, next ? "1" : "0"); } catch { /* it still holds for this page */ }
+    setOpen(next);
+  }] as const;
+}
+
 /** What Orbit has open under it, per browser: the full mission list, the selected mission's evidence. */
 export type OverviewPanel = "missions" | "details";
 export const PANELS_KEY = "agentic-os.overview-panels";

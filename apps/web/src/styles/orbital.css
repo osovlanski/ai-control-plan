@@ -225,7 +225,6 @@ html.orbit-ambient body { visibility: hidden; }
 .is-ambient .orbit-card, .is-ambient .orbit-chips, .is-ambient .orbit-tools .btn:not(.orbit-ambient-button) { display: none; }
 
 .overview-details { margin-bottom: 20px; scroll-margin-top: 18px; }
-.overview-details > .inspector { display: grid; gap: 14px; padding: 0; border: 0; background: none; backdrop-filter: none; box-shadow: none; }
 
 @media (max-width: 1200px) {
   /* The card goes under the scene. */
