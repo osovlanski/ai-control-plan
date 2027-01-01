@@ -1,7 +1,9 @@
 import { goalTitle } from "./goal-title.js";
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
+import { ComparedResults } from "./shell/ComparedResults.js";
 import { DecisionCard } from "./shell/DecisionCard.js";
+import { isCompared } from "./shell/compared.js";
 import { missionDecision } from "./shell/mission-decision.js";
 import { messageText } from "./shell/ProjectPlan.js";
 import { FoldedRequest, RichText } from "./shell/RichText.js";
@@ -348,22 +350,25 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       {readError ? `Mission unavailable: ${readError}` : "Reading mission…"}</p></div>;
 
   const requestOf = (requestId: string) => events.find(e => e.type === "approval.requested" && (e.payload as { requestId?: unknown } | null)?.requestId === requestId);
-  const verification = latestRunVerification(events, detail.verification, detail.runs.at(-1)?.id);
+  // Once one of the compared results was kept, the page tells that one: its answer, its checks and its agent.
+  const keptId = isCompared(comparison) ? comparison.decided?.winnerRunId : null;
+  const lastRun = detail.runs.find(r => r.id === keptId) ?? detail.runs.at(-1);
+  const other = lastRun !== detail.runs.at(-1);
+  const verification = latestRunVerification(events, other ? null : detail.verification, lastRun?.id);
   const waits = missionDecision(detail, verification);
   const result = waits?.kind === "result" && !approval ? waits : null;
   // A result that waits for its owner is finished work: the agent is through with it.
   const finished = FINISHED.has(state);
   const told = finished || !!result;
-  const reply = chatTurn(events, told).reply?.text;
-  const tiles = missionTiles({ detail, events, verification, chosen: routing.at(-1)?.chosen });
+  const reply = chatTurn(other ? events.filter(e => e.run_id === lastRun?.id) : events, told).reply?.text;
+  const tiles = missionTiles({ detail: other ? { ...detail, verification: null, runs: [...detail.runs.filter(r => r !== lastRun), lastRun!] } : detail, events, verification, chosen: routing.at(-1)?.chosen });
   const checks = tiles.find(t => t.name === "Checks");
   const open = tiles.find(t => t.name === tab);
   const spent = timeSpent(events, detail.runs);
   const usage = usageTotals(detail.runs);
   const progress = detail.envelope;
-  const lastRun = detail.runs.at(-1);
   const steps = liveSteps(events, told);
-  const chapters = missionChapters({ steps, events, verification: told ? verification : null, summary: told ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
+  const chapters = missionChapters({ steps, events, verification: told ? verification : null, summary: told && !other ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
   const decision = routing.at(-1);
   const failure = state === "FAILED" ? failureWhy(failedResult, events, lastRun?.id, detail.attachedApps) : null;
   const observed = observedModel(events, lastRun?.id);
@@ -372,69 +377,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const others = decision?.explanation.candidates.filter(c => c.passedFilters && c.assistantId !== decision.chosen) ?? [];
   const title = goalTitle(detail.goal);
   // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
-  const compared = comparison && comparison.competitors.length >= 2 ? comparison : null;
+  const compared = isCompared(comparison) ? comparison : null;
   const comparisonView = compared && (
-    <section aria-label="Compared results">
-      <p style={{ marginTop: 0, fontSize: "0.85rem", color: tokens.muted }}>
-        {compared.decided
-          ? `Decided by ${compared.decided.decidedBy}${compared.decided.mergedRef ? ` · merged ${compared.decided.mergedRef.slice(0, 8)}` : ""}`
-          : "Both finished — pick the result to keep. The rejected branch stays inspectable."}
-      </p>
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(${compared.competitors.length}, minmax(0, 1fr))`, gap: "0.8rem" }}>
-        {compared.competitors.map((c) => (
-          <div
-            key={c.runId}
-            style={{
-              border: `1px solid ${c.outcome === "winner" ? tokens.ok : tokens.border}`,
-              background: c.outcome === "winner" ? tint(tokens.ok, 5) : "transparent",
-              borderRadius: 8,
-              padding: "0.75rem",
-              opacity: c.outcome === "rejected" ? 0.6 : 1,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-              <strong style={{ fontSize: "0.9rem" }}>{c.assistantId}</strong>
-              {c.outcome && (
-                <span style={{ fontSize: "0.72rem", fontWeight: 600, color: c.outcome === "winner" ? tokens.ok : tokens.muted }}>
-                  {c.outcome.toUpperCase()}
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: "0.8rem", color: tokens.muted, marginTop: "0.35rem" }}>
-              {c.durationMs !== null && <>⏱ {(c.durationMs / 1000).toFixed(1)}s</>}
-              {c.tests && <> · ✓{c.tests.passed ?? 0}/✗{c.tests.failed ?? 0}</>}
-              {c.usage?.outputTokens !== undefined && <> · {(c.usage.inputTokens ?? 0) + c.usage.outputTokens} tok</>}
-            </div>
-            {c.diff && (
-              <div style={{ fontSize: "0.8rem", marginTop: "0.35rem" }}>
-                <span style={{ color: tokens.ok }}>+{c.diff.insertions}</span>{" "}
-                <span style={{ color: tokens.danger }}>−{c.diff.deletions}</span>{" "}
-                <span style={{ color: tokens.muted }}>across {c.diff.changedFiles.length} file(s)</span>
-              </div>
-            )}
-            {c.branch && (
-              <code style={{ fontFamily: tokens.mono, fontSize: "0.72rem", color: tokens.muted }}>{c.branch}</code>
-            )}
-            {!compared.decided && state === "WAITING_INPUT" && (
-              <div style={{ marginTop: "0.6rem" }}>
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    setBusy(true);
-                    void api
-                      .resolveComparison(taskId, c.runId)
-                      .then(refresh)
-                      .finally(() => setBusy(false));
-                  }}
-                >
-                  Keep this
-                </Button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </section>
+    <ComparedResults taskId={taskId} comparison={compared} runs={detail.runs} events={events} waiting={state === "WAITING_INPUT"} onKept={refresh} />
   );
   const act = (work: Promise<unknown>) => {
     setBusy(true);
@@ -507,7 +452,7 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         </Card>
       )}
 
-      {compared && !compared.decided && <div className="task-tile-panel">{comparisonView}</div>}
+      {compared && !compared.decided && comparisonView}
       {failure && <p className="chat-failure mission-failure">{failure.short}{failure.detail && <span className="how-why" dir="auto">{failure.detail}</span>}</p>}
       {result && <DecisionCard key={result.runId} taskId={taskId} result={result} reply={reply ? <RichText text={reply} /> : null} onChanged={refresh} />}
       {reply && !result && (

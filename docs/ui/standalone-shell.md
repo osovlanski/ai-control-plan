@@ -166,6 +166,14 @@ and gives the one step that moves it on, and never Accept, because there is no r
 (`shell/mission-decision.ts`). "You can write again when the agent finishes" is said only while an agent works.
 Pictures: [mission-decision](assets/mission-decision/README.md).
 
+**Two results.** A mission you ran as a comparison or a race ends with a choice (`shell/ComparedResults.tsx`). Each result has
+its own card with the same lines in the same order: the model, how long, how the checks went, what changed and what it used,
+then its answer and its files. One line above says what sets them apart, and says nothing about what is alike or was not
+recorded. **Keep Codex's result** is in the card it speaks of. The kept one is merged into the mission's branch, and the other
+stays on its own branch. From then on the page tells the kept one: its answer, its checks and its agent, and the comparison
+stands in the Changes tile. A mission that one agent took over from another has two runs and no choice, so it shows none of this.
+Pictures: [compared-results](assets/compared-results/README.md).
+
 **Open all** (`#/missions/:taskId`, where the notifier's and the MCP's links lead) holds everything: a waiting request
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
 open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.

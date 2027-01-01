@@ -248,6 +248,35 @@
 .task-answer-text { flex: 1 1 380px; min-width: 0; font-size: 17px; line-height: 1.55; }
 .task-answer-text .is-clamped { max-height: 9.3em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .task-answer-checks { margin: 0; font-size: 16px; font-weight: 500; }
+/* Two results of one mission, side by side: the same lines in each, and the button that keeps it. */
+.compared { margin: 0 0 24px; }
+.compared > h2 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; }
+.compared-apart { margin: 6px 0 0; font-size: 16px; line-height: 1.5; color: var(--text-2); }
+.compared-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 16px 0 12px; }
+.compared-result { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px 24px 22px; border: 1px solid var(--line-strong); border-radius: 24px;
+  background: color-mix(in srgb, var(--surface-solid) 82%, transparent); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.compared-result p { margin: 0; }
+.compared-result > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.compared-result h3, .task-tile-panel .compared-result h3 { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.25; }
+.compared-result .compared-model { margin-top: -10px; font-size: 16px; }
+.compared-model small { display: block; font-size: 14px; color: var(--text-2); }
+.compared-unfinished { font-weight: 500; color: var(--tone-failed); }
+.compared-outcome { padding: 3px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); font-size: 13px; color: var(--text-2); }
+.compared-result.is-kept { border-color: var(--tone-complete); box-shadow: inset 0 0 0 1px var(--tone-complete); }
+.is-kept .compared-outcome { border-color: var(--tone-complete); color: var(--tone-complete); }
+.compared-reply { padding-top: 14px; border-top: 1px solid var(--line); }
+.compared-lead { font-size: 17px; font-weight: 500; line-height: 1.4; }
+.compared-lead + div { margin-top: 6px; }
+.compared-reply .rich-text { width: auto; }
+.compared-reply .is-clamped { max-height: 7.6em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.compared-files { margin: 0 0 8px; padding: 0; list-style: none; font-size: 14px; }
+.compared-files li { display: flex; align-items: baseline; gap: 10px; min-height: 28px; }
+.compared-files small { flex: none; font-size: 13px; color: var(--text-2); }
+.compared-result > .task-fold { margin: 0; }
+.compared .how-rows { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 4px 24px; }
+.compared .how-rows > div { align-content: start; }
+.compared-keep { min-height: 48px; margin-top: auto; justify-content: center; font-size: 15px; }
+.compared-note { margin: 0; font-size: 14px; color: var(--text-2); }
 .task-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
 .task-tile { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; min-height: 128px; padding: 16px 20px;
   border: 1px solid var(--line); border-radius: 20px; background: var(--bg-1); color: var(--text); font: inherit; text-align: left; cursor: pointer;
