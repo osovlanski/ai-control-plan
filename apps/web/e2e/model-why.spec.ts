@@ -54,10 +54,10 @@ for (const [name, goalText, title, short, detail] of [
     await expect(proposal.getByRole("heading", { level: 2 })).toHaveText(`Ready to send to ${title}`);
     await expect(proposal.locator(".shell-ready-open")).toHaveText(short);
     await page.screenshot({ path: info.outputPath("preview.png") });
-    await proposal.getByText(/^Technical details/).click();
-    await expect(proposal.getByText(/^Why this model:/)).toContainText(`${short} ${detail}`);
+    await proposal.getByText("How it was put together", { exact: true }).click();
+    await expect(proposal.locator(".shell-technical")).toContainText(`${short} ${detail}`);
 
-    await proposal.getByRole("button", { name: "Run composed" }).click();
+    await proposal.getByRole("button", { name: "Start", exact: true }).click();
     await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const id = decodeURIComponent(page.url().split("/").at(-1)!);
     await h.waitForState(id, "COMPLETED");

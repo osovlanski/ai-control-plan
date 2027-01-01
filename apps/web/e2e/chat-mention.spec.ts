@@ -246,11 +246,11 @@ test("switching away from Codex on a stopped Send restores the agent user", asyn
   await goal.press("Enter");
   const proposal = shell.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("Paid runs");
-  await proposal.locator("summary").filter({ hasText: "Technical details" }).click();
-  await proposal.locator("summary").filter({ hasText: "Routing evidence" }).click();
+  await proposal.locator("summary").filter({ hasText: "Choose another agent" }).click();
   const preview = page.waitForRequest("**/api/tasks/preview");
-  await proposal.getByRole("button", { name: `Compose on ${A} instead` }).click();
+  await proposal.getByRole("button", { name: `Choose ${A}` }).click();
   expect((await preview).postDataJSON()).toMatchObject({ on: A, runAs: "agent" });
   await expect(shell).not.toContainText("runs as your main user");
-  await expect(proposal).toContainText(`Composed on ${A}`);
+  await expect(proposal.getByRole("heading", { name: new RegExp(`^Ready to send to ${A}`) })).toBeVisible();
+  await expect(proposal.locator(".launch-agents li").filter({ hasText: A })).toContainText("Chosen");
 });

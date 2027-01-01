@@ -39,3 +39,30 @@ function effortWhy(plan: { profile?: string; rule?: string } | undefined, basis:
   if (plan.profile !== "auto") return `The effort follows the ${plan.profile.replaceAll("-", " ")} profile.`;
   return plan.rule?.includes("outweighs") ? "The request asks for speed or low cost, so the effort is low." : "The effort follows the size of the task.";
 }
+
+const clock = (iso: string) => {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+};
+
+/** Why an agent can't take the mission, for a person. A reason this page does not know keeps the plane's own words. */
+export function cantRun(failure: string): string {
+  if (failure === "disabled in workspace config") return "Turned off in the settings file";
+  if (failure === "disabled by operator") return "You turned it off";
+  if (failure.startsWith("no capability manifest")) return "Not checked yet";
+  if (/^auth /.test(failure)) return "Needs a new sign-in";
+  if (/^no (filesystem|shell) capability/.test(failure)) return "Can't work in a repository";
+  if (failure === "cannot launch as the agent user") return "Can't run as the agent user";
+  if (/^runtime cannot enforce .+ approval mode/.test(failure)) return "Can't follow your approval rule";
+  if (failure.startsWith("repository path not in")) return "This repository isn't on the allowed list";
+  if (failure.startsWith("cooldown:")) return "Resting after a limit";
+  if (failure === "quota exhausted") return "Nothing left of its limit";
+  if (failure.startsWith("quota blocked:")) {
+    // Several limits can hold it: it is free when the last one is.
+    const until = [...failure.matchAll(/ until (\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))/g)].map(m => m[1]!).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+    return until && clock(until) ? `Nothing left of its limit until ${clock(until)}` : "Nothing left of its limit";
+  }
+  return failure.charAt(0).toUpperCase() + failure.slice(1);
+}

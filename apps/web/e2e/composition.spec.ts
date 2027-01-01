@@ -88,10 +88,11 @@ async function preview(page: Page, goal = GOAL) {
   await openTechnicalDetails(page);
 }
 
-/** The preview folds the route, composition and evidence under Technical details. */
+/** The preview folds how it was put together, and the whole record under that. */
 async function openTechnicalDetails(page: Page) {
   const details = page.getByRole("region", { name: "Routing recommendation" }).locator(".shell-technical");
   if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click();
+  await details.getByText("The whole record", { exact: true }).click();
 }
 
 test.describe("Composer on", () => {
@@ -129,7 +130,7 @@ test.describe("Composer on", () => {
     await expect(spec.locator("div", { has: page.locator("dt", { hasText: /^Context$/ }) }).first().locator(".method-estimated")).toHaveText("estimated");
     // M3 predicts the profile during preview; this harness prepares a full isolated profile.
     await expect(spec.locator("div", { has: page.locator("dt", { hasText: /^Provisioning$/ }) }).first()).toContainText("full (requested isolated)");
-    await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true })).toBeVisible();
     // A preview writes nothing: no mission, so no attempt and no revision either.
     expect(h.built.tasks.list()).toEqual([]);
     await page.screenshot({ path: info.outputPath("new-task-composition.png"), fullPage: true });
@@ -143,7 +144,7 @@ test.describe("Composer on", () => {
     const proposal = page.getByRole("region", { name: "Composition preview" });
     const shown = await proposal.locator(".comp-outcome .digest").getAttribute("title");
     expect(shown).toMatch(/^sha256:[0-9a-f]{64}$/);
-    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true }).click();
     await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
@@ -189,11 +190,11 @@ test.describe("Composer on", () => {
     await openMissions(page);
     await preview(page);
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
-    await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
-    await expect(proposal.locator(".shell-parallel")).toContainText("equal share of the remaining task token and cost budget");
-    await expect(proposal.locator(".shell-parallel")).toContainText("The previewed composition does not bind these runs");
+    await proposal.getByText("Choose another agent", { exact: true }).click();
+    await expect(proposal.getByRole("region", { name: "Several agents at once" })).toContainText("an equal share of the budget");
+    await expect(proposal.getByRole("region", { name: "Several agents at once" })).toContainText("the setup shown here is not used");
     const started = page.waitForResponse((response) => response.url().endsWith("/parallel") && response.request().method() === "POST");
-    await proposal.getByRole("button", { name: "Compare 2", exact: true }).click();
+    await proposal.getByRole("button", { name: "Compare", exact: true }).click();
     expect((await started).ok()).toBe(true);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     const api = await h.privileged();
@@ -243,7 +244,7 @@ test.describe("Composer on", () => {
     const before = await proposal.locator(".comp-outcome .digest").getAttribute("title");
     // Cockpit's fragment changes between the preview and the run: the bundle digest, so the composition digest, differs.
     cockpit.fragments.set("typescript-style", "Use strict TypeScript. Prefer readonly.");
-    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "The composition changed since you previewed it" })).toBeVisible();
     await expect(proposal.locator(".comp-outcome .digest")).not.toHaveAttribute("title", before!);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
@@ -254,7 +255,7 @@ test.describe("Composer on", () => {
     expect(consoleErrors).toEqual(["Failed to load resource: the server responded with a status of 409 (Conflict)"]);
     consoleErrors = [];
     // Running again confirms the new digest and starts.
-    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true }).click();
     await h.waitForState(task.id, "COMPLETED");
   });
 
@@ -265,11 +266,11 @@ test.describe("Composer on", () => {
     const proposal = page.getByRole("region", { name: "Composition preview" });
     const harness = proposal.locator('[data-stage="harness_model"]');
     await expect(harness.locator(".comp-chosen code").first()).toContainText(A);
-    await page.getByRole("region", { name: "Mission workspace" }).getByText("Routing evidence & advanced overrides", { exact: true }).click();
-    await page.getByRole("button", { name: `Compose on ${B} instead`, exact: true }).click();
+    await page.getByRole("region", { name: "Mission workspace" }).getByText("Choose another agent", { exact: true }).click();
+    await page.getByRole("button", { name: `Choose ${B}` }).click();
     await expect(harness.locator(".comp-chosen code").first()).toContainText(B);
     await expect(harness).toContainText("overridden by operator");
-    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed", exact: true }).click();
+    await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true }).click();
     await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");
@@ -285,9 +286,9 @@ test.describe("Composer on", () => {
     await shell.getByRole("button", { name: "Preview routing", exact: true }).click();
     await openTechnicalDetails(page);
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
-    await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
-    await expect(proposal.locator(".shell-parallel")).toContainText("start on routing only");
-    await expect(proposal.locator(".shell-parallel")).not.toContainText("each with an equal share");
+    await proposal.getByText("Choose another agent", { exact: true }).click();
+    await expect(proposal.getByRole("region", { name: "Several agents at once" })).toContainText("start without added skills or tools");
+    await expect(proposal.getByRole("region", { name: "Several agents at once" })).not.toContainText("equal share");
   });
 
   test("the Inspector's Composition section reads the same revision", async ({ context }) => {
@@ -387,11 +388,11 @@ test.describe("Composer off", () => {
     });
     await preview(page);
     const proposal = page.getByRole("region", { name: "Routing recommendation" });
-    await expect(proposal.getByText(/Composer is off for this workspace/)).toBeVisible();
+    await expect(proposal.getByText(/Adding skills and tools is off for this workspace/)).toBeVisible();
     await expect(proposal.locator(".comp-stage")).toHaveCount(0);
-    await proposal.getByText("Routing evidence & advanced overrides", { exact: true }).click();
-    await expect(proposal.locator(".shell-parallel")).toContainText("start on routing only");
-    await proposal.getByRole("button", { name: "Run recommended", exact: true }).click();
+    await proposal.getByText("Choose another agent", { exact: true }).click();
+    await expect(proposal.getByRole("region", { name: "Several agents at once" })).toContainText("start without added skills or tools");
+    await proposal.getByRole("button", { name: "Start", exact: true }).click();
     await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
     const task = h.built.tasks.list().find((t) => t.goal === GOAL)!;
     await h.waitForState(task.id, "COMPLETED");

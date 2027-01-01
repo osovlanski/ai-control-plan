@@ -230,7 +230,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
     await expect(recommendation.getByRole("heading", { name: /^Ready to send to Claude/ })).toBeVisible();
     const stored = () => rig.db.prepare("SELECT id FROM tasks WHERE goal = ?").get(goal) as { id: string } | undefined;
     expect(stored()).toBeUndefined();
-    await recommendation.getByRole("button", { name: "Run recommended", exact: true }).click();
+    await recommendation.getByRole("button", { name: "Start", exact: true }).click();
     await expect.poll(stored).toBeDefined();
     const mission = stored()!;
     const runs = () => rig.db.prepare("SELECT id FROM runs WHERE task_id = ?").all(mission.id);

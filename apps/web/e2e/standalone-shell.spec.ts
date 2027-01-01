@@ -38,10 +38,10 @@ test("Shell route creates the same mission, retains draft, and reconciles the tr
   await page.setViewportSize({ width: 1440, height: 1000 });
   await capture(page, "new-mission-desktop");
   await goal.press("Control+Enter");
-  await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   expect(h.built.tasks.list()).toEqual([]);
   await capture(page, "routing-preview");
-  await page.getByRole("button", { name: "Run recommended", exact: true }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   expect(h.built.tasks.list()).toHaveLength(1);
   const task = h.built.tasks.list()[0]!;

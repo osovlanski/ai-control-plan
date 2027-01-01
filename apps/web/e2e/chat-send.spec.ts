@@ -173,17 +173,16 @@ test("A preview leaves no mission behind, however often it is read; Run creates 
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
   const recommendation = page.getByRole("region", { name: "Routing recommendation" });
-  await expect(recommendation.getByRole("button", { name: "Run composed" })).toBeVisible();
+  await expect(recommendation.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   await shell.getByRole("button", { name: "Re-route" }).click();
-  await recommendation.locator(".shell-technical > summary").click();
-  await recommendation.getByText("Routing evidence & advanced overrides", { exact: true }).click();
-  await recommendation.getByRole("button", { name: `Compose on ${B} instead` }).click();
+  await recommendation.getByText("Choose another agent", { exact: true }).click();
+  await recommendation.getByRole("button", { name: `Choose ${B}` }).click();
   await expect(recommendation.getByRole("heading", { name: new RegExp(`^Ready to send to ${B}`) })).toBeVisible();
   expect(h.built.tasks.list()).toHaveLength(before);
   expect(writes).toEqual({ create: 0, start: 0 });
   await page.screenshot({ path: info.outputPath("preview-creates-nothing.png"), fullPage: true });
 
-  await recommendation.getByRole("button", { name: "Run composed" }).click();
+  await recommendation.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   const [task, ...others] = tasksWith("Move the database");
   expect(others).toEqual([]);
@@ -201,7 +200,7 @@ test("A lost answer is repeated as the same request: one mission from Run, one m
   const lost = await loseAnswers(page, 1);
   await goal.fill("Move the database");
   await shell.getByRole("button", { name: "Preview routing" }).click();
-  await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Run composed" }).click();
+  await page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: "Start", exact: true }).click();
   await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   expect(lost.answers).toBe(1);
   expect(tasksWith("Move the database")).toHaveLength(1);
@@ -249,20 +248,21 @@ test("When every repeat is lost too, the message says what happened and another 
 
 // The Missions "1+2" report (2026-12-22): the repo-less preview said "Composed" with a digest, and "Run composed"
 // answered a red "no composition revision for this start". The preview now says it cannot compose, and Run starts it.
-test("No repository: the preview says it cannot compose, and Run recommended starts it route-only", async ({ context }, info) => {
+test("No repository: the preview says it cannot compose, and Start runs it route-only", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
   await goal.fill("1+2");
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("No repository is selected");
-  // The route and composition fold under Technical details; the plain card above says enough to run.
+  // The plain card above says enough to run; what the plane recorded is folded.
   await proposal.locator(".shell-technical > summary").click();
+  await expect(proposal).toContainText("It starts with the agent alone, with no skills or tools added.");
+  await proposal.getByText("The whole record", { exact: true }).click();
   const composition = page.getByRole("region", { name: "Composition preview" });
   await expect(composition).toContainText("Not composed: skipped, no_repository");
-  await expect(proposal.getByRole("button", { name: "Run composed" })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("repo-less-preview.png"), fullPage: true });
-  await proposal.getByRole("button", { name: "Run recommended" }).click();
+  await proposal.getByRole("button", { name: "Start", exact: true }).click();
   await expect.poll(() => tasksWith("1+2").length).toBe(1);
   await h.waitForState(tasksWith("1+2")[0]!.id, "COMPLETED");
   await expect(shell.getByText("no composition revision for this start")).toHaveCount(0);
@@ -327,16 +327,17 @@ test("No repository, no place for questions and composer.requireRevision: asks f
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("ask-repo-phone.png") });
-  // Preview still shows where it would go. It says that nothing can start, and offers no Run button.
+  // Preview still shows where it would go. It says that nothing can start, and offers no Start button.
   await goal.fill("1+2 again");
   await expect(ask).toHaveCount(0);
   await page.getByRole("button", { name: "Preview routing" }).click();
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("heading", { name: /^Preview only: would go to / })).toBeVisible();
   await expect(proposal).toContainText("runs in a repository, and this one has none");
-  await expect(proposal.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  await expect(proposal.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
   await expect(proposal.getByRole("region", { name: "Composition preview" })).toBeHidden();
   await proposal.locator(".shell-technical > summary").click();
+  await proposal.getByText("The whole record", { exact: true }).click();
   await expect(proposal).toContainText("nothing to confirm: this did not compose");
   await goal.fill("1+2");
   await goal.press("Enter");
@@ -355,7 +356,7 @@ test("The preview names the model beside the agent, and an effort only when the 
   await goal.fill("Refactor the parser across modules");
   await pickRepository(shell, repo);
   await page.getByRole("button", { name: "Preview routing" }).click();
-  await expect(proposal.getByRole("button", { name: "Run composed" })).toBeVisible();
+  await expect(proposal.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   // The decision planned an effort, but this plane does not hand it over: it must not look decided.
   await expect(title).toHaveText(/^Ready to send to fake-a · \S+$/);
   await expect(proposal).toContainText("fake-a picks the effort when it starts.");
@@ -392,7 +393,7 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
   await goal.press("Enter");
   const proposal = page.getByRole("region", { name: "Routing recommendation" });
   await expect(proposal.getByRole("alert")).toContainText("billed per use");
-  await expect(proposal.getByRole("button", { name: /^Run (composed|recommended)$/ })).toBeVisible();
+  await expect(proposal.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   expect(tasksWith("Refactor the scheduler")).toHaveLength(0);
   expect(writes).toEqual({ create: 0, start: 0 });
   await page.screenshot({ path: info.outputPath("chat-send-paid.png"), fullPage: true });
@@ -414,7 +415,7 @@ test("A route that changed before the start stops at a preview and starts nothin
   expect(h.built.tasks.get(task!.id)!.state).toBe("CREATED");
   // Running the new route starts that same mission.
   await page.unroute("**/api/tasks/*/start");
-  await proposal.getByRole("button", { name: "Run composed" }).click();
+  await proposal.getByRole("button", { name: "Start", exact: true }).click();
   await h.waitForState(task!.id, "COMPLETED");
   expect(tasksWith("Tidy the CLI help text")).toHaveLength(1);
 });

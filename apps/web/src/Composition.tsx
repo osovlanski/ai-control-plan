@@ -286,8 +286,8 @@ function AttemptsTable({ attempts }: { attempts: CompositionAttempt[] }) {
 }
 
 /** What was added to the agent for this mission, by name. */
-function Given({ bound }: { bound: ReturnType<typeof boundRevisions> }) {
-  const given = [...new Map(bound.flatMap((b) => assetRows(b.revision.spec)).map((a) => [`${a.kind}:${a.id}`, a])).values()];
+export function Given({ specs }: { specs: readonly (AgentSpec | AgentSpecDraft)[] }) {
+  const given = [...new Map(specs.flatMap(assetRows).map((a) => [`${a.kind}:${a.id}`, a])).values()];
   if (!given.length) return <p>No skills or tools were added.</p>;
   return <ul className="tile-chips">{given.map((a) => <li key={`${a.kind}:${a.id}`}><b>{a.id}</b> <small>{GIVEN[a.kind]}</small></li>)}</ul>;
 }
@@ -393,7 +393,7 @@ export function CompositionPanel({ taskId, runs, refreshKey, brief = false }: {
   return (
     <div className="comp-panel">
       <h3>Added for this mission</h3>
-      {history.state === "ready" && budget.state === "ready" ? <Given bound={bound} />
+      {history.state === "ready" && budget.state === "ready" ? <Given specs={bound.map((b) => b.revision.spec)} />
         : <p role="status" className={reading ? undefined : "error"}>{reading ? "Reading…" : "This can't be read now."}</p>}
       <details className="task-fold"><summary>How it was put together</summary><div className="task-fold-body">{record}</div></details>
     </div>

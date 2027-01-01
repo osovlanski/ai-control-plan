@@ -35,7 +35,7 @@ test("disable reaches routing with its reason, re-enable clears only the overlay
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Missions", exact: true }).click();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Check the disabled runtime is skipped");
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();
-  await page.getByRole("button", { name: "Run recommended", exact: true }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page).toHaveURL(/#\/shell\/[\w-]+$/);
   // Orbit's Details show the router's decision for the mission.
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();

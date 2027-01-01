@@ -174,6 +174,13 @@ stays on its own branch. From then on the page tells the kept one: its answer, i
 stands in the Changes tile. A mission that one agent took over from another has two runs and no choice, so it shows none of this.
 Pictures: [compared-results](assets/compared-results/README.md).
 
+**Before a mission starts.** A preview is one glass card, the same for every agent: who would run it and on which model, a vessel
+with what is left of its limit, and **Start**. Two rows are folded under it. **Choose another agent** lists everyone the plane looked
+at, with what each has left or why it can't take the mission, in plain words (`cantRun` in `launch-choice.ts`); several at once, as a
+comparison or a race, is there too. **How it was put together** says why this agent and this model, and which skills and tools are
+added; the rule, the plane's own reasons and the six stages with their digests are in **The whole record** inside it. When nobody can
+take the mission, the list of reasons is open. Pictures: [before-a-start](assets/before-a-start/README.md).
+
 **Open all** (`#/missions/:taskId`, where the notifier's and the MCP's links lead) holds everything: a waiting request
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
 open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.
