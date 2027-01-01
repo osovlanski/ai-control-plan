@@ -26,6 +26,9 @@ const sizes = [["desktop", 1440, 900], ["phone", 390, 844]] as const;
 
 test("a mission at a limit says when it continues, in the chat, the list and Home, and says so when it stopped trying", async ({ context }, info) => {
   const id = await park("Add a weekly summary page to Zuzim");
+  // Simulate fresh capacity before the second start. The first mission keeps its scheduled wait.
+  h.built.cooldowns.clear(CLAUDE);
+  h.db.prepare("DELETE FROM quota_snapshots WHERE assistant_id = ?").run(CLAUDE);
   await park("Clean up old branches");
   const wait = h.built.scheduler.condition(id)!;
   expect(wait).toMatchObject({ kind: "quota", state: "active" });

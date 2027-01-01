@@ -293,7 +293,7 @@ export class ComposerService implements DispatchComposer {
       explanation,
       binding: new StartBinding(this, {
         taskId, origin: START_ORIGIN, routingDecisionId, inputsDigest, compositionDigest: result.compositionDigest,
-        required: this.config.composer.requireRevision || overrides?.policy?.budget?.max_runtime_ms !== undefined,
+        required: this.config.composer.requireRevision || needsBoundOverride(overrides),
         specDraft: result.specDraft, decision: result.decision, bundle: rendered, ...(baseCommit !== undefined ? { baseCommit } : {}), shadow: shadowSource(composed),
       }),
     };
@@ -788,6 +788,11 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const MAX_LIST = 128;
 const MAX_STRING = 256;
+
+/** A route-only start cannot carry these user requirements through a rebind. */
+export function needsBoundOverride(overrides?: ComposerOverrides): boolean {
+  return !!(overrides?.policy || overrides?.intent || overrides?.harness_model?.model || overrides?.assets || overrides?.context);
+}
 
 /**
  * Parses the compose body's `overrides`. Shape only: unknown keys and wrong types are a 400 here;

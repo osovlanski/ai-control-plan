@@ -102,7 +102,7 @@ import { InstalledVersionReader, type InstalledVersionDeps } from "./modules/ins
 import { WaitingPullRequestsReader, type WaitingDeps } from "./modules/waiting-pull-requests.js";
 import { AutopilotRestore, detectRestore, RestoreRefused } from "./modules/autopilot-restore.js";
 import { registerAutopilotStateRoute } from "./modules/autopilot-state.js";
-import { ComposerService, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
+import { ComposerService, needsBoundOverride, parseOverrides, type StartAttempt, type StartBinding } from "./modules/composer/service.js";
 import { createValsSource } from "./modules/vals-benchmarks.js";
 import { createArtificialAnalysisSource } from "./modules/artificial-analysis.js";
 import { QuotaProjection } from "./modules/quota.js";
@@ -2125,7 +2125,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     const digest = typeof compositionDigest === "string" ? compositionDigest : confirmedDigest;
     const required = config.composer.requireRevision || orchestrator.requiresProfile(taskId, assistantId as string | undefined);
-    const runtimeOverride = overrides?.policy?.budget?.max_runtime_ms !== undefined;
+    const boundOverride = needsBoundOverride(overrides);
     const noRevision = (attempt: object, reason: string, extra: object = {}) => fail(422, {
       error: "no composition revision for this start", reason, composition: attempt, ...extra,
     });
@@ -2160,7 +2160,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         return fail(409, { error: "the composition changed since it was previewed", reason: "composition_drift", preview: started.preview });
       }
       if (started.kind === "no_candidate") return fail(422, { error: "No eligible assistant", reason: "no_eligible_assistant", explanation: started.explanation, composition: started.attempt });
-      if (started.kind === "route_only" && (required || runtimeOverride || overrides?.policy || overrides?.intent ||
+      if (started.kind === "route_only" && (required || boundOverride ||
         started.attempt.reason === "policy_unenforceable" || orchestrator.requiresProfile(taskId, started.assistantId))) return noRevision(started.attempt, started.attempt.reason ?? "no_revision", { explanation: started.explanation });
       chosen = started.assistantId;
       routingDecisionId = started.routingDecisionId;
@@ -2170,8 +2170,8 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     const actualDigest = binding ? binding.compositionDigest : null;
     if (!confirmMatches(guard.confirm, chosen, actualDigest)) return routeChanged(taskId);
-    // A queued override must only run if recomposition reproduces the tight cap.
-    if (runtimeOverride && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
+    // A queued override must not be lost if the grant recomposes without it.
+    if (boundOverride && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
     return launch(taskId, chosen as AssistantId, routingDecisionId, () => ({ explanation, composition: binding?.attempt ?? attempt ?? null }), guard, binding);
   };
 

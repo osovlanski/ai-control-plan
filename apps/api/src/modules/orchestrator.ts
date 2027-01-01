@@ -73,7 +73,7 @@ import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { openFix } from "./result-decisions.js";
 import { taskKindOf } from "./telemetry.js";
-import { approvalFloor, needsProfile, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
+import { approvalFloor, needsProfile, selectorOffers, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
 import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
@@ -346,11 +346,17 @@ export class Orchestrator {
   estimateSnapshots?: { recordAtStart(runId: string, taskId: string, assistantId: string): unknown };
   /** K11 thresholds and task-level bounds; injectable for deterministic tests. */
   contextPolicy?: ContextPolicy;
-  /**
-   * The requested model SELECTOR for a task — the operator's immutable intent,
-   * never re-derived from today's catalog (I-M5). A recovery / scheduler wake of
-   * the same dispatch reuses the committed request instead of calling this.
-   */
+  /** Validate immutable user intent against live offers without substituting a different model. */
+  private assertPinOwners(model: string, targets: AssistantId[], lane: "agent" | "plane"): void {
+    const { owners, catalogs } = selectorOffers(this.config, this.registry.list(), lane, this.now(), model);
+    for (const id of targets) {
+      if (owners.size && !owners.has(id)) throw new Error(`${id} does not advertise the explicit selector ${model}`);
+      const catalog = catalogs.get(id);
+      const refusal = catalog && unavailableModel(catalog, model);
+      if (refusal) throw new Error(refusal);
+    }
+  }
+
   /**
    * The selector this run will REQUEST (CR-33), and which rule chose it. One order, the same
    * `pickModel` the composer's stage 2 uses (decision D2: the task's override wins everywhere):
@@ -381,6 +387,7 @@ export class Orchestrator {
   private requestedModel(taskId: string, assistantId?: AssistantId, routingDecisionRef?: string, compositionRevisionId?: string): LaunchModel | undefined {
     const row = this.tasks.get(taskId);
     const taskOverride = row ? (JSON.parse(row.intent_json) as TaskIntent).overrides?.model : undefined;
+    if (taskOverride && assistantId) this.assertPinOwners(taskOverride, [assistantId], row?.run_as === "agent" ? "agent" : "plane");
     const routeModels = this.routeModels(taskId, assistantId, routingDecisionRef);
     const applied = routeModels?.applied;
     // A task override outranks the revision, so an unoffered revision model does not refuse it.
@@ -2964,6 +2971,8 @@ export class Orchestrator {
 
     // With the composer on, every candidate composes its own revision before anything starts, so
     // a blocked candidate (no budget left, requireRevision) starts none and leaves the task fresh.
+    const pin = (JSON.parse(row.intent_json) as TaskIntent).overrides?.model;
+    if (pin) this.assertPinOwners(pin, assistantIds, row.run_as === "agent" ? "agent" : "plane");
     const unbindable = this.parallelUnbindable(taskId);
     if (!this.dispatchComposer) this.assertRevision(taskId, false);
     if ((!this.dispatchComposer || unbindable) && assistantIds.some(id => this.requiresProfile(taskId, id))) {

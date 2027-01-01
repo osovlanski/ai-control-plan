@@ -1458,6 +1458,13 @@ export class Scheduler {
       // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
       this.repark(dispatch, 'assistant_disabled'); return;
     }
+    // A crash can leave a held grant that never returns through the resource queue.
+    // Do not prepare a provider session while that grant's destination is exhausted.
+    if (!bound && routed.explanation.chosen && windowRecheckDepsOf(this.d.db)?.quota(routed.explanation.chosen)) {
+      if (this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'quota_exhausted', 'intervention_required');
+      else this.repark(dispatch, 'quota_exhausted');
+      return;
+    }
     if (staleRequest) {
       // The request's id is this dispatch's, so a successor dispatch writes the new one. What a person confirmed is not swapped.
       if (this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'composition_changed', 'intervention_required');

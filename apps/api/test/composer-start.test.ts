@@ -20,6 +20,7 @@ import { assembleBundle, fileDigest, type BundleRequest } from "../src/bundle-co
 import { validateAgentSpec, validateCompositionDecision } from "../src/composition-contract.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
+import { BundledComposition } from "../src/modules/bundle-request.js";
 import { composedExecutionPolicy } from "../src/modules/harness/control-plane-bridge.js";
 import type { PreviewResponse } from "../src/modules/composer/service.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER, type RegistryAsset } from "../src/registry-contract.js";
@@ -578,6 +579,20 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect({ routing: count("routing_decisions"), attempts: count("composition_attempts"), runs: count("runs"), specs: count("agent_specs") })
       .toEqual({ routing: 0, attempts: 0, runs: 0, specs: 0 });
     expect(built!.tasks.get(id)!.state).toBe("CREATED");
+  });
+
+  it("does not discard a read-only override when the rendered bundle cannot bind", async () => {
+    await boot({ approvalMode: "auto-approve" });
+    const id = task("Add a typed helper to the parser module");
+    const persist = vi.spyOn(BundledComposition.prototype, "persistRendered").mockReturnValueOnce({
+      ok: false, reason: "composition_rejected", detail: "test rejection",
+    });
+    try {
+      const res = await start(id, { overrides: { policy: { permission: "read-only" } } });
+      expect(res.body.error).toContain("composition_rejected");
+      expect(count("execution_requests")).toBe(0);
+      expect(count("runs")).toBe(0);
+    } finally { persist.mockRestore(); }
   });
 
   it("starts with the same override the preview carried, and the override is in the persisted decision", async () => {

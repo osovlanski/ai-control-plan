@@ -149,6 +149,10 @@ describe("a clear task with the rule on", () => {
     expect(route("sonnet")).toBe(ID);
     expect(route("gpt-6.2-sol", ID)).toBeFalsy();
     expect(route("private-alias", ID)).toBe(ID);
+    const id = task("Explain the code", { overrides: { model: "gpt-6.2-sol" } });
+    await expect(rig!.built.orchestrator.startParallel(id, [ID, CODEX] as never, "compare")).rejects.toThrow("does not advertise");
+    expect(stateOf(id).state).toBe("CREATED");
+    expect(started).toHaveLength(0);
   });
 
   it("works with the small-task rule off, and each can be off alone", async () => {
@@ -640,6 +644,14 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     }, holder);
     await done(id);
     expect(started.map(s => [s.assistant, s.model])).toEqual([[ID, "opus"]]);
+    await expect.poll(() => claims(id)).toBe(0);
+  });
+
+  it("holds a queued read-only override when the new composition would drop it", async () => {
+    const { holder, id } = await queued({ overrides: { policy: { permission: "read-only" } } });
+    await restart(() => {}, holder);
+    await expect.poll(() => stateOf(id), { timeout: 25_000 }).toEqual({ state: "WAITING_INPUT", pause: "intervention_required" });
+    expect(started).toHaveLength(0);
     await expect.poll(() => claims(id)).toBe(0);
   });
 

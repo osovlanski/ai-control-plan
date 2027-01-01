@@ -33,6 +33,17 @@ export function needsProfile(config: ResolvedConfig, intent: TaskIntent, assista
   return !!intent.requirements?.appId || (!!assistantId && config.assistants[assistantId]?.options?.profiledCodex === true);
 }
 
+/** Share selector ownership between ranking and launches that bypass ranking (compare and race).
+ * A private alias absent from all manifests and catalogs remains subject to the target catalog. */
+export function selectorOffers(config: ResolvedConfig, assistants: ReturnType<Registry["list"]>, lane: "agent" | "plane", now: Date, selector?: string) {
+  const catalogs = new Map(assistants.map(a => [a.id, freshAccountCatalog(config, a.id, lane, now)]));
+  const owners = new Set<string>();
+  if (selector) for (const a of assistants) {
+    if (a.manifestParsed?.core.models.some(model => model.id === selector) || catalogs.get(a.id)?.models.includes(selector)) owners.add(a.id);
+  }
+  return { catalogs, owners };
+}
+
 export function sizePolicy(config: ResolvedConfig) {
   return {
     appliedJudge: config.decisions?.sites["task-classifier"].mode === "applied",
@@ -402,11 +413,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
   if (deps.config.composer.enabled && options.risk) approval = stricterApproval(approval, deps.config.composer.policy.riskPermission[options.risk] ?? approval);
   if (options.approvalMode) approval = stricterApproval(approval, options.approvalMode);
   const assistants = deps.registry.list();
-  const catalogs = new Map(assistants.map(a => [a.id, freshAccountCatalog(deps.config, a.id, lane, now)]));
-  // A known selector constrains the provider even without account evidence.
-  // An unadvertised private alias still follows the existing catalog rules.
-  const advertised = requested !== undefined && assistants.some(a =>
-    a.manifestParsed?.core.models.some(model => model.id === requested) || catalogs.get(a.id)?.models.includes(requested));
+  const { catalogs, owners } = selectorOffers(deps.config, assistants, lane, now, requested);
   const knownUnavailable = requested !== undefined && assistants.some(a => {
     const catalog = catalogs.get(a.id);
     return a.enabled === 1 && a.operator_state !== 'disabled' && catalog && unavailableModel(catalog, requested);
@@ -438,8 +445,7 @@ export function routeInputs(deps: RouteDeps, taskId: string, origin: RouteOrigin
         policyFailures.push(`runtime cannot use the required app ${appId}`);
       }
     }
-    if ((advertised || costPolicy || knownUnavailable) && requested &&
-      !manifest?.core.models.some(model => model.id === requested) && !catalog?.models.includes(requested)) {
+    if ((owners.size || costPolicy || knownUnavailable) && requested && !owners.has(a.id)) {
       policyFailures.push(`runtime does not advertise the explicit selector ${requested}`);
     }
     if (costPolicy) {
