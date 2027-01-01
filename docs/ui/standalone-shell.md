@@ -178,6 +178,18 @@ Pictures: [compared-results](assets/compared-results/README.md).
 first, the answer, every step in its exact order as one glass tube with a piece as long as the step took, every chapter
 open, and six tiles with the numbers, the raw log, the checks, the routing and the setup. The tiles are closed until pressed.
 
+Above the tiles stands what has to be known now, in the look and the words of the chat. The state is the chat's ("Waiting",
+"Approval required"), never the plane's code. A mission that waits says why and when it goes on, in one sentence for every kind
+of wait (`waitLine` in `orbital.ts`): a limit and whose it is, a time, another mission with a link to it, a free place to run.
+**Run now** is beside that sentence, and what the scheduler recorded is folded under it. What the plane says while the page is
+open, such as a handover, is one line with the agents' names. A mission that stopped has the same reason and the same step as in
+its chat.
+
+A mission in parts is a thread of glass: a plan shows what each part does and who would do it, and a part that exists has a bead in
+the colour of its state, as in the Orbit. The mission's state then reads "In parts", with how many are done. Why each agent was
+chosen is folded as **Why these agents**. A part that was held says so in its own place, with **Start it anyway**. Pictures:
+[mission-parts-and-waits](assets/mission-parts-and-waits/README.md).
+
 What opens under a tile (`MissionPanels.tsx`) says first what a person asks, in the words of the chat and with the same lines for
 every agent: where the time went, the files by name and what is still to do, what each check said and what a reviewer wants
 changed, the tokens and what each limit had left, who worked on it and why, the repository and what was added to the agent. The

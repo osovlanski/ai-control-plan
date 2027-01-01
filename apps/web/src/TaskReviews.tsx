@@ -12,7 +12,7 @@ import { agentName } from "./agent-name.js";
 import checkPicture from "./assets/chapters/check.webp";
 import failPicture from "./assets/chapters/fail.webp";
 import lookPicture from "./assets/chapters/look.webp";
-import { Button, StateBadge } from "./ui.jsx";
+import { Button, MissionState } from "./ui.jsx";
 
 /** A round takes minutes and changes nothing on this mission, so it is re-read slowly, and only while one runs. */
 const ROUND_POLL_MS = 10_000;
@@ -117,7 +117,7 @@ function ReviewItem({ r, onStarted }: { r: TaskReview; onStarted?: () => void })
           <small>{f.file ? <code>{f.file}{f.line ? `:${f.line}` : ""}</code> : null}{f.file ? " · " : ""}{f.id} · {f.evidence}</small>
         </li>
       ))}</ul>}
-      {r.fix && <p>Fix mission <Mission id={r.fix.taskId} /> <StateBadge state={r.fix.state} /></p>}
+      {r.fix && <p>Fix mission <Mission id={r.fix.taskId} /> <MissionState state={r.fix.state} /></p>}
       {r.canFix && onStarted && <StartRound label="Fix the findings" onStarted={onStarted}
         note={`Starts a new mission from commit ${r.reviewedSha.slice(0, 12)} with this review's blocking and major findings. ${r.implementers.at(-1) ?? "An agent"} fixes its own work. It changes files and uses that agent's quota.`}
         run={(assistantId) => api.startReviewFix(r.targetTaskId, r.id, assistantId)} />}

@@ -30,7 +30,7 @@ test("the next part waits, says why, and starts only when its owner says so", as
   await parts.getByRole("button", { name: "Start the first part" }).click();
   await parts.getByRole("button", { name: "Confirm start" }).click();
 
-  await expect(parts).toContainText("Not started: the part before it finished without changing any file.", { timeout: 30_000 });
+  await expect(parts).toContainText("It did not start. The part before it finished without changing any file.", { timeout: 30_000 });
   const runs = () => (h.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n;
   expect(runs()).toBe(1);
   await page.screenshot({ path: info.outputPath("held-list.png"), fullPage: true });

@@ -2,7 +2,9 @@ import { goalTitle } from "./goal-title.js";
 import { MISSION_IDEAS_PATH } from "./shell/routes.js";
 import { ApprovalCard, type ApprovalAnswer } from "./shell/ApprovalCard.js";
 import { ComparedResults } from "./shell/ComparedResults.js";
-import { DecisionCard } from "./shell/DecisionCard.js";
+import { DecisionCard, PauseNote } from "./shell/DecisionCard.js";
+import { MissionNote } from "./shell/MissionNote.js";
+import { agentName } from "./agent-name.js";
 import { isCompared } from "./shell/compared.js";
 import { missionDecision } from "./shell/mission-decision.js";
 import { FoldedRequest, RichText } from "./shell/RichText.js";
@@ -16,7 +18,7 @@ import { AgentPanel, ChangesPanel, ChecksPanel, Fold, SetupPanel, TimePanel, Usa
 import { Restart, namesRestartRoute, useRestartOffered } from "./Restart.js";
 import { WaitingSummary } from "./WaitingSummary.js";
 import { failureWhy, useRunResult } from "./failure-why.js";
-import { HeldPart } from "./HeldPart.js";
+import { HeldPart, isHeldPart } from "./HeldPart.js";
 import { TaskPlan } from "./TaskPlan.js";
 import { TaskReviews } from "./TaskReviews.js";
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -30,7 +32,7 @@ import {
   type TaskEvent,
 } from "./api.js";
 import { CompositionPanel } from "./Composition.js";
-import { Button, Card, StateBadge, tint, tokens } from "./ui.jsx";
+import { Button, MissionState } from "./ui.jsx";
 import { apiUrl } from "./api-origin.js";
 import { latestRunVerification } from "./orbital.js";
 
@@ -352,17 +354,22 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
   const verification = latestRunVerification(events, other ? null : detail.verification, lastRun?.id);
   const waits = missionDecision(detail, verification);
   const result = waits?.kind === "result" && !approval ? waits : null;
+  // A part that was held has its own note, a choice between two results stands below, and this page is where a budget is read.
+  const paused = waits?.kind === "pause" && !approval && !isHeldPart(detail) && waits.step !== "compare" ? { ...waits, step: waits.step === "details" || (waits.step === "restart" && restartOffered) ? null : waits.step } : null;
+  const parts = state === "CREATED" && !!detail.subtaskIds?.length;
   // A result that waits for its owner is finished work: the agent is through with it.
   const finished = FINISHED.has(state);
   const told = finished || !!result;
-  const reply = chatTurn(other ? events.filter(e => e.run_id === lastRun?.id) : events, told).reply?.text;
+  // Once a result was kept, the steps and the chapters are of the run that made it, like the answer.
+  const own = other ? events.filter(e => e.run_id === lastRun?.id) : events;
+  const reply = chatTurn(own, told).reply?.text;
   const tiles = missionTiles({ detail: other ? { ...detail, verification: null, runs: [...detail.runs.filter(r => r !== lastRun), lastRun!] } : detail, events, verification, chosen: routing.at(-1)?.chosen });
   const checks = tiles.find(t => t.name === "Checks");
   const open = tiles.find(t => t.name === tab);
   const spent = timeSpent(events, detail.runs);
   const refreshKey = `${state}:${detail.runs.length}`;
-  const steps = liveSteps(events, told);
-  const chapters = missionChapters({ steps, events, verification: told ? verification : null, summary: told && !other ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
+  const steps = liveSteps(own, told);
+  const chapters = missionChapters({ steps, events: own, verification: told ? verification : null, summary: told && !other ? detail.verification : null, pending: approval ? 1 : 0, answers: detail.approvalAnswers });
   const failure = state === "FAILED" ? failureWhy(failedResult, events, lastRun?.id, detail.attachedApps) : null;
   const title = goalTitle(detail.goal);
   // A comparison that waits for a choice is the person's next step, so it isn't left inside a tile.
@@ -385,11 +392,8 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
       <div className="task-detail-toolbar">
         <Button variant="secondary" onClick={onBack}>Back to chat</Button>
         <h2 className="task-detail-title" dir="auto">{title}</h2>
-        <StateBadge state={state} />
+        <MissionState state={approval ? "AWAITING_APPROVAL" : state} label={parts ? "In parts" : undefined} />
         {restartControl}
-        {state === "WAITING_RESOURCE" && detail.wait && (
-          <Button disabled={busy} onClick={() => act(api.runNow(taskId, detail.wait!.generation))}>Run now</Button>
-        )}
         {(detail.active || state === "WAITING_RESOURCE" || state === "ROUTING") && (
           <Button variant="danger" onClick={() => void api.cancel(taskId).then(refresh)}>Cancel</Button>
         )}
@@ -409,36 +413,25 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
         <a href={`#/${MISSION_IDEAS_PATH}/${encodeURIComponent(detail.sourceIdea.ideaId)}`}>Source idea</a>
         {" · Revision "}{detail.sourceIdea.revision}
       </p>}
-      {state === "WAITING_RESOURCE" && detail?.wait && (
-        <WaitingSummary wait={detail.wait} enabled={detail.schedulerEnabled !== false} />
+      {state === "WAITING_RESOURCE" && detail.wait && (
+        <WaitingSummary wait={detail.wait} enabled={detail.schedulerEnabled !== false} started={detail.runs.length > 0} resourceWait={detail.resourceWait}>
+          <Button variant="secondary" disabled={busy} onClick={() => act(api.runNow(taskId, detail.wait!.generation))}>Run now</Button>
+        </WaitingSummary>
       )}
+      {paused && <PauseNote task={detail} pause={paused} href={`#/missions/${encodeURIComponent(taskId)}`} onChanged={refresh} />}
 
       {sessionActionError && <p role="alert">{sessionActionError}{namesRestartRoute(sessionActionError) && <> {restartControl}</>}</p>}
       {notices.map((n, i) => (
-        <Card
-          key={i}
-          style={{
-            borderColor: n.level === "warn" ? tokens.warn : tokens.accent,
-            background: tint(n.level === "warn" ? tokens.warn : tokens.accent, 5),
-            marginBottom: "0.6rem",
-            padding: "0.65rem 0.9rem",
-          }}
-        >
-          <span style={{ fontSize: "0.88rem" }}>
-            <strong>{n.level === "warn" ? "Failover" : "Handoff"}</strong> · {n.text}
-          </span>
-        </Card>
+        <MissionNote key={i} sign={n.level === "warn" ? "you" : "said"} rest={withNames(n.text, detail.runs.map(r => r.assistant_id))} />
       ))}
 
       {approvalNote && <p role="status" className="muted">{approvalNote}</p>}
       {approval && (
-        <Card style={{ borderColor: tokens.warn, background: tint(tokens.warn, 5), marginBottom: "1rem" }}>
-          <div ref={approvalCard} tabIndex={-1} role="group" aria-label="Approval requested">
-            <ApprovalCard key={approval.requestId} event={requestOf(approval.requestId) ?? { summary: approval.summary, payload: null }}
-              assistantId={requestOf(approval.requestId)?.assistant_id} rememberable={approval.rememberable}
-              busy={answering === approval.requestId} onAnswer={answer => void respond(approval.requestId, answer)} />
-          </div>
-        </Card>
+        <div ref={approvalCard} tabIndex={-1} className="shell-approval" role="group" aria-label="Approval requested">
+          <ApprovalCard key={approval.requestId} event={requestOf(approval.requestId) ?? { summary: approval.summary, payload: null }}
+            assistantId={requestOf(approval.requestId)?.assistant_id} rememberable={approval.rememberable}
+            busy={answering === approval.requestId} onAnswer={answer => void respond(approval.requestId, answer)} />
+        </div>
       )}
 
       {compared && !compared.decided && comparisonView}
@@ -483,6 +476,9 @@ export function TaskDetail({ taskId, onBack, focusApproval = false }: { taskId: 
     </div>
   );
 }
+
+/** The plane writes an agent's id in its messages; people know it by name. */
+const withNames = (text: string, ids: readonly string[]) => [...new Set(ids)].reduce((said, id) => said.replaceAll(id, agentName(id)), text);
 
 function MoreActions({ children }: { children: ReactNode }) {
   const menu = useRef<HTMLDetailsElement>(null);

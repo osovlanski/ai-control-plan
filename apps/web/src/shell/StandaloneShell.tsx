@@ -5,10 +5,11 @@ import { useBoard } from "../board/useBoard.js";
 import { POLL_MS, startPolling } from "../board/poll.js";
 import { useMissionSnapshot } from "../board/useMissionSnapshot.js";
 import { executionRead, missionState, type Mission } from "../board/execution.js";
-import { contextPercent, describeState, latestRunVerification, observedModel, pausedLine, type PausedLine } from "../orbital.js";
+import { contextPercent, describeState, latestRunVerification, observedModel, pausedLine, waitLine, type PausedLine } from "../orbital.js";
 import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { PauseNote } from "./DecisionCard.js";
+import { MissionNote } from "./MissionNote.js";
 import { missionDecision } from "./mission-decision.js";
 import { FINISHED, agentName, takeover } from "./chat-turn.js";
 import { agentWhy, decisionOf, howRows, modelLine, whyLine } from "./how-facts.js";
@@ -21,7 +22,7 @@ import { ChatTurns, useChatThread } from "./ChatThread.js";
 import { FINISHED_STATES } from "../chat-send.js";
 import { FollowUpComposer } from "./FollowUpComposer.js";
 import { DeliveryCommands, DeliveryStatus, useDeliveryCommand } from "./delivery.js";
-import { api, type SessionInput } from "../api.js";
+import { api, type SessionInput, type TaskDetail } from "../api.js";
 
 const destination = (id: string) => `#/shell/${encodeURIComponent(id)}`;
 
@@ -132,7 +133,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
           {waits?.kind === "pause" ? <PauseNote task={detail} pause={waits} href={controls} onChanged={onChanged} />
             : waits ? null
             : paused ? <PausedNote paused={paused} />
-            : detail.wait && !finished && !detail.active && <p className="shell-chat-note tone-resource" role="status">Waiting: {detail.wait.reason}</p>}
+            : detail.wait && !finished && !detail.active && <WaitNote detail={detail} />}
           <FollowTrack taskId={detail.id} state={detail.state} changed={detail.envelope?.artifacts?.changedFiles?.length ?? 0} />
         </div>
         <ChatTurns read={chat} taskId={detail.id} part="after" href={destination} />
@@ -151,11 +152,15 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   </div>;
 }
 
+/** Why a mission that is not at a limit waits for its turn. */
+function WaitNote({ detail }: { detail: Pick<TaskDetail, "wait" | "runs" | "schedulerEnabled" | "resourceWait"> }) {
+  const { lead, rest } = waitLine(detail.wait!, { enabled: detail.schedulerEnabled !== false, started: detail.runs.length > 0, resourceWait: detail.resourceWait });
+  return <MissionNote sign="wait" lead={lead} rest={rest} />;
+}
+
 /** Why a mission stopped at a limit and when it continues, or that it needs you. */
 function PausedNote({ paused }: { paused: PausedLine }) {
-  return <p className={`shell-chat-paused tone-${paused.row ? "neutral" : "human"}`} role="status">
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={paused.row ? "M12 7v5l3 2M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0" : "M12 7v6M12 17h.01M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0"} /></svg>
-    <span><b>{paused.lead}</b> {paused.rest}</span></p>;
+  return <MissionNote sign={paused.row ? "wait" : "you"} lead={paused.lead} rest={paused.rest} />;
 }
 
 /**
