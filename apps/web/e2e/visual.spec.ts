@@ -207,7 +207,8 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");
   await page.getByRole("button", { name: "Preview routing" }).click();
   const routePreview = page.getByRole("region", { name: "Routing recommendation" });
-  await expect(routePreview.getByRole("heading", { name: /Ready to send to/ })).toBeVisible();
+  await expect(routePreview.getByRole("heading", { name: "No agent can take this yet" })).toBeVisible();
+  await expect(routePreview.getByRole("button", { name: /^Run / })).toHaveCount(0);
   // A preview is read-only. There is no stored mission to fetch until Run.
   expect(built.tasks.list().some(t => t.goal === "Audit the retry policy for idempotency")).toBe(false);
   await shot("7-inline-preview", page);
@@ -216,7 +217,7 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await page.getByRole("navigation", { name: "System" }).getByRole("link", { name: "Overview", exact: true }).click();
   await select(quota);
   await page.getByRole("button", { name: /Open full controls/ }).click();
-  await expect(page.getByRole("heading", { name: quota })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("heading", { name: built.tasks.get(quota)!.goal })).toBeVisible();
   await shot("8-task-detail", page);
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(agentsTitle(page)).not.toHaveText("Reading agents…");

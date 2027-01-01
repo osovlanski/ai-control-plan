@@ -2277,3 +2277,7 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 - API 2.87, no migration. When every check at the pushed commit passed, the plane marks its own draft ready (`markReady` in `modules/publications.ts`, GitHub's GraphQL API, with the token that pushes) and it is the owner's turn. It never merges. The mark is recorded before it is sent, once for each commit: a draft that the owner put back stays a draft (`still_draft`), and so does one that this key may not mark.
 - While a followed mission waits for its owner, its row in `GET /api/tasks` carries `follow`, and `need` names the reason and the commit. So Home, the count in the top bar, Later and the notifier treat it like any mission that needs you. The task stage contract did not change.
 - On Home a mission and its pull request are one thing: the pull request's own card replaces the mission's once the list of waiting pull requests has it, and Later on it puts off the mission.
+
+## 2027-01-01: Optional composition and explicit requirements (PROPOSED)
+
+The optional-revision fallback previously treated an unenforceable approval like an unavailable renderer. API 2.88 keeps the risk floor even without a renderer and refuses an unmet permission. A named app is a durable requirement for both halves of the approved pair. Native Codex currently relays no MCP approval, so a package with no reviewed callable tools cannot qualify. This grants no further tool permissions. The bilingual tag candidate stays in evaluation.

@@ -1,0 +1,12 @@
+{"id":"typo","band":"ordinary","coding":true,"en":"Fix the misspelled heading in cart.tsx. Keep the event names.","he":"תקן את שגיאת הכתיב בכותרת בקובץ העגלה בלי לשנות שמות אירועים."}
+{"id":"delimiter","band":"ordinary","coding":true,"mixed":"תקן את הבאג בפונקציית החיבור joinLabels כשאחד השמות ריק.","en":"When either label is empty, fix joinLabels so it omits the separator."}
+{"id":"caption","band":"ordinary","coding":false,"he":"נסח כותרת קצרה לטבלה שמסכמת משלוחים שבוטלו.","mixed":"כתוב כותרת קצרה לטבלת cancelled deliveries."}
+{"id":"explanation","band":"ordinary","coding":false,"he":"הסבר למה לחיצה כפולה יכולה לגרום לשליחת טופס פעמיים בלי לשנות קוד.","en":"Explain why a double click can submit a form twice. Leave the code alone."}
+{"id":"ledger","band":"hard","coding":false,"en":"Design a migration across two ledgers with out-of-order events, crash recovery and a rollback proof.","mixed":"תכנן מעבר בין שני ledgers עם אירועים שמגיעים בסדר שונה, התאוששות והוכחת rollback."}
+{"id":"lease","band":"hard","coding":true,"mixed":"תקן את הבאג ב-worker שמחייב פעמיים אחרי אובדן lease וקריסה בין שתי כתיבות.","he":"תקן את הבאג בחיוב כפול אחרי אובדן חכירה וקריסה בין שתי כתיבות."}
+{"id":"rbac","band":"hard","coding":false,"en":"Audit the authorization boundary across nested groups and cached grants after a membership revocation.","he":"סקור את גבול ההרשאות אחרי ביטול חברות בקבוצה מקוננת כשההרשאות שמורות במטמון."}
+{"id":"cutover","band":"hard","coding":false,"mixed":"תכנן מעבר של שלושה shards בלי השבתה ובדוק מה קורה כשאזור שלם נופל.","en":"Design a zero downtime cutover of three shards and analyze a regional outage."}
+{"id":"shelf","band":"capability","coding":false,"app":"diy","tool":"diy.plan_project","he":"השתמש בסוכן עשה זאת בעצמך כדי לתכנן מדף צף לקיר גבס בחדר העבודה.","mixed":"תכנן עם DIY מדף צף על קיר גבס בחדר העבודה."}
+{"id":"spend","band":"capability","coding":false,"app":"zuzim","tool":"zuzim.spending_summary","en":"Use Zuzim to summarize transport expenses for the previous quarter.","he":"סכם בעזרת זוזים את הוצאות התחבורה של הרבעון הקודם."}
+{"id":"applications","band":"capability","coding":false,"app":"career","tool":"career.list_applications","mixed":"הצג את המועמדויות הפתוחות דרך Career ללא שינוי ברשומות.","en":"List open applications with Career, without updating any records."}
+{"id":"profile","band":"capability","coding":false,"app":"career","tool":"career.save_profile","mixed":"שמור את שם התפקיד החדש בפרופיל של Career אחרי אישור.","he":"אחרי אישור שמור את התפקיד החדש בפרופיל הקריירה."}

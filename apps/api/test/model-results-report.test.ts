@@ -318,6 +318,16 @@ describe("the model results report", () => {
     copy("runs", { ...first, id: "review-run", task_id: review, execution_request_id: null, dispatch_id: null });
     const after = buildModelResultsReport(db, rig!.config);
     expect(after.missions).toBe(1);
+    expect(after.roots).toMatchObject([{ root: id, runs: 3, byRole: { work: 2, review: 1 }, inputTokens: null }]);
+    const child = task("Repair CI");
+    copy("mission_follow_fixes", { task_id: id, fix_task_id: child, n: 1, base_sha: "b", created_at: "2030-01-01" });
+    copy("runs", { ...first, id: "ci-run", task_id: child, execution_request_id: null, dispatch_id: null, usage: null });
+    db.prepare("UPDATE routing_decisions SET explanation = ? WHERE id = ?")
+      .run(JSON.stringify({ taskClear: { choice: { step: "after-failed-checks" } } }), decision);
+    db.prepare("UPDATE runs SET model_requested_source = 'task-clear' WHERE id = 'second-run'").run();
+    expect(buildModelResultsReport(db, rig!.config).roots).toMatchObject([
+      { root: id, runs: 4, byRole: { work: 2, review: 1, "ci-fix": 1 }, clearMoves: 1, costUsd: null },
+    ]);
     expect(after.rows[0]!.reviews).toEqual({ missionsReviewed: 1, findings: { blocking: 1, major: 0, minor: 2 } });
     // The second run recorded no usage, so the whole mission's tokens are not known.
     expect(row!.tokens).toEqual({ median: "unknown", missionsUnknown: 1 });
