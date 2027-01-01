@@ -3,7 +3,7 @@ import type { MissionIdeaSource } from "@agent-plane/core";
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, failureText, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoLabel, sandboxedOnMainUser, sendDecision, sendsAsAgentUser, startKeyFor, type MentionTarget } from "./chat-send.js";
-import { launchChoice } from "./launch-choice.js";
+import { launchChoice, routeSelector } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView } from "./Composition.js";
@@ -164,7 +164,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   /** The goal and override a create sends; a mention error stops before any request. */
   const request = () => {
     if (mention.kind === "error") { setError(mention.message); return undefined; }
-    return { goal: withApp(mention.goal, app), ...(asked ? { overrides: { assistantId: asked } } : {}) };
+    return { goal: withApp(mention.goal, app), ...(app ? { requiredAppId: app.id } : {}), ...(asked ? { overrides: { assistantId: asked } } : {}) };
   };
   const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
@@ -181,7 +181,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
-  const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
+  const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides" | "requiredAppId">, repo: string): MissionRequest => ({
     ...wanted,
     constraints: limitLines(constraints),
     repoPath: repo || undefined,
@@ -330,16 +330,16 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     ? composition.preview.outcome : null;
   const noRepository = unrunnable?.status === "skipped" && unrunnable.reason === "no_repository";
   const runsOn = target ?? explanation?.chosen;
+  const appHold = explanation && appDecision(app, composed, { chosen: runsOn });
   const launch = explanation && runsOn
-    // A start without a composition still asks for the clear-task rule's model.
-    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true,
+    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? routeSelector(explanation, runsOn), workspace?.routing?.appliesEffort === true,
       composed ? composed.modelSelection : explanation.chosen === runsOn ? explanation.modelSelection : undefined) : null;
   // Open the details by themselves only when they hold the reason nothing can run.
   const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
-    if (!draft) return;
+    if (!draft || appHold) return;
     setError(null);
     setBusy(true);
     try {
@@ -356,7 +356,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   /** Runs what was previewed. With a composition, the digest the operator saw is what the plane must reproduce. */
   const start = async (assistantId?: string) => {
-    if (!draft) return;
+    if (!draft || appHold) return;
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -494,14 +494,15 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div className="shell-ready" role="status">
           <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
           <div className="shell-ready-text">
-            <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
+            <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable || appHold ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
             {launch?.note && !unrunnable && <p className="shell-ready-open">{launch.note}</p>}
             {/* The account ID only when it adds something, such as which of two Claude accounts. */}
             {runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() && <p className="fine-print">Account: {runsOn}</p>}
             {target && explanation.chosen && <p className="fine-print">You chose it instead of the recommended {explanation.chosen}.</p>}
           </div>
-          {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
+          {explanation.chosen && !unrunnable && !appHold && <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
         </div>
+        {appHold?.kind === "preview" && appHold.reason !== notice && <p className="shell-ready-blocked">{appHold.reason}</p>}
         {!explanation.chosen
           ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. Technical details says why.</p>
           : unrunnable && <p className="shell-ready-blocked">{noRepository
@@ -569,14 +570,14 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
                       ? <Button variant="secondary" onClick={() => void composeOn(c.assistantId)} disabled={busy || target === c.assistantId}>
                         {target === c.assistantId ? `Composed on ${c.assistantId}` : `Compose on ${c.assistantId} instead`}
                       </Button>
-                      : <Button variant="secondary" onClick={() => void start(c.assistantId)} disabled={busy}>
+                      : <Button variant="secondary" onClick={() => void start(c.assistantId)} disabled={busy || !!appHold}>
                         Run on {c.assistantId} instead
                       </Button>}
                   </div>
                 )}
               </div>
             ))}
-            {eligible.length > 1 && !(draft?.agentLaneSend && !asAgentUser) && <div className="shell-parallel">
+            {!appHold && eligible.length > 1 && !(draft?.agentLaneSend && !asAgentUser) && <div className="shell-parallel">
               <p className="fine-print">Parallel execution runs multiple candidates. Choose it deliberately.</p>
               <p className="fine-print">{composition.state === "off" || !draft?.request.repoPath
                 ? "Compare and Race start on routing only because the Composer is off or this task has no repository."

@@ -41,6 +41,13 @@ const routed = async (id: string) => { const { body } = await call(`/api/tasks/$
 const rows = () => rig!.db.prepare("SELECT outcome, level, high_stakes AS stakes, cost_nano AS cost FROM task_size_answers ORDER BY id").all();
 
 describe("the size of a task by its meaning", () => {
+  it("does not ask about a create that fails local validation", async () => {
+    const sent = jev("trivial");
+    await boot(sent);
+    expect((await call("/api/tasks", { goal: QUESTION, overrides: { model: " " } })).status).toBe(400);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it("previews, creates and runs the same model, and asks once", async () => {
     const sent = jev("trivial"); await boot(sent);
     const preview = await call("/api/tasks/preview", { goal: QUESTION, repoPath: rig!.repo });

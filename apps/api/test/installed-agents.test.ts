@@ -118,12 +118,12 @@ it.each(["diy", "zuzim", "career"])("advertises Codex only for the reviewed loca
     const assets = fixture(effect, pin, id).map(a => ({ ...a, compatibility: {assistants:["codex"]} }));
     return installedAppCards(assets, assets, ["codex"])[0]!.runtimes;
   };
-  expect(runtimes("read", reviewed.packageDigest)).toEqual(["codex"]);
+  expect(runtimes("read", reviewed.packageDigest)).toEqual(id === "diy" ? [] : ["codex"]);
   expect(runtimes("read", digest)).toEqual([]);
   expect(runtimes("send", reviewed.packageDigest)).toEqual([]);
 });
 
-it.each(["the settings file", "an approval"])("composes both DIY assets pinned by %s on a strict profiled Codex route without launching a provider", async from => {
+it.each(["the settings file", "an approval"])("omits both uncallable DIY assets pinned by %s on a strict profiled Codex route without launching a provider", async from => {
   const reviewed = "sha256:a4c63cff32a6308139514e41ed67ca9ecb4d15d1374bc6fa3f0c4dd01d2c7ec2";
   const skillDigest = computeAssetDigest([{ path: "SKILL.md", bytes: Buffer.from(SKILL_BODY) }]);
   const assets = fixture("read", reviewed).sort((a, b) => a.id.localeCompare(b.id)).map(asset => ({
@@ -153,8 +153,12 @@ it.each(["the settings file", "an approval"])("composes both DIY assets pinned b
     expect(preview.statusCode, preview.body).toBe(200);
     expect(preview.json()).toMatchObject({ outcome: { status: "composed" }, specDraft: {
       harness: "codex",
-      assets: { skills: [{ id: "installed.skill:diy", digest: skillDigest }], mcp_servers: [{ id: "installed.diy.server", digest }] },
+      assets: { skills: [], mcp_servers: [] },
     } });
+    const required = rig.built.tasks.create({ goal: "Plan a shelf", repoPath: rig.repo, requirements: { appId: "diy" } });
+    expect(rig.built.orchestrator.routeTask(required.taskId, "intake").explanation.chosen).toBeFalsy();
+    const noRepo = rig.built.tasks.create({ goal: "Explain a shelf" });
+    expect(rig.built.orchestrator.routeTask(noRepo.taskId, "intake").explanation.chosen).toBeFalsy();
   } finally {
     vi.restoreAllMocks();
     await rig.built.orchestrator.shutdown();

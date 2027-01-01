@@ -209,6 +209,15 @@ describe("a fix round (API 2.49)", () => {
     return fixTaskId;
   }
 
+  it("keeps a model-only pin when the same writer fixes the review", async () => {
+    await boot({ harness: true });
+    const target = await broken();
+    const r = await reviewed(target);
+    rig.db.prepare(`UPDATE tasks SET intent_json = json_set(intent_json, '$.overrides', json('{"model":"private-alias"}')) WHERE id = ?`).run(target);
+    await fixed(target, r.id);
+    expect(runs.at(-1)?.run.model?.id).toBe("private-alias");
+  });
+
   it.each([true, false])("starts at the reviewed commit with the findings, by whoever did the work (Harness=%s)", async (harness) => {
     await boot({ harness });
     const target = await broken();

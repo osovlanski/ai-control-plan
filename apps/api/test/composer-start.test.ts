@@ -546,17 +546,23 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect(composedExecutionPolicy(policy("auto"), ws("auto-approve"), reporting).budget).toEqual({ enforcement: "advisory" });
   });
 
-  it("gives Codex + a high-risk goal policy_unenforceable and starts route-only (the Composer never loosens)", async () => {
+  it("refuses a high-risk start when even the optional revision cannot enforce the permission", async () => {
     await boot({ assistants: { "fake-codex": { provider: "fake", options: { harness: "codex" } } } });
     const id = task("Deploy the parser module to production");
     const res = await start(id);
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ assistantId: "fake-codex", composition: { outcome: "failed", reason: "policy_unenforceable", compositionRevisionId: null } });
+    expect(res.status).toBe(422);
+    expect(res.body).toMatchObject({ reason: "policy_unenforceable" });
     expect(count("agent_specs")).toBe(0);
-    // Route-only means today's request: the workspace mode, no revision.
-    const request = executionRequest(id);
-    expect(request.composition_revision_id).toBeNull();
-    expect(request.policy.approval).toEqual({ mode: "auto-approve" });
+    expect(count("execution_requests")).toBe(0);
+    expect(count("runs")).toBe(0);
+  });
+
+  it("retains the risk floor if the renderer is unavailable", async () => {
+    await boot();
+    await cockpit.close();
+    const id = task("Deploy the parser module to production");
+    expect((await start(id)).status).toBe(200);
+    expect(executionRequest(id).policy.approval.mode).toBe("prompt-on-escalation");
     await built!.orchestrator.waitForSettled(id);
   });
 

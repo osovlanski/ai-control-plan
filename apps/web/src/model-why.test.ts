@@ -38,6 +38,9 @@ describe("why a model was chosen", () => {
     const run = { assistant_id: C, started_at: at(37), modelIdentity: identity };
     const routing = [{ chosen: C, at: at(36), explanation: decided({ taskSize: normal }) }, { chosen: C, at: at(50), explanation: decided({ taskSize: { ...normal, size: "hard", rule: "checks-failed" } }) }];
     expect(runModelWhy(run, routing)).toEqual({ short: "Normal task, so it stays on Claude's default model, Opus.", detail: "Nothing in the request shows that it is small." });
+    const sameTime = routing.map((r, i) => ({ ...r, at: run.started_at, id: i + 1 }));
+    expect(runModelWhy({ ...run, routingDecisionId: 1 }, sameTime)).toEqual(runModelWhy(run, routing));
+    expect(runModelWhy({ ...run, routingDecisionId: null }, sameTime)).toEqual(runModelWhy(run, []));
     expect(runModelWhy(run, [])?.short).toBe("Opus is Claude's default model.");
     expect(runModelWhy({ ...run, modelIdentity: { ...identity, requestedSource: undefined } }, routing)).toBeNull();
     expect(runModelWhy(undefined, routing)).toBeNull();

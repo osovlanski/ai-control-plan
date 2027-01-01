@@ -206,10 +206,10 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");
   await page.getByRole("button", { name: "Preview routing" }).click();
-  await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("definition").first()).toBeVisible();
-  const preview = built.tasks.list().find(t => t.goal === "Audit the retry policy for idempotency")!;
-  expect((await (await api.get(`/api/tasks/${preview.id}`)).json()).runs).toHaveLength(0);
+  const routePreview = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(routePreview.getByRole("heading", { name: /Ready to send to/ })).toBeVisible();
+  // A preview is read-only. There is no stored mission to fetch until Run.
+  expect(built.tasks.list().some(t => t.goal === "Audit the retry policy for idempotency")).toBe(false);
   await shot("7-inline-preview", page);
 
   // 8. Full controls & diagnostics and 9. the agent catalog keep the same shell.

@@ -124,8 +124,10 @@ test("an app picked in the + menu is named in the request, and a mission that wo
   await goal.fill("Plan a shelf");
   const asked = page.waitForRequest(r => r.url().endsWith("/api/tasks/preview"));
   await goal.press("Enter");
+  expect((await asked).postDataJSON().requiredAppId).toBe("diy");
   expect((await asked).postDataJSON().goal).toBe("Plan a shelf\n\nUse the DIY agent.");
   await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("alert")).toContainText("You asked for DIY");
+  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("button", { name: /^Run (composed|recommended)/ })).toHaveCount(0);
   expect(writes).toEqual({ create: 0, start: 0 });
 });
 

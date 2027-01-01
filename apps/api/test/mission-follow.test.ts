@@ -487,6 +487,17 @@ describe("a check that failed on GitHub", () => {
     return read(id);
   }
 
+  it("keeps a model-only pin and the profile when the original author repairs CI", async () => {
+    await boot();
+    const id = await broken();
+    rig.db.prepare(`UPDATE tasks SET intent_json = json_set(intent_json, '$.overrides', json('{"model":"private-alias"}'), '$.profile', 'fastest') WHERE id = ?`).run(id);
+    await look(id);
+    await settled(id, 1);
+    const child = fixes()[0]!.id;
+    expect(JSON.parse(rig.built.tasks.get(child)!.intent_json)).toMatchObject({ profile: "fastest", overrides: { assistantId: WORKER, model: "private-alias" } });
+    expect(rig.db.prepare("SELECT model_requested FROM runs WHERE task_id = ?").pluck().get(child)).toBe("private-alias");
+  });
+
   it("goes to the same agent with the end of its log, and its work is one more commit on the pull request", async () => {
     await boot();
     const id = await broken("2026-12-30T10:00:00.1234567Z \u001b[31mnpm test\u001b[0m\n2026-12-30T10:00:01.0000000Z token ghp_FAKEnotreal0123456789abcdefghijklmnop\n2026-12-30T10:00:01.0000000Z ##[error]expected 2 to be 3\nPost job cleanup.");
