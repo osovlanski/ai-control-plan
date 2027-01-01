@@ -105,8 +105,8 @@ describe("native test readiness", () => {
     expect(await coordinator([]).prepare(sid, req)).toEqual(prepared);
   });
 
-  it.each(["package.json", "pnpm-lock.yaml", "new corruption", "deletion", "different corruption", "escape", "dangling", "no baseline"])
-    ("keeps the test executable for %s", async (change) => {
+  it.each(["package.json", "pnpm-lock.yaml", "new corruption", "deletion", "different corruption", "escape", "dangling", "no baseline"])(
+    "keeps the test executable for %s", async (change) => {
       const { subject, req } = setup();
       const path = join(worktree, binary);
       if (change === "deletion") writeFileSync(path, "\x7fELF");
