@@ -72,7 +72,7 @@ function admit(action: "initialize" | "close" | "settle" | "reopen") {
   const base = { workspace: rig.config.workspace, operation: `op-${++moves}`, actor: "operator", reason: "test" };
   recordAdmission(rig.db, (action === "initialize" ? { ...base, action, prior: "open", expected: null } : { ...base, action, expected: readAdmission(rig.db, rig.config.workspace) }) as Parameters<typeof recordAdmission>[1]);
 }
-async function boot({ guarded = false, configured = true, asks = false, composer = false, script = "node -e 0" } = {}) {
+async function boot({ alternate = false, guarded = false, configured = true, asks = false, composer = false, script = "node -e 0" } = {}) {
   pushes = 0; beforePush = undefined; losePush = false; ticket = null;
   const real = gitCli(30_000);
   const port: PublicationGit = {
@@ -100,7 +100,7 @@ async function boot({ guarded = false, configured = true, asks = false, composer
     return { status: reads.status, json: async () => body };
   };
   rig = await bootRig({
-    guarded, enabled: composer, assistants: { [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
+    guarded, enabled: composer, assistants: { ...(alternate ? { other: { provider: "fake" as const } } : {}), [WORKER]: { provider: "fake", options: { harness: "claude-code" } } },
     now: () => new Date(Date.now() + clock),
     configure: (c) => { if (asks) c.policy.approvalMode = "prompt-on-escalation"; c.pullRequests = { tokenFile: join(c.dir, "read-token") }; writeFileSync(c.pullRequests.tokenFile, "FAKE-read-token-not-real\n", { mode: 0o600 }); if (configured) c.autopilot.repos = { demo: { github: REPO, path: c.repoAllowlist![0]!, base: "main" } }; },
     serverDeps: { autopilotGitHub: github, autopilotGit: port, waitingPullRequests: { fetch, repos: [] }, jobLogs },
@@ -486,6 +486,25 @@ describe("a check that failed on GitHub", () => {
     await eventually(async () => { await sweep(); expect(fixes()[n - 1]!.outcome).not.toBeNull(); });
     return read(id);
   }
+
+  it("waits for the original author when a CI fix loses quota at entry", async () => {
+    await boot({ alternate: true });
+    const id = await broken();
+    const { orchestrator, cooldowns, scheduler, tasks } = rig.built;
+    const start = orchestrator.startTask.bind(orchestrator);
+    vi.spyOn(orchestrator, "startTask").mockImplementationOnce((...args) => {
+      cooldowns.penalize(WORKER, "failure", "cooldown");
+      return start(...args);
+    });
+    await look(id);
+    const child = fixes()[0]!.id;
+    await expect.poll(() => tasks.get(child)?.state).toMatch(/^WAITING_/);
+    expect(tasks.get(child)?.state).toBe("WAITING_RESOURCE");
+    cooldowns.clear(WORKER);
+    await scheduler.runNow(child);
+    await settled(id, 1);
+    expect(rig.db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id=? AND entered_at IS NOT NULL").pluck().all(child)).toEqual([WORKER]);
+  });
 
   it("keeps CI log risk words out of the repair policy", async () => {
     await boot({ composer: true });

@@ -38,7 +38,7 @@ import type { ShadowAttempt } from "../asset-shadow.js";
 import type { BundledComposition } from "../bundle-request.js";
 import type { MemoryShadowAttempt } from "../memory-federation.js";
 import { CompositionStore } from "../composition.js";
-import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
+import type { CompositionWorkspace, DirectPlan, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
 import { stricterApproval } from "../harness/control-plane-bridge.js";
 import { checkFix, repairSource } from "../review-rules.js";
@@ -253,10 +253,10 @@ export class ComposerService implements DispatchComposer {
    * `refused` has written its routing row and, except `composed` (whose binding writes it with
    * the revision), its attempt row.
    */
-  async start(taskId: string, overrides: ComposerOverrides | undefined, compositionDigest: string | undefined): Promise<StartComposeResult> {
+  async start(taskId: string, overrides: ComposerOverrides | undefined, compositionDigest: string | undefined, limits?: DirectPlan["limits"]): Promise<StartComposeResult> {
     const refused = this.runtimeOverrideRefusal(overrides);
     if (refused) return { kind: "refused", error: "override refused", reason: refused };
-    const composed = await this.compose(taskId, overrides, { mode: "start", origin: "operator" });
+    const composed = await this.compose(taskId, overrides, { mode: "start", origin: "operator" }, undefined, undefined, compositionDigest ? undefined : limits);
     const { result, harnessModel } = composed;
     const outcome = result.outcome;
     if (outcome.status === "failed" && outcome.reason === "override_refused") {
@@ -294,7 +294,7 @@ export class ComposerService implements DispatchComposer {
       explanation,
       binding: new StartBinding(this, {
         taskId, origin: START_ORIGIN, routingDecisionId, inputsDigest, compositionDigest: result.compositionDigest,
-        required: this.config.composer.requireRevision || needsBoundOverride(overrides),
+        required: !!limits || this.config.composer.requireRevision || needsBoundOverride(overrides),
         specDraft: result.specDraft, decision: result.decision, bundle: rendered, ...(baseCommit !== undefined ? { baseCommit } : {}), shadow: shadowSource(composed),
       }),
     };
@@ -363,12 +363,13 @@ export class ComposerService implements DispatchComposer {
    * row, except `compose` with a new revision, whose binding writes it with the revision.
    */
   async composeForDispatch(input: {
+    plan?: DirectPlan;
     taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number; unbindable?: string;
     /** Compare or race: how many candidates compose together and share the task's remainder. */
     budgetShare?: number;
   }): Promise<DispatchComposition> {
     const { taskId, assistantId, origin, routingDecisionId } = input;
-    const required = this.config.composer.requireRevision ||
+    const required = !!input.plan?.limits || needsBoundOverride(input.plan?.confirm?.overrides) || this.config.composer.requireRevision ||
       needsProfile(this.config, JSON.parse(this.deps.tasks.get(taskId)!.intent_json) as TaskIntent, assistantId);
     if (input.unbindable) {
       this.insertAttempt({ taskId, origin, routingDecisionId, compositionDigest: null, inputsDigest: null, outcome: "skipped", reason: input.unbindable });
@@ -395,7 +396,8 @@ export class ComposerService implements DispatchComposer {
     const explanation = JSON.parse(row.explanation) as PinnedRoute["explanation"];
     if (String(explanation.chosen) !== assistantId) throw new Error(`composer: routing decision ${routingDecisionId} chose ${String(explanation.chosen)}, not ${assistantId}`);
 
-    const composed = await this.compose(taskId, undefined, { mode: "start", origin }, { routingDecisionId, explanation }, input.budgetShare);
+    const composed = await this.compose(taskId, input.plan?.confirm?.overrides, { mode: "start", origin }, { routingDecisionId, explanation },
+      input.budgetShare, input.plan?.confirm?.compositionDigest ? undefined : input.plan?.limits);
     const { result } = composed;
     const outcome = result.outcome;
     const inputsDigest = composerInputsDigest(composed.inputs, { sha256 });
@@ -433,7 +435,7 @@ export class ComposerService implements DispatchComposer {
   }
 
   /** Runs the pipeline over fresh ports; on a stale pin, one registry sync and one recompose (§2 stage 4). */
-  private async compose(taskId: string, overrides: ComposerOverrides | undefined, confirm: ConfirmInput, pinned?: PinnedRoute, budgetShare?: number): Promise<Composed> {
+  private async compose(taskId: string, overrides: ComposerOverrides | undefined, confirm: ConfirmInput, pinned?: PinnedRoute, budgetShare?: number, limits?: DirectPlan["limits"]): Promise<Composed> {
     const routeOptions = this.config.models.costRouting && overrides?.policy ? {
       maxCostUsd: overrides.policy.budget?.max_cost_usd,
       approvalMode: overrides.policy.permission ? toApprovalMode(overrides.policy.permission) : undefined,
@@ -444,13 +446,13 @@ export class ComposerService implements DispatchComposer {
       : new RouteHarnessModelPort(this.deps, taskId, "intake", routeOptions);
     const bundle = new CockpitBundlePort(this.deps.bundled, this.unstored);
     const ports = { harnessModel, bundle, provisioning: new AdapterProvisioningPort(this.deps) };
-    let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);
+    let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare, limits);
     let result = await runComposer(inputs, ports, { sha256 });
     let resynced = false;
     if (result.outcome.status === "failed" && result.outcome.reason === "not_found" && this.config.registry.cockpit.enabled) {
       await this.deps.federation.sync();
       resynced = true;
-      inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);
+      inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare, limits);
       result = await runComposer(inputs, ports, { sha256 });
     }
     return { inputs, result, harnessModel, bundle, resynced };
@@ -573,7 +575,7 @@ export class ComposerService implements DispatchComposer {
 
   // ---- inputs ---------------------------------------------------------------
 
-  private async inputs(taskId: string, overrides: ComposerOverrides | undefined, harnessModel: RouteHarnessModelPort, confirm: ConfirmInput, budgetShare?: number): Promise<ComposerInputs> {
+  private async inputs(taskId: string, overrides: ComposerOverrides | undefined, harnessModel: RouteHarnessModelPort, confirm: ConfirmInput, budgetShare?: number, limits?: DirectPlan["limits"]): Promise<ComposerInputs> {
     const row = this.deps.tasks.get(taskId)!;
     const intent = JSON.parse(row.intent_json) as TaskIntent;
     const registry = await this.registryView();
@@ -610,6 +612,11 @@ export class ComposerService implements DispatchComposer {
     const left = checkFix(this.db, taskId);
     if (left?.max_tokens != null) budget.max_tokens = Math.min(budget.max_tokens ?? left.max_tokens, left.max_tokens);
     if (left?.max_cost_usd != null) budget.max_cost_usd = Math.min(budget.max_cost_usd ?? left.max_cost_usd, left.max_cost_usd);
+    // Recompose with current policy, never more authority or spend than the original start.
+    for (const key of ["max_tokens", "max_cost_usd", "max_runtime_ms"] as const) {
+      const cap = limits?.budget[key];
+      if (cap !== undefined) budget[key] = Math.min(budget[key] ?? cap, cap);
+    }
     const config: ComposerConfig = {
       maxSkills: composer.assets.maxSkills,
       maxMcpServers: composer.assets.maxMcpServers,
@@ -624,7 +631,8 @@ export class ComposerService implements DispatchComposer {
     const source = repairSource(this.db, taskId);
     const kind = source?.task_kind ?? row.task_kind;
     const storedKind = kind !== null && (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : undefined;
-    const approval = this.workspaceApprovalMode(taskId, row.run_as);
+    let approval = this.workspaceApprovalMode(taskId, row.run_as);
+    if (limits) approval = stricterApproval(approval, toApprovalMode(limits.permission));
     return {
       task: { id: taskId, goal: intent.goal,
         ...(source ? { assetGoal: source.goal } : {}),
@@ -740,6 +748,11 @@ export class StartBinding implements StartComposition {
 
   get baseCommit(): string | undefined { return this.data.baseCommit; }
   get required(): boolean { return this.data.required; }
+  get selectedModel(): string { return this.data.specDraft.model.primary.id; }
+  get limits() {
+    const { permission, budget } = this.data.specDraft.policy;
+    return { permission, budget };
+  }
   get compositionDigest(): string { return this.data.compositionDigest; }
   /** The attempt this start recorded, once `bind` ran. */
   get attempt(): StartAttempt | undefined { return this.recorded; }

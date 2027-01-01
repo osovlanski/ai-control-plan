@@ -524,6 +524,7 @@ export interface TaskDetail {
   subtaskIds?: string[];
   /** Why a WAITING_INPUT task waits for its owner. */
   pause_kind?: string | null;
+  retryStart?: boolean;
   /** API 2.81: what the owner decided about finished results whose checks did not pass, oldest first. */
   resultDecisions?: ResultDecision[];
   /** API 2.81: how each thing the agent asked for was answered. */

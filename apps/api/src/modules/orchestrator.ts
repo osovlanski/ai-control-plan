@@ -9,6 +9,7 @@ import { QuotaProjection, controllingRetry } from './quota.js';
 import type { Scheduler } from './scheduler.js';
 import { join } from "node:path";
 import type {
+  ComposerOverrides,
   AgentSpec,
   ContextPolicy,
   CompositionDecision,
@@ -171,7 +172,19 @@ export class DirectStartLostError extends Error {
 /** One candidate of an opened group (qcq-04c): its attempt and whether it was granted, queued or refused. */
 export interface OpenedCandidate { slot: number; attemptId: string; assistantId: string; state: "held" | "queued" | "dropped"; account: string | null; reason?: string }
 
+/** Validated start choices only. A web preview digest alone is checked at Start, never replayed. */
+export interface DirectPlan {
+  modelOwner?: AssistantId;
+  confirm?: { assistantId?: string; compositionDigest?: string | null; overrides?: ComposerOverrides; model?: string };
+  limits?: Pick<AgentSpec["policy"], "permission" | "budget">;
+}
+
+export function directPlan(json: string | null | undefined): DirectPlan | undefined {
+  return json ? JSON.parse(json) as DirectPlan : undefined;
+}
+
 export interface StartOptions {
+  directPlan?: DirectPlan;
   trigger?: StartTrigger;
   continuation?: Continuation;
   dispatchId?: string;
@@ -180,7 +193,6 @@ export interface StartOptions {
    * while it still owns it and the task: a start that hung past its launch deadline was dropped by
    * the sweep and its task held, and waking later must not undo that hold (PR #307 review B1).
    */
-  directConfirm?: { assistantId?: string; compositionDigest?: string | null };
   reservedAttemptId?: string;
   /** qcq-04c: the candidate attempt group open created (queued, then granted `held`); a legacy candidate start runs under it instead of writing its own. */
   candidateAttemptId?: string;
@@ -231,6 +243,7 @@ export interface StartComposition {
   /** `composer.requireRevision`: a start that cannot persist the revision fails instead of running route-only. */
   readonly required: boolean;
   /** The digest of the composition a fresh compose produced; a reused revision has none. */
+  readonly selectedModel?: string;
   readonly compositionDigest?: string | null;
   bind(workspace: CompositionWorkspace | undefined):
     | { ok: true; compositionRevisionId: string; policy: AgentSpec["policy"] }
@@ -289,7 +302,7 @@ export type DispatchComposition =
  */
 export interface DispatchComposer {
   composeForDispatch(input: {
-    taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number;
+    taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number; plan?: DirectPlan;
     /** Why this start can never carry a revision (`compositionUnbindable`); the attempt row says so. */
     unbindable?: string;
     /** Compare or race: how many candidates compose together; each gets an equal share of the task's remainder. */
@@ -1147,9 +1160,9 @@ export class Orchestrator {
         (result, sid) => this.settleFromResult(taskId, assistantId, sid, result),
       );
       // A direct start without an enforced account has no reservation on which to save its confirmation.
-      if (options.directConfirm && !options.reservedAttemptId) {
+      if (options.directPlan && !options.reservedAttemptId) {
         this.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE session_id = ?")
-          .run(JSON.stringify({ confirm: options.directConfirm }), runId);
+          .run(JSON.stringify(options.directPlan), runId);
       }
       this.recordModelSource(taskId, runId, launchModel);
       // `runs.composition_revision_id` is written once, here (M1 attachRun).
@@ -1184,8 +1197,11 @@ export class Orchestrator {
       ...isolation,
       env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: this.maxRuntimeMs },
     };
-    // qcq-04a (packet 2.4.1): the provider-entry commit, after the run spec is built; the adapter call
-    // is the next statement.
+    if (options.directPlan && legacy.attemptId) {
+      this.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?")
+        .run(JSON.stringify(options.directPlan), legacy.attemptId);
+    }
+    // qcq-04a (packet 2.4.1): commit provider entry immediately before calling the adapter.
     const entry = enterProvider(this.db, { attemptId: legacy.attemptId, path: "legacy" });
     if (!entry.ok) throw entryError(entry);
     const handle = await this.legacyCall(entry.attempt.attempt_id, () => priorRef ? adapter.resume(priorRef, runSpec) : adapter.start(runSpec));
@@ -1346,18 +1362,18 @@ export class Orchestrator {
    * Undefined without a composer, and for a dispatch whose request is already materialized: its
    * replay re-executes the committed request, revision included, and must not compose again.
    */
-  async recompose(taskId: string, assistantId: string, origin: RecomposeOrigin, routingDecisionRef: string | number, dispatchId?: string): Promise<DispatchComposition | undefined> {
+  async recompose(taskId: string, assistantId: string, origin: RecomposeOrigin, routingDecisionRef: string | number, dispatchId?: string, plan?: DirectPlan): Promise<DispatchComposition | undefined> {
     if (!this.dispatchComposer || reviewRules(this.db, taskId)) return undefined; // a review runs without a composed profile
     if (dispatchId && this.db.prepare('SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0 AND request_json IS NOT NULL').get(dispatchId)) return undefined;
     const unbindable = this.compositionUnbindable(taskId);
     try {
       return await this.dispatchComposer.composeForDispatch({
-        taskId, assistantId, origin, routingDecisionId: Number(routingDecisionRef), ...(unbindable ? { unbindable } : {}),
+        taskId, assistantId, origin, plan, routingDecisionId: Number(routingDecisionRef), ...(unbindable ? { unbindable } : {}),
       });
     } catch (err) {
       // A composer defect must not strand a dispatch; with requireRevision it must not run without one either.
       this.notice(taskId, "warn", `Recomposition at ${origin} failed: ${message(err)}`);
-      return this.config.composer.requireRevision || this.requiresProfile(taskId, assistantId) ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
+      return plan?.limits || this.config.composer.requireRevision || this.requiresProfile(taskId, assistantId) ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
     }
   }
 
@@ -1876,6 +1892,10 @@ export class Orchestrator {
         .prepare("UPDATE handoffs SET to_run_id = ? WHERE task_id = ? AND checkpoint_id = ? AND to_run_id IS NULL")
         .run(runId, taskId, checkpoint.id);
     } catch (err) {
+      if (err instanceof EntryQuotaBlocked && this.scheduler) {
+        this.scheduler.parkEntryRefused(taskId, "quota_exhausted");
+        return;
+      }
       const envelope = this.tasks.transition(taskId, "WAITING_INPUT", "harness_error");
       this.publishState(taskId, envelope);
       this.notice(taskId, "warn", `Handoff to ${target} failed to start: ${message(err)}`);
@@ -2072,12 +2092,26 @@ export class Orchestrator {
       "Its changes are in this worktree. Find out why the checks fail, correct the work and finish the goal."].join("\n");
   }
 
+  /** Only the most recent unentered direct attempt can authorize a retry. Never expose overrides to the client. */
+  retryPlan(taskId: string): DirectPlan | undefined {
+    const task = this.tasks.get(taskId);
+    if (task?.state !== "WAITING_INPUT" || task.pause_kind !== "intervention_required" || task.mode !== "single") return;
+    const last = this.db.prepare(`SELECT a.kind, a.exit_proof, a.reason, a.launch_plan_json, d.reason AS refusal
+      FROM execution_attempts a LEFT JOIN dispatches d ON d.dispatch_id = a.dispatch_id
+      WHERE a.task_id = ? ORDER BY a.rowid DESC LIMIT 1`).get(taskId) as
+      { kind: string; exit_proof: string; reason: string; launch_plan_json: string | null; refusal: string | null } | undefined;
+    if (last?.kind !== "direct" || last.exit_proof !== "never_entered" ||
+        (last.reason !== "provider entry refused: quota_exhausted" && !["quota_exhausted", "composition_changed"].includes(last.refusal ?? ""))) return;
+    const plan = directPlan(last.launch_plan_json);
+    return plan?.confirm ? plan : undefined;
+  }
+
   /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */
   private entryRefusalOf(sessionId: string) {
     const a = new AttemptStore(this.db).forSession(sessionId);
     if (a?.state !== "dropped") return undefined;
     const reason = PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
-    return reason && { reason, confirmed: !!a.launch_plan_json };
+    return reason && { reason, confirmed: !!directPlan(a.launch_plan_json)?.confirm };
   }
 
   /** A settled session's typed park. If the wait cannot be written, the task holds for an operator rather than staying RUNNING with nothing behind it. */
@@ -2355,6 +2389,7 @@ export class Orchestrator {
   async handoff(taskId: string, to?: AssistantId, ticket?: TaskTicket): Promise<HandoffResult> {
     const row = this.tasks.get(taskId);
     if (!row) throw new Error(`Unknown task ${taskId}`);
+    if (this.retryPlan(taskId)) throw new Error("This start has saved choices. Try again on the original agent to keep its permissions.");
     if (this.handoffsInFlight.has(taskId)) throw new Error(`Task ${taskId} already has a pending manual continuation: another handoff is in progress`);
     this.assertNoMixedOwnership(taskId);
     const moveUpWait = this.moveUpWait(taskId);
@@ -2656,9 +2691,11 @@ export class Orchestrator {
   }
 
   /** Re-evaluate a queued automatic route. Repeated sweeps without an alternative write nothing. */
-  quotaAlternative(taskId: string, origin: RouteOrigin, exhausted: string) {
+  quotaAlternative(taskId: string, origin: RouteOrigin, exhausted: string, from?: AssistantId) {
     const deps = this.routeDeps(taskId);
     const inputs = routeInputs(deps, taskId, origin, { exclude: exhausted });
+    // A queued failover still excludes its source, even if that cooldown has since expired.
+    if (from) inputs.candidates = inputs.candidates.filter(c => c.id !== from);
     const base = route(inputs.request, inputs.candidates);
     if (!base.chosen) return undefined;
     const explanation = explainRoute(deps, inputs, base, origin);
@@ -3071,12 +3108,22 @@ export class Orchestrator {
           // Without enforcement there is no slot to read: a race that already has its winner starts nothing more
           // (#317 review N2). A compare keeps starting its candidates whatever the others did.
           if (mode === "race" && isTerminal(this.tasks.get(taskId)?.state ?? "CREATED")) continue;
-          const { runId } = await this.startTask(taskId, assistantId, {
-            parallel: true,
-            worktree: worktrees.get(assistantId),
-            ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
-          });
-          started.push({ runId, assistantId });
+          try {
+            const { runId } = await this.startTask(taskId, assistantId, {
+              parallel: true,
+              worktree: worktrees.get(assistantId),
+              ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
+            });
+            started.push({ runId, assistantId });
+          } catch (error) {
+            if (!(error instanceof EntryQuotaBlocked)) throw error;
+            this.notice(taskId, "warn", `${assistantId} was unavailable at entry and did not start.`);
+          }
+        }
+        if (!started.length) {
+          // Queued candidates still own their places. Only an empty group settles.
+          await this.settleGroupIfDone(taskId, mode);
+          if (!opened) throw new EntryQuotaBlocked("No candidate could start because of quota or cooldown.");
         }
       }
     } catch (err) {

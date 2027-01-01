@@ -254,20 +254,21 @@ async function start(taskId: string, body: unknown = {}) {
 
 describe("direct cooldown after routing", () => {
   const assistantId = "fake-claude" as const;
+  const pair = { "fake-claude": { provider: "fake" }, "fake-other": { provider: "fake" } } as ResolvedConfig["assistants"];
   function coolBeforeEntry(server: BuiltServer) {
     const launch = server.orchestrator.startTask.bind(server.orchestrator);
     vi.spyOn(server.orchestrator, "startTask").mockImplementationOnce((...args) => {
-      server.cooldowns.penalize(assistantId as never, "failure", "another task failed");
+      server.cooldowns.penalize(args[1], "failure", "another task failed");
       return launch(...args);
     });
   }
   const dropped = () => db.prepare("SELECT state, exit_proof, reason FROM execution_attempts").all();
   it.each([false, true])("holds a named, read-only start after a wake (enforce=%s)", async (enforce) => {
-    const server = await boot({ enforce, assistants: { "fake-claude": { provider: "fake" }, "fake-other": { provider: "fake" } } });
+    const server = await boot({ enforce, assistants: { "fake-claude": { provider: "fake", options: { models: [{ id: "fake-big" }, { id: "fake-small" }] } }, "fake-other": { provider: "fake" } } });
     const id = task("Explain the code");
     const launches = server.registry.list().map(a => vi.spyOn(server.registry.adapter(a.id as never), "start"));
     coolBeforeEntry(server);
-    const response = await start(id, { assistantId, overrides: { policy: { permission: "read-only" } } });
+    const response = await start(id, { assistantId, overrides: { harness_model: { model: "fake-big" }, policy: { permission: "read-only" } } });
     expect(response.status, response.raw).toBeLessThan(300);
     await expect.poll(() => server.tasks.get(id)?.state).toMatch(/^WAITING_(INPUT|RESOURCE)$/);
     await server.scheduler.tick();
@@ -279,6 +280,123 @@ describe("direct cooldown after routing", () => {
     // The Harness records a session before entry. Only the original, read-only session may exist.
     expect(db.prepare("SELECT assistant_id FROM runs").all()).toEqual([{ assistant_id: assistantId }]);
     for (const launch of launches) expect(launch).not.toHaveBeenCalled();
+    const detail = await server.app.inject({ method: "GET", url: `/api/tasks/${id}`, headers: auth() });
+    expect(detail.json().retryStart).toBe(true);
+    await expect(server.orchestrator.handoff(id)).rejects.toThrow("saved choices");
+    server.cooldowns.clear(assistantId as never);
+    const retry = await start(id);
+    expect(retry.status, retry.raw).toBe(200);
+    expect(await server.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    const calls = launches.flatMap(launch => launch.mock.calls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0].permissionPolicy.mode).toBe("read-only");
+    expect(calls[0]![0].model?.id).toBe("fake-big");
+    expect(db.prepare("SELECT DISTINCT assistant_id FROM runs").pluck().all()).toEqual([assistantId]);
+  });
+
+  it("retries a held legacy start on the named assistant even when another ranks first", async () => {
+    const s = await boot({ harness: false, enabled: false, assistants: pair });
+    const id = task("Explain the code");
+    coolBeforeEntry(s);
+    const chosen = "fake-other";
+    expect((await start(id, { assistantId: chosen })).status).toBe(202);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(chosen as never);
+    expect((await start(id)).status).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual([chosen]);
+  });
+
+  it.each(["assistant", "model"])("reparks a stored %s pin and wakes it on its owner", async pin => {
+    const s = await boot({ assistants: pair });
+    const overrides = pin === "assistant" ? { assistantId: assistantId as never } : { model: "fake-1" };
+    const id = s.tasks.create({ goal: "Explain the code", repoPath: repo, overrides }).taskId;
+    const other = vi.spyOn(s.registry.adapter("fake-other" as never), "start");
+    const owner = vi.spyOn(s.registry.adapter(assistantId as never), "start");
+    coolBeforeEntry(s);
+    const res = await start(id);
+    expect(res.body.assistantId, res.raw).toBe(assistantId);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_RESOURCE");
+    await s.scheduler.tick();
+    expect(other).not.toHaveBeenCalled();
+    s.cooldowns.clear(assistantId as never);
+    await s.scheduler.runNow(id);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(owner).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it.each(["automatic", "named", "alone"])("web digest at entry keeps %s routing", async choice => {
+    const budget = { maxTokens: 5000 };
+    const s = await boot({ approvalMode: "read-only", budget, ...(choice === "alone" ? {} : { assistants: pair }) });
+    const id = task("Explain the code");
+    const named = choice === "named" ? { assistantId } : {};
+    const preview = await compose(id, choice === "named" ? { overrides: { harness_model: named } } : {});
+    expect(preview.body.compositionDigest).toBeTruthy();
+    coolBeforeEntry(s);
+    const res = await start(id, { ...named, compositionDigest: preview.body.compositionDigest });
+    expect(res.status, res.raw).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    budget.maxTokens = 9000; // A new composition may not spend more than the preview allowed.
+    await s.scheduler.tick();
+    if (choice === "automatic") {
+      expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+      expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE entered_at IS NOT NULL").pluck().all()).toEqual(["fake-other"]);
+      expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests").pluck().all()).toEqual(["read-only"]);
+      expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.budget.maxTokens') FROM execution_requests").pluck().all()).toEqual([5000]);
+    } else {
+      expect(s.tasks.get(id)?.state).toBe(choice === "named" ? "WAITING_INPUT" : "WAITING_RESOURCE");
+      expect(db.prepare("SELECT 1 FROM execution_attempts WHERE entered_at IS NOT NULL").get()).toBeUndefined();
+    }
+  });
+
+  describe.each(["compare", "race"])("legacy %s", mode => {
+    it("settles when the account rejects one candidate and cooldown rejects the other", async () => {
+      const s = await boot({ harness: false, enabled: false, assistants: pair, enforce: true });
+      const id = task("Explain the code");
+      s.cooldowns.penalize("fake-other" as never, "failure", "cooldown");
+      const res = await s.app.inject({ method: "POST", url: `/api/tasks/${id}/parallel`, headers: auth(), payload: { mode, assistants: Object.keys(pair) } });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().runs).toEqual([]);
+      expect(s.tasks.get(id)?.state).not.toBe("RUNNING");
+      expect(db.prepare("SELECT 1 FROM runs").get()).toBeUndefined();
+    });
+
+    it.each(["first", "second", "both"])("refuses only the %s cooled candidate(s)", async cooled => {
+      const s = await boot({ harness: false, enabled: false, assistants: pair });
+      const id = task("Explain the code");
+      const assistants = Object.keys(pair);
+      const keep = assistants.filter((a, i) => {
+        if (cooled !== "both" && i !== (cooled === "first" ? 0 : 1)) return true;
+        s.cooldowns.penalize(a as never, "failure", "cooldown");
+        return false;
+      });
+      const result = await s.app.inject({ method: "POST", url: `/api/tasks/${id}/parallel`, headers: auth(), payload: { mode, assistants } });
+      if (keep.length) {
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json<{ runs: { assistantId: string }[] }>().runs.map(r => r.assistantId)).toEqual(keep);
+      } else {
+        expect(result.statusCode).toBe(409);
+        expect(s.tasks.get(id)?.state).not.toBe("RUNNING");
+      }
+      await s.orchestrator.waitForSettled(id);
+      expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual(keep);
+    });
+  });
+
+  it("waits when a legacy failover destination loses quota at entry", async () => {
+    const s = await boot({ harness: false, enabled: false, assistants: pair });
+    const id = task("Explain the code [FAKE:LIMIT]");
+    const launch = s.orchestrator.startTask.bind(s.orchestrator);
+    vi.spyOn(s.orchestrator, "startTask").mockImplementation((...args) => {
+      if (args[1] !== assistantId) s.cooldowns.penalize(args[1], "failure", "cooldown");
+      return launch(...args);
+    });
+    expect((await start(id, { assistantId })).status).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_RESOURCE");
+    expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual([assistantId]);
   });
 
   it("waits on a legacy start and continues once after cooldown", async () => {

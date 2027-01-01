@@ -7,7 +7,7 @@ import { clearChoiceStands, clearMoveUpEnded } from './clear-trial.js';
 import type { TaskStore } from './tasks.js';
 import { cancelParts } from './plan-cancel.js';
 import { SiblingBaseError, type SiblingBase } from './sibling-base.js';
-import { RevisionRequiredError, type DispatchComposition, type Orchestrator, type RecomposeOrigin } from './orchestrator.js';
+import { directPlan, RevisionRequiredError, type DirectPlan, type DispatchComposition, type Orchestrator, type RecomposeOrigin } from './orchestrator.js';
 import type { QuotaProbeService } from './quota-probe.js';
 import { ScheduleService } from './schedules.js';
 import { AutopilotLaunchRefused, type AutopilotPark, type AutopilotRefusalReason } from './autopilot.js';
@@ -1170,9 +1170,22 @@ export class Scheduler {
       // `queue_key` for at most `maxInheritedKeys` hops along its lineage, then its own age (never the pool age the
       // wait carried forward, which is the predecessor's key again). The requirement keeps its own pool age.
       const inherit = this.accounts.enforce && c.continuation ? this.attempts.inheritedKey(taskId, this.accounts.maxInheritedKeys) : undefined;
-      this.attempts.createQueued({ taskId, dispatchId: id, path,
+      // Entry refused before any work. Carry only the policy limits and the owner of a stored
+      // model pin across retries, including another wake that finds no eligible candidate.
+      const previous = c.autoWakes && !c.continuation && ['entry_refused: quota_exhausted', 'quota_exhausted', 'no_candidate', 'start_not_entered'].includes(c.reason ?? '')
+        ? this.d.db.prepare('SELECT assistant_id, launch_plan_json FROM execution_attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1')
+          .get(taskId) as Pick<AttemptRow, 'assistant_id' | 'launch_plan_json'> | undefined
+        : undefined;
+      const queued = this.attempts.createQueued({ taskId, dispatchId: id, path,
         runAs: this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane', queueKey: inherit?.queueKey ?? (this.accounts.enforce && c.continuation ? this.iso() : queuedAt), inheritedHops: inherit?.hops ?? 0,
         requirements: c.resource ? [{ resource: c.resource, units: c.units ?? 1, queuedAt }] : [], reason: 'wake' });
+      if (previous) {
+        const prior = directPlan(previous.launch_plan_json);
+        const task = JSON.parse(this.d.tasks.get(taskId)!.intent_json) as TaskIntent;
+        const modelOwner = task.overrides?.model ? prior?.modelOwner ?? previous.assistant_id : undefined;
+        if (modelOwner || prior?.limits) this.d.db.prepare('UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?')
+          .run(JSON.stringify({ modelOwner, limits: prior?.limits }), queued.attempt_id);
+      }
       if (c.resource) claimedResource = c.resource;
       this.d.tasks.transition(taskId, 'ROUTING');
       this.record(taskId, 'dispatch.reserved', c.generation, id, { actor });
@@ -1427,7 +1440,9 @@ export class Scheduler {
       // way `/start` routed its override; the router still applies its hard filters, so a disabled or ineligible
       // confirmation is not silently swapped for another assistant (the commit refuses `route_changed`).
       const confirmed = this.boundFor(current)?.assistantId as AssistantId | undefined;
-      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from, handedOff: intent?.trigger === 'manual', override: intent?.to ?? confirmed });
+      const modelOwner = directPlan(this.attempts.forDispatch(id)?.launch_plan_json)?.modelOwner;
+      const result = this.d.orchestrator.routeTask(taskId, dispatch.origin, { dispatchId: id, exclude: intent?.from,
+        handedOff: intent?.trigger === 'manual', override: intent?.to ?? confirmed, heldOn: modelOwner });
       this.d.db.prepare('UPDATE dispatches SET routing_decision_id = ?, updated_at = ? WHERE dispatch_id = ?').run(result.routingDecisionId, this.iso(), id);
       if (result.explanation.chosen) reservation = this.reserveInTx(this.dispatch(id), result.explanation.chosen, result.routingDecisionId);
       return result;
@@ -1458,16 +1473,17 @@ export class Scheduler {
       // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
       this.repark(dispatch, 'assistant_disabled'); return;
     }
+    const plan = directPlan(this.attempts.forDispatch(id)?.launch_plan_json);
     // A crash can leave a held grant that never returns through the resource queue.
     // Do not prepare a provider session while that grant's destination is exhausted.
     if (!bound && routed.explanation.chosen && windowRecheckDepsOf(this.d.db)?.quota(routed.explanation.chosen)) {
-      if (task.overrides?.model || task.overrides?.assistantId || this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'quota_exhausted', 'intervention_required');
+      if (plan?.confirm) this.block(dispatch, 'quota_exhausted', 'intervention_required');
       else this.repark(dispatch, 'quota_exhausted');
       return;
     }
     if (staleRequest) {
       // The request's id is this dispatch's, so a successor dispatch writes the new one. What a person confirmed is not swapped.
-      if (this.attempts.forDispatch(id)?.launch_plan_json) this.block(dispatch, 'composition_changed', 'intervention_required');
+      if (plan?.confirm) this.block(dispatch, 'composition_changed', 'intervention_required');
       else this.repark(dispatch, 'clear_rule_changed');
       return;
     }
@@ -1477,7 +1493,7 @@ export class Scheduler {
     }
     // M2 S6 (I-S1): a dispatch composes a new revision over the route it just made; a K11
     // continuation on the same assistant reuses its revision. No composer: nothing changes.
-    const recomposed = await this.d.orchestrator.recompose(taskId, routed.explanation.chosen, recomposeOrigin(dispatch.origin, intent), routed.routingDecisionId, id);
+    const recomposed = await this.d.orchestrator.recompose(taskId, routed.explanation.chosen, recomposeOrigin(dispatch.origin, intent), routed.routingDecisionId, id, plan);
     if (this.blocked(ticket)) return;
     if (recomposed?.kind === 'blocked') {
       // §C.2.10: an autopilot run is never downgraded and never left to a generic pause. No
@@ -1488,7 +1504,7 @@ export class Scheduler {
     }
     // 2c (packet 8.4 note 4): a start the operator confirmed against a composition digest runs only
     // that composition. A queued start recomposes at its grant, and a different result is not what was confirmed.
-    if (this.compositionChangedSinceConfirm(id, recomposed)) { this.block(dispatch, 'composition_changed', 'intervention_required'); return; }
+    if (this.compositionChangedSinceConfirm(id, recomposed, plan)) { this.block(dispatch, 'composition_changed', 'intervention_required'); return; }
     // qcq-05b (packet section 3): a bounded start's rechecks, early, so a doomed start does no work. The commit
     // repeats them authoritatively. A replay (no recomposition) leaves the digest to the commit.
     if (bound) {
@@ -1566,12 +1582,13 @@ export class Scheduler {
     }
   }
   /** The digest the operator confirmed (stored on the attempt at R) against what the grant recomposed. */
-  private compositionChangedSinceConfirm(dispatchId: string, recomposed: DispatchComposition | undefined): boolean {
-    // Undefined: no composer, or a committed request replayed, whose composition is already fixed.
-    if (recomposed === undefined) return false;
-    const plan = this.attempts.forDispatch(dispatchId)?.launch_plan_json;
+  private compositionChangedSinceConfirm(dispatchId: string, recomposed: DispatchComposition | undefined, plan?: DirectPlan): boolean {
     if (!plan) return false;
-    const confirm = (JSON.parse(plan) as { confirm?: { compositionDigest?: string | null } }).confirm;
+    const { confirm } = plan;
+    // A committed request already has its own revision. Otherwise a missing composer cannot drop a bound choice.
+    if (recomposed === undefined) return !!(plan.limits || confirm?.compositionDigest) &&
+      !this.d.db.prepare("SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0 AND request_json IS NOT NULL").get(dispatchId);
+    if (confirm?.model && (recomposed.kind !== "compose" || recomposed.composition.selectedModel !== confirm.model)) return true;
     if (!confirm || !Object.hasOwn(confirm, 'compositionDigest')) return false;
     const actual = recomposed.kind === 'compose' ? recomposed.composition.compositionDigest ?? null : null;
     return (confirm.compositionDigest ?? null) !== actual;
@@ -1611,7 +1628,7 @@ export class Scheduler {
    * on a wait naming the attempt, and the grant pass launches it later on this route. On the legacy
    * path an account is refused (`account_requires_harness`).
    */
-  reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', confirm?: { assistantId?: string; compositionDigest?: string | null }, ticket?: TaskTicket):
+  reserveDirect(taskId: string, chosen: string, routingDecisionId: number, path: 'harness' | 'legacy', plan?: DirectPlan, ticket?: TaskTicket):
     { outcome: 'none' } | { outcome: 'held'; attemptId: string } | { outcome: 'refused'; account: string } |
     { outcome: 'waiting'; attemptId: string; account: string; limit: number | null; reason: string; liveOwners: number } {
     this.admitStart(taskId, ticket); // also with enforcement off: the caller's transaction starts the task
@@ -1625,7 +1642,7 @@ export class Scheduler {
     const attempt = this.attempts.createQueued({ taskId, kind: 'direct', dispatchId: null, path, runAs, queueKey: at, requirements: [], reason: 'direct start' });
     this.attempts.setRoute(attempt.attempt_id, { routingDecisionId, assistantId: chosen,
       account: { key: identity.key, source: identity.source, hash: accountConfigHash(this.accounts, identity) } });
-    if (confirm) this.d.db.prepare('UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?').run(JSON.stringify({ confirm }), attempt.attempt_id);
+    if (plan) this.d.db.prepare('UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?').run(JSON.stringify(plan), attempt.attempt_id);
     if (path === 'legacy') {
       this.attempts.dropQueued(attempt.attempt_id, `account_requires_harness: ${identity.key} is enforced and this start runs on the legacy path`);
       // The refusal is on the record as the attempt's `attempt.dropped`, with this reason.
@@ -1758,18 +1775,18 @@ export class Scheduler {
   }
 
   /** Inside G, before capacity and FIFO checks. Keep pool requirements and queue age. */
-  private redirectExhausted(a: AttemptRow): void {
-    if (a.kind === 'candidate' || a.dispatch_id || !a.routing_decision_id || a.launch_plan_json ||
+  private redirectExhausted(a: AttemptRow, changed: Set<string>): void {
+    if (a.kind === 'candidate' || a.dispatch_id || !a.routing_decision_id || directPlan(a.launch_plan_json)?.confirm ||
         !a.assistant_id || !windowRecheckDepsOf(this.d.db)?.quota(a.assistant_id)) return;
     const c = this.condition(a.task_id);
-    if (!c || c.state !== 'active' || c.window || c.continuation || this.ofClearRule(a.task_id, c.generation) ||
+    if (!c || c.state !== 'active' || c.window || c.continuation?.trigger === 'manual' || this.ofClearRule(a.task_id, c.generation) ||
         this.conditionAttempt(a.task_id, c.generation) !== a.attempt_id || this.hasOwner(a.task_id)) return;
     const task = this.d.tasks.get(a.task_id);
     if (task?.state !== 'WAITING_RESOURCE') return;
     const { overrides } = JSON.parse(task.intent_json) as TaskIntent;
     if (overrides?.assistantId || overrides?.model || this.d.db.prepare(
       "SELECT json_extract(explanation, '$.userOverride') FROM routing_decisions WHERE id = ?").pluck().get(a.routing_decision_id)) return;
-    const next = this.d.orchestrator.quotaAlternative(a.task_id, c.origin ?? 'wake', a.assistant_id);
+    const next = this.d.orchestrator.quotaAlternative(a.task_id, c.origin ?? 'wake', a.assistant_id, c.continuation?.from);
     if (!next) return;
     const identity = this.accounts.enforce ? accountKey(this.accounts, next.assistantId, a.run_as) : { key: null, source: 'none' as const, limit: null };
     this.attempts.setRoute(a.attempt_id, { ...next,
@@ -1778,6 +1795,12 @@ export class Scheduler {
       this.d.db.prepare(`UPDATE wait_conditions SET resource = ?, resource_units = ?, resource_queued_at = ?
         WHERE task_id = ? AND generation = ?`).run(identity.key, identity.key ? 1 : null, identity.key ? a.queue_key : null, a.task_id, c.generation);
     }
+    const reason = `resource_wait: ${identity.key ?? next.assistantId} (re-routed from ${a.assistant_id} after quota exhaustion)`;
+    const history = [...c.history, { at: this.iso(), actor: 'scheduler', outcome: 'rerouted', reason }].slice(-10);
+    this.d.db.prepare('UPDATE wait_conditions SET reason = ?, history = ? WHERE task_id = ? AND generation = ?')
+      .run(reason, JSON.stringify(history), a.task_id, c.generation);
+    this.record(a.task_id, 'wait.replaced', c.generation, undefined, { reason, from: a.assistant_id, to: next.assistantId, resource: identity.key });
+    changed.add(a.task_id);
   }
 
   /** A routed `queued` attempt competes when its wait is active and ready (the K4b readiness rule). */
@@ -1944,6 +1967,7 @@ export class Scheduler {
    * move to ROUTING, in that order; the dispatch then launches on the route it waited for.
    */
   async grantPass(ticket?: TaskTicket): Promise<string[]> {
+    const changed = new Set<string>();
     const candidates: string[] = [];
     if (this.blocked(ticket)) return [];
     const grant = (): string[] => {
@@ -1952,7 +1976,7 @@ export class Scheduler {
       const freeOf = (r: string) => { if (!free.has(r)) free.set(r, (this.capacity(r) ?? 0) - this.inUse(r)); return free.get(r)!; };
       const out: string[] = [];
       for (const a of this.attempts.queuedInOrder()) {
-        this.redirectExhausted(a);
+        this.redirectExhausted(a, changed);
         const reqs = this.attempts.requirements(a.attempt_id);
         if (a.account_source === 'pending' && a.dispatch_id) { for (const r of reqs) closed.add(r.resource); continue; }
         if (a.kind === 'candidate') {
@@ -1986,6 +2010,7 @@ export class Scheduler {
       if (error instanceof AdmissionBlocked) return [];
       throw error;
     }
+    for (const taskId of changed) if (this.condition(taskId)?.state === 'active') this.publish(taskId);
     for (const id of granted) {
       const d = this.dispatch(id);
       this.publish(d.task_id);
@@ -2145,13 +2170,10 @@ export class Scheduler {
         this.d.tasks.transition(taskId, 'WAITING_INPUT', 'harness_error');
         return;
       }
-      // A fresh wake cannot replay a direct confirmation or choose a replacement for a pinned route.
-      if (reason === 'quota_exhausted') {
-        const { overrides } = JSON.parse(this.d.tasks.get(taskId)!.intent_json) as TaskIntent;
-        if (confirmed || overrides?.assistantId || overrides?.model) {
-          this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
-          return;
-        }
+      // Stored task pins survive a wake. Only start-only choices require the owner's retry.
+      if (reason === 'quota_exhausted' && confirmed) {
+        this.d.tasks.transition(taskId, 'WAITING_INPUT', 'intervention_required');
+        return;
       }
       // qcq-05b: a bounded start the commit refused for something a timer may not decide holds for an operator.
       if (isWindowHold(reason)) {

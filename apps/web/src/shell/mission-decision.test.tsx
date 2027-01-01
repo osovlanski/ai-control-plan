@@ -12,6 +12,13 @@ const KINDS = ["limit", "provider_unavailable", "no_candidate", "harness_error",
   "budget_exhausted", "continuation_evidence_missing", "continuation_limit_reached", "continuation_no_progress", "successor_immediately_critical", "intervention_required", "unknown"];
 
 describe("what a mission that stopped waits for", () => {
+  it("offers a saved start instead of handing off a held mission", () => {
+    const pause = waits("intervention_required", { retryStart: true }) as Pause;
+    expect(pause.step).toBe("retry");
+    const html = renderToStaticMarkup(<PauseNote task={{ id: "AG-1", runs: [run()] }} pause={pause} href="#/missions/AG-1" onChanged={() => {}} />);
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("another agent");
+  });
   it("is a decision only where a finished result came back with checks that did not pass", () => {
     const checks = { passed: false, checks: [check("types", "passed"), check("tests", "failed"), check("lint", "failed", false), check("e2e", "skipped")] };
     expect(waits("verification_failed", {}, checks)).toEqual({ kind: "result", runId: "s1", assistantId: "personal-claude",

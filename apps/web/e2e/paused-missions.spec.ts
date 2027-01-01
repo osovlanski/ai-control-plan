@@ -24,6 +24,31 @@ const chat = async (page: Page, id: string) => { await page.evaluate(to => { win
 const note = (page: Page) => page.locator(".shell-chat-paused");
 const sizes = [["desktop", 1440, 900], ["phone", 390, 844]] as const;
 
+test("Try again replays a held start on the chosen agent", async ({ context }, info) => {
+  const id = h.built.tasks.create({ goal: "Explain the weekly summary" }).taskId;
+  const runner = h.built.orchestrator;
+  const launch = runner.startTask.bind(runner);
+  runner.startTask = (...args) => {
+    runner.startTask = launch;
+    h.built.cooldowns.penalize(args[1], "failure", "another task failed");
+    return launch(...args);
+  };
+  const api = await h.privileged();
+  const res = await api.post(`/api/tasks/${id}/start`, { data: { assistantId: CODEX } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  await api.dispose();
+  await h.waitForState(id, "WAITING_INPUT");
+  const page = await h.openApp(context);
+  await chat(page, id);
+  const card = page.getByRole("group", { name: "Why it stopped" });
+  await expect(card).toContainText("Your model and permissions will stay the same");
+  await card.screenshot({ path: info.outputPath("retry.png") });
+  h.built.cooldowns.clear(CODEX);
+  await card.getByRole("button", { name: "Try again" }).click();
+  await h.waitForState(id, "COMPLETED");
+  expect(h.db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id = ? AND entered_at IS NOT NULL").pluck().all(id)).toEqual([CODEX]);
+});
+
 test("a mission at a limit says when it continues, in the chat, the list and Home, and says so when it stopped trying", async ({ context }, info) => {
   const id = await park("Add a weekly summary page to Zuzim");
   // Simulate fresh capacity before the second start. The first mission keeps its scheduled wait.

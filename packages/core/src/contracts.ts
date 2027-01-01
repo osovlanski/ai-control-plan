@@ -356,6 +356,7 @@
 // are then of the kept run, not of the one that started last.
 // 2.89 (no migration): preview and create accept requiredAppId. Routing history includes id and
 // run details expose routingDecisionId. Optional composition cannot downgrade an approval or a required profile.
+// Task detail flags a held start with retryStart. An empty full-access /start retries its saved choices.
 export const CONTROL_PLANE_API_VERSION = "2.89";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 

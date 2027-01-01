@@ -44,7 +44,8 @@ export function DecisionCard({ taskId, result, reply, onChanged }: { taskId: str
   </section>;
 }
 
-const STEP: Record<"again" | "restart" | "handoff", [label: string, busy: string]> = {
+const STEP: Record<"retry" | "again" | "restart" | "handoff", [label: string, busy: string]> = {
+  retry: ["Try again", "Starting…"],
   again: ["Try again", "Starting…"], restart: ["Restart it", "Restarting…"], handoff: ["Continue with another agent", "Starting…"],
 };
 
@@ -53,9 +54,9 @@ export function PauseNote({ task, pause, href, onChanged }: { task: Pick<TaskDet
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { step } = pause;
-  const go = async (what: "again" | "restart" | "handoff") => {
+  const go = async (what: keyof typeof STEP) => {
     setBusy(true); setError("");
-    try { await (what === "again" ? startAnyway(task.id) : what === "restart" ? api.restart(task.id) : api.handoff(task.id)); onChanged(); }
+    try { await (what === "retry" ? api.start(task.id) : what === "again" ? startAnyway(task.id) : what === "restart" ? api.restart(task.id) : api.handoff(task.id)); onChanged(); }
     catch (e) { setBusy(false); setError(`Not started: ${refusal(e)}`); onChanged(); }
   };
   // A part that never ran has nobody to hand over from.

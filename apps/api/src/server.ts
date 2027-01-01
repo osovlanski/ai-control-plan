@@ -51,7 +51,7 @@ import type { HarnessBridge } from "./modules/harness/control-plane-bridge.js";
 import { grantKind } from "./modules/harness/approval-memory.js";
 import { buildHarnessComposition } from "./modules/harness/composition.js";
 import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./modules/harness/state-vocab.js";
-import { ApprovalAnswerRefused, DirectStartLostError, EntryQuotaBlocked, Orchestrator, type StartComposition } from "./modules/orchestrator.js";
+import { ApprovalAnswerRefused, DirectStartLostError, EntryQuotaBlocked, Orchestrator, type DirectPlan, type StartComposition } from "./modules/orchestrator.js";
 import type { planProjectVerification } from "./modules/project-verification.js";
 import { Registry } from "./modules/registry.js";
 import { sessionInputResolver } from "./modules/runtime-catalog.js";
@@ -1625,6 +1625,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       /** K4b: derived pool truth for the Orbital Inspector; null unless the task waits on one. */
       resourceWait: resourceWait ?? null,
       resourceClaim: scheduler.claim(req.params.id) ?? null,
+      ...(orchestrator.retryPlan(req.params.id) ? { retryStart: true } : {}),
       attempts: scheduler.attemptsOf(req.params.id),
       dispatches: scheduler.dispatches(req.params.id),
       schedulerEvents: scheduler.events(req.params.id),
@@ -1877,9 +1878,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
 
   // ---- start (2.14: `tasks.start`, idempotencyKey, confirm, webLink) ----
   type StartOutcome = { status: number; body: Record<string, unknown> };
-  interface StartConfirm { assistantId?: string; compositionDigest?: string | null }
+  type StartConfirm = NonNullable<DirectPlan["confirm"]>;
   /** What the handler threads through both start paths: the confirm check and the key record. */
-  interface StartGuard { ticket?: TaskTicket; confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
+  interface StartGuard { ticket?: TaskTicket; limits?: DirectPlan["limits"]; confirm?: StartConfirm; record?: () => void; recorded: boolean; startedAt?: string; deferToWindow?: boolean }
   const DIGEST = /^sha256:[0-9a-f]{64}$/;
   const ASSISTANT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const parseConfirm = (value: unknown): { ok: true; confirm?: StartConfirm } | { ok: false; error: string } => {
@@ -1930,12 +1931,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
           state: tasks.get(taskId)?.state ?? "WAITING_RESOURCE", ...webLinkFor(taskId) } };
       }
     }
+    const directPlan = guard.confirm || guard.limits ? { confirm: guard.confirm, limits: guard.limits } : undefined;
     let reserved: ReturnType<Scheduler["reserveDirect"]> = { outcome: "none" };
     try {
       admitted(db, admission, guard.ticket, () => {
         tasks.transition(taskId, "ROUTING");
         // qcq-04b part 2b (packet 2.4): the launch reservation of a direct start, in this transaction.
-        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), guard.confirm, guard.ticket);
+        reserved = scheduler.reserveDirect(taskId, chosen, routingDecisionId, orchestrator.directPath(taskId), directPlan, guard.ticket);
         guard.record?.();
       });
       guard.recorded = guard.record !== undefined;
@@ -1964,7 +1966,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     try {
       const { runId } = await orchestrator.startTask(taskId, chosen, {
         routingDecisionRef: String(routingDecisionId),
-        ...(guard.confirm ? { directConfirm: guard.confirm } : {}),
+        ...(directPlan ? { directPlan } : {}),
         ...(r.outcome === "held" ? { reservedAttemptId: r.attemptId } : {}),
         ...(composition ? { composition } : {}),
       });
@@ -2034,11 +2036,19 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
         // Before the route and the composition, which write their own records.
         if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
-        if (row.state !== "CREATED") {
+        const retry = row.state === "WAITING_INPUT" && !isNarrow(req) ? orchestrator.retryPlan(taskId) : undefined;
+        if (retry && (rawConfirm !== undefined || Object.keys(rest).length || (retry.limits && !composer))) {
+          return refuse(reply, 409, "invalid_state", "Retry the saved start unchanged with its original composer.");
+        }
+        if (row.state !== "CREATED" && !retry) {
           return refuse(reply, 409, "invalid_state", `Task is ${row.state}; only CREATED tasks can start`, { currentState: row.state, ...webLinkFor(taskId) });
         }
         // qcq-05: `deferToWindow` (tasks.start only; a narrow credential was refused above for sending it).
         const { deferToWindow, ...startBody } = rest;
+        if (retry?.confirm) {
+          if (retry.confirm.overrides && (needsBoundOverride(retry.confirm.overrides) || retry.confirm.compositionDigest)) startBody.overrides = retry.confirm.overrides;
+          else if (!retry.confirm.compositionDigest) startBody.assistantId = retry.confirm.assistantId;
+        }
         if (deferToWindow !== undefined && typeof deferToWindow !== "boolean") return refuse(reply, 400, "invalid_input", "deferToWindow must be a boolean");
         if (deferToWindow === true) {
           if (!(config.windowing ?? DEFAULT_WINDOWING).actOnRecommendation) {
@@ -2057,6 +2067,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         const guard: StartGuard = {
           ticket: tickets.get(req),
           ...(deferToWindow === true ? { deferToWindow: true } : {}),
+          ...(retry ?? {}),
           ...(parsedConfirm.confirm ? { confirm: parsedConfirm.confirm } : {}),
           ...(key !== undefined ? { record: () => idempotency.record(kid, "task.start", key, print, taskId) } : {}),
           recorded: false,
@@ -2087,7 +2098,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     if (!confirmMatches(guard.confirm, chosen, null)) return routeChanged(taskId);
     const { explanation, routingDecisionId } = routed;
-    if (body.assistantId) guard.confirm = { ...guard.confirm, assistantId: chosen };
+    if (body.assistantId || guard.confirm) guard.confirm = { ...guard.confirm, assistantId: chosen };
     return launch(taskId, chosen, routingDecisionId, () => ({ explanation }), guard);
   };
 
@@ -2131,7 +2142,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       overrides = { ...overrides, harness_model: { ...overrides?.harness_model, assistantId } };
     }
     const digest = typeof compositionDigest === "string" ? compositionDigest : confirmedDigest;
-    const required = config.composer.requireRevision || orchestrator.requiresProfile(taskId, assistantId as string | undefined);
+    const required = !!guard.limits || config.composer.requireRevision || orchestrator.requiresProfile(taskId, assistantId as string | undefined);
     const boundOverride = needsBoundOverride(overrides);
     const noRevision = (attempt: object, reason: string, extra: object = {}) => fail(422, {
       error: "no composition revision for this start", reason, composition: attempt, ...extra,
@@ -2160,7 +2171,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       explanation = routed.explanation;
       attempt = c.recordSkippedStart(taskId, unbindable, routingDecisionId);
     } else {
-      const started = await c.start(taskId, overrides, digest);
+      const started = await c.start(taskId, overrides, digest, guard.limits);
       if (started.kind === "refused") return fail(400, { error: started.error, reason: started.reason });
       if (started.kind === "drift") {
         if (guard.confirm) return routeChanged(taskId);
@@ -2177,9 +2188,12 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     }
     const actualDigest = binding ? binding.compositionDigest : null;
     if (!confirmMatches(guard.confirm, chosen, actualDigest)) return routeChanged(taskId);
-    // A queued override must not be lost if the grant recomposes without it.
-    if (assistantId) guard.confirm = { ...guard.confirm, assistantId: chosen };
-    if ((boundOverride || typeof compositionDigest === "string") && binding) guard.confirm = { ...guard.confirm, compositionDigest: binding.compositionDigest };
+    // The preview digest checked the press of Start. Only actual choices bind subsequent grants.
+    if (guard.confirm?.model && guard.confirm.model !== binding?.selectedModel) return routeChanged(taskId);
+    if (guard.confirm || boundOverride || overrides?.harness_model?.assistantId) {
+      guard.confirm = { ...guard.confirm, assistantId: chosen, overrides, model: binding?.selectedModel };
+    }
+    if (binding && (guard.confirm || digest)) guard.limits = binding.limits;
     return launch(taskId, chosen as AssistantId, routingDecisionId, () => ({ explanation, composition: binding?.attempt ?? attempt ?? null }), guard, binding);
   };
 
