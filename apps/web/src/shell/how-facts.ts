@@ -88,6 +88,8 @@ function limitName(w: QuotaWindow): string {
 export interface FailedCheck { key: string; name: string; label: string; detail: string }
 export interface HowRow {
   id: "time" | "checks" | "changes" | "used" | "left";
+  /** Sets apart two lines with one id. */
+  key?: string;
   name: string;
   big: string;
   sub: string;
@@ -135,6 +137,24 @@ export function usedRow(runs: readonly Pick<Run, "usage">[], contextPercent?: nu
     return { id: "used", name: "Used", big: `${compactNumber((input ?? 0) + (output ?? 0))} tokens`, sub: cost && context ? `${cost}, ${context.toLowerCase()}` : cost || context };
   }
   return context ? { id: "used", name: "Used", big: context, sub: "" } : null;
+}
+
+/** What every run together used, with the exact numbers under it. Never a zero for what no run reported. */
+export function tokensRow(runs: readonly Pick<Run, "usage">[]): HowRow {
+  const { input, output, costUsd } = usageTotals(runs);
+  const cost = costUsd === null ? "" : `About $${costUsd.toFixed(4)}`;
+  if (input === null && output === null) return { id: "used", name: "Used", big: "Tokens not reported", sub: cost || "The agent gave no token count" };
+  const parts = [input === null ? "" : `${input.toLocaleString()} in`, output === null ? "" : `${output.toLocaleString()} out`].filter(Boolean).join(", ");
+  return { id: "used", name: "Used", big: `${compactNumber((input ?? 0) + (output ?? 0))} tokens`, sub: [parts, cost].filter(Boolean).join(". ") };
+}
+
+/** Every limit the agent of this run reported, a line for each. */
+export function limitRows(events: readonly TaskEvent[], run: Pick<Run, "id" | "ended_at">): HowRow[] {
+  return runRoom(events, run.id).windows.map(w => {
+    const refills = w.resetsAt && Date.parse(w.resetsAt) > Date.now();
+    return { id: "left" as const, key: w.id, name: "Left", big: w.left ? `${w.left}% left` : "Nothing left", sub: `${limitName(w)}${run.ended_at ? ", when it ended" : ""}${refills ? `, full again ${whenText(w.resetsAt!)}` : ""}`,
+      room: { windows: [w], tightest: w, old: false }, ...(runningLow(w.left ?? 0) ? { tone: "wait" as const } : {}) };
+  });
 }
 
 /** Up to four lines: how long, how the checks went, what it used and what it had left. A line with nothing to say is left out. */

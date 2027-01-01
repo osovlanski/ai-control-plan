@@ -29,7 +29,7 @@ function Picture({ row }: { row: HowRow }) {
 
 /** The lines of a run, each with its glass picture. */
 export function HowRows({ rows }: { rows: readonly HowRow[] }) {
-  return <dl className="how-rows">{rows.map(row => <div key={row.id} data-row={row.id} className={row.tone ? `is-${row.tone}` : undefined}>
+  return <dl className="how-rows">{rows.map(row => <div key={row.key ?? row.id} data-row={row.id} className={row.tone ? `is-${row.tone}` : undefined}>
     <dt><Picture row={row} /><span className="sr-only">{row.name}</span></dt>
     <dd><b>{row.big}</b>{row.sub && <small>{row.sub}</small>}</dd>
     {row.checks && <dd className="how-checks"><ul aria-label="Checks that did not pass">{row.checks.map(c => <li key={c.key}>

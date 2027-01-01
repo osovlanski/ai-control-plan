@@ -31,6 +31,7 @@ function seedEnded(n: number, goal: string, handoff: boolean) {
 async function open(page: Page, taskId: string) {
   await page.goto(`${h.origin}/#/missions/${taskId}`);
   await openTile(page, "Usage", /^Estimate/);
+  await page.getByText("The full estimate", { exact: true }).click();
 }
 
 test("a parent shows its subtasks, the overhead and totals as the plane served them; a plain task shows no subtask section", async ({ context }, info) => {
