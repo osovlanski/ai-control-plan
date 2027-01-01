@@ -76,3 +76,30 @@ test("a mission at a limit says when it continues, in the chat, the list and Hom
     await later.screenshot({ path: info.outputPath(`stopped-home-${name}.png`) });
   }
 });
+
+test("Open all says why a mission waits in the words of its chat, with the record folded and Run now beside it", async ({ context }, info) => {
+  const limited = await park("Add a weekly summary page to Zuzim");
+  const api = await h.privileged();
+  const later = (await (await api.post("/api/tasks", { data: { goal: "Tidy the notes", wait: { kind: "time", notBefore: CONTINUES } } })).json()).taskId as string;
+  await h.waitForState(later, "WAITING_RESOURCE");
+  const page = await h.openApp(context);
+  const at = await time(page, CONTINUES);
+  const why = page.getByRole("group", { name: "Why it waits" });
+  await page.goto(`${h.origin}/#/missions/${limited}`);
+  await expect(why).toContainText(`Claude is at its limit. It continues by itself at ${at}.`);
+  await expect(page.locator(".task-detail-toolbar .badge")).toHaveText("Waiting");
+  await expect(why).not.toContainText("next check");
+  await why.getByText("What was recorded").click();
+  await expect(why).toContainText("claude-fake");
+  await expect(why).toContainText("next check");
+  await page.screenshot({ path: info.outputPath("open-all-limit.png") });
+  await page.goto(`${h.origin}/#/missions/${later}`);
+  await expect(why).toContainText(`It starts at ${at}.`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("open-all-time.png") });
+  await why.getByRole("button", { name: "Run now" }).click();
+  await h.waitForState(later, "COMPLETED");
+  await expect(why).toHaveCount(0);
+  await api.dispose();
+});

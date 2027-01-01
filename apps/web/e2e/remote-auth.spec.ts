@@ -262,7 +262,7 @@ for (const layout of ["desktop", "phone"] as const) test.describe(layout, () => 
 
     await approval.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(approval).toHaveCount(0);
-    await expect(detail.getByText("COMPLETED", { exact: true }).first()).toBeVisible();
+    await expect(detail.getByText("Completed", { exact: true }).first()).toBeVisible();
     await expect(detail.getByText("Done — change applied and tests pass", { exact: true }).first()).toBeVisible();
     expect(runs()).toEqual(firstRun);
     expect(tasks().filter(task => task.goal === goal)).toHaveLength(1);

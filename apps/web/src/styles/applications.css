@@ -12,24 +12,45 @@
 .task-routing summary { cursor: pointer; font-size: 0.875rem; }
 .task-routing .decision-evidence { margin-top: 0.8rem; }
 
-.task-plan { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
-.task-plan h3 { font-size: 0.95rem; margin-bottom: 0.4rem; }
-.task-plan ol { display: grid; gap: 0.9rem; margin: 0.9rem 0; padding-left: 1.4rem; }
-.task-plan li > * { display: block; }
-.task-plan-suggested ol { gap: 0.6rem; margin: 0.6rem 0; }
-.task-plan-suggested li > strong, .task-plan-suggested li > strong + span { display: inline; }
-.task-plan-suggested li > strong + span { margin-left: 0.5rem; }
-.task-plan-suggested li > .task-plan-model { width: fit-content; font-size: 0.85rem; }
-@media (min-width: 900px) {
-  .task-plan-suggested li > .task-plan-model, .task-plan-suggested li > .fine-print { display: inline; margin-right: 0.75rem; }
-  .task-plan-suggested li > strong + span::after { content: "\A"; white-space: pre; }
-}
-.shell-proposal .task-plan { margin: 0; padding: 0.8rem 0 0; border-bottom: 0; }
-.task-plan li > .badge { display: inline-block; margin-top: 0.3rem; }
-.task-plan-loop { display: flex; align-items: flex-start; gap: 0.6rem; }
-.task-plan-model { color: var(--accent); }
-.task-plan-actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+/* A mission in parts: glass beads or the chapters' pictures on one thread, and a line or two for each part. */
+.task-plan { margin: 0 0 20px; padding: 18px 22px 16px; border: 1px solid var(--line-strong); border-radius: 24px; background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+  font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.task-plan h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
+.task-plan h3 small { white-space: nowrap; margin-left: 10px; font-size: 14px; font-weight: 400; color: var(--tone-complete); }
+.task-plan > .fine-print { margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
+.task-plan p { margin: 0; }
+.task-plan small { font-size: 14px; color: var(--text-2); }
+.mission-parts { margin: 12px 0 8px; padding: 0; list-style: none; }
+.mission-parts > li { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; gap: 2px 14px; min-height: 60px; padding: 5px 0; }
+.mission-parts > li > div { display: grid; align-content: center; min-height: 42px; }
+.mission-parts > li > .bead + div { align-content: start; padding-top: 10px; }
+.mission-parts > li > .badge { margin-top: 9px; }
+.mission-parts > li:not(:last-child)::after { content: ""; position: absolute; left: 20px; top: 49px; bottom: -3px; width: 4px; border-radius: 2px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--text-2) 46%, transparent), color-mix(in srgb, var(--text-2) 14%, transparent)); }
+.mission-parts .bead { width: 34px; height: 34px; margin: 4px auto 0; }
+.part-picture { width: 42px; height: 42px; object-fit: contain; }
+.mission-parts strong { font-weight: 600; }
+.mission-parts small { display: block; }
+.mission-parts a { font-weight: 500; color: var(--text); text-decoration: none; }
+.mission-parts a:hover { color: var(--accent); text-decoration: underline; }
+.mission-parts .held-part { margin: 10px 0 6px; }
+.part-team { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 2px 14px; align-items: start; }
+.task-plan-loop { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0 0; cursor: pointer; }
+.task-plan-loop input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); }
+.task-plan-loop small { display: block; }
+.task-plan-actions { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.part-route b { font-weight: 600; }
+.task-plan > .task-fold { margin: 8px 0 -8px; }
+.task-plan .tile-lines { font-size: 14px; }
+.shell-proposal .task-plan { margin: 10px 0 0; padding: 14px 18px 12px; border-radius: 20px; }
 .held-part { margin-bottom: 16px; }
+.held-part .shell-chat-paused { margin: 0; }
+@media (max-width: 640px) {
+  .task-plan { padding: 16px 16px 14px; border-radius: 20px; }
+  .mission-parts > li { grid-template-columns: 40px minmax(0, 1fr); gap: 2px 12px; }
+  .mission-parts > li:not(:last-child)::after { left: 18px; }
+  .mission-parts > li > .badge { grid-column: 2; width: fit-content; margin: 2px 0 8px; }
+}
 
 .price-proposals { overflow-wrap: anywhere; }
 .price-proposals h3 { font-size: 1rem; margin-bottom: 0.4rem; }

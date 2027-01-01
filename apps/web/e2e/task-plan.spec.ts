@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { AA_NORMALIZATION_VERSION } from "@agent-plane/core";
 import type { CatalogSource } from "../../api/src/modules/model-catalog.js";
 import { A, B, boot, Clock, openMissions, type Harness } from "./harness.js";
@@ -18,6 +18,8 @@ const scores = (clock: Clock, modelId: string, normalized: number): CatalogSourc
       normalizationVersion: AA_NORMALIZATION_VERSION, provenance, freshness: "fresh" }] }] }) };
 };
 let h: Harness;
+/** Opens the reasons behind the plan's lines. */
+const why = (page: Page) => page.getByText("Why these agents").click();
 let applyEffort: () => void;
 let withoutEvidence: () => void;
 let errors: string[];
@@ -45,7 +47,7 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   const plan = page.getByRole("region", { name: "Suggested split" });
   await expect(plan.getByRole("listitem")).toHaveCount(3);
   await expect(plan.getByRole("listitem").nth(1)).toContainText("add regression tests");
-  await expect(plan.getByRole("listitem").nth(1)).toContainText("fake-1 on fake-a");
+  await expect(plan.getByRole("listitem").nth(1)).toContainText("fake-a, fake-1");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("Independent review");
   await expect(plan.getByRole("listitem").nth(2)).toContainText("no repository");
   // Reading the plan creates nothing; approving it creates the mission and its parts.
@@ -62,13 +64,14 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await plan.getByRole("button", { name: "Create these 2 parts" }).click();
   const parts = page.getByRole("region", { name: "Mission parts" });
   await expect(parts.getByRole("listitem")).toHaveCount(2);
-  await expect(parts.getByRole("listitem").first()).toContainText("CREATED");
+  await expect(parts.getByRole("listitem").first()).toContainText("Not started");
+  await expect(parts.locator(".bead")).toHaveCount(2);
   const runs = () => (h.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n;
   expect(h.built.tasks.list()).toHaveLength(3);
   expect(runs()).toBe(0);
 
   await parts.getByRole("button", { name: "Start the first part" }).click();
-  await expect(parts).toContainText("fake-a, model fake-1, billing:");
+  await expect(parts).toContainText("fake-a, fake-1, costs nothing. The other parts follow by themselves.");
   expect(runs()).toBe(0);
   await page.screenshot({ path: info.outputPath("parts.png"), fullPage: true });
   // The plane starts it, and the answer is lost on the way back, as seen on 2026-12-25. One press is still enough.
@@ -86,7 +89,8 @@ test("a previewed request shows its plan; approving creates the parts, and only 
   await expect.poll(runs).toBeGreaterThan(0);
   // The list follows the chain by itself, without a reload.
   await expect.poll(() => h.built.tasks.list().filter(t => t.state === "COMPLETED").length, { timeout: 30_000 }).toBe(2);
-  await expect(parts.getByText("COMPLETED", { exact: true })).toHaveCount(2, { timeout: 25_000 });
+  await expect(parts.getByText("Completed", { exact: true })).toHaveCount(2, { timeout: 25_000 });
+  await expect(parts.getByRole("heading")).toContainText("2 of 2 done");
   await parts.getByRole("link").first().click();
   await expect(page.locator(".task-detail-id")).not.toHaveText("");
   await expect(page.getByRole("region", { name: "Mission parts" })).toHaveCount(0);
@@ -97,11 +101,15 @@ test("a part's effort is a suggestion until the plane applies it", async ({ cont
   const { taskId } = h.built.tasks.create({ goal: GOAL });
   const parts = page.getByRole("region", { name: "Suggested split" }).getByRole("listitem");
   await page.goto(`${new URL(page.url()).origin}/#/missions/${taskId}`);
-  await expect(parts.first()).toContainText("suggested effort high (not applied)");
+  // A level nobody hands over is no promise: the line leaves it out, and the reasons behind it say so.
+  await expect(parts.first()).toContainText("fake-a, fake-1");
+  await expect(parts.first()).not.toContainText("effort");
+  await why(page);
+  await expect(page.getByText("suggested effort high (not applied)")).toBeVisible();
   applyEffort();
   await page.reload();
-  await expect(parts.first()).toContainText("First · high effort");
-  await expect(parts.nth(1)).toContainText("After Code · medium effort");
+  await expect(parts.first()).toContainText("fake-a, fake-1, high effort");
+  await expect(parts.nth(1)).toContainText("fake-a, fake-1, medium effort");
   await page.screenshot({ path: info.outputPath("effort.png") });
 });
 
@@ -112,8 +120,9 @@ test("a part that no score separates names the default model it would run on", a
   const { taskId } = h.built.tasks.create({ goal: GOAL });
   await page.goto(`${new URL(page.url()).origin}/#/missions/${taskId}`);
   const parts = page.getByRole("region", { name: "Suggested split" }).getByRole("listitem");
-  await expect(parts.first()).toContainText("fake-1 on fake-a (default, nothing to compare)");
-  await expect(parts.nth(1)).toContainText("fake-1 on fake-a (default, nothing to compare)");
+  await expect(parts.nth(1)).toContainText("fake-a, fake-1");
+  await why(page);
+  await expect(page.getByText("on fake-a (default, nothing to compare)")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("default-model.png") });
 });
 
@@ -159,7 +168,7 @@ test("the plan names an independent reviewer from another vendor, and creates no
     await page.goto(`${h.origin}/#/missions/${id}`);
     const plan = page.getByRole("region", { name: "Suggested split" });
     await expect(plan.getByRole("heading")).toHaveText("This can be split into 2 parts and an independent review");
-    await expect(plan.getByRole("listitem").nth(2)).toContainText("fake-b, from a vendor that writes none of the parts");
+    await expect(plan.getByRole("listitem").nth(2)).toContainText("fake-b, from another vendor");
     for (const [name, width] of [["review-plan", 1440], ["review-plan-phone", 390]] as const) {
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

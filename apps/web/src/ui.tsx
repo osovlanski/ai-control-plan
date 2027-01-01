@@ -33,6 +33,12 @@ export function StateBadge({ state }: { state: string }) {
   return <span className={`badge tone-${STATE_TONES[state] ?? "neutral"}`}>{state}</span>;
 }
 
+/** Where a mission stands, in the words and the colour that its chat uses. */
+export function MissionState({ state, label }: { state: string; label?: string }) {
+  const view = describeState(state);
+  return <span className={`badge tone-${view.tone}`} title={view.reason}>{label ?? view.label}</span>;
+}
+
 /** The four status dot colours. A view of describeState()'s tone, not a second classification. */
 export type StatusKind = "running" | "waiting" | "failed" | "idle";
 const STATUS_KINDS: Record<string, StatusKind> = {

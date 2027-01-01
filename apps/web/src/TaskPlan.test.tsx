@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partEffort, partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
+import { partAfter, partAgent, partEffort, partModel, planRefusal, planReviewer, proposesLoop } from "./TaskPlan.js";
 
 describe("TaskPlan wording", () => {
   it("names a model only when the plane proposed one", () => {
@@ -16,6 +16,17 @@ describe("TaskPlan wording", () => {
     expect(partModel({ modelStatus: "no-evidence", proposal: null, expected: { assistantId: "personal-claude", model: "sonnet", because: "task-size", size: "hard" } })).toBe("Sonnet on personal-claude (hard part)");
     expect(partModel({ modelStatus: "ranked", proposal: { assistantId: "personal-claude", model: "sonnet" }, expected: null })).toBe("Sonnet on personal-claude");
   });
+  it("says who does a part the same way for every agent, and leaves the reason for the list behind it", () => {
+    const at = (assistantId: string, model: string) => ({ proposal: null, expected: { assistantId, model }, effort: "high" as const });
+    expect(partAgent(at("personal-claude", "opus"), true)).toBe("Claude, Opus, high effort");
+    expect(partAgent(at("personal-codex", "gpt-6.2-sol"), true)).toMatch(/^Codex, .*, high effort$/);
+    expect(partAgent(at("personal-claude", "opus"), false)).toBe("Claude, Opus"); // an effort that is not applied is no promise
+    expect(partAgent({ proposal: null, expected: null, effort: "high" }, true)).toBe("Its agent is chosen when it starts");
+  });
+  it("says what a part waits for only where it is not the part above it", () => {
+    const parts = [{ id: "code" as const, dependsOn: [] }, { id: "tests" as const, dependsOn: ["code" as const] }, { id: "docs" as const, dependsOn: ["code" as const, "tests" as const] }, { id: "review" as const, dependsOn: [] }];
+    expect(parts.map((_, i) => partAfter(parts, i))).toEqual(["", "", "After code and tests", "Waits for no other part"]);
+  });
   it("promises an effort only when the plane applies it", () => {
     expect(partEffort("high", true)).toBe(" · high effort");
     expect(partEffort("high", false)).toBe(" · suggested effort high (not applied)");
@@ -23,7 +34,7 @@ describe("TaskPlan wording", () => {
   });
   it("names reviewers only for a forecast that has them, and never offers the author's vendor instead", () => {
     const r = { goal: "review the diff", after: ["code" as const], reviewers: [] };
-    expect(planReviewer({ ...r, status: "expected", reviewers: ["codex"] })).toBe("codex, from a vendor that writes none of the parts");
+    expect(planReviewer({ ...r, status: "expected", reviewers: ["codex"] })).toBe("Codex, from another vendor");
     expect(planReviewer({ ...r, status: "no-eligible-reviewer" })).toMatch(/^No agent can review this independently now/);
     for (const status of ["no_repository", "agent_lane_unsupported"] as const) expect(planReviewer({ ...r, status })).toMatch(/^Not available/);
   });

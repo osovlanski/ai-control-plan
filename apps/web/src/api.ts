@@ -518,6 +518,8 @@ export interface TaskDetail {
   id: string;
   goal: string;
   state: string;
+  /** qcq-06 S1 (API 2.29): the parts of a split mission. */
+  subtaskIds?: string[];
   /** Why a WAITING_INPUT task waits for its owner. */
   pause_kind?: string | null;
   /** API 2.81: what the owner decided about finished results whose checks did not pass, oldest first. */
