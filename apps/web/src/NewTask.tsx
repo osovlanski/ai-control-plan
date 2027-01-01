@@ -6,11 +6,13 @@ import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lost
 import { launchChoice } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
-import { DecisionView } from "./Composition.js";
-import { agentInitial } from "./shell/RichText.js";
+import { DecisionView, Given } from "./Composition.js";
+import { LaunchAgents, candidateRoom, leftText } from "./LaunchAgents.js";
+import { agentWhy } from "./shell/how-facts.js";
+import { Vessel } from "./shell/Vessel.js";
 import { agentChoice, appDecision, appLabel, limitLines, profileName, withApp, type AskedApp } from "./plus-menu.js";
 import { PlusChip, PlusIcon, PlusMenu, type PlusLevel } from "./PlusMenu.js";
-import { Button, QuotaBar, tint, tokens } from "./ui.jsx";
+import { Button } from "./ui.jsx";
 
 /**
  * The composition shown next to the route. `off` is advertised by the plane (or a legacy 404 `composer_disabled`),
@@ -334,8 +336,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     // A start without a composition still asks for the clear-task rule's model.
     ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true,
       composed ? composed.modelSelection : explanation.chosen === runsOn ? explanation.modelSelection : undefined) : null;
+  const room = candidateRoom(explanation?.candidates.find(c => c.assistantId === runsOn));
   // Open the details by themselves only when they hold the reason nothing can run.
-  const needsLook = !!explanation && (!explanation.chosen || (!!unrunnable && !noRepository) || composition.state === "error");
+  const needsLook = !!explanation && ((!!unrunnable && !noRepository) || composition.state === "error");
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
@@ -410,6 +413,12 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
       setBusy(false);
     }
   };
+
+  /** With a composition, or a send that goes by the agent, the other one is shown before it runs. Otherwise the press starts it. */
+  const switches = composition.state === "ready" || !!draft?.agentLaneSend;
+  const agentsList = explanation && <LaunchAgents explanation={explanation} {...(target ? { target } : {})} switches={switches} busy={busy}
+    onPick={id => void (switches ? composeOn(id, id === explanation.chosen) : start(id))}
+    {...(draft?.agentLaneSend && !asAgentUser ? {} : { parallel: { setup: composition.state === "off" || !draft?.request.repoPath ? "none" as const : "own" as const, onStart: mode => void startParallel(mode) } })} />;
 
   return (
     <div className="shell-intake">
@@ -489,106 +498,51 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         </div>
       </section>}
       {explanation && <section className="shell-proposal" aria-label="Routing recommendation">
-        {/* One plain card first: who runs it, on which model, and the button. The reason, route table,
-            composition stages, limits and digests fold under Technical details. */}
+        {/* One plain card first: who runs it, how much it has left, and the button. Another agent is one press away, and
+            how the mission was put together, with every rule and digest, is folded last. */}
         <div className="shell-ready" role="status">
-          <span className="chat-avatar" aria-hidden="true">{agentInitial(target ?? explanation.chosen)}</span>
+          {launch && <span className="launch-vessel"><Vessel room={room} /></span>}
           <div className="shell-ready-text">
             <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
             {launch?.note && !unrunnable && <p className="shell-ready-open">{launch.note}</p>}
             {/* The account ID only when it adds something, such as which of two Claude accounts. */}
-            {runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() && <p className="fine-print">Account: {runsOn}</p>}
-            {target && explanation.chosen && <p className="fine-print">You chose it instead of the recommended {explanation.chosen}.</p>}
+            {launch && <p>{[leftText(room), runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() ? `account ${runsOn}` : ""].filter(Boolean).join(", ")}</p>}
+            {target && explanation.chosen && <p>You chose it instead of the suggested {agentName(explanation.chosen) === agentName(target) ? explanation.chosen : agentName(explanation.chosen)}.</p>}
           </div>
-          {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>{composed ? "Run composed" : "Run recommended"}</Button>}
+          {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>Start</Button>}
         </div>
-        {!explanation.chosen
-          ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. Technical details says why.</p>
-          : unrunnable && <p className="shell-ready-blocked">{noRepository
+        {explanation.chosen && unrunnable && <p className="shell-ready-blocked">{noRepository
             ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
-            : "This mission could not be prepared, so it can't run here. Technical details says why."}</p>}
+            : "This mission could not be prepared, so it can't run here. The reason is below."}</p>}
         {notice && <p role="alert" className="shell-drift">{notice}</p>}
         {draft && <TaskPlan key={draft.id} taskId={draft.id} draft={draft.plan && { plan: draft.plan, create: () => create(draft) }}
           onSplit={() => { onPreviewed(); reset(); window.location.hash = `/missions/${encodeURIComponent(draft.id)}`; }} />}
-        {composition.state === "error" && <p role="alert" className="error">Composition preview unavailable: {composition.message}</p>}
-        <details className="shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
-          <summary>Technical details · route{composition.state === "ready" ? ", composition stages" : ""}, limits and evidence</summary>
-          <p className="fine-print">Why this agent: {explanation.ruleFired}{explanation.tieBreaker ? `. Tie broken by ${explanation.tieBreaker}` : ""}</p>
-          {launch?.why && <p className="fine-print">Why this model: {launch.why}</p>}
-        {composition.state === "off" && <p className="fine-print shell-composer-off">Composer is off for this workspace (<code>composer.enabled</code>): routing only, no composition is recorded.</p>}
-        {composition.state === "ready" && (
-          <section className="shell-composition" aria-label="Composition preview">
-            <div className="shell-composition-head">
-              <span className="eyebrow">Composition{target ? ` on ${target}` : ""}</span>
-              <span className="fine-print">Six stages, each with the plane's reason. Nothing is attached until you run.</span>
+        {composition.state === "error" && <p role="alert" className="error">How this would be put together can't be read: {composition.message}</p>}
+        <div className="launch-folds">
+          {explanation.candidates.length > 0 && (explanation.chosen
+            ? explanation.candidates.length > 1 && <details className="task-fold launch-others"><summary>Choose another agent</summary><div className="task-fold-body">{agentsList}</div></details>
+            : agentsList)}
+          <details className="task-fold shell-technical" open={techOpen} onToggle={e => setTechOpen(e.currentTarget.open)}>
+            <summary>How it was put together</summary>
+            <div className="task-fold-body">
+              {explanation.chosen && <p>{target ? `You chose ${agentName(target)}.` : agentWhy({ chosen: explanation.chosen, explanation })}{launch?.why && ` ${launch.why}`}</p>}
+              {composition.state === "off" && <p className="shell-composer-off">Adding skills and tools is off for this workspace (<code>composer.enabled</code>), so it starts with the agent alone.</p>}
+              {composition.state === "ready" && !composed && !unrunnable && <p>It starts with the agent alone, with no skills or tools added.</p>}
+              {composed?.specDraft && <section><h3>Added for this mission</h3><Given specs={[composed.specDraft]} /></section>}
+              <details className="task-fold launch-record"><summary>The whole record</summary><div className="task-fold-body">
+                <dl className="identity-grid">
+                  <div><dt>Rule</dt><dd>{explanation.ruleFired}</dd></div>
+                  {explanation.tieBreaker && <div><dt>Tie broken by</dt><dd>{explanation.tieBreaker}</dd></div>}
+                  {explanation.candidates.map(c => <div key={c.assistantId}><dt>{c.assistantId}</dt><dd>{c.filterFailures.join("; ") || "passed every filter"}{c.quota && ` · ${c.quota.usedPercent}% used`}</dd></div>)}
+                </dl>
+                {composition.state === "ready" && <section className="shell-composition" aria-label="Composition preview">
+                  <DecisionView decision={composition.preview.decision} outcome={composition.preview.outcome}
+                    spec={composition.preview.specDraft} digest={composition.preview.compositionDigest} resynced={composition.preview.resynced} />
+                </section>}
+              </div></details>
             </div>
-            <DecisionView decision={composition.preview.decision} outcome={composition.preview.outcome}
-              spec={composition.preview.specDraft} digest={composition.preview.compositionDigest} resynced={composition.preview.resynced} />
-          </section>
-        )}
-        <details className="shell-route-details"><summary>Routing evidence & advanced overrides</summary>
-            {explanation.candidates.map((c) => (
-              <div
-                key={c.assistantId}
-                style={{
-                  padding: "0.7rem 0.8rem",
-                  marginBottom: "0.6rem",
-                  borderRadius: 8,
-                  border: `1px solid ${c.assistantId === explanation.chosen ? tokens.accent : tokens.border}`,
-                  background: c.assistantId === explanation.chosen ? tint(tokens.accent, 4) : "transparent",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong style={{ fontSize: "0.92rem" }}>{c.assistantId}</strong>
-                  {c.assistantId === explanation.chosen && (
-                    <span style={{ fontSize: "0.75rem", color: tokens.accent, fontWeight: 600 }}>RECOMMENDED</span>
-                  )}
-                </div>
-                {c.quota && <div style={{ marginTop: "0.4rem" }}><QuotaBar {...c.quota} /></div>}
-                {c.filterFailures.length > 0 ? (
-                  <ul style={{ margin: "0.4rem 0 0", paddingLeft: "1.1rem", fontSize: "0.8rem", color: tokens.danger }}>
-                    {c.filterFailures.map((f) => (
-                      <li key={f}>{f}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p style={{ margin: "0.4rem 0 0", fontSize: "0.8rem", color: tokens.ok }}>
-                    passed all hard filters
-                  </p>
-                )}
-                {c.assistantId === explanation.chosen && target !== undefined && (
-                  <div style={{ marginTop: "0.5rem" }}>
-                    <Button variant="secondary" onClick={() => void composeOn(c.assistantId, true)} disabled={busy}>
-                      Compose on {c.assistantId} (recommended) again
-                    </Button>
-                  </div>
-                )}
-                {c.passedFilters && c.assistantId !== explanation.chosen && (
-                  <div style={{ marginTop: "0.5rem" }}>
-                    {composition.state === "ready" || draft?.agentLaneSend
-                      ? <Button variant="secondary" onClick={() => void composeOn(c.assistantId)} disabled={busy || target === c.assistantId}>
-                        {target === c.assistantId ? `Composed on ${c.assistantId}` : `Compose on ${c.assistantId} instead`}
-                      </Button>
-                      : <Button variant="secondary" onClick={() => void start(c.assistantId)} disabled={busy}>
-                        Run on {c.assistantId} instead
-                      </Button>}
-                  </div>
-                )}
-              </div>
-            ))}
-            {eligible.length > 1 && !(draft?.agentLaneSend && !asAgentUser) && <div className="shell-parallel">
-              <p className="fine-print">Parallel execution runs multiple candidates. Choose it deliberately.</p>
-              <p className="fine-print">{composition.state === "off" || !draft?.request.repoPath
-                ? "Compare and Race start on routing only because the Composer is off or this task has no repository."
-                : composition.state === "ready"
-                  ? "Compare and Race compose a separate revision and profile for each candidate, each with an equal share of the remaining task token and cost budget. Runtime limits apply per run."
-                  : "With the Composer enabled and a repository, Compare and Race compose a separate revision and profile for each candidate, each with an equal share of the remaining task token and cost budget. Otherwise they start on routing only."} The previewed composition does not bind these runs.</p>
-              <Button variant="secondary" disabled={busy} onClick={() => void startParallel("compare")}>Compare {eligible.length}</Button>
-              <Button variant="secondary" disabled={busy} onClick={() => void startParallel("race")}>Race {eligible.length}</Button>
-            </div>}
-            {!explanation.chosen && <p className="error">No eligible assistant — every candidate failed a hard filter.</p>}
-        </details>
-        </details>
+          </details>
+        </div>
       </section>}
     </div>
   );

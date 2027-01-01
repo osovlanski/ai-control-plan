@@ -129,12 +129,12 @@ test("inline preview never executes, starts a real mission in its conversation, 
   await composer.getByRole("textbox", { name: "Constraints (one per line)", exact: true }).fill("Keep API compatibility");
   await composer.getByRole("button", { name: "Done", exact: true }).click();
   await composer.getByRole("button", { name: "Preview routing", exact: true }).click();
-  await expect(composer.getByRole("button", { name: "Run recommended", exact: true })).toBeVisible();
+  await expect(composer.getByRole("button", { name: "Start", exact: true })).toBeVisible();
   const find = () => h.built.tasks.list().find(t => t.goal === "Inspect retry behavior");
   const api = await h.privileged();
   expect(find()).toBeUndefined();
   await page.screenshot({ path: info.outputPath("inline-routing-preview.png"), fullPage: true });
-  await composer.getByRole("button", { name: "Run recommended", exact: true }).click();
+  await composer.getByRole("button", { name: "Start", exact: true }).click();
   await expect.poll(find).toBeDefined();
   const mission = find()!;
   await expect(page).toHaveURL(new RegExp(`#/shell/${mission.id}$`));
@@ -236,7 +236,7 @@ test("missing mission and routing failure report errors without execution", asyn
   await context.route("**/api/tasks/preview", route => route.fulfill({ status: 503, json: { error: "Routing temporarily unavailable" } }));
   await page.getByRole("button", { name: "Preview routing", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Routing temporarily unavailable");
-  await expect(page.getByRole("button", { name: "Run recommended", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
   expect(h.built.tasks.list()).toHaveLength(0);
   await page.goto(`${h.origin}/#/missions/AG-missing`);
   await expect(page.getByRole("alert")).toContainText("Mission unavailable");

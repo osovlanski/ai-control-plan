@@ -63,8 +63,6 @@
 .comp-overruns { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
 
 /* New Task: the composition sits under the route summary, inside the same proposal. */
-.shell-composition { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-.shell-composition-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
 .shell-drift { margin: 12px 0 0; padding: 9px 12px; border-radius: var(--r-2); border: 1px solid color-mix(in srgb, var(--tone-human) 55%, transparent); color: var(--text); font-size: 13px; }
 .shell-composer-off { margin-top: 10px; }
 

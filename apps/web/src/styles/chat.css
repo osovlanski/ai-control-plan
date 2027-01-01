@@ -194,12 +194,14 @@
 .shell-dock:has(textarea:focus-visible) { border-color: var(--accent); }
 
 /* ---- the step before a run ---- */
-.shell-proposal { display: grid; gap: 14px; padding: 18px 20px; }
-.shell-ready { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
-.shell-ready .chat-avatar { width: 38px; height: 38px; border-radius: 12px; font-size: 14px; }
+.shell-proposal { display: grid; gap: 14px; padding: 18px 20px; border-radius: 0 0 27px 27px; }
+.shell-ready { display: flex; gap: 18px; align-items: center; min-width: 0; }
+.launch-vessel { --vessel: 66px; flex: none; margin: -4px 0; }
 .shell-ready-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .shell-ready > .btn { flex: none; align-self: center; border-radius: var(--r-pill); padding-inline: 22px; }
-.shell-ready-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.shell-ready-text > p:empty { display: none; }
+.shell-ready-text > p { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.shell-ready-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .shell-ask-repo { display: grid; gap: 14px; }
 .shell-ask-repo p { margin: 6px 0 0; font-size: 14px; color: var(--text-2); max-width: 60ch; }
 .shell-ask-repo-choices { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -208,12 +210,28 @@
 .shell-home:has(~ .shell-dock .shell-proposal) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .shell-workspace .shell-new-mission:has(.shell-proposal) { align-items: center; }
 .shell-workspace .shell-new-mission .shell-dock:has(.shell-proposal) { max-width: 860px; margin-top: 0; max-height: calc(100dvh - 148px - var(--bar)); }
-.shell-ready-open { margin: 0; font-size: 14px; color: var(--text-2); }
 .shell-ready-blocked { margin: 0; padding: 10px 14px; border-radius: var(--r-2); border: 1px solid color-mix(in srgb, var(--tone-human) 35%, transparent); background: color-mix(in srgb, var(--tone-human) 6%, transparent); color: var(--text); font-size: 14px; }
-.shell-technical { border-top: 1px solid var(--line); padding-top: 10px; }
-.shell-technical > summary { cursor: pointer; color: var(--text-2); font-size: 13px; width: fit-content; padding: 4px 0; }
-.shell-technical > summary:hover { color: var(--text); }
-.shell-technical[open] > summary { margin-bottom: 10px; }
+.launch-folds { border-top: 1px solid var(--line); }
+.launch-folds > .task-fold { margin: 0; }
+.launch-folds > .task-fold + .task-fold { border-top: 1px solid var(--line); }
+.launch-folds > .task-fold > summary { min-height: 48px; font-size: 15px; }
+.launch-folds h3 { font-weight: 600; }
+.launch-folds p { margin: 0; }
+.launch-record { margin-top: 12px; }
+.launch-agents { font-size: 15px; line-height: 1.5; }
+.launch-agents > ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.launch-agents > ul > li { --vessel: 40px; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; min-height: 64px; padding: 6px 0; }
+.launch-agents strong { font-weight: 600; }
+.launch-agents small { margin-left: 8px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.launch-agents li p { font-size: 14px; }
+.launch-agents li p:not([class]) { color: var(--text-2); }
+.launch-agents .is-out strong { color: var(--text-2); }
+.launch-chosen { padding-right: 14px; font-size: 14px; color: var(--tone-complete); }
+.launch-agents .btn { min-height: 40px; border-radius: var(--r-pill); }
+.launch-together { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.task-fold-body .launch-together h3, .launch-together h3 { margin: 0 0 2px; font-size: 15px; }
+.launch-together p { max-width: 64ch; font-size: 14px; color: var(--text-2); }
+.launch-together > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 @media (max-width: 760px) {
   /* The phone has a row above the chat and the menu bar under it; a short answer must fit with no scroll at all. */
@@ -222,10 +240,10 @@
   .chat-turn-user .chat-request { max-width: 88%; }
   .chat-turn { gap: 10px; }
   .chat-pair .chat-turn-agent > .chat-avatar { display: none; }
-  .shell-ready .chat-avatar { display: none; }
-  .shell-ready { flex-wrap: wrap; }
-  .shell-ready-text { flex-basis: 100%; }
-  .shell-ready > .btn { min-height: 44px; }
+  .shell-ready { flex-wrap: wrap; gap: 12px 14px; align-items: flex-start; }
+  .launch-vessel { --vessel: 48px; }
+  .shell-ready-text { flex-basis: calc(100% - 62px); }
+  .shell-ready > .btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }
   .shell-proposal { padding: 14px 16px; }
 }
 

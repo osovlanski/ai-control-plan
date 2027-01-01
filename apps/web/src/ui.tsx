@@ -110,27 +110,6 @@ export function Button({
   );
 }
 
-export function QuotaBar({ usedPercent, resetsAt }: { usedPercent: number; resetsAt?: string }) {
-  const color = usedPercent >= 85 ? tokens.danger : usedPercent >= 60 ? tokens.warn : tokens.ok;
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.8rem" }}>
-      <div style={{ width: 90, height: 5, background: tokens.border, borderRadius: 999 }}>
-        <div
-          style={{
-            width: `${Math.min(100, usedPercent)}%`,
-            height: "100%",
-            background: color,
-            borderRadius: 999,
-          }}
-        />
-      </div>
-      <span style={{ color: tokens.muted }}>
-        {usedPercent}% used{resetsAt ? ` · resets ${new Date(resetsAt).toLocaleTimeString()}` : ""}
-      </span>
-    </div>
-  );
-}
-
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="field">
