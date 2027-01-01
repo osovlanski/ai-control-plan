@@ -14,9 +14,11 @@ import {
 } from "@agent-plane/core";
 import {
   discoverProjectVerificationCapabilities,
+  nativeTestBlock,
   projectDependenciesMissing,
   snapshotProjectVerification,
 } from "./project-verification.js";
+import type { NativeTestDependency } from "../config.js";
 import type { WorkspaceAuthority } from "./harness/workspace-authority.js";
 import {
   VerificationStoreConflictError,
@@ -74,6 +76,7 @@ export interface VerificationCoordinatorCheckpoints {
 }
 
 export interface VerificationCoordinatorPort {
+  beforeProvider?(request: ExecutionRequest): void;
   prepare(sessionId: string, request: ExecutionRequest, signal?: AbortSignal): Promise<PreparedVerification>;
   claim(prepared: PreparedVerification, claimToken: string): void;
   complete(
@@ -96,7 +99,20 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
     private readonly checkpoints: VerificationCoordinatorCheckpoints,
     private readonly authority: WorkspaceAuthority,
     private readonly unchanged: WorktreeUnchangedProbe = gitWorktreeUnchanged,
+    private readonly nativeTests: readonly NativeTestDependency[] = [],
   ) {}
+
+  private readonly priorBlock = new WeakMap<ExecutionRequest, string>();
+
+  /** A provider cannot turn its own deletion or corruption into a pre-existing blocker. */
+  beforeProvider(request: ExecutionRequest): void {
+    const target = request.context.worktree;
+    if (!target || request.policy.runAs === "agent" || request.runSpec.isolation === "review") return;
+    const pin = this.nativeTests.find((entry) => entry.repoPath === target.repoPath);
+    if (!pin) return;
+    const block = nativeTestBlock(this.authority, target, pin);
+    if (block) this.priorBlock.set(request, block.fingerprint);
+  }
 
   async prepare(sessionId: string, request: ExecutionRequest, signal?: AbortSignal): Promise<PreparedVerification> {
     throwIfAborted(signal);
@@ -148,6 +164,16 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
         } else {
           const missing = projectDependenciesMissing(this.authority, target.worktreePath);
           if (missing) revised = settleProjectChecks(revised, BLOCKED_DEPENDENCIES, `blocked: ${missing}`);
+          else if (this.priorBlock.has(request)) {
+            const pin = this.nativeTests.find((entry) => entry.repoPath === target.repoPath);
+            const block = pin && nativeTestBlock(this.authority, target, pin);
+            const test = capabilities.find((c) => c.checkId === "project:test");
+            if (block && block.fingerprint === this.priorBlock.get(request) && test) {
+              revised = settleProjectChecks(revised, BLOCKED_DEPENDENCIES, `blocked: ${block.reason}`,
+                (check) => check.checkId === test.checkId && check.kind === test.kind &&
+                  check.provider === test.provider && check.command === test.command);
+            }
+          }
         }
         throwIfAborted(signal);
       }
@@ -338,8 +364,11 @@ function isProjectCheck(check: { checkId: string }): boolean {
  * decisions. The decision, not process memory, carries the outcome, so a
  * prepare replayed after a crash settles them the same way.
  */
-function settleProjectChecks(plan: VerificationPlan, signal: string, reason: string): VerificationPlan {
-  const settled = new Set(plan.checks.filter(isProjectCheck).map((check) => check.checkId));
+function settleProjectChecks(
+  plan: VerificationPlan, signal: string, reason: string,
+  matches: (check: VerificationPlan["checks"][number]) => boolean = isProjectCheck,
+): VerificationPlan {
+  const settled = new Set(plan.checks.filter(matches).map((check) => check.checkId));
   return {
     ...plan,
     checks: plan.checks.filter((check) => !settled.has(check.checkId)),

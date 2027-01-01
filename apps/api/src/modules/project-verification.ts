@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -6,6 +7,7 @@ import {
   type VerificationCapability,
   type VerificationPlan,
 } from "@agent-plane/core";
+import type { NativeTestDependency } from "../config.js";
 import type { Db } from "../db/index.js";
 import { WorkspaceAuthority } from "./harness/workspace-authority.js";
 
@@ -33,8 +35,11 @@ const INSTALL_COMMANDS: Record<PackageManager, string> = {
 export function snapshotProjectVerification(authority: WorkspaceAuthority, worktreePath: string): ProjectVerificationSnapshot {
   const packageJson = authority.readRegularFile(worktreePath, "package.json", MAX_PACKAGE_JSON_BYTES);
   if (packageJson === undefined) return { lockfiles: [] };
-  const lockfiles = LOCKFILES.map(([name]) => name).filter((name) => authority.regularFileExists(worktreePath, name));
-  return { packageJson, lockfiles };
+  return { packageJson, lockfiles: projectLockfiles(authority, worktreePath) };
+}
+
+function projectLockfiles(authority: WorkspaceAuthority, worktreePath: string): string[] {
+  return LOCKFILES.map(([name]) => name).filter((name) => authority.regularFileExists(worktreePath, name));
 }
 
 function packageManagerOf(declared: unknown, lockfiles: readonly string[]): { manager?: PackageManager; warning?: string } {
@@ -102,6 +107,35 @@ export function projectDependenciesMissing(authority: WorkspaceAuthority, worktr
         authority.regularFileExists(worktreePath, ".pnp.js")) return undefined;
     return `dependencies not installed: ${snapshot.lockfiles.join(", ")} present, node_modules missing; ` +
       `run \`${INSTALL_COMMANDS[manager]}\` in the worktree to install them`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Positive evidence only. A mismatched pin, ambiguous install, link, unreadable file or
+ * unrecognized binary runs the normal check. Never load code or interpret test output.
+ */
+export function nativeTestBlock(
+  authority: WorkspaceAuthority, target: { repoPath: string; worktreePath: string }, pin: NativeTestDependency,
+): { reason: string; fingerprint: string } | undefined {
+  try {
+    const { repoPath, worktreePath } = authority.validateRoots(target);
+    if (repoPath !== pin.repoPath || worktreePath !== target.worktreePath) return undefined;
+    const lockfiles = projectLockfiles(authority, worktreePath);
+    if (lockfiles.length !== 1 || authority.regularFileExists(worktreePath, ".pnp.cjs") ||
+        authority.regularFileExists(worktreePath, ".pnp.js")) return undefined;
+    const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    const manifest = authority.readRegularBytes(worktreePath, "package.json", MAX_PACKAGE_JSON_BYTES);
+    const lock = authority.readRegularBytes(worktreePath, lockfiles[0]!, 4 * 1024 * 1024);
+    if (!manifest || digest(manifest) !== pin.packageJsonSha256 || !lock || digest(lock) !== pin.lockfileSha256) return undefined;
+    const addon = authority.readRegularBytes(worktreePath, pin.binary, 4 * 1024 * 1024, true);
+    // All native formats need at least a magic number. Linux requires an ELF shared object.
+    if (addon && addon.length >= 4 && (process.platform !== "linux" || addon.readUInt32BE() === 0x7f454c46)) return undefined;
+    return {
+      reason: `required native test dependency ${pin.binary} ${addon ? "has an invalid header" : "is missing"}`,
+      fingerprint: JSON.stringify([pin, lockfiles[0], addon && digest(addon)]),
+    };
   } catch {
     return undefined;
   }

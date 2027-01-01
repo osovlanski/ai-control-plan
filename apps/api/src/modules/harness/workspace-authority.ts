@@ -26,6 +26,7 @@ import {
   constants as fsConstants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readSync,
@@ -276,7 +277,26 @@ export class WorkspaceAuthority {
    * rejected rather than followed or partially parsed.
    */
   readRegularFile(worktreePath: string, relative: string, maxBytes: number): string | undefined {
+    return this.readRegularBytes(worktreePath, relative, maxBytes)?.toString("utf8");
+  }
+
+  /** Byte-exact pins. For an installed addon require a real node_modules and no links,
+   * including dangling parent links that would otherwise look like a missing file. */
+  readRegularBytes(worktreePath: string, relative: string, maxBytes: number, installed = false): Buffer | undefined {
     const target = this.discoveryPath(worktreePath, relative);
+    if (installed) {
+      let parent = this.canonical(worktreePath, "discovery-worktree-realpath");
+      const dirs = relative.split("/").slice(0, -1);
+      if (dirs[0] !== "node_modules" || dirs.some((part) => !part || part === "." || part === "..")) {
+        throw new WorkspaceError("discovery-directory", "expected a path under node_modules");
+      }
+      for (const [index, part] of dirs.entries()) {
+        parent = resolve(parent, part);
+        const stat = lstatSync(parent, { throwIfNoEntry: false });
+        if (!stat && index !== 0) return undefined;
+        if (!stat?.isDirectory()) throw new WorkspaceError("discovery-directory", "expected a plain installed directory");
+      }
+    }
     let fd: number;
     try {
       fd = openSync(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | fsConstants.O_NONBLOCK);
@@ -291,6 +311,9 @@ export class WorkspaceAuthority {
       if (stat.size > maxBytes) {
         throw new WorkspaceError("discovery-size", `${relative} exceeds ${maxBytes} bytes`);
       }
+      if (installed && process.platform === "linux" && realpathSync(`/proc/self/fd/${fd}`) !== target) {
+        throw new WorkspaceError("discovery-directory", "installed file moved or linked during open");
+      }
       const buffer = Buffer.allocUnsafe(maxBytes + 1);
       let offset = 0;
       while (offset < buffer.byteLength) {
@@ -299,7 +322,7 @@ export class WorkspaceAuthority {
         offset += read;
       }
       if (offset > maxBytes) throw new WorkspaceError("discovery-size", `${relative} exceeds ${maxBytes} bytes`);
-      return buffer.subarray(0, offset).toString("utf8");
+      return buffer.subarray(0, offset);
     } finally {
       closeSync(fd);
     }

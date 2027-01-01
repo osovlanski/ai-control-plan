@@ -507,6 +507,8 @@ class RunContext {
       }
     }
 
+    this.d.verificationCoordinator?.beforeProvider?.(this.request);
+
     // --- Execute + Observe ---------------------------------------------
     this.transition("PREPARED", "STARTING"); // durable start intent (§9)
     const adapter = this.d.registry.adapter(this.request.assistantId);

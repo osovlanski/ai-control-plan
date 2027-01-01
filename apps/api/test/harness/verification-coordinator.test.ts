@@ -1,7 +1,8 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, ExecutionRequest, TaskId } from "@agent-plane/core";
 import { openDb, type Db } from "../../src/db/index.js";
 import { SessionStore } from "../../src/modules/harness/session-store.js";
@@ -77,6 +78,65 @@ beforeEach(() => {
 });
 
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+describe("native test readiness", () => {
+  const binary = "node_modules/pkg/addon.node";
+  const setup = () => {
+    mkdirSync(join(worktree, "node_modules/pkg"), { recursive: true });
+    writeFileSync(join(worktree, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+    const digest = (path: string) => createHash("sha256").update(readFileSync(join(worktree, path))).digest("hex");
+    const pin = { repoPath: worktree, binary, packageJsonSha256: digest("package.json"), lockfileSha256: digest("pnpm-lock.yaml") };
+    const authority = new WorkspaceAuthority({ repoAllowlist: [worktree], worktreeRoot: dir });
+    const subject = new VerificationCoordinator(new VerificationStore(db), { create: async () => ({ changedFiles: ["app.ts"] }) },
+      authority, undefined, [pin]);
+    return { subject, authority, req: projectRequest() };
+  };
+
+  it("only blocks the pinned test, preserving other requirements and replaying the recorded reason", async () => {
+    const { subject, req, authority } = setup();
+    const sid = createSession(req);
+    const command = vi.spyOn(authority, "runCommand");
+    subject.beforeProvider(req);
+    const prepared = await subject.prepare(sid, req);
+    expect(command).not.toHaveBeenCalled();
+    expect(prepared.checks.map((check) => check.checkId)).toEqual(["project:typecheck", "project:lint"]);
+    expect(prepared.outcomes).toMatchObject([{ checkId: "project:test", required: true, status: "blocked",
+      summary: expect.stringContaining("addon.node is missing") }]);
+    expect(await coordinator([]).prepare(sid, req)).toEqual(prepared);
+  });
+
+  it.each(["package.json", "pnpm-lock.yaml", "new corruption", "deletion", "different corruption", "escape", "dangling", "no baseline"])
+    ("keeps the test executable for %s", async (change) => {
+      const { subject, req } = setup();
+      const path = join(worktree, binary);
+      if (change === "deletion") writeFileSync(path, "\x7fELF");
+      if (change === "different corruption") writeFileSync(path, "a");
+      if (change === "escape") {
+        writeFileSync(join(dir, "outside"), "bad");
+        symlinkSync(join(dir, "outside"), path);
+      }
+      if (change === "dangling") {
+        rmSync(dirname(path), { recursive: true });
+        symlinkSync(join(dir, "outside"), dirname(path));
+      }
+      if (change !== "no baseline") subject.beforeProvider(req);
+      if (change === "package.json" || change === "pnpm-lock.yaml") writeFileSync(join(worktree, change), " ", { flag: "a" });
+      if (change === "deletion") rmSync(path);
+      if (change.endsWith("corruption")) writeFileSync(path, "b");
+      const prepared = await subject.prepare(createSession(req), req);
+      expect(prepared.outcomes).toBeUndefined();
+      expect(prepared.checks).toContainEqual(expect.objectContaining({ checkId: "project:test", required: true }));
+    });
+
+  it.each(["agent", "review"])("never probes a %s task", (lane) => {
+    const { subject, req, authority } = setup();
+    if (lane === "agent") req.policy.runAs = "agent";
+    else req.runSpec.isolation = "review";
+    const read = vi.spyOn(authority, "readRegularBytes");
+    subject.beforeProvider(req);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
 
 describe("VerificationCoordinator", () => {
   it("keeps an unchanged plan and prepares idempotently", async () => {

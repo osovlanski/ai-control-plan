@@ -261,7 +261,7 @@ describe("project tests with a native prerequisite", () => {
     if (fault !== "directory") {
       mkdirSync(join(repo, "node_modules/fixture"), { recursive: true });
       writeFileSync(join(repo, "node_modules/fixture/package.json"), "{}");
-      if (fault !== "missing") writeFileSync(join(repo, binary), fault === "corrupt" ? "bad" : "fixture");
+      if (fault !== "missing") writeFileSync(join(repo, binary), fault === "corrupt" ? "bad" : "\x7fELF" + "0".repeat(64));
     }
     const app = fault === "assertion" || fault === "import";
     writeFileSync(join(repo, "checks.cjs"), app
@@ -286,6 +286,25 @@ describe("project tests with a native prerequisite", () => {
     expect.soft(checks(id)).toMatchObject([[{ checkId: "project:test", required: true, status: "blocked", passed: false }]]);
     expect.soft(clearTrial(rig!.db).missions).toMatchObject([{ taskId: id, movedUp: [] }]);
     expect(failedFirstTry(rig!.db, id)).toBeUndefined();
+  });
+
+  it.each(["explicit", "disabled"] as const)("keeps the %s model choice and blocks only the check", async (mode) => {
+    await fixture("missing");
+    if (mode === "disabled") delete rig!.config.models.clearTaskRule;
+    const id = task(CLEAR, mode === "explicit" ? { overrides: { model: "opus" } } : {});
+    await run(id);
+    expect(started.map((s) => s.model)).toEqual(["opus"]);
+    expect(checks(id)).toMatchObject([[{ required: true, status: "blocked" }]]);
+    expect(clearTrial(rig!.db).missions).toEqual([]);
+  });
+
+  it("keeps the ordinary failure and retry for the same broken binary without operator evidence", async () => {
+    await fixture("corrupt", false);
+    const id = task(CLEAR);
+    await run(id);
+    expect(started.map((s) => s.model)).toEqual(["sonnet", "opus"]);
+    expect(checks(id)).toMatchObject([[{ status: "failed" }], [{ status: "failed" }]]);
+    expect(clearTrial(rig!.db).missions).toMatchObject([{ taskId: id, movedUp: ["checks-failed"] }]);
   });
 
   it.each(["assertion", "import"] as const)("retries an application %s failure exactly once", async (fault) => {
