@@ -3,6 +3,7 @@ import type { ResolvedConfig } from "../config.js";
 import type { Db } from "../db/index.js";
 import { BACKLOG_PATH } from "./acceptance-run.js";
 import { parseBacklog } from "./autopilot-dispatcher.js";
+import { speaksFirst } from "./chosen-run.js";
 import { commonGitDir, readBlob, readFileAt, type CommitDiff, type TaskDiffFile, type TaskDiffReader } from "./task-diff.js";
 
 /**
@@ -171,10 +172,10 @@ export class DiffAuditService {
     private autopilot: Pick<ResolvedConfig["autopilot"], "repos" | "backlogRepo">,
   ) {}
 
-  /** The latest run's last `message` event, as conversations.ts reads it, preferring the full payload text. */
+  /** The last `message` event of the run that stands for the task, as conversations.ts reads it, preferring the full payload text. */
   finalSummary(taskId: string): string | null {
     const row = this.db.prepare(
-      `SELECT e.summary, e.payload FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1)
+      `SELECT e.summary, e.payload FROM events e WHERE e.run_id = (SELECT id FROM runs WHERE task_id = ? ORDER BY ${speaksFirst()} LIMIT 1)
        AND e.type = 'message' AND e.summary IS NOT NULL AND e.summary != '' ORDER BY e.seq DESC LIMIT 1`,
     ).get(taskId) as { summary: string; payload: string | null } | undefined;
     if (!row) return null;

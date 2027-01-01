@@ -1544,7 +1544,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         `SELECT r.id, r.assistant_id, r.provider_session_ref,
            ${effectiveStateSql("r")} AS state,
            ${effectiveUsageSql("r")} AS usage,
-           r.started_at, r.ended_at,
+           r.started_at, r.ended_at, r.outcome,
            -- K7: requested and served identity are separate facts; NULL resolved
            -- means the provider reported none, not that it matched the request.
            r.model_requested, r.model_requested_source, r.model_resolved, r.model_resolved_source,

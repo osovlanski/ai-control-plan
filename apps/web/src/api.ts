@@ -553,6 +553,8 @@ export interface TaskDetail {
     usage: Record<string, unknown> | null;
     started_at: string;
     ended_at: string | null;
+    /** API 2.88: when two agents did the same mission, whether this result was kept. Null for every other run. */
+    outcome?: "winner" | "rejected" | null;
     /** M1: the immutable composition revision this run executed, or null (pre-M1 runs and route-only starts). */
     compositionRevisionId?: string | null;
     /** K7. `resolvedModelId: null` = the provider reported no model identity. */

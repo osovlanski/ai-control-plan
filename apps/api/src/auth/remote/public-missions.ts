@@ -4,6 +4,7 @@ import {
 } from "@agent-plane/core/public-mission-reads";
 import type { ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
+import { speaksFirst } from "../../modules/chosen-run.js";
 import type { TaskRow } from "../../modules/tasks.js";
 
 type MissionRow = Pick<TaskRow, "id" | "state" | "created_at" | "updated_at" | "repo_path">;
@@ -56,7 +57,7 @@ export function publicMissions(db: Db, config: ResolvedConfig) {
       if (!task) return undefined;
       const session = canVerify ? db.prepare(`
         SELECT r.id ${memberSessions} AND t.id = ?
-        ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1
+        ORDER BY ${speaksFirst("r")} LIMIT 1
       `).get(id) as { id: string } | undefined : undefined;
       return { ...task, verificationSessionId: session?.id ?? null };
     },

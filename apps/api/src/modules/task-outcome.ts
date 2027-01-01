@@ -6,6 +6,7 @@
  */
 import type { ApprovalAnswerRecord } from "@agent-plane/core";
 import type { Db } from "../db/index.js";
+import { speaksFirst } from "./chosen-run.js";
 import { LEGACY_AWAITING_APPROVAL_SQL } from "./task-stage.js";
 
 export type VerificationCheckCounts = { passed: number; failed: number; skipped: number; blocked: number };
@@ -63,13 +64,13 @@ export function pendingApprovalCount(db: Db, taskId: string): number {
   return row.n;
 }
 
-/** The latest verification run of the task's latest Harness session, or null when there is none. */
+/** The latest verification run of the Harness session that stands for the task (the kept one, or the latest), or null. */
 export function latestVerification(db: Db, taskId: string): TaskVerificationSummary | null {
   const latest = db
     .prepare(
       `SELECT r.id FROM runs r
         WHERE r.task_id = ? AND r.execution_request_id IS NOT NULL
-        ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`,
+        ORDER BY ${speaksFirst("r")} LIMIT 1`,
     )
     .get(taskId) as { id: string } | undefined;
   return latest ? sessionVerification(db, taskId, latest.id) : null;

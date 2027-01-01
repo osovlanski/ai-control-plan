@@ -10,7 +10,7 @@ import { MissionConversation, atChatEnd, showTurn } from "./MissionShell.js";
 import { HowItGotHere } from "./HowItGotHere.js";
 import { PauseNote } from "./DecisionCard.js";
 import { missionDecision } from "./mission-decision.js";
-import { FINISHED, agentName, takeover } from "./chat-turn.js";
+import { FINISHED, agentName, answeringRun, takeover } from "./chat-turn.js";
 import { agentWhy, decisionOf, howRows, modelLine, whyLine } from "./how-facts.js";
 import { MissionsHome } from "./MissionsHome.js";
 import { useWaitingPulls } from "./waiting-pulls.js";
@@ -66,7 +66,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   // Re-read when this mission changes state, so the chat around it never lags the badge below.
   const chat = useChatThread(taskId, `${revision}:${snapshot?.detail.state ?? ""}`);
   const [details, setDetails] = useState(false);
-  const lastRun = snapshot?.detail.runs.at(-1);
+  const lastRun = answeringRun(snapshot?.detail.runs ?? []);
   const failed = snapshot?.detail.state === "FAILED";
   const result = useRunResult(lastRun?.id, failed);
   const turn = useRef<HTMLDivElement>(null);
@@ -97,7 +97,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   const task: Mission = { id: detail.id, goal: detail.goal, state: detail.state, phase: detail.activity_phase,
     profile: detail.profile, repoPath: detail.repo_path, createdAt: detail.created_at ?? "", updatedAt: "", execution };
   const runs = detail.runs.filter(r => !r.ended_at);
-  const identities = runs.length ? runs : detail.runs.slice(-1);
+  const identities = runs.length ? runs : lastRun ? [lastRun] : [];
   const route = snapshot.routing.at(-1);
   const context = snapshot.context;
   const occupancy = context?.status === "known" && context.observation?.effectiveWindowSource !== "unavailable" && context.observation
@@ -107,7 +107,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
   const verification = latestRunVerification(snapshot.events, detail.verification ?? null, lastRun?.id);
   // What this mission waits for you to decide. The card of a finished result has its own words for what comes next.
   const waits = detail.active ? null : missionDecision(detail, verification);
-  const tookOver = takeover(detail.runs);
+  const tookOver = lastRun === detail.runs.at(-1) ? takeover(detail.runs) : null;
   const agents = identities.map(run => {
     const observed = observedModel(snapshot.events, run.id), decision = decisionOf(run, snapshot.routing);
     return { id: run.id, name: agentName(run.assistant_id), model: modelLine(run, observed), why: whyLine(runModelWhy(run, snapshot.routing, observed)),
@@ -147,7 +147,7 @@ function ShellMission({ taskId, revision, onChanged, sessionInput }: {
         stopTaskId={detail.active || detail.state === "WAITING_RESOURCE" || detail.state === "ROUTING" ? detail.id : undefined} />}
     </div>
     {details && <HowItGotHere agents={agents} failure={failure} detailsHref={controls} onClose={closeDetails}
-      rows={howRows({ detail, events: snapshot.events, finished: !runs.length, verification, contextPercent: occupancy })} />}
+      rows={howRows({ detail: { ...detail, runs: [...detail.runs.filter(r => r !== lastRun), ...(lastRun ? [lastRun] : [])] }, events: snapshot.events, finished: !runs.length, verification, contextPercent: occupancy })} />}
   </div>;
 }
 

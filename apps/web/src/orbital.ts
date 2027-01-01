@@ -114,7 +114,7 @@ export function probeFreshness(ageMs: number): "live" | "recent" | "stale" {
 
 /** Resolve only from this run's persisted provider start evidence, never discovery/catalog aliases. */
 export function observedModel(
-  events: TaskEvent[],
+  events: readonly TaskEvent[],
   runId: string | undefined,
 ): string {
   if (!runId) return "Unknown";
