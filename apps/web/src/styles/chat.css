@@ -168,13 +168,33 @@
 }
 
 /* ---- the plan card ---- */
-.chat-turn-body .shell-result-summary[aria-label="Project plan"], .shell-workspace article.shell-result-summary {
-  margin: 0; padding: 18px 20px; gap: 10px; border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-solid); }
-.shell-workspace article.shell-result-summary h3 { margin: 0; font-size: 18px; font-weight: 600; }
-.shell-workspace article.shell-result-summary h4 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.shell-workspace article.shell-result-summary ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.shell-workspace article.shell-result-summary ul li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-.shell-workspace article.shell-result-summary ol { list-style: decimal; margin: 0; padding-left: 22px; display: grid; gap: 4px; font-size: 14px; }
+.project-plan { container-type: inline-size; margin: 14px 0 6px; padding: 18px 24px 16px; border: 1px solid var(--line-strong); border-radius: 24px;
+  background: color-mix(in srgb, var(--surface-solid) 82%, transparent); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.project-plan > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 24px; }
+.project-plan h3 { flex: 1 1 220px; min-width: 0; margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35; }
+.project-plan p, .project-plan h4 { margin: 0; }
+.project-plan header b { display: block; font-size: 26px; font-weight: 500; line-height: 1.1; }
+.project-plan small { font-size: 14px; color: var(--text-2); }
+.project-plan h4 { margin-bottom: 4px; font-size: 14px; font-weight: 500; color: var(--text-2); }
+.project-plan > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 40px; margin-top: 16px; }
+@container (min-width: 560px) {
+  .project-plan > div { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+  .project-plan > header > p { text-align: end; }
+}
+.project-plan :is(ul, ol) { margin: 0; padding: 0; list-style: none; }
+.project-plan ul > li { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; }
+.project-plan ul small { flex: none; }
+.project-plan ul > li + li, .project-plan details > ul { border-top: 1px solid var(--line); }
+.project-plan li b { flex: none; margin-inline-start: auto; padding-inline-start: 8px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.project-plan ol > li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; padding-bottom: 20px; }
+.project-plan ol > li > i { display: grid; font-style: normal; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line-strong); border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent) 12%, transparent) 62%); font-size: 13px; font-weight: 500; }
+.project-plan ol > li:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 13px; top: 34px; bottom: 4px; width: 4px; border-radius: 2px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--text-2) 46%, transparent), color-mix(in srgb, var(--text-2) 14%, transparent)); }
+.project-plan ol > li > span { padding-top: 4px; }
+.project-plan section > ol > li:last-child { padding-bottom: 4px; }
+.project-plan .task-fold { margin: 0; }
+@media (max-width: 640px) { .project-plan { padding: 16px 16px 12px; border-radius: 20px; } }
 
 /* ---- the chat's other missions ---- */
 .chat-thread { display: grid; gap: 14px; padding: 18px 0 0; margin: 0; border: 0; }

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { TaskEvent } from "../api.js";
 
 interface Material { item: string; quantity: number; unitCents: number }
@@ -54,12 +55,27 @@ export function ProjectPlan({events}: {events: readonly TaskEvent[]}) {
   };
   const plan = find(e => isReply(e) ? projectPlan(messageText(e)) : undefined) ?? find(e => toolPlan(e, events));
   if (!plan) return null;
-  return <article className="shell-result-summary" aria-label="Project plan">
-    <span className="eyebrow">DIY · Project plan</span>
-    <h3 dir="auto">{plan.title}</h3>
-    <strong>Estimated materials · {money(plan.totalCents)}</strong>
-    <ul>{plan.materials.map((m,i) => <li key={i} dir="auto">{m.quantity} × {m.item} · {money(m.unitCents * m.quantity)}</li>)}</ul>
-    <h4>Steps</h4>
-    <ol>{plan.steps.map((step,i) => <li key={i} dir="auto">{step}</li>)}</ol>
+  return <article className="project-plan" aria-label="Project plan">
+    <header dir="auto">
+      <h3 dir="auto">{plan.title}</h3>
+      <p dir="ltr"><b>{money(plan.totalCents)}</b><small>Estimated, for the materials</small></p>
+    </header>
+    <div>
+      <section aria-label="Materials"><h4>Materials</h4>
+        <Longer items={plan.materials} name="materials">{materials => <ul dir="auto">{materials.map((m, i) => <li key={i}>
+          <span dir="auto">{m.item}</span>{m.quantity > 1 && <small dir="ltr">× {m.quantity}</small>}<b dir="ltr">{money(m.unitCents * m.quantity)}</b></li>)}</ul>}</Longer>
+      </section>
+      <section aria-label="Steps"><h4>Steps</h4>
+        <Longer items={plan.steps} name="steps">{(steps, from) => <ol dir="auto" start={from + 1}>{steps.map((step, i) => <li key={i}><i aria-hidden="true">{from + i + 1}</i><span dir="auto">{step}</span></li>)}</ol>}</Longer>
+      </section>
+    </div>
   </article>;
+}
+
+const SHOWN = 6;
+/** The first few of a long list, and the rest one press away. One item is never folded alone. */
+function Longer<T>({ items, name, children }: { items: readonly T[]; name: string; children: (part: readonly T[], from: number) => ReactNode }) {
+  if (items.length <= SHOWN + 1) return <>{children(items, 0)}</>;
+  return <>{children(items.slice(0, SHOWN), 0)}
+    <details className="task-fold"><summary>{items.length - SHOWN} more {name}</summary>{children(items.slice(SHOWN), SHOWN)}</details></>;
 }

@@ -30,3 +30,13 @@ it("builds the card from the latest run's completed plan_project call when no me
   expect(html).toContain("$48.00");
   expect(html).not.toContain("Old shelf");
 });
+
+it("folds a long list after its first six, and keeps the numbers of the steps", () => {
+  const steps = Array.from({ length: 9 }, (_, i) => `Step number ${i + 1}`);
+  const data = { title: "Shelf", currency: "USD", totalCents: 2400, steps, materials: [{ item: "Board", quantity: 1, unitCents: 2400 }] };
+  const draw = (d: object) => renderToStaticMarkup(<ProjectPlan events={[{ type: "message", payload: { text: JSON.stringify({ type: "project-plan", data: d }) }, summary: "",
+    ts: "", phase: null, seq: 1, run_id: "r", assistant_id: "a" }]} />);
+  expect(draw(data)).toContain("<summary>3 more steps</summary><ol dir=\"auto\" start=\"7\"");
+  expect(draw({ ...data, steps: steps.slice(0, 7) })).not.toContain("<details");
+  expect(draw(data)).not.toContain("× 1");
+});
