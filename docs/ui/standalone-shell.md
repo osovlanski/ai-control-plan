@@ -148,6 +148,11 @@ A short first sentence of the answer is set large, and no word is left out. The 
 the agent does now ("Editing chat-turn.ts… 41 s"), then what it came to ("Done · 48 seconds"),
 with the agent, its model and its effort.
 
+**A DIY plan.** When the DIY app made a plan, the answer ends with one glass card (`shell/ProjectPlan.tsx`): its name and what
+the materials cost, the materials with their prices, and the steps as numbered beads on a thread. Side by side where there is
+room, one under the other on a phone. A list longer than seven shows six and folds the rest. Pictures:
+[diy-plan](assets/diy-plan/README.md).
+
 **Chapters.** What the agent read, changed, ran, checked and asked, each behind one glass sign
 with a count. `shell/chapters.ts` groups the recorded steps by their kind. No model sums anything
 up. **Asked** says beside each request how it was answered (approved, denied, always allowed, by your
