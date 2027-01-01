@@ -1,6 +1,7 @@
 /** `models.clearTaskRule` (API 2.70): Sonnet first on a clear task, Opus in a new session when the checks fail, and the stop. */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FakeAdapter } from "@agent-plane/adapters";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,14 +24,14 @@ const SMALL_CLEAR = "Fix the typo in the label in src/date.ts";
 let rig: Rig | undefined;
 /** What each provider session was started with. A run that changes no file gets no project check. */
 let started: Array<{ assistant: string; model?: string; effort?: string; prompt: string }> = [];
-let onStart: (() => void) | undefined;
+let onStart: ((workdir: string) => void) | undefined;
 let writes = false;
 beforeEach(() => {
   started = []; onStart = undefined;
   const start = FakeAdapter.prototype.start;
   vi.spyOn(FakeAdapter.prototype, "start").mockImplementation(function (this: FakeAdapter, ...args) {
     started.push({ assistant: this.id, model: args[0].model?.id, effort: args[0].effort, prompt: args[0].prompt });
-    onStart?.();
+    onStart?.(args[0].workdir);
     if (writes) writeFileSync(join(args[0].workdir, "note.txt"), `${started.length}\n`);
     return start.apply(this, args);
   });
@@ -234,6 +235,67 @@ describe("every normal task that the project's checks can judge (`with-checks`)"
     expect(e.taskClear).toMatchObject({ shadow: true, held: "rule-stopped" });
     expect(e.modelSelection).toMatchObject({ selector: "opus", source: "default" });
     expect((await explained(task(CLEAR))).modelSelection).toMatchObject({ selector: "sonnet", source: "task-clear" });
+  });
+});
+
+describe("project tests with a native prerequisite", () => {
+  const binary = "node_modules/fixture/addon.node";
+  const manifest = JSON.stringify({ packageManager: "npm@10.0.0", scripts: { test: "node checks.cjs" } });
+  const lock = '{"lockfileVersion":3}';
+  const digest = (body: string) => createHash("sha256").update(body).digest("hex");
+  const fixture = async (fault: "directory" | "missing" | "corrupt" | "assertion" | "import", approved = true) => {
+    await boot("pass", (c) => {
+      if (approved) c.policy.nativeTestDependencies = [{
+        repoPath: c.repoAllowlist[0]!, binary, packageJsonSha256: digest(manifest), lockfileSha256: digest(lock),
+      }];
+    });
+    // A real previous project check satisfies the router's lockfile hold without seeding trial rows.
+    writes = true;
+    const previous = task(CLEAR, { overrides: { model: "opus" } });
+    await run(previous);
+    expect(stateOf(previous).state).toBe("COMPLETED");
+    started = [];
+    const repo = rig!.repo;
+    writeFileSync(join(repo, "package-lock.json"), lock);
+    writeFileSync(join(repo, "package.json"), manifest);
+    if (fault !== "directory") {
+      mkdirSync(join(repo, "node_modules/fixture"), { recursive: true });
+      writeFileSync(join(repo, "node_modules/fixture/package.json"), "{}");
+      if (fault !== "missing") writeFileSync(join(repo, binary), fault === "corrupt" ? "bad" : "fixture");
+    }
+    const app = fault === "assertion" || fault === "import";
+    writeFileSync(join(repo, "checks.cjs"), app
+      ? 'require("node:assert/strict").equal(require("./app.cjs"), 42)'
+      : `require("./${binary}")`);
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args]);
+    git("add", "-f", "."); git("commit", "-qm", "offline native fixture");
+    if (app) onStart = (dir) => writeFileSync(join(dir, "app.cjs"), started.length === 2 ? "module.exports = 42"
+      : fault === "import" ? 'require("./missing-app.cjs")' : "module.exports = 41");
+  };
+  const checks = (id: string) => runsOf(id).map(({ id: session }) => {
+    const row = rig!.db.prepare("SELECT evaluation FROM verification_runs WHERE session_id = ?").get(session) as { evaluation: string };
+    return JSON.parse(row.evaluation).checks;
+  });
+
+  it.each(["directory", "missing", "corrupt"] as const)("blocks %s without a move up or a trial failure", async (fault) => {
+    await fixture(fault);
+    const id = task(CLEAR);
+    await run(id);
+    expect(stateOf(id)).toEqual({ state: "WAITING_INPUT", pause: "verification_failed" });
+    expect.soft(started.map((s) => s.model)).toEqual(["sonnet"]);
+    expect.soft(checks(id)).toMatchObject([[{ checkId: "project:test", required: true, status: "blocked", passed: false }]]);
+    expect.soft(clearTrial(rig!.db).missions).toMatchObject([{ taskId: id, movedUp: [] }]);
+    expect(failedFirstTry(rig!.db, id)).toBeUndefined();
+  });
+
+  it.each(["assertion", "import"] as const)("retries an application %s failure exactly once", async (fault) => {
+    await fixture(fault);
+    const id = task(CLEAR);
+    await run(id);
+    expect(started.map((s) => s.model)).toEqual(["sonnet", "opus"]);
+    expect(checks(id)).toMatchObject([[{ status: "failed" }], [{ status: "passed" }]]);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(clearTrial(rig!.db).missions).toMatchObject([{ taskId: id, movedUp: ["checks-failed"] }]);
   });
 });
 
