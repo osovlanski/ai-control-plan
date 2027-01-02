@@ -321,6 +321,18 @@ describe("HarnessRecovery.reconcileOnBoot", () => {
     expect(verification.latestRunForSession(id)!.state).toBe("interrupted");
   });
 
+  it("allows the queue wait on recovery and never reruns an interrupted suite", async () => {
+    const id = seedSession({ reqId: "erq_queue", to: "VERIFYING", verification: [{ checkId: "project:test", name: "test", kind: "tests", required: true }] });
+    const verification = seedVerification(id, "erq_queue", "claimed");
+    db.prepare("UPDATE execution_requests SET policy = json_set(policy, '$.timeout.verificationMs', 3600000) WHERE id = 'erq_queue'").run();
+    db.prepare("UPDATE runs SET started_at = '2027-01-02T00:00:00.000Z' WHERE id = ?").run(id);
+    const out = await new HarnessRecovery({
+      ...recoveryDeps(), verification, now: () => new Date("2027-01-02T01:45:00.000Z"),
+    }).reconcileOnBoot();
+    expect(out[0]!.action).toBe("completed_from_verifying");
+    expect(store.result(id)).toMatchObject({ terminalState: "COMPLETED", verification: { passed: false, checks: [{ status: "blocked" }] } });
+  });
+
   it("terminalizes an unfinished verification as TIMED_OUT when the durable hard deadline elapsed", async () => {
     const specs = [{ checkId: "unit", name: "unit", kind: "tests" as const, required: true }];
     const id = seedSession({ reqId: "erq_verify_timeout", to: "VERIFYING", verification: specs });

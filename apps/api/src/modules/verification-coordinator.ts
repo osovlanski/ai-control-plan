@@ -24,6 +24,28 @@ import {
   type VerificationStore,
 } from "./harness/verification-store.js";
 
+export const PROJECT_CHECK_WAIT_MS = 2 * 60 * 60 * 1000;
+
+/** One FIFO per plane. A grant stays at the head until released, including the
+ * microtask between waking the waiter and starting its first command. */
+export class ProjectCheckQueue {
+  private readonly turns = new Set<() => void>();
+
+  acquire(signal: AbortSignal): Promise<() => void> {
+    return new Promise(resolve => {
+      const grant = () => resolve(release);
+      const release = () => {
+        signal.removeEventListener("abort", release);
+        const first = this.turns.values().next().value === grant;
+        if (this.turns.delete(grant) && first) this.turns.values().next().value?.();
+      };
+      this.turns.add(grant);
+      signal.addEventListener("abort", release, { once: true });
+      if (this.turns.size === 1) grant();
+    });
+  }
+}
+
 export interface PreparedVerification {
   sessionId: string;
   executionRequestId: string;
@@ -329,8 +351,8 @@ function samePlanContent(left: VerificationPlan, right: VerificationPlan): boole
     JSON.stringify({ checks: right.checks, decisions: right.decisions, unmetRequirements: right.unmetRequirements ?? [] });
 }
 
-function isProjectCheck(check: { checkId: string }): boolean {
-  return check.checkId.startsWith(PROJECT_CHECK);
+export function isProjectCheck(check: { checkId?: string }): boolean {
+  return check.checkId?.startsWith(PROJECT_CHECK) === true;
 }
 
 /**

@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantId, ExecutionResult, VerificationSpec } from "@agent-plane/core";
 import { loadConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { RepositoryIdentityRegistry } from "../src/repo/identity-registry.js";
 import { credentialPath, readCredential } from "../src/auth/credential-file.js";
+import { WorkspaceAuthority } from "../src/modules/harness/workspace-authority.js";
 import { poll } from "./helpers/wait.js";
 
 let home: string;
@@ -97,6 +98,98 @@ function addLockfile(): void {
 }
 
 describe("project verification cutover", () => {
+  it("serializes real project commands from two HTTP starts and lets an unchanged mission finish", async () => {
+    const origin = await built.app.listen({ host: "127.0.0.1", port: 0 });
+    const auth = readCredential(credentialPath(join(home, "personal"))).secrets[0]!.secret;
+    const post = async <T>(path: string, data: object): Promise<T> => {
+      const res = await fetch(origin + "/api/tasks" + path, { method: "POST", headers: {
+        "content-type": "application/json", authorization: "Bearer " + auth,
+      }, body: JSON.stringify(data) });
+      expect(res.status).toBeLessThan(300);
+      return res.json() as Promise<T>;
+    };
+    const start = async (goal: string) => {
+      const { taskId } = await post<{ taskId: string }>("", { goal, repoPath: repo });
+      const { runId } = await post<{ runId: string }>(`/${taskId}/start`, { assistantId: assistant });
+      return { taskId, runId };
+    };
+    const change = async (name: string) => {
+      const { taskId, runId } = await start(name + " [FAKE:APPROVAL]");
+      const requestId = await pollFor(() => db.prepare("SELECT json_extract(payload, '$.requestId') FROM events WHERE run_id = ? AND type = 'approval.requested'").pluck().get(runId));
+      writeFileSync(join(built.tasks.get(taskId)!.worktree_path!, "who"), name);
+      await post(`/${taskId}/input`, { kind: "approval", requestId, approved: true });
+      return { taskId, runId };
+    };
+    const log = join(home, "commands");
+    const release = join(home, "release");
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ packageManager: "npm@11.0.0", scripts: { test: "node check.cjs" } }));
+    writeFileSync(join(repo, "check.cjs"), `
+      const fs = require("node:fs"), who = fs.readFileSync("who", "utf8");
+      const log = msg => fs.appendFileSync(${JSON.stringify(log)}, who + msg + "\\n");
+      log(" start");
+      const timer = setInterval(() => {
+        if (who === "one" && !fs.existsSync(${JSON.stringify(release)})) return;
+        clearInterval(timer);
+        log(" end");
+      }, 20);
+    `);
+    git("add", ".");
+    git("commit", "-m", "observable project check");
+    const first = await change("one");
+    let second: typeof first;
+    try {
+      await pollFor(() => existsSync(log) || undefined);
+      second = await change("two");
+      await pollFor(() => db.prepare("SELECT 1 FROM verification_runs WHERE session_id=? AND state='claimed'").get(second.runId));
+      const { taskId, runId } = await start("explain the code");
+      expect(await built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+      expect(verificationOf(runId)?.checks[0]?.status).toBe("skipped");
+      expect(readFileSync(log, "utf8")).toBe("one start\n");
+    } finally {
+      writeFileSync(release, "");
+    }
+    for (const { taskId, runId } of [first, second]) {
+      expect(await built.orchestrator.waitForSettled(taskId)).toBe("COMPLETED");
+      expect(verificationOf(runId)?.passed).toBe(true);
+    }
+    expect(readFileSync(log, "utf8")).toBe("one start\none end\ntwo start\ntwo end\n");
+  });
+
+  it("parks finished work with the first result and each uncompleted check durably blocked", async () => {
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ packageManager: "npm@11.0.0",
+      scripts: { typecheck: "true", lint: "true", test: "true" } }));
+    git("commit", "-am", "three checks");
+    let checking = false;
+    const commands = vi.spyOn(WorkspaceAuthority.prototype, "runCommand")
+      .mockImplementationOnce(async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        return { exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false };
+      })
+      .mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+        checking = true;
+        signal!.addEventListener("abort", () => reject(new Error("stopped")));
+      }));
+    try {
+      const { taskId, runId } = await runWriting(path => writeFileSync(join(path, "note.txt"), "saved"));
+      await pollFor(() => checking || undefined);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      vi.useRealTimers();
+      expect(await built.orchestrator.waitForSettled(taskId)).toBe("WAITING_INPUT");
+      expect(built.tasks.get(taskId)?.pause_kind).toBe("verification_failed");
+      expect(commands).toHaveBeenCalledTimes(2);
+      const stored = db.prepare("SELECT evaluation FROM verification_runs WHERE session_id=? AND state='completed'").pluck().get(runId) as string;
+      expect(JSON.parse(stored)).toEqual(verificationOf(runId));
+      expect(verificationOf(runId)).toMatchObject({ passed: false, checks: [
+        { status: "passed" },
+        { status: "blocked", summary: "ran out of time after 60 minutes" },
+        { status: "blocked", summary: "ran out of time after 60 minutes" },
+      ] });
+    } finally {
+      vi.useRealTimers();
+      commands.mockRestore();
+    }
+  });
+
   it("skips project verification for a run that changed nothing, and completes", async () => {
     const task = built.tasks.create({ goal: "read-only question", repoPath: repo });
     built.tasks.transition(task.taskId, "ROUTING");

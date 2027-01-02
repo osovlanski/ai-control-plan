@@ -10,11 +10,13 @@ import { readAdmission, recordAdmission } from "../src/db/workspace-admission.js
 import { configureExitProofs } from "../src/modules/attempts.js";
 import { clearTaskStatus, clearTrial, failedFirstTry } from "../src/modules/clear-trial.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
+import { WorkspaceAuthority } from "../src/modules/harness/workspace-authority.js";
 import { plannedEffortForRequest } from "../src/modules/model-selection.js";
 import * as routing from "../src/modules/router.js";
 import { route, routeInputs, type RouteOptions } from "../src/modules/router.js";
 import { buildServer } from "../src/server.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
+import { until } from "./helpers/wait.js";
 
 const ID = "personal-claude"; const CODEX = "personal-codex";
 const fake = (harness: string, models: string[]) => ({ provider: "fake", options: { harness, models: models.map((id) => ({ id })) } });
@@ -229,6 +231,47 @@ describe("every normal task that the project's checks can judge (`with-checks`)"
     expect(clearTrial(rig!.db, "project-checks").missions).toMatchObject([{ taskId: id, movedUp: ["checks-failed"] }]);
     expect(clearTaskStatus(rig!.db, rig!.config, rig!.built.registry)).toMatchObject({ on: true, stopped: false, first: { missions: 0 }, withChecks: { on: true, stopped: false, first: { missions: 1, movedUp: 1 } } });
     expect(buildModelResultsReport(rig!.db, rig!.config).clearTrial).toMatchObject({ firstMissions: [], withChecks: { firstMissions: [{ taskId: id }] } });
+  });
+
+  it.each([true, false])("only a completed failure earns one Opus retry when the next check times out (failure=%s)", async (failed) => {
+    await boot(failed ? "fail-once" : "pass", wide);
+    writes = true;
+    writeFileSync(join(rig!.repo, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0",
+      scripts: { typecheck: "node checks.cjs", lint: "true", test: "true" } }));
+    execFileSync("git", ["-C", rig!.repo, "commit", "-am", "three checks"]);
+    const command = WorkspaceAuthority.prototype.runCommand;
+    let checking = false;
+    vi.spyOn(WorkspaceAuthority.prototype, "runCommand")
+      .mockImplementationOnce(function (this: WorkspaceAuthority, spec) {
+        // Exercise a real command exit, advancing only the suite timer during the next check.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        return command.call(this, spec);
+      })
+      .mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+        checking = true;
+        signal!.addEventListener("abort", () => reject(new Error("stopped")));
+      }));
+    const id = task(VAGUE);
+    try {
+      await post(`/api/tasks/${id}/start`);
+      await until(() => checking, "second check on Sonnet");
+      vi.advanceTimersByTime(3_600_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/);
+    await rig!.built.orchestrator.waitForSettled(id);
+    const runs = runsOf(id);
+    const saved = rig!.db.prepare("SELECT evaluation FROM verification_runs WHERE session_id=? AND state='completed'").pluck().get(runs[0]!.id) as string;
+    expect(JSON.parse(saved).checks).toMatchObject([
+      { required: true, status: failed ? "failed" : "passed" },
+      { status: "blocked", summary: "ran out of time after 60 minutes" },
+      { status: "blocked", summary: "ran out of time after 60 minutes" },
+    ]);
+    expect(started.map(s => s.model)).toEqual(failed ? ["sonnet", "opus"] : ["sonnet"]);
+    expect(runs.map(r => r.model)).toEqual(started.map(s => s.model));
+    if (failed) expect(stateOf(id).state).toBe("COMPLETED");
+    else expect(stateOf(id)).toEqual({ state: "WAITING_INPUT", pause: "verification_failed" });
   });
 
   it("does not move up when the setting went back to clear tasks only", async () => {
